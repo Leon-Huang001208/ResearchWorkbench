@@ -582,7 +582,7 @@ function quoteBarContext(bars: NonNullable<F9DataHubSnapshot['klineRows']>, quot
       if (bar.date < session) { previous = bar; break; }
     }
   }
-  const currency = (row: F9DataHubSnapshot['quote']) => String(row?.currency || '').trim().toUpperCase();
+  const currency = (row: F9DataHubSnapshot['quote']) => (String(row?.currency || '').trim() || String(row?.sessionCurrency || '').trim()).toUpperCase();
   const current = independent ? currency(quote) : '';
   const same = currency(latestBar);
   const prior = currency(previous);

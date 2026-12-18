@@ -48,7 +48,7 @@ export function formatAssetPrice(value, identity, fallback = n => n.toFixed(2)) 
     ? hkPrice.format(value) : fallback(value);
 }
 
-export const barCurrency = bar => String(bar?.currency || '').trim().toUpperCase();
+export const barCurrency = bar => (String(bar?.currency || '').trim() || String(bar?.sessionCurrency || '').trim()).toUpperCase();
 
 export function hasMixedCurrencies(bars) {
   let known = '';
@@ -58,6 +58,25 @@ export function hasMixedCurrencies(bars) {
     if (currency) known = currency;
   }
   return false;
+}
+
+// Work backwards from the quote. A currency break starts a new segment:
+// the bar on that boundary is a valid base, but earlier bars are not.
+export function comparableIndexBars(rows, date, quote) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || quote?.mixedCurrency || quote?.currencyBreak) return [];
+  let currency = barCurrency(quote);
+  let end = rows.length;
+  while (end && rows[end - 1].date > date) end--;
+  let start = end;
+  while (start > 0) {
+    const bar = rows[start - 1];
+    const unit = barCurrency(bar);
+    if (bar.mixedCurrency || (unit && currency && unit !== currency)) break;
+    currency ||= unit;
+    start--;
+    if (bar.currencyBreak) break;
+  }
+  return rows.slice(start, end);
 }
 
 // A boundary on the current bar can reflect a change across missing currency labels.
@@ -91,17 +110,22 @@ export function reportedNumber(...fields) {
   return null;
 }
 
+export function indexQuoteSession(symbol, assetType, quote) {
+  const market = assetType === 'index' && overseasMarket(symbol);
+  if (!market || (quote?.price ?? quote?.close ?? quote?.['最新价']) == null) return undefined;
+  const day = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
+    && new Date(day).toISOString().startsWith(day) ? day : '';
+}
+
 // Normalized daily rows are sorted ascending. An independent quote need not
 // describe the last closed bar, and a missing session is not today's session.
 export function quoteBarContext(symbol, assetType, quote, bars) {
-  const market = assetType === 'index' && overseasMarket(symbol);
-  if (!market || (quote?.price ?? quote?.close ?? quote?.['最新价']) == null) {
+  const sessionDate = indexQuoteSession(symbol, assetType, quote);
+  if (sessionDate === undefined) {
     const latestBar = bars.at(-1);
     return { latestBar, priorClose: comparablePreviousClose(latestBar, bars.at(-2)) };
   }
-  const day = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
-  const sessionDate = /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
-    && new Date(day).toISOString().startsWith(day) ? day : '';
   const same = sessionDate ? bars.findLast(bar => bar.date === sessionDate) : null;
   const previous = sessionDate ? bars.findLast(bar => bar.date < sessionDate) : null;
   const latestBar = hasMixedCurrencies([quote, same]) ? null : same;

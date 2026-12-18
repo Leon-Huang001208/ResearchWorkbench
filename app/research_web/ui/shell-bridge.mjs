@@ -1,4 +1,4 @@
-import { quoteBarContext, formatAssetPrice, overseasMarket } from './asset-format.mjs';
+import { comparableIndexBars, quoteBarContext, formatAssetPrice, overseasMarket, reportedNumber } from './asset-format.mjs';
 import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -939,6 +939,17 @@ function computeReturnPct(currentClose, baseClose) {
   return ((currentClose - baseClose) / baseClose) * 100;
 }
 
+function watchlistChanges(live, close, previous, overseasIndex, storedPct) {
+  const supplied = overseasIndex ? reportedNumber(live?.change) : toFiniteNum(live?.change);
+  const pct = overseasIndex ? reportedNumber(live?.change_pct, live?.pct_chg) : toFiniteNum(live?.change_pct ?? storedPct);
+  const delta = close !== null && previous !== null ? close - previous : null;
+  const computed = delta !== null && previous !== 0 ? (delta / previous) * 100 : null;
+  return {
+    changeVal: overseasIndex ? supplied ?? delta : delta ?? supplied,
+    changePctVal: overseasIndex ? pct ?? computed ?? reportedNumber(storedPct) : computed ?? pct,
+  };
+}
+
 function buildTerminalSnapshot({
   symbol,
   assetType,
@@ -1019,26 +1030,24 @@ function buildTerminalSnapshot({
 
   const returns = [];
   if (refPrice !== null && klineRows.length >= 2) {
-    const n = klineRows.length;
-    const latestBarDate = formatDateText(klineRows[n - 1]?.date);
+    const overseasIndex = assetType === 'index' && overseasMarket(symbol);
+    const bars = overseasIndex ? comparableIndexBars(klineRows, quoteDate, quote) : klineRows;
+    const latestBarDate = formatDateText(bars.at(-1)?.date);
     const sameLatestDate = latestBarDate !== '--' && quoteDate === latestBarDate;
-    const baseAtSessionsBack = (sessions) => {
-      const idx = Math.max(0, n - 1 - (sameLatestDate ? sessions : Math.max(0, sessions - 1)));
-      return toFiniteNum(klineRows[idx]?.close);
-    };
+    const earlierCount = bars.length - (sameLatestDate ? 1 : 0);
     const windows = [
       { label: '5日', sessions: 5 },
       { label: '20日', sessions: 20 },
       { label: '60日', sessions: 60 },
     ];
     for (const w of windows) {
-      if (n > w.sessions) {
-        const pct = computeReturnPct(refPrice, baseAtSessionsBack(w.sessions));
+      if (overseasIndex ? earlierCount >= w.sessions : bars.length > w.sessions) {
+        const pct = computeReturnPct(refPrice, toFiniteNum(bars[earlierCount - w.sessions]?.close));
         if (pct !== null) returns.push({ label: w.label, value: formatPct(pct), tone: toneFromNumber(pct) });
       }
     }
     const currentYear = (quoteDate !== '--' ? quoteDate : latestBarDate).slice(0, 4);
-    const prevYearBar = [...klineRows].reverse().find((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
+    const prevYearBar = bars.findLast((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
     const ytdBase = annual ? toFiniteNum(annual.previousClose) : toFiniteNum((prevYearBar || klineRows[0])?.close);
     const ytdLabel = prevYearBar ? '今年来' : '近一年';
     const ytdPct = computeReturnPct(refPrice, ytdBase);
@@ -1706,12 +1715,7 @@ export function assetWorkspaceModel({
       const lowVal = toFiniteNum(live?.low);
       const volVal = toFiniteNum(live?.vol ?? live?.volume);
       const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
-      const changeVal =
-        closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
-      const changePctVal =
-        closeVal !== null && ycloseVal !== null && ycloseVal !== 0
-          ? ((closeVal - ycloseVal) / ycloseVal) * 100
-          : toFiniteNum(live?.change_pct ?? w?.change_pct);
+      const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex, w?.change_pct);
       const ampVal =
         highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
           ? ((highVal - lowVal) / ycloseVal) * 100
@@ -1769,12 +1773,8 @@ export function assetWorkspaceModel({
         const lowVal = toFiniteNum(live?.low);
         const volVal = toFiniteNum(live?.vol ?? live?.volume);
         const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
-        const changeVal =
-          closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
-        const changePctVal =
-          closeVal !== null && ycloseVal !== null && ycloseVal !== 0
-            ? ((closeVal - ycloseVal) / ycloseVal) * 100
-            : toFiniteNum(live?.change_pct);
+        const overseasIndex = overseasMarket(sym) && detectAssetType(sym) === 'index';
+        const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex);
         const ampVal =
           highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
             ? ((highVal - lowVal) / ycloseVal) * 100

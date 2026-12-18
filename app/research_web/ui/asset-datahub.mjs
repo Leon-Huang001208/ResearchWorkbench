@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { comparablePreviousClose, exchangeDay, reportedNumber, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
+import { barCurrency, comparableIndexBars, comparablePreviousClose, exchangeDay, reportedNumber, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -52,7 +52,7 @@ export function indexAnnualHistory(rows, asOf, quote = null) {
   const priorYear = Number(date.slice(0, 4)) - 1;
   const yearStart = `${priorYear}${date.endsWith('-02-29') ? '-02-28' : date.slice(4)}`;
   const weekStart = shiftYmd(date, -52 * 7);
-  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
+  const bars = comparableIndexBars(rows, date, quote).filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
   const windowAfter = start => {
     if (!bars.length || bars[0].date > start) return [];
     const window = bars.filter(bar => bar.date > start);
@@ -393,9 +393,27 @@ function indexSessionFields(symbol, row) {
     const value = toNum(own?.[key]) ?? toNum(bar?.[key]);
     if (value !== null) fields[key] = value;
   }
+  // A verified intraday bar constrains comparisons without declaring the quote's currency.
+  if (!barCurrency(row) && barCurrency(bar)) fields.sessionCurrency = barCurrency(bar);
   if (row.currencyBreak || bar?.currencyBreak) fields.currencyBreak = true;
   if (row.mixedCurrency) fields.mixedCurrency = true;
   return fields;
+}
+
+function indexQuoteFields(symbol, row) {
+  const market = overseasMarket(symbol);
+  const change = market ? reportedNumber(row.change) : row.change;
+  const previous = market ? reportedNumber(row.previous_close) : row.previous_close;
+  const price = toNum(row.price);
+  return {
+    ...indexSessionFields(symbol, row),
+    price: row.price,
+    close: row.price,
+    yclose: previous ?? (price !== null && toNum(change) !== null ? price - toNum(change) : null),
+    change,
+    change_pct: market ? reportedNumber(row.change_pct, row.pct_chg) : row.change_pct ?? row.pct_chg,
+    date: exchangeDay(market, row.quote_trade_date || row.trade_date || row.as_of),
+  };
 }
 
 const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
@@ -1548,17 +1566,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               fallbackProvider = provider;
             }
             if (toNum(match.price) !== null) {
-              const change = overseas ? reportedNumber(match.change) : match.change;
-              const previous = overseas ? reportedNumber(match.previous_close) : match.previous_close;
               entry.quote = {
                 name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
-                ...indexSessionFields(symbol, match),
-                close: match.price,
-                price: match.price,
-                yclose: previous ?? (toNum(change) !== null ? toNum(match.price) - toNum(change) : null),
-                change,
-                change_pct: overseas ? reportedNumber(match.change_pct, match.pct_chg) : match.change_pct ?? match.pct_chg,
-                date: exchangeDay(overseas, match.quote_trade_date || match.trade_date || match.as_of),
+                ...indexQuoteFields(symbol, match),
                 ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',
                 currency: match.currency || (overseas ? null : 'CNY'),
@@ -3259,13 +3269,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               const row = {
                 name: lookupCatalogAsset(sym)?.name || (r.name !== sym ? r.name : null),
                 currency: r.currency || null,
-                ...indexSessionFields(sym, r),
-                close: r.price,
-                price: r.price,
-                yclose: r.previous_close ?? (toNum(r.price) !== null && toNum(r.change) !== null ? toNum(r.price) - toNum(r.change) : null),
-                change: r.change,
-                change_pct: r.change_pct,
-                date: String(r.quote_trade_date || r.as_of || '').slice(0, 10),
+                ...indexQuoteFields(sym, r),
                 _provider: hit.provider,
               };
               watchlistQuoteCache.set(sym, { row, provider: hit.provider, ts: Date.now() });
