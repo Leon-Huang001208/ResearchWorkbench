@@ -95,9 +95,12 @@ def extract_mcp_payload(response: dict[str, Any]) -> dict[str, Any]:
     """Extract and validate JSON payload from a GJ-Research MCP tool call."""
     if not isinstance(response, dict):
         raise ProviderError("gjresearch_payload_invalid")
-    if response.get("isError"):
-        raise ProviderError("gjresearch_tool_failed")
     value = response.get("structuredContent")
+    if response.get("isError"):
+        error = value.get("error") if isinstance(value, dict) else None
+        if isinstance(error, dict) and error.get("code") == "DATA_ACCESS_DENIED":
+            raise ProviderError("gjresearch_data_access_denied")
+        raise ProviderError("gjresearch_tool_failed")
     if value is None:
         texts = [
             item["text"]
@@ -117,7 +120,7 @@ def extract_mcp_payload(response: dict[str, Any]) -> dict[str, Any]:
     if value.get("ok") is False or value.get("error"):
         error_obj = value.get("error")
         code = error_obj.get("code") if isinstance(error_obj, dict) else str(error_obj or "")
-        if "DATA_ACCESS_DENIED" in str(code):
+        if code == "DATA_ACCESS_DENIED":
             raise ProviderError("gjresearch_data_access_denied")
         raise ProviderError("gjresearch_upstream_failed")
     return value
@@ -574,6 +577,19 @@ async def _call_mcp(
     return response, raw
 
 
+def _request_failure(exc: BaseException) -> str:
+    if isinstance(exc, ExceptionGroup):
+        codes = {_request_failure(child) for child in exc.exceptions}
+        if len(codes) == 1:
+            return codes.pop()
+    if isinstance(exc, httpx.HTTPStatusError) and exc.request.url == httpx.URL(ENDPOINT):
+        if exc.response.status_code == 401:
+            return "gjresearch_credential_missing"
+        if exc.response.status_code == 403:
+            return "gjresearch_data_access_denied"
+    return "gjresearch_request_failed"
+
+
 async def fetch(
     query: Any,
     *,
@@ -721,7 +737,7 @@ async def fetch(
         TypeError,
         ExceptionGroup,
     ) as exc:
-        code = str(exc) if isinstance(exc, ProviderError) else "gjresearch_request_failed"
+        code = str(exc) if isinstance(exc, ProviderError) else _request_failure(exc)
         result.status = "failed"
         result.limitations.append(code)
         log.warning(
