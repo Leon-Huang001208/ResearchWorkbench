@@ -321,6 +321,7 @@ test('HK stock price precision agrees across the header, watchlist, quote rail a
   const readout = Object.fromEntries(chart.getViewModel().readout.items.map(item => [item.label, item.value]));
   assert.deepEqual([model.terminalSnapshot.price, model.quoteMetrics[0].value, model.watchlistItems[0].price,
     model.watchlistQuotesBySymbol[asset].price, readout['收']], Array(5).fill('9.665'));
+  assert.equal(buildF9ViewModel(dh).price, '9.665');
   assert.equal(readout['幅'], '-1.63%（-0.16）');
   assert.deepEqual([readout['开'], readout['高'], readout['低']], ['9.805', '9.91', '9.605']);
   assert.match(renderMarketTerminal(dh.klineRows, { period: 'day' }, metadata), /9\.665/);
