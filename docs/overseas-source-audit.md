@@ -89,7 +89,7 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 
 ### 知丘纪要样本
 
-2026-12-18 08:06–08:07（北京时间），在开发 Web 候选 `50ea4441` 以 `scope=market` 调用 `get_earnings_transcript`。指定 `source=zhiqiu`，用 `view=meeting` 和下表的 `query` 检索，核对标题后将 `doc_id` 作为 `report_id` 传给 `view=meeting_detail`。三条详情编号均与选中的检索记录一致。
+2026-12-18 08:06–08:07（北京时间），在开发 Web 候选 `50ea4441` 以 `scope=market` 调用 `get_earnings_transcript`。指定 `source=zhiqiu`，用 `view=meeting` 和下表的 `query` 检索，核对标题后将 `doc_id` 作为 `report_id` 传给 `view=meeting_detail`。三条详情的标准化编号均与请求编号一致。上游缺少 `id` 时，[知丘适配器](../app/research_web/datahub/providers_zhiqiu.py) 会回填请求编号。本次未保存上游原始编号，无法仅凭编号确认文档身份。
 
 | query | 标题所指内容 | published_at（UTC+8） | 正文字符数 | 问答字符数 |
 |---|---|---|---:|---:|
@@ -97,7 +97,7 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 | `阿里巴巴` | BABA.US、09988.HK 同一场 2026 年 9 月季度业绩电话会 | 2026-11-19 20:00 | 7259 | 2840 |
 | `00700.HK` | 腾讯控股 26Q3 券商点评 | 2026-11-19 08:00 | 10863 | 4412 |
 
-检索「苹果公司」也命中过苹果交割与郑糖期货的纪要。编号一致只能确认取回选中的文档，还需核对主体和会议类型。腾讯这条不计入公司业绩电话会。三条 `org` 均为空，`published_at` 可能取自会议时间，无法据此认定发行人原文或官方披露时点。样本只证明当前知丘权限下可按关键词读取详情，港美股 `asset` 自动路由及公开来源的正文仍待验证。
+检索「苹果公司」也命中过苹果交割与郑糖期货的纪要。应结合详情标题、主体和会议类型判断归属。腾讯这条不计入公司业绩电话会。三条 `org` 均为空，`published_at` 可能取自会议时间，无法据此认定发行人原文或官方披露时点。样本只证明当前知丘权限下可按关键词读取详情，港美股 `asset` 自动路由及公开来源的正文仍待验证。
 
 ## 不复权日线与前收
 
