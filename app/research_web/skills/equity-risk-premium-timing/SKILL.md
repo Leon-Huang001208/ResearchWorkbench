@@ -17,8 +17,8 @@ PE 必须为正；输入必须提供指数估值与 10Y 政府债收益率两条
 
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `get_index_profile`：指数基本面与估值指标（qa_only，结构化估值未接入，支持 question 问答）
-- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
+- `get_index_profile`：查指数基础信息，估值指标需另取已授权资料
+- `get_index_kline`：获取单个沪深或全球指数（含香港恒生指数 HSI）不复权历史日线。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
 - `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
 - `get_economic_series`：获取标准中美/全球宏观序列、官方外部宏观数据集（source+dataset）或 factor_macro 指标
 - `get_bond_market_data`：获取债券行情与估值数据（需已配置债券供应商）

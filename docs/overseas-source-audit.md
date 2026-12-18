@@ -44,7 +44,9 @@
 | AAPL | America/New_York，USD | 341.43、338.65、332.67、327.68、326.57 | 12-16，326.57 |
 | BABA | America/New_York，USD | 85.29、87.22、85.35、82.9、82.92 | 12-16，82.92 |
 
-首轮四只均有五日数据，重查四只均遇 HTTPError，另测 NVDA 遇 URLError，未取得可核对序列。未验证 Yahoo 基本面、长期稳定性、复权算法及使用许可。港股五位内部代码与上表四位代码需逐源映射。
+首轮四只均有五日数据，重查四只均遇 HTTPError，另测 NVDA 遇 URLError，未取得可核对序列。[11 月 6 日两域请求](../.ai/reports/2026-11-06-market-overview-live.md)均返回 HTTP 403。未验证 Yahoo 基本面、长期稳定性和复权算法。港股五位内部代码与上表四位代码需逐源映射。
+
+**Yahoo 使用许可**　2026-12-18 核对 [Yahoo 美国服务条款](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html)（2026-12-11 版）。任何目的的自动访问或采集均须事先取得明确许可，包括本机自动验证。商业访问或复用须明确允许，复制与分发须有明确书面许可。[开发者 API 条款](https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apiforydn/index.html)中 24 小时的规定针对 Yahoo 用户数据，不能据此推定可缓存行情。未见本项目取得 Chart v8 自动取数、商用缓存或再分发授权，取得相应许可前不启用自动补源。
 
 - [香港交易所日历](https://www.hkex.com.hk/news/hkex-calendar?sc_lang=en) 明列 2026-12-24 半日市、下午休市。日历中另有互联互通、衍生品事件，不能仅按日期合并。全天事件的 23:59 不能用作交易收市时间。
 - [NYSE 交易安排](https://www.nyse.com/trade/hours-calendars) 明列 2026-11-26 感恩节休市，11-27 股票 13:00 提前收市，北京时间 11-28 02:00，交易日仍为 11-27。期权另有时间。

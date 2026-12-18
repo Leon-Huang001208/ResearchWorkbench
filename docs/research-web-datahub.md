@@ -4,6 +4,10 @@
 
 AKShare 与东财行情按显式请求的标的核对覆盖。部分缺失标为 `partial`，全部缺失标为 `empty`，`result.missing` 列出缺失标的。东财在分页前核对全码或裸码，保留上游完整性限制和 `metadata.missing` 字段缺失统计。东财公司概况无记录时返回 `empty`，记录中的 `ORG_PROFILE` 必须为非空文本，如含 `SECURITY_CODE` 则须与请求代码一致。
 
+已获授权的非主租户请求实际走本地数据桥但桥未配置时，执行返回 HTTP 503 `local_data_bridge_offline`，不会回退到宿主凭据。CLI JSON 透传 `pagination_complete`、`provider_total`、`pages_fetched`，未提供时为 `null`。
+
+涨停池按日期查，不接受 `asset`。东财按股票分页查公告时不接受关键词或日期筛选。知丘公告的股票参数限沪深 A 股。公开纪要只支持 `meeting` 的 `asset` 和 `limit`，只返回页面摘录。需按关键词或起止日查询时请指定 `source=zhiqiu`，知丘日历 `conf_calendar` 仅按起始日和条数查询。详见[数据工具](manual/pages/reference-datahub-tools.md)。
+
 `get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。国金港股指数成分在原始数据通过完整性校验后分页。合法页码超过末页时返回 `empty`，保留总数并标记 `has_more=false`。原始记录达到 3000 条或分页不完整时仍报错。
 
 国金港股公司资料和财报只接受有效普通股。`STATUS=101001000`、`SECURITYTYPE=ORD`、非临时代码且无有效退市日的记录才可关联公司。无合格记录但存在同代码资料时返回 `gjresearch_security_inactive_or_unsupported`。

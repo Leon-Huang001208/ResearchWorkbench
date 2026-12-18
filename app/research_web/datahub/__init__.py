@@ -1453,6 +1453,16 @@ class DataHub:
                 budget=remaining,
             )
         except providers.ProviderError as exc:
+            if str(exc) == "local_data_bridge_unconfigured":
+                from ..tenant_policy import local_data_bridge_required
+
+                if local_data_bridge_required():
+                    log.info("datahub_local_bridge_offline", capability=query.capability)
+                    raise StoreError(
+                        "尚未连接本机数据源，请前往「账号与设备」下载并运行启动包。",
+                        "local_data_bridge_offline",
+                        503,
+                    ) from None
             if str(exc) == "quiet_hours":
                 log.info("datahub_source_quiet_hours", capability=query.capability)
                 raise StoreError("数据源处于静默时段，请稍后再试", "quiet_hours", 503) from None

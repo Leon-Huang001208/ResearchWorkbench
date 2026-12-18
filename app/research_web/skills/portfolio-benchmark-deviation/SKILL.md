@@ -18,8 +18,8 @@ description: 依据已提供组合与基准持仓，计算行业权重差及市�
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
 - `get_index_constituents` 查询获授权的指数成分。核对成分有效日、分页完整性及权重单位。缺少历史权重时停止相关计算，不以等权、当前成分或板块成员替代。
-- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
+- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id）
 - `get_stock_quote`：获取指定股票的截面行情与估值指标（支持 windcode+indexes 或 assets+fields）
-- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_stock_financials`：获取 A 股、港股和美股财务报表与多期指标。港美股每次限一张表，periods 用 1–20 的整数。东财主要财务指标分页限沪深 A 股
 - `get_industry_classification`：获取采用新浪分类的沪深行业分组原生列表
 - `query_database_table`：受严格参数校验约束的只读单表/库表结构查询或已配置外部结构化取数

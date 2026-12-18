@@ -434,6 +434,73 @@ def _offline_app(tmp_path):
     return create_app(service)
 
 
+def test_secondary_tenant_unconfigured_bridge_is_offline(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    for name in (
+        "RWB_DATA_BRIDGE_URL",
+        "RWB_DATA_BRIDGE_HOST",
+        "RWB_TENANT_USER",
+        "RWB_TENANT_MODE",
+        "RWB_TENANT_PRIMARY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    host = AsyncMock(side_effect=AssertionError("unexpected host fallback"))
+    for module in (
+        "event_sources",
+        "external",
+        "intel",
+        "public_phase2",
+        "wind",
+        "gjresearch",
+        "cjpy",
+    ):
+        monkeypatch.setattr(f"app.research_web.datahub.providers_{module}.fetch", host)
+    tools = (
+        "get_economic_calendar",
+        "get_industry_classification",
+        "get_intel_feed",
+        "get_stock_board",
+        "get_stock_financials",
+        "get_stock_profile",
+        "search_announcements",
+        "get_stock_quote",
+        "get_index_constituents",
+    )
+    runtime = Path(__file__).resolve().parents[2] / "app/research_web/runtime"
+    examples = json.loads((runtime / "datahub-tools-docs.json").read_text(encoding="utf-8"))[
+        "tools"
+    ]
+    with TestClient(_offline_app(tmp_path)) as client:
+        sid = client.post("/api/research/sessions", json={}).json()["id"]
+        headers = {"X-Research-Data-Key": client.app.state.research.datahub.control["token"]}
+        monkeypatch.setenv("RWB_TENANT_MODE", "1")
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+        for i, tool in enumerate(tools):
+            args = json.loads(examples[tool]["example"])["arguments"]
+            args.pop("request_id")
+            body = {
+                "session_id": sid,
+                "call_id": f"offline-{i}",
+                "tool_name": tool,
+                "arguments": args,
+            }
+            path = "/api/research/internal/data/business-query"
+            if not i:
+                assert client.post(path, json=body).status_code == 403
+            response = client.post(path, headers=headers, json=body)
+            assert response.status_code == 503, tool
+            payload = response.json()
+            assert set(payload) == {"error"} and set(payload["error"]) == {"code", "message"}
+            expected = (
+                "data_capability_unavailable"
+                if tool == "get_index_constituents"
+                else "local_data_bridge_offline"
+            )
+            assert payload["error"]["code"] == expected, tool
+        host.assert_not_called()
+
+
 def test_acceptance_all_domains_and_tools_fail_closed_execute(tmp_path):
     expected_domains = [
         "stock_data",
