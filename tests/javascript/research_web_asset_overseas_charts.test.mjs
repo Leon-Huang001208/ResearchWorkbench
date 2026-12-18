@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { aggregateMarketBars, enrichMarketBars } from '../../app/research_web/ui/asset-indicators.mjs';
-import { createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
+import { buildMarketChartOption, createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
@@ -302,5 +302,53 @@ test('daily reference is scoped to Guojin HK and falls back for unusable values'
     assert.equal(quote.yclose, expected);
     assert.equal(quote.change, expected === null ? null : 105 - expected);
     if (expected === null) assert.equal(quote.change_pct, null);
+  }
+});
+
+test('HK stock price precision agrees across the header, watchlist, quote rail and daily readout', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const asset = '06168.HK';
+  const rows = [{ asset, date: '2026-12-17', open: 9.805, high: 9.91, low: 9.605, close: 9.665, pre_close: 9.825 }];
+  const hub = createAssetDataHubController({ api: { request: async () => ({ rows, provider: 'ext_gjresearch' }) } });
+  await hub.activate({ asset });
+  await hub.loadWatchlistQuotes([asset], { refresh: true });
+  const dh = hub.state.data;
+  const model = assetWorkspaceModel({ section: 'assets', route: { asset, assetType: 'stock' },
+    assetState: { watchlistItems: [{ symbol: asset }] }, assetDataHubState: hub.state });
+  const metadata = { frequency: 'daily', assetIdentity: `stock:${asset}` };
+  const chart = createAssetChartController();
+  chart.configure(dh.klineRows, asset, metadata);
+  const readout = Object.fromEntries(chart.getViewModel().readout.items.map(item => [item.label, item.value]));
+  assert.deepEqual([model.terminalSnapshot.price, model.quoteMetrics[0].value, model.watchlistItems[0].price,
+    model.watchlistQuotesBySymbol[asset].price, readout['收']], Array(5).fill('9.665'));
+  assert.equal(buildF9ViewModel(dh).price, '9.665');
+  assert.equal(readout['幅'], '-1.63%（-0.16）');
+  assert.deepEqual([readout['开'], readout['高'], readout['低']], ['9.805', '9.91', '9.605']);
+  assert.match(renderMarketTerminal(dh.klineRows, { period: 'day' }, metadata), /9\.665/);
+  const rail = buildWindRailViewModel({ dh });
+  for (const cells of [rail.quoteCellsDual, rail.quoteCellsSingle, model.terminalSnapshot.quoteCells, model.windMetrics]) {
+    const values = Object.fromEntries(cells.map(cell => [cell.k ?? cell.label, cell.v ?? cell.value]));
+    assert.deepEqual(['昨收', '今开', '最高', '最低'].map(key => values[key]), ['9.825', '9.805', '9.91', '9.605']);
+  }
+});
+
+test('mixed watchlist keeps extra precision only for HK stock prices and changes', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbols = ['06168.HK', '600519.SH', 'BABA.US', 'HSCI.HI'];
+  const watchlistQuotes = Object.fromEntries(symbols.map(symbol => [symbol, { price: 9.665, yclose: 9.66 }]));
+  const model = assetWorkspaceModel({ section: 'assets', route: { asset: '600519.SH', assetType: 'stock' },
+    assetState: { watchlistItems: symbols.map(symbol => ({ symbol })) }, assetDataHubState: { watchlistQuotes } });
+  assert.equal(model.watchlistQuotesBySymbol['06168.HK'].change, '+0.005');
+  assert.deepEqual(symbols.map(symbol => model.watchlistQuotesBySymbol[symbol].price), ['9.665', '9.66', '9.66', '9.66']);
+});
+
+test('K-line price axis and crosshair retain HK stock thousandths only', () => {
+  const bars = enrichMarketBars(snapshot('06168.HK').klineRows);
+  for (const [assetIdentity, expected] of [['stock:06168.HK', '9.665'], ['stock:BABA.US', '9.66'], ['index:HSCI.HI', '9.66']]) {
+    const axis = buildMarketChartOption(bars, {}, { assetIdentity }).yAxis[0];
+    assert.equal(axis.axisLabel.formatter(9.665), expected);
+    assert.equal(axis.axisPointer.label.formatter({ value: 9.665 }), expected);
+    assert.equal(axis.axisLabel.formatter(10), '10.00');
+    assert.equal(axis.axisLabel.formatter(NaN), '—');
   }
 });

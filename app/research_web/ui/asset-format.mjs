@@ -39,6 +39,15 @@ export function assetPriceClass(value, previousClose) {
   return price === null || base === null || price <= 0 || base <= 0 ? '' : assetChangeClass(price - base);
 }
 
+// HK stocks can trade in thousandths. Keep the existing two-place minimum.
+const hkPrice = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: false,
+});
+export function formatAssetPrice(value, identity, fallback = n => n.toFixed(2)) {
+  return Number.isFinite(value) && typeof identity === 'string' && /^(?:stock:)?\d{4,5}\.HK$/i.test(identity)
+    ? hkPrice.format(value) : fallback(value);
+}
+
 // DataHub supplies exchange-local trading dates. Never interpret a date-only bar
 // as a UTC timestamp or infer a live trading session from the browser clock.
 export function overseasMarket(symbol) {
