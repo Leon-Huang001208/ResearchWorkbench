@@ -232,10 +232,10 @@ export function watchlistSymbol(item) {
   return normalizeAssetSymbol(code);
 }
 
-// Quotes use a padded symbol. Only an explicit HK stock key identifies the saved row to edit.
+// Quotes use a padded symbol. Keep explicit HK keys for edits, including non-stock entries that share a quote symbol.
 export function watchlistEditKey(item, symbol = watchlistSymbol(item)) {
   const key = String(item?.asset || item?.symbol || '').trim().toUpperCase();
-  return (item?.asset_type || item?.assetType) === 'stock' && /^(?!0+\.)\d{1,5}\.HK$/.test(key) ? key : symbol;
+  return /^(?!0+\.)\d{1,5}\.HK$/.test(key) ? key : symbol;
 }
 
 // Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.

@@ -937,11 +937,14 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
 
     // The detail star also represents membership, not a choice of a particular saved key.
     removed.length = 0;
+    const indexOnly = { id: 'index-only', name: '同码指数', items: [{ asset: '0700.HK', asset_type: 'index', name: '指数' }] };
+    const indexRow = assetWorkspaceModel({ assetState: { watchlists: [indexOnly] } }).watchlistItems[0];
     wb.paint({ ...baseShell, assets: {
       section: 'assets', accountNamespace: 'u1', symbol: '00700.HK', assetIdentity: '00700.HK',
       assetName: '腾讯控股', activeTopic: 'overview', topicTabs: [],
-      watchlists: [{ id: 'main', name: '旧组' }, { id: 'single', name: '单条' }],
-      watchlistItems: [...legacyRows, { ...legacyRows[0], listId: 'single', listName: '单条' }],
+      watchlists: [{ id: 'main', name: '旧组' }, { id: 'single', name: '单条' }, indexOnly, { id: 'mixed', name: '混合' }],
+      watchlistItems: [...legacyRows, { ...legacyRows[0], listId: 'single', listName: '单条' }, indexRow,
+        { ...indexRow, listId: 'mixed' }, { ...legacyRows[2], listId: 'mixed' }],
       onRemoveWatchlistItem: async (id, code) => { removed.push([id, code]); },
     } });
     await flush();
@@ -952,6 +955,13 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.deepEqual(removed, []);
     assert.match(container.querySelector('.asset-star-popover').textContent, /板块管理/);
+    starItems[2].click();
+    starItems[3].click();
+    await flush();
+    assert.deepEqual(removed, []);
+    assert.equal(indexRow.storedSymbol, '0700.HK');
+    assert.equal(starItems[2].getAttribute('aria-checked'), 'false');
+    assert.equal(starItems[3].getAttribute('aria-checked'), 'true');
     starItems[1].click();
     await flush();
     assert.deepEqual(removed, [['single', '700.HK']]);

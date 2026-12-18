@@ -1488,7 +1488,7 @@ test('F9 explains ambiguous HK removals without retrying or changing the list', 
   assert.deepEqual(messages, [warning]);
   // Another group has one local match, but the server reports a conflict after loading.
   assert.equal(await onToggleWatchlist({ watchlistId: 'stale', asset: route.asset, remove: true }), false);
-  assert.deepEqual(requests, [['DELETE', '/watchlists/stale/items/00700.HK']]);
+  assert.deepEqual(requests, [['DELETE', '/watchlists/stale/items/700.HK']]);
   assert.deepEqual(messages, [warning, warning]);
 });
 
@@ -1509,4 +1509,47 @@ test('F9 projects explicit HK stock aliases per list without rewriting stored it
   ]);
   assert.deepEqual(bridge.state.watchlists, original);
   assert.deepEqual(lists, original);
+});
+
+test('F9 refuses a stock alias shadowed by a non-stock exact key', async () => {
+  const requests = [];
+  const items = [{ asset: '700.HK', asset_type: 'stock' }, { asset: '00700.HK', asset_type: 'index' }];
+  const api = { watchlists: async () => ({ items: [{ id: 'mixed', items }] }),
+    request: async path => requests.push(path) };
+  const bridge = createAssetPageBridge({ api, getState: () => ({ route: { page: 'assets', asset: '00700.HK', assetType: 'stock' } }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  const removed = await bridge.getF9Props().onToggleWatchlist({ watchlistId: 'mixed', asset: '00700.HK', remove: true });
+  assert.deepEqual(requests, []);
+  assert.equal(removed, false);
+});
+
+test('watchlist reads ignore stale account results and superseded failures', async t => {
+  const previous = globalThis.__RWB_USER_ID__;
+  t.after(() => { if (previous === undefined) delete globalThis.__RWB_USER_ID__; else globalThis.__RWB_USER_ID__ = previous; });
+  globalThis.__RWB_USER_ID__ = 'first';
+  const listeners = {}, pending = [];
+  const api = { watchlists: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) };
+  const bridge = createAssetPageBridge({ api, document: { addEventListener(name, fn) { listeners[name] = fn; } },
+    getState: () => ({ route: { page: 'assets' } }), render() {}, safeLog() {} });
+  const refresh = listeners['rwb-watchlists-changed'];
+  const old = refresh({ detail: { account: 'first' } });
+  globalThis.__RWB_USER_ID__ = 'second';
+  const load = bridge.loadPersonal();
+  pending[1].resolve({ items: [{ id: 'new' }] });
+  await load;
+  pending[0].resolve({ items: [{ id: 'old' }] });
+  await old;
+  assert.deepEqual(bridge.state.watchlists, [{ id: 'new' }]);
+  const stale = bridge.loadPersonal();
+  const updated = refresh();
+  pending[3].resolve({ items: [{ id: 'latest' }] });
+  await updated;
+  pending[2].reject(new Error('stale'));
+  await stale;
+  assert.equal(bridge.state.errors.watchlists, undefined);
+  const late = refresh();
+  globalThis.__RWB_USER_ID__ = 'third';
+  pending[4].reject(new Error('old account'));
+  await late;
+  assert.equal(bridge.state.errors.watchlists, undefined);
 });

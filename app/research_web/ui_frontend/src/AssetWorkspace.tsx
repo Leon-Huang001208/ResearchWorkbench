@@ -382,6 +382,7 @@ function reorderListByTarget(
 
 interface WatchlistLiveItem {
   storedSymbol?: string;
+  storedAssetType?: string;
   pinyinAbbr?: string;
   navigationUnavailable?: string;
   quoteInfo?: string;
@@ -3028,14 +3029,20 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
   }
 
   const matchedWatchlistEntries = (watchlistItems as WatchlistLiveItem[]).filter((item) => item.symbol === symbol);
-  const starredKeys = new Map<string, Set<string>>();
+  const starredKeys = new Map<string, string>();
+  const ambiguousGroups = new Set<string>();
   for (const entry of matchedWatchlistEntries) {
     if (!entry.listId) continue;
-    const keys = starredKeys.get(entry.listId) || new Set<string>();
-    keys.add(entry.storedSymbol || entry.symbol);
-    starredKeys.set(entry.listId, keys);
+    if (entry.storedAssetType && entry.storedAssetType !== assetType) {
+      ambiguousGroups.add(entry.listId);
+      continue;
+    }
+    const key = entry.storedSymbol || entry.symbol;
+    const previousKey = starredKeys.get(entry.listId);
+    if (previousKey && previousKey !== key) ambiguousGroups.add(entry.listId);
+    starredKeys.set(entry.listId, key);
   }
-  const isInWatchlist = matchedWatchlistEntries.length > 0;
+  const isInWatchlist = starredKeys.size > 0 || matchedWatchlistEntries.some(entry => !entry.listId && (!entry.storedAssetType || entry.storedAssetType === assetType));
   const defaultWatchlistId = watchlists[0]?.id || '';
   const detailGroupCounts = new Map<string, number>();
   for (const item of watchlistItems as WatchlistLiveItem[]) {
@@ -3074,15 +3081,15 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
         {starMenuOpen ? (
           <div className="asset-star-popover" role="menu" aria-label="选择自选板块">
             <div className="asset-star-pop-head">加入自选板块</div>
-            {Array.from(starredKeys.values()).some(keys => keys.size > 1) ? (
-              <div className="asset-star-pop-head">重复记录请在「板块管理」按原代码移除</div>
+            {ambiguousGroups.size > 0 ? (
+              <div className="asset-star-pop-head">同码记录请在「板块管理」按原代码操作</div>
             ) : null}
             <div className="asset-star-pop-list">
               {watchlists.map((wl) => {
-                const keys = starredKeys.get(wl.id);
-                const checked = Boolean(keys);
-                const needsChoice = (keys?.size || 0) > 1;
-                const choiceMessage = '请在自选列表的「板块管理」按原代码移除';
+                const key = starredKeys.get(wl.id);
+                const checked = Boolean(key);
+                const needsChoice = ambiguousGroups.has(wl.id);
+                const choiceMessage = '请在自选列表的「板块管理」按原代码操作';
                 const count = detailGroupCounts.get(wl.id) ?? detailGroupCounts.get(wl.name) ?? 0;
                 const busy = starBusyId === wl.id;
                 return (
@@ -3098,7 +3105,7 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                       if (!symbol || busy || needsChoice) return;
                       setStarBusyId(wl.id);
                       const task = checked
-                        ? onRemoveWatchlistItem?.(wl.id, keys?.values().next().value || symbol)
+                        ? onRemoveWatchlistItem?.(wl.id, key || symbol)
                         : onAddWatchlistSymbol?.({
                             watchlistId: wl.id,
                             asset: symbol,
