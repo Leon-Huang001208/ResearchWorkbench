@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+国金港股公司资料和财报只接受有效普通股。`STATUS=101001000`、`SECURITYTYPE=ORD`、非临时代码且无有效退市日的记录才可关联公司。无合格记录但存在同代码资料时返回 `gjresearch_security_inactive_or_unsupported`。
+
 查询华源港股评分时，`get_quant_portfolios_signals` 接受 `view=ai_scores`、`model=score_hk` 和 `asset=00700.HK`。返回的 `S_INFO_WINDCODE` 为 `0700.HK`。评分查询遇到 MySQL 缺列或缺表时，检查 `data_success=false` 和 `limitations` 中的 `vendor_schema_invalid`，不能当作零分或无记录。未传日期时取表内最新交易日，详见[实测记录](overseas-source-audit.md#华源业绩会与财经日历)。
 
 `get_earnings_transcript` 显式使用 `source=zhiqiu` 查询业绩会时，来源处于静默时段会返回 HTTP 503 和 `quiet_hours`。此时无法判断有无纪要，请在开放时段再查。
