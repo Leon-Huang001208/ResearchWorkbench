@@ -646,6 +646,11 @@ a.rwb-news-item:hover .rwb-news-title {
   pointer-events: none;
 }
 
+/* Let history and results cover the floating assistant, below the command palette. */
+.rwb-global-quick-search:has(.rwb-gqs-popup.is-open) {
+  z-index: 245;
+}
+
 .rwb-gqs-popup {
   position: absolute;
   bottom: calc(100% + 1.875rem);

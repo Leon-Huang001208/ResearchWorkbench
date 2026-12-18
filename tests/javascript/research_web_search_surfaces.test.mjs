@@ -12,12 +12,23 @@ function rule(source, selector) {
   return source.slice(start, source.indexOf('}', start));
 }
 
+const z = (block) => Number(block.match(/z-index:\s*(\d+)/)?.[1]);
+
 test('command palette raises its topbar stacking context above the landing hero and dock', () => {
-  const z = (block) => Number(block.match(/z-index:\s*(\d+)/)?.[1]);
   const modal = z(rule(shell, '.topbar:has(> .rwb-cmdk-backdrop)'));
   const landing = css('ui_frontend/src/styles/batch4-research-depth.css');
   assert.ok(modal > z(rule(landing, '.asset-landing-hero')));
-  assert.ok(modal > z(rule(dock, '.rwb-global-quick-search')));
+  const quick = z(rule(dock, '.rwb-global-quick-search:has(.rwb-gqs-popup.is-open)'));
+  const floatingButton = z(rule(shell, '.rwb-harness-bridge'));
+  assert.ok(modal > quick && quick > floatingButton);
+  assert.ok(floatingButton > z(rule(dock, '.rwb-global-quick-search')));
+});
+
+test('expanded watchlist menu clears the F9 content layer', () => {
+  const react = css('ui_frontend/src/styles/asset-f9.css');
+  const layout = css('ui/asset-layout.css');
+  const menuBar = rule(react, '.rwb-asset-pinned-bar.is-inline-flow:has(.rwb-f9-star-pop)');
+  assert.ok(z(menuBar) > z(rule(layout, '.rwb-f9-layer')));
 });
 
 test('quick search history and results use an opaque theme surface', () => {

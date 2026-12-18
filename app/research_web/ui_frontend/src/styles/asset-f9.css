@@ -13,6 +13,11 @@
   z-index: var(--z-sticky, 100);
 }
 
+/* The sticky bar contains the menu and must clear the fixed F9 content layer. */
+.rwb-f9-react-root .rwb-asset-pinned-bar.is-inline-flow:has(.rwb-f9-star-pop) {
+  z-index: 165;
+}
+
 .rwb-f9-react-root .rwb-f9-price,
 .rwb-f9-react-root .rwb-f9-delta,
 .rwb-f9-react-root .rwb-f9-kv-v,
