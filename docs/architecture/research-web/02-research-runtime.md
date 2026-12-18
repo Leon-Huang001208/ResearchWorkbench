@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+`resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。
+
 DSH 的 `get_index_constituents` 接受 `YYYYMMDD` 或 `YYYY-MM-DD` 生效日。该字段仅进入 `arguments`，其他工具的回测截止时间仍要求带时区。
 
 `get_stock_consensus` 的 `expect` 视图在提交前校验单个六位代码。参数错误应修正标的，静默时段则待数据源恢复后重试。

@@ -1,5 +1,7 @@
 # Research Web 能力与平台证据
 
+Mac mini Native 的常驻停服预检已用隔离夹具验证部署、回滚和中断恢复的拒绝路径。该结果仅覆盖本机控制器行为，正式网关恢复、Docker 与 Windows、Linux 原生验收各自单独记录。
+
 > **2026-12-17 Windows 实测与 `fcntl` 兼容修复**：
 > - `scripts/setup_web.py` 已支持 `--pip-index-url`（默认 `https://pypi.org/simple`，强制 HTTPS 与 `--require-hashes`）。在公司 Windows 11 VDI（`WIN11-AI-0085`，检出 `681fafe0`，隔离到 `D:` 执行）实测确认：前后端构建与 90 个锁依赖镜像哈希安装全部通过，但该 VDI 虚拟 CPU 为 `AMD Phenom 9550`（缺 `x86-64-v2` / SSE4.2），导致官方 `numpy==2.5.3` win_amd64 wheel 导入报 `X86_V2` 硬件不兼容；同机测试轻量化独立数据桥 `scripts/rwb_data_bridge.py --mode standalone --check`（系统 `py -3.12` 与 `.venv` 均退出码 0、`numpy_imported=False`、`LocalQueryCache` 命中正常），证明非 `x86-64-v2` 办公 VDI 可通过独立数据桥接入；验证完毕后已清理 `D:\ResearchWorkbench`、`D:\rwb-home`、`D:\rwb-tmp`（释放 +1.42 GB）。
 > - GitHub `windows-2022` CI（[run 49977329825](https://github.com/Leon-Huang001208/ResearchWorkbench/actions/runs/49977329825)，`681fafe0`）在现代 CPU 上完成全部 90 个锁依赖与 `numpy`/`cjpy` 导入并暴露 3 处顶层 `import fcntl`（已于 PR #484 修复）。随后的 `windows-2022` 复验（[run 49991657520](https://github.com/Leon-Huang001208/ResearchWorkbench/actions/runs/49991657520)，`61bc2a82`）确认 `import app.research_web.main` 与固定 DSH 完整构建（355 客户端资产）全部通过，并在 PR #485/#486 合并 `setup_web.py` 的 `_npm_cli_executable()` 修复后完成了步骤 1–8 安装阶段。
