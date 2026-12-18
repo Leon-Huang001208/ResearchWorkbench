@@ -335,6 +335,15 @@ def upload_office(
         incoming = OfficeDocument(name, raw)
         latest = OfficeDocument(name, current)
         if base != revision and _digest(raw) != revision:
+            # Native saves can change formulas, embedded objects and master layouts that
+            # are absent from the web model. Never replay them as value-only edits.
+            base_index = max(i for i, v in enumerate(versions) if v["sha"] == base)
+            if any(v["origin"] == "office" for v in versions[base_index + 1 :]):
+                raise WorkflowError(
+                    "已有另一份 Office 回传，请下载最新版，核对公式和版式后重新关联",
+                    "office_native_conflict",
+                    409,
+                )
             original = OfficeDocument(
                 name,
                 _checked(
@@ -386,19 +395,19 @@ def submit(run_id: str, body: dict[str, str], request: Request):
             )
         for name in versions:
             raw = _current(manager, row, name)
-            if name.lower().endswith((".pptx", ".docx")):
-                items = OfficeDocument(name, raw).items.values()
-                fields = [
-                    i
-                    for i in items
-                    if i["kind"] == "text" and re.search(r"\{\{[^}]+\}\}", i["value"])
-                ]
-                if fields:
-                    raise WorkflowError(
-                        f"{name} 还有 {len(fields)} 处模板内容待填写，请搜索「{{{{」",
-                        "report_unfilled",
-                        409,
-                    )
+            items = OfficeDocument(name, raw).items.values()
+            fields = [
+                i
+                for i in items
+                if i["kind"] in {"text", "chart_text", "string"}
+                and re.search(r"\{\{[^}]+\}\}", i["value"])
+            ]
+            if fields:
+                raise WorkflowError(
+                    f"{name} 还有 {len(fields)} 处模板内容待填写，请搜索「{{{{」",
+                    "report_unfilled",
+                    409,
+                )
         if "html" in [fmt.value for fmt in manifest.delivery.formats] and "report.docx" in versions:
             doc = OfficeDocument("report.docx", _current(manager, row, "report.docx"))
             paragraphs = [
