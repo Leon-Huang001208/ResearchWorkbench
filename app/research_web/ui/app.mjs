@@ -3367,14 +3367,14 @@ root.addEventListener('keydown', (event) => {
   if (event.target.id === 'prompt' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); document.querySelector('#composer')?.requestSubmit(); }
   if (event.target.id === 'global-search' && ['ArrowDown', 'Enter'].includes(event.key)) {
     const first = document.querySelector('#global-search-results [data-global-result]');
-    if (first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus({ preventScroll: true }); }
+    if (first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus(); }
     return;
   }
   if (['ArrowUp', 'ArrowDown'].includes(event.key) && event.target.matches?.('[data-global-result]')) {
     const items = [...document.querySelectorAll('#global-search-results [data-global-result]')];
     const index = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
     const next = index < 0 ? document.querySelector('#global-search') : items[Math.min(index, items.length - 1)];
-    if (next) { event.preventDefault(); next.focus({ preventScroll: true }); }
+    if (next) { event.preventDefault(); next.focus(); }
     return;
   }
   if (event.key === 'Escape') {
