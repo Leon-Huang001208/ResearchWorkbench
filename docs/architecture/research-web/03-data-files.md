@@ -319,6 +319,8 @@ v3 journal记录static-gateway模式、实际primary、两份资格及三段blob
 
 网关升级仅新增私有 run/gateway-upgrade.json、birth-fence.json 及结果/恢复证据。owner.json 空槽的操作员占位是带inode/事务标记的目录，不伪造原生owner记录；原子no-replace发布，退休阶段持久化后只清理本事务对象。账号库只持EX查询并rollback，研究文件与模型设置不改写。
 
+启动清理失败的实例由原网关在内存中跟踪，不新增磁盘记录。原生进程认证失败诊断仅记录不匹配字段名和文件变化类别，不写入认证值、路径、进程号或文件标识。
+
 研究版本列表包括当前检查归档和同任务旧稿，is_current/quality_binding 区分当前与未绑定检查；旧稿不能继承新版本 passed。SDK sources 有界覆盖最多20上传加20已取得网页；GDP 投影保留原文 span、全文 SHA、期间、单位及初步/最终版本。没有数据迁移或报告改写。
 
 旧 payload 和 SDK 默认三格式保持兼容；允许网页取证的任务从首次空索引就统一 plan，独立 Python 仍用于计算/阅读/绘图。新增 calculations 只含id/operation/operands/decimal_places，sections以$计算id选择；数值、单位、引文、所有父来源、notes/coverage均由系统从实际观测构造。Host独立重读原始输入重算，派生scope绑定任务/配方/父观测，不能用模型副本或声明value认证。分析、缺口和跨版本可比性保留原检查。

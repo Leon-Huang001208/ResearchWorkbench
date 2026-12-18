@@ -93,6 +93,18 @@ class _Instance:
     generation: str = field(default_factory=lambda: uuid4().hex)
     last_activity_mono: float = field(default_factory=time.monotonic)
     last_activity_wall: float = field(default_factory=time.time)
+    auth_before_spawn: tuple[int, ...] | None = field(default=None, repr=False)
+
+
+def _auth_stamp(path: Path) -> tuple[int, ...] | None:
+    """Observation only. Never substitute metadata for credential validation."""
+    try:
+        item = path.lstat()
+    except FileNotFoundError:
+        return ()
+    except OSError:
+        return None
+    return item.st_dev, item.st_ino, item.st_ctime_ns
 
 
 def _directory(path: Path, *, create=True) -> None:
@@ -294,6 +306,8 @@ class RuntimePool:
         )
         self._lock = asyncio.Lock()
         self._instances: dict[str, _Instance] = {}
+        # Keep ownership and capacity until explicit stop/close proves retirement.
+        self._pending_cleanup: dict[str, _Instance] = {}
         self._hibernated_users: set[str] = set()
         self._plugin_frozen: set[str] = set()
         self._request_tickets: dict[str, set[str]] = {}
@@ -653,6 +667,8 @@ class RuntimePool:
             if self._closed or self._closing:
                 raise RuntimeErrorSafe("runtime_pool_closed")
             self._assert_pool()
+            if user in self._pending_cleanup:
+                raise RuntimeErrorSafe("runtime_start_cleanup_pending")
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
             if existing := self._instances.get(user):
@@ -665,11 +681,11 @@ class RuntimePool:
                     self.discovery_restoration[user] = {"status": "restored"}
                 self._ensure_reaper()
                 return existing.backend
-            if len(self._instances) >= self.config.max_instances:
+            if len(self._instances) + len(self._pending_cleanup) >= self.config.max_instances:
                 if not self.config.evict_lru_on_capacity:
                     raise RuntimeErrorSafe("runtime_capacity_exceeded")
                 await self._sweep_idle_locked()
-                if len(self._instances) >= self.config.max_instances:
+                if len(self._instances) + len(self._pending_cleanup) >= self.config.max_instances:
                     primary_id = self.primary_user_id or (
                         self.config.primary_storage.user_id
                         if self.config.primary_storage is not None
@@ -709,13 +725,16 @@ class RuntimePool:
             if self._closed or self._closing:
                 raise RuntimeErrorSafe("runtime_pool_closed")
             self._assert_pool()
+            if user in self._pending_cleanup:
+                raise RuntimeErrorSafe("runtime_start_cleanup_pending")
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
             entry = self._instances.get(user)
             if entry is None:
                 code = (
                     "runtime_capacity_exceeded"
-                    if len(self._instances) >= self.config.max_instances
+                    if len(self._instances) + len(self._pending_cleanup)
+                    >= self.config.max_instances
                     else "runtime_not_running"
                 )
                 log.info("multiuser_readonly_runtime_unavailable", code=code)
@@ -832,6 +851,7 @@ class RuntimePool:
                     runtime_port=runtime_port,
                 )
                 sockets[1].close()
+                entry.auth_before_spawn = _auth_stamp(state / "auth.json")
                 entry.children.append(self._spawn(specs.runtime.command, environment))
                 entry.backend = Backend(
                     entry.backend.url, entry.backend.key, entry.generation, entry.children[0].pid
@@ -866,12 +886,31 @@ class RuntimePool:
             return entry.backend
         except BaseException as exc:
             if entry is not None and record_owned:
+                self._pending_cleanup[user] = self._instances.pop(user)
                 cleanup = asyncio.create_task(self._dispose(entry))
                 try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:
-                    await cleanup
-                self._instances.pop(user, None)
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        await cleanup
+                except (Exception, asyncio.CancelledError) as failure:
+                    log.error(
+                        "multiuser_runtime_start_cleanup_failed",
+                        start_code=(
+                            exc.code if isinstance(exc, RuntimeErrorSafe) else type(exc).__name__
+                        ),
+                        cleanup_code=(
+                            failure.code
+                            if isinstance(failure, RuntimeErrorSafe)
+                            else type(failure).__name__
+                        ),
+                    )
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise exc from failure
+                    if isinstance(failure, (RuntimeErrorSafe, asyncio.CancelledError)):
+                        raise
+                    raise RuntimeErrorSafe("runtime_stop_unverified") from failure
+                del self._pending_cleanup[user]
             if isinstance(exc, (asyncio.CancelledError, RuntimeErrorSafe)):
                 raise
             log.warning("multiuser_runtime_start_failed", error_type=type(exc).__name__)
@@ -899,16 +938,36 @@ class RuntimePool:
             if entry.children[0].poll() is not None:
                 raise RuntimeErrorSafe("runtime_process_exited")
             try:
-                record = read_runtime_auth_record(entry.state / "auth.json")
+                auth = entry.state / "auth.json"
+                before = _auth_stamp(auth)
+                record = read_runtime_auth_record(auth)
                 expected = {
                     "authority": f"127.0.0.1:{port}",
                     "cwd": str(root / "runtime/work"),
                     "source_commit": PINNED_DSH_COMMIT,
                     "pid": entry.children[0].pid,
                 }
-                if not isinstance(record, dict) or any(
-                    record.get(key) != value for key, value in expected.items()
-                ):
+                mismatches = [
+                    key
+                    for key, value in expected.items()
+                    if not isinstance(record, dict) or record.get(key) != value
+                ]
+                if mismatches:
+                    observation = "unknown"
+                    if before and entry.auth_before_spawn is not None:
+                        after = _auth_stamp(auth)
+                        if after is not None:
+                            if before != after:
+                                observation = "changed_during_read"
+                            elif before == entry.auth_before_spawn:
+                                observation = "preexisting_unchanged"
+                            else:
+                                observation = "changed_since_spawn"
+                    log.warning(
+                        "multiuser_runtime_auth_identity_invalid",
+                        fields=mismatches,
+                        publication=observation,
+                    )
                     raise RuntimeErrorSafe("runtime_auth_identity_invalid")
                 if (
                     isinstance(record.get("version"), str)
@@ -1115,6 +1174,7 @@ class RuntimePool:
             RWB_TENANT_MANAGER_INSTANCE=self.instance,
             RWB_TENANT_USER=entry.user,
         )
+        entry.auth_before_spawn = _auth_stamp(entry.state / "auth.json")
         entry.children[0] = self._spawn(specs.runtime.command, environment)
         entry.backend = Backend(
             entry.backend.url, entry.backend.key, entry.generation, entry.children[0].pid
@@ -1272,6 +1332,13 @@ class RuntimePool:
                 "last_used_at": entry.last_activity_wall,
                 "idle_seconds": round(idle_seconds, 2),
             }
+        for user in self._pending_cleanup:
+            snapshots[user] = {
+                "runtime_status": "cleanup_pending",
+                "active_requests": 0,
+                "last_used_at": None,
+                "idle_seconds": None,
+            }
         for user in list(self._hibernated_users):
             if user not in snapshots:
                 snapshots[user] = {
@@ -1285,6 +1352,8 @@ class RuntimePool:
     async def hibernate_user(self, user_id: str) -> dict:
         user = self._user(user_id)
         async with self._lock:
+            if user in self._pending_cleanup:
+                raise RuntimeErrorSafe("runtime_start_cleanup_pending")
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
             entry = self._instances.get(user)
@@ -1312,17 +1381,18 @@ class RuntimePool:
             if user in self._plugin_frozen:
                 raise RuntimeErrorSafe("runtime_restart_deferred", 409)
             self._hibernated_users.discard(user)
-            if entry := self._instances.get(user):
+            owned = self._pending_cleanup if user in self._pending_cleanup else self._instances
+            if entry := owned.get(user):
                 cleanup = asyncio.create_task(self._dispose(entry))
                 try:
                     await asyncio.shield(cleanup)
                 except asyncio.CancelledError:
                     await cleanup
-                    del self._instances[user]
+                    del owned[user]
                     raise
                 except (OSError, ValueError) as exc:
                     raise RuntimeErrorSafe("runtime_stop_unverified") from exc
-                del self._instances[user]
+                del owned[user]
 
     def verify_tenant_key(self, user_id: str, provided_key: str) -> bool:
         if not isinstance(user_id, str) or not isinstance(provided_key, str) or not provided_key:
@@ -1354,16 +1424,17 @@ class RuntimePool:
 
     async def _close_owned(self) -> None:
         failures = []
-        for user, entry in list(self._instances.items()):
-            try:
-                await self._dispose(entry)
-                del self._instances[user]
-            except (RuntimeErrorSafe, OSError, ValueError) as exc:
-                failures.append(exc)
-                log.error(
-                    "multiuser_runtime_stop_failed",
-                    code=getattr(exc, "code", "runtime_stop_unverified"),
-                )
+        for owned in (self._instances, self._pending_cleanup):
+            for user, entry in list(owned.items()):
+                try:
+                    await self._dispose(entry)
+                    del owned[user]
+                except (RuntimeErrorSafe, OSError, ValueError) as exc:
+                    failures.append(exc)
+                    log.error(
+                        "multiuser_runtime_stop_failed",
+                        code=getattr(exc, "code", "runtime_stop_unverified"),
+                    )
         if failures:
             raise RuntimeErrorSafe("runtime_shutdown_incomplete")
         self._closed = True
