@@ -2,7 +2,7 @@
 
 用 `test_secondary_tenant_unconfigured_bridge_is_offline` 检查内部调用无权限时返回 403。已获授权的非主租户缺少必需的数据桥时返回 503 `local_data_bridge_offline`，不调用宿主适配器，也不透出底层异常。
 
-常驻预检发现 PID 缺失、不可访问或进程列表无效时会阻止首次停服。活跃 PID 可能已被复用，不能据此认定进程归属或清除记录。即使记录来自上次开机，进程缺失仍可能阻断切换，只有网关既有的跨开机校验流程可归档符合条件的记录。
+常驻预检发现 PID 缺失、不可访问或进程列表无效时会阻止首次停服。活跃 PID 可能已被复用，不能据此认定进程归属或清除记录。即使记录来自上次开机，进程缺失仍可能阻断切换，只有网关既有的跨开机校验流程可归档符合条件的记录。跨重启 `recover` 刷新 `server/resident.json` 绑定设备号时，严格校验 `lstat()` 非符号链接、`S_ISDIR`、`st_uid == os.getuid()`、`resolve() == absolute()` 且 `st_ino` 严格相等；任一不符均拒绝刷新保持 fail-closed，由 `test_restore_snapshot_refreshes_st_dev_across_reboot_only_when_inode_matches` 回归验证。
 
 运行 `research_web_public_data.test.mjs` 检查指数成分越界分页零 HTTP、有效日期仅进入业务参数、回测缺少独立时点时拒绝。
 
