@@ -83,9 +83,21 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 
 - **华源港股因子**　2026-12-18，登录开发 Web 调用 `get_quant_portfolios_signals`，传 `{"view":"ai_scores","model":"score_hk","limit":3}`，固定只读 MySQL。未指定日期时 `MAX(TRADE_DT)` 为 2026-09-23，样本为 8239.HK、2586.HK、2314.HK。指定当天的 0700.HK 和 9988.HK 各有一行，12-17 的 0700.HK 返回空。修复前同日 00700.HK 也返回空。[查询实现](../app/research_web/datahub/providers_quant_mysql.py) 仅在 `score_hk` 将 00700.HK、09988.HK 转为 0700.HK、9988.HK，保留 89988.HK 和原始返回字段 `S_INFO_WINDCODE`。修复后在开发端强制刷新，9 月 23 日腾讯、阿里的五位与四位查询分别同分且各一行，12 月 17 日 00700.HK 仍为空。连接提示 `tls_certificate_unverified`。未验证入库时点、全市场覆盖或美股模型，不可把预测分值当行情或当日已知信号。
 - **华源美股因子**　2026-12-18 通过同一开发 Web 的 `ai_scores` 强制刷新。`score_version5` 最新日 2026-12-16，AAPL.US 和 BABA.US 各返回 0 行。`pred_alpha`、`score_version5`、`score_v4_new` 各取首行，均为沪市代码，`score_1d` 首行无交易所后缀。当前模型白名单没有专用美股模型。这些样本不足以证明库中不存在美股。`scores` 读取 `FACTOR_VALUE` 时发生 MySQL 1054，不能推测其他列代表同一评分。`score_v4` 报 1146 缺表。`indextiming` 首行为沪市代码，最新日 12 月 17 日。8 个模型中 6 个返回样本，缺列或缺表按 `vendor_schema_invalid` 处理。
-- **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。12 月 18 日 02:37 在开发 Web 用 `source=zhiqiu`、`view=meeting` 查询「阿里巴巴 业绩」，静默时段原返回 500，修复后返回 `503 quiet_hours`。未获取会议编号，全文待核验。
+- **纪要**　按[公开纪要路由](../app/research_web/datahub/providers_public_phase2.py) 去掉市场后缀并转小写。[AAPL 列表](https://stockanalysis.com/stocks/aapl/transcripts/) 返回 Apple 标题与 `702819-q4-2026` 链接，详情 HTTP 403。BABA 列表 HTTP 404，09988 列表 HTTP 403。仅证明苹果有目录，未取得正文，不能从美股路径推断港股覆盖。12 月 18 日 02:37 在开发 Web 用 `source=zhiqiu`、`view=meeting` 查询「阿里巴巴 业绩」，静默时段原返回 500，修复后返回 `503 quiet_hours`。该次未取得会议编号。
 - **财报排期**　按[财经日历](../app/research_web/calendar_sources.py) 的 [百度接口](https://finance.pae.baidu.com/api/financecalendar?start_date=2026-12-10&end_date=2026-12-16&market=us&cate=report_time) 传 `cate=report_time`、`market=us` 或 `hk`，2026-12-10 至 16 日均返回 7 个日期块，含空列表。美股 12-10 有 COST 开市客“美东时间发布2027年一季报”，港股 12-11 有 02245 力勤资源。日期块数不能作公司数，排期不能作实际发布时间。Nasdaq 12-16 earnings 日历请求 15 秒超时。[Trading Economics](https://tradingeconomics.com/calendar) 返回 Economic Calendar 标题，仅验证页面可达。宏观日历、财报预计日、交易日及正式申报日应分开保存。
 - 同日 18:22 单独复测 BABA 年度利润表、年度指标和季度现金流，均返回 `openbb snapshot` 两期。保留首轮三次超时记录，单次复测不证明持续可用。
+
+### 知丘纪要样本
+
+2026-12-18 08:06–08:07（北京时间），在开发 Web 候选 `50ea4441` 以 `scope=market` 调用 `get_earnings_transcript`。指定 `source=zhiqiu`，用 `view=meeting` 和下表的 `query` 检索，核对标题后将 `doc_id` 作为 `report_id` 传给 `view=meeting_detail`。三条详情的标准化编号均与请求编号一致。上游缺少 `id` 时，[知丘适配器](../app/research_web/datahub/providers_zhiqiu.py) 会回填请求编号。本次未保存上游原始编号，无法仅凭编号确认文档身份。
+
+| query | 标题所指内容 | published_at（UTC+8） | 正文字符数 | 问答字符数 |
+|---|---|---|---:|---:|
+| `AAPL` | 苹果公司 2026 财年第四季度业绩电话会 | 2026-11-03 06:00 | 7928 | 3680 |
+| `阿里巴巴` | BABA.US、09988.HK 同一场 2026 年 9 月季度业绩电话会 | 2026-11-19 20:00 | 7259 | 2840 |
+| `00700.HK` | 腾讯控股 26Q3 券商点评 | 2026-11-19 08:00 | 10863 | 4412 |
+
+检索「苹果公司」也命中过苹果交割与郑糖期货的纪要。应结合详情标题、主体和会议类型判断归属。腾讯这条不计入公司业绩电话会。三条 `org` 均为空，`published_at` 可能取自会议时间，无法据此认定发行人原文或官方披露时点。样本只证明当前知丘权限下可按关键词读取详情，港美股 `asset` 自动路由及公开来源的正文仍待验证。
 
 ## 不复权日线与前收
 
