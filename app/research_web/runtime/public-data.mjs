@@ -174,7 +174,24 @@ function stableToolRequest(toolName, args, spec) {
   const refreshArg = Object.hasOwn(args, 'refresh') ? args.refresh : undefined;
   const purpose = Object.hasOwn(args, 'purpose') ? args.purpose : undefined;
   const quality = Object.hasOwn(args, 'quality') ? args.quality : undefined;
-  const asOf = Object.hasOwn(args, 'as_of') ? args.as_of : undefined;
+  // A constituent effective date is not a point-in-time policy cutoff.
+  const dateArg = Object.hasOwn(args, 'as_of') ? args.as_of : undefined;
+  const asOf = businessFieldSet.has('as_of') ? undefined : dateArg;
+  if (toolName === 'get_index_constituents') {
+    // The pinned DSH schema subset cannot express integer bounds.
+    for (const [key, max] of [['page', 9999], ['page_size', 500]]) {
+      if (Object.hasOwn(args, key) && (args[key] < 1 || args[key] > max)) {
+        throw Error(`Invalid constituent pagination: ${key} must be between 1 and ${max}`);
+      }
+    }
+    if (dateArg != null || (Object.hasOwn(args, 'view') && args.view === 'retrospective')) {
+      const date = dateArg?.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000') ||
+          !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+        throw Error('Invalid constituent effective date, expected YYYY-MM-DD or YYYYMMDD');
+      }
+    }
+  }
   if (source !== undefined && (typeof source !== 'string' || !/^[a-z0-9_]{1,64}$/.test(source))) {
     throw Error('Data source is not a registered identifier');
   }
