@@ -5,7 +5,7 @@
  * financials, profile, fundFlow, margin, news, announcements).
  */
 
-import { hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+import { formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -33,11 +33,6 @@ function toneVs(val, ref) {
   const r = toNum(ref);
   if (n === null || r === null || r <= 0 || n === r) return 'flat';
   return n > r ? 'up' : 'down';
-}
-
-function fmtPrice(val, digits = 2) {
-  const n = toNum(val);
-  return n === null ? '--' : n.toFixed(digits);
 }
 
 function fmtPct(val, { signed = true, digits = 2 } = {}) {
@@ -253,6 +248,10 @@ export function buildWindRailViewModel({
 } = {}) {
   if (!dh || dh.assetType !== 'stock') return null;
   const symbol = String(dh.symbol || '').toUpperCase();
+  const fmtPrice = value => {
+    const n = toNum(value);
+    return n === null ? '--' : formatAssetPrice(n, symbol);
+  };
   const quote = dh.quote || null;
   const market = overseasQuoteInfo(dh);
   const ob = market ? null : dh.orderBook || null;
@@ -854,7 +853,7 @@ function renderFinancialsHtml(vm, isDual) {
 }
 
 function renderProfileHtml(rows = [], isDual = true, profileDesc = '') {
-  const list = isDual ? rows : rows.filter((r) => r.k !== '最新财报').slice(0, 1);
+  const list = isDual ? rows : rows.filter((r) => r.k !== '最新财报').filter((r, i) => i === 0 || r.k === '行情来源');
   if (!list.length && !(isDual && profileDesc)) return '';
   const rowsHtml = list
     .map(

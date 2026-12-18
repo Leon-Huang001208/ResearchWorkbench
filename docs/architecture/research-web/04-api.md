@@ -2,7 +2,7 @@
 
 内部 `business-query` 的指数成分事后还原示例为 `arguments={"index":"HSCI.HI","view":"retrospective","as_of":"2024-12-09","page":2,"page_size":500}`。请求顶层不复制该日期。
 
-`get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。
+`get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。价格显示保留有效第三位，接口继续返回原始数值。
 
 `POST /api/research/data/tools/get_index_constituents/execute` 的 `arguments.view` 新增 `retrospective` 和 `etf_reference`。两种视图都禁止正式回测。
 
@@ -1155,3 +1155,5 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 > **2026-12-17（统一数据源配置与 Zero-Server-Secret 本机桥接路由）：新增 `GET /api/server/data-bridge/sources`、`GET/PUT/DELETE /api/server/data-bridge/sources/{source_id}/configuration` 与 `POST /api/server/data-bridge/sources/{source_id}/probe`（`multiuser/gateway.py` + `multiuser/data_bridge.py` + `scripts/rwb_data_bridge.py` v2.5.0）。非主用户与管理员共用同一套数据源目录投影与操作流，商业数据源凭据仅在网关内存瞬时转发并立刻清零（`ephemeral_secret=True`），写入用户本机 `~/.rwb-bridge/connections/<canonical>.json` 受保护存储；离线写/删/测源一律 fail-closed 返回 `409 local_data_bridge_offline`。**
 
 <!-- architecture-review {"group":"private-multiuser","structure":"unchanged","reason":"沿用既有 multiuser 网关与 LocalDataBridgeHub 内存长轮询通道新增 5 条 /api/server/data-bridge/sources* 路由及本机受保护配置命令，不新增独立进程、数据库表或服务端秘密存储，系统架构图拓扑保持不变。","diagrams":[]} -->
+
+F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时，读取日线的 `provider`，两者都缺失时省略行情来源行。

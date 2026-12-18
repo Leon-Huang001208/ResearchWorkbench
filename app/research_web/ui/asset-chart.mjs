@@ -1,6 +1,6 @@
 import {INDICATOR_IDS, INDICATOR_CATALOG, UNAVAILABLE_INDICATORS, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
 import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, activePresetIdFor, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
-import { formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
+import { formatAssetPrice, formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
 import { createRangeController } from './asset-range-controller.mjs';
@@ -1138,11 +1138,12 @@ function readout(bar, previous, metadata = {}) {
     ];
     return `<span class="asset-history-date"><strong>${e(bar.date)}</strong></span>${items.map(([label, value, tone]) => `<span>${e(label)} <strong${tone ? ` class="${tone}"` : ''}>${e(value)}</strong></span>`).join('')}`;
   }
-  const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount)}）`;
+  const price = value => formatAssetPrice(value, metadata.assetIdentity ?? metadata.asset, fmt);
+  const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${price(changeAmount)}）`;
   const amplitude = base && bar.validOHLC ? (bar.high - bar.low) / base * 100 : null;
   const volumeUnit = fieldUnit(metadata, 'volume') || '源单位'; const amountUnit = fieldUnit(metadata, 'amount') || fieldUnit(metadata, 'turnover') || '源单位';
   const volumeNote = typeof metadata.assetIdentity === 'string' && /^stock:\d{6}\.(?:SH|SZ|BJ)$/i.test(metadata.assetIdentity) && /股$/.test(volumeUnit) ? '成交量（手；1手=100股，仅展示换算）' : `成交量（${volumeUnit}；不推测未知单位）`;
-  const values = [['收', fmt(bar.close), assetPriceClass(bar.close, base)], ['幅', movement, assetChangeClass(change)], ['开', fmt(bar.open), assetPriceClass(bar.open, base)], ['高', fmt(bar.high), assetPriceClass(bar.high, base)], ['低', fmt(bar.low), assetPriceClass(bar.low, base)], ['均', fmt(bar.vwap), assetPriceClass(bar.vwap, base)], ['量', formatAssetVolume(bar.volume, volumeUnit === '源单位' ? '' : volumeUnit, metadata.assetIdentity, { compact: true }), '', volumeNote], ['换', bar.turnover_rate_pct === null ? '—' : `${fmt(bar.turnover_rate_pct)}%`], ['振', amplitude === null ? '—' : `${fmt(amplitude)}%`], ['额', formatAssetMagnitude(bar.amount, amountUnit === '源单位' ? '' : amountUnit, '', { compact: true }), '', `成交额（${amountUnit}）`]];
+  const values = [['收', price(bar.close), assetPriceClass(bar.close, base)], ['幅', movement, assetChangeClass(change)], ['开', price(bar.open), assetPriceClass(bar.open, base)], ['高', price(bar.high), assetPriceClass(bar.high, base)], ['低', price(bar.low), assetPriceClass(bar.low, base)], ['均', price(bar.vwap), assetPriceClass(bar.vwap, base)], ['量', formatAssetVolume(bar.volume, volumeUnit === '源单位' ? '' : volumeUnit, metadata.assetIdentity, { compact: true }), '', volumeNote], ['换', bar.turnover_rate_pct === null ? '—' : `${fmt(bar.turnover_rate_pct)}%`], ['振', amplitude === null ? '—' : `${fmt(amplitude)}%`], ['额', formatAssetMagnitude(bar.amount, amountUnit === '源单位' ? '' : amountUnit, '', { compact: true }), '', `成交额（${amountUnit}）`]];
   const barEvents = findEventsForBar(bar, metadata);
   const eventPill = barEvents.length
     ? `<span class="asset-event-pill" title="${e(barEvents.map((ev) => `${ev.date} ${ev.title}`).join('\n'))}">${barEvents.some((ev) => ev.kind === 'earnings') ? '财报' : '公告'}: ${e(String(barEvents[0].title || '').slice(0, 22))}${barEvents[0].title?.length > 22 ? '…' : ''}${barEvents.length > 1 ? ` +${barEvents.length - 1}` : ''}</span>`
@@ -1695,6 +1696,7 @@ export function buildTimeshareChartOption(timeline = {}, state = {}, metadata = 
 
 /** One price grid and exactly the enabled lower panels; all axes share a range. */
 export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, chip = null) {
+  const axisPrice = value => formatAssetPrice(finite(value), metadata.assetIdentity ?? metadata.asset, priceFmt);
   const palette = chartTheme(theme); const layout = chartLayout(state); const panels = layout.panels;
   bars = calculatePanelIndicators(bars, state.indicatorSettings);
   const range = rangeFor(bars.length, state);
@@ -2011,7 +2013,7 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
   const axisStyle = { axisLine: { onZero: false, lineStyle: { color: palette.grid } }, axisTick: { show: false }, splitLine: { show: false }, min: 'dataMin', max: 'dataMax' };
   return { backgroundColor: 'transparent', animation: false, legend: { show: false, selected }, tooltip: { trigger: 'axis', showContent: false, axisPointer: { type: 'cross', crossStyle: { color: palette.muted } }, backgroundColor: palette.surface, borderColor: palette.grid, textStyle: { color: palette.text, fontSize: 12 }, formatter: params => { const index = params?.[0]?.dataIndex; return index === undefined ? '' : readout(bars[index], bars[index - 1], metadata); } }, axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: palette.muted }, label: { backgroundColor: palette.surface, color: palette.text } }, graphic: panelLabels(bars[selectedIndex(bars, state)], palette, state, metadata), grid: layout.grid,
     xAxis: layout.grid.map((grid, index) => ({ ...axisStyle, type: 'category', gridIndex: index, data: dates, boundaryGap: true, axisPointer: { label: { show: index === axes.length - 1 } }, axisLabel: { ...(metadata.minute_k ? {formatter: value => `${value.slice(5,10)} ${value.slice(11,16)}`} : {}), show: index === axes.length - 1, color: palette.muted, fontSize: 12, hideOverlap: true } })),
-    yAxis: layout.grid.map((grid, index) => { const id = panels[index - 1]; const bounds = index === 0 ? { min: domain[0], max: domain[1] } : panelDomain(id, bars, state); return { scale: !['rsi','wr','dmi'].includes(id), gridIndex: index, position: 'right', ...bounds, splitNumber: index === 0 ? 4 : 2, axisLabel: { color: palette.muted, fontSize: 12, formatter: index === 0 ? priceFmt : ['volume','obv'].includes(id) ? value => volumeTick(value, metadata) : ['rsi','wr','dmi','kdj'].includes(id) ? undefined : subAxisFmt }, ...(index === 0 ? { axisPointer: { label: { formatter: params => priceFmt(params.value) } } } : {}), axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: id !== 'volume', lineStyle: { color: palette.grid } }, splitArea: { show: false } }; }),
+    yAxis: layout.grid.map((grid, index) => { const id = panels[index - 1]; const bounds = index === 0 ? { min: domain[0], max: domain[1] } : panelDomain(id, bars, state); return { scale: !['rsi','wr','dmi'].includes(id), gridIndex: index, position: 'right', ...bounds, splitNumber: index === 0 ? 4 : 2, axisLabel: { color: palette.muted, fontSize: 12, formatter: index === 0 ? axisPrice : ['volume','obv'].includes(id) ? value => volumeTick(value, metadata) : ['rsi','wr','dmi','kdj'].includes(id) ? undefined : subAxisFmt }, ...(index === 0 ? { axisPointer: { label: { formatter: params => axisPrice(params.value) } } } : {}), axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: id !== 'volume', lineStyle: { color: palette.grid } }, splitArea: { show: false } }; }),
     dataZoom: [{ type: 'inside', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }, { type: 'slider', xAxisIndex: axes, startValue: range.start, endValue: Math.max(0, range.end - 1), filterMode: 'none', height: layout.viewportLocked ? 14 : 18, bottom: 2, left: 8, right: 54, showDetail: false, borderColor: palette.grid, backgroundColor: 'transparent', fillerColor: palette.selected, dataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.grid } }, selectedDataBackground: { lineStyle: { color: palette.muted }, areaStyle: { color: palette.selected } }, handleStyle: { color: palette.muted, borderColor: palette.surface }, moveHandleStyle: { color: palette.muted }, emphasis: { handleStyle: { color: palette.text }, moveHandleStyle: { color: palette.text } }, textStyle: { color: palette.muted, fontSize: 12 } }], series };
 }
 
@@ -2097,18 +2099,19 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       ];
       return { mode: 'line', dateText: String(bar.date || ''), items };
     }
-    const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount)}）`;
+    const price = value => formatAssetPrice(value, metadata.assetIdentity ?? metadata.asset, fmt);
+    const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%（${changeAmount > 0 ? '+' : ''}${price(changeAmount)}）`;
     const amplitude = base && bar.validOHLC ? (bar.high - bar.low) / base * 100 : null;
     const volumeUnit = fieldUnit(metadata, 'volume') || '源单位';
     const amountUnit = fieldUnit(metadata, 'amount') || fieldUnit(metadata, 'turnover') || '源单位';
     const volumeNote = typeof metadata.assetIdentity === 'string' && /^stock:\d{6}\.(?:SH|SZ|BJ)$/i.test(metadata.assetIdentity) && /股$/.test(volumeUnit) ? '成交量（手；1手=100股，仅展示换算）' : `成交量（${volumeUnit}；不推测未知单位）`;
     const items = [
-      { label: '收', value: fmt(bar.close), tone: assetPriceClass(bar.close, base) },
+      { label: '收', value: price(bar.close), tone: assetPriceClass(bar.close, base) },
       { label: '幅', value: movement, tone: assetChangeClass(change) },
-      { label: '开', value: fmt(bar.open), tone: assetPriceClass(bar.open, base) },
-      { label: '高', value: fmt(bar.high), tone: assetPriceClass(bar.high, base) },
-      { label: '低', value: fmt(bar.low), tone: assetPriceClass(bar.low, base) },
-      { label: '均', value: fmt(bar.vwap), tone: assetPriceClass(bar.vwap, base) },
+      { label: '开', value: price(bar.open), tone: assetPriceClass(bar.open, base) },
+      { label: '高', value: price(bar.high), tone: assetPriceClass(bar.high, base) },
+      { label: '低', value: price(bar.low), tone: assetPriceClass(bar.low, base) },
+      { label: '均', value: price(bar.vwap), tone: assetPriceClass(bar.vwap, base) },
       { label: '量', value: formatAssetVolume(bar.volume, volumeUnit === '源单位' ? '' : volumeUnit, metadata.assetIdentity, { compact: true }), tone: '', title: volumeNote },
       { label: '换', value: bar.turnover_rate_pct === null ? '—' : `${fmt(bar.turnover_rate_pct)}%`, tone: '' },
       { label: '振', value: amplitude === null ? '—' : `${fmt(amplitude)}%`, tone: '' },

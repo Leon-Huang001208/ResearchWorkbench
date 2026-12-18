@@ -1,6 +1,6 @@
 # 九个研究组合包的前端消费
 
-组合包抽屉中的历史结论沿用原执行版本。对照资产页港股日涨跌时，应核对交易日、来源与公司行动，避免用当前报价改写历史结论。
+组合包抽屉中的历史结论沿用原执行版本。对照资产页港股日涨跌时，应核对交易日、来源、价格精度与公司行动，避免用当前报价改写历史结论。
 
 当前合并基线同时保留资产观察的股票 CSV 导入组件与组合包抽屉；Mac 安装静态资源核对同时包含 `watchlist-import.mjs` 和 `pack-ui.mjs`。两者共用原账户与会话边界，浏览、准备及导入不触发研究发送，安装资源一致性不代表模型执行或包质量通过。
 
@@ -66,3 +66,5 @@ Host `pack_catalog.ui_methods` 是从固定方法合同派生的只读表单投�
 验证入口：`tests/javascript/research_web_packs_ui.test.mjs`、`tests/research_web/test_pack_ui_projection.py`、`tests/e2e/research_web_packs_real_backend.mjs`。后者使用全新临时账号、真实 Host 与合成快照，拒绝非 loopback 网络；真实模型 NOT_RUN，截图始终标识合成验收材料。
 
 2026-11-26 列表键盘导航收尾：资产搜索下拉的垂直导航与发现抽屉的 Tab 焦点陷阱改为调用共享工具（`list-keynav.mjs`、`focus-trap.mjs`），键位落点与原实现逐项等价，本模块的业务逻辑、数据与接口未变。
+
+从抽屉跳转到港美个股时，F9 显示当前行情提供方，历史运行使用的来源仍查执行记录。
