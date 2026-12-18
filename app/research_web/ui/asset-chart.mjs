@@ -1,6 +1,6 @@
 import {INDICATOR_IDS, INDICATOR_CATALOG, UNAVAILABLE_INDICATORS, DEFAULT_FAVORITES, INDICATOR_RULES, normalizeIndicatorSettings, normalizeFavorites, calculatePanelIndicators, indicatorSeries, indicatorTitle, panelField} from './asset-indicator-library.mjs';
 import {indicatorStrip, indicatorManager, indicatorParameterForm, readStoredChartPresets, writeStoredChartPresets, activePresetIdFor, CHART_PRESETS_STORAGE_KEY} from './asset-panel-manager.mjs';
-import { formatAssetPrice, formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
+import { barCurrency, comparablePreviousClose, formatAssetPrice, formatAssetMagnitude, formatAssetVolume, assetPriceClass, assetChangeClass } from './asset-format.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
 import { createRangeController } from './asset-range-controller.mjs';
@@ -417,82 +417,105 @@ export function computeVolumeAnomalies(bars = [], { window = 20, ratioThreshold 
   return out.length > 40 ? out.slice(-40) : out;
 }
 
+// Keep original chart indices. A missing currency alone does not start a new run.
+function* priceRanges(bars) {
+  let start = 0, known = '';
+  for (let i = 0; i < bars.length; i++) {
+    const bar = bars[i];
+    const currency = barCurrency(bar);
+    const gap = !bar?.validOHLC || bar.gap || bar.mixedCurrency;
+    if (gap || bar.currencyBreak || (known && currency && known !== currency)) {
+      if (i > start) yield [start, i];
+      start = gap ? i + 1 : i;
+      known = '';
+    }
+    if (!gap && currency) known = currency;
+  }
+  if (start < bars.length) yield [start, bars.length];
+}
+
 export function computePlatformBreakouts(
   bars = [],
   { lookback = 20, maxAmplitudePct = 18, maxDriftPct = 14, volConfirmRatio = 1.3, cooldown = 10 } = {},
 ) {
   if (!Array.isArray(bars) || bars.length <= lookback) return [];
   const out = [];
-  let lastUpIdx = -cooldown - 1;
-  let lastDownIdx = -cooldown - 1;
-  for (let i = lookback; i < bars.length; i += 1) {
-    const cur = bars[i];
-    const prev = bars[i - 1];
-    if (!cur?.validOHLC || !prev?.validOHLC) continue;
-    let boxHigh = -Infinity;
-    let boxLow = Infinity;
-    let volSum = 0;
-    let volCount = 0;
-    for (let j = i - lookback; j < i; j += 1) {
-      const h = finite(bars[j]?.high);
-      const l = finite(bars[j]?.low);
-      const v = finite(bars[j]?.volume);
-      if (h !== null && h > boxHigh) boxHigh = h;
-      if (l !== null && l < boxLow) boxLow = l;
-      if (v !== null && v > 0) {
-        volSum += v;
-        volCount += 1;
+  for (const [start, end] of priceRanges(bars)) {
+    scanBox(start, end);
+  }
+  return out.slice(-12);
+
+  function scanBox(start, end) {
+    let lastUpIdx = -cooldown - 1;
+    let lastDownIdx = -cooldown - 1;
+    for (let i = start + lookback; i < end; i += 1) {
+      const cur = bars[i];
+      const prev = bars[i - 1];
+      if (!cur?.validOHLC || !prev?.validOHLC) continue;
+      let boxHigh = -Infinity;
+      let boxLow = Infinity;
+      let volSum = 0;
+      let volCount = 0;
+      for (let j = i - lookback; j < i; j += 1) {
+        const h = finite(bars[j]?.high);
+        const l = finite(bars[j]?.low);
+        const v = finite(bars[j]?.volume);
+        if (h !== null && h > boxHigh) boxHigh = h;
+        if (l !== null && l < boxLow) boxLow = l;
+        if (v !== null && v > 0) {
+          volSum += v;
+          volCount += 1;
+        }
+      }
+      if (!Number.isFinite(boxHigh) || !Number.isFinite(boxLow) || boxLow <= 0 || boxHigh <= boxLow) continue;
+      const amplitudePct = ((boxHigh - boxLow) / boxLow) * 100;
+      if (amplitudePct > maxAmplitudePct) continue;
+      const startClose = finite(bars[i - lookback]?.close);
+      const endClose = finite(prev.close);
+      if (startClose !== null && endClose !== null) {
+        const driftPct = (Math.abs(endClose - startClose) / boxLow) * 100;
+        if (driftPct > maxDriftPct) continue;
+      }
+      const avgVol = volCount > 0 ? volSum / volCount : 0;
+      const curVol = finite(cur.volume);
+      const volRatio = avgVol > 0 && curVol !== null && curVol > 0 ? Number((curVol / avgVol).toFixed(2)) : null;
+      const volConfirmed = volRatio !== null && volRatio >= volConfirmRatio;
+
+      if (cur.close > boxHigh && prev.close <= boxHigh && i - lastUpIdx >= cooldown) {
+        lastUpIdx = i;
+        out.push({
+          barIndex: i,
+          boxStartIdx: i - lookback,
+          boxEndIdx: i - 1,
+          date: String(cur.date || '').slice(0, 10),
+          kind: 'break_up',
+          level: Number(boxHigh.toFixed(2)),
+          boxHigh: Number(boxHigh.toFixed(2)),
+          boxLow: Number(boxLow.toFixed(2)),
+          amplitudePct: Number(amplitudePct.toFixed(1)),
+          volRatio,
+          volConfirmed,
+          y: finite(cur.high) ?? cur.close,
+        });
+      } else if (cur.close < boxLow && prev.close >= boxLow && i - lastDownIdx >= cooldown) {
+        lastDownIdx = i;
+        out.push({
+          barIndex: i,
+          boxStartIdx: i - lookback,
+          boxEndIdx: i - 1,
+          date: String(cur.date || '').slice(0, 10),
+          kind: 'break_down',
+          level: Number(boxLow.toFixed(2)),
+          boxHigh: Number(boxHigh.toFixed(2)),
+          boxLow: Number(boxLow.toFixed(2)),
+          amplitudePct: Number(amplitudePct.toFixed(1)),
+          volRatio,
+          volConfirmed,
+          y: finite(cur.low) ?? cur.close,
+        });
       }
     }
-    if (!Number.isFinite(boxHigh) || !Number.isFinite(boxLow) || boxLow <= 0 || boxHigh <= boxLow) continue;
-    const amplitudePct = ((boxHigh - boxLow) / boxLow) * 100;
-    if (amplitudePct > maxAmplitudePct) continue;
-    const startClose = finite(bars[i - lookback]?.close);
-    const endClose = finite(prev.close);
-    if (startClose !== null && endClose !== null) {
-      const driftPct = (Math.abs(endClose - startClose) / boxLow) * 100;
-      if (driftPct > maxDriftPct) continue;
-    }
-    const avgVol = volCount > 0 ? volSum / volCount : 0;
-    const curVol = finite(cur.volume);
-    const volRatio = avgVol > 0 && curVol !== null && curVol > 0 ? Number((curVol / avgVol).toFixed(2)) : null;
-    const volConfirmed = volRatio !== null && volRatio >= volConfirmRatio;
-
-    if (cur.close > boxHigh && prev.close <= boxHigh && i - lastUpIdx >= cooldown) {
-      lastUpIdx = i;
-      out.push({
-        barIndex: i,
-        boxStartIdx: i - lookback,
-        boxEndIdx: i - 1,
-        date: String(cur.date || '').slice(0, 10),
-        kind: 'break_up',
-        level: Number(boxHigh.toFixed(2)),
-        boxHigh: Number(boxHigh.toFixed(2)),
-        boxLow: Number(boxLow.toFixed(2)),
-        amplitudePct: Number(amplitudePct.toFixed(1)),
-        volRatio,
-        volConfirmed,
-        y: finite(cur.high) ?? cur.close,
-      });
-    } else if (cur.close < boxLow && prev.close >= boxLow && i - lastDownIdx >= cooldown) {
-      lastDownIdx = i;
-      out.push({
-        barIndex: i,
-        boxStartIdx: i - lookback,
-        boxEndIdx: i - 1,
-        date: String(cur.date || '').slice(0, 10),
-        kind: 'break_down',
-        level: Number(boxLow.toFixed(2)),
-        boxHigh: Number(boxHigh.toFixed(2)),
-        boxLow: Number(boxLow.toFixed(2)),
-        amplitudePct: Number(amplitudePct.toFixed(1)),
-        volRatio,
-        volConfirmed,
-        y: finite(cur.low) ?? cur.close,
-      });
-    }
   }
-  return out.length > 12 ? out.slice(-12) : out;
 }
 
 /** Standard Chanlun centers (中枢): price overlap [ZD, ZG] of 3 consecutive strokes. */
@@ -544,11 +567,22 @@ export function computeChartMorphology(bars = [], { cooldown = 6 } = {}) {
   const empty = { candlePatterns: [], structurePatterns: [] };
   if (!Array.isArray(bars) || bars.length < 8) return empty;
 
+  const candlePatterns = [], structurePatterns = [];
+  for (const [start, end] of priceRanges(bars)) {
+    if (end - start < 8) continue;
+    const patterns = morphologyInRange(bars, start, end, cooldown);
+    candlePatterns.push(...patterns.candlePatterns);
+    structurePatterns.push(...patterns.structurePatterns);
+  }
+  return { candlePatterns: candlePatterns.slice(-24), structurePatterns: structurePatterns.slice(-4) };
+}
+
+function morphologyInRange(bars, start, end, cooldown) {
   const candlePatterns = [];
   let lastBullIdx = -cooldown - 1;
   let lastBearIdx = -cooldown - 1;
 
-  for (let i = 5; i < bars.length; i += 1) {
+  for (let i = start + 5; i < end; i += 1) {
     const cur = bars[i];
     const prev = bars[i - 1];
     const prev2 = bars[i - 2];
@@ -669,7 +703,7 @@ export function computeChartMorphology(bars = [], { cooldown = 6 } = {}) {
   }
 
   // Swing structural patterns from strict Chanlun pivots
-  const pivots = computeChanlunStrokes(bars);
+  const pivots = strokesInRange(bars, start, end);
   const structurePatterns = [];
   const usedUntilIdx = { value: -1 };
 
@@ -777,9 +811,17 @@ export function computeChartMorphology(bars = [], { cooldown = 6 } = {}) {
 
 export function computeChanlunStrokes(bars = []) {
   if (!Array.isArray(bars) || bars.length < 7) return [];
+  // A flat pivot list can only represent one connected stroke sequence.
+  let latest;
+  for (const range of priceRanges(bars)) latest = range;
+  return latest && latest[1] === bars.length ? strokesInRange(bars, ...latest) : [];
+}
+
+function strokesInRange(bars, start, end) {
+  if (end - start < 7) return [];
   // Step 1: K-line containment merging
   const merged = [];
-  for (let i = 0; i < bars.length; i += 1) {
+  for (let i = start; i < end; i += 1) {
     const b = bars[i];
     if (!b?.validOHLC) continue;
     const h = finite(b.high);
@@ -1124,7 +1166,7 @@ function readout(bar, previous, metadata = {}) {
     }
     return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
   }
-  const base = finite(bar.sessionReferenceClose) ?? finite(previous?.close); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
+  const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous)); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
   const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
   if (metadata.chartMode === 'line') {
     const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
@@ -1849,96 +1891,98 @@ export function buildMarketChartOption(bars, state = {}, metadata = {}, theme, c
     });
   }
   if (metadata.showChanlunStroke && !isLineMode) {
-    const pivots = computeChanlunStrokes(bars);
-    if (pivots.length >= 2) {
-      const strokeColor = isLightMode ? '#b45309' : '#facc15';
-      const centers = computeChanlunCenters(pivots);
-      const centerAreas = centers.map((c) => [
-        {
-          name: `中枢 ${c.zd}-${c.zg}`,
-          xAxis: c.startIdx,
-          yAxis: c.zd,
-          itemStyle: {
-            color: isLightMode ? 'rgba(180, 83, 9, 0.08)' : 'rgba(250, 204, 21, 0.08)',
-            borderColor: isLightMode ? 'rgba(180, 83, 9, 0.42)' : 'rgba(250, 204, 21, 0.38)',
-            borderWidth: 1,
-            borderType: 'solid',
+    for (const [start, end] of priceRanges(bars)) {
+      const pivots = strokesInRange(bars, start, end);
+      if (pivots.length >= 2) {
+        const strokeColor = isLightMode ? '#b45309' : '#facc15';
+        const centers = computeChanlunCenters(pivots);
+        const centerAreas = centers.map((c) => [
+          {
+            name: `中枢 ${c.zd}-${c.zg}`,
+            xAxis: c.startIdx,
+            yAxis: c.zd,
+            itemStyle: {
+              color: isLightMode ? 'rgba(180, 83, 9, 0.08)' : 'rgba(250, 204, 21, 0.08)',
+              borderColor: isLightMode ? 'rgba(180, 83, 9, 0.42)' : 'rgba(250, 204, 21, 0.38)',
+              borderWidth: 1,
+              borderType: 'solid',
+            },
+            label: {
+              show: true,
+              position: 'insideTopRight',
+              color: strokeColor,
+              fontSize: 9,
+              fontWeight: 500,
+              distance: 3,
+            },
           },
+          { xAxis: c.endIdx, yAxis: c.zg },
+        ]);
+        const labelStartIdx = Math.max(0, pivots.length - 6);
+        const pivotData = pivots.map((p, idx) => ({
+          value: [p.barIndex, p.price],
           label: {
-            show: true,
-            position: 'insideTopRight',
+            show: idx >= labelStartIdx,
+            position: p.type === 'top' ? 'top' : 'bottom',
+            distance: 4,
+            formatter: p.price.toFixed(2),
             color: strokeColor,
             fontSize: 9,
-            fontWeight: 500,
-            distance: 3,
+            fontWeight: 600,
           },
-        },
-        { xAxis: c.endIdx, yAxis: c.zg },
-      ]);
-      const labelStartIdx = Math.max(0, pivots.length - 6);
-      const pivotData = pivots.map((p, idx) => ({
-        value: [p.barIndex, p.price],
-        label: {
-          show: idx >= labelStartIdx,
-          position: p.type === 'top' ? 'top' : 'bottom',
-          distance: 4,
-          formatter: p.price.toFixed(2),
-          color: strokeColor,
-          fontSize: 9,
-          fontWeight: 600,
-        },
-      }));
-      series.push({
-        id: 'asset-kline-chanlun',
-        name: '缠论笔',
-        type: 'line',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: pivotData,
-        smooth: false,
-        connectNulls: true,
-        symbol: 'circle',
-        symbolSize: 5,
-        lineStyle: { width: 1.8, color: strokeColor, type: 'solid' },
-        itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
-        ...(centerAreas.length ? { markArea: { silent: true, animation: false, data: centerAreas } } : {}),
-        z: 6,
-      });
-      // Unfinished tail stroke (dashed) from last confirmed pivot to latest extreme bar
-      const lastPivot = pivots[pivots.length - 1];
-      if (bars.length - 1 - lastPivot.barIndex >= 3) {
-        let extIdx = -1;
-        let extPrice = lastPivot.type === 'top' ? Infinity : -Infinity;
-        for (let k = lastPivot.barIndex + 1; k < bars.length; k += 1) {
-          const b = bars[k];
-          if (!b?.validOHLC) continue;
-          if (lastPivot.type === 'top' && finite(b.low) !== null && b.low < extPrice) {
-            extPrice = b.low;
-            extIdx = k;
-          } else if (lastPivot.type === 'bottom' && finite(b.high) !== null && b.high > extPrice) {
-            extPrice = b.high;
-            extIdx = k;
+        }));
+        series.push({
+          id: end === bars.length ? 'asset-kline-chanlun' : `asset-kline-chanlun-${start}`,
+          name: '缠论笔',
+          type: 'line',
+          xAxisIndex: 0,
+          yAxisIndex: 0,
+          data: pivotData,
+          smooth: false,
+          connectNulls: true,
+          symbol: 'circle',
+          symbolSize: 5,
+          lineStyle: { width: 1.8, color: strokeColor, type: 'solid' },
+          itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
+          ...(centerAreas.length ? { markArea: { silent: true, animation: false, data: centerAreas } } : {}),
+          z: 6,
+        });
+        // Unfinished tail stroke (dashed) from last confirmed pivot to latest extreme bar
+        const lastPivot = pivots[pivots.length - 1];
+        if (end === bars.length && bars.length - 1 - lastPivot.barIndex >= 3) {
+          let extIdx = -1;
+          let extPrice = lastPivot.type === 'top' ? Infinity : -Infinity;
+          for (let k = lastPivot.barIndex + 1; k < bars.length; k += 1) {
+            const b = bars[k];
+            if (!b?.validOHLC) continue;
+            if (lastPivot.type === 'top' && finite(b.low) !== null && b.low < extPrice) {
+              extPrice = b.low;
+              extIdx = k;
+            } else if (lastPivot.type === 'bottom' && finite(b.high) !== null && b.high > extPrice) {
+              extPrice = b.high;
+              extIdx = k;
+            }
           }
-        }
-        if (extIdx > lastPivot.barIndex && Number.isFinite(extPrice)) {
-          series.push({
-            id: 'asset-kline-chanlun-tail',
-            name: '缠论未成笔',
-            type: 'line',
-            xAxisIndex: 0,
-            yAxisIndex: 0,
-            data: [
-              [lastPivot.barIndex, lastPivot.price],
-              [extIdx, extPrice],
-            ],
-            smooth: false,
-            symbol: 'circle',
-            symbolSize: 4,
-            lineStyle: { width: 1.4, color: strokeColor, type: 'dashed', opacity: 0.85 },
-            itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
-            silent: true,
-            z: 6,
-          });
+          if (extIdx > lastPivot.barIndex && Number.isFinite(extPrice)) {
+            series.push({
+              id: 'asset-kline-chanlun-tail',
+              name: '缠论未成笔',
+              type: 'line',
+              xAxisIndex: 0,
+              yAxisIndex: 0,
+              data: [
+                [lastPivot.barIndex, lastPivot.price],
+                [extIdx, extPrice],
+              ],
+              smooth: false,
+              symbol: 'circle',
+              symbolSize: 4,
+              lineStyle: { width: 1.4, color: strokeColor, type: 'dashed', opacity: 0.85 },
+              itemStyle: { color: strokeColor, borderColor: palette.surface, borderWidth: 1 },
+              silent: true,
+              z: 6,
+            });
+          }
         }
       }
     }
@@ -2084,7 +2128,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (metadata.chartLoading) return { mode: 'loading-kline', items: [] };
       return { mode: 'empty', emptyText: '没有可绘制的有效日期历史记录。不会生成模拟行情。', items: [] };
     }
-    const base = finite(bar.sessionReferenceClose) ?? finite(previous?.close);
+    const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous));
     const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
     const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
     if (metadata.chartMode === 'line') {

@@ -6,7 +6,7 @@
 
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
-import { formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+import { comparablePreviousClose, formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 import { cleanSecurityName, indexAnnualHistory } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -527,7 +527,7 @@ const ASSET_TYPE_BADGES = Object.freeze({
 
 export function tabsForAssetType(assetType = 'stock', symbol = '') {
   if (assetType === 'stock' && overseasMarket(symbol)) {
-    return F9_TABS.filter(tab => !['capital', 'holders', 'pit'].includes(tab.id));
+    return F9_TABS.filter(tab => ['overview', 'financials', 'materials'].includes(tab.id));
   }
   return F9_TABS_BY_TYPE[String(assetType || 'stock').toLowerCase()] || F9_TABS;
 }
@@ -609,7 +609,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
   const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
   const closeNum = toNum(quote?.['最新价'] ?? quote?.close ?? quote?.price ?? latestBar?.close);
-  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? prevBar?.close);
+  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? comparablePreviousClose(latestBar, prevBar));
   const openNum = toNum(quote?.['今开'] ?? quote?.open ?? latestBar?.open);
   const amountNum = toNum(quote?.['成交额'] ?? quote?.amount ?? latestBar?.amount);
   const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toNum(quote?.['涨跌额'] ?? quote?.change);
@@ -1061,7 +1061,8 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
   }
 
   const feedItems = feedTab === 'announcements' ? model.recentAnnouncements : model.recentNews;
-  const isFeedLoading = feedTab === 'announcements' ? loadingAnn : loadingNews;
+  const feedAvailable = !overseasMarket(model.symbol);
+  const isFeedLoading = feedAvailable && (feedTab === 'announcements' ? loadingAnn : loadingNews);
   const feedHtml = feedItems.length
     ? feedItems
         .map((item) => {
@@ -1073,7 +1074,7 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
         .join('')
     : isFeedLoading
       ? '<div class="rwb-inline-skel-rows" role="status" aria-label="正在同步实时动态"><span class="rwb-skel-bar" style="width:92%"></span><span class="rwb-skel-bar" style="width:78%"></span><span class="rwb-skel-bar" style="width:85%"></span><span class="rwb-skel-bar" style="width:68%"></span></div>'
-      : `<div class="rwb-f9-empty">${feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}</div>`;
+      : `<div class="rwb-f9-empty">${!feedAvailable ? '该市场暂未接入此专题' : feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}</div>`;
 
   const barsHtml = model.miniBars.length
     ? `<div class="rwb-f9-mini-legend" aria-hidden="true"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>${overseasMarket(model.symbol) ? '净利润' : '归母净利润'}</span></div><div class="rwb-f9-mini-chart" role="img" aria-label="营收与归母净利润趋势">${model.miniBars
@@ -1116,7 +1117,7 @@ export function renderF9OverviewMarkup(model, { feedTab = 'news', loadingNews = 
               <span class="rwb-f9-sep" aria-hidden="true">·</span>
               <button type="button" class="rwb-f9-feed-tab${feedTab === 'announcements' ? ' is-active' : ''}" data-f9-feed="announcements">重要公告</button>
             </div>
-            <button type="button" class="rwb-f9-link" data-f9-tab="${feedTab === 'announcements' ? 'announcements' : 'news'}">更多 →</button>
+            ${feedAvailable ? `<button type="button" class="rwb-f9-link" data-f9-tab="${feedTab === 'announcements' ? 'announcements' : 'news'}">更多 →</button>` : ''}
           </div>
           <div class="rwb-f9-feed-list">${feedHtml}</div>
         </section>
@@ -2539,7 +2540,10 @@ export function createAssetF9Controller({
     const starredIds = new Set();
     for (const wl of watchlists) {
       const items = Array.isArray(wl?.items) ? wl.items : [];
-      if (items.some((it) => String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper)) {
+      if (items.some((it) => {
+        const type = it?.asset_type || it?.assetType;
+        return (!type || type === model.assetType) && String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper;
+      })) {
         if (wl?.id) starredIds.add(String(wl.id));
       }
     }

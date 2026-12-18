@@ -287,3 +287,68 @@ test('pre-open cleared quotes and sector flows are detected and fall back to pre
   assert.equal(hub.state.industryFlows[0].main_net, 24016693);
   hub.cancel();
 });
+
+function marketStars(t, groups) {
+  const writes = [], messages = [];
+  const api = {
+    watchlists: async () => ({ items: groups.map((assets, i) => ({
+      id: `group/${i}`, items: assets.map(asset => ({ asset, asset_type: 'stock' })),
+    })) }),
+    request: async (...args) => writes.push(args),
+    addWatchlistItem: async (...args) => writes.push(args),
+  };
+  const adapter = createMarketHubAdapter({ api, getState: () => ({ route: { page: 'market' } }),
+    render() {}, getToastController: () => ({ show: message => messages.push(message) }) });
+  adapter.state.loaded.dashboard = true;
+  t.after(() => adapter.cancel());
+  return { adapter, api, writes, messages };
+}
+
+test('market stars read asset, delete the saved key once and add canonical stock', async t => {
+  const { adapter, writes } = marketStars(t, [['700.HK']]);
+  await adapter.activate();
+  const model = adapter.buildModel();
+  assert.ok(model.watchedSet.has('00700.HK'));
+  await Promise.all([model.onToggleWatchlist('00700.HK'), model.onToggleWatchlist('00700.HK')]);
+  assert.equal(adapter.buildModel().watchedSet.has('00700.HK'), false);
+  await model.onToggleWatchlist('9988.HK', '阿里巴巴');
+  assert.deepEqual(writes, [
+    ['/watchlists/group%2F0/items/700.HK', { method: 'DELETE', userAction: true }],
+    ['group/0', { asset: '09988.HK', name: '阿里巴巴', asset_type: 'stock' }],
+  ]);
+  assert.ok(adapter.buildModel().watchedSet.has('09988.HK'));
+});
+
+test('market stars leave duplicate aliases and secondary groups to the manager', async t => {
+  const { adapter, writes, messages } = marketStars(t, [['700.HK', '00700.HK', '999'], ['9988.HK']]);
+  await adapter.activate();
+  for (const symbol of ['00700.HK', '09988.HK', '00999.HK']) {
+    assert.ok(adapter.buildModel().watchedSet.has(symbol));
+    await adapter.buildModel().onToggleWatchlist(symbol);
+    assert.match(messages.at(-1), /板块管理/);
+  }
+  assert.deepEqual(writes, []);
+});
+
+test('market stars reject failed reads, changed selections and stale account responses', async t => {
+  const groups = [[]];
+  const { adapter, api, writes, messages } = marketStars(t, groups);
+  await adapter.activate();
+  groups[0].push('700.HK');
+  await adapter.buildModel().onToggleWatchlist('00700.HK');
+  assert.ok(adapter.buildModel().watchedSet.has('00700.HK'));
+  api.watchlists = async () => { throw new Error('offline'); };
+  await adapter.buildModel().onToggleWatchlist('00700.HK');
+  assert.match(messages.at(-1), /失败/);
+  const previous = globalThis.__RWB_USER_ID__;
+  t.after(() => { if (previous === undefined) delete globalThis.__RWB_USER_ID__; else globalThis.__RWB_USER_ID__ = previous; });
+  api.watchlists = async () => {
+    globalThis.__RWB_USER_ID__ = 'other-account';
+    return { items: [{ id: 'group/0', items: [{ asset: '700.HK', asset_type: 'stock' }] }] };
+  };
+  await adapter.buildModel().onToggleWatchlist('00700.HK');
+  assert.equal(adapter.buildModel().watchedSet.size, 0);
+  adapter.cancel();
+  await adapter.buildModel().onToggleWatchlist('00700.HK');
+  assert.deepEqual(writes, []);
+});

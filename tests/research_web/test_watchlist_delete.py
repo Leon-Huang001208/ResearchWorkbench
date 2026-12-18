@@ -20,6 +20,16 @@ def watchlist_client(tmp_path):
     return TestClient(app), service
 
 
+def test_watchlist_pinyin_is_read_only(watchlist_client):
+    client, service = watchlist_client
+    url = "/api/research/watchlists"
+    wid = client.post(url, json={"name": "测试"}).json()["id"]
+    item = {"asset": "09988.HK", "name": "阿里巴巴-W", "asset_type": "stock"}
+    assert client.post(f"{url}/{wid}/items", json=item).status_code == 201
+    assert client.get(url).json()["items"][0]["items"][0]["pinyin_abbr"] == "albbw"
+    assert "pinyin_abbr" not in service.store.data["watchlists"][wid]["items"][0]
+
+
 def test_delete_watchlist_item_and_watchlist_routes(watchlist_client):
     client, _service = watchlist_client
 

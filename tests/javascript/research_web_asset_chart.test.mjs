@@ -1201,6 +1201,14 @@ test('computeChartMorphology detects candlestick reversals and W-bottom structur
       volume: i === 8 ? 15000 : 10000,
     })),
   );
+  const split = morphBars.map((bar, i) => ({ ...bar, currency: i < 15 ? 'HKD' : 'CNY' }));
+  assert.deepEqual(computeChartMorphology(split).structurePatterns, []);
+  const twoRuns = [...morphBars, ...morphBars].map((bar, i) => ({ ...bar, date: day(i), currency: i < morphBars.length ? 'HKD' : 'CNY' }));
+  const chart = buildMarketChartOption(twoRuns, { panels: ['volume'] }, { showChanlunStroke: true });
+  const strokes = chart.series.filter(series => series.name === '缠论笔');
+  assert.equal(strokes.length, 2);
+  assert.ok(strokes[0].data.every(point => point.value[0] < morphBars.length));
+  assert.ok(strokes[1].data.every(point => point.value[0] >= morphBars.length));
   const morph = computeChartMorphology(morphBars);
   assert.ok(morph.candlePatterns.some((p) => p.kind === 'bull_engulf' && p.barIndex === 8));
   assert.ok(morph.structurePatterns.some((s) => s.kind === 'double_bottom'));
@@ -1209,4 +1217,41 @@ test('computeChartMorphology detects candlestick reversals and W-bottom structur
   assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'morphology' && d.patternKind === 'bull_engulf'));
   assert.ok(opt.series[0].markPoint?.data?.some((d) => d.overlayKind === 'morphology_structure' && d.patternKind === 'double_bottom'));
   assert.ok(opt.series.some((s) => s.id === 'asset-kline-morphology'));
+});
+
+test('currency boundaries survive a missing period-end currency on weekly and monthly bars', async () => {
+  const { comparablePreviousClose } = await import('../../app/research_web/ui/asset-format.mjs');
+  for (const period of ['week', 'month']) {
+    const input = rows(6, i => i < 4 ? 8 : 12).map((row, i) => ({ ...row,
+      date: period === 'week' ? day(7 * Math.min(i, 4) + Number(i === 5)) : `2025-0${Math.min(i + 1, 5)}-0${i === 5 ? 2 : 1}`,
+      currency: i < 4 ? 'HKD' : i === 4 ? 'CNY' : undefined,
+    }));
+    const bars = aggregateMarketBars(enrichMarketBars(input), period);
+    assert.equal(bars.length, 5);
+    assert.equal(bars[4].currency, 'CNY');
+    assert.equal(bars[4].currencyBreak, true);
+    assert.equal(bars[4].ma5, null);
+    assert.equal(comparablePreviousClose(bars[4], bars[3]), null);
+    assert.equal(comparablePreviousClose(bars[4], { close: 8 }), null);
+  }
+});
+
+test('currency boundaries reset platform boxes and preserve later breakout indices', async () => {
+  const { computePlatformBreakouts } = await import('../../app/research_web/ui/asset-chart.mjs');
+  const input = rows(41, i => i < 20 ? 8 : i < 40 ? 12 : 14).map((row, i) => ({ ...row,
+    open: row.close, high: row.close + .1, low: row.close - .1, volume: i % 20 === 0 ? 1500 : 1000,
+    currency: i < 20 ? 'HKD' : 'CNY',
+  }));
+  const hits = computePlatformBreakouts(enrichMarketBars(input));
+  assert.deepEqual(hits.map(hit => [hit.barIndex, hit.boxStartIdx, hit.boxEndIdx]), [[40, 20, 39]]);
+});
+
+test('currency boundaries prevent false engulfing candles without hiding valid later candles', async () => {
+  const { computeChartMorphology } = await import('../../app/research_web/ui/asset-chart.mjs');
+  const input = rows(8, i => 16 - i);
+  Object.assign(input[6], { open: 11, close: 10 });
+  Object.assign(input[7], { open: 9, close: 12, high: 13, low: 8 });
+  const series = [...input, ...input].map((row, i) => ({ ...row, date: day(i), currency: i < 7 ? 'HKD' : 'CNY' }));
+  const { candlePatterns } = computeChartMorphology(enrichMarketBars(series));
+  assert.deepEqual(candlePatterns.filter(hit => hit.kind === 'bull_engulf').map(hit => hit.barIndex), [15]);
 });

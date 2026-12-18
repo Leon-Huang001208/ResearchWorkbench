@@ -709,7 +709,8 @@ function F9OverviewTab({
   }
 
   const feedItems = feedTab === 'announcements' ? model.recentAnnouncements : model.recentNews;
-  const isFeedLoading = !/\.(HK|US)$/.test(model.symbol) && (feedTab === 'announcements' ? loadingAnn : loadingNews);
+  const feedAvailable = !/\.(HK|US)$/.test(model.symbol);
+  const isFeedLoading = feedAvailable && (feedTab === 'announcements' ? loadingAnn : loadingNews);
 
   return (
     <div className="rwb-f9-grid">
@@ -780,14 +781,16 @@ function F9OverviewTab({
                 重要公告
               </button>
             </div>
-            <button
-              type="button"
-              className="rwb-f9-link"
-              data-f9-tab={feedTab === 'announcements' ? 'announcements' : 'news'}
-              onClick={() => onSelectTab(feedTab === 'announcements' ? 'announcements' : 'news')}
-            >
-              更多 →
-            </button>
+            {feedAvailable && (
+              <button
+                type="button"
+                className="rwb-f9-link"
+                data-f9-tab={feedTab === 'announcements' ? 'announcements' : 'news'}
+                onClick={() => onSelectTab(feedTab === 'announcements' ? 'announcements' : 'news')}
+              >
+                更多 →
+              </button>
+            )}
           </div>
           <div className="rwb-f9-feed-list">
             {feedItems.length ? (
@@ -819,7 +822,7 @@ function F9OverviewTab({
               <StateView variant="loading" layout="feed" title="正在同步实时动态" />
             ) : (
               <div className="rwb-f9-empty">
-                {/\.(HK|US)$/.test(model.symbol) ? '该市场暂未接入此专题' : feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}
+                {!feedAvailable ? '该市场暂未接入此专题' : feedTab === 'announcements' ? '近 30 日暂无公司公告' : '暂无相关个股资讯'}
               </div>
             )}
           </div>
@@ -1551,12 +1554,15 @@ export function AssetF9View({
     const set = new Set<string>();
     for (const wl of Array.isArray(watchlists) ? watchlists : []) {
       const items = Array.isArray(wl?.items) ? wl.items : [];
-      if (items.some((it) => String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper)) {
+      if (items.some((it) => {
+        const type = it?.asset_type || it?.assetType;
+        return (!type || type === model.assetType) && String(it?.asset || it?.symbol || '').trim().toUpperCase() === symUpper;
+      })) {
         if (wl?.id) set.add(String(wl.id));
       }
     }
     return set;
-  }, [watchlists, symUpper]);
+  }, [watchlists, symUpper, model.assetType]);
   const isStarred = starredIds.size > 0;
   const isF5 = effectiveMode === 'f5';
   const hasDelta = Boolean(model.change || model.changePct);

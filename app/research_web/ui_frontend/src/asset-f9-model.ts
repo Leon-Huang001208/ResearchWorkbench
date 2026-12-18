@@ -285,7 +285,7 @@ export interface F9DataHubSnapshot {
 export interface F9WatchlistEntry {
   id: string;
   name: string;
-  items?: Array<{ asset?: string; symbol?: string; name?: string }>;
+  items?: Array<{ asset?: string; symbol?: string; name?: string; asset_type?: string; assetType?: string }>;
 }
 
 export interface F9ChartPalette {
@@ -892,7 +892,10 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
   const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
   const closeNum = toNum(quote?.['最新价'] ?? quote?.close ?? quote?.price ?? latestBar?.close);
-  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? prevBar?.close);
+  const currency = String(latestBar?.currency || '').trim().toUpperCase();
+  const priorCurrency = String(prevBar?.currency || '').trim().toUpperCase();
+  const priorClose = currency && priorCurrency && currency !== priorCurrency ? null : prevBar?.close;
+  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? priorClose);
   const openNum = toNum(quote?.['今开'] ?? quote?.open ?? latestBar?.open);
   const amountNum = toNum(quote?.['成交额'] ?? quote?.amount ?? latestBar?.amount);
   const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toNum(quote?.['涨跌额'] ?? quote?.change);

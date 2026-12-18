@@ -1465,3 +1465,91 @@ for (const [status, extra, expected] of [
     assert.deepEqual(financials, []);
   });
 }
+
+test('F9 explains ambiguous HK removals without retrying or changing the list', async () => {
+  const items = ['700.HK', '0700.HK', '00700.HK'].map(asset => ({ asset, asset_type: 'stock' }));
+  const messages = [], requests = [];
+  const api = {
+    watchlists: async () => ({ items: [{ id: 'old', items }, { id: 'stale', items: items.slice(0, 1) }] }),
+    async request(path, options) {
+      requests.push([options.method, path]);
+      throw Object.assign(new Error('private detail'), { status: 409 });
+    },
+  };
+  const route = { page: 'assets', asset: '00700.HK', assetType: 'stock' };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }),
+    render() {}, safeLog() {}, notify: message => messages.push(message) });
+  await bridge.loadPersonal();
+  const { onToggleWatchlist } = bridge.getF9Props();
+  assert.equal(await onToggleWatchlist({ watchlistId: 'old', asset: route.asset, remove: true }), false);
+  const warning = '该港股在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。';
+  assert.deepEqual(requests, []);
+  assert.deepEqual(bridge.state.watchlists[0].items.map(item => item.asset), ['700.HK', '0700.HK', '00700.HK']);
+  assert.deepEqual(messages, [warning]);
+  // Another group has one local match, but the server reports a conflict after loading.
+  assert.equal(await onToggleWatchlist({ watchlistId: 'stale', asset: route.asset, remove: true }), false);
+  assert.deepEqual(requests, [['DELETE', '/watchlists/stale/items/700.HK']]);
+  assert.deepEqual(messages, [warning, warning]);
+});
+
+test('F9 projects explicit HK stock aliases per list without rewriting stored item keys', async () => {
+  const stock = asset => ({ asset, asset_type: 'stock' });
+  const lists = [
+    { id: 'old', items: [stock('9988.hk'), stock('700.HK')] },
+    { id: 'both', items: [stock('9988.HK'), stock('09988.HK')] },
+    { id: 'other', items: [stock('9988'), stock('0.HK'), stock('BABA.US'), { asset: '9988.HK', asset_type: 'index' }] },
+  ];
+  const original = structuredClone(lists);
+  const route = { page: 'assets', asset: '09988.HK', assetType: 'stock' };
+  const api = { watchlists: async () => ({ items: lists }) };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  assert.deepEqual(bridge.getF9Props().watchlists.map(list => list.items.map(item => item.asset)), [
+    ['09988.HK', '00700.HK'], ['09988.HK', '09988.HK'], ['9988', '0.HK', 'BABA.US', '9988.HK'],
+  ]);
+  assert.deepEqual(bridge.state.watchlists, original);
+  assert.deepEqual(lists, original);
+});
+
+test('F9 refuses a stock alias shadowed by a non-stock exact key', async () => {
+  const requests = [];
+  const items = [{ asset: '700.HK', asset_type: 'stock' }, { asset: '00700.HK', asset_type: 'index' }];
+  const api = { watchlists: async () => ({ items: [{ id: 'mixed', items }] }),
+    request: async path => requests.push(path) };
+  const bridge = createAssetPageBridge({ api, getState: () => ({ route: { page: 'assets', asset: '00700.HK', assetType: 'stock' } }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  const removed = await bridge.getF9Props().onToggleWatchlist({ watchlistId: 'mixed', asset: '00700.HK', remove: true });
+  assert.deepEqual(requests, []);
+  assert.equal(removed, false);
+});
+
+test('watchlist reads ignore stale account results and superseded failures', async t => {
+  const previous = globalThis.__RWB_USER_ID__;
+  t.after(() => { if (previous === undefined) delete globalThis.__RWB_USER_ID__; else globalThis.__RWB_USER_ID__ = previous; });
+  globalThis.__RWB_USER_ID__ = 'first';
+  const listeners = {}, pending = [];
+  const api = { watchlists: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) };
+  const bridge = createAssetPageBridge({ api, document: { addEventListener(name, fn) { listeners[name] = fn; } },
+    getState: () => ({ route: { page: 'assets' } }), render() {}, safeLog() {} });
+  const refresh = listeners['rwb-watchlists-changed'];
+  const old = refresh({ detail: { account: 'first' } });
+  globalThis.__RWB_USER_ID__ = 'second';
+  const load = bridge.loadPersonal();
+  pending[1].resolve({ items: [{ id: 'new' }] });
+  await load;
+  pending[0].resolve({ items: [{ id: 'old' }] });
+  await old;
+  assert.deepEqual(bridge.state.watchlists, [{ id: 'new' }]);
+  const stale = bridge.loadPersonal();
+  const updated = refresh();
+  pending[3].resolve({ items: [{ id: 'latest' }] });
+  await updated;
+  pending[2].reject(new Error('stale'));
+  await stale;
+  assert.equal(bridge.state.errors.watchlists, undefined);
+  const late = refresh();
+  globalThis.__RWB_USER_ID__ = 'third';
+  pending[4].reject(new Error('old account'));
+  await late;
+  assert.equal(bridge.state.errors.watchlists, undefined);
+});
