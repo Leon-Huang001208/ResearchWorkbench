@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { buildWindRailViewModel } from '../../app/research_web/ui/asset-wind-rail.mjs';
+import { buildWindRailViewModel, renderWindRailBodyHtml } from '../../app/research_web/ui/asset-wind-rail.mjs';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
 import { createSearchBoxEnhancer } from '../../app/research_web/ui/search-enhance.mjs';
 import { assetWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
@@ -1034,6 +1034,9 @@ test('overseas stock quote source follows the active symbol and never uses finan
         handle.render({ children: h(shell.AssetWindRail, { vm, isDual, orderBookUnit: 'amount' }) });
         await flush();
         const rows = container.querySelectorAll('.rwb-wr-prof-row');
+        const html = renderWindRailBodyHtml(vm, { isDual });
+        assert.equal(html.includes('行情来源'), Boolean(expected), symbol);
+        if (expected) assert.ok(html.includes(expected));
         if (symbol.endsWith('.US')) assert.ok(container.textContent.includes('币种待核'));
         const sources = Array.from(rows).filter((row) => row.textContent.startsWith('行情来源'));
         assert.deepEqual(sources.map((row) => row.textContent), expected ? [`行情来源${expected}`] : [], symbol);
