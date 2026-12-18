@@ -58,7 +58,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const [book, setBook] = useState('');
   const [instruction, setInstruction] = useState('');
   const [candidate, setCandidate] = useState('');
-  const [agent, setAgent] = useState<{sid: string; filename: string; object: string; original: string; pending: boolean; answer?: string}>();
+  const [brief, setBrief] = useState<{filename: string; object: string; original: string}>();
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -134,41 +134,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     };
   }, [count, officePending]);
 
-  useEffect(() => { setInstruction(''); }, [active, filename]);
   useEffect(() => {
-    setCandidate(agent?.filename === filename && agent.object === active ? agent.answer || '' : '');
-  }, [active, filename, agent]);
-
-  useEffect(() => {
-    if (!agent?.pending) return;
-    const controller = new AbortController();
-    let timer: number;
-    async function poll() {
-      if (!agent) return;
-      try {
-        const detail = await reportRequest<{status: string; messages: {role: string; text: string}[]}>(
-          api + '/sessions/' + encodeURIComponent(agent.sid), {signal: controller.signal});
-        if (controller.signal.aborted) return;
-        if (detail.status === 'completed') {
-          const answer = [...detail.messages].reverse().find(m => m.role === 'assistant' && m.text);
-          if (!answer) throw new Error('本轮未返回改稿正文，请查看会话。');
-          setAgent({...agent, pending: false, answer: answer.text});
-          return;
-        }
-        if (['failed','cancelled','error','interrupted','waiting_input','waiting_approval'].includes(detail.status)) {
-          throw new Error('改稿已暂停，请查看会话。');
-        }
-        timer = window.setTimeout(poll, 2500);
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          setAgent({...agent, pending: false});
-          setError((err as Error).message);
-        }
-      }
-    }
-    timer = window.setTimeout(poll, 1500);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [agent, api]);
+    setInstruction('');
+    setCandidate('');
+  }, [active, filename]);
 
   async function perform(action: () => Promise<unknown>) {
     if (busy || syncing) return;
@@ -240,27 +209,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     setNotice(submit ? '已提交审阅' : decision === 'approve' ? '已定稿，可下载交付文件' : '已退回本期修订');
   }
 
-  async function askAgent(external: boolean) {
-    if (!current) return;
+  function openHarness() {
+    if (!current || !file || selection === undefined) return;
     const prompt = [
       title + ' · ' + run.period + ' · ' + filename,
       current.group + ' · ' + current.label,
-      '只修改下列段落，保留事实和统计口径。仅返回建议正文，供作者确认。',
-      instruction, changes[active]?.value ?? current.value,
+      '版本 ' + file.revision.slice(0, 12) + ' · ' + current.id,
+      '只修改选中段落，保留事实、数字和统计口径。仅返回建议正文，供作者确认。',
+      '修改要求：' + instruction.trim(),
+      '原文：' + selection,
     ].join('\n');
-    if (external) {
-      window.dispatchEvent(new CustomEvent('rwb:harness-open', {detail: { prompt, groupId: 'strategy', statusMessage: '报告局部改稿' }}));
-      return;
-    }
-    const session = await reportRequest<{id: string}>(api + '/sessions', {
-      method: 'POST', body: JSON.stringify({mode: 'claw', title: ('改稿 · ' + title + ' · ' + run.period).slice(0,120), source_scope: ['uploads']}),
-    });
-    const job = {sid: session.id, filename, object: active, original: changes[active]?.value ?? current.value};
-    setAgent({...job, pending: false});
-    await reportRequest(api + '/sessions/' + encodeURIComponent(session.id) + '/messages', {
-      method: 'POST', headers: {'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({text: prompt}),
-    });
-    setAgent({...job, pending: true});
+    setBrief({filename, object: active, original: selection});
+    window.dispatchEvent(new CustomEvent('rwb:harness-open', {
+      detail: {prompt, groupId: 'strategy', statusMessage: '报告局部改稿'},
+    }));
   }
 
   const selection = current && (changes[active]?.value ?? current.value);
@@ -384,10 +346,6 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         })}
       </section>
       <aside className="rwb-stack-md">
-        {agent && <div className="rwb-action-row">
-          <a href={'#/claw?session=' + encodeURIComponent(agent.sid)} target="_blank" rel="noreferrer">查看改稿会话</a>
-          {agent.pending && <span role="status">正在改稿…</span>}
-        </div>}
         {current && <section className="rwb-stack-sm">
           <h3>{current.group} · {current.label}</h3>
           {series.length > 1 && <SeriesPreview data={series} />}
@@ -413,13 +371,11 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
               <option value="">{current.after ?? '沿用原稿'}</option>
               {[0,3,6,9,12,18,24].map(n => <option value={n} key={n}>{n}</option>)}
             </Select></label>}
-            <h3>Agent 改稿</h3>
+            <h3>外部 Harness Agent</h3>
             <textarea rows={3} placeholder="修改要求" aria-label="修改要求" value={instruction} onChange={e => setInstruction(e.target.value)} />
-            <div className="rwb-action-row">
-              <Button size="sm" disabled={frozen || agent?.pending || !instruction.trim()} onClick={() => perform(() => askAgent(false))}>Claw 改写</Button>
-              <Button size="sm" disabled={frozen || !instruction.trim()} onClick={() => perform(() => askAgent(true))}>外部 Agent</Button>
-            </div>
-            {agent?.filename === filename && agent.object === active && selection !== agent.original && <small>发起后原文已改动，请对照当前段落再采纳。</small>}
+            <Button size="sm" variant="primary" disabled={frozen || !instruction.trim()} onClick={openHarness}>打开改稿任务单</Button>
+            {brief?.filename === filename && brief.object === active && selection !== brief.original &&
+              <small role="status">生成任务单后原文已改动，请对照当前段落再采纳。</small>}
             <textarea rows={4} aria-label="Agent 建议" placeholder="粘贴 Agent 返回的建议" value={candidate} onChange={e => setCandidate(e.target.value)} />
             <Button size="sm" disabled={frozen || !candidate.trim()} onClick={() => { patch(active, candidate, {agent: true}); setCandidate(''); }}>采纳建议</Button>
           </>}
