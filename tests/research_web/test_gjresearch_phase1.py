@@ -196,7 +196,14 @@ def test_guard_mjs_includes_missing_datahub_tools() -> None:
 
 
 # Offline checks for the standard stock capabilities over GJ data.query.
-HK = {"STOCK_CODE": "hk0700", "COMP_CODE": "company", "SYMBOL_NAME": "腾讯控股"}
+HK = {
+    "STOCK_CODE": "hk0700",
+    "COMP_CODE": "company",
+    "SYMBOL_NAME": "腾讯控股",
+    "STATUS": "101001000",
+    "SECURITYTYPE": "ORD",
+    "ISTEMPORARYSYMBOL": "0",
+}
 US = {
     "SecuCode": "BABA",
     "InnerCode": "123",
@@ -292,6 +299,27 @@ def test_profiles_keep_company_and_security_identifiers_distinct():
     assert "us_company_info_requires_id" in result.limitations
     result, _ = _query("company_profile", "700.HK", [[HK]])
     assert result.rows[0]["asset"] == "00700.HK" and result.rows[0]["name"] == "腾讯控股"
+
+
+@pytest.mark.parametrize("cap", ["company_profile", "financials"])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"STATUS": None, "SYMBOL_NAME": "非现金分派", "ISTEMPORARYSYMBOL": None},
+        {"STATUS": "101002000"},
+        {"SECURITYTYPE": "WARRANT"},
+        {"ISTEMPORARYSYMBOL": 1},
+        {"DELIST_DATE": "20240101"},
+    ],
+)
+def test_hk_profile_rejects_non_directory_securities_before_company_join(cap, overrides):
+    row = {**HK, "STOCK_CODE": "hk99999", **overrides}
+    result, calls = _query(
+        cap, "99999.HK", [[row], [{"COMP_CODE": "company", "END_DATE": "20251231"}]]
+    )
+    assert result.status == "failed" and not result.rows
+    assert "gjresearch_security_inactive_or_unsupported" in result.limitations
+    assert [c["table"] for c in calls] == ["hk_eq_description"]
 
 
 def test_financials_sort_distinct_periods_keep_report_variants():
