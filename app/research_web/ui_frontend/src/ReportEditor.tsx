@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Select, StateView, StatusBanner } from './components';
 import { ReportOfficeSync } from './ReportOfficeSync';
-import { reportRequest, type DraftFile, type Period } from './report-editor-api';
+import { hasOfficeChangesSince, reportRequest, type DraftFile, type Period } from './report-editor-api';
 
 interface Change {
   id: string;
@@ -266,6 +266,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const selection = current && (changes[active]?.value ?? current.value);
   const changedItems = Object.values(changes);
   const latestItems = new Map(collision?.items.map(item => [item.id, item]));
+  const nativeConflict = collision && file && hasOfficeChangesSince(collision.run.editor!.versions[filename], file.revision);
   const conflicts = collision ? changedItems.filter(edit => {
     const before = file?.items.find(i => i.id === edit.id);
     const latest = latestItems.get(edit.id);
@@ -291,7 +292,18 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     {error && <StatusBanner tone="danger" actions={!count && <Button onClick={() => perform(() => read())}>重试</Button>}>{error}</StatusBanner>}
     {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
     {run.notes && <StatusBanner tone="info">审阅意见 · {run.notes}</StatusBanner>}
-    {collision && <section className="rwb-stack-sm">
+    {nativeConflict && <section className="rwb-stack-sm">
+      <h3>Office 已回传新版，请重新核对修改位置</h3>
+      <p>下列修改仍在本页。请先复制要保留的内容，再打开新版。</p>
+      {changedItems.map(edit => <p key={edit.id}>
+        {file?.items.find(i => i.id === edit.id)?.label} · {edit.value}
+        {edit.size && ' · ' + edit.size + ' 磅'}{edit.align && ' · ' + edit.align}
+        {edit.bold !== undefined && (edit.bold ? ' · 加粗' : ' · 取消加粗')}
+        {edit.after !== undefined && ' · 段后 ' + edit.after + ' 磅'}
+      </p>)}
+      <Button onClick={() => { setChanges({}); setCollision(undefined); void perform(() => read(true)); }}>放弃本轮修改并打开新版</Button>
+    </section>}
+    {collision && !nativeConflict && <section className="rwb-stack-sm">
       <h3>稿件已有新版本，请核对改动</h3>
       {conflicts.map(edit => <div key={edit.id}>
         <p>当前版本 · {latestItems.get(edit.id)?.value ?? '对象已移除'}</p><p>我的修改 · {edit.value}</p>
