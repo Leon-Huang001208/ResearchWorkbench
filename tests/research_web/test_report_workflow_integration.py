@@ -1219,6 +1219,7 @@ def test_editor_rejects_moved_positions_in_native_copies():
     from io import BytesIO
 
     from docx import Document
+    from docx.shared import RGBColor
     from openpyxl import Workbook
 
     from app.research_web.report_workflows.models import WorkflowError
@@ -1265,4 +1266,36 @@ def test_editor_rejects_moved_positions_in_native_copies():
         book,
         lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
         shift_rows,
+    )
+
+    def replace_last_paragraph(document):
+        document.paragraphs[0].insert_paragraph_before("新增")
+        last = document.paragraphs[-1]._p
+        last.getparent().remove(last)
+
+    repeated = Document()
+    for color in ("FF0000", "0000FF", "00FF00"):
+        run = repeated.add_paragraph("待填").runs[0]
+        run.font.color.rgb = RGBColor.from_string(color)
+    check_shift(
+        "draft.docx",
+        repeated,
+        lambda model: model.change("word/document.xml:p2", "待填", bold=True),
+        replace_last_paragraph,
+    )
+
+    def replace_last_row(workbook):
+        sheet = workbook.active
+        sheet.insert_rows(1)
+        sheet.delete_rows(4)
+        sheet["A1"] = sheet["B1"] = 100
+
+    records = Workbook()
+    for record_id in (101, 102, 103):
+        records.active.append([record_id, 100])
+    check_shift(
+        "data.xlsx",
+        records,
+        lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
+        replace_last_row,
     )
