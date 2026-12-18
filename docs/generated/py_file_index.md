@@ -13534,6 +13534,8 @@ Classes:
   - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, _ensure_reaper, _reaper_loop, _hibernate_entry_locked, _sweep_idle_locked, sweep_idle, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, runtime_snapshots, hibernate_user, stop, verify_tenant_key, close, _close_owned
 
 Functions:
+- `_auth_stamp`
+  - Observation only. Never substitute metadata for credential validation.
 - `_directory`
 - `_read_private`
 - `_create_private`

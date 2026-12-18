@@ -353,6 +353,8 @@ AI资讯自主化本轮在隔离实例接入原版API/worker与独立库，保�
 
 ## 私网邀请制多用户（macOS Native）
 
+遇到 `runtime_start_cleanup_pending` 时，原网关仍保留未清理的进程与容量。检查 `multiuser_runtime_start_cleanup_failed` 的启动和清理错误码。仅原池能按既有停止流程重试，不手动删除归属记录。
+
 独立 `serve --max-instances` 支持1至4个Web/DSH pair，默认仍为2。附接原实例的常驻入口另从私有 `server/resident.json` 读取 `max_additional_instances`（整数1至4，省略仍为1）；它只计额外用户，原primary另占1个实例。因此配置3表示总计4个，配置4表示总计5个，并不代表所有宿主均已验证该最大值。`rwb server doctor --json` 的 `capacity` 只读显示配置的额外及总上限，非法/非私有记录显示invalid；不是硬件或真实模型压力验收。
 
 本次24GiB/12核Mac mini实测3个额外pair约1.06GiB RSS，60个并发列表请求通过，swap未增长，生产选择额外3（加原primary共4）。保留约6GiB工作波动预算及主机余量；RSS是轻量下界，重型研究、长上下文/大量文件及真实模型并发尚未验证。满槽拒绝新实例，不驱逐既有用户；减少配置只在受控重启后生效，仍须先确认无活跃研究，保全数据及模型。没有自动回收或硬性内存配额，额外用户的退出登录也不释放实例槽。
