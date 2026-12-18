@@ -1783,7 +1783,7 @@
           "type": "boolean",
           "required": "可选，默认 False",
           "constraint": "bool",
-          "description": "refresh 查询参数。"
+          "description": "工具参数或 HTTP 执行请求顶层任一处为 true 即请求刷新，仍需来源授权。"
         }
       ],
       "returns": [

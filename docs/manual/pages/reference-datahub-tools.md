@@ -974,7 +974,9 @@ get_index_quote(
 | `end` | `string \| null` | 可选，默认 `None` | `str \| None` | `end` 查询参数。 |
 | `fields` | `array` | 可选，默认 `None` | `list[str] \| None` | `fields` 查询参数。 |
 | `indexes` | `array` | 可选，默认 `None` | `str \| list[str] \| None` | `indexes` 查询参数。 |
-| `refresh` | `boolean` | 可选，默认 `False` | `bool` | `refresh` 查询参数。 |
+| `refresh` | `boolean` | 可选，默认 `False` | `bool` | 工具参数或 HTTP 执行请求顶层任一处为 `true` 即请求刷新，仍需来源授权。 |
+
+在 `scope=market` 下，指数看板集合和 `HSI`、`DJI`、`SP500` 等 `global-v1` 单指数普通报价默认只读缓存。缺少快照时返回 `not_loaded`。需要最新快照时请使用新的 `request_id` 并设置 `refresh=true`。指定 `fields` 或 `indexes` 的指标查询不适用上述单指数报价缓存规则。
 
 #### 返回字段（get_index_quote）
 
