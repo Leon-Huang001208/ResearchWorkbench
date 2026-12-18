@@ -246,10 +246,14 @@ class _DeviceBridgeState:
 
     def is_live(self, now_monotonic: float | None = None) -> bool:
         now = time.monotonic() if now_monotonic is None else now_monotonic
+        has_self_update = any(
+            job.query.get("capability") == "bridge.self_update" for job in self.in_flight.values()
+        )
+        effective_ttl = 125.0 if has_self_update else BRIDGE_HEARTBEAT_TTL_SECONDS
         return (
             self.connected
             and bool(self.client_id)
-            and (now - self.last_seen_monotonic) <= BRIDGE_HEARTBEAT_TTL_SECONDS
+            and (now - self.last_seen_monotonic) <= effective_ttl
         )
 
     def execution_identity(self) -> dict[str, str]:
@@ -841,7 +845,8 @@ class LocalDataBridgeBroker:
             raise DataBridgeError("permission_denied", 403)
         if authorize is not None:
             await authorize()
-        bounded_timeout = max(1.0, min(float(timeout), 60.0))
+        max_timeout = 120.0 if capability == "bridge.self_update" else 60.0
+        bounded_timeout = max(1.0, min(float(timeout), max_timeout))
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         job_id = secrets.token_urlsafe(18)
