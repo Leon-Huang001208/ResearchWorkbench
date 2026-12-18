@@ -167,7 +167,11 @@ def test_success_preserves_old_items_all_other_business_and_once_save(host, monk
     current = client.get("/api/research/watchlists").json()["items"]
     items = next(w for w in current if w["id"] == target["id"])["items"]
     assert [i["asset"] for i in items] == ["999999.SH", "600519.SH", "000001.SZ", "430001.BJ"]
-    assert items[0] == old and target["polling_minutes"] == 15
+    assert items[0] == {**old, "pinyin_abbr": "jm"}
+    stored = service.store.data["watchlists"][target["id"]]
+    assert stored["items"][0] == before["watchlists"][target["id"]]["items"][0]
+    assert all("pinyin_abbr" not in item for item in stored["items"])
+    assert stored["polling_minutes"] == 15
     assert service.store.data["watchlists"][other["id"]] == before["watchlists"][other["id"]]
     assert {
         k: v for k, v in service.store.data.items() if k not in {"watchlists", imports.NAMESPACE}
