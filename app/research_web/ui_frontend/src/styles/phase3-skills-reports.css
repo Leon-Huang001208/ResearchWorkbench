@@ -1398,21 +1398,6 @@
   background: transparent;
 }
 
-.rwb-skills-rail-top.is-three-col {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-0-5);
-}
-
-.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item {
-  width: auto;
-  flex: 0 0 auto;
-  padding: 0 var(--space-0-5);
-  gap: var(--space-0-5);
-  font-size: var(--text-xs);
-}
-
 .rwb-skills-rail-top .rwb-skills-rail-icon {
   display: none;
 }
@@ -1432,16 +1417,6 @@
 .rwb-skills-rail-top .rwb-skills-rail-item-main {
   justify-content: center;
   gap: var(--space-1);
-}
-
-.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item {
-  padding: 0 var(--space-0-5);
-  gap: var(--space-0-5);
-  font-size: var(--text-xs);
-}
-
-.rwb-skills-rail-top.is-three-col .rwb-skills-rail-item.is-active::after {
-  inset-inline: var(--space-1);
 }
 
 .rwb-skills-rail-top .rwb-skills-rail-item:hover {
@@ -4163,6 +4138,7 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
 }
 
 .rwb-skill-quick-pill.is-pinned {
+  font-weight: var(--weight-semibold);
   border-color: color-mix(in srgb, var(--text) 11%, var(--line));
   background: color-mix(in srgb, var(--text) 4%, var(--surface));
   color: color-mix(in srgb, var(--text) 92%, var(--muted));
@@ -4172,15 +4148,6 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
   background: color-mix(in srgb, var(--accent) 9%, var(--surface));
   color: var(--text);
-}
-
-.rwb-skill-quick-dot {
-  inline-size: 0.375rem;
-  block-size: 0.375rem;
-  border-radius: 99rem;
-  background: var(--accent);
-  box-shadow: 0 0 0 0.15625rem color-mix(in srgb, var(--accent) 22%, transparent);
-  flex-shrink: 0;
 }
 
 .rwb-skill-pin-btn.is-pinned {
@@ -4488,36 +4455,6 @@ dialog.rwb-dialog.capability-preview-dialog .rwb-skill-guide-para {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
-}
-
-.rwb-team-tpl-card {
-  cursor: default;
-  justify-content: space-between;
-}
-
-.rwb-team-tpl-foot {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.rwb-team-tpl-revoke-btn {
-  color: var(--muted);
-}
-
-.rwb-team-tpl-revoke-btn:hover:not(:disabled),
-.rwb-team-tpl-revoke-btn:focus-visible:not(:disabled) {
-  color: var(--color-danger);
-  background: var(--color-danger-bg);
-}
-
-.rwb-team-tpl-markdown {
-  max-width: 48rem;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--color-well);
-  overflow-wrap: anywhere;
 }
 
 .rwb-skills-harness-btn {

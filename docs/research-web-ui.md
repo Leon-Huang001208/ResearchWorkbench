@@ -1,5 +1,13 @@
 # Research Web 前端
 
+顶栏全局搜索遮住看盘页标题和快捷键提示。用方向键移动焦点时，结果列表随焦点滚动。底栏快捷搜索的历史记录与候选列表使用同一面板，玻璃模式下也要遮住底层文字。底栏「刷新指数与快讯」按钮常态透明无框，悬停使用中性色，保留键盘焦点和刷新动画。
+
+在页面加载期间打开设置或搜索，原页仍可接收请求结果。关闭浮层无需重新进入原页。若从搜索结果跳转到其他页面，原页的迟到响应不能覆盖目标页。F9 与普通看盘按当前标的的自选状态显示「☆ 加自选」或「★ 已自选」。
+
+技能页只提供「全部技能」和「我的技能」，保留搜索、导入及收藏。分类和分组标题用文字与数量，常用技能通过字重和文字提示标识收藏状态。技能页不加载团队模板，报告模板、账号权限及已有数据保持不变。连接器工具栏只保留「搜索数据接口」，已有 MCP 服务、配置及直接访问地址继续可用。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"复用顶栏和底栏现有搜索面板、技能目录与连接器路由，调整焦点滚动和局部样式，移除技能页团队模板请求。未引入新的壳层或服务。","diagrams":[]} -->
+
 工具卡片使用生成的 DataHub 说明。目录可见性不证明当前账号可以取数。指数刷新重试时，HTTP 省略或更换顶层 `call_id`，MCP 更换 `request_id`。
 
 纳斯达克 100 的搜索结果、最近访问、详情链接与 F9 快照共用 `NDX.GI`。旧自选指数记录中的 `NDX`、`US.NDX` 在同组内合并显示，跨组保留。同名非指数若缺少市场代码，仍可排序、移除，但不能预览或跳转。请搜索完整代码后重新添加。
@@ -1129,7 +1137,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-09: 全站刷新按钮统一升级为 `<RefreshButton>`（`.rwb-refresh-btn` + Lucide `RotateCw`），各模块子页顶栏固定吸顶；设置与账号菜单挂载点迁至 Topbar 右上角并修复设置弹层被底栏遮挡及资产搜索下拉对齐；设置页状态标签升级为 Linear 极简无框指示点，模型服务升级为统一单卡清单与设置内子页新增流，插件与沙箱修复分段开关嵌套描边与范围切换闪烁并统一主题主按钮，同时修复深色模式下渠道 SVG 快捷图标不可见问题。 -->
 <!-- sync-note 2026-12-09-r2: 主题主按钮与分体按钮全站对齐 `--action`/`--on-action`/`--action-hover`/`--action-pressed`（修复 `+ 新建技能` 分体下拉箭头 `.rwb-skills-split-caret`、`.rwb-skills-btn-primary`、`.rwb-editor-backdrop` 与 `.capability-preview-dialog` 主按钮、`.rwb-agent-send-btn`、`.framework-bot-launch` 及旧表单提交按钮黑底漂移，并补齐 `appearance.css` 暗色预设 `--action-hover`/`--action-pressed` 对比度）；清理 `#app .app-shell #main` 与 `.rwb-skills-main` 叠层径向灰斑及条带（`[data-glass='solid']` 保持纯 `var(--canvas)`）并将 `.rwb-state[data-variant='empty']` 与 `.rwb-connector-empty` 升级为高对比度 `--surface` 磨砂卡片；上线技能与连接器吸顶头 `.rwb-skills-pinned-head`（固定 `.rwb-skills-hero` 与「最近与常用」`.rwb-skill-quick-strip`/`.rwb-connector-unlock-strip`，保持 `.rwb-skills-create-menu` 在 `z-index: 40` 不被裁剪）及跨工作台共享吸顶页头 `.rwb-sticky-page-head`（`max-width: none`，基于 `--rwb-page-pad-top`/`--rwb-page-pad-x` 覆盖 Skills 子视图、Reports、Market、Asset、Intel、Simulation/EventLab、Operations、Progress 与 Account/History，并重置内嵌 `.capability-workspace-subnav`/`.rwb-subnav`/`.report-workspace-tabs` 粘性叠层；补齐资产自选 `<= 68rem` 窄视口 `#main` 整页滚动与 `.asset-wl-toolbar` 吸顶、情报 4 子页 `<= 48rem` 顶栏 `.rwb-wl-subnav` 响应式换行与日历/研报筛选条吸顶以及多资产历史检索下拉）。 -->
 <!-- sync-note 2026-12-10: 热点洞察（`#/intel/hot`）升级为全宽无框买方终端：新增防碰撞「拥挤度四象限 | 动量热力图」全景视图、三栏无框金融数值矩阵（含 20 日轨迹微折线与国盛拥挤度方向）、紧凑数据表双视图、2–3 主线横向赔率对比抽屉、一键「今日晨报 ↗」入 Harness、右侧 Tab 化情报栏与双向主线跳转胶囊，以及详情页 8 格金融 KPI 仪表带；实时资讯（`#/intel/discovery`）新增「快讯电报 | 机构观点」双模式与双向主线胶囊，`ui/app.mjs` 为 `shell.js` 瞬态 503 增加自动重试且保持 256 KiB 体积上限内。 -->
-<!-- sync-note 2026-12-10-r2: 能力模块（技能与连接器）按方案 B 统一信息架构：左侧栏顶部双项对称收口「全部技能 / 我的技能」与「全部数据接口 / 待配置接口」（`skills-reports-bridge.mjs` 透传 `catalogEntries` 保证切换不引起侧栏计数归零），右上角吸顶顶栏彻底移除三段式筛选胶囊并收敛为「搜索框 + 单一主按钮（导入技能 / + 添加 MCP）」；补齐待配置接口全就绪空态并将外部 MCP 卡片截断文本对齐 `data-tooltip`。 -->
+<!-- sync-note 2026-12-10-r2: 能力模块（技能与连接器）按方案 B 统一信息架构：左侧栏顶部双项对称收口「全部技能 / 我的技能」与「全部数据接口 / 待配置接口」（`skills-reports-bridge.mjs` 透传 `catalogEntries` 保证切换不引起侧栏计数归零），右上角吸顶顶栏当时在搜索框旁分别提供「导入技能」与「添加 MCP」（2026-12-18 移除连接器工具栏的添加入口，保留搜索）；补齐待配置接口全就绪空态并将外部 MCP 卡片截断文本对齐 `data-tooltip`。 -->
 <!-- sync-note 2026-12-11: 账号页（`#/account`，`AccountHistoryWorkspace.tsx`）重构为与设置页一致的居中极简分组列表（本机数据源 + 个人令牌），去除冗余快捷入口与旧版「已授权应用」卡片，支持一键下载跨平台桥接启动包与单行签发永久个人令牌；同步将全站在线状态圆点（`.tiny-dot.active` 等）与外观主题色 `--accent` 统一并写入 `UI_STANDARDS.md`。 -->
 
 

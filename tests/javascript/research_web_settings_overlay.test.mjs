@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { isDataWorkspaceRoute } from '../../app/research_web/ui/core.mjs';
 import {
   createSettingsOverlayGuard,
   isAssetOverlayBackground,
@@ -133,3 +135,110 @@ test('asset-page-bridge preserves F5/F9 pinned detail state when settings overla
   const f9Src = readFileSync(new URL('../../app/research_web/ui/asset-f9-view.mjs', import.meta.url), 'utf8');
   assert.match(f9Src, /if \(doc\?\.querySelector\?\.\('\.rwb-settings-modal'\)\) return;/);
 });
+
+// Run the actual shell loaders with deferred API responses, without a vendor account.
+const app = readFileSync(new URL('../../app/research_web/ui/app.mjs', import.meta.url), 'utf8');
+const block = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+function pendingPage(route) {
+  const settingsOverlay = createSettingsOverlayGuard();
+  settingsOverlay.markInitialized();
+  const state = { route };
+  const calls = [];
+  const request = Promise.withResolvers();
+  const context = {
+    state, settingsOverlay, isAssetOverlayBackground, isDataWorkspaceRoute, safeLog() {},
+    searchOpen: false, data: { toggleSearch: true }, document: { querySelector: () => null },
+    pageGeneration: 1, ticket: 1, requestedRoute: route, workbenchLoadGeneration: 0,
+    isAssetPage: () => isAssetOverlayBackground(state.route), isDossierRoute: () => false,
+    valuationSymbol: () => '', normalizeAssetSymbol: symbol => symbol,
+    assetBridge: {
+      loadPersonal: () => request.promise,
+      assetDataHub: { state: {}, activate: async r => calls.push(r.asset) },
+      configureTerminal: () => calls.push('terminal'),
+    },
+    frameworkLoadGuard: { begin() {}, current: () => true }, frameworkState: {}, frameworkBot: {},
+    api: { frameworks: async () => [], frameworkData: () => request.promise },
+    workbenchContext: {}, catalog: { errors: {} }, render() {}, loadCatalog: async () => {},
+    loadWorkflowVersion: () => request.promise, loadSettingsSection: async () => calls.push('settings'),
+    eventResearch: { isActiveRoute: () => false }, pendingMCPMarketTabFocus: false,
+    marketHub: { activate: async r => calls.push(r.page) },
+  };
+  const loaders = runInNewContext(`
+    ${block('function workspaceRoute()', 'function resetSettingsRequests(')}
+    ${block('async function loadFrameworkPage(', 'async function ensureFrameworkSession(')}
+    async function dispatch() { ${block('await loadWorkflowVersion();', 'if (ticket === pageGeneration && pendingMCPMarketTabFocus)')} }
+    function openSearch() { ${block("if ('toggleSearch' in data)", "if ('clearCapability' in data)")} }
+    ({ loadWorkbench, loadFrameworkPage, dispatch, openSearch })`, context);
+  function go(next) {
+    if (settingsOverlay.planTransition({ currentRoute: state.route, requestedRoute: next, hasAccount: true }) === 'full') context.pageGeneration++;
+    state.route = next;
+  }
+  return { ...loaders, calls, request, context, go };
+}
+
+test('opening settings during personal data load preserves the asset and activates it once', async () => {
+  const route = { page: 'assets', section: 'assets', asset: '600519.SH' };
+  const page = pendingPage(route);
+  const pending = page.loadWorkbench();
+  page.go({ page: 'settings' });
+  page.go({ page: 'account' });
+  page.request.resolve();
+  await pending;
+  page.go(route);
+  assert.deepEqual(page.calls, [route.asset, 'terminal']);
+});
+
+test('search navigation to a different stock invalidates the pending personal read', async () => {
+  const route = { page: 'assets', section: 'assets', asset: '600519.SH' };
+  const page = pendingPage(route);
+  const pending = page.loadWorkbench();
+  page.openSearch();
+  page.go({ ...route, asset: '000858.SZ' });
+  page.request.resolve();
+  await pending;
+  assert.deepEqual(page.calls, []);
+});
+
+test('workflow wait dispatches the original page once, never a newer destination', async () => {
+  for (const next of ['settings', 'assets']) {
+    const page = pendingPage({ page: 'market' });
+    const pending = page.dispatch();
+    page.go({ page: next, section: 'assets', asset: '600519.SH' });
+    page.request.resolve();
+    await pending;
+    assert.deepEqual(page.calls, next === 'settings' ? ['market'] : []);
+  }
+});
+
+for (const scenario of ['success', 'timeout', 'close-first', 'search', 'navigate']) {
+  test(`framework response during overlay: ${scenario}`, async () => {
+    const route = { page: 'frameworks', frameworkSlug: 'gold' };
+    const page = pendingPage(route);
+    const pending = page.loadFrameworkPage();
+    if (scenario === 'search') {
+      page.openSearch();
+      assert.equal(page.context.searchOpen, true);
+    } else page.go({ page: 'settings' });
+    if (scenario === 'close-first') {
+      page.go(route);
+      page.go({ page: 'settings' });
+      page.go(route);
+    }
+    if (scenario === 'navigate') {
+      page.go({ page: 'market' });
+      page.context.frameworkState = { status: 'new-page' };
+    }
+    if (scenario === 'timeout') page.request.reject(new Error('timeout'));
+    else page.request.resolve({ title: 'gold' });
+    await pending;
+    const result = page.context.frameworkState;
+    if (scenario === 'navigate') assert.equal(result.status, 'new-page');
+    else if (scenario === 'timeout') {
+      assert.equal(result.status, 'error');
+      assert.equal(result.error, 'timeout');
+    } else {
+      assert.equal(result.status, 'ready');
+      assert.equal(result.data.title, 'gold');
+    }
+  });
+}

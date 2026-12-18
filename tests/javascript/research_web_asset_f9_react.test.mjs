@@ -884,7 +884,14 @@ test('AssetF9View renders full stock F9 tabs, keyboard shortcuts, settings-modal
       assert.equal(documentObj.body.classList.contains('rwb-asset-f9-open'), false);
       assert.ok(container.textContent.includes('贵州茅台'));
       assert.ok(container.textContent.includes('1532.88'));
-      assert.ok(container.textContent.includes('已自选'));
+      const starLabel = () => container.querySelector('[data-f9-star-toggle]').textContent;
+      assert.equal(starLabel(), '★ 已自选');
+      renderView({ watchlists: [{ ...watchlists[0], items: [] }] });
+      await flush();
+      assert.equal(starLabel(), '☆ 加自选');
+      renderView();
+      await flush();
+      assert.equal(starLabel(), '★ 已自选');
 
       // 2. Settings modal guard blocks F9 keyboard shortcut
       const settingsModal = documentObj.createElement('div');

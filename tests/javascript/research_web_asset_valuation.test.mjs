@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { ASSET_VIEWS, assetHref, assetModalBlocksKey } from '../../app/research_web/ui/asset-navigation.mjs';
-import { createSettingsOverlayGuard } from '../../app/research_web/ui/settings-overlay-guard.mjs';
+import { createSettingsOverlayGuard, isAssetOverlayBackground } from '../../app/research_web/ui/settings-overlay-guard.mjs';
 import { createAssetDataHubController, normalizeAssetSymbol, isCnEquitySymbol } from '../../app/research_web/ui/asset-datahub.mjs';
 import { bindValuationLifecycle, createValuationController, valuationSymbol } from '../../app/research_web/ui/asset-valuation.mjs';
 
@@ -27,7 +27,7 @@ async function openStock(account, { reload = false } = {}) {
     __RWB_USER_ID__: account && 'synthetic-user',
     state: { route: { page: 'assets', section: 'assets', asset: symbol, assetView: 'overview', assetType: 'stock' } },
     valuationSymbol: route => valuationSymbol(route, account),
-    pageGeneration: 1, isAssetPage: () => true, normalizeAssetSymbol,
+    pageGeneration: 1, workspaceRoute: () => context.state.route, isAssetOverlayBackground, normalizeAssetSymbol,
     assetBridge: { assetDataHub, async loadPersonal() {}, configureTerminal() {} },
     catalog: { errors: {} }, workbenchContext: {},
     URL, URLSearchParams, AbortController, Request, Headers,
