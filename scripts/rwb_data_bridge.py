@@ -324,6 +324,7 @@ CONFIG_SINGLE_SECRET_FIELDS: dict[str, str] = {
     "ext_tikhub": "api_key",
     "ext_cicc": "api_key",
     "tavily": "api_key",
+    "bocha": "api_key",
     "bing": "api_key",
 }
 CONFIG_ACCOUNT_SOURCES = frozenset({"zhiqiu", "gsdatabase", "ifind"})
@@ -334,6 +335,7 @@ CONFIG_ENV_FALLBACKS: dict[str, str] = {
     "tinysoft": "CJ_KEY",
     "tushare": "TUSHARE_TOKEN",
     "tavily": "TAVILY_API_KEY",
+    "bocha": "BOCHA_API_KEY",
     "bing": "BING_API_KEY",
 }
 _CONFIG_SOURCE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z", re.ASCII)
@@ -1279,6 +1281,53 @@ class LocalConnectionConfigStore:
         return True
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP 3xx redirects so outbound API tokens are never forwarded to another host."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
+
+
+def _safe_http_url(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return text
+
+
+def _safe_float_scaled(value: Any, scale: float) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
+        return None
+    return round(num * scale, 2)
+
+
+def _format_tushare_date(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if len(text) == 8 and text.isdigit():
+        return f"{text[:4]}-{text[4:6]}-{text[6:8]}"
+    return text
+
+
 def _http_json_request(
     url: str,
     *,
@@ -1297,8 +1346,12 @@ def _http_json_request(
     elif isinstance(body, bytes):
         data = body
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_build_ssl_context()),
+        _NoRedirectHandler(),
+    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return int(resp.status), resp_headers, resp.read(2 * 1024 * 1024)
     except urllib.error.HTTPError as exc:
@@ -1470,8 +1523,6 @@ class LocalExecutor:
                 continue
             if canonical == "tinysoft" and not _module_available("cjpy"):
                 continue
-            if canonical == "tushare" and not _module_available("tushare"):
-                continue
             if canonical == "mysql" and not _module_available("pymysql"):
                 continue
             if canonical == "wind":
@@ -1503,7 +1554,7 @@ class LocalExecutor:
             sources.append("akshare")
         if _module_available("baostock"):
             sources.append("baostock")
-        if _module_available("tushare") and self.config_store.read_single_secret("tushare"):
+        if self.config_store.read_single_secret("tushare"):
             sources.append("tushare")
         if _module_available("cjpy") and self.config_store.read_single_secret("tinysoft"):
             sources.append("tinysoft")
@@ -1516,6 +1567,8 @@ class LocalExecutor:
             "ext_tikhub",
             "ext_cicc",
             "gsdatabase",
+            "tavily",
+            "bocha",
         ):
             if summaries.get(src_id, {}).get("configured"):
                 sources.append(src_id)
@@ -1581,20 +1634,14 @@ class LocalExecutor:
         details["eastmoney_fund"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
         details["cls"] = {"ready": True, "code": "ready", "detail": "本机网络直连"}
 
-        # Tushare
+        # Tushare (pure HTTP, no SDK required)
         if "tushare" in sources_ready:
             details["tushare"] = {"ready": True, "code": "ready", "detail": "Tushare Token 已就绪"}
-        elif _module_available("tushare"):
-            details["tushare"] = {
-                "ready": False,
-                "code": "tushare_token_missing",
-                "detail": "已安装 tushare，按需在 ~/.rwb-bridge.env 配置 TUSHARE_TOKEN",
-            }
         else:
             details["tushare"] = {
                 "ready": False,
-                "code": "tushare_dependency_missing",
-                "detail": "未安装 tushare（可选）",
+                "code": "tushare_token_missing",
+                "detail": "尚未配置 Tushare Token（纯 HTTP 直连，无需额外安装包）",
             }
 
         mounted, root_name = self.reports_mount_info()
@@ -2061,6 +2108,264 @@ class LocalExecutor:
             },
         }
 
+    def _probe_tushare(self, token: str) -> dict[str, Any]:
+        started = time.perf_counter()
+        try:
+            status_code, _, body = _http_json_request(
+                "https://api.tushare.pro",
+                method="POST",
+                body={
+                    "api_name": "trade_cal",
+                    "token": token,
+                    "params": {"exchange": "SSE", "start_date": "20250102", "end_date": "20250102"},
+                    "fields": "exchange,cal_date,is_open",
+                },
+                timeout=10.0,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "upstream_unreachable",
+                "message": "本机无法连接 Tushare Pro 接口，请检查网络",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        payload: dict[str, Any] | None = None
+        try:
+            parsed = json.loads(body.decode("utf-8", errors="replace"))
+            if isinstance(parsed, dict):
+                payload = parsed
+        except json.JSONDecodeError:
+            payload = None
+        if status_code in {401, 403}:
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "auth_rejected",
+                "message": "Tushare Token 校验未通过或权限不足",
+                "duration_ms": duration_ms,
+            }
+        if status_code == 429:
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "vendor_rate_limited",
+                "message": "Tushare 接口触发限流或额度不足",
+                "duration_ms": duration_ms,
+            }
+        if status_code != 200:
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": f"upstream_http_{status_code}",
+                "message": f"Tushare 接口返回 HTTP {status_code}",
+                "duration_ms": duration_ms,
+            }
+        if payload is None:
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "vendor_schema_invalid",
+                "message": "Tushare 接口返回了非 JSON 响应（可能被网络代理拦截）",
+                "duration_ms": duration_ms,
+            }
+        code = payload.get("code")
+        if isinstance(code, bool) or code not in {0, "0"}:
+            if not isinstance(code, bool) and code in {40101, "40101", 40203, "40203"}:
+                failure_code = "auth_rejected"
+                msg = "Tushare Token 校验未通过或权限不足"
+            elif not isinstance(code, bool) and code in {40204, "40204"}:
+                failure_code = "vendor_rate_limited"
+                msg = "Tushare 接口触发频次限制或积分额度不足"
+            else:
+                failure_code = "vendor_schema_invalid"
+                msg = "Tushare 接口返回异常响应"
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": failure_code,
+                "message": msg,
+                "duration_ms": duration_ms,
+            }
+        if not isinstance(payload.get("data"), dict):
+            return {
+                "ok": True,
+                "source_id": "tushare",
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "vendor_schema_invalid",
+                "message": "Tushare 接口返回数据结构异常",
+                "duration_ms": duration_ms,
+            }
+        return {
+            "ok": True,
+            "source_id": "tushare",
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": "Tushare Pro 本机连通校验通过",
+            "duration_ms": duration_ms,
+        }
+
+    def _probe_web_search(self, source_id: str, api_key: str) -> dict[str, Any]:
+        started = time.perf_counter()
+        if source_id == "bocha":
+            url = "https://api.bochaai.com/v1/web-search"
+            headers = {"Authorization": f"Bearer {api_key}"}
+            req_body: dict[str, Any] = {"query": "A股 沪深300", "count": 1, "summary": True}
+            label = "博查搜索"
+        else:
+            url = "https://api.tavily.com/search"
+            headers = {}
+            req_body = {
+                "api_key": api_key,
+                "query": "global financial markets",
+                "max_results": 1,
+                "search_depth": "basic",
+                "include_answer": False,
+            }
+            label = "Tavily"
+        try:
+            status_code, _, body = _http_json_request(
+                url,
+                method="POST",
+                headers=headers,
+                body=req_body,
+                timeout=10.0,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "upstream_unreachable",
+                "message": f"本机无法连接 {label} 接口，请检查网络",
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        duration_ms = round((time.perf_counter() - started) * 1000, 1)
+        if status_code in {401, 403}:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "auth_rejected",
+                "message": f"{label} API Key 鉴权未通过",
+                "duration_ms": duration_ms,
+            }
+        if status_code == 429:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "vendor_rate_limited",
+                "message": f"{label} 额度已耗尽或触发限流",
+                "duration_ms": duration_ms,
+            }
+        if status_code != 200:
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": f"upstream_http_{status_code}",
+                "message": f"{label} 接口返回 HTTP {status_code}",
+                "duration_ms": duration_ms,
+            }
+        try:
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            payload = None
+        if not isinstance(payload, dict):
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "status": "failed",
+                "health": "unavailable",
+                "failure_code": "vendor_schema_invalid",
+                "message": f"{label} 返回了非 JSON 响应（可能被网络代理拦截）",
+                "duration_ms": duration_ms,
+            }
+        if source_id == "bocha":
+            code = payload.get("code")
+            if code is not None and (isinstance(code, bool) or code not in {200, "200", 0, "0"}):
+                if not isinstance(code, bool) and code in {401, "401", 403, "403"}:
+                    return {
+                        "ok": True,
+                        "source_id": source_id,
+                        "status": "failed",
+                        "health": "unavailable",
+                        "failure_code": "auth_rejected",
+                        "message": f"{label} API Key 鉴权未通过",
+                        "duration_ms": duration_ms,
+                    }
+                if not isinstance(code, bool) and code in {429, "429"}:
+                    return {
+                        "ok": True,
+                        "source_id": source_id,
+                        "status": "failed",
+                        "health": "unavailable",
+                        "failure_code": "vendor_rate_limited",
+                        "message": f"{label} 额度已耗尽或触发限流",
+                        "duration_ms": duration_ms,
+                    }
+                return {
+                    "ok": True,
+                    "source_id": source_id,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "vendor_schema_invalid",
+                    "message": f"{label} 接口返回异常状态",
+                    "duration_ms": duration_ms,
+                }
+            data_node = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+            web_pages = data_node.get("webPages") if isinstance(data_node, dict) else None
+            if not isinstance(web_pages, dict) or not isinstance(web_pages.get("value"), list):
+                return {
+                    "ok": True,
+                    "source_id": source_id,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "vendor_schema_invalid",
+                    "message": f"{label} 返回数据结构异常",
+                    "duration_ms": duration_ms,
+                }
+        else:
+            if not isinstance(payload.get("results"), list):
+                return {
+                    "ok": True,
+                    "source_id": source_id,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "vendor_schema_invalid",
+                    "message": f"{label} 返回数据结构异常",
+                    "duration_ms": duration_ms,
+                }
+        return {
+            "ok": True,
+            "source_id": source_id,
+            "status": "ok",
+            "health": "healthy",
+            "failure_code": None,
+            "message": f"{label} 联网搜索本机验权通过",
+            "duration_ms": duration_ms,
+        }
+
     def _probe_gsdatabase(self, record: dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
         accounts = [
@@ -2327,6 +2632,34 @@ class LocalExecutor:
                 }
             return self._probe_ths(secret)
 
+        if canonical == "tushare":
+            token = self.config_store.read_single_secret("tushare")
+            if not token:
+                return {
+                    "ok": True,
+                    "source_id": "tushare",
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": "尚未配置 Tushare Token",
+                    "duration_ms": 0.0,
+                }
+            return self._probe_tushare(token)
+
+        if canonical in {"tavily", "bocha"}:
+            api_key = self.config_store.read_single_secret(canonical)
+            if not api_key:
+                return {
+                    "ok": True,
+                    "source_id": canonical,
+                    "status": "failed",
+                    "health": "unavailable",
+                    "failure_code": "credential_missing",
+                    "message": f"尚未配置 {'博查搜索' if canonical == 'bocha' else 'Tavily'} API Key",
+                    "duration_ms": 0.0,
+                }
+            return self._probe_web_search(canonical, api_key)
+
         if canonical == "gsdatabase":
             return self._probe_gsdatabase(self.config_store.read_secret_record("gsdatabase") or {})
 
@@ -2446,7 +2779,7 @@ class LocalExecutor:
                 "duration_ms": round((time.perf_counter() - started) * 1000, 1),
             }
 
-        if canonical in {"ext_daole", "ext_tikhub", "tushare", "tavily", "bing"}:
+        if canonical in {"ext_daole", "ext_tikhub", "bing"}:
             secret = self.config_store.read_single_secret(canonical)
             if not secret:
                 return {
@@ -2775,7 +3108,331 @@ class LocalExecutor:
             return self._execute_akshare_standalone(query_payload)
         if source == "baostock":
             return self._execute_baostock_standalone(query_payload)
+        if source == "tushare":
+            return self._execute_tushare_standalone(query_payload)
+        if source in {"tavily", "bocha"}:
+            return self._execute_web_search_standalone(source, query_payload)
         raise RuntimeError(f"standalone_source_unsupported:{source}")
+
+    def _execute_tushare_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
+        token = self.config_store.read_single_secret("tushare")
+        if not token:
+            raise RuntimeError("tushare_not_configured")
+        capability = str(query_payload.get("capability") or "")
+        params = query_payload.get("parameters") or {}
+        if capability == "search_assets":
+            api_name = "stock_basic"
+            ts_params: dict[str, Any] = {"list_status": "L"}
+            fields = "ts_code,symbol,name,area,industry,market,exchange,list_date"
+        elif capability == "trading_calendar":
+            api_name = "trade_cal"
+            ts_params = {
+                "exchange": "SSE",
+                "start_date": str(params.get("start_date") or "").replace("-", ""),
+                "end_date": str(params.get("end_date") or "").replace("-", ""),
+            }
+            fields = "exchange,cal_date,is_open"
+        elif capability == "market_bars":
+            api_name = "daily"
+            ts_params = {
+                "ts_code": str(params.get("asset") or "").upper(),
+                "start_date": str(params.get("start_date") or "").replace("-", ""),
+                "end_date": str(params.get("end_date") or "").replace("-", ""),
+            }
+            fields = "ts_code,trade_date,open,high,low,close,pre_close,change,pct_chg,vol,amount"
+        elif capability == "financials":
+            api_name = "fina_indicator"
+            ts_params = {"ts_code": str(params.get("asset") or "").upper()}
+            periods = params.get("periods")
+            if isinstance(periods, list) and len(periods) == 1:
+                ts_params["period"] = str(periods[0]).replace("-", "")
+            fields = (
+                "ts_code,ann_date,end_date,eps,bps,roe,roa,"
+                "grossprofit_margin,netprofit_margin,debt_to_assets,current_ratio"
+            )
+        else:
+            raise RuntimeError(f"tushare_capability_unsupported:{capability}")
+        status_code, _, body = _http_json_request(
+            "https://api.tushare.pro",
+            method="POST",
+            body={"api_name": api_name, "token": token, "params": ts_params, "fields": fields},
+            timeout=15.0,
+        )
+        if status_code in {401, 403}:
+            raise RuntimeError("vendor_auth_failed")
+        if status_code == 429:
+            raise RuntimeError("vendor_rate_limited")
+        if status_code != 200:
+            raise RuntimeError(f"tushare_http_{status_code}")
+        try:
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("vendor_schema_invalid") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("vendor_schema_invalid")  # noqa: TRY004
+        code = payload.get("code")
+        if isinstance(code, bool) or code not in {0, "0"}:
+            if not isinstance(code, bool) and code in {40101, "40101"}:
+                raise RuntimeError("vendor_auth_failed")
+            if not isinstance(code, bool) and code in {40203, "40203"}:
+                raise RuntimeError("vendor_permission_denied")
+            if not isinstance(code, bool) and code in {40204, "40204"}:
+                raise RuntimeError("vendor_rate_limited")
+            raise RuntimeError("tushare_api_error")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError("vendor_schema_invalid")  # noqa: TRY004
+        cols = data.get("fields") if isinstance(data.get("fields"), list) else []
+        items = data.get("items") if isinstance(data.get("items"), list) else []
+        result_fields: dict[str, Any] = {}
+        result_metadata: dict[str, Any] = {}
+        if capability == "search_assets":
+            needle = str(params.get("query") or "").strip().lower()
+            rows: list[dict[str, Any]] = []
+            for raw_item in items:
+                if not isinstance(raw_item, list) or len(raw_item) != len(cols):
+                    continue
+                r = dict(zip(cols, raw_item, strict=False))
+                ts_code_s = str(r.get("ts_code") or "")
+                symbol_s = str(r.get("symbol") or "")
+                name_s = str(r.get("name") or "")
+                if (
+                    needle
+                    and needle not in ts_code_s.lower()
+                    and needle not in symbol_s.lower()
+                    and needle not in name_s.lower()
+                ):
+                    continue
+                rows.append(
+                    {
+                        "asset": ts_code_s,
+                        "code": symbol_s,
+                        "name": name_s,
+                        "market": str(r.get("market") or "CN"),
+                        "exchange": str(r.get("exchange") or ""),
+                        "industry": str(r.get("industry") or ""),
+                    }
+                )
+                if len(rows) >= MAX_ROWS:
+                    break
+        else:
+            records = [
+                dict(zip(cols, r, strict=False))
+                for r in items[:MAX_ROWS]
+                if isinstance(r, list) and len(r) == len(cols)
+            ]
+            if capability == "trading_calendar":
+                rows = sorted(
+                    (
+                        {
+                            "date": _format_tushare_date(d),
+                            "is_open": str(r.get("is_open") or "0") == "1",
+                            "market": "CN",
+                            "exchange": str(r.get("exchange") or "SSE"),
+                        }
+                        for r in records
+                        for d in (str(r.get("cal_date") or "").strip(),)
+                        if d
+                    ),
+                    key=lambda x: x["date"],
+                )
+            elif capability == "market_bars":
+                result_fields = {
+                    "open": {"unit": "currency_per_share", "currency": "CNY"},
+                    "high": {"unit": "currency_per_share", "currency": "CNY"},
+                    "low": {"unit": "currency_per_share", "currency": "CNY"},
+                    "close": {"unit": "currency_per_share", "currency": "CNY"},
+                    "prev_close": {"unit": "currency_per_share", "currency": "CNY"},
+                    "change": {"unit": "currency_per_share", "currency": "CNY"},
+                    "pct_change": {"unit": "percent"},
+                    "volume": {"unit": "share"},
+                    "turnover": {"unit": "currency", "currency": "CNY"},
+                }
+                result_metadata = {"adjustment": "none", "frequency": "daily"}
+                rows = sorted(
+                    (
+                        {
+                            "date": _format_tushare_date(d),
+                            "asset": str(r.get("ts_code") or ""),
+                            "open": r.get("open"),
+                            "high": r.get("high"),
+                            "low": r.get("low"),
+                            "close": r.get("close"),
+                            "prev_close": r.get("pre_close"),
+                            "change": r.get("change"),
+                            "pct_change": r.get("pct_chg"),
+                            "volume": _safe_float_scaled(r.get("vol"), 100.0),
+                            "turnover": _safe_float_scaled(r.get("amount"), 1000.0),
+                        }
+                        for r in records
+                        for d in (str(r.get("trade_date") or "").strip(),)
+                        if d
+                    ),
+                    key=lambda x: x["date"],
+                )
+            else:
+                periods_param = params.get("periods")
+                period_filter: set[str] | None = None
+                period_limit: int | None = None
+                if isinstance(periods_param, list) and periods_param:
+                    period_filter = {
+                        _format_tushare_date(str(p).replace("-", ""))
+                        for p in periods_param
+                        if str(p).strip()
+                    }
+                elif (
+                    isinstance(periods_param, int)
+                    and not isinstance(periods_param, bool)
+                    and periods_param > 0
+                ):
+                    period_limit = periods_param
+                rows = sorted(
+                    (
+                        {
+                            "asset": str(r.get("ts_code") or ""),
+                            "ann_date": _format_tushare_date(r.get("ann_date")),
+                            "end_date": _format_tushare_date(r.get("end_date")),
+                            "eps": r.get("eps"),
+                            "bps": r.get("bps"),
+                            "roe": r.get("roe"),
+                            "roa": r.get("roa"),
+                            "grossprofit_margin": r.get("grossprofit_margin"),
+                            "netprofit_margin": r.get("netprofit_margin"),
+                            "debt_to_assets": r.get("debt_to_assets"),
+                            "current_ratio": r.get("current_ratio"),
+                        }
+                        for r in records
+                    ),
+                    key=lambda x: x["end_date"],
+                    reverse=True,
+                )
+                if period_filter:
+                    rows = [r for r in rows if r["end_date"] in period_filter]
+                elif period_limit is not None:
+                    rows = rows[:period_limit]
+        return {
+            "status": "complete" if rows else "empty",
+            "rows": rows,
+            "source_url": "https://api.tushare.pro",
+            "pages_fetched": 1,
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": result_fields,
+            "as_of": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            "provider_id": "tushare",
+            "metadata": result_metadata,
+        }
+
+    def _execute_web_search_standalone(
+        self, source: str, query_payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        api_key = self.config_store.read_single_secret(source)
+        if not api_key:
+            raise RuntimeError(f"{source}_not_configured")
+        params = query_payload.get("parameters") or {}
+        q = str(params.get("query") or "").strip()
+        if not q or len(q) > 500:
+            raise RuntimeError("invalid_query")
+        raw_limit = params.get("limit")
+        if raw_limit is None or raw_limit == "":
+            limit = 8
+        elif isinstance(raw_limit, bool):
+            raise RuntimeError("invalid_query")
+        else:
+            try:
+                limit = max(1, min(int(raw_limit), 20))
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("invalid_query") from exc
+        if source == "bocha":
+            url = "https://api.bochaai.com/v1/web-search"
+            headers = {"Authorization": f"Bearer {api_key}"}
+            req_body: dict[str, Any] = {"query": q, "count": limit, "summary": True}
+        else:
+            url = "https://api.tavily.com/search"
+            headers = {}
+            req_body = {
+                "api_key": api_key,
+                "query": q,
+                "max_results": limit,
+                "search_depth": "basic",
+                "include_answer": False,
+            }
+        status_code, _, body = _http_json_request(
+            url, method="POST", headers=headers, body=req_body, timeout=15.0
+        )
+        if status_code in {401, 403}:
+            raise RuntimeError("vendor_auth_failed")
+        if status_code == 429:
+            raise RuntimeError("vendor_rate_limited")
+        if status_code != 200:
+            raise RuntimeError(f"{source}_http_{status_code}")
+        try:
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("vendor_schema_invalid") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("vendor_schema_invalid")  # noqa: TRY004
+        rows: list[dict[str, Any]] = []
+        if source == "bocha":
+            code = payload.get("code")
+            if code is not None and (isinstance(code, bool) or code not in {200, "200", 0, "0"}):
+                if not isinstance(code, bool) and code in {401, "401", 403, "403"}:
+                    raise RuntimeError("vendor_auth_failed")
+                if not isinstance(code, bool) and code in {429, "429"}:
+                    raise RuntimeError("vendor_rate_limited")
+                raise RuntimeError("bocha_api_error")
+            data_node = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+            web_pages = data_node.get("webPages") if isinstance(data_node, dict) else None
+            if not isinstance(web_pages, dict) or not isinstance(web_pages.get("value"), list):
+                raise RuntimeError("vendor_schema_invalid")
+            items = web_pages.get("value") or []
+            for item in items[:limit]:
+                if not isinstance(item, dict):
+                    continue
+                rows.append(
+                    {
+                        "provider": "bocha",
+                        "title": str(item.get("name") or item.get("title") or "").strip(),
+                        "url": _safe_http_url(item.get("url")),
+                        "snippet": str(item.get("summary") or item.get("snippet") or "").strip(),
+                        "site_name": str(item.get("siteName") or "").strip() or None,
+                        "published_at": str(
+                            item.get("datePublished") or item.get("dateLastCrawled") or ""
+                        ).strip()
+                        or None,
+                    }
+                )
+        else:
+            results = payload.get("results")
+            if not isinstance(results, list):
+                raise RuntimeError("vendor_schema_invalid")
+            for item in results[:limit]:
+                if not isinstance(item, dict):
+                    continue
+                rows.append(
+                    {
+                        "provider": "tavily",
+                        "title": str(item.get("title") or "").strip(),
+                        "url": _safe_http_url(item.get("url")),
+                        "snippet": str(item.get("content") or item.get("snippet") or "").strip(),
+                        "published_at": str(item.get("published_date") or "").strip() or None,
+                        "score": item.get("score"),
+                    }
+                )
+        return {
+            "status": "complete" if rows else "empty",
+            "rows": rows,
+            "source_url": url,
+            "pages_fetched": 1,
+            "pagination_complete": True,
+            "limitations": [],
+            "missing": [],
+            "fields": {},
+            "as_of": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            "provider_id": source,
+            "metadata": {},
+        }
 
     def _execute_mysql_standalone(self, query_payload: dict[str, Any]) -> dict[str, Any]:
         record = self.config_store.read_secret_record("mysql") or {}

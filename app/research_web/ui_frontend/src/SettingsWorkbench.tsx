@@ -5273,8 +5273,9 @@ function ChartPreferencesTab({
 
 const DATA_TOKEN_FIELDS: Record<string, { field: string; label: string; placeholder?: string; mcpVerify?: boolean }> = {
   tinysoft: { field: 'token', label: '天软 CJ_KEY', placeholder: '输入天软 CJ_KEY…' },
-  tushare: { field: 'token', label: 'Tushare Token' },
-  tavily: { field: 'api_key', label: 'Tavily API Key' },
+  tushare: { field: 'token', label: 'Tushare Token', placeholder: '输入 Tushare Pro Token…' },
+  tavily: { field: 'api_key', label: 'Tavily API Key', placeholder: '输入 Tavily API Key（tvly-...）' },
+  bocha: { field: 'api_key', label: '博查 API Key', placeholder: '输入博查 Bocha API Key（sk-...）' },
   bing: { field: 'api_key', label: 'Bing API Key' },
   ext_ths: { field: 'refresh_token', label: 'Refresh Token', placeholder: '输入同花顺 refresh_token（仅存本机）' },
   ext_daole: { field: 'api_key', label: '道乐 API Key' },
@@ -5360,6 +5361,7 @@ const PUBLIC_DUPLICATE_OR_META_IDS = new Set([
 ]);
 
 const AUTH_SECONDARY_ALIAS_IDS = new Set(['zhiqiu_wechat', 'zhiqiu_transcript']);
+const DEPRECATED_HIDDEN_SOURCE_IDS = new Set(['bing', 'ifind']);
 
 const DATA_SOURCE_META: Record<
   string,
@@ -5411,9 +5413,17 @@ const DATA_SOURCE_META: Record<
   ext_daole: { badge: '道', icon: '/static/icons/sources/ext_daole.png', tone: 'blue', summary: '道乐 / 乐数 · 基金与资管渠道数据接口（API Key）' },
   ext_tikhub: { badge: 'TH', icon: '/static/icons/sources/ext_tikhub.png', tone: 'violet', summary: 'TikHub · 社交媒体与舆情热度数据接口（API Key）' },
   ext_cicc: { badge: '中', icon: '/static/icons/sources/ext_cicc.png', tone: 'amber', summary: '中金点睛 · 中金研究报告与观点数据（API Key）' },
-  tushare: { badge: 'TS', icon: '/static/icons/sources/tushare.png', padded: true, tone: 'blue', summary: 'Tushare Pro · A股日线、财务与基本面接口（Token）' },
-  tavily: { badge: 'TV', icon: '/static/icons/sources/tavily.png', tone: 'teal', summary: 'Tavily · 面向 AI 的实时网页与研报检索（API Key）' },
-  bing: { badge: 'BG', icon: '/static/icons/sources/bing.svg', padded: true, tone: 'blue', summary: 'Bing Search · 全球财经新闻与网页检索（API Key）' },
+  tushare: { badge: 'TS', icon: '/static/icons/sources/tushare.png', padded: true, tone: 'blue', summary: 'Tushare Pro · A股日线、交易日历与财务指标（纯 HTTP Token）' },
+  tavily: { badge: 'TV', icon: '/static/icons/sources/tavily.png', tone: 'teal', summary: '联网搜索 · Tavily 英文与全球实时网页/研报检索（API Key）' },
+  bocha: {
+    displayName: '博查搜索',
+    badge: '博',
+    icon: '/static/icons/sources/bocha.svg',
+    padded: true,
+    tone: 'blue',
+    summary: '联网搜索 · 博查中文财经新闻与公开网页检索（API Key）',
+  },
+  bing: { badge: 'BG', icon: '/static/icons/sources/bing.svg', padded: true, tone: 'blue', summary: 'Bing Search · 已停服旧占位项（API Key）' },
   zhiqiu_reports: {
     displayName: '知丘',
     badge: '知',
@@ -6395,6 +6405,7 @@ function DataSourcesSettingsTab({
     (s) =>
       dataSourceNeedsAuth(s) &&
       !s.configured &&
+      !DEPRECATED_HIDDEN_SOURCE_IDS.has(s.id) &&
       s.integration_completed !== false &&
       s.bucket !== 'not_delivered' &&
       matchesQuery(s),
@@ -6403,6 +6414,7 @@ function DataSourcesSettingsTab({
     (s) =>
       dataSourceNeedsAuth(s) &&
       !s.configured &&
+      !DEPRECATED_HIDDEN_SOURCE_IDS.has(s.id) &&
       (s.integration_completed === false || s.bucket === 'not_delivered') &&
       matchesQuery(s),
   );

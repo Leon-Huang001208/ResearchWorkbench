@@ -29,7 +29,7 @@ FINANCIAL_DATASET_FILTERS: dict[str, str] = {
     "cash_flow": "quarterly_cash_flow_ratios",
 }
 RAW_DAILY_BAR_EQUIVALENT_SOURCES: frozenset[str] = frozenset(
-    {"wind", "akshare", "baostock", "ext_finance_mcp"}
+    {"wind", "akshare", "baostock", "tushare", "ext_finance_mcp"}
 )
 DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "tinysoft": frozenset(
@@ -105,6 +105,9 @@ DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "ext_eastmoney": frozenset({"company_profile"}),
     "mysql": frozenset({"database_schema", "table_query", "quant_factor_data"}),
     "gsdatabase": frozenset({"quant_factor_data"}),
+    "tushare": frozenset({"search_assets", "trading_calendar", "market_bars", "financials"}),
+    "tavily": frozenset({"search_web"}),
+    "bocha": frozenset({"search_web"}),
 }
 _EASTMONEY_FUND_DATASETS = {
     "nav": "nav",
@@ -518,10 +521,33 @@ def resolve(
                 unsupported_code = reason
                 unsupported_source = source_id
                 log.warning("datahub_tinysoft_factor_semantics_rejected", reason=reason)
+        if reason is None and source_id == "tushare":
+            from .providers_tushare import validate_supported_query as validate_tushare_query
+
+            try:
+                validate_tushare_query(query)
+            except ProviderError as exc:
+                reason = str(exc)
+                if query.source == "tushare" or unsupported_code is None:
+                    unsupported_code = reason
+                    unsupported_source = source_id
+                log.info("datahub_tushare_query_rejected", reason=reason)
+        if reason is None and source_id in {"tavily", "bocha"}:
+            from .providers_web_search import validate_supported_query as validate_web_search_query
+
+            try:
+                validate_web_search_query(query)
+            except ProviderError as exc:
+                reason = str(exc)
+                if query.source == source_id or unsupported_code is None:
+                    unsupported_code = reason
+                    unsupported_source = source_id
+                log.info("datahub_web_search_query_rejected", source=source_id, reason=reason)
         if (
             reason is None
             and query.parameters.get("question") is not None
-            and source_id in {"eastmoney_market", "akshare", "baostock", "global_indices"}
+            and source_id
+            in {"eastmoney_market", "akshare", "baostock", "tushare", "global_indices"}
         ):
             reason = "data_not_equivalent"
         if reason is None and query.capability == "index_data":
@@ -632,7 +658,7 @@ def resolve(
                     else (
                         "OpenBB 请求口径不受支持"
                         if unsupported_source == "openbb"
-                        else f"{ {'wind': 'Wind', 'baostock': 'BaoStock', 'ext_finance_mcp': '华安金融数据MCP', 'akshare': 'AKShare'}.get(unsupported_source or source_id, 'AKShare')} 请求口径不受支持"
+                        else f"{ {'wind': 'Wind', 'baostock': 'BaoStock', 'tushare': 'Tushare', 'tavily': 'Tavily', 'bocha': '博查搜索', 'ext_finance_mcp': '华安金融数据MCP', 'akshare': 'AKShare'}.get(unsupported_source or source_id, 'AKShare')} 请求口径不受支持"
                     )
                 )
             )

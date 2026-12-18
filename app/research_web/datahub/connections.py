@@ -43,6 +43,7 @@ SUPPORTED_CONFIGURATION_SOURCES = frozenset(
         "tinysoft",
         "tushare",
         "tavily",
+        "bocha",
         "bing",
         "wind",
         "ext_ths",
@@ -63,6 +64,7 @@ SINGLE_SECRET_FIELDS = {
     "tinysoft": ("token", "token"),
     "tushare": ("token", "token"),
     "tavily": ("api_key", "api_key"),
+    "bocha": ("api_key", "api_key"),
     "bing": ("api_key", "api_key"),
 }
 MIGRATION_VARIABLES = {
@@ -70,6 +72,7 @@ MIGRATION_VARIABLES = {
     "zhiqiu": {"ZQ_ACCOUNTS_JSON", "ZQ_ACCOUNTS"},
     "tushare": {"TUSHARE_TOKEN"},
     "tavily": {"TAVILY_API_KEY"},
+    "bocha": {"BOCHA_API_KEY"},
     "bing": {"BING_API_KEY"},
     "tinysoft": {"CJ_KEY"},
 }
@@ -347,6 +350,7 @@ class MySQLConnectionStore:
             "tinysoft": SingleSecretConfiguration,
             "tushare": SingleSecretConfiguration,
             "tavily": SingleSecretConfiguration,
+            "bocha": SingleSecretConfiguration,
             "bing": SingleSecretConfiguration,
             "wind": WindConfiguration,
         }
@@ -518,7 +522,7 @@ class MySQLConnectionStore:
                 "secret_configured": secret_configured,
                 "credential_store_available": True,
                 "restart_required": secret_configured
-                and source not in {"tinysoft", "zhiqiu", "gsdatabase"}
+                and source not in {"tinysoft", "zhiqiu", "gsdatabase", "tushare", "tavily", "bocha"}
                 and not source.startswith("ext_"),
                 "failure_code": None,
             }

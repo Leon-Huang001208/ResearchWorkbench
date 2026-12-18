@@ -55,6 +55,9 @@ SOURCES = {
     "zhiqiu_transcript": "知丘纪要",
     "ext_golddata_intel": "Golddata 情报雷达",
     "ext_official_schedule": "官方财经与交易所日程",
+    "tushare": "Tushare",
+    "tavily": "Tavily",
+    "bocha": "博查搜索",
 }
 
 DataCapabilityId = Literal[

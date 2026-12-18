@@ -867,3 +867,5 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 - **2026-12-11（知丘研报与图表增强 PR 2）**：`app/research_web/datahub/providers_zhiqiu.py` 扩展研报 PDF 预览、图表检索与机构观点详情字段映射，配套测试见 `tests/research_web/test_zhiqiu_provider.py` 与 `tests/research_web/test_opinions.py`。
 
 <!-- sync-note 2026-12-11: 非主租户本机数据桥接离线导致所有已启用候选源不可调用时，`datahub/broker.py` 返回明确错误码 `local_data_bridge_offline`（503），不改变既有隔离与路由优先级契约。 -->
+
+<!-- sync-note 2026-12-18-tushare-tavily-bocha: 新增纯 HTTP `providers_tushare.py`（`search_assets`、`trading_calendar`、`market_bars`、`financials` 及探活）与 `providers_web_search.py`（`bocha` 博查搜索与 `tavily` 接入 `search_web` 及探活），同步接入 `catalog.py`、`connections.py`、`connection_center.py`、`broker.py` 与 `providers.py`，零新增第三方依赖。 -->
