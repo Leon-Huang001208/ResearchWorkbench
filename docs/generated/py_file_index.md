@@ -5347,6 +5347,7 @@ Functions:
 - `_normalize_bars`
 - `_normalize_sina_stock_bars`
 - `_normalize_em_stock_bars`
+- `_snapshot_assets`
 - `_normalize_snapshot`
 - `_normalize_generic`
 - `_normalize_activity`
