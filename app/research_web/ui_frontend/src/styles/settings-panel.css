@@ -1453,6 +1453,16 @@
   background: transparent;
 }
 
+.rwb-sp-bridge-target-select .rwb-sp-dropdown-trigger:hover,
+.rwb-sp-bridge-target-select.is-open .rwb-sp-dropdown-trigger {
+  background: var(--hover);
+}
+
+.rwb-sp-bridge-target-select .rwb-sp-dropdown-menu {
+  min-width: 100%;
+  width: max-content;
+}
+
 .rwb-sp-bridge-device-label {
   max-width: 12rem;
   font-size: var(--text-xs);
@@ -1535,7 +1545,8 @@
   cursor: pointer;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label > span {
+.rwb-sp-bridge-drawer-row .rwb-segments label > span,
+.rwb-sp-bridge-drawer-row .rwb-segments label:hover:not([data-disabled='true']) > span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1549,15 +1560,19 @@
   font-weight: inherit;
 }
 
+.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:checked) {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
 .rwb-sp-bridge-drawer-row .rwb-segments label:hover {
   background: var(--hover);
   color: var(--text);
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:checked) {
-  background: transparent;
-  color: var(--text);
-  font-weight: var(--weight-semibold);
+.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
 }
 
 .rwb-sp-bridge-role-select {
@@ -1594,6 +1609,7 @@
 .rwb-sp-bridge-input:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
   outline-offset: 2px;
+  box-shadow: none;
 }
 
 .rwb-sp-bridge-cmd {

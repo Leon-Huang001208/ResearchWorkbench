@@ -403,7 +403,7 @@ def build_windows_install_script(base_url: str) -> str:
 $ServerUrl = '{clean_url}'
 if ($env:RWB_URL) {{
   $CandidateUrl = $env:RWB_URL.Trim().TrimEnd('/')
-  if ($CandidateUrl -match '^https?://[A-Za-z0-9._:-]+(?:/[a-z0-9][a-z0-9_-]{{0,31}}){{0,4}}$') {{
+  if ($CandidateUrl -cmatch '^https?://[A-Za-z0-9._:-]+(?:/[a-z0-9][a-z0-9_-]{{0,31}}){{0,4}}\\z') {{
     $ServerUrl = $CandidateUrl
   }} else {{
     throw "[错误] RWB_URL 格式不合法: $CandidateUrl"

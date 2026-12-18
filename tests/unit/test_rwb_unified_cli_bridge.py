@@ -225,6 +225,33 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
             )
             assert ps_proxy.status_code == 200
             assert "$ServerUrl = 'https://www.huaanifd.com/rwb'" in ps_proxy.text
+
+            sh_proxy = await bearer.get("/api/server/data-bridge/install.sh", headers=proxy_headers)
+            assert sh_proxy.status_code == 200
+            assert 'RWB_SERVER_URL="https://www.huaanifd.com/rwb"' in sh_proxy.text
+
+            m_proxy = await bearer.get("/api/server/data-bridge/manifest", headers=proxy_headers)
+            assert m_proxy.status_code == 200
+            assert m_proxy.json()["script_url"].startswith("https://www.huaanifd.com/rwb/")
+
+            # Unlisted host remains rejected even when allowlist is configured.
+            sh_unlisted = await bearer.get("/api/server/data-bridge/install.sh", headers=headers)
+            assert sh_unlisted.status_code == 200
+            assert f'RWB_SERVER_URL="{ORIGIN}"' in sh_unlisted.text
+            assert "evil.attacker.example" not in sh_unlisted.text
+
+            # Malicious RWB_URL passed to install.sh is rejected immediately with exit code 5.
+            if shutil.which("bash"):
+                bad_env = {**os.environ, "RWB_URL": "https://evil.com/rwb;id"}
+                bad_proc = subprocess.run(
+                    ["bash", "-s"],
+                    input=sh_proxy.text,
+                    text=True,
+                    env=bad_env,
+                    capture_output=True,
+                    check=False,
+                )
+                assert bad_proc.returncode == 5
         finally:
             if prev_trusted is None:
                 os.environ.pop("RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS", None)
