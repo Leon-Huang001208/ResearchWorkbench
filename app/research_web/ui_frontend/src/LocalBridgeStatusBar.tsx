@@ -5,7 +5,7 @@ import {
   CopyableCode,
   RefreshButton,
   SegmentedControl,
-  Select,
+  TightSelect,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
@@ -290,11 +290,15 @@ export function LocalBridgeStatusBar({
         error?: { code?: string; message?: string };
       };
       if (!res.ok) {
-        const msg =
-          data.error?.code === 'bridge_upgrade_required'
-            ? '当前设备客户端版本较旧，请在本机终端执行 rwb update 或重新运行一键安装命令。'
-            : data.error?.message || '触发本机客户端更新失败。';
-        setFeedback({ tone: 'danger', text: msg });
+        if (data.error?.code === 'bridge_upgrade_required') {
+          setSetupOpen(true);
+          setFeedback({
+            tone: 'warning',
+            text: '当前设备为旧版客户端，尚未注册 rwb 命令；请在下方「接入」区点击「一键命令」复制运行一次完成升级，之后即可直接网页一键更新或使用 rwb update。',
+          });
+          return;
+        }
+        setFeedback({ tone: 'danger', text: data.error?.message || '触发本机客户端更新失败。' });
         return;
       }
       const syncedCount = data.synced_devices?.length ?? 1;
@@ -465,17 +469,13 @@ export function LocalBridgeStatusBar({
           ) : null}
           {connected && devices.length > 1 && onSelectTarget ? (
             <div className="rwb-sp-bridge-device-select">
-              <Select
-                aria-label="目标设备"
+              <TightSelect
+                label="目标设备"
+                className="rwb-sp-bridge-target-select"
                 value={effectiveTargetValue}
-                onChange={(event) => onSelectTarget(event.target.value)}
-              >
-                {targetOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </Select>
+                options={targetOptions.map((opt) => [opt.value, opt.label] as const)}
+                onChange={(val) => onSelectTarget(val)}
+              />
             </div>
           ) : connected && devices.length === 1 ? (
             <span
@@ -574,20 +574,19 @@ export function LocalBridgeStatusBar({
               maxLength={120}
               data-bridge-install-dir=""
             />
-            <Select
-              aria-label="设备角色"
+            <TightSelect
+              label="设备角色"
+              className="rwb-sp-bridge-role-select"
               value={deviceRoleInput}
-              onChange={(event) =>
-                setDeviceRoleInput(event.target.value as 'primary' | 'data' | 'compute')
-              }
-            >
-              <option value="data">数据源节点</option>
-              <option value="primary">主力设备</option>
-              <option value="compute">计算节点</option>
-            </Select>
+              options={[
+                ['primary', '主力设备'],
+                ['data', '数据源节点'],
+                ['compute', '计算节点'],
+              ]}
+              onChange={(val) => setDeviceRoleInput(val as 'primary' | 'data' | 'compute')}
+            />
             <Button
               variant="primary"
-              size="sm"
               pending={generatingCmd}
               disabled={!mcpEnabled || !publicOrigin}
               onClick={() => void handleGenerateCmd()}
@@ -708,7 +707,6 @@ export function LocalBridgeStatusBar({
                 />
                 <Button
                   variant="secondary"
-                  size="sm"
                   pending={prefsSaving}
                   onClick={() => void handleSavePreferences()}
                   data-bridge-prefs-save=""

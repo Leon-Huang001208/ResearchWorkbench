@@ -1701,8 +1701,19 @@ def create_gateway(
         )
 
     def _request_trusted_public_base(request: Request) -> str:
-        """Derive installer/manifest base URL strictly from validated gateway origin + prefix."""
-        return f"{origin}{_forwarded_prefix(request)}"
+        """Derive installer/manifest base URL strictly from validated gateway origin + allowlisted proxy hosts."""
+        prefix = _forwarded_prefix(request)
+        raw_allow = os.environ.get("RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS", "")
+        trusted_hosts = {
+            h.strip().lower()
+            for h in raw_allow.split(",")
+            if h.strip() and re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?\Z", h.strip().lower())
+        }
+        xf_host = request.headers.get("x-forwarded-host", "").strip().lower()
+        if xf_host and xf_host in trusted_hosts:
+            scheme = urlsplit(origin).scheme
+            return f"{scheme}://{xf_host}{prefix}"
+        return f"{origin}{prefix}"
 
     @app.get("/api/server/data-bridge/manifest")
     async def data_bridge_manifest(request: Request):

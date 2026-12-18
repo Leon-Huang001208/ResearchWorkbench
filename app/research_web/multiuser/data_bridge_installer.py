@@ -98,6 +98,15 @@ def build_macos_install_script(base_url: str) -> str:
 set -euo pipefail
 
 RWB_SERVER_URL="{clean_url}"
+if [ -n "${{RWB_URL:-}}" ]; then
+  CANDIDATE_URL="${{RWB_URL%/}}"
+  if [[ "$CANDIDATE_URL" =~ ^https?://[A-Za-z0-9._:-]+(/[a-z0-9][a-z0-9_-]{{0,31}}){{0,4}}$ ]]; then
+    RWB_SERVER_URL="$CANDIDATE_URL"
+  else
+    echo "[错误] RWB_URL 格式不合法: $CANDIDATE_URL"
+    exit 5
+  fi
+fi
 RWB_LATEST_VERSION="{BRIDGE_LATEST_VERSION}"
 RWB_DEPS_FP="{BRIDGE_DEPS_FINGERPRINT}"
 RWB_YES="${{RWB_YES:-0}}"
@@ -392,6 +401,14 @@ def build_windows_install_script(base_url: str) -> str:
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $ServerUrl = '{clean_url}'
+if ($env:RWB_URL) {{
+  $CandidateUrl = $env:RWB_URL.Trim().TrimEnd('/')
+  if ($CandidateUrl -cmatch '^https?://[A-Za-z0-9._:-]+(?:/[a-z0-9][a-z0-9_-]{{0,31}}){{0,4}}\\z') {{
+    $ServerUrl = $CandidateUrl
+  }} else {{
+    throw "[错误] RWB_URL 格式不合法: $CandidateUrl"
+  }}
+}}
 $LatestVersion = '{BRIDGE_LATEST_VERSION}'
 $DefaultDepsFp = '{BRIDGE_DEPS_FINGERPRINT}'
 $NonInteractive = ($env:RWB_YES -eq '1')
@@ -566,14 +583,26 @@ try {{
     $ReqPkgs = @({req_pkgs})
     $OptPkgs = @({opt_pkgs})
     $reqOk = $false
-    foreach ($m in $Mirrors) {{
-      & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @ReqPkgs
-      if ($LASTEXITCODE -eq 0) {{ $reqOk = $true; break }}
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {{
+      foreach ($m in $Mirrors) {{
+        & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @ReqPkgs
+        if ($LASTEXITCODE -eq 0) {{ $reqOk = $true; break }}
+      }}
+    }} finally {{
+      $ErrorActionPreference = $prevEap
     }}
     if (-not $reqOk) {{ throw '[错误] 核心依赖安装失败，请检查网络连接。' }}
-    foreach ($m in $Mirrors) {{
-      & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @OptPkgs
-      if ($LASTEXITCODE -eq 0) {{ break }}
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {{
+      foreach ($m in $Mirrors) {{
+        & $VenvPy -m pip install -q --timeout 15 --cache-dir $Wheelhouse -i $m @OptPkgs
+        if ($LASTEXITCODE -eq 0) {{ break }}
+      }}
+    }} finally {{
+      $ErrorActionPreference = $prevEap
     }}
     [System.IO.File]::WriteAllText($FpFile, "$RemoteFp`n", $Utf8NoBom)
   }}

@@ -1325,3 +1325,19 @@ test('F5 pinned header preserves HK stock thousandths without changing percentag
     }
   });
 });
+
+test('Hong Kong profile warning remains visible alongside market and symbol', async (t) => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = '99999.HK';
+    const warning = '国金暂不支持该证券的公司资料和财报';
+    handle.render({ children: h(shell.AssetF9View, {
+      symbol, assetType: 'stock', mode: 'f9', activeTab: 'materials', watchlists: [],
+      snapshot: { symbol, assetType: 'stock', profile: { TRADE_MARKET: '港股 · 日线' }, errors: { profile: warning } },
+    }) });
+    await flush();
+    assert.ok(container.textContent.includes('公司完整档案'));
+    assert.ok(container.textContent.includes(symbol));
+    assert.ok(container.textContent.includes('港股 · 日线'));
+    assert.ok(container.textContent.includes(warning));
+  });
+});

@@ -2298,6 +2298,9 @@ export function AssetF9View({
             <div className="rwb-f9-sec-head">
               <h3>公司完整档案</h3>
             </div>
+            {rows.length > 0 && /\.(HK|US)$/.test(model.symbol) && errors.profile ? (
+              <StatusBanner tone="warning">{errors.profile}</StatusBanner>
+            ) : null}
             {rows.length ? (
               <div className="rwb-f9-kv-grid is-materials">
                 {rows.map((r) => (
