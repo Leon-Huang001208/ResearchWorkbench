@@ -32,6 +32,11 @@ export function parseRoute(hash = '') {
   if (page === 'reports') {
     route.reportInvalid = Boolean(extraSegments.length || (sectionSegment && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(sectionSegment)) || (params.has('run') && !/^[a-f0-9]{32}$/.test(params.get('run'))));
     route.reportProjectId = !route.reportInvalid && sectionSegment || null;
+    const view = params.get('view');
+    route.reportView = route.reportProjectId || route.reportInvalid || params.has('q') || params.has('status')
+      ? 'workflows'
+      : ['workflows', 'library', 'local', 'team', 'templates', 'desk'].includes(view) ? view : 'desk';
+    route.reportEditor = view === 'edit' && !route.reportInvalid && Boolean(route.reportProjectId && params.get('run'));
     route.reportTab = ['production', 'configuration', 'history'].includes(params.get('tab')) ? params.get('tab') : 'production';
     route.reportRunId = /^[a-f0-9]{32}$/.test(params.get('run') || '') ? params.get('run') : '';
     route.reportQuery = (params.get('q') || '').slice(0, 120);

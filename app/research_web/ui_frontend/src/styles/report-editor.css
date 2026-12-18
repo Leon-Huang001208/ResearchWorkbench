@@ -1,0 +1,172 @@
+.rwb-report-toolbar,
+.rwb-report-period,
+.rwb-report-periods h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-report-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.rwb-reports-workspace .rwb-report-toolbar input[type='search']:not([type='checkbox']) {
+  width: min(16rem, 100%);
+  height: var(--space-8);
+  border: none;
+  background: var(--color-well);
+}
+
+.rwb-report-periods h2,
+.rwb-report-editor h3 {
+  margin: var(--space-2) 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-report-periods h2 span,
+.rwb-report-period small,
+.rwb-report-editor small,
+.rwb-report-field > span {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+}
+
+.rwb-report-period {
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) 0;
+}
+
+.rwb-report-period > a {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(10rem, 1fr) minmax(7rem, .6fr) 7rem minmax(0, 1.5fr);
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.rwb-report-period > a:hover { background: var(--hover); }
+.rwb-report-period strong { font-weight: var(--weight-medium); }
+.rwb-report-period small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rwb-report-period > a > span { font-variant-numeric: tabular-nums; }
+.rwb-report-period:not(:has(> button)) { padding-right: 4rem; }
+
+.rwb-report-editor {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16%) minmax(0, 1fr) minmax(14rem, 23%);
+  align-items: start;
+  gap: var(--space-4);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.rwb-report-editor > * {
+  min-width: 0;
+  max-height: calc(100dvh - 13rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--space-1);
+}
+
+.rwb-reports-workspace .rwb-report-editor aside .rwb-button {
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: var(--space-7);
+}
+
+.rwb-report-editor aside .rwb-button[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  background: var(--hover);
+}
+
+.rwb-report-editor aside section + section {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.rwb-report-form label,
+.rwb-report-editor aside label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.rwb-report-editor select,
+.rwb-report-editor textarea,
+.rwb-report-form select,
+.rwb-report-form input {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+
+.rwb-report-page {
+  border-inline: 1px solid var(--line);
+  padding: var(--space-1) var(--space-4);
+}
+
+.rwb-report-page > .rwb-report-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  background: var(--canvas);
+  padding-bottom: var(--space-2);
+}
+
+.rwb-report-field {
+  display: grid;
+  grid-template-columns: minmax(6rem, 30%) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+
+.rwb-report-field.is-text { grid-template-columns: minmax(0, 1fr); }
+
+.rwb-report-field input {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rwb-reports-workspace .rwb-report-editor .rwb-report-field textarea {
+  font-size: var(--text-md);
+  line-height: 1.7;
+  resize: vertical;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.rwb-reports-workspace .rwb-report-editor .rwb-report-field textarea:focus { background: var(--color-well); }
+
+@media (max-width: 65.625rem) {
+  .rwb-report-editor { grid-template-columns: minmax(0, 1fr) minmax(13rem, 30%); }
+  .rwb-report-editor > aside:first-child {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    white-space: nowrap;
+  }
+  .rwb-report-editor > aside:first-child .rwb-button { flex-shrink: 0; }
+  .rwb-report-period > a { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 48rem) {
+  .rwb-report-editor { grid-template-columns: minmax(0, 1fr); }
+  .rwb-report-page { padding: 0; border: none; }
+  .rwb-report-editor > aside:last-child { max-height: none; }
+  .rwb-report-period > a { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}

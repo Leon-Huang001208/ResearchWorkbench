@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './styles/reports.css';
+import { ReportDesk } from './ReportDesk';
 import {
   Badge,
   Button,
@@ -3027,8 +3028,9 @@ function ProductionTab({
   const historical = run?.executionPurpose === 'historical_acceptance';
   const isExternal = run?.executionMode === 'external_harness';
   const isFinalized = run?.finalizationStatus === 'finalized' && !historical;
-  const canReview = Boolean(run && isExternal && !isFinalized && run.artifacts.length > 0);
-  const canUpload = Boolean(run && isExternal && !isFinalized && run.status !== 'cancelled');
+  const editorRun = run?.trigger === 'editor';
+  const canReview = Boolean(run && !editorRun && isExternal && !isFinalized && run.artifacts.length > 0);
+  const canUpload = Boolean(run && !editorRun && isExternal && !isFinalized && run.status !== 'cancelled');
 
   const gates = [
     {
@@ -3128,6 +3130,7 @@ function ProductionTab({
       <div className="rwb-rep-period-bar">
         <div className="rwb-action-row">
           <h2 className="rwb-mono-num">{run.periodLabel}</h2>
+          {editorRun && <a href={reportHref(detail.id, 'production', run.id) + '&view=edit'}>打开稿件</a>}
           <Badge size="sm" tone={runStatusTone(run.status)}>
             {run.statusLabel}
           </Badge>
@@ -4226,38 +4229,19 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     }
   ).__RWB_ACCOUNT__;
   const isAdmin = currentAccount?.role === 'admin';
-  const [topView, setTopView] = useState<'workflows' | 'local' | 'team' | 'templates'>(() =>
-    props.allowed ? 'workflows' : 'local',
-  );
+  const topView = props.reportView || (props.projectId ? 'workflows' : 'desk');
+  const library = ['library', 'local', 'team'].includes(topView);
+  const subView = topView === 'library' && !props.allowed ? 'local' : topView;
+  const navigateView = (view: string) => {
+    window.location.hash = view === 'desk' ? '#/reports' : '#/reports?view=' + view;
+  };
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ReportProjectSummary | null>(null);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
 
-  useEffect(() => {
-    if (!props.allowed && topView === 'workflows') {
-      setTopView('local');
-    }
-  }, [props.allowed, topView]);
-
   const allItems = props.allItems?.length ? props.allItems : props.items;
-  const topTabOptions = useMemo(
-    () =>
-      props.allowed
-        ? ([
-            { value: 'workflows', label: '固定报告' },
-            { value: 'local', label: '本机研报目录' },
-            { value: 'team', label: '团队研报' },
-            { value: 'templates', label: '团队模板' },
-          ] as const)
-        : ([
-            { value: 'local', label: '本机研报目录' },
-            { value: 'team', label: '团队研报' },
-            { value: 'templates', label: '团队模板' },
-          ] as const),
-    [props.allowed],
-  );
   const topSwitcher = (
     <div className="rwb-rep-top-bar">
       <SegmentedControl
@@ -4265,19 +4249,37 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         hideLegend
         gliding
         size="sm"
-        value={topView}
-        options={topTabOptions}
-        onChange={(next) => {
-          if (next === 'workflows' && props.allowed) setTopView('workflows');
-          else if (next === 'team') setTopView('team');
-          else if (next === 'templates') setTopView('templates');
-          else setTopView('local');
-        }}
+        value={library ? 'library' : topView}
+        options={[
+          {value: 'desk', label: '工作台'},
+          ...(props.allowed ? [{value: 'workflows', label: '固定报告'}] : []),
+          {value: 'library', label: '报告库'},
+          {value: 'templates', label: '模板库'},
+        ]}
+        onChange={navigateView}
       />
+      {library && <SegmentedControl label="报告来源" hideLegend size="sm" value={subView}
+        options={[
+          ...(props.allowed ? [{value: 'library', label: '项目报告'}] : []),
+          {value: 'local', label: '本机研报目录'},
+          {value: 'team', label: '团队研报'},
+        ]} onChange={navigateView} />}
     </div>
   );
 
-  if (topView === 'local') {
+  if (topView === 'desk' || subView === 'library' || (props.reportEditor && props.allowed)) {
+    return <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true"
+      data-report-workspace="" aria-label={library ? '报告库' : '报告工作台'}>
+      {topSwitcher}
+      {props.allowed ? <>
+        {props.error && <StatusBanner tone="danger">{props.error}</StatusBanner>}
+        <ReportDesk projects={allItems} library={library} editorId={props.reportEditor ? props.selectedRunId : undefined}
+          projectId={props.projectId} base={readReportsBasePath()} refresh={props.onRefresh} />
+      </> : <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />}
+    </section>;
+  }
+
+  if (subView === 'local') {
     return (
       <section
         className="report-workspace rwb-reports-workspace"
@@ -4286,7 +4288,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         aria-label="本机研报目录"
       >
         {topSwitcher}
-        <LocalReportsSection onPublishedToTeam={() => setTopView('team')} />
+        <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
       </section>
     );
   }

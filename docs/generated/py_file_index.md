@@ -14621,6 +14621,7 @@ Imports:
 - `fastapi`
 - `fastapi.responses`
 - `pydantic`
+- `report_workflows`
 - `report_workflows.models`
 - `typing`
 
@@ -14680,6 +14681,13 @@ Functions:
 - `preview_report_run_artifact`
 - `download_report_run_artifact`
 - `review_report_run`
+- `report_editor_periods`
+- `report_editor_begin`
+- `report_editor_document`
+- `report_editor_version`
+- `report_editor_save_edits`
+- `report_editor_upload_office`
+- `report_editor_submit`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14737,6 +14745,53 @@ Functions:
 - `_ensure_tree_safe`
 - `_safe_destination`
 - `_role`
+
+
+## `app/research_web/report_workflows/editor.py`
+
+Module docstring:
+> Versioned working copies for the existing fixed-report review and delivery flow.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `external_harness`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `html`
+- `json`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `time`
+- `typing`
+
+Classes:
+- `StartDraft`
+- `Edit`
+- `Changes`
+
+Functions:
+- `_manager`
+- `_digest`
+- `_checked`
+- `_source_files`
+- `_run`
+- `_writable`
+- `_current`
+- `_summary`
+- `_save`
+- `periods`
+- `begin`
+- `document`
+- `version`
+- `save_edits`
+- `upload_office`
+- `submit`
 
 
 ## `app/research_web/report_workflows/evidence.py`
@@ -14976,6 +15031,33 @@ Classes:
   - methods: excluded_workbooks_are_scoped, validate_unique_contracts
 - `WorkbookRefreshResult`
   - methods: manifest_path_is_a_logical_reference
+
+
+## `app/research_web/report_workflows/office_edits.py`
+
+Module docstring:
+> Edit individual Office objects without re-rendering the rest of the package.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `io`
+- `lxml`
+- `math`
+- `models`
+- `openpyxl.utils.cell`
+- `pathlib`
+- `re`
+- `weekly_workbooks`
+- `zipfile`
+
+Classes:
+- `OfficeDocument`
+  - methods: __init__, _add, _workbook, _pages, _style, _charts, change, _paragraph, merge_web, refresh, render
+
+Functions:
+- `_number`
+- `_coordinates`
 
 
 ## `app/research_web/report_workflows/owner.py`

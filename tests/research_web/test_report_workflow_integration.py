@@ -1083,3 +1083,92 @@ def test_refresh_cancellation_waits_for_bounded_worker_cleanup(api, monkeypatch)
         assert stopped.is_set()
 
     asyncio.run(scenario())
+
+
+def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
+    """Web edits must survive Office uploads and stale reviews must never lock another draft."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+    project = "/api/research/report-workflows/weekly-report"
+    assert client.post("/api/research/report-workflows", json=_manifest()).status_code == 201
+    book = tmp_path / "source.xlsx"
+    _xlsx(book)
+    doc = Document()
+    doc.add_paragraph("原稿")
+    doc.add_paragraph("第二节")
+    stream = BytesIO()
+    doc.save(stream)
+    raw = stream.getvalue()
+    for name, data in [
+        ("templates/report_template.docx", raw),
+        ("workbooks/source.xlsx", book.read_bytes()),
+    ]:
+        response = client.post(
+            project + "/resources", data={"path": name}, files={"file": (Path(name).name, data)}
+        )
+        assert response.status_code == 201, response.text
+    assert client.post(project + "/versions").status_code == 201
+    assert client.post(project + "/versions/1/publish").is_success
+    response = client.post(project + "/editor", json={"period": "第一期"})
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert client.post(project + "/editor", json={"period": "第一期"}).json()["id"] == run["id"]
+    route = "/api/research/report-runs/" + run["id"]
+    url = route + "/editor/report.docx"
+    opened = client.get(url).json()
+    base = opened["revision"]
+    change = {
+        "revision": base,
+        "edits": [
+            {
+                "id": opened["items"][0]["id"],
+                "value": "网页稿",
+                "bold": True,
+                "size": 16,
+                "after": 6,
+            }
+        ],
+    }
+    assert client.patch(url, json=change).is_success
+    assert client.patch(url, json=change).status_code == 409
+    latest = client.get(url).json()["revision"]
+    doc.paragraphs[0].text = "本机稿"
+    doc.paragraphs[1].text = "本机修订"
+    stream = BytesIO()
+    doc.save(stream)
+    upload = {"file": ("report.docx", stream.getvalue())}
+    fields = {"revision": latest, "base": base}
+    result = client.post(url + "/office", data=fields, files=upload)
+    assert result.json()["conflicts"][0]["web"] == "网页稿"
+    fields["resolutions"] = json.dumps({opened["items"][0]["id"]: "web"})
+    assert client.post(url + "/office", data=fields, files=upload).is_success
+    merged = client.get(url).json()
+    merged_doc = Document(BytesIO(client.get(url + "/versions/" + merged["revision"]).content))
+    assert merged_doc.paragraphs[0].runs[0].bold is True
+    assert merged_doc.paragraphs[0].runs[0].font.size.pt == 16
+    assert merged_doc.paragraphs[0].paragraph_format.space_after.pt == 6
+    assert [v["value"] for v in merged["items"]] == ["网页稿", "本机修订"]
+    assert client.get(url + "/versions/" + base).content == raw
+    versions = {
+        name: edits[-1]["sha"] for name, edits in merged["run"]["editor"]["versions"].items()
+    }
+    first = client.post(route + "/editor/submit", json=versions).json()
+    assert client.post(
+        route + "/review",
+        json={"decision": "reject", "notes": "检查数据", "expected_updated_at": first["updated"]},
+    ).is_success
+    second = client.post(route + "/editor/submit", json=versions).json()
+    approval = {"decision": "approve", "expected_updated_at": first["updated"]}
+    assert client.post(route + "/review", json=approval).status_code == 409
+    approval["expected_updated_at"] = second["updated"]
+    assert client.post(route + "/review", json=approval).is_success
+    assert client.patch(url, json=change).status_code == 409
+    next_run = client.post(
+        project + "/editor", json={"period": "第二期", "source": run["id"]}
+    ).json()
+    assert next_run["id"] != run["id"]
+    assert next_run["editor"]["versions"]["report.docx"][0]["sha"] == merged["revision"]
+    assert client.get(url + "/versions/" + base).content == raw

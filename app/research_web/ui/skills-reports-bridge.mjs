@@ -1675,6 +1675,8 @@ export function reportsWorkspaceModel({
     error: safeText(error ?? rw.error ?? '') || null,
     notices: asArray(notices),
     projectId,
+    reportView: route.reportView || (projectId ? 'workflows' : 'desk'),
+    reportEditor: Boolean(route.reportEditor),
     activeTab,
     selectedRunId,
     directoryFilters,
