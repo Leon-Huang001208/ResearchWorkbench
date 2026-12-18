@@ -1327,6 +1327,31 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
                     ):
                         self.fail(f"{py_file.name} still imports {mod}")
 
+    def test_index_quote_refresh_is_a_query_flag_for_every_route(self):
+        for target in (
+            {"index": "DJI"},
+            {"index": "HSI"},
+            {"index": "SP500"},
+            {"index_set": "global-v1"},
+            {"index_set": "core-v1"},
+            {"index_set": "terminal-v2"},
+            {"assets": ["000300.SH"]},
+            {"index": "HSI.HI"},
+            {"index": "000300.SH", "fields": ["close"]},
+            {"index": "000300.SH"},
+            {
+                "windcode": "000300.SH",
+                "begin": "2026-01-05 09:30:00",
+                "end": "2026-01-05 15:00:00",
+            },
+        ):
+            with self.subTest(target=target):
+                args = {"request_id": "index-refresh", **target}
+                _, cached = business_query("get_index_quote", args)
+                _, fresh = business_query("get_index_quote", {**args, "refresh": True})
+                self.assertFalse(cached.refresh)
+                self.assertEqual(fresh, cached.model_copy(update={"refresh": True}))
+
     def test_index_quote_accepts_global_ids_and_rejects_global_intraday(self):
         from app.research_web.datahub.task_contracts import _GLOBAL_INDEX_IDS
 
