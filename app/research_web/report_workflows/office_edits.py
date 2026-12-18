@@ -381,12 +381,25 @@ class OfficeDocument:
             else:
                 props.set("algn", {"left": "l", "center": "ctr", "right": "r"}[align])
 
-    def _text_counts(self) -> Counter:
-        return Counter(
-            (self.nodes[key][0], item["value"])
-            for key, item in self.items.items()
-            if item["kind"] == "text"
-        )
+    def _paragraph_keys(self) -> dict[str, tuple[str, str, str]]:
+        identities = {}
+        for key, item in self.items.items():
+            if item["kind"] != "text":
+                continue
+            part, paragraph = self.nodes[key]
+            para_id = paragraph.get("{http://schemas.microsoft.com/office/word/2010/wordml}paraId")
+            if para_id:
+                identities[key] = (part, "paragraph", para_id)
+                continue
+            # A slide title in a single-paragraph shape survives a text rewrite.
+            shape = next(paragraph.iterancestors(f"{{{P}}}sp"), None)
+            if shape is not None and len(shape.findall("p:txBody/a:p", NS)) == 1:
+                props = shape.find("p:nvSpPr/p:cNvPr", NS)
+                if props is not None and props.get("id"):
+                    identities[key] = (part, "shape", props.get("id"))
+                    continue
+            identities[key] = (part, "text", item["value"])
+        return identities
 
     def merge_web(self, original: OfficeDocument, latest: OfficeDocument, choices: dict):
         """Apply concurrent web changes to the native file, one property at a time."""
@@ -397,18 +410,16 @@ class OfficeDocument:
         changed_parts = {
             k.split(":")[0] for k in self.items.keys() ^ original.items.keys() if ":p" in k
         }
-        displaced_parts = set()
-        displaced_text = set()
-        original_counts = original._text_counts()
-        local_counts = self._text_counts()
+        original_keys = original._paragraph_keys()
+        local_keys = self._paragraph_keys()
+        original_counts = Counter(original_keys.values())
+        local_counts = Counter(local_keys.values())
         changed_sheets = {sheet for sheet, _ in self.cells.keys() ^ original.cells.keys()}
         changed_cells: dict[str, set[str]] = {}
         for identity, previous in original.items.items():
             current = self.items.get(identity)
             if previous == current or not current:
                 continue
-            if previous["kind"] == "text" and previous["value"] != current["value"]:
-                displaced_text.add((original.nodes[identity][0], current["value"]))
             if previous["kind"] in {"number", "string", "formula", "readonly"}:
                 # Numeric values can be record IDs too. Without a row key, changes
                 # outside the target cell can indicate rows were shifted.
@@ -418,7 +429,7 @@ class OfficeDocument:
                     or previous.get("formula") != current.get("formula")
                 ):
                     changed_sheets.add(previous["group"])
-                elif previous["kind"] != "formula":
+                else:
                     if previous["kind"] == "number":
                         try:
                             if float(previous["value"]) == float(current["value"]):
@@ -426,13 +437,6 @@ class OfficeDocument:
                         except ValueError:
                             pass
                     changed_cells.setdefault(previous["group"], set()).add(identity)
-        if displaced_text:
-            displaced_parts = {
-                original.nodes[k][0]
-                for k, item in original.items.items()
-                if item["kind"] == "text"
-                and (original.nodes[k][0], item["value"]) in displaced_text
-            }
         for key, web in latest.items.items():
             prior = original.items[key]
             if web == prior:
@@ -445,18 +449,12 @@ class OfficeDocument:
                 if prior["group"] in changed_sheets or (changed and changed != {key}):
                     raise moved
             if web["kind"] == "text":
-                part = self.nodes[key][0]
-                para_id = "{http://schemas.microsoft.com/office/word/2010/wordml}paraId"
-                previous_id = original.nodes[key][1].get(para_id)
-                if part in changed_parts or (
-                    previous_id and self.nodes[key][1].get(para_id) != previous_id
-                ):
-                    raise moved
-                if not previous_id and (
-                    part in displaced_parts
-                    or original_counts[part, prior["value"]] != 1
-                    or local_counts[part, local["value"]] != 1
-                    or (local["value"] != prior["value"] and web["value"] == prior["value"])
+                paragraph_key = original_keys[key]
+                if (
+                    paragraph_key[0] in changed_parts
+                    or local_keys[key] != paragraph_key
+                    or original_counts[paragraph_key] != 1
+                    or local_counts[paragraph_key] != 1
                 ):
                     raise moved
             changes = {}
