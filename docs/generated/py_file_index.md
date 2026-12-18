@@ -3162,7 +3162,7 @@ Imports:
 Classes:
 - `AssetDirectory`
   - One cache and one refresh task per authenticated user's Store root.
-  - methods: __init__, active, _directory, _restore, offline_snapshot, _persist, _refresh, snapshot, search, wait, close
+  - methods: __init__, active, _directory, _restore, offline_snapshot, _persist, _refresh, _snapshot_revision, snapshot, search, wait, close
 
 Functions:
 - `pinyin_abbr`
@@ -3183,6 +3183,7 @@ Imports:
 - `asset_directory`
 - `asyncio`
 - `collections`
+- `contextlib`
 - `core.observability`
 - `datahub`
 - `datahub.broker`
@@ -3190,17 +3191,27 @@ Imports:
 - `datetime`
 - `hashlib`
 - `json`
+- `os`
 - `re`
 - `research_workbench_entrypoint.resident.admission`
+- `stat`
 - `tenant_policy`
 
 Classes:
+- `_DirectoryDenied`
+  - Explicit provider rejection, distinct from local authorization checks.
 - `GJDirectory`
-  - methods: __init__, validate_items, _load
+  - methods: __init__, _snapshot_revision, _fingerprint, validate_items, _load
 
 Functions:
 - `_query`
 - `_revision`
+- `_epoch_directory`
+- `_epoch_file`
+- `_check_pending`
+- `_new_epoch`
+- `_epoch`
+- `_refresh_epoch`
 - `_text`
 - `_normalize`
 - `load_pages`
@@ -5866,6 +5877,7 @@ Functions:
 - `_execute_with_version_refresh`
 - `_resolve_table_fields`
 - `_call_mcp`
+- `_request_failure`
 - `fetch`
   - Execute a read-only GJ-Research MCP query with strict PIT and size gates.
 - `verify_gjresearch_authorization`
