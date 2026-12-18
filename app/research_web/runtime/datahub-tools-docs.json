@@ -654,7 +654,7 @@
           "type": "string",
           "required": "可选，默认 'profile'",
           "constraint": "Literal['profile', 'operations']",
-          "description": "港美股仅支持 profile，走国金。境内可选东财 F10 概况与经营要点。"
+          "description": "港美股仅支持 profile，走国金。沪深可选东财 F10 概况与经营要点，北交所仅支持概况。"
         }
       ],
       "returns": [
