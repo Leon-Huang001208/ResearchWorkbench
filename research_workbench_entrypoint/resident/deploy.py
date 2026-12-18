@@ -1182,6 +1182,24 @@ def status(
     runtime_port: int | None = None,
     gateway_port: int | None = None,
 ) -> dict[str, Any]:
+    result = _slot_status(
+        home, web_port=web_port, runtime_port=runtime_port, gateway_port=gateway_port
+    )
+    journal = home.expanduser() / "resident" / DEPLOY_JOURNAL_FILE
+    pending = journal.exists() or journal.is_symlink()
+    result["deploy_journal_pending"] = pending
+    if pending:
+        result["status"] = "recovery_required"
+    return result
+
+
+def _slot_status(
+    home: Path,
+    *,
+    web_port: int | None = None,
+    runtime_port: int | None = None,
+    gateway_port: int | None = None,
+) -> dict[str, Any]:
     home = home.expanduser().absolute()
     current_link = home / "current"
     previous_link = home / "previous"
@@ -1279,8 +1297,6 @@ def status(
         "ports": {"web": w_port, "runtime": r_port, "gateway": g_port},
         "manifest_commit": manifest.get("code_commit"),
         "gateway_revision": resident_json.get("revision"),
-        "deploy_journal_pending": (home / "resident" / DEPLOY_JOURNAL_FILE).exists()
-        or (home / "resident" / DEPLOY_JOURNAL_FILE).is_symlink(),
     }
 
 
@@ -1378,6 +1394,41 @@ def _restore_snapshot_or_reconstruct(
         runtime_port,
         gateway_port,
     )
+
+
+def _check_gateway_children(home: Path) -> None:
+    """Veto an unsafe stop. PID presence never authorizes ownership or cleanup."""
+    users = home / "server/users"
+    try:
+        try:
+            users.lstat()
+        except FileNotFoundError:
+            return
+        if users.resolve(strict=True) != users.absolute():
+            raise ValueError
+        for user in users.iterdir():
+            state = user / "state"
+            if user.is_symlink() or not user.is_dir() or state.is_symlink():
+                raise ValueError
+            owner = state / "owner.json"
+            try:
+                owner.lstat()
+            except FileNotFoundError:
+                continue
+            record = _read_private_json(owner)
+            pids = record.get("pids")
+            if (
+                record.get("user") != user.name
+                or not isinstance(pids, list)
+                or not 1 <= len(pids) <= 2
+                or any(type(pid) is not int or not 1 < pid <= 2147483647 for pid in pids)
+            ):
+                raise ValueError
+            if any(probe_process(pid).state != "alive" for pid in pids):
+                raise ValueError
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.warning("resident_gateway_owner_unverified")
+        raise UpdateBlocked("resident_gateway_owner_unverified") from exc
 
 
 def _acquire_cutover_idle(
@@ -1858,6 +1909,11 @@ def deploy(
         }
 
         with file_lock(resident_root, "admission.lock", exclusive=True):
+            try:
+                _check_gateway_children(home)
+            except UpdateBlocked:
+                shutil.rmtree(slot, ignore_errors=True)
+                raise
             _atomic_json(journal_path, journal)
             try:
                 _stop_gateway(home, g_port, no_launchd=no_launchd)
@@ -2099,6 +2155,7 @@ def rollback(
             "started_at": datetime.now(UTC).isoformat(),
         }
         with file_lock(resident_root, "admission.lock", exclusive=True):
+            _check_gateway_children(home)
             _atomic_json(journal_path, journal)
             node_bin = _discover_node24(home, service_cfg)
             try:
@@ -2262,6 +2319,7 @@ def recover(
         file_lock(resident_root, "supervisor.lock", exclusive=True),
         file_lock(resident_root, "admission.lock", exclusive=True),
     ):
+        _check_gateway_children(home)
         node_bin = _discover_node24(home, service_cfg)
         _stop_gateway(home, g_port, no_launchd=no_launchd)
         _stop_web_and_runtime(
