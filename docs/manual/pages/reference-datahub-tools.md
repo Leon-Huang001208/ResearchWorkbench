@@ -4,12 +4,14 @@
 
 - **读取已授权冻结材料（MCP `rwb.read`）**。持有基础只读权限时，使用 `rwb_capabilities_list`、`rwb_datasets_list`、`rwb_dataset_read`、`rwb_source_read` 读取批准共享的数据行、清单或原文（不触发外部数据源调用）。操作见[连接 MCP 客户端并读取已授权资料](../../../outputs/research-web-architecture/guide-mcp.html)。
 - **发起新的数据查询（四通道统一 48 工具）**。按 10 个业务域（Wind 核心 7 域 + 3 个扩展域）选择对应工具：
-  - **HTTP API**：调用 `POST /api/research/data/tools/{tool_name}/execute` 直接提交并取得冻结结果与 `rows`。
-  - **MCP `/mcp`**：提交业务工具后保存返回的查询 `id`，再调用 `rwb_datahub_status(query_id=id)` 读取状态、分页与冻结快照，或用 `rwb_datahub_catalog` / `rwb_datahub_browse_domains` 查看当前账号可调用来源与可用性，用 `rwb_datahub_cancel(query_id=id)` 取消在途查询。
-  - **内部 DSH Agent（研究会话 / QA）**：研究运行时直接通过 `app/research_web/runtime/datahub-tools-schema.json`（由 `task_contracts.py::dsh_schema_document` 导出且不含 `$defs`/`anyOf`）注册全部 48 个规范工具并经 `POST /api/research/internal/data/business-query` 执行；带业务 `source` 字段的工具自动通过 `datahub_source` 区分目录路由覆盖。
+  - **HTTP API**：调用 `POST /api/research/data/tools/{tool_name}/execute` 提交查询，成功时读取 `query_id`、`dataset_id` 和 `rows`。
+  - **MCP `/mcp`**：提交业务工具后保存返回的查询 `id`，再调用 `rwb_datahub_status(query_id=id)` 读取状态、分页与冻结快照，或用 `rwb_datahub_catalog` / `rwb_datahub_browse_domains` 查看来源目录和声明的可用状态，用 `rwb_datahub_cancel(query_id=id)` 取消在途查询。
+  - **内部 DSH Agent（研究会话 / QA）**：研究运行时直接通过 `app/research_web/runtime/datahub-tools-schema.json`（由 `task_contracts.py::dsh_schema_document` 导出且不含 `$defs`/`anyOf`）读取 48 个工具的定义，仅注册本次会话 `enabledTools` 允许的子集。请求经 `POST /api/research/internal/data/business-query` 执行；带业务 `source` 字段的工具自动通过 `datahub_source` 区分目录路由覆盖。
   - **`./rwb data` CLI**：无需启动 Web 服务，在终端通过 `./rwb data domains|tools|describe|run|catalog` 进程内直接执行（快照写入隔离 `datahub_system/cli/` 作用域）。
 
-所有历史重复壳工具、`qa_only`/`planned` 空壳工具及厂商前缀工具均已统一收口。每个业务工具的静态可用性（`available` 31 项、`credential_required` 17 项、`qa_only` 0 项、`planned` 0 项）由源码 `app/research_web/datahub/task_contracts.py` 与 `catalog.py` 自动派生，当前实例实际权限仍以 `tools/list`、`GET /api/research/data/tools` 与 `./rwb data catalog --json` 返回为准。
+所有历史重复壳工具、`qa_only`/`planned` 空壳工具及厂商前缀工具均已统一收口。每个业务工具的静态可用性（`available` 31 项、`credential_required` 17 项、`qa_only` 0 项、`planned` 0 项）由源码 `app/research_web/datahub/task_contracts.py` 与 `catalog.py` 自动派生。
+
+`GET /api/research/data/tools` 返回静态业务目录。`./rwb data catalog --json` 不探测上游服务。MCP `tools/list` 只显示当前令牌可见的工具。仅已登记的 `rwb-weknora` 可同时申请 `rwb.read` 和 `rwb.data.configured`。实际取数还需要当前账号拥有相应来源权限，且上游服务可用。
 
 ## `stock_data` · 股票数据
 
@@ -19,9 +21,9 @@
 | --- | --- |
 | `search_assets` | 按名称或代码检索沪深京、港美股票及指数，交易所与板块筛选仅限境内股票池，或按 asset_type='futures'/'options' 搜索期货与期权合约。 |
 | `get_trading_calendar` | 查询境内已发布的交易日历。港美交易日历尚未核验。 |
-| `get_stock_quote` | 获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 |
-| `get_stock_kline` | 获取沪深 A 股（支持 none/qfq/hfq）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 |
-| `get_stock_profile` | 获取境内及港美上市公司档案，经营要点仅限境内。 |
+| `get_stock_quote` | 获取北交所普通股标准报价（显式 `920xxx.BJ`）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 |
+| `get_stock_kline` | 获取沪深 A 股（支持 none/qfq/hfq）、北交所股票（显式 `920xxx.BJ`）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 |
+| `get_stock_profile` | 获取境内及港美上市公司档案。北交所仅支持显式 `920xxx.BJ` 的公司概况，经营要点限沪深。 |
 | `get_stock_financials` | 获取 A 股、港股或美股财务报表、多期指标及东财沪深 A 股主要财务指标分页。 |
 | `get_stock_holders_events` | 获取股东户数及历史变化、最新/历史前十大股东，以及停复牌、分红送转等公司事件。 |
 | `get_stock_flow_margin` | 获取沪深个股资金流向（fund_flow）与融资融券（margin_trading），窗口少于 60 天。 |
@@ -63,7 +65,7 @@ search_assets(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -120,7 +122,7 @@ get_trading_calendar(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -169,7 +171,9 @@ get_stock_quote(
 ) -> dict
 ```
 
-获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取北交所普通股标准报价（显式 `920xxx.BJ`）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
+
+北交所股票请传完整代码，例如 `920185.BJ`。不从裸码推断市场，`899xxx.BJ` 指数不属于股票。
 
 #### 输入参数（get_stock_quote）
 
@@ -192,7 +196,7 @@ get_stock_quote(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -250,7 +254,9 @@ get_stock_kline(
 ) -> dict
 ```
 
-获取沪深 A 股（支持 none/qfq/hfq）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取沪深 A 股（支持 none/qfq/hfq）、北交所股票（显式 `920xxx.BJ`）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 具体数据源与凭据约束见下方「底层已接入数据源」。
+
+北交所股票请传完整代码，例如 `920185.BJ`。不从裸码推断市场，`899xxx.BJ` 指数不属于股票。北交所复权方式、币种和成交量单位以来源声明为准，不能套用沪深日线口径。
 
 #### 输入参数（get_stock_kline）
 
@@ -276,7 +282,7 @@ get_stock_kline(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -324,7 +330,9 @@ get_stock_profile(
 ) -> dict
 ```
 
-获取境内及港美上市公司档案，经营要点仅限境内。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取境内及港美上市公司档案。北交所仅支持显式 `920xxx.BJ` 的公司概况，经营要点限沪深。 具体数据源与凭据约束见下方「底层已接入数据源」。
+
+北交所股票请传完整代码，例如 `920185.BJ`。不从裸码推断市场，`899xxx.BJ` 指数不属于股票。
 
 #### 输入参数（get_stock_profile）
 
@@ -339,7 +347,7 @@ get_stock_profile(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -400,7 +408,7 @@ get_stock_financials(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -468,7 +476,7 @@ get_stock_holders_events(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -524,7 +532,7 @@ get_stock_flow_margin(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -582,7 +590,7 @@ get_stock_board(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -645,7 +653,7 @@ get_stock_consensus(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -705,7 +713,7 @@ get_stock_risk_metrics(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -770,7 +778,7 @@ get_fund_quote(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -836,7 +844,7 @@ get_fund_kline(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -904,7 +912,7 @@ get_fund_detail(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -961,6 +969,8 @@ get_index_quote(
 
 获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
+在 HTTP 请求的 `scope=market` 下，指数看板集合和 `HSI`、`DJI`、`SP500` 等 `global-v1` 单指数普通报价默认只读缓存。缺少快照时返回 `not_loaded`。要重新取数，请设置 `refresh=true`。HTTP 重试时省略或更换顶层 `call_id`，MCP 重试时更换 `request_id`，避免复用上次结果。指定 `fields` 或 `indexes` 的指标查询不适用上述单指数报价缓存规则。
+
 #### 输入参数（get_index_quote）
 
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
@@ -974,13 +984,13 @@ get_index_quote(
 | `end` | `string \| null` | 可选，默认 `None` | `str \| None` | `end` 查询参数。 |
 | `fields` | `array` | 可选，默认 `None` | `list[str] \| None` | `fields` 查询参数。 |
 | `indexes` | `array` | 可选，默认 `None` | `str \| list[str] \| None` | `indexes` 查询参数。 |
-| `refresh` | `boolean` | 可选，默认 `False` | `bool` | `refresh` 查询参数。 |
+| `refresh` | `boolean` | 可选，默认 `False` | `bool` | 工具参数或 HTTP 执行请求顶层任一处为 `true` 即请求刷新，仍需来源授权。 |
 
 #### 返回字段（get_index_quote）
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1053,7 +1063,7 @@ get_index_kline(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1118,7 +1128,7 @@ get_index_profile(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1151,7 +1161,7 @@ get_index_profile(
 get_index_constituents(request_id: str, index: str, as_of: str | None = None, view: Literal['members', 'weights', 'changes', 'retrospective', 'etf_reference'] = 'members', fund: Literal['SPY', 'IVV', 'VOO', 'QQQ', 'DIA', 'IWM'] | None = None, page: int = 1, page_size: int = 100) -> dict
 ```
 
-按指数身份分页查成分。东财板块继续使用 `get_index_profile(dataset="members", board_id=...)`。成分生效日不能证明当时已经公开。
+按指数身份分页查成分。东财板块继续使用 `get_index_profile(dataset="members", board_id=...)`。国金仅对恒生指数、国企指数、恒生科技指数和恒生综合指数提供 `retrospective` 事后还原。成分生效日不能证明当时已经公开。
 
 #### 输入参数（get_index_constituents）
 
@@ -1159,8 +1169,8 @@ get_index_constituents(request_id: str, index: str, as_of: str | None = None, vi
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 同键同参 | 请求标识 |
 | `index` | `string` | 必填 | 指数代码 | 例如 HSI |
-| `as_of` | `string` | 可选 | YYYY-MM-DD | 仅 retrospective 必填，2024-12-06 至香港昨日。禁止回测 |
-| `page` | `integer` | 1 | 1–9999 | 国金页码上限 5000 |
+| `as_of` | `string` | 可选 | YYYY-MM-DD | 仅 `retrospective` 接受且必填，范围为 2024-12-06 至香港昨日。其他视图请省略。禁止将事后还原用于时点回测 |
+| `page` | `integer` | 1 | 1–9999 | 国金港股成分超过末页返回 `empty`，保留总数且 `has_more=false`。原始记录达到 3000 条或分页不完整时报错。 |
 | `page_size` | `integer` | 100 | 1–500 | 每页行数 |
 | `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights`、`retrospective`、`etf_reference` | 当前成分、调整区间、事后还原或基金参考。国金拒绝 weights |
 | `fund` | `string` | 可选 | SPY、IVV、VOO、QQQ、DIA、IWM | 仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM |
@@ -1208,7 +1218,7 @@ get_industry_classification(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1282,7 +1292,7 @@ get_bond_market_data(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1355,7 +1365,7 @@ get_bond_basicinfo(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1417,7 +1427,7 @@ get_bond_issuer_financials(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1496,7 +1506,7 @@ search_announcements(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1557,7 +1567,7 @@ get_financial_news(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1628,7 +1638,7 @@ get_intel_feed(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1694,7 +1704,7 @@ search_research_reports(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1752,7 +1762,7 @@ read_research_report(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1817,7 +1827,7 @@ get_earnings_transcript(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1881,7 +1891,7 @@ search_wechat_articles(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -1962,7 +1972,7 @@ get_economic_series(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2024,7 +2034,7 @@ get_economic_calendar(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2090,7 +2100,7 @@ get_macro_allocation_signals(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2151,7 +2161,7 @@ get_database_schema(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2210,7 +2220,7 @@ query_database_table(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2267,7 +2277,7 @@ query_external_dataset(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2338,7 +2348,7 @@ get_futures_kline(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2394,7 +2404,7 @@ get_futures_positions(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2449,7 +2459,7 @@ get_option_chain(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2504,7 +2514,7 @@ get_commodity_spot(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2559,7 +2569,7 @@ get_commodity_fundamentals(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2631,7 +2641,7 @@ get_industry_chain_metrics(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2686,7 +2696,7 @@ get_prediction_market_odds(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2737,7 +2747,7 @@ get_global_fund_flows(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2815,7 +2825,7 @@ search_quant_factors(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2901,7 +2911,7 @@ get_quant_factor_values(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -2967,7 +2977,7 @@ get_risk_model(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -3044,7 +3054,7 @@ get_quant_portfolios_signals(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -3113,7 +3123,7 @@ search_quant_papers(
 
 | 字段名 | 类型 | 单位 / 口径 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `string` | 查询 ID | 经 DataHub 冻结后的查询标识；HTTP 直接返回 `rows`，MCP 用 `rwb_datahub_status` 读取。 |
+| `id` | `string` | 查询 ID | MCP 返回 `id`，用 `rwb_datahub_status(query_id=id)` 读取快照。HTTP 成功响应直接提供 `query_id`、`dataset_id` 和 `rows`。 |
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
@@ -3155,7 +3165,7 @@ search_quant_papers(
 
 ## 入站 MCP 协议配套工具与 OAuth 权限分级
 
-入站 MCP（`/mcp`）对外暴露两级主 OAuth scope（不再在发现元数据中主动广告已废弃的 `rwb.data.query`；为保持已有授权兼容，服务端继续识别旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会静默升级为 `rwb.data.configured`）。除 47 个十域业务工具外，协议层固定提供以下 **10 个 `rwb_*` 配套工具**：
+入站 MCP（`/mcp`）对外暴露两级主 OAuth scope（不再在发现元数据中主动广告已废弃的 `rwb.data.query`；为保持已有授权兼容，服务端继续识别旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会静默升级为 `rwb.data.configured`）。除 48 个十域业务工具外，协议层固定提供以下 **10 个 `rwb_*` 配套工具**：
 
 | 工具 | 所需 Scope | 参数概要 | 返回与效果 |
 | --- | --- | --- | --- |

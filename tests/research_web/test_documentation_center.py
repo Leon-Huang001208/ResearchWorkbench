@@ -620,6 +620,34 @@ def test_a_share_source_table_links_to_the_business_tool_pages():
         assert text in artifact
 
 
+def test_a_share_migration_targets_and_holder_count_references_match_live_tools():
+    from app.research_web.datahub.task_contracts import TASKS, business_query
+
+    docs = ROOT / "docs"
+    facade = (docs / "research-web-mcp-facade.md").read_text()
+    table = facade.split("| 旧工具 |", 1)[1].split("\n\n", 1)[0]
+    targets = re.findall(r"(?m)^\| `[^`]+` \| [^|]+ \| `(\w+)` \|", table)
+    assert "get_stock_holders_events" in targets
+    assert set(targets) <= TASKS.keys()
+
+    for path in (
+        "DATA_SOURCES.md",
+        "manual/data-sources-catalog.json",
+        "research-web-mcp-datahub.md",
+    ):
+        text = (docs / path).read_text()
+        assert "get_stock_holders_events(dataset=count_history)" in text, path
+    contract = (docs / "research-web-business-tools.md").read_text()
+    history = contract.split("### 股东户数历史", 1)[1].split("\n## ", 1)[0]
+    assert "`get_stock_holders_events`" in history and "`dataset=count_history`" in history
+    _, query = business_query(
+        "get_stock_holders_events",
+        {"request_id": "holder-history", "asset": "002242.SZ", "dataset": "count_history"},
+    )
+    assert query.source == "ext_eastmoney"
+    assert query.parameters["dataset"] == "stock-holder-count-history"
+
+
 def test_mcp_reference_names_match_the_released_tool_definitions():
     source = ast.parse((ROOT / "app/research_web/mcp_facade/tools.py").read_text())
     names = {
@@ -632,8 +660,22 @@ def test_mcp_reference_names_match_the_released_tool_definitions():
     documented = set(re.findall(r"\b(rwb_[a-z_]+)\b", reference))
     assert documented == names
 
+    controls = {name for name in names if name.startswith("rwb_datahub_")}
+    assert len(controls) == 6
+    for path in (
+        "manual/pages/guide-mcp.md",
+        "manual/pages/glossary.md",
+        "research-web-mcp-datahub.md",
+        "architecture/research-web/01-system.md",
+        "architecture/research-web/07-capabilities.md",
+    ):
+        text = (ROOT / "docs" / path).read_text()
+        assert "rwb.data.configured" in text, path
+        missing = controls - set(re.findall(r"`(rwb_datahub_[a-z_]+)`", text))
+        assert not missing, (path, missing)
 
-def test_mcp_reference_all_52_json_examples_validate_against_business_query():
+
+def test_mcp_reference_all_json_examples_validate_against_business_query():
     from app.research_web.datahub.domains import DOMAINS
     from app.research_web.datahub.task_contracts import business_query
 
@@ -646,6 +688,9 @@ def test_mcp_reference_all_52_json_examples_validate_against_business_query():
     }
     tools = [tool for domain in DOMAINS for tool in domain.tools]
     assert len(tools) == 48
+    snapshot = (ROOT / "docs/manual/design-weknora-datahub.md").read_text()
+    assert f"{len(DOMAINS)} 域 {len(tools)} 个业务工具" in snapshot.split("Status:", 1)[0]
+    assert f"除 {len(tools)} 个十域业务工具外" in md
     for tool_name in tools:
         assert tool_name in tool_sections, tool_name
         example_block = tool_sections[tool_name].split("#### 调用示例", 1)[1].split("#### ", 1)[0]
@@ -751,7 +796,7 @@ def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources(
                 assert doc_sources <= all_implemented_sources | {"ext_finance_mcp"}, tool_name
 
 
-def test_mcp_docs_hygiene_covers_7_rwb_tools_and_two_tier_oauth_scopes():
+def test_mcp_docs_hygiene_covers_protocol_tools_and_two_tier_oauth_scopes():
     reference_mcp = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text()
     guide_mcp = (ROOT / "docs/manual/pages/guide-mcp.md").read_text()
     expected_tools = {
@@ -762,6 +807,9 @@ def test_mcp_docs_hygiene_covers_7_rwb_tools_and_two_tier_oauth_scopes():
         "rwb_datahub_catalog",
         "rwb_datahub_status",
         "rwb_datahub_cancel",
+        "rwb_datahub_browse_domains",
+        "rwb_datahub_describe_tool",
+        "rwb_datahub_execute_tool",
     }
     for name in expected_tools:
         assert name in reference_mcp, name

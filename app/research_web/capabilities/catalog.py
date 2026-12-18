@@ -685,7 +685,7 @@ class CapabilityCatalog:
         return any(isinstance(tool, str) and tool.startswith("datahub_") for tool in tools)
 
     def _migrate_datahub_canonical_tools(self, builtins):
-        """Migrate persisted built-ins from legacy datahub_* IDs to canonical 52 tools."""
+        """Migrate persisted built-ins from legacy datahub_* IDs to canonical business tool IDs."""
 
         if self.data.get("pending"):
             return
