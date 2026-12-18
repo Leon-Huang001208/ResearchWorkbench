@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-BRIDGE_LATEST_VERSION = "2.6.1"
+BRIDGE_LATEST_VERSION = "2.6.2"
 BRIDGE_MIN_SUPPORTED_VERSION = "2.0.0"
 BRIDGE_CJPY_VERSION = "0.5.2"
 BRIDGE_CJPY_WHEEL_FILENAME = "cjpy-0.5.2-py3-none-any.whl"

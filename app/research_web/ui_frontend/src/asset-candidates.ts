@@ -6,14 +6,14 @@ const indices = [
   ['HSCEI', '恒生国企', 'HK', '恒生国企指数 国企指数 hsgq'],
   ['DJI', '道琼斯工业平均指数', 'US', '道指 djia dow'],
   ['NASDAQ', '纳斯达克综合指数', 'US', 'ixic us.ixic 纳指 纳斯达克综合 nsdk nasdaqcomposite'],
-  ['NDX', '纳斯达克100指数', 'US', '纳指100 纳斯达克100 nasdaq100 us.ndx'],
+  ['NDX.GI', '纳斯达克100指数', 'US', '纳指100 纳斯达克100 nasdaq100 us.ndx'],
   ['SP500', '标普500', 'US', '标普500指数 spx s&p500'],
 ];
 
-export function canonicalSymbol(value: string): string {
+export function canonicalSymbol(value: string, assetType?: string): string {
   const text = value.normalize('NFKC').trim().toUpperCase();
   if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
-  if (text === 'US.NDX' || text === 'NDX.GI') return 'NDX';
+  if (text === 'US.NDX' || text === 'NDX') return assetType && assetType !== 'index' ? '' : 'NDX.GI';
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
   return hk ? `${hk[1].padStart(5, '0')}.HK` : text;
 }
@@ -47,7 +47,8 @@ export function rankCandidates(query: string, candidates: AssetSearchItem[], lim
   const ranked = [];
   for (const row of candidates) {
     if (typeof row?.asset !== 'string' || typeof row.name !== 'string' || !row.name.trim()) continue;
-    const asset = canonicalSymbol(row.asset);
+    const asset = canonicalSymbol(row.asset, row.asset_type);
+    if (!asset) continue;
     const asset_type = indices.some(([id]) => id === asset) ? 'index' : row.asset_type || 'stock';
     if (asset_type === 'stock' && !isStockCode(asset)) continue;
     const key = `${asset_type}:${asset}`;

@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+自选接口仅对 `asset_type=index` 的记录将 `NDX` 和 `US.NDX` 视为 `NDX.GI`。新增时写入完整代码，重复加入返回 409，排序与删除可匹配原有别名。同名非指数保留原代码，排序与删除优先匹配精确代码，操作指数请使用 `NDX.GI`。
+
 内部 `business-query` 的指数成分事后还原示例为 `arguments={"index":"HSCI.HI","view":"retrospective","as_of":"2024-12-09","page":2,"page_size":500}`。请求顶层不复制该日期。
 
 `get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。价格显示保留有效第三位，接口继续返回原始数值。

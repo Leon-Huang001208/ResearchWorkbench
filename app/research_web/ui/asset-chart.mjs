@@ -2956,7 +2956,17 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       }
     }
     else if (view?.addEventListener) listen(view, 'resize', () => schedule(syncStageHeight(), true));
-    schedule(true, true);
+    return true;
+  }
+  function renderConfiguredChart(immediate = false) {
+    const initialized = initCharts();
+    // Embedded browsers can suspend animation frames while reporting a visible document.
+    // Paint the first dataset immediately, then coalesce interaction updates as usual.
+    if (main && (initialized || immediate)) {
+      if (frame !== null) guarded('cancel_frame', () => view?.cancelAnimationFrame?.(frame));
+      needsFull = needsResize = true;
+      flush();
+    } else schedule(true, true);
   }
   function configure(rows = [], key = '', nextMetadata = {}, preferences) {
     const result = guarded('configure', () => {
@@ -3004,7 +3014,8 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (!state.panels.includes(state.activePanel)) state.activePanel=state.panels.at(-1)||'';
       if (changedIdentity) closeIndicators(false);
       emitViewModel();
-      if (slot && slot.isConnected !== false) { initCharts(); schedule(true, true); } return getState();
+      if (slot && slot.isConnected !== false) renderConfiguredChart(changedIdentity || (!previousBars.length && bars.length > 0));
+      return getState();
     });
     if (result === false) release(); return result;
   }
@@ -3841,7 +3852,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       listen(slot, 'click', localHandle); listen(slot, 'keydown', localHandle); listen(slot, 'change', localHandle); listen(slot, 'input', localHandle); listen(slot, 'submit', localHandle);
       for (const selector of ['[data-asset-indicator-manager]','[data-asset-indicator-parameter-dialog]']) {const dialog=find(selector);if(dialog)listen(dialog,'cancel',localHandle);}
       for (const selector of ['[data-asset-echarts]', '[data-asset-chip-chart]']) { const node = find(selector); if (node) { listen(node, 'mouseleave', hidePointer); listen(node, 'pointerleave', hidePointer); } }
-      initCharts(); rangeController?.restore(preservedRange); schedule(true); return true;
+      renderConfiguredChart(); rangeController?.restore(preservedRange); return true;
     });
     if (result === false) release(); return result;
   }
@@ -3883,10 +3894,9 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
         }
       }
       theme = pageTheme();
-      initCharts();
+      renderConfiguredChart();
       rangeController?.restore(preservedRange);
       emitViewModel();
-      schedule(true, true);
     });
     return () => {
       if (slot === rootEl) release();
@@ -3908,8 +3918,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       }
     }
     if (slot && slot.isConnected !== false) {
-      initCharts();
-      schedule(true, true);
+      renderConfiguredChart();
     }
   }
   const actions = {

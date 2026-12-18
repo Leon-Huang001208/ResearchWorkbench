@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+纳斯达克 100 的详情缓存和新自选使用 `NDX.GI`。读取旧自选时按组识别 `NDX` 和 `US.NDX`，无需批量重写存储。
+
 `get_index_quote` 将 `refresh` 保留在 `BusinessQuery` 上。核对数据时仍以返回的来源和时点为准。
 
 指数成分的 `arguments.as_of` 表示成分生效日。快照仍按实际查询时间留存，分页从 1 开始。

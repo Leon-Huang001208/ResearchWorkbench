@@ -3568,6 +3568,8 @@ Classes:
 
 Functions:
 - `_recent_range`
+- `_watchlist_asset`
+- `_watchlist_target`
 - `_uuid_record`
 - `_public_dataset`
 - `_failure_code`
@@ -31237,6 +31239,9 @@ Functions:
 - `_bridge_daemon_status`
 - `_start_bridge_daemon`
 - `_smoke_check_script`
+- `_package_import_name`
+- `_filter_missing_packages`
+  - Return only packages not yet importable in python_exe to avoid slow redundant PyPI calls.
 - `_sync_venv_dependencies`
 - `_switch_current_slot`
   - Atomically switch <home>/current to slot_dir (relative symlink on POSIX), returning prev slot.

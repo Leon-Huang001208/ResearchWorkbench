@@ -1101,3 +1101,79 @@ test('AssetChartTerminal handles timeshare mode, preset creation/apply, panel re
   });
 });
 
+
+test('React index workspace paints the new listing after changing assets in F9', async t => {
+  await withDomHarness(t, async ({ shell, documentObj, windowObj, mockEcharts }) => {
+    documentObj.getElementById = id => documentObj.querySelector(`#${id}`);
+    const { createAssetPageBridge } = await import('../../app/research_web/ui/asset-page-bridge.mjs');
+    const route = { page: 'assets', asset: 'NASDAQ', assetType: 'index' };
+    const host = documentObj.createElement('div');
+    documentObj.body.appendChild(host);
+    const bridge = createAssetPageBridge({ api: {}, root: host, getState: () => ({ route }), render() {}, safeLog() {} });
+    const workspace = (symbol, mode) => ({ children: h(shell.AssetWorkspace, {
+      section: 'assets', accountNamespace: 'single-user', draftInstanceId: 'single-user:assets',
+      symbol, assetType: 'index', assetIdentity: `index:${symbol}`, assetName: symbol,
+      activeTopic: 'overview', title: symbol, topicTabs: [{ id: 'overview', label: '概览', active: true }],
+      chartController: bridge.assetChart, f9: { ...bridge.getF9Props(), mode },
+    }) });
+    const configure = (symbol, count, close) => {
+      const bars = sampleBars(count).map(bar => ({ ...bar, asset: symbol, open: close, close, high: close + 1, low: close - 1 }));
+      route.asset = symbol;
+      bridge.assetDataHub.state.data = { symbol, assetType: 'index', klineRows: bars, loadedCore: count > 0 };
+      bridge.configureTerminal();
+    };
+    const check = (count, close) => {
+      const mounted = mockEcharts.instances.filter(i => !i.disposed && i.dom === host.querySelector('[data-asset-echarts]'));
+      assert.equal(mounted.length, 1);
+      const series = mounted[0].options.findLast(entry => entry.notMerge)?.opt.series.find(s => s.type === 'candlestick');
+      assert.equal(series?.data.length, count);
+      assert.equal(series.data.at(-1)[1], close);
+    };
+    // A background tab may defer animation frames for the entire route change.
+    windowObj.requestAnimationFrame = () => 42;
+    configure('NASDAQ', 99, 23448.5);
+    const handle = shell.mountResearchShell(host, workspace('NASDAQ', 'f5'));
+    await flush(8);
+    check(99, 23448.5);
+    handle.render(workspace('NASDAQ', 'f9'));
+    await flush(4);
+    configure('HSCI.HI', 0, 0);
+    handle.render(workspace('HSCI.HI', 'f9'));
+    await flush(4);
+    configure('HSCI.HI', 737, 3150.75);
+    handle.render(workspace('HSCI.HI', 'f5'));
+    await flush(8);
+    check(737, 3150.75);
+    configure('NASDAQ', 99, 23448.5);
+    handle.render(workspace('NASDAQ', 'f5'));
+    await flush(4);
+    check(99, 23448.5);
+    handle.dispose();
+  });
+});
+
+test('React landing and search history keep the full stock and the legacy index distinct', async t => {
+  await withDomHarness(t, async ({ shell, documentObj, store }) => {
+    documentObj.getElementById = id => documentObj.querySelector(`#${id}`);
+    store.set('rwb.asset.recent.v1:single-user', JSON.stringify([
+      { symbol: 'NDX', assetType: 'stock', name: '缺后缀股票' },
+      { symbol: 'US.NDX', asset_type: 'stock', name: '旧格式股票' },
+      { symbol: 'NDX.US', assetType: 'stock', name: '完整股票' },
+      { symbol: 'NDX', assetType: 'index', name: '纳指100' },
+    ]));
+    const host = documentObj.createElement('div');
+    documentObj.body.appendChild(host);
+    const handle = shell.mountResearchShell(host, { children: h(shell.AssetWorkspace, {
+      section: 'assets', accountNamespace: 'single-user', landingMode: 'search', symbol: '',
+    }) });
+    await flush(8);
+    assert.deepEqual(host.querySelectorAll('[data-asset-recent-item]').map(node => node.getAttribute('data-asset-recent-item')), ['NDX.US', 'NDX.GI']);
+    getReactProps(host.querySelector('#asset-search-input')).onFocus();
+    await flush(4);
+    const recent = host.querySelectorAll('[data-asset-search-result]').map(node => node.textContent);
+    assert.equal(recent.length, 2);
+    assert.match(recent[0], /完整股票/);
+    assert.match(recent[1], /纳指100/);
+    handle.dispose();
+  });
+});

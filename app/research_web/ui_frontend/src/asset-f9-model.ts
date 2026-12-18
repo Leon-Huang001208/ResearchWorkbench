@@ -246,6 +246,11 @@ export interface F9DataHubSnapshot {
   indexMembers?: Array<Record<string, any>>;
   financials?: Array<Record<string, any>>;
   klineRows?: Array<Record<string, any>>;
+  indexAnnual?: {
+    weeks52: Array<Record<string, any>>;
+    year: Array<Record<string, any>>;
+    previousClose: number | null;
+  };
   margin?: Array<Record<string, any>>;
   marginDaysLoaded?: number;
   marginLoadingMore?: boolean;
@@ -914,13 +919,16 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   let low52: number | null = null;
   let maxDdPct: number | null = null;
   let peakClose: number | null = null;
-  const tailYear = klineRows.slice(-252);
-  for (const bar of tailYear) {
+  const isIndex = assetType === 'index';
+  const tailYear = isIndex ? dh.indexAnnual?.year ?? [] : klineRows.slice(-252);
+  for (const bar of isIndex ? dh.indexAnnual?.weeks52 ?? [] : tailYear) {
     const h = toNum(bar?.high ?? bar?.close);
     const l = toNum(bar?.low ?? bar?.close);
-    const c = toNum(bar?.close);
     if (h !== null && (high52 === null || h > high52)) high52 = h;
     if (l !== null && (low52 === null || l < low52)) low52 = l;
+  }
+  for (const bar of tailYear) {
+    const c = toNum(bar?.close);
     if (c !== null && c > 0) {
       if (peakClose === null || c > peakClose) peakClose = c;
       const dd = ((c - peakClose) / peakClose) * 100;
@@ -933,7 +941,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     const year = (quoteDate !== '--' ? quoteDate : fmtDate(latestBar?.date)).slice(0, 4);
     if (/^\d{4}$/.test(year)) {
       const prevYearBar = [...klineRows].reverse().find((b) => String(b?.date || '').slice(0, 4) < year);
-      const base = toNum(prevYearBar?.close);
+      const base = toNum(isIndex ? dh.indexAnnual?.previousClose : prevYearBar?.close);
       if (base !== null && base > 0) ytdPct = ((closeNum - base) / base) * 100;
     }
   }
