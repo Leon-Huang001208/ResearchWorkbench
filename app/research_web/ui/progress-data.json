@@ -3,6 +3,31 @@
   "asOf": "2026-12-18",
   "features": [
     {
+      "id": "report-period-editor",
+      "module": "报告",
+      "title": "按期次续写、审阅和下载报告",
+      "summary": "从模板或上一期原稿开始，修改正文、底稿、图表和排版，核对 Office 回传与改稿建议。",
+      "scope": "具有报告工作流权限的已发布 Office 项目。",
+      "next": "核对配套底稿、真实模型改稿及原生文件的完整往返。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-18",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": false,
+      "activation": "disabled",
+      "limitations": "保存同步需浏览器支持文件访问并保持稿件打开，公式重算使用 Excel。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "报告工作台操作说明",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md"
+        }
+      ]
+    },
+    {
       "id": "beijing-stock-identity",
       "module": "资产研究",
       "title": "北交所股票报价、资料与日线查询",

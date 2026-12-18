@@ -935,12 +935,23 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
     await flush();
     assert.ok(host.querySelector('.rwb-ev-disclosure .rwb-ev-disclosure-summary .rwb-ev-disclosure-chevron'));
 
-    // 4. ReportsWorkspace external-Harness cards, due filter, and configuration form
+    // The desk is the default. Project management and old project links stay addressable.
     wb.paint({
       ...baseShell('reports', '#/reports'),
       page: '',
       reports: reportsWorkspaceModel({
         route: parseRoute('#/reports'),
+        reportWorkspace: { allowed: true, items: [] },
+      }),
+    });
+    await flush();
+    assert.ok(host.querySelector('[aria-label="报告工作台"]'));
+    assert.ok(host.querySelector('[aria-label="搜索报告和期次"]'));
+    wb.paint({
+      ...baseShell('reports', '#/reports?view=workflows'),
+      page: '',
+      reports: reportsWorkspaceModel({
+        route: parseRoute('#/reports?view=workflows'),
         reportWorkspace: {
           allowed: true,
           items: [
@@ -993,6 +1004,19 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
     await flush();
     assert.ok(host.querySelector('[data-report-workspace] .rwb-sticky-page-head'));
     assert.ok(host.querySelector('[data-report-workspace] .rwb-state[data-variant="empty"]'));
+    const backToWorkflows = '[data-report-workspace] a[href="#/reports?view=workflows"]';
+    assert.equal(host.querySelectorAll(backToWorkflows).length, 2);
+
+    wb.paint({
+      ...baseShell('reports', '#/reports/a/b'),
+      page: '',
+      reports: reportsWorkspaceModel({
+        route: parseRoute('#/reports/a/b'),
+        reportWorkspace: { allowed: true, items: [] },
+      }),
+    });
+    await flush();
+    assert.equal(host.querySelectorAll(backToWorkflows).length, 1);
   } finally {
     env.restore();
   }

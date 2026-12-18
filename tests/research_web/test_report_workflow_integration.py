@@ -1083,3 +1083,378 @@ def test_refresh_cancellation_waits_for_bounded_worker_cleanup(api, monkeypatch)
         assert stopped.is_set()
 
     asyncio.run(scenario())
+
+
+def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
+    """Web edits must survive Office uploads and stale reviews must never lock another draft."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+    project = "/api/research/report-workflows/weekly-report"
+    assert client.post("/api/research/report-workflows", json=_manifest()).status_code == 201
+    book = tmp_path / "source.xlsx"
+    _xlsx(book)
+    doc = Document()
+    title = doc.add_heading("原稿", level=1)
+    title._p.set("{http://schemas.microsoft.com/office/word/2010/wordml}paraId", "00000001")
+    doc.add_paragraph("第二节")
+    stream = BytesIO()
+    doc.save(stream)
+    raw = stream.getvalue()
+    for name, data in [
+        ("templates/report_template.docx", raw),
+        ("workbooks/source.xlsx", book.read_bytes()),
+    ]:
+        response = client.post(
+            project + "/resources", data={"path": name}, files={"file": (Path(name).name, data)}
+        )
+        assert response.status_code == 201, response.text
+    assert client.post(project + "/versions").status_code == 201
+    assert client.post(project + "/versions/1/publish").is_success
+    response = client.post(project + "/editor", json={"period": "第一期"})
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert client.post(project + "/editor", json={"period": "第一期"}).json()["id"] == run["id"]
+    route = "/api/research/report-runs/" + run["id"]
+    url = route + "/editor/report.docx"
+    opened = client.get(url).json()
+    base = opened["revision"]
+    change = {
+        "revision": base,
+        "edits": [
+            {
+                "id": opened["items"][0]["id"],
+                "value": "网页稿",
+                "bold": True,
+                "size": 16,
+                "after": 6,
+            }
+        ],
+    }
+    assert client.patch(url, json=change).is_success
+    assert client.patch(url, json=change).status_code == 409
+    latest = client.get(url).json()["revision"]
+    doc.paragraphs[0].text = "本机稿"
+    doc.paragraphs[1].text = "本机修订"
+    stream = BytesIO()
+    doc.save(stream)
+    upload = {"file": ("report.docx", stream.getvalue())}
+    fields = {"revision": latest, "base": base}
+    result = client.post(url + "/office", data=fields, files=upload)
+    assert result.json()["conflicts"][0]["web"] == "网页稿"
+    fields["resolutions"] = json.dumps({opened["items"][0]["id"]: "web"})
+    assert client.post(url + "/office", data=fields, files=upload).is_success
+    merged = client.get(url).json()
+    merged_doc = Document(BytesIO(client.get(url + "/versions/" + merged["revision"]).content))
+    assert merged_doc.paragraphs[0].runs[0].bold is True
+    assert merged_doc.paragraphs[0].runs[0].font.size.pt == 16
+    assert merged_doc.paragraphs[0].paragraph_format.space_after.pt == 6
+    assert [v["value"] for v in merged["items"]] == ["网页稿", "本机修订"]
+    assert client.get(url + "/versions/" + base).content == raw
+    versions = {
+        name: edits[-1]["sha"] for name, edits in merged["run"]["editor"]["versions"].items()
+    }
+    first = client.post(route + "/editor/submit", json=versions).json()
+    assert client.post(
+        route + "/review",
+        json={"decision": "reject", "notes": "检查数据", "expected_updated_at": first["updated"]},
+    ).is_success
+    second = client.post(route + "/editor/submit", json=versions).json()
+    approval = {"decision": "approve", "expected_updated_at": first["updated"]}
+    assert client.post(route + "/review", json=approval).status_code == 409
+    approval["expected_updated_at"] = second["updated"]
+    assert client.post(route + "/review", json=approval).is_success
+    assert client.patch(url, json=change).status_code == 409
+    next_run = client.post(
+        project + "/editor", json={"period": "第二期", "source": run["id"]}
+    ).json()
+    assert next_run["id"] != run["id"]
+    assert next_run["editor"]["versions"]["report.docx"][0]["sha"] == merged["revision"]
+    assert client.get(url + "/versions/" + base).content == raw
+
+    next_route = "/api/research/report-runs/" + next_run["id"]
+    book_url = next_route + "/editor/source.xlsx"
+    original = client.get(book_url).json()["revision"]
+    _xlsx(book, formula="WSS(B1)")
+    fields = {"revision": original, "base": original}
+    uploaded = client.post(
+        book_url + "/office", data=fields, files={"file": ("source.xlsx", book.read_bytes())}
+    )
+    assert uploaded.is_success
+    fields["revision"] = client.get(book_url).json()["revision"]
+    _xlsx(book)
+    stale = client.post(
+        book_url + "/office", data=fields, files={"file": ("source.xlsx", book.read_bytes())}
+    )
+    assert stale.status_code == 409
+    assert client.get(book_url).json()["items"][0]["formula"] == "WSS(B1)"
+
+    # A legend in the chart cache must be reviewed even when all paragraphs are filled.
+    worksheet = tmp_path / "legend.xlsx"
+    _xlsx(worksheet)
+    with zipfile.ZipFile(worksheet, "a") as archive:
+        archive.writestr(
+            "xl/charts/chart1.xml",
+            '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<ser><tx><strRef><strCache><pt idx="0"><v>{{报告期}}</v></pt></strCache>'
+            "</strRef></tx></ser><ser><tx><v>{{系列名称}}</v></tx></ser></chartSpace>",
+        )
+    response = client.post(
+        next_route + "/editor/legend.xlsx/office",
+        data={"revision": "new", "base": "new"},
+        files={"file": ("legend.xlsx", worksheet.read_bytes())},
+    )
+    assert response.is_success
+    latest_versions = {
+        name: edits[-1]["sha"]
+        for name, edits in response.json()["run"]["editor"]["versions"].items()
+    }
+    blocked = client.post(next_route + "/editor/submit", json=latest_versions)
+    assert blocked.status_code == 409 and "legend.xlsx 还有 2 处" in blocked.text
+
+
+def test_editor_rejects_moved_positions_in_native_copies():
+    """Identical coordinates or paragraph counts do not prove object identity."""
+    from io import BytesIO
+
+    from docx import Document
+    from docx.shared import RGBColor
+    from openpyxl import Workbook
+
+    from app.research_web.report_workflows.models import WorkflowError
+    from app.research_web.report_workflows.office_edits import OfficeDocument
+
+    def snapshot(name, document):
+        buffer = BytesIO()
+        document.save(buffer)
+        return OfficeDocument(name, buffer.getvalue())
+
+    def check_shift(name, document, edit, rearrange):
+        original = snapshot(name, document)
+        latest = snapshot(name, document)
+        edit(latest)
+        rearrange(document)
+        local = snapshot(name, document)
+        with pytest.raises(WorkflowError) as error:
+            local.merge_web(original, latest, {})
+        assert error.value.code == "object_moved"
+
+    def shift_paragraphs(document):
+        # Simulate an insertion at the top and a deletion at the end.
+        for paragraph, text in zip(document.paragraphs, ("新增", "甲", "乙"), strict=True):
+            paragraph.text = text
+
+    def shift_rows(workbook):
+        workbook.active.insert_rows(1)
+        workbook.active["A1"] = "新增"
+
+    word = Document()
+    for text in ("甲", "乙", "丙"):
+        word.add_paragraph(text)
+    check_shift(
+        "draft.docx",
+        word,
+        lambda model: model.change("word/document.xml:p2", "乙", bold=True),
+        shift_paragraphs,
+    )
+    book = Workbook()
+    book.active.append(["甲", 100])
+    book.active.append(["乙", 100])
+    check_shift(
+        "data.xlsx",
+        book,
+        lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
+        shift_rows,
+    )
+
+    def replace_last_paragraph(document):
+        document.paragraphs[0].insert_paragraph_before("新增")
+        last = document.paragraphs[-1]._p
+        last.getparent().remove(last)
+
+    repeated = Document()
+    for color in ("FF0000", "0000FF", "00FF00"):
+        run = repeated.add_paragraph("待填").runs[0]
+        run.font.color.rgb = RGBColor.from_string(color)
+    check_shift(
+        "draft.docx",
+        repeated,
+        lambda model: model.change("word/document.xml:p2", "待填", bold=True),
+        replace_last_paragraph,
+    )
+
+    def replace_last_row(workbook):
+        sheet = workbook.active
+        sheet.insert_rows(1)
+        sheet.delete_rows(4)
+        sheet["A1"] = sheet["B1"] = 100
+
+    records = Workbook()
+    for record_id in (101, 102, 103):
+        records.active.append([record_id, 100])
+    check_shift(
+        "data.xlsx",
+        records,
+        lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
+        replace_last_row,
+    )
+
+    def rewrite_paragraphs(document):
+        replace_last_paragraph(document)
+        document.paragraphs[1].text = "甲修订"
+        document.paragraphs[2].text = "乙修订"
+
+    rewritten = Document()
+    for text in ("甲", "乙", "丙"):
+        rewritten.add_paragraph(text)
+    check_shift(
+        "draft.docx",
+        rewritten,
+        lambda model: model.change("word/document.xml:p2", "网页乙", bold=True),
+        rewrite_paragraphs,
+    )
+
+    # Excel can recalculate a record ID without changing the formula itself.
+    def cached_ids(first):
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as output:
+            for name, content in original_book.parts.items():
+                if name == "xl/worksheets/sheet1.xml":
+                    for value in range(first, first + 3):
+                        content = content.replace(b"</f><v></v>", f"</f><v>{value}</v>".encode(), 1)
+                output.writestr(name, content)
+        return OfficeDocument("data.xlsx", data.getvalue())
+
+    formulas = Workbook()
+    for _ in range(3):
+        formulas.active.append(["=INDEX(IDs!A:A,ROW())", 100])
+    original_book = snapshot("data.xlsx", formulas)
+    base, web, native = cached_ids(101), cached_ids(101), cached_ids(100)
+    target = "xl/worksheets/sheet1.xml:B2"
+    web.change(target, "120")
+    with pytest.raises(WorkflowError) as error:
+        native.merge_web(base, web, {})
+    assert error.value.code == "object_moved"
+
+    def relabel_shifted(document):
+        replace_last_paragraph(document)
+        document.paragraphs[1].runs[0].text = "乙"
+        document.paragraphs[2].runs[0].text = "乙修订"
+
+    relabeled = Document()
+    for text, color in zip(("甲", "乙", "丙"), ("FF0000", "0000FF", "00FF00"), strict=True):
+        relabeled.add_paragraph(text).runs[0].font.color.rgb = RGBColor.from_string(color)
+    check_shift(
+        "draft.docx",
+        relabeled,
+        lambda model: model.change("word/document.xml:p2", "乙", bold=True),
+        relabel_shifted,
+    )
+
+    def shift_ids(workbook):
+        sheet = workbook["IDs"]
+        sheet.insert_rows(1)
+        sheet.delete_rows(4)
+        sheet["A1"] = 100
+
+    ids = formulas.create_sheet("IDs")
+    for record_id in (101, 102, 103):
+        ids.append([record_id])
+    check_shift("data.xlsx", formulas, lambda model: model.change(target, "120"), shift_ids)
+
+    # Chart caches reference the same rows, including identifiers from another sheet.
+    def with_chart(workbook):
+        data = BytesIO()
+        workbook.save(data)
+        with zipfile.ZipFile(data, "a") as output:
+            output.writestr(
+                "xl/charts/chart1.xml",
+                '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+                "<ser><val><numRef><f>Sheet!$B$1:$B$3</f><numCache>"
+                '<pt idx="0"><v>100</v></pt><pt idx="1"><v>100</v></pt>'
+                '<pt idx="2"><v>100</v></pt></numCache></numRef></val></ser></chartSpace>',
+            )
+        return OfficeDocument("data.xlsx", data.getvalue())
+
+    base, web = with_chart(formulas), with_chart(formulas)
+    web.change("xl/charts/chart1.xml:s1:val:1", "120")
+    formulas["IDs"]["A1"] = 99
+    with pytest.raises(WorkflowError) as error:
+        with_chart(formulas).merge_web(base, web, {})
+    assert error.value.code == "object_moved"
+
+
+def test_editor_refresh_respects_external_workbooks_and_named_ranges():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    from app.research_web.report_workflows.office_edits import C, OfficeDocument, P, R
+
+    slides = BytesIO()
+    with zipfile.ZipFile(slides, "w") as package:
+        package.writestr("ppt/presentation.xml", f'<presentation xmlns="{P}"/>')
+        package.writestr("ppt/_rels/presentation.xml.rels", "<Relationships/>")
+        for index, filename, ref in [
+            (1, "first.xlsx", "做图!$A$1:$A$2"),
+            (2, "second.xlsx", "做图!$A$1:$A$2"),
+            (3, "first.xlsx", "[0]!净值"),
+            (4, "first.xlsx", "'做图'!日期"),
+            (5, "", "做图!$A$1:$A$2"),
+            (6, "", "[0]!净值"),
+        ]:
+            part = f"chart{index}.xml"
+            package.writestr(
+                f"ppt/charts/{part}",
+                f'<chartSpace xmlns="{C}" xmlns:r="{R}"><chart><ser><val>'
+                f"<numRef><f>{ref}</f><numCache>"
+                '<pt idx="0"><v>1</v></pt><pt idx="1"><v>2</v></pt>'
+                "</numCache></numRef></val></ser></chart>"
+                '<externalData r:id="rId1"/></chartSpace>',
+            )
+            target = (
+                f'TargetMode="External" Target="file:///private/path/{filename}"'
+                if filename
+                else 'Target="../embeddings/embedded.xlsx"'
+            )
+            package.writestr(
+                f"ppt/charts/_rels/{part}.rels",
+                f'<Relationships><Relationship Id="rId1" {target}/></Relationships>',
+            )
+        embedded = BytesIO()
+        Workbook().save(embedded)
+        package.writestr("ppt/embeddings/embedded.xlsx", embedded.getvalue())
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "做图"
+    sheet.append([10, 11, 12])
+    sheet.append([20, 21, 22])
+    book.defined_names.add(DefinedName("净值", attr_text="'做图'!$B$1:$B$2"))
+    sheet.defined_names.add(DefinedName("日期", attr_text="'做图'!$C$1:$C$2"))
+    data = BytesIO()
+    book.save(data)
+    doc = OfficeDocument("report.pptx", slides.getvalue())
+    with pytest.raises(WorkflowError) as error:
+        doc.refresh(OfficeDocument("wrong.xlsx", data.getvalue()))
+    assert error.value.code == "workbook_mismatch"
+    assert not doc.dirty
+    original = doc.parts.copy()
+    assert doc.refresh(OfficeDocument("FIRST.xlsx", data.getvalue())) == {
+        "matched": 6,
+        "missing": 0,
+    }
+    after = OfficeDocument("report.pptx", doc.render())
+    values = [item["value"] for item in after.items.values()]
+    assert values[:8] == ["10", "20", "1", "2", "11", "21", "12", "22"]
+    assert values[8:] == ["1", "2", "1", "2"]
+    for part in (
+        "ppt/charts/chart2.xml",
+        "ppt/charts/chart5.xml",
+        "ppt/charts/chart6.xml",
+        "ppt/embeddings/embedded.xlsx",
+    ):
+        assert after.parts[part] == original[part]
+    assert all("private/path" not in item["source"] for item in after.items.values())

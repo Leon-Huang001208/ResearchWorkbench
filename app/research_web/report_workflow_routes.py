@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Form, Header, Request, UploadFile
+from fastapi import APIRouter, Form, Header, Path, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .report_workflows import editor
 from .report_workflows.models import (
     ReportWorkflowManifest,
     WorkflowError,
@@ -112,6 +113,7 @@ class ReviewRunRequest(BaseModel):
     decision: Literal["approve", "reject"]
     notes: str = Field(default="", max_length=4000)
     redispatch: bool = False
+    expected_updated_at: float | None = None
 
 
 @router.get("/report-workflows")
@@ -496,4 +498,56 @@ async def review_report_run(run_id: str, body: ReviewRunRequest, request: Reques
         decision=body.decision,
         notes=body.notes,
         redispatch=body.redispatch,
+        expected_updated_at=body.expected_updated_at,
     )
+
+
+EditorFilename = Annotated[str, Path(description="本期 Office 稿件或底稿的文件名")]
+EditorRevision = Annotated[str, Path(description="已保存文件的 SHA-256 摘要")]
+
+
+@router.get("/report-runs/editor/periods")
+def report_editor_periods(request: Request):
+    return editor.periods(request)
+
+
+@router.post("/report-workflows/{workflow_id}/editor", status_code=201)
+def report_editor_begin(workflow_id: str, body: editor.StartDraft, request: Request):
+    return editor.begin(workflow_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/editor/{name}")
+def report_editor_document(run_id: str, name: EditorFilename, request: Request):
+    return editor.document(run_id, name, request)
+
+
+@router.get("/report-runs/{run_id}/editor/{name}/versions/{revision}")
+def report_editor_version(
+    run_id: str, name: EditorFilename, revision: EditorRevision, request: Request
+):
+    return editor.version(run_id, name, revision, request)
+
+
+@router.patch("/report-runs/{run_id}/editor/{name}")
+def report_editor_save_edits(
+    run_id: str, name: EditorFilename, body: editor.Changes, request: Request
+):
+    return editor.save_edits(run_id, name, body, request)
+
+
+@router.post("/report-runs/{run_id}/editor/{name}/office")
+def report_editor_upload_office(
+    run_id: str,
+    name: EditorFilename,
+    request: Request,
+    file: UploadFile,
+    revision: str = Form(),
+    base: str = Form(),
+    resolutions: str = Form("{}"),
+):
+    return editor.upload_office(run_id, name, request, file, revision, base, resolutions)
+
+
+@router.post("/report-runs/{run_id}/editor/submit")
+def report_editor_submit(run_id: str, body: dict[str, str], request: Request):
+    return editor.submit(run_id, body, request)
