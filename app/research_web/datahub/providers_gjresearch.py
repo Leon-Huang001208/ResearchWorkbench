@@ -95,34 +95,36 @@ def extract_mcp_payload(response: dict[str, Any]) -> dict[str, Any]:
     """Extract and validate JSON payload from a GJ-Research MCP tool call."""
     if not isinstance(response, dict):
         raise ProviderError("gjresearch_payload_invalid")
+    tool_failed = response.get("isError")
+    invalid = "gjresearch_tool_failed" if tool_failed else "gjresearch_payload_invalid"
     value = response.get("structuredContent")
-    if response.get("isError"):
-        error = value.get("error") if isinstance(value, dict) else None
-        if isinstance(error, dict) and error.get("code") == "DATA_ACCESS_DENIED":
-            raise ProviderError("gjresearch_data_access_denied")
-        raise ProviderError("gjresearch_tool_failed")
     if value is None:
+        content = response.get("content")
+        if not isinstance(content, list):
+            raise ProviderError(invalid)
         texts = [
             item["text"]
-            for item in response.get("content", [])
+            for item in content
             if isinstance(item, dict)
             and item.get("type") == "text"
             and isinstance(item.get("text"), str)
         ]
         if len(texts) != 1:
-            raise ProviderError("gjresearch_payload_invalid")
+            raise ProviderError(invalid)
         try:
             value = json.loads(texts[0])
         except ValueError as exc:
-            raise ProviderError("gjresearch_payload_invalid") from exc
+            raise ProviderError(invalid) from exc
     if not isinstance(value, dict):
-        raise ProviderError("gjresearch_payload_invalid")
-    if value.get("ok") is False or value.get("error"):
+        raise ProviderError(invalid)
+    if tool_failed or value.get("ok") is False or value.get("error"):
         error_obj = value.get("error")
-        code = error_obj.get("code") if isinstance(error_obj, dict) else str(error_obj or "")
+        code = error_obj.get("code") if isinstance(error_obj, dict) else error_obj
         if code == "DATA_ACCESS_DENIED":
             raise ProviderError("gjresearch_data_access_denied")
-        raise ProviderError("gjresearch_upstream_failed")
+        raise ProviderError(
+            "gjresearch_tool_failed" if tool_failed else "gjresearch_upstream_failed"
+        )
     return value
 
 

@@ -474,3 +474,18 @@ def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
         )
     with pytest.raises(ProviderError, match="gjresearch_upstream_failed"):
         extract_mcp_payload({"structuredContent": {"error": {"code": "NOT_DATA_ACCESS_DENIED"}}})
+    content = {
+        "type": "text",
+        "text": json.dumps({"ok": False, "error": {"code": "DATA_ACCESS_DENIED"}}),
+    }
+    for is_error in (True, False):
+        with pytest.raises(ProviderError, match=denied):
+            extract_mcp_payload({"isError": is_error, "content": [content]})
+    for messages in (
+        [content, content],
+        [],
+        [{"type": "text", "text": "DATA_ACCESS_DENIED"}],
+        [{"type": "text", "text": json.dumps({"error": {"code": "UNKNOWN"}})}],
+    ):
+        with pytest.raises(ProviderError, match="gjresearch_tool_failed"):
+            extract_mcp_payload({"isError": True, "content": messages})
