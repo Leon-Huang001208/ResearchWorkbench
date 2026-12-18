@@ -16,7 +16,7 @@ const MAX_ERROR_BYTES = 4096;
 const SAFE_ERROR_CODES = new Set([
   'invalid_request', 'invalid_resource', 'internal_error',
   'data_source_unavailable', 'data_capability_unsupported', 'data_operation_unsupported',
-  'data_capability_not_integrated', 'data_capability_unavailable',
+  'local_data_bridge_offline', 'data_capability_not_integrated', 'data_capability_unavailable',
   'data_pit_unavailable', 'data_query_deadline', 'data_source_authorization_changed',
   'warehouse_read_rejected', 'warehouse_write_rejected',
   'warehouse_query_rejected', 'warehouse_upstream_overlap_conflict', 'warehouse_upstream_anchor_missing',

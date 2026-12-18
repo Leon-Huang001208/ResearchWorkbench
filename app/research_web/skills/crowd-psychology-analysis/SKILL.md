@@ -30,4 +30,4 @@ description: 用《乌合之众》、信息级联和投资者注意力分析题�
 - `get_stock_board`：获取指定交易日的东财沪深 A 股涨停池
 - `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
 - `get_stock_flow_margin`：获取沪深个股资金流（区间少于 60 天）
-- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_index_profile`：获取东财行业/概念板块资金流向

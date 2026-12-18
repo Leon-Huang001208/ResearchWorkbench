@@ -27,7 +27,7 @@ description: 分析指数调仓、ETF 申赎、赎回、去杠杆、空头回补
 - `get_stock_flow_margin`：获取沪深个股资金流（区间少于 60 天）
 - `get_stock_flow_margin`：获取沪深个股融资融券
 - `get_index_constituents` 查询获授权的指数成分。核对成分有效日、分页完整性及权重单位。缺少历史权重时停止相关计算，不以等权、当前成分或板块成员替代。
-- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_index_profile`：获取东财行业/概念板块资金流向
 - `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计
 - `get_futures_positions`：获取期货持仓、会员龙虎榜、仓单及基差数据
 - `get_option_chain`：获取期权日行情、隐含波动率（IV）、希腊字母与 PCR 数据

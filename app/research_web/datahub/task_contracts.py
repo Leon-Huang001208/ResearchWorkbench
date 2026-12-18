@@ -398,6 +398,8 @@ class StockBoard(TaskArguments):
     def validate_board_args(self):
         if self.dataset == "limit_up_pool" and not self.date:
             raise ValueError("limit_up_date_required")
+        if self.dataset == "limit_up_pool" and self.asset is not None:
+            raise ValueError("limit_up_pool_asset_unsupported")
         if self.dataset == "billboard" and not self.asset:
             raise ValueError("billboard_asset_required")
         return self
@@ -752,6 +754,17 @@ class SearchAnnouncements(TaskArguments):
             return self
         if self.view == "disclosure_body":
             raise ValueError("article_id_required")
+        if self.view == "zhiqiu" and self.asset is not None:
+            try:
+                cn_stock_identity(self.asset)
+            except ProviderError:
+                raise ValueError("invalid_asset") from None
+        if (
+            self.view == "disclosure_list"
+            and self.asset
+            and (self.start_date is not None or self.end_date is not None or self.query is not None)
+        ):
+            raise ValueError("disclosure_list_filter_unsupported")
         has_q = isinstance(self.query, str) and bool(self.query.strip())
         if not self.asset and not has_q:
             raise ValueError("query_or_asset_required")
@@ -868,6 +881,12 @@ class EarningsTranscript(TaskArguments):
 
     @model_validator(mode="after")
     def require_transcript_target(self):
+        if self.source == "public" and self.view != "meeting":
+            raise ValueError("public_transcript_view_unsupported")
+        if self.view == "conf_calendar" and any(
+            value is not None for value in (self.asset, self.end_date, self.query, self.report_id)
+        ):
+            raise ValueError("conf_calendar_filter_unsupported")
         if self.view == "meeting_detail" and not self.report_id:
             raise ValueError("report_id_required_for_meeting_detail")
         if self.view not in {"conf", "conf_calendar"} and not (

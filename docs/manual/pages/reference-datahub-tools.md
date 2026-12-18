@@ -1,5 +1,9 @@
 **数据工具（DataHub Tools）**是 Research Workbench 的统一金融数据契约底座：**HTTP API**（`GET /api/research/data/tools`、`POST /api/research/data/tools/{tool_name}/execute`）、**入站 MCP**（`/mcp`）、**内部 DSH Agent**（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 **`./rwb data` CLI**（`app/cli/commands/data.py`）四条通道共用同一套 **10 个业务域共 48 个业务工具**契约（`rwb.business_directory.v1`）；另有 **10 个 `rwb_*` MCP 协议配套工具**用于入站 MCP 的只读材料发现、目录浏览、按需 Schema 查询、工具执行、快照读取、状态查询与取消。
 
+来源表的“优先级”沿用 `priority` 字段，仅表示按来源 ID 排列的序号。实际选择取决于工具绑定、市场、参数和授权。
+
+CLI 的 JSON 输出保留 `pagination_complete`、`provider_total` 和 `pages_fetched`。`false` 表示未确认取全，`null` 表示结果未提供该字段。`--limit` 只截取已有行，不会自动请求下一页。
+
 按任务选择入口：
 
 - **读取已授权冻结材料（MCP `rwb.read`）**。持有基础只读权限时，使用 `rwb_capabilities_list`、`rwb_datasets_list`、`rwb_dataset_read`、`rwb_source_read` 读取批准共享的数据行、清单或原文（不触发外部数据源调用）。操作见[连接 MCP 客户端并读取已授权资料](../../../outputs/research-web-architecture/guide-mcp.html)。
@@ -27,7 +31,7 @@
 | `get_stock_financials` | 获取 A 股、港股或美股财务报表、多期指标及东财沪深 A 股主要财务指标分页。 |
 | `get_stock_holders_events` | 获取股东户数及历史变化、最新/历史前十大股东，以及停复牌、分红送转等公司事件。 |
 | `get_stock_flow_margin` | 获取沪深个股资金流向（fund_flow）与融资融券（margin_trading），窗口少于 60 天。 |
-| `get_stock_board` | 获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。 |
+| `get_stock_board` | 获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。 |
 | `get_stock_consensus` | 通过知丘获取卖方一致预期/盈利预测、券商评级变动、分析师档案、互动易问答与公司调研纪要。 |
 | `get_stock_risk_metrics` | 获取股票波动率、回撤、Beta 等风险度量（需已配置供应商）。 |
 
@@ -93,7 +97,7 @@ search_assets(
 | 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美证券与指数目录，按市场和资产类型筛选 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `ext_global_commodity` | 免凭据（`available`） | 免密钥读取世界银行大宗商品价格、EIA/OPEC/USDA/CFTC 公开库存与供需指标。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`stock_basic` 沪深北 A 股目录、交易日历、不复权日线与财务指标 `fina_indicator`）。 | 见冻结快照 `manifest.fields` | 未配置 Token 或积分不足时保持 fail-closed。 |
+| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`stock_basic` 境内在市 A 股目录）。 | 见冻结快照 `manifest.fields` | 未配置 Token 或积分不足时保持 fail-closed。 |
 
 ---
 
@@ -150,7 +154,7 @@ get_trading_calendar(
 | 2 | `baostock` | 免凭据（`available`） | 原始日线、目录/日历及季度末盈利能力快照；不推定单季流量、归母口径或历史修订完整。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 4 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 5 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`trade_cal` 交易所交易日历）。 | 见冻结快照 `manifest.fields` | 未配置 Token 或积分不足时保持 fail-closed。 |
+| 5 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`trade_cal` 仅限 CN，固定 SSE 交易日历）。 | 见冻结快照 `manifest.fields` | 未配置 Token 或积分不足时保持 fail-closed。 |
 
 ---
 
@@ -317,7 +321,7 @@ get_stock_kline(
 | 7 | `global_indices` | 免凭据 | 腾讯港美个股不复权日线 | 开高低收及成交量 | 报价延迟，成交量单位待核。 |
 | 8 | `openbb` | 需配置独立解释器 | 可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 9 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 10 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`daily` 沪深北 A 股不复权日线，成交量/成交额统一换算为股与人民币元）。 | 见冻结快照 `manifest.fields` | 仅提供不复权日线；未配置 Token 或积分不足时保持 fail-closed。 |
+| 10 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`daily` 仅限沪深北 A 股不复权日线，adjust=none，成交量/成交额统一换算为股与人民币元）。 | 见冻结快照 `manifest.fields` | 仅提供不复权日线；未配置 Token 或积分不足时保持 fail-closed。 |
 | 11 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
@@ -441,7 +445,7 @@ get_stock_financials(
 | 5 | `ext_sec_edgar` | 免凭据（`available`） | 免密钥读取美国上市公司 10-K/10-Q/8-K 申报列表、XBRL 公司财务事实及 13F 机构持仓。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `openbb` | 需配置独立解释器 | 可选 SDK，独立解释器子进程执行；提供美股日线、三表及财务比率。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 7 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 8 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`fina_indicator` 沪深北 A 股财务指标摘要）。 | 见冻结快照 `manifest.fields` | 仅提供财务指标摘要；未配置 Token 或积分不足时保持 fail-closed。 |
+| 8 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`fina_indicator` 沪深北 A 股财务摘要中的盈利指标）。 | 见冻结快照 `manifest.fields` | 仅提供财务指标摘要；未配置 Token 或积分不足时保持 fail-closed。 |
 | 9 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
@@ -578,7 +582,7 @@ get_stock_board(
 ) -> dict
 ```
 
-获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_stock_board）
 
@@ -876,7 +880,7 @@ get_fund_kline(
 | 3 | `eastmoney_fund` | 免凭据（`available`） | 净值、基本资料、分红与已披露持仓已完成按需适配。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 4 | `ext_finance_mcp` | 需配置凭据（`credential_required`，`api_key`） | 复用一份客户端令牌访问 Alpha派、岗底斯、DM、iFinD、财汇、携宁知丘、进门财经和通联；先查来源和原生工具参数，再查询数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 6 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`market_bars` 仅支持沪深北 A 股不复权日线，非股票标的保持 fail-closed）。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
+| 6 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 本工具不可用。共享的 `market_bars` 仅支持沪深北 A 股不复权日线。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
 | 7 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
@@ -1097,7 +1101,7 @@ get_index_kline(
 | 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 香港指数日线，受代码映射限制 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`market_bars` 仅支持沪深北 A 股不复权日线，非股票标的保持 fail-closed）。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
+| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 本工具不可用。共享的 `market_bars` 仅支持沪深北 A 股不复权日线。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
 | 8 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
@@ -1327,7 +1331,7 @@ get_bond_market_data(
 | 4 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 5 | `global_indices` | 免凭据（`available`） | 腾讯财经公开九大全球市场价格指数报价与不复权日线适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 纯 HTTP 接入 Tushare Pro（`market_bars` 仅支持沪深北 A 股不复权日线，非股票标的保持 fail-closed）。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
+| 7 | `tushare` | 需配置凭据（`credential_required`，`api_key`） | 本工具不可用。共享的 `market_bars` 仅支持沪深北 A 股不复权日线。 | 见冻结快照 `manifest.fields` | 非 A 股股票或未配置 Token 时保持 fail-closed。 |
 | 8 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
@@ -1467,12 +1471,12 @@ get_bond_issuer_financials(
 
 | 工具 | 一句话用途 |
 | --- | --- |
-| `search_announcements` | 统一检索上市公司公告与披露正文：默认走东财公开分页与正文，支持切换知丘公告或岗底斯公告。 |
+| `search_announcements` | 统一检索上市公司公告与披露正文：东财 disclosure_list 按 asset 和 page 查询，不可同时传 query、start_date 或 end_date。仅传关键词走知丘。知丘公告仅支持沪深 A 股代码，也可切换岗底斯公告。 |
 | `get_financial_news` | 获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。 |
 | `get_intel_feed` | 读取 Golddata 情报雷达/事件/快讯流，以及知丘重要事件、早报、题材日报与市场热搜。 |
 | `search_research_reports` | 检索卖方研究报告：默认走知丘 184 家券商研报库（返回原版 PDF 编号），也支持岗底斯内资研报。 |
 | `read_research_report` | 精读研报：支持知丘正文详情、原版 PDF 下载、DocQA 智能问答与图表抽取，以及国金研报全文/外资摘要。 |
-| `get_earnings_transcript` | 获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。 |
+| `get_earnings_transcript` | 获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股代码在 meeting 未传 report_id 时默认尝试公开列表，覆盖和全文以实际返回为准。public 仅支持 meeting，conf_calendar 仅支持 start_date 和 limit 作为查询条件。 |
 | `search_wechat_articles` | 通过知丘检索并读取投研公众号文章正文、每日精选、财经自动快讯及重要新闻。 |
 
 ### search_announcements
@@ -1492,7 +1496,7 @@ search_announcements(
 ) -> dict
 ```
 
-统一检索上市公司公告与披露正文：默认走东财公开分页与正文，支持切换知丘公告或岗底斯公告。 具体数据源与凭据约束见下方「底层已接入数据源」。
+统一检索上市公司公告与披露正文：东财 disclosure_list 按 asset 和 page 查询，不可同时传 query、start_date 或 end_date。仅传关键词走知丘。知丘公告仅支持沪深 A 股代码，也可切换岗底斯公告。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（search_announcements）
 
@@ -1814,7 +1818,7 @@ get_earnings_transcript(
 ) -> dict
 ```
 
-获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股代码在 meeting 未传 report_id 时默认尝试公开列表，覆盖和全文以实际返回为准。public 仅支持 meeting，conf_calendar 仅支持 start_date 和 limit 作为查询条件。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_earnings_transcript）
 

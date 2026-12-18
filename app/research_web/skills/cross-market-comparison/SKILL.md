@@ -23,10 +23,10 @@ description: 比较 A 股、港股、美股等市场对同一事件的反应并�
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `web_search`：检索公开权威原文、官方公告与新闻线索（搜索摘要不算原文）
-- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
-- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
-- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
-- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
-- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `get_index_quote`：获取沪深或全球指数快照（含香港恒生指数 HSI），分时仅限沪深。看板用 core-v1、terminal-v2 或 global-v1。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_index_kline`：获取单个沪深或全球指数（含香港恒生指数 HSI）不复权历史日线。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_stock_quote`：每批最多 20 只同市场股票。港股和美股仅支持最近可得收盘快照（snapshot，realtime=false），逐只核对 trade_date。北交所用 920xxx.BJ。沪深 A 股可取快照、交易所/板块分页、分时或新浪原生报价
+- `get_stock_kline`：获取单只股票日线。沪深 A 股历史日线支持 none/qfq/hfq，另有新浪、腾讯近端样本。北交所用 920xxx.BJ，按来源核实复权。港股（00700.HK）和美股（AAPL.US）仅支持 history 不复权日线
+- `get_stock_financials`：获取 A 股、港股和美股财务报表与多期指标。港美股每次限一张表，periods 用 1–20 的整数。东财主要财务指标分页限沪深 A 股
 - `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列
 - `get_global_fund_flows`：免密钥获取美国 ICI 共同基金与 ETF 资金流公开统计

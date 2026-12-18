@@ -417,7 +417,7 @@ test('non-2xx DataHub responses expose only allowlisted stable codes within a sm
 test('unavailable capability codes use the same bounded allowlisted error projection', async () => {
   const f=await fixture();const original=globalThis.fetch;
   try {
-    for(const code of ['data_capability_not_integrated','data_capability_unavailable','data_pit_unavailable','data_query_deadline','data_source_authorization_changed','warehouse_read_rejected','warehouse_write_rejected']) {
+    for(const code of ['local_data_bridge_offline', 'data_capability_not_integrated','data_capability_unavailable','data_pit_unavailable','data_query_deadline','data_source_authorization_changed','warehouse_read_rejected','warehouse_write_rejected']) {
       globalThis.fetch=async()=>new Response(JSON.stringify({error:{code,message:'synthetic secret'}}),{status:503,headers:{'content-type':'application/json'}});
       await assert.rejects(f.tool.execute({dataset:'nav',code:'000001'},f.exec),error=>{
         assert.equal(error.message,`DataHub request failed (HTTP 503): ${code}`);

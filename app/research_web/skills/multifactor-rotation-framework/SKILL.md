@@ -30,10 +30,10 @@ description: 整合风格轮动、行业轮动、多因子轮动与 ETF 配置�
 
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
-- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
-- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id），或 question 问答
-- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_index_kline`：获取单个沪深或全球指数（含香港恒生指数 HSI）不复权历史日线。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_index_quote`：获取沪深或全球指数快照（含香港恒生指数 HSI），分时仅限沪深。看板用 core-v1、terminal-v2 或 global-v1。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_index_profile`：获取东财行业/概念板块列表及成分股（board_id）
+- `get_index_profile`：获取东财行业/概念板块资金流向
 - `get_industry_classification`：获取采用新浪分类的沪深行业分组原生列表
 - `get_stock_quote`：分页获取新浪沪深 A 股全市场行情快照原生字段
 - `get_economic_series`：获取中国 CPI/GDP/PMI/M2、美国 FRED/SOFR/TGA 或世界银行全球 CPI 序列

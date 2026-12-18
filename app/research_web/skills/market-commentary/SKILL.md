@@ -17,9 +17,9 @@ description: 基于实际市场资讯与数据快照筛选重要事件、解释�
 
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `get_index_quote`：获取单个沪深指数或全球九指数最新可得快照，或沪深指数分钟线
-- `get_index_kline`：获取单个沪深指数或全球指数不复权历史日 K 线
-- `get_index_profile`：获取东财行业/概念板块资金流向，或 question 问答
+- `get_index_quote`：获取沪深或全球指数快照（含香港恒生指数 HSI），分时仅限沪深。看板用 core-v1、terminal-v2 或 global-v1。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_index_kline`：获取单个沪深或全球指数（含香港恒生指数 HSI）不复权历史日线。目录代码 .HI/.GI 逐个查询，以实际映射和授权为准
+- `get_index_profile`：获取东财行业/概念板块资金流向
 - `get_stock_quote`：分页获取新浪沪深 A 股全市场行情快照原生字段
 - `get_stock_board`：获取指定交易日的东财沪深 A 股涨停池
 - `get_stock_board`：按证券分页获取东财个股龙虎榜上榜日期、原因与净买入
