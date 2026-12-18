@@ -41,9 +41,9 @@
 
 沪深个股的共享概览请求在天软保留原生日线默认字段，收盘价、成交量与成交额继续沿已核验的字段字典。天软指数报价的截止日期取返回行中的行情日期，缺失时留空。
 
-A 股行情样本、公司研究资料、行业分组和公告在七域中各有工具入口。东财 F10 经营分析经固定公开端点
+A 股行情样本、公司研究资料、行业分组和公告在业务目录中各有工具入口。东财 F10 经营分析经固定公开端点
 读取 `hxtc`，核对上市公司代码、保留来源文本与原始响应。结果使用现有账号查询和快照合同。
-可直接查阅[工具与覆盖](research-web-business-tools.md#七域工具缺口)。
+可直接查阅[工具与覆盖](research-web-business-tools.md#工具目录)。
 
 
 资产观察的 stock/daily/none 历史区块（截至昨日）与 MCP get_stock_kline 共用
@@ -51,7 +51,7 @@ A 股行情样本、公司研究资料、行业分组和公告在七域中各有
 页面来源/refresh保留，不新增MCP回环；原复权、分时和canonical历史继续独立路径。
 详见[业务工具合同](research-web-business-tools.md#k-线与仓库规划)。
 
-DataHub 业务工具复用原账号 Host 与查询/快照链；Wind 七域目录、岗底斯正式不复权行情绑定、
+DataHub 业务工具复用原账号 Host 与查询/快照链；十域工具目录、岗底斯正式不复权行情绑定、
 仓库交易日缺口合并及财务字段边界见[业务工具合同](research-web-business-tools.md)。
 开启 `RWB_LOCAL_DATA_READ_ENABLED=1` 时，`LocalDataReader` 同步衔接 `market_intraday`（股票/ETF 分钟线及 `[begin, end]` 窗口过滤）与带交易所后缀的 `fund_data` 代码（如 `510300.SH` 回落命中 6 位 `fund_records`），未命中或传 `refresh=true` 仍沿原链回源实时上游；详见[本地数据存储设计](research-web-local-data-store.md)。
 安装依赖与原固定 DSH 保持不变。
@@ -535,7 +535,7 @@ ProviderBinding按dataset发布已审阅的语义；未知频率/单位/历史�
 
 东财与新浪的 A 股研究端点由同一入口读取。目录条目的 `business_domain` 指明业务归属。
 新增端点只接受固定的 `params` 占位符，返回原生字段及当页覆盖，并保留原响应。
-上线工具的输入和覆盖见[业务工具合同](research-web-business-tools.md#七域工具缺口)，
+上线工具的输入和覆盖见[业务工具合同](research-web-business-tools.md#工具目录)，
 逐端点及实取状态见[数据源清单](DATA_SOURCES.md#a-股形态扫描与股东数据2026-11-30)。
 
 出口固定为目录内注册的 URL 与方法，拒绝重定向；单响应 1MiB、行数上限 5000，超限保留 `row_limit` 说明。

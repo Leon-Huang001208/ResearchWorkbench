@@ -24,7 +24,7 @@ from app.research_web.datahub.routes import router as data_router
 from app.research_web.main import create_app
 from app.research_web.mcp_facade.authorization_store import AuthorizationStore
 from app.research_web.mcp_facade.oauth import OAuthProvider, create_oauth_routes
-from app.research_web.mcp_facade.task_contracts import TASKS
+from app.research_web.mcp_facade.task_contracts import DOMAINS, TASKS
 from app.research_web.multiuser.accounts import AccountError, AccountStore
 from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.runtime import RuntimeConfig, RuntimePool
@@ -145,6 +145,7 @@ def test_oauth_http_consent_names_configured_datahub_execution(tmp_path):
         )
         assert page.status_code == 200
         assert "DataHub" in page.text and "凭据" in page.text and "快照" in page.text
+        assert f"{len(DOMAINS)} 个业务域、{len(TASKS)} 个业务工具" in page.text
         request_id = parse_qs(urlsplit(response.headers["location"]).query)["request_id"][0]
         denied = client.post(
             "/mcp/consent",

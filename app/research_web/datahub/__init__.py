@@ -1522,7 +1522,7 @@ class DataHub:
         *,
         overrides: dict[str, Any] | None = None,
     ):
-        """Validate one 7-domain business tool invocation and execute via DataHub.query."""
+        """Validate a registered business tool invocation and execute via DataHub.query."""
         from .task_contracts import business_query
 
         started = self._monotonic()

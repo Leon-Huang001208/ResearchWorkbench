@@ -1,4 +1,4 @@
-按需要查工具、选来源或理解执行链。本页聚焦当前统一 DataHub（HTTP API、MCP `/mcp`、内部 DSH Agent 与 `./rwb data` CLI 四通道共用十域 48 个业务 工具契约）与 `datahub-client.mjs` 前端数据客户端；判断当前实例可用性时，先核对账号授权和来源配置，再看实际工具发现或取数结果。
+按需要查工具、选来源或理解执行链。本页聚焦当前统一 DataHub（HTTP API、MCP `/mcp`、内部 DSH Agent 与 `./rwb data` CLI 四通道共用十域 48 个业务工具契约）与 `datahub-client.mjs` 前端数据客户端；判断当前实例可用性时，先核对账号授权和来源配置，再看实际工具发现或取数结果。
 
 ## 工具目录与技能
 
@@ -13,7 +13,7 @@
 
 ## 股票 K 线与快照
 
-- [股票工具目录](../../../outputs/research-web-architecture/reference-datahub-tools-stock.html)汇集 K 线、快照、公司档案、财务、股东、公告、风险等 19 个股票工具。
+- [股票工具目录](../../../outputs/research-web-architecture/reference-datahub-tools-stock.html)汇集 K 线、快照、公司档案、财务、股东、风险等 11 个股票工具。
 - 查[股票 K 线](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html)或[股票行情快照](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-quote.html)的当前参数与返回字段。比较不同来源时同时核对[数据集语义](../../../outputs/research-web-architecture/reference-data.html#数据集语义)。
 
 ## 架构与职责

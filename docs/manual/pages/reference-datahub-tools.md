@@ -3155,7 +3155,7 @@ search_quant_papers(
 
 ## 入站 MCP 协议配套工具与 OAuth 权限分级
 
-入站 MCP（`/mcp`）对外暴露两级主 OAuth scope（不再在发现元数据中主动广告已废弃的 `rwb.data.query`；为保持已有授权兼容，服务端继续识别旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会静默升级为 `rwb.data.configured`）。除 47 个十域业务工具外，协议层固定提供以下 **10 个 `rwb_*` 配套工具**：
+入站 MCP（`/mcp`）对外暴露两级主 OAuth scope（不再在发现元数据中主动广告已废弃的 `rwb.data.query`；为保持已有授权兼容，服务端继续识别旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会静默升级为 `rwb.data.configured`）。除 48 个十域业务工具外，协议层固定提供以下 **10 个 `rwb_*` 配套工具**：
 
 | 工具 | 所需 Scope | 参数概要 | 返回与效果 |
 | --- | --- | --- | --- |
