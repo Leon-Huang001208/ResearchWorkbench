@@ -363,9 +363,18 @@ function toNum(value) {
   return Number.isFinite(num) ? num : null;
 }
 
+function indexProvider(provider, source) {
+  return ['tencent', 'yahoo'].includes(source?.provider) ? source.provider : provider;
+}
+
+function indexRetirement(row) {
+  if (row.discontinued !== true && row.status !== 'discontinued') return {};
+  return { discontinued: true, ...(row.end_date ? { end_date: row.end_date } : {}) };
+}
+
 // Partial sessions belong to the quote only, never to the closed history.
 function indexSessionFields(symbol, row) {
-  const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
+  const date = String(row.quote_trade_date || row.trade_date || row.as_of || '').slice(0, 10);
   if (!overseasMarket(symbol) || !date) return {};
   const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
   if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
@@ -1429,7 +1438,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
-        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
+        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -1451,6 +1460,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     entry.klineAdjustment = 'none';
 
     let fallbackDailyBars = [];
+    let fallbackProvider;
     const tasks = [
       (async () => {
         try {
@@ -1475,7 +1485,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: cleanSecurityName(firstBar['简称']) };
             }
             const meta = {
-              provider: res.provider,
+              provider: overseasMarket(symbol) ? indexProvider(res.provider, res.raw?.metadata?.source) : res.provider,
               asOf: res.asOf || bars.at(-1)?.date || today,
               status: res.status,
               rowCount: bars.length,
@@ -1510,8 +1520,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (!isCurrent()) return;
           const match = (res.rows || []).find((r) => indexRowKeys(r).includes(symbol));
           if (match) {
+            const overseas = overseasMarket(symbol);
+            if (overseas) entry.profile = { ...entry.profile, ...indexRetirement(match) };
+            const provider = overseas ? indexProvider(res.provider, match.source) : res.provider;
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
+              fallbackProvider = provider;
             }
             if (toNum(match.price) !== null) {
               entry.quote = {
@@ -1522,12 +1536,18 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
                 change: match.change,
                 change_pct: match.change_pct,
-                date: String(match.quote_trade_date || match.as_of || '').slice(0, 10),
+                date: String(match.quote_trade_date || match.trade_date || match.as_of || '').slice(0, 10),
+                ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',
-                currency: match.currency || (isDirectoryIndex(symbol) ? null : catalogHit?.exchange === 'US' ? 'USD' : catalogHit?.exchange === 'HK' ? 'HKD' : 'CNY'),
+                currency: match.currency || (overseas ? null : 'CNY'),
                 publisher: match.publisher || '',
               };
-              entry.quoteMeta = { provider: res.provider, asOf: match.as_of || res.asOf, status: res.status };
+              const daily = match.frequency === 'daily' || res.raw?.metadata?.frequency === 'daily'
+                || (provider === 'ext_gjresearch' && match.realtime === false);
+              entry.quoteMeta = {
+                provider, asOf: match.as_of || (overseas ? entry.quote.date : res.asOf), status: res.status,
+                ...(overseas && daily ? { frequency: 'daily' } : {}),
+              };
               delete entry.errors.quote;
             }
           }
@@ -1544,7 +1564,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       entry.klineRows = fallbackDailyBars;
       entry.klineDegraded = false;
       entry.klineMeta = {
-        provider: entry.quoteMeta?.provider || 'global_indices',
+        provider: fallbackProvider || 'global_indices',
         asOf: fallbackDailyBars.at(-1)?.date || today,
         status: 'complete',
         rowCount: fallbackDailyBars.length,
@@ -1574,8 +1594,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         change,
         change_pct: changePct,
         date: last.date,
+        ...(last.currency ? { currency: last.currency } : {}),
       };
-      entry.quoteMeta = entry.klineMeta;
+      entry.quoteMeta = { ...entry.klineMeta, frequency: 'daily', asOf: last.date };
       delete entry.errors.quote;
     } else if (!entry.quote && catalogHit) {
       entry.quote = { name: catalogHit.name, date: '' };

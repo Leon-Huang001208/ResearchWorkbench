@@ -136,6 +136,7 @@ export interface F9ViewModel {
   tone: 'up' | 'down' | 'flat';
   marketStamp: string;
   quoteDate: string;
+  quoteStatus: string;
   intro: string;
   operationsHighlights: F9OperationHighlight[];
   latestFinPeriod: string;
@@ -238,7 +239,7 @@ export interface F9DataHubSnapshot {
   symbol?: string;
   assetType?: string;
   quote?: Record<string, any> | null;
-  quoteMeta?: { asOf?: string; provider?: string } | null;
+  quoteMeta?: { asOf?: string; provider?: string; frequency?: string; delay_minutes?: number | string } | null;
   klineMeta?: { provider?: string; asOf?: string } | null;
   profile?: Record<string, any> | null;
   bondInfo?: Record<string, any> | null;
@@ -525,13 +526,40 @@ export function filterFinancialRows(
   return list.filter((r) => String(r?.REPORTDATE || r?.report_date || '').slice(0, 10).endsWith(suffix));
 }
 
+function validDay(raw: unknown): string {
+  const day = typeof raw === 'string' ? raw.trim() : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day) ? day : '';
+}
+
+function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean) {
+  const { quote, quoteMeta, profile } = dh;
+  const retired = dh.assetType === 'index' && [profile, quote].find(row => row?.discontinued === true || row?.status === 'discontinued');
+  if (retired) return { retired: true, date: '', status: `已停编 ${validDay(retired.end_date) || '日期待核'}` };
+  if (!hasPrice) return { date: '', status: '' };
+  const priced = (quote?.['最新价'] ?? quote?.close ?? quote?.price) != null;
+  const daily = quote?.frequency === 'daily' || quoteMeta?.frequency === 'daily' || !priced;
+  const raw = quote?.quote_trade_date || quote?.trade_date || quote?.date || quote?.['时间'] || (!priced && dh.klineRows?.at(-1)?.date);
+  let date = validDay(raw);
+  // Only a row timestamp belongs to this instrument. The envelope can cover multiple sessions.
+  const time = quote?.as_of || raw;
+  if (!daily && typeof time === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(time) && validDay(time.slice(0, 10)) && Number.isFinite(Date.parse(time))) {
+    const hk = market.startsWith('HK');
+    const local = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: hk ? 'Asia/Hong_Kong' : 'America/New_York', dateStyle: 'short', timeStyle: 'short',
+    }).format(Date.parse(time));
+    if (!date || local.startsWith(date)) date = `${local} ${hk ? '香港' : '美东'}`;
+  }
+  const delay = quote?.delay_minutes ?? quoteMeta?.delay_minutes;
+  const known = (typeof delay === 'number' || typeof delay === 'string') && /^\d+(?:\.\d+)?$/.test(String(delay).trim()) && Number.isFinite(Number(delay));
+  const status = daily ? '日线非实时' : known ? `延迟 ${Number(delay)} 分钟` : '延迟未知';
+  return { date: date || '时间待核', status };
+}
+
 function marketStampFor(symbol: string, assetType = 'stock'): string {
   const upper = String(symbol || '').toUpperCase();
   if (assetType === 'index') {
-    if (upper.endsWith('.HI')) return 'HK INDEX';
-    if (upper.endsWith('.GI')) return 'US INDEX';
-    if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return 'HKEX HKD';
-    if (['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return 'US USD';
+    if (upper.endsWith('.HI') || ['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return 'HK INDEX';
+    if (upper.endsWith('.GI') || ['DJI', 'NASDAQ', 'NDX', 'SP500', 'IXIC'].includes(upper)) return 'US INDEX';
     if (upper.endsWith('.SH') || upper === 'SSE' || upper === 'CSI300') return 'SSE INDEX';
     if (upper.endsWith('.SZ') || upper === 'CHINEXT') return 'SZSE INDEX';
     if (upper.endsWith('.BJ')) return 'BSE INDEX';
@@ -903,10 +931,16 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
         ? ((closeNum - ycloseNum) / ycloseNum) * 100
         : toNum(quote?.['涨跌幅'] ?? quote?.change_pct);
 
-  const name = cleanSecurityName(
-    quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || (ASSET_TYPE_BADGES[assetType] || '个股'),
-  );
-  const quoteDate = fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  const rawName = quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || symbol || ASSET_TYPE_BADGES[assetType] || '个股';
+  // Exchange words can be part of an official index name (NASDAQ OMX, NYSE…).
+  const name = assetType === 'index' ? String(rawName).trim() : cleanSecurityName(rawName);
+  const market = marketStampFor(symbol, assetType);
+  const overseas = (assetType === 'stock' && /\.(HK|US)$/i.test(symbol)) || market === 'HK INDEX' || market === 'US INDEX';
+  const stamp = overseas ? overseasStamp(dh, market, closeNum !== null) : null;
+  const quoteDate = stamp?.date ?? fmtDate(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  const quotePrice = quote?.['最新价'] ?? quote?.close ?? quote?.price;
+  const provider = [dh?.quoteMeta?.provider, quotePrice == null ? dh?.klineMeta?.provider : undefined]
+    .find(value => typeof value === 'string' && value.trim() && !value.includes('://'))?.trim();
   const tone: 'up' | 'down' | 'flat' = changePctNum === null ? 'flat' : changePctNum > 0 ? 'up' : changePctNum < 0 ? 'down' : 'flat';
   const priceDecimals = isFundLike && closeNum !== null && Math.abs(closeNum) < 20 ? 4 : 2;
   const fmtAssetPrice = (v: unknown) => {
@@ -994,7 +1028,8 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));
     if (holdersSummary?.top10_pct != null) pushStat('前十持股', fmtPct(holdersSummary.top10_pct));
   } else {
-    pushStat(assetType === 'index' ? '最新点位' : '最新价', fmtAssetPrice(closeNum), tone);
+    const priceLabel = stamp?.retired ? '历史点位' : isIndex ? '最新点位' : '最新价';
+    pushStat(priceLabel, fmtAssetPrice(closeNum), tone);
     if (changePctNum !== null) pushStat('涨跌幅', fmtSigned(changePctNum, '%'), tone);
     pushStat('今开', fmtAssetPrice(openNum));
     pushStat('昨收', fmtAssetPrice(ycloseNum));
@@ -1038,12 +1073,11 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     if (quote?.market) profileRows.push({ label: '所属市场', value: String(quote.market) });
     if (quote?.currency) profileRows.push({ label: '计价币种', value: String(quote.currency) });
     if (quote?.publisher) profileRows.push({ label: '发布机构', value: String(quote.publisher) });
-    if (dh?.klineMeta?.provider) profileRows.push({ label: '行情来源', value: String(dh.klineMeta.provider) });
+    const indexProvider = overseas ? provider : dh?.klineMeta?.provider;
+    if (indexProvider) profileRows.push({ label: '行情来源', value: indexProvider });
     if (klineRows.length) profileRows.push({ label: '已加载区间', value: `${klineRows[0].date} ~ ${klineRows[klineRows.length - 1].date}（${klineRows.length} 交易日）` });
   } else if (assetType === 'stock') {
     if (/\.(HK|US)$/i.test(symbol)) {
-      const provider = [dh?.quoteMeta?.provider, dh?.klineMeta?.provider]
-        .find((value) => typeof value === 'string' && value.trim())?.trim();
       if (provider) profileRows.push({ label: '行情来源', value: provider });
     }
     if (profile?.EM2016) profileRows.push({ label: '所属行业', value: String(profile.EM2016) });
@@ -1210,7 +1244,8 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     change: changeNum !== null ? `${changeNum > 0 ? '+' : ''}${fmtAssetPrice(changeNum)}` : '',
     changePct: fmtSigned(changePctNum, '%'),
     tone,
-    marketStamp: /\.(HK|US)$/.test(symbol) ? `${marketStampFor(symbol, assetType)} ${quote?.currency || '币种待核'}` : marketStampFor(symbol, assetType),
+    marketStamp: overseas ? [market, quote?.currency || (assetType === 'stock' ? '币种待核' : '')].filter(Boolean).join(' ') : market,
+    quoteStatus: stamp?.status || '',
     quoteDate: quoteDate !== '--' ? quoteDate : '',
     intro,
     operationsHighlights,

@@ -1560,7 +1560,7 @@ export function AssetF9View({
   const isStarred = starredIds.size > 0;
   const isF5 = effectiveMode === 'f5';
   const hasDelta = Boolean(model.change || model.changePct);
-  const stampText = [model.marketStamp, model.quoteDate].filter(Boolean).join(' · ');
+  const stampText = [model.marketStamp, model.quoteDate, model.quoteStatus].filter(Boolean).join(' · ');
 
   const handleAiPrompt = useCallback(
     (id: string) => {
@@ -2226,7 +2226,8 @@ export function AssetF9View({
           q.market ? { label: '所属市场', value: String(q.market) } : null,
           q.currency ? { label: '计价币种', value: String(q.currency) } : null,
           q.publisher ? { label: '发布机构', value: String(q.publisher) } : null,
-          dh.klineMeta?.provider ? { label: '行情来源', value: String(dh.klineMeta.provider) } : null,
+          type === 'index' ? model.profileRows.find(row => row.label === '行情来源') ?? null
+            : dh.klineMeta?.provider ? { label: '行情来源', value: String(dh.klineMeta.provider) } : null,
           klineRows.length
             ? {
                 label: '历史覆盖',
@@ -2234,7 +2235,8 @@ export function AssetF9View({
               }
             : null,
           ...Object.entries(b)
-            .filter(([k, val]) => val != null && String(val).trim() && !['SECURITY_NAME_ABBR'].includes(k))
+            .filter(([k, val]) => val != null && String(val).trim() && k !== 'SECURITY_NAME_ABBR'
+              && !(type === 'index' && ['discontinued', 'end_date', 'status'].includes(k)))
             .slice(0, 12)
             .map(([k, val]) => ({
               label: k === 'official_code' ? '官方代码' : k === 'TRADE_MARKET' ? '所属市场' : k,
