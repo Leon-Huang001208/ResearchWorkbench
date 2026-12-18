@@ -27,13 +27,16 @@ class ProviderError(Exception):
     """Fixed non-sensitive reasons, safe for manifests and logs."""
 
 
-def cn_stock_identity(value: object) -> str:
+def cn_stock_identity(value: object, *, allow_bj: bool = False) -> str:
     """Reviewed SH6 / SZ00,30 A-share identity; no stock-master or vendor call.
 
     Bare codes retain the existing stock-only convention. Explicit suffixes
-    must agree with the reviewed code family; BJ and other families are unknown.
+    must agree with the reviewed code family. Beijing needs an explicit 920xxx.BJ
+    identity and an opted-in contract. Never infer BJ from a bare code.
     This check cannot be applied to an explicitly native index/ETF contract.
     """
+    if allow_bj and isinstance(value, str) and re.fullmatch(r"920[0-9]{3}\.BJ", value):
+        return value
     match = (
         re.fullmatch(r"([0-9]{6})(?:\.(SH|SZ))?", value.upper()) if isinstance(value, str) else None
     )
@@ -609,7 +612,10 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
         from .providers_external import fetch as external_fetch
 
         asset = query.parameters.get("asset")
-        identity = cn_stock_identity(asset)
+        identity = cn_stock_identity(
+            asset,
+            allow_bj=query.parameters.get("dataset") in {None, "profile", "stock-company-profile"},
+        )
         code, exchange = identity.split(".")
         dataset = (
             "stock-company-operations"

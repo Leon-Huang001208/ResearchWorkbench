@@ -318,6 +318,11 @@ def stock_source_request(args, query):
         "date": r"[0-9]{8}",
         "count": r"[1-9][0-9]{0,2}",
     }
+    if (
+        query.source == "ext_eastmoney"
+        and query.parameters.get("dataset") == "stock-company-profile"
+    ):
+        patterns["symbol"] = r"(?:sh6[0-9]{5}|sz[03][0-9]{5}|bj920[0-9]{3})"
     for key, value in args.get("params", {}).items():
         if (
             isinstance(value, bool)
@@ -436,10 +441,15 @@ def stock_source_projection(source, dataset, raw, args):
             return rows, None, None
         elif dataset == "stock-company-profile":
             rows = payload["jbzl"]
-            if not isinstance(rows, list) or any(
-                not isinstance(row, dict) or "ORG_PROFILE" not in row for row in rows
-            ):
-                raise ValueError("unexpected_source")
+            if not isinstance(rows, list):
+                raise TypeError("unexpected_source")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise TypeError("unexpected_source")
+                if "SECURITY_CODE" in row and row["SECURITY_CODE"] != params["symbol"][2:]:
+                    raise ProviderError("stock_identity_mismatch")
+                if not isinstance(row.get("ORG_PROFILE"), str) or not row["ORG_PROFILE"].strip():
+                    raise ValueError("unexpected_source")
             return rows, len(rows), True
         elif dataset == "stock-announcement-list":
             if payload["success"] != 1:
