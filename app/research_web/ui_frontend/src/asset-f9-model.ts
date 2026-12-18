@@ -1033,6 +1033,11 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     if (dh?.klineMeta?.provider) profileRows.push({ label: '行情来源', value: String(dh.klineMeta.provider) });
     if (klineRows.length) profileRows.push({ label: '已加载区间', value: `${klineRows[0].date} ~ ${klineRows[klineRows.length - 1].date}（${klineRows.length} 交易日）` });
   } else if (assetType === 'stock') {
+    if (/\.(HK|US)$/i.test(symbol)) {
+      const provider = [dh?.quoteMeta?.provider, dh?.klineMeta?.provider]
+        .find((value) => typeof value === 'string' && value.trim())?.trim();
+      if (provider) profileRows.push({ label: '行情来源', value: provider });
+    }
     if (profile?.EM2016) profileRows.push({ label: '所属行业', value: String(profile.EM2016) });
     if (profile?.TRADE_MARKET) profileRows.push({ label: '上市板块', value: String(profile.TRADE_MARKET) });
     if (profile?.CHAIRMAN) profileRows.push({ label: '董事长', value: String(profile.CHAIRMAN) });
