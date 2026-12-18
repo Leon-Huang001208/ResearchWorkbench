@@ -30,6 +30,73 @@ from app.research_web.mcp_facade.tools import TASK_TOOL_ARGUMENTS, register_tool
 
 
 class BusinessContractTests(unittest.TestCase):
+    def test_market_filters_are_not_silently_dropped(self):
+        def route(tool, **args):
+            return business_query(tool, {"request_id": "filter", **args})[1]
+
+        for asset in ("00700.HK", "AAPL.US", "600519.HK"):
+            with (
+                self.subTest(asset=asset),
+                self.assertRaisesRegex(ValueError, "limit_up_pool_asset"),
+            ):
+                route("get_stock_board", dataset="limit_up_pool", date="2026-01-05", asset=asset)
+            with self.subTest(asset=asset), self.assertRaisesRegex(ValueError, "invalid_asset"):
+                route("search_announcements", view="zhiqiu", asset=asset)
+        for field in ({"query": "并购"}, {"start_date": "2026-01-05"}, {"end_date": "2026-01-20"}):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(ValueError, "disclosure_list_filter"),
+            ):
+                route("search_announcements", asset="600519.SH", **field)
+        for field in (
+            {"asset": "00700.HK"},
+            {"asset": "AAPL.US"},
+            {"end_date": "2026-01-20"},
+            {"query": "调研"},
+            {"report_id": "id"},
+            {"source": "public", "asset": "AAPL.US"},
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                route("get_earnings_transcript", view="conf_calendar", **field)
+        for asset in ("600519.SH", "600519"):
+            query = route(
+                "search_announcements", view="zhiqiu", asset=asset, start_date="2026-01-05"
+            )
+            self.assertEqual(query.parameters["asset"], asset)
+            self.assertEqual(query.parameters["start_date"], "2026-01-05")
+        self.assertEqual(route("search_announcements", query="并购").source, "zhiqiu_reports")
+        calendar = route("get_earnings_transcript", view="conf_calendar", start_date="2026-01-05")
+        self.assertEqual(calendar.parameters["start_date"], "2026-01-05")
+        for asset in ("00700.HK", "AAPL.US"):
+            self.assertEqual(
+                route("get_earnings_transcript", asset=asset).source, "ext_earnings_transcripts"
+            )
+
+    def test_transcript_filters_follow_selected_source(self):
+        def route(**args):
+            return business_query("get_earnings_transcript", {"request_id": "meeting", **args})[1]
+
+        filters = {"query": "cloud", "start_date": "2026-01-05", "end_date": "2026-01-20"}
+        for source in ("auto", "public"):
+            for asset in ("00700.HK", "AAPL.US"):
+                query = route(source=source, asset=asset, limit=6)
+                self.assertEqual(query.source, "ext_earnings_transcripts")
+                self.assertEqual(query.parameters, {"asset": asset, "limit": 6})
+                for key, value in filters.items():
+                    with (
+                        self.subTest(source=source, asset=asset, field=key),
+                        self.assertRaisesRegex(ValueError, "public_transcript_filter_unsupported"),
+                    ):
+                        route(source=source, asset=asset, **{key: value})
+        with self.assertRaisesRegex(ValueError, "public_transcript_filter_unsupported"):
+            route(source="public", asset="AAPL.US", report_id="id")
+        for source in ("zhiqiu", "auto"):
+            query = route(source=source, **filters)
+            self.assertEqual(query.source, "zhiqiu_transcript")
+            self.assertLessEqual(filters.items(), query.parameters.items())
+        detail = route(source="zhiqiu", view="meeting_detail", report_id="id")
+        self.assertEqual(detail.parameters["report_id"], "id")
+
     def test_consensus_expect_requires_a_resolvable_stock_code(self):
         def consensus(**params):
             return business_query("get_stock_consensus", {"request_id": "c", **params})[1]

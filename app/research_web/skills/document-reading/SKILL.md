@@ -24,4 +24,4 @@ description: 解读上传的 PDF、图片、Markdown、CSV 和 Excel，按页码
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
 - `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
-- `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。
+- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试获取公开页面摘录，不传关键词和日期。若有知丘授权，可指定 source=zhiqiu 用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。

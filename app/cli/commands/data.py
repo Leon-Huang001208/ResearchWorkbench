@@ -562,6 +562,9 @@ def data_run_command(
                 "data_success": bool(result.get("data_success", True)),
                 "row_count": total_rows,
                 "returned_count": len(rows),
+                "pagination_complete": result.get("pagination_complete"),
+                "provider_total": result.get("provider_total"),
+                "pages_fetched": result.get("pages_fetched"),
                 "limit": limit,
                 "as_of": result.get("as_of"),
                 "limitations": list(result.get("limitations") or []),
@@ -643,7 +646,7 @@ def data_catalog_command(data_home: Path | None, as_json: bool) -> None:
                 for src in catalog.get("sources", [])
             ]
 
-            payload = {
+            payload: dict[str, Any] = {
                 "ok": True,
                 "summary": {
                     **dict(catalog.get("summary") or {}),

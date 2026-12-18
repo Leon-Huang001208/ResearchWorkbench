@@ -1186,7 +1186,7 @@
                 "type": "null"
               }
             ],
-            "description": "billboard 必填，如 600519.SH。",
+            "description": "billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。",
             "title": "Asset",
             "default": null
           },
@@ -3164,7 +3164,7 @@
           },
           "view": {
             "default": "disclosure_list",
-            "description": "disclosure_list=东财公开分页公告；disclosure_body=东财公告正文；zhiqiu=知丘公告检索；gangtise=岗底斯公告列表。",
+            "description": "disclosure_list 按股票分页时不支持关键词或日期，仅传关键词走知丘。disclosure_body=东财正文。zhiqiu=知丘公告，代码限沪深 A 股。gangtise=岗底斯公告。",
             "enum": [
               "disclosure_list",
               "disclosure_body",
@@ -3842,7 +3842,7 @@
     "get_earnings_transcript": {
       "domain": "financial_docs",
       "capability": "search_research",
-      "description": "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。",
+      "description": "查询上市公司纪要与会议日历。港美股公开来源仅返回页面摘录，关键词和日期检索请指定知丘。",
       "business_fields": [
         "source",
         "view",
@@ -3863,7 +3863,7 @@
           },
           "source": {
             "default": "auto",
-            "description": "auto=美港股代码走公开纪要，A股/关键词/日历走知丘；zhiqiu=强制知丘；public=强制公开纪要。",
+            "description": "auto=港美股 meeting 未传 report_id 时尝试公开页面摘录，其他走知丘。public 仅支持 meeting 的 asset 和 limit。知丘可按关键词检索。",
             "enum": [
               "auto",
               "zhiqiu",
@@ -3874,7 +3874,7 @@
           },
           "view": {
             "default": "meeting",
-            "description": "meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历；cast=播客。",
+            "description": "meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历，仅按 start_date 和 limit 查询。cast=播客。",
             "enum": [
               "meeting",
               "meeting_detail",

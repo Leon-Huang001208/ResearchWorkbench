@@ -138,6 +138,14 @@
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
+        },
+        {
+          "priority": "7",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "纯 HTTP 接入 Tushare Pro（stock_basic 境内在市 A 股目录）。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置 Token 或积分不足时保持 fail-closed。"
         }
       ],
       "example": "{\n  \"name\": \"search_assets\",\n  \"arguments\": {\n    \"request_id\": \"search-assets-001\",\n    \"query\": \"贵州茅台\",\n    \"asset_type\": \"stock\"\n  }\n}"
@@ -233,6 +241,14 @@
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
           "fields": "见冻结快照 manifest.fields",
           "limitations": "未配置凭据时保持 fail-closed。"
+        },
+        {
+          "priority": "5",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "纯 HTTP 接入 Tushare Pro（trade_cal 仅限 CN，固定 SSE 交易日历）。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "未配置 Token 或积分不足时保持 fail-closed。"
         }
       ],
       "example": "{\n  \"name\": \"get_trading_calendar\",\n  \"arguments\": {\n    \"request_id\": \"trading-cal-001\",\n    \"market\": \"CN\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-31\"\n  }\n}"
@@ -615,6 +631,14 @@
         },
         {
           "priority": "10",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "纯 HTTP 接入 Tushare Pro（daily 仅限沪深北 A 股不复权日线，adjust=none，成交量/成交额统一换算为股与人民币元）。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "仅提供不复权日线；未配置 Token 或积分不足时保持 fail-closed。"
+        },
+        {
+          "priority": "11",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -849,6 +873,14 @@
         },
         {
           "priority": "8",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "纯 HTTP 接入 Tushare Pro（fina_indicator 沪深北 A 股财务摘要中的盈利指标）。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "仅提供财务指标摘要；未配置 Token 或积分不足时保持 fail-closed。"
+        },
+        {
+          "priority": "9",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -1068,8 +1100,8 @@
       "example": "{\n  \"name\": \"get_stock_flow_margin\",\n  \"arguments\": {\n    \"request_id\": \"stock-flow-001\",\n    \"asset\": \"600519.SH\",\n    \"dataset\": \"fund_flow\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-20\"\n  }\n}"
     },
     "get_stock_board": {
-      "summary": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。",
-      "overview": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。",
+      "summary": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。",
+      "overview": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。",
       "parameters": [
         {
           "name": "request_id",
@@ -1097,7 +1129,7 @@
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "billboard 必填，如 600519.SH。"
+          "description": "billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。"
         },
         {
           "name": "page",
@@ -1596,6 +1628,14 @@
         },
         {
           "priority": "6",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "本工具不可用。共享的 market_bars 仅支持沪深北 A 股不复权日线。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "非 A 股股票或未配置 Token 时保持 fail-closed。"
+        },
+        {
+          "priority": "7",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -2029,6 +2069,14 @@
         },
         {
           "priority": "7",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "本工具不可用。共享的 market_bars 仅支持沪深北 A 股不复权日线。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "非 A 股股票或未配置 Token 时保持 fail-closed。"
+        },
+        {
+          "priority": "8",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -2441,6 +2489,14 @@
         },
         {
           "priority": "7",
+          "source_id": "tushare",
+          "credential": "需配置凭据（credential_required，api_key）",
+          "coverage": "本工具不可用。共享的 market_bars 仅支持沪深北 A 股不复权日线。",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "非 A 股股票或未配置 Token 时保持 fail-closed。"
+        },
+        {
+          "priority": "8",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -2693,8 +2749,8 @@
       "example": "{\n  \"name\": \"get_bond_issuer_financials\",\n  \"arguments\": {\n    \"request_id\": \"bond-issuer-001\",\n    \"asset\": \"113050.SH\",\n    \"dataset\": \"bond_issuer_info\"\n  }\n}"
     },
     "search_announcements": {
-      "summary": "统一检索上市公司公告与披露正文：默认走东财公开分页与正文，支持切换知丘公告或岗底斯公告。",
-      "overview": "统一检索上市公司公告与披露正文：默认走东财公开分页与正文，支持切换知丘公告或岗底斯公告。",
+      "summary": "统一检索上市公司公告与披露正文：东财 disclosure_list 按 asset 和 page 查询，不可同时传 query、start_date 或 end_date。仅传关键词走知丘。知丘公告仅支持沪深 A 股代码，也可切换岗底斯公告。",
+      "overview": "统一检索上市公司公告与披露正文：东财 disclosure_list 按 asset 和 page 查询，不可同时传 query、start_date 或 end_date。仅传关键词走知丘。知丘公告仅支持沪深 A 股代码，也可切换岗底斯公告。",
       "parameters": [
         {
           "name": "request_id",
@@ -2708,7 +2764,7 @@
           "type": "string",
           "required": "可选，默认 'disclosure_list'",
           "constraint": "Literal['disclosure_list', 'disclosure_body', 'zhiqiu', 'gangtise']",
-          "description": "disclosure_list=东财公开分页公告；disclosure_body=东财公告正文；zhiqiu=知丘公告检索；gangtise=岗底斯公告列表。"
+          "description": "disclosure_list 按股票分页时不支持关键词或日期，仅传关键词走知丘。disclosure_body=东财正文。zhiqiu=知丘公告，代码限沪深 A 股。gangtise=岗底斯公告。"
         },
         {
           "name": "asset",
@@ -3304,8 +3360,8 @@
       "example": "{\n  \"name\": \"read_research_report\",\n  \"arguments\": {\n    \"request_id\": \"read-rep-001\",\n    \"source\": \"zhiqiu\",\n    \"view\": \"docqa\",\n    \"report_id\": \"sample_attach_id\",\n    \"question\": \"核心盈利预测是什么？\"\n  }\n}"
     },
     "get_earnings_transcript": {
-      "summary": "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。",
-      "overview": "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘纪要池，美港股自动走公开纪要源。",
+      "summary": "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股 meeting 未传 report_id 时默认尝试公开页面摘录。公开路径只接受 asset 和 limit，不能传关键词、起止日或 report_id。关键词与起止日检索请用 source=zhiqiu。conf_calendar 仅支持 start_date 和 limit 作为查询条件。",
+      "overview": "获取上市公司业绩会/路演调研纪要与会议日历：A 股与关键词走知丘。港美股 meeting 未传 report_id 时默认尝试公开页面摘录。公开路径只接受 asset 和 limit，不能传关键词、起止日或 report_id。关键词与起止日检索请用 source=zhiqiu。conf_calendar 仅支持 start_date 和 limit 作为查询条件。",
       "parameters": [
         {
           "name": "request_id",
@@ -3319,14 +3375,14 @@
           "type": "string",
           "required": "可选，默认 'auto'",
           "constraint": "Literal['auto', 'zhiqiu', 'public']",
-          "description": "auto=美港股代码走公开纪要，A股/关键词/日历走知丘；zhiqiu=强制知丘；public=强制公开纪要。"
+          "description": "auto=港美股 meeting 未传 report_id 时尝试公开页面摘录，其他走知丘。public 仅支持 meeting 的 asset 和 limit。知丘可按关键词检索。"
         },
         {
           "name": "view",
           "type": "string",
           "required": "可选，默认 'meeting'",
           "constraint": "Literal['meeting', 'meeting_detail', 'conf', 'conf_calendar', 'cast']",
-          "description": "meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历；cast=播客。"
+          "description": "meeting=业绩会/路演纪要检索；meeting_detail=纪要全文；conf=会议列表；conf_calendar=会议日历，仅按 start_date 和 limit 查询。cast=播客。"
         },
         {
           "name": "asset",
@@ -3402,9 +3458,9 @@
           "priority": "1",
           "source_id": "ext_earnings_transcripts",
           "credential": "免凭据（available）",
-          "coverage": "免密钥检索美股与港股上市公司季度业绩电话会纪要列表与公开正文。",
-          "fields": "见冻结快照 manifest.fields",
-          "limitations": "受上游公开源限频与口径约束。"
+          "coverage": "尝试读取美股或港股代码对应的公开纪要页面。",
+          "fields": "source、url、excerpt（前 4000 个字符）",
+          "limitations": "受上游限频与覆盖约束，需另核主体和全文。"
         },
         {
           "priority": "2",

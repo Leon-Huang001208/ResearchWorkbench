@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+`get_stock_board` 的涨停池按日期查询，不接受 `asset`。`search_announcements` 用东财按股票分页时不接受关键词和日期，知丘公告的证券参数限沪深 A 股。`get_earnings_transcript` 的公开来源只支持 `meeting`，会议日历只按起始日和条数查询。
+
 自选接口仅对 `asset_type=index` 的记录将 `NDX` 和 `US.NDX` 视为 `NDX.GI`。新增时写入完整代码，重复加入返回 409，排序与删除可匹配原有别名。同名非指数保留原代码，排序与删除优先匹配精确代码，操作指数请使用 `NDX.GI`。
 
 内部 `business-query` 的指数成分事后还原示例为 `arguments={"index":"HSCI.HI","view":"retrospective","as_of":"2024-12-09","page":2,"page_size":500}`。请求顶层不复制该日期。

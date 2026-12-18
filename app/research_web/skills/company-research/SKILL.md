@@ -18,17 +18,16 @@ description: 基于已获取材料开展公司业务、财务、竞争力与风�
 ## 规范数据工具（DataHub）
 优先使用以下规范工具（仅调用当前 Runtime 实际暴露且可用的工具；付费源未配置或字段缺失时如实标注缺口或改用用户提供材料，严禁编造数据）：
 - `research_run_script`：在受控沙箱中执行确定性 Python 计算、校验与文件生成
-- `search_assets`：按代码或中文简称检索沪深 A 股证券身份
-- `get_stock_profile`：获取东财 F10 基本档案/经营要点，或经自然语言 question 走金融 MCP 问答
-- `get_stock_profile`：获取东财 F10 公司概况或经营要点
-- `get_stock_quote`：获取 1–20 只沪深 A 股快照、交易所/板块分页快照、分钟线或新浪报价原文
-- `get_stock_kline`：获取单只沪深 A 股（不复权/分钟 K/近端样本）或美股（.US）K 线
-- `get_stock_financials`：获取 A 股财务摘要/利润表/比率/东财主要指标，或美股 .US 报表与比率
+- `search_assets`：按名称或代码检索沪深京、港股和美股。market 默认 CN，港股用 HK，美股用 US，同时查港股和美股用 ALL。查指数传 asset_type="index"，交易所与板块筛选仅限境内股票池
+- `get_stock_profile`：获取境内、港股与美股公司档案。北交所须传 920xxx.BJ 且仅支持概况，经营要点限沪深
+- `get_stock_quote`：每批最多 20 只同市场股票。港股和美股仅支持最近可得收盘快照（snapshot，realtime=false），逐只核对 trade_date。北交所用 920xxx.BJ。沪深 A 股可取快照、交易所/板块分页、分时或新浪原生报价
+- `get_stock_kline`：获取单只股票日线。沪深 A 股历史日线支持 none/qfq/hfq，另有新浪、腾讯近端样本。北交所用 920xxx.BJ，按来源核实复权。港股（00700.HK）和美股（AAPL.US）仅支持 history 不复权日线
+- `get_stock_financials`：获取 A 股、港股和美股财务报表与多期指标。港美股每次限一张表，periods 用 1–20 的整数。东财主要财务指标分页限沪深 A 股
 - `get_stock_financials`：获取股票多期财务基本面与业绩指标，支持结构化参数或自然语言提问
 - `get_stock_holders_events`：获取股东户数、最新前十名股东或历史前十大流通股东（支持自然语言）
 - `search_announcements`：分页读取东财公告列表或按公告编号读取正文首页 HTML
 - `get_financial_news`：按沪深 A 股代码读取 Golddata 当前关联资讯快照
 - `search_research_reports`：按沪深 A 股与北京时间发布日查询岗底斯内资研报列表
 - `read_research_report`：按研报编号读取国内研报全文 Markdown 或外资研报长摘要（通过 GJ-Research MCP）。
-- `get_earnings_transcript`：免密钥检索美股或港股上市公司业绩电话会纪要公开内容。
+- `get_earnings_transcript`：用 meeting 和明确的港美股代码尝试获取公开页面摘录，不传关键词和日期。若有知丘授权，可指定 source=zhiqiu 用关键词检索，核对公司和日期后用 report_id 查 meeting_detail。覆盖和全文以实际返回为准。
 - `get_financial_news`：获取最近 1–100 条财经电报快讯快照（支持可选关键词与 top_k）
