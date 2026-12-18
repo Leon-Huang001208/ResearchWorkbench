@@ -414,29 +414,13 @@ class OfficeDocument:
         local_keys = self._paragraph_keys()
         original_counts = Counter(original_keys.values())
         local_counts = Counter(local_keys.values())
-        changed_sheets = {sheet for sheet, _ in self.cells.keys() ^ original.cells.keys()}
-        changed_cells: dict[str, set[str]] = {}
-        for identity, previous in original.items.items():
-            current = self.items.get(identity)
-            if previous == current or not current:
-                continue
-            if previous["kind"] in {"number", "string", "formula", "readonly"}:
-                # Numeric values can be record IDs too. Without a row key, changes
-                # outside the target cell can indicate rows were shifted.
-                if (
-                    previous["group"] != current["group"]
-                    or previous["kind"] != current["kind"]
-                    or previous.get("formula") != current.get("formula")
-                ):
-                    changed_sheets.add(previous["group"])
-                else:
-                    if previous["kind"] == "number":
-                        try:
-                            if float(previous["value"]) == float(current["value"]):
-                                continue
-                        except ValueError:
-                            pass
-                    changed_cells.setdefault(previous["group"], set()).add(identity)
+        # Row identities can come from formulas on other sheets, even without
+        # cached values. A coordinate alone cannot identify a record after a save.
+        workbook_changed = self.suffix == ".xlsx" and any(
+            original.parts.get(part) != self.parts.get(part)
+            for part in original.parts.keys() | self.parts.keys()
+            if part.startswith("xl/") and not part.startswith(("xl/charts/", "xl/drawings/"))
+        )
         for key, web in latest.items.items():
             prior = original.items[key]
             if web == prior:
@@ -444,17 +428,17 @@ class OfficeDocument:
             local = self.items.get(key)
             if not local or any(local.get(p) != prior.get(p) for p in ("kind", "source", "coord")):
                 raise moved
-            if web["kind"] in {"number", "string"}:
-                changed = changed_cells.get(prior["group"])
-                if prior["group"] in changed_sheets or (changed and changed != {key}):
-                    raise moved
+            if web["kind"] in {"number", "string"} and local["group"] != prior["group"]:
+                raise moved
             if web["kind"] == "text":
                 paragraph_key = original_keys[key]
+                part, identity_type, _ = paragraph_key
                 if (
-                    paragraph_key[0] in changed_parts
+                    part in changed_parts
                     or local_keys[key] != paragraph_key
                     or original_counts[paragraph_key] != 1
                     or local_counts[paragraph_key] != 1
+                    or (identity_type == "text" and original.parts[part] != self.parts[part])
                 ):
                     raise moved
             changes = {}
@@ -474,6 +458,14 @@ class OfficeDocument:
                         )
                     except ValueError:
                         pass
+                if (
+                    prop == "value"
+                    and workbook_changed
+                    and web["kind"] in {"number", "string"}
+                    and local_value == old_value
+                    and web_value != old_value
+                ):
+                    raise moved
                 if web_value in (old_value, local_value):
                     continue
                 if web[prop] is None or (
