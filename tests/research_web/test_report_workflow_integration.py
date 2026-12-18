@@ -1097,7 +1097,7 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     book = tmp_path / "source.xlsx"
     _xlsx(book)
     doc = Document()
-    title = doc.add_paragraph("原稿")
+    title = doc.add_heading("原稿", level=1)
     title._p.set("{http://schemas.microsoft.com/office/word/2010/wordml}paraId", "00000001")
     doc.add_paragraph("第二节")
     stream = BytesIO()
@@ -1363,3 +1363,24 @@ def test_editor_rejects_moved_positions_in_native_copies():
     for record_id in (101, 102, 103):
         ids.append([record_id])
     check_shift("data.xlsx", formulas, lambda model: model.change(target, "120"), shift_ids)
+
+    # Chart caches reference the same rows, including identifiers from another sheet.
+    def with_chart(workbook):
+        data = BytesIO()
+        workbook.save(data)
+        with zipfile.ZipFile(data, "a") as output:
+            output.writestr(
+                "xl/charts/chart1.xml",
+                '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+                "<ser><val><numRef><f>Sheet!$B$1:$B$3</f><numCache>"
+                '<pt idx="0"><v>100</v></pt><pt idx="1"><v>100</v></pt>'
+                '<pt idx="2"><v>100</v></pt></numCache></numRef></val></ser></chartSpace>',
+            )
+        return OfficeDocument("data.xlsx", data.getvalue())
+
+    base, web = with_chart(formulas), with_chart(formulas)
+    web.change("xl/charts/chart1.xml:s1:val:1", "120")
+    formulas["IDs"]["A1"] = 99
+    with pytest.raises(WorkflowError) as error:
+        with_chart(formulas).merge_web(base, web, {})
+    assert error.value.code == "object_moved"

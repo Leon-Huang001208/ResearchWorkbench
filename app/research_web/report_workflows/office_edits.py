@@ -421,14 +421,24 @@ class OfficeDocument:
             for part in original.parts.keys() | self.parts.keys()
             if part.startswith("xl/") and not part.startswith(("xl/charts/", "xl/drawings/"))
         )
+        properties = (
+            ("value", "内容"),
+            ("bold", "加粗"),
+            ("align", "对齐"),
+            ("size", "字号"),
+            ("after", "段后间距"),
+        )
         for key, web in latest.items.items():
             prior = original.items[key]
-            if web == prior:
+            # Renaming a heading also changes the derived section labels below it.
+            if all(web.get(prop) == prior.get(prop) for prop, _ in properties):
                 continue
             local = self.items.get(key)
             if not local or any(local.get(p) != prior.get(p) for p in ("kind", "source", "coord")):
                 raise moved
             if web["kind"] in {"number", "string"} and local["group"] != prior["group"]:
+                raise moved
+            if web["kind"].startswith("chart_") and workbook_changed:
                 raise moved
             if web["kind"] == "text":
                 paragraph_key = original_keys[key]
@@ -442,13 +452,7 @@ class OfficeDocument:
                 ):
                     raise moved
             changes = {}
-            for prop, label in (
-                ("value", "内容"),
-                ("bold", "加粗"),
-                ("align", "对齐"),
-                ("size", "字号"),
-                ("after", "段后间距"),
-            ):
+            for prop, label in properties:
                 old_value, local_value, web_value = prior.get(prop), local.get(prop), web.get(prop)
                 if prop == "value" and web["kind"] in {"number", "chart_number"}:
                     # Excel and PowerPoint can serialize the same double with different precision.
