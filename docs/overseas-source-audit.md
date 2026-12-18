@@ -122,7 +122,7 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 | `AAPL.US` | `empty` | `empty` | `complete` | 328.73 |
 | `NVDA.US` | `empty` | `empty` | `complete` | 137.77 |
 
-港美股票历史日线的 `auto` 在符合条件的来源中先选国金，再选腾讯。执行器接受 `empty`、`snapshot` 和 `complete` 后即结束，不会拼接另一来源补齐末日。允许回退且遇到可重试失败时才可能改用另一已授权候选，尝试记录见 `attempted_sources`。显式选源不回退。刷新也遵循同一规则。空结果不足以判断休市或停牌，有行也不能证明已更新至请求截止日。详见[选源顺序](../app/research_web/datahub/broker.py)和[执行结果判断](../app/research_web/datahub/reliability.py)。
+港美股票历史日线的 `auto` 在符合条件的来源中先选国金，再选腾讯。执行器接受 `empty`、`snapshot` 和 `complete` 后即结束，不会拼接另一来源补齐末日。可重试失败时，自动选源可转向另一已授权候选。通用执行器对未被接受的 `partial` 也可继续尝试。`attempted_sources` 记录候选解析，实际执行顺序和各次结果见 `provider_metadata.execution_attempts`。显式选源不回退。刷新也遵循同一规则。空结果不足以判断休市或停牌，有行也不能证明已更新至请求截止日。详见[选源顺序](../app/research_web/datahub/broker.py)和[执行结果判断](../app/research_web/datahub/reliability.py)。
 
 ## 退市生效日与指数目录分组
 

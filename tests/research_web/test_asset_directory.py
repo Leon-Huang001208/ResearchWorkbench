@@ -750,6 +750,31 @@ async def test_gj_delisting_local_midnight(account, monkeypatch, key, priority):
         await asyncio.gather(directory.close(), part.close(), cold.close())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "excluded", [{"delist_date": "1"}, {"delist_date": -1}, {"delist_date": True}, ["delist_date"]]
+)
+async def test_gj_rejects_corrupt_delisting_counts_on_disk(account, excluded):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "HK.stock", conn)
+    cold = gj.GJDirectory(conn.root, "HK.stock", conn)
+    try:
+        part.snapshot()
+        await part.wait()
+        path = part.root / "index.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["items"][0]["delisting_date"] = "2000-01-01"
+        record["coverage"]["excluded"] = excluded
+        path.write_text(json.dumps(record), encoding="utf-8")
+        assert cold.snapshot(refresh=False)["items"] == []
+        assert cold.record is None
+        cold.snapshot()
+        await cold.wait()
+        assert cold.snapshot(refresh=False)["items"]
+    finally:
+        await asyncio.gather(directory.close(), part.close(), cold.close())
+
+
 def _official_sample(market):
     if market == "HK":
         rows = [

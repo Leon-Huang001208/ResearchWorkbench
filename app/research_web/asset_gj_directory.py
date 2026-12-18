@@ -451,6 +451,11 @@ class GJDirectory(AssetDirectory):
         coverage = value.get("coverage")
         if not isinstance(coverage, dict) or coverage.get("included") != len(rows):
             raise ValueError("directory_coverage_invalid")
+        excluded = coverage.get("excluded", {})
+        if not isinstance(excluded, dict) or any(
+            type(count) is not int or count < 0 for count in excluded.values()
+        ):
+            raise ValueError("directory_coverage_invalid")
         market, kind = self.key.split(".")
         suffix = "HI" if kind == "index" else market
         seen = set()
