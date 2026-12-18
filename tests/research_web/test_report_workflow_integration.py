@@ -1212,3 +1212,57 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     }
     blocked = client.post(next_route + "/editor/submit", json=latest_versions)
     assert blocked.status_code == 409 and "legend.xlsx 还有 2 处" in blocked.text
+
+
+def test_editor_rejects_moved_positions_in_native_copies():
+    """Identical coordinates or paragraph counts do not prove object identity."""
+    from io import BytesIO
+
+    from docx import Document
+    from openpyxl import Workbook
+
+    from app.research_web.report_workflows.models import WorkflowError
+    from app.research_web.report_workflows.office_edits import OfficeDocument
+
+    def snapshot(name, document):
+        buffer = BytesIO()
+        document.save(buffer)
+        return OfficeDocument(name, buffer.getvalue())
+
+    def check_shift(name, document, edit, rearrange):
+        original = snapshot(name, document)
+        latest = snapshot(name, document)
+        edit(latest)
+        rearrange(document)
+        local = snapshot(name, document)
+        with pytest.raises(WorkflowError) as error:
+            local.merge_web(original, latest, {})
+        assert error.value.code == "object_moved"
+
+    def shift_paragraphs(document):
+        # Simulate an insertion at the top and a deletion at the end.
+        for paragraph, text in zip(document.paragraphs, ("新增", "甲", "乙"), strict=True):
+            paragraph.text = text
+
+    def shift_rows(workbook):
+        workbook.active.insert_rows(1)
+        workbook.active["A1"] = "新增"
+
+    word = Document()
+    for text in ("甲", "乙", "丙"):
+        word.add_paragraph(text)
+    check_shift(
+        "draft.docx",
+        word,
+        lambda model: model.change("word/document.xml:p2", "乙", bold=True),
+        shift_paragraphs,
+    )
+    book = Workbook()
+    book.active.append(["甲", 100])
+    book.active.append(["乙", 100])
+    check_shift(
+        "data.xlsx",
+        book,
+        lambda model: model.change("xl/worksheets/sheet1.xml:B2", "120"),
+        shift_rows,
+    )
