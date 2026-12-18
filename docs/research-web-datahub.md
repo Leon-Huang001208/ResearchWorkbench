@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+`get_index_constituents` 的 `page` 范围为 1–9999，`page_size` 为 1–500。DSH 在本地检查边界，后端对所有入口再次校验。
+
 查询华源港股评分时，`get_quant_portfolios_signals` 接受 `view=ai_scores`、`model=score_hk` 和 `asset=00700.HK`。返回的 `S_INFO_WINDCODE` 为 `0700.HK`。评分查询遇到 MySQL 缺列或缺表时，检查 `data_success=false` 和 `limitations` 中的 `vendor_schema_invalid`，不能当作零分或无记录。未传日期时取表内最新交易日，详见[实测记录](overseas-source-audit.md#华源业绩会与财经日历)。
 
 `get_earnings_transcript` 显式使用 `source=zhiqiu` 查询业绩会时，来源处于静默时段会返回 HTTP 503 和 `quiet_hours`。此时无法判断有无纪要，请在开放时段再查。

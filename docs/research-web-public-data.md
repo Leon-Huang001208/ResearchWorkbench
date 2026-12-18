@@ -1,5 +1,7 @@
 # 研究公开数据原生工具
 
+固定 DSH 不支持数值范围关键字。桥接层在发送 `get_index_constituents` 前检查页码 1–9999、每页 1–500。`retrospective` 的 `as_of` 接受 `20241209` 或 `2024-12-09`，仅表示成分生效日，不能作为正式回测截止时间。
+
 `runtime/public-data.mjs` 从 `app/research_web/runtime/datahub-tools-schema.json`（由 `datahub/task_contracts.py::dsh_tool_definitions()` 确定性导出）加载并向 DSH 注册全部 **10 域 48 个规范业务工具**（`enabledTools = list(TASKS)`），同时保留 `rwb_query_latest_cls_news`（门控条件改为 `get_financial_news`）。上游校验、路由、分页、解析与快照统一在 FastAPI 的 `datahub/` 模块；完整目录、四通道接口与数据口径见 [DataHub](research-web-datahub.md) 与 [业务工具合同](research-web-business-tools.md)。
 
 ## 不变边界

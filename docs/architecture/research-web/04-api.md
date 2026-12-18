@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+内部 `business-query` 的指数成分事后还原示例为 `arguments={"index":"HSCI.HI","view":"retrospective","as_of":"2024-12-09","page":2,"page_size":500}`。请求顶层不复制该日期。
+
 `get_stock_kline` 的国金港股不复权日线沿用 `pre_close` 字段。浏览器按同一证券当日有效前收计算日涨跌，缺失时回退上一根收盘。未增加请求参数或接口。
 
 `POST /api/research/data/tools/get_index_constituents/execute` 的 `arguments.view` 新增 `retrospective` 和 `etf_reference`。两种视图都禁止正式回测。

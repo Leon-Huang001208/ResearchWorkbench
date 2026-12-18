@@ -1,5 +1,7 @@
 # 统一集成协调器
 
+DSH 在转交指数成分请求前检查分页。协调器收到的成分生效日保留在业务参数内，授权和来源选择仍由 DataHub 负责。
+
 四个入口共用 `get_quant_portfolios_signals`。仅 `ai_scores` 的 `score_hk` 在绑定 SQL 参数时转换港股补位零，协调器继续按账号选择授权连接。
 
 `get_index_constituents` 由视图决定来源。仅 `etf_reference` 路由到 OpenBB，指数请求失败不触发基金查询。
