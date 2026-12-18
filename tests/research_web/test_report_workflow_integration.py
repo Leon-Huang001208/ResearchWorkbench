@@ -1384,3 +1384,61 @@ def test_editor_rejects_moved_positions_in_native_copies():
     with pytest.raises(WorkflowError) as error:
         with_chart(formulas).merge_web(base, web, {})
     assert error.value.code == "object_moved"
+
+
+def test_editor_refresh_respects_external_workbooks_and_named_ranges():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.workbook.defined_name import DefinedName
+
+    from app.research_web.report_workflows.office_edits import C, OfficeDocument, P, R
+
+    slides = BytesIO()
+    with zipfile.ZipFile(slides, "w") as package:
+        package.writestr("ppt/presentation.xml", f'<presentation xmlns="{P}"/>')
+        package.writestr("ppt/_rels/presentation.xml.rels", "<Relationships/>")
+        for index, filename, ref in [
+            (1, "first.xlsx", "做图!$A$1:$A$2"),
+            (2, "second.xlsx", "做图!$A$1:$A$2"),
+            (3, "first.xlsx", "[0]!净值"),
+            (4, "first.xlsx", "'做图'!日期"),
+        ]:
+            part = f"chart{index}.xml"
+            package.writestr(
+                f"ppt/charts/{part}",
+                f'<chartSpace xmlns="{C}" xmlns:r="{R}"><chart><ser><val>'
+                f"<numRef><f>{ref}</f><numCache>"
+                '<pt idx="0"><v>1</v></pt><pt idx="1"><v>2</v></pt>'
+                "</numCache></numRef></val></ser></chart>"
+                '<externalData r:id="rId1"/></chartSpace>',
+            )
+            package.writestr(
+                f"ppt/charts/_rels/{part}.rels",
+                '<Relationships><Relationship TargetMode="External" Id="rId1" '
+                f'Target="file:///private/path/{filename}"/></Relationships>',
+            )
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "做图"
+    sheet.append([10, 11, 12])
+    sheet.append([20, 21, 22])
+    book.defined_names.add(DefinedName("净值", attr_text="'做图'!$B$1:$B$2"))
+    sheet.defined_names.add(DefinedName("日期", attr_text="'做图'!$C$1:$C$2"))
+    data = BytesIO()
+    book.save(data)
+    doc = OfficeDocument("report.pptx", slides.getvalue())
+    with pytest.raises(WorkflowError) as error:
+        doc.refresh(OfficeDocument("wrong.xlsx", data.getvalue()))
+    assert error.value.code == "workbook_mismatch"
+    assert not doc.dirty
+    original_chart = doc.parts["ppt/charts/chart2.xml"]
+    assert doc.refresh(OfficeDocument("FIRST.xlsx", data.getvalue())) == {
+        "matched": 6,
+        "missing": 0,
+    }
+    after = OfficeDocument("report.pptx", doc.render())
+    values = [item["value"] for item in after.items.values()]
+    assert values == ["10", "20", "1", "2", "11", "21", "12", "22"]
+    assert after.parts["ppt/charts/chart2.xml"] == original_chart
+    assert all("private/path" not in item["source"] for item in after.items.values())
