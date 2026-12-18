@@ -142,15 +142,16 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
       </div>
     </> : <>
       {pickOfficeFile && <Button size="sm" disabled={disabled || !!merge} onClick={() => execute(link)}>另存并关联副本</Button>}
-      <label>回传所用版本<Select disabled={disabled || !!merge} value={source || revision} onChange={e => setSource(e.target.value)}>
+      <label>回传所用版本<Select disabled={disabled || !!merge} value={source} onChange={e => setSource(e.target.value)}>
+        <option value="">选择本机副本的来源版本</option>
         {revisions.map((v, i) => <option key={i} value={v.sha}>第 {i+1} 版 · {new Date(v.at*1000).toLocaleString('zh-CN')}</option>)}
       </Select></label>
       <input hidden ref={input} type="file" accept={'.' + filename.split('.').pop()} onChange={e => {
         const file = e.target.files?.[0];
         e.target.value = '';
-        if (file) void execute(() => sync(file, source || revision));
+        if (file && source) void execute(() => sync(file, source));
       }} />
-      <Button size="sm" disabled={disabled || !!merge} onClick={() => input.current?.click()}>手动回传</Button>
+      <Button size="sm" disabled={disabled || !!merge || !source} onClick={() => input.current?.click()}>手动回传</Button>
     </>}
     {merge && <div className="rwb-stack-sm">
       <h3>选择冲突内容</h3>

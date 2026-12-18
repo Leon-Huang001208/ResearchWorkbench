@@ -1172,3 +1172,43 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     assert next_run["id"] != run["id"]
     assert next_run["editor"]["versions"]["report.docx"][0]["sha"] == merged["revision"]
     assert client.get(url + "/versions/" + base).content == raw
+
+    next_route = "/api/research/report-runs/" + next_run["id"]
+    book_url = next_route + "/editor/source.xlsx"
+    original = client.get(book_url).json()["revision"]
+    _xlsx(book, formula="WSS(B1)")
+    fields = {"revision": original, "base": original}
+    uploaded = client.post(
+        book_url + "/office", data=fields, files={"file": ("source.xlsx", book.read_bytes())}
+    )
+    assert uploaded.is_success
+    fields["revision"] = client.get(book_url).json()["revision"]
+    _xlsx(book)
+    stale = client.post(
+        book_url + "/office", data=fields, files={"file": ("source.xlsx", book.read_bytes())}
+    )
+    assert stale.status_code == 409
+    assert client.get(book_url).json()["items"][0]["formula"] == "WSS(B1)"
+
+    # A legend in the chart cache must be reviewed even when all paragraphs are filled.
+    worksheet = tmp_path / "legend.xlsx"
+    _xlsx(worksheet)
+    with zipfile.ZipFile(worksheet, "a") as archive:
+        archive.writestr(
+            "xl/charts/chart1.xml",
+            '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<ser><tx><strRef><strCache><pt idx="0"><v>{{报告期}}</v></pt></strCache>'
+            "</strRef></tx></ser></chartSpace>",
+        )
+    response = client.post(
+        next_route + "/editor/legend.xlsx/office",
+        data={"revision": "new", "base": "new"},
+        files={"file": ("legend.xlsx", worksheet.read_bytes())},
+    )
+    assert response.is_success
+    latest_versions = {
+        name: edits[-1]["sha"]
+        for name, edits in response.json()["run"]["editor"]["versions"].items()
+    }
+    blocked = client.post(next_route + "/editor/submit", json=latest_versions)
+    assert blocked.status_code == 409 and "legend.xlsx" in blocked.text

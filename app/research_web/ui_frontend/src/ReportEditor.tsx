@@ -81,7 +81,8 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const visible = useMemo(() => file?.items.filter(item => search
     ? [item.group, item.label, item.value, item.source].join(' ').toLowerCase().includes(search.toLowerCase())
     : item.group === group) || [], [file, group, search]);
-  const unfilled = useMemo(() => file?.items.filter(item => item.kind === 'text' && item.value.includes('{{')).length, [file]);
+  const unfilled = useMemo(() => file?.items.filter(item =>
+    ['text', 'chart_text', 'string'].includes(item.kind) && /\{\{[^}]+\}\}/.test(item.value)).length, [file]);
   const current = file?.items.find(item => item.id === active);
   const series = useMemo(() => {
     const match = active.match(/^(.+:s\d+:(?:val|yVal):)\d+$/);
@@ -99,6 +100,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     setFile(latest);
     setGroup(prev => !reset && latest.items.some(i => i.group === prev) ? prev : latest.items[0]?.group || '');
     setError('');
+    return latest;
   }, [url]);
 
   useEffect(() => {
@@ -168,7 +170,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [agent, api]);
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: () => Promise<unknown>) {
     if (busy || syncing) return;
     setBusy(true);
     setError('');
@@ -216,15 +218,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     form.set('file', input);
     form.set('revision', 'new');
     form.set('base', 'new');
-    const result = await reportRequest<{run: Period}>(base + '/editor/' + encodeURIComponent(input.name) + '/office',
+    await reportRequest(base + '/editor/' + encodeURIComponent(input.name) + '/office',
       {method: 'POST', body: form});
-    setRun(result.run);
+    const latest = await read();
     setBook(input.name);
-    setNotice('已加入本期底稿 · ' + input.name);
+    setNotice(latest?.revision === file?.revision ? '已加入本期底稿 · ' + input.name
+      : '已加入底稿，当前稿件已有新修订，请重新核对后送审');
   }
 
   async function review(decision: 'submit' | 'approve' | 'reject') {
     const submit = decision === 'submit';
+    if (!file || file.revision !== versions[filename].at(-1)?.sha) {
+      await read();
+      throw new Error('稿件已有新修订，请重新核对后送审');
+    }
     const body = submit ? Object.fromEntries(filenames.map(name => [name, versions[name].at(-1)?.sha]))
       : {decision, notes, redispatch: false, expected_updated_at: run.updated};
     await reportRequest(base + (submit ? '/editor/submit' : '/review'), {method: 'POST', body: JSON.stringify(body)});
