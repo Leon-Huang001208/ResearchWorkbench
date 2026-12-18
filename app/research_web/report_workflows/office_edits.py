@@ -389,6 +389,34 @@ class OfficeDocument:
         changed_parts = {
             k.split(":")[0] for k in self.items.keys() ^ original.items.keys() if ":p" in k
         }
+        displaced_parts = set()
+        displaced_text = set()
+        changed_sheets = {sheet for sheet, _ in self.cells.keys() ^ original.cells.keys()}
+        changed_labels: dict[str, set[str]] = {}
+        for identity, previous in original.items.items():
+            current = self.items.get(identity)
+            if previous == current or not current:
+                continue
+            if previous["kind"] == "text" and previous["value"] != current["value"]:
+                displaced_text.add((original.nodes[identity][0], current["value"]))
+            if previous["kind"] in {"number", "string", "formula", "readonly"}:
+                # A sheet has no immutable row IDs. A changed label, formula or a
+                # remapped sheet makes positional cell addresses ambiguous.
+                if (
+                    previous["group"] != current["group"]
+                    or previous["kind"] != current["kind"]
+                    or previous.get("formula") != current.get("formula")
+                ):
+                    changed_sheets.add(previous["group"])
+                elif previous["kind"] == "string":
+                    changed_labels.setdefault(previous["group"], set()).add(identity)
+        if displaced_text:
+            displaced_parts = {
+                original.nodes[k][0]
+                for k, item in original.items.items()
+                if item["kind"] == "text"
+                and (original.nodes[k][0], item["value"]) in displaced_text
+            }
         for key, web in latest.items.items():
             prior = original.items[key]
             if web == prior:
@@ -396,12 +424,22 @@ class OfficeDocument:
             local = self.items.get(key)
             if not local or any(local.get(p) != prior.get(p) for p in ("kind", "source", "coord")):
                 raise moved
+            if web["kind"] in {"number", "string"} and (
+                prior["group"] in changed_sheets
+                or changed_labels.get(prior["group"], set()) - {key}
+            ):
+                raise moved
             if web["kind"] == "text":
                 part = self.nodes[key][0]
                 para_id = "{http://schemas.microsoft.com/office/word/2010/wordml}paraId"
                 previous_id = original.nodes[key][1].get(para_id)
                 if part in changed_parts or (
                     previous_id and self.nodes[key][1].get(para_id) != previous_id
+                ):
+                    raise moved
+                if not previous_id and (
+                    part in displaced_parts
+                    or (local["value"] != prior["value"] and web["value"] == prior["value"])
                 ):
                     raise moved
             changes = {}
