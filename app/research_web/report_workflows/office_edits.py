@@ -232,11 +232,10 @@ class OfficeDocument:
             "after": int(after) / 20 if after and after.isdigit() else None,
         }
 
-    def _chart_book(self, part: str, root) -> str:
-        external = root.find("c:externalData", NS)
+    def _chart_book(self, part: str, external) -> str:
         path = PurePosixPath(part)
         rels = str(path.parent / "_rels" / (path.name + ".rels"))
-        if external is None or rels not in self.parts:
+        if rels not in self.parts:
             return ""
         ref = external.get(f"{{{R}}}id")
         for rel in _xml(self.parts[rels]):
@@ -252,8 +251,11 @@ class OfficeDocument:
             if not match:
                 continue
             root = self.roots[part] = _xml(self.parts[part])
-            book = self._chart_book(part, root)
-            if book:
+            external = root.find("c:externalData", NS)
+            book = ""
+            if external is not None:
+                # Empty means embedded or unresolved. Neither may bind to a local upload.
+                book = self._chart_book(part, external)
                 self.chart_books[part] = book
             group = f"图表 {match[1]}"
             for i, paragraph in enumerate(root.iter(f"{{{A}}}p")):
@@ -541,16 +543,20 @@ class OfficeDocument:
     def refresh(self, workbook: OfficeDocument):
         updated, missing = 0, 0
         ranges: dict[str, tuple[str, list[str]]] = {}
-        filenames = set(self.chart_books.values())
+        filenames = set(self.chart_books.values()) - {""}
         selected = workbook.name.casefold()
+        if self.chart_books and not filenames:
+            raise WorkflowError(
+                "请在 Office 核对内嵌工作簿或修复图表链接", "workbook_mismatch", 409
+            )
         if filenames and selected not in {name.casefold() for name in filenames}:
             expected = "、".join(sorted(filenames))
             raise WorkflowError(f"请选择图表引用的同名底稿：{expected}", "workbook_mismatch", 409)
         for key, item in self.items.items():
             if not item["kind"].startswith("chart_") or not item.get("source"):
                 continue
-            book = self.chart_books.get(self.nodes[key][0])
-            if book and book.casefold() != selected:
+            book = self.chart_books.get(self.nodes[key][0], "")
+            if self.chart_books and book.casefold() != selected:
                 continue
             sheet, coord = item["sheet"], item["coord"]
             ref = item["named_ref"]
