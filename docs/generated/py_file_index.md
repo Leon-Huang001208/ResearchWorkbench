@@ -15049,12 +15049,13 @@ Imports:
 - `openpyxl.utils.cell`
 - `pathlib`
 - `re`
+- `urllib.parse`
 - `weekly_workbooks`
 - `zipfile`
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _workbook, _pages, _style, _charts, change, _paragraph, _paragraph_keys, merge_web, refresh, render
+  - methods: __init__, _add, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`

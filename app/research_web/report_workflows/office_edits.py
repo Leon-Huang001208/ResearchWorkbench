@@ -6,7 +6,8 @@ import io
 import math
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 from zipfile import BadZipFile, ZipFile
 
 from lxml import etree
@@ -52,7 +53,10 @@ def _coordinates(reference: str) -> tuple[str, list[str]]:
 
 class OfficeDocument:
     def __init__(self, name: str, raw: bytes):
+        self.name = Path(name).name
         self.suffix = Path(name).suffix.lower()
+        self.defined_names: dict[tuple[str, str], str] = {}
+        self.chart_books: dict[str, str] = {}
         self.items: dict[str, dict] = {}
         self.nodes: dict[str, tuple] = {}
         self.roots: dict[str, etree._Element] = {}
@@ -93,7 +97,14 @@ class OfficeDocument:
         self.nodes[key] = part, node
 
     def _workbook(self):
-        _, sheets = _sheets(self.parts)
+        workbook, sheets = _sheets(self.parts)
+        sheet_names = list(sheets)
+        self.sheet_names = {name.casefold() for name in sheets}
+        for entry in workbook.findall("m:definedNames/m:definedName", NS):
+            scope = entry.get("localSheetId")
+            sheet_name = sheet_names[int(scope)] if scope is not None else ""
+            key = sheet_name.casefold(), entry.get("name", "").casefold()
+            self.defined_names[key] = entry.text or ""
         strings = []
         if "xl/sharedStrings.xml" in self.parts:
             strings = ["".join(n.itertext()) for n in _xml(self.parts["xl/sharedStrings.xml"])]
@@ -221,12 +232,29 @@ class OfficeDocument:
             "after": int(after) / 20 if after and after.isdigit() else None,
         }
 
+    def _chart_book(self, part: str, root) -> str:
+        external = root.find("c:externalData", NS)
+        path = PurePosixPath(part)
+        rels = str(path.parent / "_rels" / (path.name + ".rels"))
+        if external is None or rels not in self.parts:
+            return ""
+        ref = external.get(f"{{{R}}}id")
+        for rel in _xml(self.parts[rels]):
+            if rel.get("Id") == ref and rel.get("TargetMode") == "External":
+                # Expose only the filename. Never open or follow external links.
+                target = unquote(rel.get("Target", "")).replace("\\", "/")
+                return target.rsplit("/", 1)[-1]
+        return ""
+
     def _charts(self):
         for part in sorted(self.parts):
             match = re.fullmatch(r"(?:word|ppt|xl)/charts/chart(\d+)\.xml", part)
             if not match:
                 continue
             root = self.roots[part] = _xml(self.parts[part])
+            book = self._chart_book(part, root)
+            if book:
+                self.chart_books[part] = book
             group = f"图表 {match[1]}"
             for i, paragraph in enumerate(root.iter(f"{{{A}}}p")):
                 value = "".join(n.text or "" for n in paragraph.findall("a:r/a:t", NS))
@@ -284,7 +312,9 @@ class OfficeDocument:
                             f"系列 {i} · {label} {idx+1}",
                             node.text or "",
                             kind,
-                            source=formula,
+                            source=f"{book} · {formula}" if book and formula else formula,
+                            named_ref=formula if not coords else "",
+                            point_index=idx,
                             sheet=sheet,
                             coord=coord,
                         )
@@ -496,12 +526,41 @@ class OfficeDocument:
                 self.change(key, changes.pop("value", local["value"]), **changes)
         return conflicts
 
+    def _named_coordinates(self, reference: str) -> tuple[str, list[str]]:
+        prefix, _, name = reference.rpartition("!")
+        scope = prefix.strip("'").replace("''", "'").casefold()
+        if scope == "[0]":
+            scope = ""
+        elif scope and scope not in self.sheet_names:
+            return "", []
+        name = name.casefold()
+        formula = self.defined_names.get((scope, name), self.defined_names.get(("", name), ""))
+        # Resolve static, one-dimensional ranges only. Excel owns formula evaluation.
+        return _coordinates(formula.lstrip("="))
+
     def refresh(self, workbook: OfficeDocument):
         updated, missing = 0, 0
+        ranges: dict[str, tuple[str, list[str]]] = {}
+        filenames = set(self.chart_books.values())
+        selected = workbook.name.casefold()
+        if filenames and selected not in {name.casefold() for name in filenames}:
+            expected = "、".join(sorted(filenames))
+            raise WorkflowError(f"请选择图表引用的同名底稿：{expected}", "workbook_mismatch", 409)
         for key, item in self.items.items():
             if not item["kind"].startswith("chart_") or not item.get("source"):
                 continue
-            cell_key = workbook.cells.get((item["sheet"], item["coord"]))
+            book = self.chart_books.get(self.nodes[key][0])
+            if book and book.casefold() != selected:
+                continue
+            sheet, coord = item["sheet"], item["coord"]
+            ref = item["named_ref"]
+            if ref:
+                if ref not in ranges:
+                    ranges[ref] = workbook._named_coordinates(ref)
+                sheet, coords = ranges[ref]
+                index = item["point_index"]
+                coord = coords[index] if 0 <= index < len(coords) else ""
+            cell_key = workbook.cells.get((sheet, coord))
             cell = workbook.items.get(cell_key) if cell_key else None
             if not cell or cell["kind"] == "readonly" or not cell["value"]:
                 missing += 1
