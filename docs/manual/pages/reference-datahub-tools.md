@@ -1160,7 +1160,7 @@ get_index_constituents(request_id: str, index: str, as_of: str | None = None, vi
 | `request_id` | `string` | 必填 | 同键同参 | 请求标识 |
 | `index` | `string` | 必填 | 指数代码 | 例如 HSI |
 | `as_of` | `string` | 可选 | YYYY-MM-DD | 仅 retrospective 必填，2024-12-06 至香港昨日。禁止回测 |
-| `page` | `integer` | 1 | 1–9999 | 国金页码上限 5000 |
+| `page` | `integer` | 1 | 1–9999 | 国金港股成分超过末页返回 `empty`，保留总数且 `has_more=false`。原始记录达到 3000 条或分页不完整时报错。 |
 | `page_size` | `integer` | 100 | 1–500 | 每页行数 |
 | `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights`、`retrospective`、`etf_reference` | 当前成分、调整区间、事后还原或基金参考。国金拒绝 weights |
 | `fund` | `string` | 可选 | SPY、IVV、VOO、QQQ、DIA、IWM | 仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM |

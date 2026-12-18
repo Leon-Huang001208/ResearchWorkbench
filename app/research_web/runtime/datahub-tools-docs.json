@@ -2168,7 +2168,7 @@
           "type": "integer",
           "required": "1",
           "constraint": "1–9999",
-          "description": "国金页码上限 5000"
+          "description": "国金港股成分超过末页返回 empty，保留总数且 has_more=false。原始记录达到 3000 条或分页不完整时报错。"
         },
         {
           "name": "page_size",
