@@ -472,12 +472,12 @@ body:has(#rwb-global-quick-search) .framework-bot-launch {
   width: 1.375rem;
   height: 1.375rem;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border: 0;
   border-radius: 0.375rem;
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
 
 .rwb-dock-refresh-icon {
@@ -487,8 +487,7 @@ body:has(#rwb-global-quick-search) .framework-bot-launch {
 }
 
 .rwb-dock-refresh:hover {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -497,13 +496,17 @@ body:has(#rwb-global-quick-search) .framework-bot-launch {
 }
 
 .rwb-dock-refresh:active {
-  transform: scale(0.95);
+  transform: scale(0.96);
 }
 
 .rwb-dock-refresh.is-spinning {
-  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  color: var(--accent);
+  color: var(--text);
+}
+
+.rwb-dock-refresh:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .rwb-dock-refresh.is-spinning .rwb-dock-refresh-icon {
@@ -653,7 +656,7 @@ a.rwb-news-item:hover .rwb-news-title {
   padding: 0.375rem;
   border-radius: 0.625rem;
   border: 1px solid var(--control-line);
-  background: color-mix(in srgb, var(--surface) var(--rwb-glass-opacity, 97%), transparent);
+  background: var(--surface);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent),
     var(--shadow-lg);
@@ -789,8 +792,7 @@ a.rwb-news-item:hover .rwb-news-title {
   color: var(--muted);
 }
 
-:root[data-glass='solid'] .rwb-global-quick-search,
-:root[data-glass='solid'] .rwb-gqs-popup {
+:root[data-glass='solid'] .rwb-global-quick-search {
   background: var(--surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

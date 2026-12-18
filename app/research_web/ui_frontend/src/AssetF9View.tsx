@@ -2692,8 +2692,7 @@ export function AssetF9View({
               disabled={!model.symbol}
               onClick={handleStarToggle}
             >
-              <ShellIcon name="star" />
-              <span>{isStarred ? '已自选' : '加自选'}</span>
+              <span>{isStarred ? '★ 已自选' : '☆ 加自选'}</span>
             </button>
 
             {starMenuOpen ? (
