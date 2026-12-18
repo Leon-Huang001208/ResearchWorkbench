@@ -56,3 +56,25 @@ def test_css_custom_properties_resolve():
         if not has_fallback and name not in defined and name not in runtime_set
     }
     assert unresolved == set()
+
+
+def test_settings_source_icons_exist_and_bocha_is_served(client):
+    """Every /static/icons/... reference in SettingsWorkbench must exist under ui/."""
+    settings_tsx = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "research_web"
+        / "ui_frontend"
+        / "src"
+        / "SettingsWorkbench.tsx"
+    )
+    icons = sorted(
+        set(re.findall(r"/static/(icons/[^\"'\s]+)", settings_tsx.read_text(encoding="utf-8")))
+    )
+    assert "icons/sources/bocha.svg" in icons
+    missing = [rel for rel in icons if not (UI / rel).is_file()]
+    assert missing == []
+
+    response = client.get("/static/icons/sources/bocha.svg")
+    assert response.status_code == 200
+    assert "svg" in (response.headers.get("content-type") or "").lower()

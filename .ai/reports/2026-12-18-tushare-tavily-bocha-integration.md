@@ -19,7 +19,7 @@
 3. **全链路注册与多用户本机桥接**：
    - 接入 `connections.py`、`catalog.py`（总源数 `84→85`，三项均 `integration_completed=True`）、`connection_center.py`、`broker.py`、`providers.py` 与 `scripts/rwb_data_bridge.py`（本机独立探测、探活与查询执行）。
 4. **前端「设置 / 数据源」清零「规划中数据源」**：
-   - `SettingsWorkbench.tsx` 与 `app/research_web/ui/static/icons/sources/bocha.svg`：新增博查搜索配置项，明确标注 Tavily 与博查为「联网搜索」；隐藏微软已停服的 `bing` 与和已正式接入 `ext_ths` 重复占位的旧 `ifind`（已配置的历史凭据仍保留删除入口）。
+   - `SettingsWorkbench.tsx` 与 `app/research_web/ui/icons/sources/bocha.svg`：新增博查搜索配置项，明确标注 Tavily 与博查为「联网搜索」；隐藏微软已停服的 `bing` 与和已正式接入 `ext_ths` 重复占位的旧 `ifind`（已配置的历史凭据仍保留删除入口）。
 
 ## 验证证据
 
