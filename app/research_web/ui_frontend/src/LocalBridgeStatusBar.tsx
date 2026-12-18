@@ -3,6 +3,8 @@ import {
   Badge,
   Button,
   CopyableCode,
+  GlassModal,
+  notifyToast,
   RefreshButton,
   SegmentedControl,
   TightSelect,
@@ -22,14 +24,11 @@ import {
   type BridgeStatusData,
 } from './AccountHistoryWorkspace';
 
-function showBridgeToast(message: string, tone: 'success' | 'info' | 'warning' | 'error' = 'info'): boolean {
-  if (typeof window === 'undefined') return false;
-  const fn = (window as unknown as { __rwbToast?: (msg: string, t?: string) => void }).__rwbToast;
-  if (typeof fn === 'function') {
-    fn(message, tone);
-    return true;
-  }
-  return false;
+function showBridgeToast(
+  message: string,
+  tone: 'success' | 'info' | 'warning' | 'error' = 'info',
+): void {
+  notifyToast(message, { tone, dedupeKey: 'rwb-local-bridge' });
 }
 
 function formatCacheMb(bytes?: number | null): string {
@@ -42,6 +41,20 @@ function formatDiskGb(bytes?: number | null): string | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;
   const gb = bytes / (1024 * 1024 * 1024);
   return gb >= 100 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
+}
+
+const DIAG_LABELS: Record<string, string> = {
+  wind: 'Wind 终端',
+  tinysoft: '天软',
+  akshare: 'AKShare 公开行情',
+  baostock: 'BaoStock 公开行情',
+  eastmoney_fund: '东方财富基金',
+  cls: '财联社快讯',
+  tushare: 'Tushare',
+};
+
+function formatDiagLabel(key: string): string {
+  return DIAG_LABELS[key.toLowerCase()] || key;
 }
 
 interface BridgePreferencesData {
@@ -79,12 +92,18 @@ export function LocalBridgeStatusBar({
   const [internalBridge, setInternalBridge] = useState<BridgeStatusData | null>(null);
   const [internalLoading, setInternalLoading] = useState(false);
   const [internalSetupOpen, setInternalSetupOpen] = useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedSettled, setAdvancedSettled] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [osTab, setOsTab] = useState<'macos' | 'windows'>(() => detectClientOs());
   const [deviceNameInput, setDeviceNameInput] = useState('');
-  const [installDirInput, setInstallDirInput] = useState('');
-  const [deviceRoleInput, setDeviceRoleInput] = useState<'primary' | 'data' | 'compute'>('data');
+  const [installDirPreset, setInstallDirPreset] = useState<string>('auto');
+  const [customInstallDir, setCustomInstallDir] = useState('');
   const [generatingCmd, setGeneratingCmd] = useState(false);
   const [installCmd, setInstallCmd] = useState<string | null>(null);
+  const [cmdCopied, setCmdCopied] = useState(false);
+  const [showCmdPreview, setShowCmdPreview] = useState(false);
   const [diagnosingId, setDiagnosingId] = useState<string | null>(null);
   const [clearingId, setClearingId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -92,11 +111,17 @@ export function LocalBridgeStatusBar({
   const [diagnosis, setDiagnosis] = useState<BridgeDiagnoseData | null>(null);
   const [prefsLoading, setPrefsLoading] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
+  const [pickingReportsDir, setPickingReportsDir] = useState(false);
   const [prefsHomeDir, setPrefsHomeDir] = useState('');
   const [cacheMaxMbInput, setCacheMaxMbInput] = useState('2048');
   const [reportsDirInput, setReportsDirInput] = useState('');
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
+  const [modalFeedback, setModalFeedback] = useState<{ tone: Tone; text: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const prefsAutoLoadedForRef = useRef<string | null>(null);
+  const guideBackBtnRef = useRef<HTMLButtonElement | null>(null);
+  const guideInfoBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevGuideOpenRef = useRef(false);
 
   const managedExternally = externalBridge !== undefined;
   const bridge = managedExternally ? externalBridge : internalBridge;
@@ -104,7 +129,15 @@ export function LocalBridgeStatusBar({
   const setupOpen = controlledSetupOpen !== undefined ? controlledSetupOpen : internalSetupOpen;
   const setSetupOpen = useCallback(
     (next: boolean) => {
-      if (!next) setInstallCmd(null);
+      if (!next) {
+        setInstallCmd(null);
+        setCmdCopied(false);
+        setShowCmdPreview(false);
+        setAddDeviceOpen(false);
+        setAdvancedOpen(false);
+        setGuideOpen(false);
+        setModalFeedback(null);
+      }
       if (onSetupOpenChange) onSetupOpenChange(next);
       else setInternalSetupOpen(next);
     },
@@ -112,8 +145,41 @@ export function LocalBridgeStatusBar({
   );
 
   useEffect(() => {
-    if (!setupOpen) setInstallCmd(null);
+    if (!setupOpen) {
+      setInstallCmd(null);
+      setCmdCopied(false);
+      setShowCmdPreview(false);
+      setAddDeviceOpen(false);
+      setAdvancedOpen(false);
+      setAdvancedSettled(false);
+      setGuideOpen(false);
+      setModalFeedback(null);
+    }
   }, [setupOpen]);
+
+  useEffect(() => {
+    if (!advancedOpen) {
+      setAdvancedSettled(false);
+      return;
+    }
+    const timer = globalThis.setTimeout(() => setAdvancedSettled(true), 220);
+    return () => globalThis.clearTimeout(timer);
+  }, [advancedOpen]);
+
+  useEffect(() => {
+    if (!setupOpen || prevGuideOpenRef.current === guideOpen) {
+      prevGuideOpenRef.current = guideOpen;
+      return;
+    }
+    prevGuideOpenRef.current = guideOpen;
+    const raf = globalThis.requestAnimationFrame?.(() => {
+      if (guideOpen) guideBackBtnRef.current?.focus();
+      else guideInfoBtnRef.current?.focus();
+    });
+    return () => {
+      if (typeof raf === 'number') globalThis.cancelAnimationFrame?.(raf);
+    };
+  }, [guideOpen, setupOpen]);
 
   const loadSelfStatus = useCallback(async () => {
     if (managedExternally || typeof fetch !== 'function') return;
@@ -132,7 +198,7 @@ export function LocalBridgeStatusBar({
         setInternalBridge(data);
       }
     } catch {
-      // Admin single-user mode without multiuser gateway quietly hides status errors.
+      // Single-user mode without multiuser gateway quietly hides status errors.
     } finally {
       if (!ctrl?.signal.aborted) setInternalLoading(false);
     }
@@ -158,58 +224,172 @@ export function LocalBridgeStatusBar({
       : '';
 
   useEffect(() => {
-    setInstallCmd(null);
+    setInstallDirPreset('auto');
+    setCustomInstallDir('');
   }, [osTab]);
+
+  useEffect(() => {
+    setInstallCmd(null);
+    setCmdCopied(false);
+    setShowCmdPreview(false);
+  }, [osTab, deviceNameInput, installDirPreset, customInstallDir]);
 
   useEffect(() => {
     setPrefsHomeDir('');
     setCacheMaxMbInput('2048');
     setReportsDirInput('');
+    setDiagnosis(null);
+    prefsAutoLoadedForRef.current = null;
   }, [activeClientId]);
 
-  const triggerRefresh = () => {
+  const triggerRefresh = useCallback(() => {
     if (onRefresh) onRefresh();
     else void loadSelfStatus();
-  };
+  }, [onRefresh, loadSelfStatus]);
+
+  const handleLoadPreferences = useCallback(
+    async (targetCid?: string | null, silent = false) => {
+      if (!connected || prefsLoading || typeof fetch !== 'function') return;
+      const cid = targetCid || activeClientId;
+      setPrefsLoading(true);
+      if (!silent) setModalFeedback(null);
+      try {
+        const qs = cid ? `?client_id=${encodeURIComponent(cid)}` : '';
+        const res = await fetch(withBase(`/api/server/data-bridge/preferences${qs}`), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = (await res.json().catch(() => ({}))) as BridgePreferencesData & {
+          error?: { code?: string; message?: string };
+        };
+        if (!res.ok) {
+          if (!silent) {
+            const msg =
+              data.error?.code === 'bridge_upgrade_required'
+                ? '当前电脑客户端版本较旧，请先升级至最新版后再调整本地存储设置。'
+                : data.error?.message || '读取本机存储配置失败。';
+            setModalFeedback({ tone: 'warning', text: msg });
+          }
+          return;
+        }
+        if (typeof data.home_dir === 'string') setPrefsHomeDir(data.home_dir);
+        if (typeof data.cache_max_mb === 'number' && Number.isFinite(data.cache_max_mb)) {
+          setCacheMaxMbInput(String(data.cache_max_mb));
+        }
+        if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
+        if (!silent) {
+          setModalFeedback({ tone: 'success', text: '已同步你电脑上的当前存储设置。' });
+        }
+      } catch {
+        if (!silent) {
+          setModalFeedback({ tone: 'danger', text: '读取本机存储配置失败，请检查网络连接。' });
+        }
+      } finally {
+        setPrefsLoading(false);
+      }
+    },
+    [connected, prefsLoading, activeClientId],
+  );
+
+  // Auto-load local storage preferences once when the management modal opens for a connected device.
+  useEffect(() => {
+    if (!setupOpen || !connected || !activeClientId) return;
+    if (prefsAutoLoadedForRef.current === activeClientId) return;
+    prefsAutoLoadedForRef.current = activeClientId;
+    void handleLoadPreferences(activeClientId, true);
+  }, [setupOpen, connected, activeClientId, handleLoadPreferences]);
 
   const handleGenerateCmd = async () => {
-    if (!mcpEnabled || generatingCmd || !publicOrigin) return;
+    if (!mcpEnabled || !publicOrigin || generatingCmd) return;
+    if (installCmd) {
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(installCmd);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      setCmdCopied(copied);
+      if (!copied) {
+        setShowCmdPreview(true);
+        setModalFeedback({ tone: 'warning', text: '未能自动写入剪贴板，请点击下方命令框手动复制。' });
+      } else {
+        setModalFeedback(null);
+      }
+      showBridgeToast(
+        copied
+          ? `已复制安装命令，请打开「${osTab === 'windows' ? 'PowerShell' : '终端'}」粘贴并回车。`
+          : '未能自动写入剪贴板，请手动复制下方命令。',
+        copied ? 'success' : 'warning',
+      );
+      return;
+    }
     setGeneratingCmd(true);
-    setFeedback(null);
+    setModalFeedback(null);
     try {
-      const cleanName = deviceNameInput.trim();
+      const label = deviceNameInput.trim()
+        ? `本机连接-${deviceNameInput.trim()}`
+        : `本机连接 (${osTab === 'windows' ? 'Windows' : 'macOS'})`;
       const res = await fetch(withBase('/api/server/me/mcp-tokens'), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          label: cleanName || (osTab === 'windows' ? 'Windows 本机数据桥' : 'macOS 本机数据桥'),
-        }),
+        body: JSON.stringify({ label, ttl_days: null }),
       });
-      const body = (await res.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
-      if (!res.ok || !body.token) {
-        setFeedback({ tone: 'danger', text: body.error?.message || '生成一键命令失败，请重试。' });
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        error?: { message?: string };
+      };
+      if (!res.ok || !data.token) {
+        setModalFeedback({
+          tone: 'danger',
+          text: data.error?.message || '生成安装命令失败，请稍后重试。',
+        });
         return;
       }
+      const effectiveInstallDir =
+        installDirPreset === 'auto'
+          ? ''
+          : installDirPreset === 'pick'
+            ? '__PICK__'
+            : installDirPreset === 'custom'
+              ? customInstallDir.trim()
+              : installDirPreset;
       const cmd = buildOneLineInstallCommand(
         osTab,
         publicOrigin,
-        body.token,
-        cleanName,
-        deviceRoleInput,
-        installDirInput.trim(),
+        data.token,
+        deviceNameInput,
+        'primary',
+        effectiveInstallDir,
       );
       setInstallCmd(cmd);
+      let copied = false;
       try {
-        await navigator.clipboard.writeText(cmd);
-        if (!showBridgeToast('一键接入命令已复制，请粘贴到本机终端执行。', 'success')) {
-          setFeedback({ tone: 'success', text: '一键接入命令已复制，请粘贴到本机终端执行。' });
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(cmd);
+          copied = true;
         }
       } catch {
-        setFeedback({ tone: 'info', text: '命令已生成，请点击下方代码块复制执行。' });
+        copied = false;
       }
+      setCmdCopied(copied);
+      if (!copied) {
+        setShowCmdPreview(true);
+        setModalFeedback({ tone: 'warning', text: '未能自动写入剪贴板，请点击下方命令框手动复制。' });
+      } else {
+        setModalFeedback(null);
+      }
+      showBridgeToast(
+        copied
+          ? `已复制安装命令，请打开「${osTab === 'windows' ? 'PowerShell' : '终端'}」粘贴并回车。`
+          : '未能自动写入剪贴板，请手动复制下方命令。',
+        copied ? 'success' : 'warning',
+      );
     } catch {
-      setFeedback({ tone: 'danger', text: '生成一键命令失败，请检查网络连接。' });
+      setModalFeedback({ tone: 'danger', text: '网络异常，生成安装命令失败。' });
     } finally {
       setGeneratingCmd(false);
     }
@@ -219,24 +399,30 @@ export function LocalBridgeStatusBar({
     if (!connected || diagnosingId !== null) return;
     const cid = targetCid || activeClientId;
     setDiagnosingId(cid || '__default__');
-    setFeedback(null);
+    setModalFeedback(null);
     try {
-      const qs = cid ? `?client_id=${encodeURIComponent(cid)}` : '';
-      const res = await fetch(withBase(`/api/server/data-bridge/diagnose${qs}`), {
+      const res = await fetch(withBase('/api/server/data-bridge/diagnose'), {
         method: 'POST',
         credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cid ? { client_id: cid } : {}),
       });
-      const data = (await res.json().catch(() => ({}))) as BridgeDiagnoseData & { error?: { message?: string } };
+      const data = (await res.json().catch(() => ({}))) as BridgeDiagnoseData & {
+        error?: { message?: string };
+      };
       if (!res.ok) {
-        setFeedback({ tone: 'danger', text: data.error?.message || '本机测源失败，请确认桥接在线。' });
+        setModalFeedback({ tone: 'danger', text: data.error?.message || '环境检测失败。' });
         return;
       }
       setDiagnosis(data);
-      setSetupOpen(true);
-      triggerRefresh();
-      showBridgeToast('本机数据源诊断已完成。', 'success');
+      const readyCount = Object.values(data.diagnostics || {}).filter((d) => d.ready).length;
+      const totalCount = Object.keys(data.diagnostics || {}).length;
+      setModalFeedback({
+        tone: 'success',
+        text: `环境检测完成：${readyCount}/${totalCount} 项数据源已就绪。`,
+      });
     } catch {
-      setFeedback({ tone: 'danger', text: '本机测源失败，请检查网络。' });
+      setModalFeedback({ tone: 'danger', text: '环境检测失败，请确认本机连接在线。' });
     } finally {
       setDiagnosingId(null);
     }
@@ -246,25 +432,28 @@ export function LocalBridgeStatusBar({
     if (!connected || clearingId !== null) return;
     const cid = targetCid || activeClientId;
     setClearingId(cid || '__default__');
-    setFeedback(null);
+    setModalFeedback(null);
     try {
-      const qs = cid ? `?client_id=${encodeURIComponent(cid)}` : '';
-      const res = await fetch(withBase(`/api/server/data-bridge/clear-cache${qs}`), {
+      const res = await fetch(withBase('/api/server/data-bridge/clear-cache'), {
         method: 'POST',
         credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cid ? { client_id: cid } : {}),
       });
-      const data = (await res.json().catch(() => ({}))) as { cleared?: number; error?: { message?: string } };
+      const data = (await res.json().catch(() => ({}))) as {
+        cleared?: number;
+        error?: { message?: string };
+      };
       if (!res.ok) {
-        setFeedback({ tone: 'danger', text: data.error?.message || '清理本机缓存失败。' });
+        setModalFeedback({ tone: 'danger', text: data.error?.message || '清理缓存失败。' });
         return;
       }
       triggerRefresh();
-      const msg = `已清理本机查询缓存（清除 ${data.cleared ?? 0} 条）。`;
-      if (!showBridgeToast(msg, 'success')) {
-        setFeedback({ tone: 'success', text: msg });
-      }
+      const msg = `已清理本地缓存（共清除 ${data.cleared ?? 0} 条）。`;
+      setModalFeedback({ tone: 'success', text: msg });
+      showBridgeToast(msg, 'success');
     } catch {
-      setFeedback({ tone: 'danger', text: '清理本机缓存失败，请检查网络。' });
+      setModalFeedback({ tone: 'danger', text: '清理缓存失败，请检查网络连接。' });
     } finally {
       setClearingId(null);
     }
@@ -275,6 +464,7 @@ export function LocalBridgeStatusBar({
     const cid = allDevices ? null : targetCid || activeClientId;
     setUpdatingId(allDevices ? '__all__' : cid || '__default__');
     setFeedback(null);
+    setModalFeedback(null);
     try {
       const res = await fetch(withBase('/api/server/data-bridge/self-update'), {
         method: 'POST',
@@ -292,82 +482,54 @@ export function LocalBridgeStatusBar({
       if (!res.ok) {
         if (data.error?.code === 'bridge_upgrade_required') {
           setSetupOpen(true);
-          setFeedback({
+          setAddDeviceOpen(true);
+          setModalFeedback({
             tone: 'warning',
-            text: '当前设备为旧版客户端，尚未注册 rwb 命令；请在下方「接入」区点击「一键命令」复制运行一次完成升级，之后即可直接网页一键更新或使用 rwb update。',
+            text: '当前电脑运行的是旧版客户端，请先复制下方安装命令运行一次完成升级，之后即可一键自动更新。',
           });
           return;
         }
-        setFeedback({ tone: 'danger', text: data.error?.message || '触发本机客户端更新失败。' });
+        const errMsg = data.error?.message || '触发客户端更新失败。';
+        if (setupOpen) setModalFeedback({ tone: 'danger', text: errMsg });
+        else setFeedback({ tone: 'danger', text: errMsg });
         return;
       }
       const syncedCount = data.synced_devices?.length ?? 1;
       const failedCount = data.failed_devices?.length ?? 0;
       const msg =
         failedCount > 0
-          ? `已触发 ${syncedCount} 台设备升级（${failedCount} 台失败），客户端重启后自动重连。`
-          : `已向 ${syncedCount} 台设备下发安全更新（SHA-256 校验通过后自动热重启）。`;
+          ? `已触发 ${syncedCount} 台电脑升级（${failedCount} 台失败），客户端重启后自动重连。`
+          : `已向 ${syncedCount} 台电脑下发安全更新，完成后将自动重连。`;
       triggerRefresh();
-      if (!showBridgeToast(msg, 'success')) {
-        setFeedback({ tone: 'success', text: msg });
-      }
+      if (setupOpen) setModalFeedback({ tone: 'success', text: msg });
+      else setFeedback({ tone: 'success', text: msg });
+      showBridgeToast(msg, 'success');
     } catch {
-      setFeedback({ tone: 'danger', text: '触发客户端更新失败，请检查网络连接。' });
+      const errMsg = '触发更新失败，请检查网络连接。';
+      if (setupOpen) setModalFeedback({ tone: 'danger', text: errMsg });
+      else setFeedback({ tone: 'danger', text: errMsg });
     } finally {
       setUpdatingId(null);
     }
   };
 
-  const handleLoadPreferences = async (targetCid?: string | null) => {
-    if (!connected || prefsLoading) return;
-    const cid = targetCid || activeClientId;
-    setPrefsLoading(true);
-    setFeedback(null);
-    try {
-      const qs = cid ? `?client_id=${encodeURIComponent(cid)}` : '';
-      const res = await fetch(withBase(`/api/server/data-bridge/preferences${qs}`), {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-      const data = (await res.json().catch(() => ({}))) as BridgePreferencesData & {
-        error?: { code?: string; message?: string };
-      };
-      if (!res.ok) {
-        const msg =
-          data.error?.code === 'bridge_upgrade_required'
-            ? '读取本机空间偏好需要客户端 v2.6.0+，请先执行更新。'
-            : data.error?.message || '读取本机空间配置失败。';
-        setFeedback({ tone: 'warning', text: msg });
-        return;
-      }
-      if (typeof data.home_dir === 'string') setPrefsHomeDir(data.home_dir);
-      if (typeof data.cache_max_mb === 'number' && Number.isFinite(data.cache_max_mb)) {
-        setCacheMaxMbInput(String(data.cache_max_mb));
-      }
-      if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
-    } catch {
-      setFeedback({ tone: 'danger', text: '读取本机空间配置失败，请检查网络。' });
-    } finally {
-      setPrefsLoading(false);
-    }
-  };
-
-  const handleSavePreferences = async () => {
+  const handleSavePreferences = async (targetCid?: string | null) => {
     if (!connected || prefsSaving) return;
     const parsedMb = Number.parseInt(cacheMaxMbInput.trim(), 10);
     if (!Number.isFinite(parsedMb) || parsedMb < 64 || parsedMb > 102400) {
-      setFeedback({ tone: 'warning', text: '缓存上限需在 64 MB 至 102400 MB 之间。' });
+      setModalFeedback({ tone: 'danger', text: '本地缓存上限请输入 64 至 102400 之间的数字（MB）。' });
       return;
     }
+    const cid = targetCid || activeClientId;
     setPrefsSaving(true);
-    setFeedback(null);
+    setModalFeedback(null);
     try {
       const res = await fetch(withBase('/api/server/data-bridge/preferences'), {
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          client_id: activeClientId || undefined,
+          client_id: cid || undefined,
           cache_max_mb: parsedMb,
           reports_dir: reportsDirInput.trim(),
         }),
@@ -378,41 +540,102 @@ export function LocalBridgeStatusBar({
       if (!res.ok) {
         const msg =
           data.error?.code === 'bridge_upgrade_required'
-            ? '修改本机空间偏好需要客户端 v2.6.0+，请先更新客户端。'
-            : data.error?.message || '保存本机空间设置失败，请检查研报目录是否存在。';
-        setFeedback({ tone: 'danger', text: msg });
+            ? '当前电脑客户端版本较旧，请先升级至最新版后再修改本地存储设置。'
+            : data.error?.message || '保存本地存储设置失败。';
+        setModalFeedback({ tone: 'danger', text: msg });
         return;
       }
       if (typeof data.home_dir === 'string') setPrefsHomeDir(data.home_dir);
+      if (typeof data.cache_max_mb === 'number') setCacheMaxMbInput(String(data.cache_max_mb));
+      if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
       triggerRefresh();
-      const msg = '本机空间设置已直写至你的电脑 config.env（不落服务端）。';
-      if (!showBridgeToast(msg, 'success')) {
-        setFeedback({ tone: 'success', text: msg });
-      }
+      const msg = '已直接保存到你的电脑本地配置（不占服务器空间）。';
+      setModalFeedback({ tone: 'success', text: msg });
+      showBridgeToast(msg, 'success');
     } catch {
-      setFeedback({ tone: 'danger', text: '保存本机空间设置失败，请检查网络。' });
+      setModalFeedback({ tone: 'danger', text: '保存本地存储设置失败，请检查网络连接。' });
     } finally {
       setPrefsSaving(false);
     }
   };
 
-  const handleDisconnect = async (cid: string) => {
-    if (disconnectingId !== null) return;
-    setDisconnectingId(cid);
-    setFeedback(null);
+  const handlePickReportsDir = async (targetCid?: string | null) => {
+    if (!connected || pickingReportsDir || typeof fetch !== 'function') return;
+    const cid = targetCid || activeClientId;
+    setPickingReportsDir(true);
+    setModalFeedback({
+      tone: 'neutral',
+      text: '请在电脑弹出的系统文件夹窗口中选择研报目录…',
+    });
     try {
-      const res = await fetch(
-        withBase(`/api/server/data-bridge/devices/${encodeURIComponent(cid)}/disconnect`),
-        { method: 'POST', credentials: 'same-origin' },
-      );
+      const res = await fetch(withBase('/api/server/data-bridge/pick-directory'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: cid || undefined,
+          purpose: 'reports_dir',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        cancelled?: boolean;
+        path?: string;
+        message?: string;
+        error?: { code?: string; message?: string };
+      };
       if (!res.ok) {
-        setFeedback({ tone: 'danger', text: '断开设备失败，可能已离线。' });
+        const msg =
+          data.error?.code === 'bridge_upgrade_required'
+            ? '当前电脑客户端版本较旧，请先点击「更新」升级后再使用弹窗选择，或直接手动输入路径。'
+            : data.error?.message || '打开系统文件夹选择窗口失败。';
+        setModalFeedback({ tone: 'warning', text: msg });
+        return;
+      }
+      if (data.ok === false) {
+        setModalFeedback({
+          tone: 'warning',
+          text: data.message || '当前环境不支持弹窗选择文件夹，请手动输入目录路径。',
+        });
+        return;
+      }
+      if (data.cancelled || !data.path) {
+        setModalFeedback(null);
+        return;
+      }
+      setReportsDirInput(data.path);
+      setModalFeedback({
+        tone: 'success',
+        text: '已选定本地研报目录，点击「保存」即可生效。',
+      });
+    } catch {
+      setModalFeedback({ tone: 'danger', text: '调用本机文件夹选择窗口失败，请检查网络连接。' });
+    } finally {
+      setPickingReportsDir(false);
+    }
+  };
+
+  const handleDisconnect = async (targetCid: string) => {
+    if (!connected || disconnectingId !== null) return;
+    setDisconnectingId(targetCid);
+    setModalFeedback(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/disconnect'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: targetCid }),
+      });
+      if (!res.ok) {
+        setModalFeedback({ tone: 'danger', text: '断开连接失败。' });
         return;
       }
       triggerRefresh();
-      showBridgeToast('已断开该设备的数据桥连接。', 'info');
+      const msg = '已断开该电脑连接。';
+      setModalFeedback({ tone: 'success', text: msg });
+      showBridgeToast(msg, 'info');
     } catch {
-      setFeedback({ tone: 'danger', text: '断开设备失败，请检查网络。' });
+      setModalFeedback({ tone: 'danger', text: '断开连接失败，请检查网络。' });
     } finally {
       setDisconnectingId(null);
     }
@@ -420,7 +643,7 @@ export function LocalBridgeStatusBar({
 
   const targetOptions = [
     ...(devices.length > 1
-      ? [{ value: '__all__', label: `全部在线设备 (${devices.length} 台同步)` }]
+      ? [{ value: '__all__', label: `全部电脑（${devices.length} 台同步）` }]
       : []),
     ...devices
       .filter((d): d is BridgeDeviceItem & { client_id: string } => Boolean(d.client_id))
@@ -437,238 +660,483 @@ export function LocalBridgeStatusBar({
         ? selectedTarget
         : devices[0]?.client_id || '';
 
+  const installDirOptions: ReadonlyArray<readonly [string, string]> =
+    osTab === 'windows'
+      ? [
+          ['auto', '自动选择（推荐）'],
+          ['pick', '安装时在电脑上弹窗选择…'],
+          ['D:\\rwb', 'D:\\rwb'],
+          ['custom', '自定义路径…'],
+        ]
+      : [
+          ['auto', '默认目录（~/.rwb，推荐）'],
+          ['pick', '安装时在电脑上弹窗选择…'],
+          ['custom', '自定义路径…'],
+        ];
+
+  const primaryDeviceName = devices[0]?.device_name || devices[0]?.client_id || '';
+  const showInstallSection = !connected || addDeviceOpen;
+
   return (
-    <section
-      className="rwb-sp-bridge-bar"
-      data-local-bridge-bar=""
-      data-bridge-connected={connected ? 'true' : 'false'}
-      aria-label="本机数据桥状态"
-    >
-      <div className="rwb-sp-bridge-head">
-        <div className="rwb-sp-bridge-meta">
-          <ShellIcon name="network" className="rwb-sp-bridge-icon" />
-          <span className="rwb-sp-bridge-title">本机数据桥</span>
-          <Badge tone={connected ? 'success' : required ? 'warning' : 'neutral'}>
-            {connected ? `已在线 · ${devices.length} 台设备` : required ? '未连接' : '未连接（可选）'}
-          </Badge>
-          {bridge?.update_available ? (
-            <Badge tone="warning">可升级至 v{bridge.latest_version}</Badge>
-          ) : null}
-        </div>
-        <div className="rwb-sp-bridge-actions">
-          {connected && bridge?.update_available ? (
+    <>
+      <section
+        className="rwb-sp-bridge-bar"
+        data-local-bridge-bar=""
+        data-bridge-connected={connected ? 'true' : 'false'}
+        aria-label="本机连接状态"
+      >
+        <div className="rwb-sp-bridge-head">
+          <div className="rwb-sp-bridge-meta">
+            <ShellIcon name="network" className="rwb-sp-bridge-icon" />
+            <span className="rwb-sp-bridge-title">本机连接</span>
+            <Badge tone={connected ? 'success' : required ? 'warning' : 'neutral'}>
+              {connected
+                ? devices.length === 1 && primaryDeviceName
+                  ? `已连接 · ${primaryDeviceName}`
+                  : `已连接 · ${devices.length} 台电脑`
+                : required
+                  ? '未连接'
+                  : '未连接（可选）'}
+            </Badge>
+            {connected && bridge?.update_available ? (
+              <Badge tone="warning">有新版本</Badge>
+            ) : null}
+          </div>
+          <div className="rwb-sp-bridge-actions">
+            {connected && bridge?.update_available ? (
+              <Button
+                variant="primary"
+                size="sm"
+                pending={updatingId !== null}
+                onClick={() => void handleSelfUpdate(null, devices.length > 1)}
+                data-bridge-self-update=""
+              >
+                {devices.length > 1 ? '全部更新' : '更新'}
+              </Button>
+            ) : null}
+            {connected && devices.length > 1 && onSelectTarget ? (
+              <div className="rwb-sp-bridge-device-select">
+                <TightSelect
+                  label="目标电脑"
+                  className="rwb-sp-bridge-target-select"
+                  value={effectiveTargetValue}
+                  options={targetOptions.map((opt) => [opt.value, opt.label] as const)}
+                  onChange={(val) => onSelectTarget(val)}
+                />
+              </div>
+            ) : null}
             <Button
-              variant="secondary"
+              variant={connected ? 'ghost' : 'primary'}
               size="sm"
-              pending={updatingId !== null}
-              onClick={() => void handleSelfUpdate(null, devices.length > 1)}
-              data-bridge-self-update=""
+              onClick={() => setSetupOpen(true)}
+              data-bridge-toggle-setup=""
             >
-              {devices.length > 1 ? '全部更新' : '一键更新'}
+              {connected ? '管理本机' : '连接我的电脑'}
             </Button>
-          ) : null}
-          {connected && devices.length > 1 && onSelectTarget ? (
-            <div className="rwb-sp-bridge-device-select">
-              <TightSelect
-                label="目标设备"
-                className="rwb-sp-bridge-target-select"
-                value={effectiveTargetValue}
-                options={targetOptions.map((opt) => [opt.value, opt.label] as const)}
-                onChange={(val) => onSelectTarget(val)}
+            <RefreshButton size="sm" loading={loading} onClick={triggerRefresh} label="刷新本机连接状态" />
+          </div>
+        </div>
+
+        <p className="rwb-sp-bridge-subcopy">
+          {required
+            ? connected
+              ? '商业数据源账号与行情缓存仅保存在你自己的电脑中，绝不上传服务器。'
+              : '连接你的电脑后，即可使用本机 Wind 与个人商业数据源，账号仅保存在你本机。'
+            : '管理员默认使用主服务器凭据；如需复用办公机 Wind 或天软，可按需连接。'}
+        </p>
+
+        {feedback ? (
+          <p
+            className={`rwb-sp-bridge-feedback is-${feedback.tone}`}
+            role={feedback.tone === 'danger' ? 'alert' : 'status'}
+          >
+            {feedback.text}
+          </p>
+        ) : null}
+      </section>
+
+      <GlassModal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        title={
+          guideOpen ? (
+            <span className="rwb-sp-bridge-modal-title">
+              <button
+                ref={guideBackBtnRef}
+                type="button"
+                className="rwb-sp-bridge-title-info"
+                aria-label="返回连接"
+                data-tooltip="返回连接"
+                onClick={() => setGuideOpen(false)}
+                data-bridge-guide-back=""
+              >
+                <ShellIcon name="chevronLeft" className="rwb-sp-bridge-info-icon" />
+              </button>
+              <span>安装说明</span>
+            </span>
+          ) : (
+            <span className="rwb-sp-bridge-modal-title">
+              <span>{connected ? '管理本机连接' : '连接我的电脑'}</span>
+              {showInstallSection ? (
+                <button
+                  ref={guideInfoBtnRef}
+                  type="button"
+                  className="rwb-sp-bridge-title-info"
+                  aria-label="安装说明"
+                  data-tooltip="安装说明"
+                  onClick={() => setGuideOpen(true)}
+                  data-bridge-install-guide-toggle=""
+                >
+                  <ShellIcon name="info" className="rwb-sp-bridge-info-icon" />
+                </button>
+              ) : null}
+            </span>
+          )
+        }
+        size="md"
+        returnFocusSelector="[data-bridge-toggle-setup]"
+        className="rwb-sp-bridge-modal"
+        footer={
+          guideOpen ? (
+            <div className="rwb-sp-bridge-modal-footer">
+              <Button variant="ghost" size="sm" onClick={() => setGuideOpen(false)}>
+                返回连接
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setGuideOpen(false)}>
+                我知道了
+              </Button>
+            </div>
+          ) : !connected ? (
+            <div className="rwb-sp-bridge-modal-footer">
+              {bundleHref ? (
+                <a
+                  className="rwb-button"
+                  data-variant="ghost"
+                  data-size="sm"
+                  href={bundleHref}
+                  download="rwb-local-data-bridge.zip"
+                >
+                  下载离线包（免敲命令）
+                </a>
+              ) : (
+                <span />
+              )}
+              <div className="rwb-sp-bridge-modal-footer-right">
+                {installCmd ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowCmdPreview((prev) => !prev)}
+                  >
+                    {showCmdPreview ? '隐藏命令' : '查看命令'}
+                  </Button>
+                ) : null}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  pending={generatingCmd}
+                  disabled={!mcpEnabled || !publicOrigin}
+                  onClick={() => void handleGenerateCmd()}
+                  data-bridge-generate-cmd=""
+                >
+                  {cmdCopied ? '再次复制' : '复制安装命令'}
+                </Button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        {guideOpen ? (
+          <div
+            className="rwb-sp-bridge-modal-body rwb-sp-bridge-view-guide"
+            data-bridge-install-guide=""
+          >
+            <div className="rwb-sp-bridge-section-head">
+              <span className="rwb-sp-group-title">查看系统步骤</span>
+              <SegmentedControl
+                label="查看系统步骤"
+                hideLegend
+                value={osTab}
+                options={[
+                  { value: 'macos', label: 'macOS' },
+                  { value: 'windows', label: 'Windows' },
+                ]}
+                onChange={(val) => setOsTab(val as 'macos' | 'windows')}
               />
             </div>
-          ) : connected && devices.length === 1 ? (
-            <span
-              className="rwb-sp-bridge-device-label rwb-ellipsis"
-              data-tooltip={`${devices[0].device_name || devices[0].client_id} · ${formatPlatform(devices[0].host_platform)}`}
-            >
-              {devices[0].device_name || devices[0].client_id}
-            </span>
-          ) : null}
-          {connected ? (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                pending={diagnosingId !== null}
-                onClick={() => void handleDiagnose()}
-                data-bridge-diagnose=""
-              >
-                测源
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                pending={clearingId !== null}
-                onClick={() => void handleClearCache()}
-                data-bridge-clear-cache=""
-              >
-                清缓存
-              </Button>
-            </>
-          ) : null}
-          <a
-            href={bundleHref}
-            className="rwb-button is-ghost is-sm"
-            download="rwb-local-data-bridge.zip"
-            data-bridge-download=""
-          >
-            下载
-          </a>
-          <Button
-            variant="secondary"
-            size="sm"
-            pressed={setupOpen}
-            onClick={() => setSetupOpen(!setupOpen)}
-            data-bridge-setup-toggle=""
-          >
-            {setupOpen ? '收起' : '接入'}
-          </Button>
-          <RefreshButton loading={loading} onClick={triggerRefresh} aria-label="刷新本机桥接状态" />
-        </div>
-      </div>
 
-      <p className="rwb-sp-bridge-subcopy">
-        {required
-          ? connected
-            ? '所有商业数据源账号/密钥仅保存于你的电脑本地（~/.rwb/connections/，兼容 ~/.rwb-bridge），绝不落地服务器；公开源亦经你的本机执行。'
-            : '请先在本机安装启动 rwb 客户端：所有商业源凭据与缓存仅存于你的电脑硬盘，离线时可浏览目录但不可保存或测源。'
-          : '管理员默认使用本机主实例凭据；也可按需接入办公机数据桥以复用远程 Wind/天软终端。'}
-      </p>
+            <div className="rwb-sp-bridge-guide">
+              <div className="rwb-sp-bridge-guide-item">
+                <span className="rwb-sp-row-title">方式一：命令行一键安装（推荐）</span>
+                <ol className="rwb-sp-bridge-guide-steps">
+                  <li>点击「复制安装命令」</li>
+                  <li>
+                    {osTab === 'windows'
+                      ? '右键桌面左下角开始菜单，打开「PowerShell」'
+                      : '按 ⌘+空格 搜索并打开「终端」'}
+                  </li>
+                  <li>
+                    {osTab === 'windows'
+                      ? '在窗口内右键粘贴并回车，提示「本地客户端已就绪」后刷新页面即可（支持网页一键更新）'
+                      : '按 ⌘+V 粘贴并回车，提示「本地客户端已就绪」后刷新页面即可（支持网页一键更新）'}
+                  </li>
+                </ol>
+              </div>
 
-      {feedback ? (
-        <p className={`rwb-sp-bridge-feedback is-${feedback.tone}`} role={feedback.tone === 'danger' ? 'alert' : 'status'}>
-          {feedback.text}
-        </p>
-      ) : null}
+              <div className="rwb-sp-bridge-guide-item">
+                <span className="rwb-sp-row-title">方式二：下载离线包双击启动（免敲命令）</span>
+                <ol className="rwb-sp-bridge-guide-steps">
+                  <li>点击「下载离线包（免敲命令）」并解压 ZIP</li>
+                  <li>
+                    {osTab === 'windows'
+                      ? '双击 start-windows.bat（已内置你的专属令牌与天软组件；若弹出安全提醒，点「更多信息 → 仍要运行」）'
+                      : '右键 start-macos.command 选择「打开」（已内置你的专属令牌与天软组件，无需手动粘贴命令）'}
+                  </li>
+                </ol>
+              </div>
 
-      {setupOpen ? (
-        <div className="rwb-sp-bridge-drawer" data-bridge-setup-drawer="">
-          <div className="rwb-sp-bridge-drawer-row">
-            <SegmentedControl
-              label="本机系统"
-              hideLegend
-              value={osTab}
-              options={[
-                { value: 'macos', label: 'macOS' },
-                { value: 'windows', label: 'Windows' },
-              ]}
-              onChange={(val) => setOsTab(val as 'macos' | 'windows')}
-            />
-            <input
-              type="text"
-              className="rwb-sp-input rwb-sp-bridge-input"
-              value={deviceNameInput}
-              onChange={(e) => setDeviceNameInput(e.target.value)}
-              placeholder="设备备注名（可选，如 办公机）"
-              aria-label="设备备注名"
-              maxLength={48}
-            />
-            <input
-              type="text"
-              className="rwb-sp-input rwb-sp-bridge-input"
-              value={installDirInput}
-              onChange={(e) => setInstallDirInput(e.target.value)}
-              placeholder={osTab === 'windows' ? '安装目录（可选，如 D:\\rwb）' : '安装目录（可选，默认 ~/.rwb）'}
-              aria-label="自定义安装目录"
-              maxLength={120}
-              data-bridge-install-dir=""
-            />
-            <TightSelect
-              label="设备角色"
-              className="rwb-sp-bridge-role-select"
-              value={deviceRoleInput}
-              options={[
-                ['primary', '主力设备'],
-                ['data', '数据源节点'],
-                ['compute', '计算节点'],
-              ]}
-              onChange={(val) => setDeviceRoleInput(val as 'primary' | 'data' | 'compute')}
-            />
-            <Button
-              variant="primary"
-              pending={generatingCmd}
-              disabled={!mcpEnabled || !publicOrigin}
-              onClick={() => void handleGenerateCmd()}
-              data-bridge-generate-cmd=""
-            >
-              一键命令
-            </Button>
-          </div>
-
-          {installCmd ? (
-            <div className="rwb-sp-bridge-cmd">
-              <CopyableCode value={installCmd} label="复制接入命令" />
               <p className="rwb-sp-bridge-hint">
-                安装完成后可直接在终端使用统一命令：rwb status / rwb update / rwb doctor / rwb config / rwb uninstall。
+                隐私与空间：所有商业数据源账号、行情缓存与本地研报仅保存在你的电脑，绝不上传服务器；连上后可在「管理本机」调整缓存上限与本地研报目录。
               </p>
             </div>
+          </div>
+        ) : (
+        <div className="rwb-sp-bridge-modal-body rwb-sp-bridge-view-main" data-bridge-setup-drawer="">
+          {modalFeedback ? (
+            <p
+              className={`rwb-sp-bridge-feedback is-${modalFeedback.tone}`}
+              role={modalFeedback.tone === 'danger' ? 'alert' : 'status'}
+            >
+              {modalFeedback.text}
+            </p>
           ) : null}
 
-          {devices.length > 0 ? (
-            <div className="rwb-sp-bridge-devices">
-              {devices.map((dev) => {
-                const freeGb = formatDiskGb(dev.disk_free_bytes);
-                return (
-                  <div key={dev.client_id} className="rwb-sp-bridge-device-row">
-                    <div className="rwb-sp-bridge-device-info">
-                      <span className="rwb-sp-row-title rwb-ellipsis" data-tooltip={dev.device_name || dev.client_id}>
-                        {dev.device_name || dev.client_id}
-                      </span>
-                      <span className="rwb-sp-row-desc">
-                        {formatPlatform(dev.host_platform)} · v{dev.client_version || '--'} · 缓存{' '}
-                        {formatCacheMb(dev.cache_stats?.bytes)} · 就绪源 {dev.sources?.length || 0}
-                        {freeGb ? ` · 安装盘剩余 ${freeGb}` : ''}
-                      </span>
-                    </div>
-                    <div className="rwb-sp-bridge-device-ops">
-                      {dev.update_available ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          pending={updatingId === dev.client_id || updatingId === '__all__'}
-                          onClick={() => void handleSelfUpdate(dev.client_id, false)}
+          {connected ? (
+            <div className="rwb-sp-bridge-section">
+              <div className="rwb-sp-bridge-section-head">
+                <span className="rwb-sp-group-title">我的电脑</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAddDeviceOpen((prev) => !prev)}
+                >
+                  {addDeviceOpen ? '收起添加' : '连接另一台'}
+                </Button>
+              </div>
+              <div className="rwb-sp-bridge-devices">
+                {devices.map((dev) => {
+                  const freeGb = formatDiskGb(dev.disk_free_bytes);
+                  const versionLabel = dev.update_available
+                    ? `可更新至 v${bridge?.latest_version || ''}`
+                    : dev.client_version
+                      ? `v${dev.client_version} · 已是最新`
+                      : '已在线';
+                  return (
+                    <div key={dev.client_id} className="rwb-sp-bridge-device-row">
+                      <div className="rwb-sp-bridge-device-info">
+                        <span
+                          className="rwb-sp-row-title rwb-ellipsis"
+                          data-tooltip={dev.device_name || dev.client_id}
                         >
-                          更新
+                          {dev.device_name || dev.client_id}
+                        </span>
+                        <span className="rwb-sp-row-desc">
+                          {formatPlatform(dev.host_platform)} · {versionLabel}
+                          {freeGb ? ` · 剩余空间 ${freeGb}` : ''} · 缓存 {formatCacheMb(dev.cache_stats?.bytes)}
+                        </span>
+                      </div>
+                      <div className="rwb-sp-bridge-device-ops">
+                        {dev.update_available ? (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            pending={updatingId === dev.client_id || updatingId === '__all__'}
+                            onClick={() => void handleSelfUpdate(dev.client_id, false)}
+                          >
+                            更新
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          pending={clearingId === dev.client_id}
+                          onClick={() => void handleClearCache(dev.client_id)}
+                        >
+                          清缓存
                         </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          pending={disconnectingId === dev.client_id}
+                          onClick={() => {
+                            if (dev.client_id) void handleDisconnect(dev.client_id);
+                          }}
+                        >
+                          断开
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {showInstallSection ? (
+            <div className="rwb-sp-bridge-section">
+              <div className="rwb-sp-bridge-section-head">
+                <span className={connected ? 'rwb-sp-group-title' : 'rwb-sp-row-title'}>
+                  {connected ? '连接另一台电脑' : '电脑系统'}
+                </span>
+                <SegmentedControl
+                  label="电脑系统"
+                  hideLegend
+                  value={osTab}
+                  options={[
+                    { value: 'macos', label: 'macOS' },
+                    { value: 'windows', label: 'Windows' },
+                  ]}
+                  onChange={(val) => setOsTab(val as 'macos' | 'windows')}
+                />
+              </div>
+
+              <div className="rwb-sp-bridge-advanced-wrap">
+                <button
+                  type="button"
+                  className="rwb-sp-bridge-disclosure"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((prev) => !prev)}
+                >
+                  <ShellIcon
+                    name="chevronRight"
+                    className={`rwb-sp-bridge-disclosure-icon${advancedOpen ? ' is-open' : ''}`}
+                  />
+                  <span>自定义名称与目录（可选）</span>
+                </button>
+
+                <div
+                  className={`rwb-sp-bridge-collapse${advancedOpen ? ' is-open' : ''}${advancedSettled ? ' is-settled' : ''}`}
+                  aria-hidden={!advancedOpen}
+                  inert={!advancedOpen ? true : undefined}
+                >
+                  <div className="rwb-sp-bridge-collapse-inner">
+                    <div className="rwb-sp-bridge-advanced">
+                      <div className="rwb-sp-bridge-field-row">
+                        <div className="rwb-sp-bridge-field-copy">
+                          <span className="rwb-sp-row-title">电脑名称</span>
+                          <span className="rwb-sp-row-desc">多台电脑时方便区分，可留空</span>
+                        </div>
+                        <input
+                          type="text"
+                          className="rwb-sp-bridge-input rwb-sp-bridge-field-control"
+                          value={deviceNameInput}
+                          onChange={(e) => setDeviceNameInput(e.target.value)}
+                          placeholder="例如：办公机"
+                          aria-label="电脑名称"
+                          maxLength={48}
+                        />
+                      </div>
+                      <div className="rwb-sp-bridge-field-row">
+                        <div className="rwb-sp-bridge-field-copy">
+                          <span className="rwb-sp-row-title">安装目录</span>
+                          <span className="rwb-sp-row-desc">
+                            {installDirPreset === 'pick'
+                              ? '执行安装命令时在你的电脑弹出文件夹选择窗'
+                              : osTab === 'windows'
+                                ? '自动选择会在 C 盘空间不足时推荐 D:\\rwb'
+                                : '默认安装于 ~/.rwb，也可选择其他目录'}
+                          </span>
+                        </div>
+                        <div className="rwb-sp-bridge-field-control" data-bridge-install-dir-select="">
+                          <TightSelect
+                            label="安装目录"
+                            className="rwb-sp-bridge-dir-select"
+                            value={installDirPreset}
+                            options={installDirOptions}
+                            onChange={(val) => setInstallDirPreset(val)}
+                          />
+                        </div>
+                      </div>
+                      {installDirPreset === 'custom' ? (
+                        <div className="rwb-sp-bridge-field-row rwb-sp-bridge-row-enter">
+                          <div className="rwb-sp-bridge-field-copy">
+                            <span className="rwb-sp-row-title">自定义路径</span>
+                            <span className="rwb-sp-row-desc">输入完整文件夹路径</span>
+                          </div>
+                          <input
+                            type="text"
+                            className="rwb-sp-bridge-input rwb-sp-bridge-field-control"
+                            value={customInstallDir}
+                            onChange={(e) => setCustomInstallDir(e.target.value)}
+                            placeholder={osTab === 'windows' ? '如 D:\\rwb' : '如 ~/rwb'}
+                            aria-label="自定义安装目录"
+                            maxLength={120}
+                            data-bridge-install-dir=""
+                          />
+                        </div>
                       ) : null}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        pending={diagnosingId === dev.client_id}
-                        onClick={() => void handleDiagnose(dev.client_id)}
-                      >
-                        测源
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        pending={clearingId === dev.client_id}
-                        onClick={() => void handleClearCache(dev.client_id)}
-                      >
-                        清缓存
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        pending={disconnectingId === dev.client_id}
-                        onClick={() => {
-                          if (dev.client_id) void handleDisconnect(dev.client_id);
-                        }}
-                      >
-                        断开
-                      </Button>
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              </div>
+
+              <p className="rwb-sp-bridge-hint">
+                两种方式任选其一：推荐「复制安装命令」到
+                {osTab === 'windows' ? ' PowerShell ' : ' 终端 '}
+                粘贴回车；不便用终端可「下载离线包」解压双击。
+              </p>
+
+              {installCmd && showCmdPreview ? (
+                <div className="rwb-sp-bridge-cmd">
+                  <CopyableCode value={installCmd} label="复制安装命令" />
+                </div>
+              ) : null}
+
+              {connected ? (
+                <div className="rwb-sp-bridge-modal-footer">
+                  {bundleHref ? (
+                    <a
+                      className="rwb-button"
+                      data-variant="ghost"
+                      data-size="sm"
+                      href={bundleHref}
+                      download="rwb-local-data-bridge.zip"
+                    >
+                      下载离线包（免敲命令）
+                    </a>
+                  ) : (
+                    <span />
+                  )}
+                  <div className="rwb-sp-bridge-modal-footer-right">
+                    {installCmd ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setShowCmdPreview((prev) => !prev)}
+                      >
+                        {showCmdPreview ? '隐藏命令' : '查看命令'}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      pending={generatingCmd}
+                      disabled={!mcpEnabled || !publicOrigin}
+                      onClick={() => void handleGenerateCmd()}
+                      data-bridge-generate-cmd=""
+                    >
+                      {cmdCopied ? '再次复制' : '复制安装命令'}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {connected ? (
-            <div className="rwb-sp-bridge-prefs" data-bridge-preferences="">
-              <div className="rwb-sp-bridge-prefs-head">
-                <span className="rwb-sp-row-title">本机空间设置（直写本机，不占服务端 500 MB 配额）</span>
+            <div className="rwb-sp-bridge-section" data-bridge-preferences="">
+              <div className="rwb-sp-bridge-section-head">
+                <span className="rwb-sp-group-title">本机存储</span>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -676,62 +1144,114 @@ export function LocalBridgeStatusBar({
                   onClick={() => void handleLoadPreferences()}
                   data-bridge-prefs-load=""
                 >
-                  读取本机配置
+                  重新读取
                 </Button>
               </div>
-              <p className="rwb-sp-bridge-hint">
-                {prefsHomeDir ? `当前安装目录：${prefsHomeDir} · ` : ''}
-                行情缓存与只读研报目录均存放于你自己的电脑硬盘，互不影响 Mac mini 服务端个人空间配额。
-              </p>
-              <div className="rwb-sp-bridge-prefs-fields">
-                <input
-                  type="number"
-                  min={64}
-                  max={102400}
-                  className="rwb-sp-input rwb-sp-bridge-input rwb-sp-bridge-prefs-num"
-                  value={cacheMaxMbInput}
-                  onChange={(e) => setCacheMaxMbInput(e.target.value)}
-                  placeholder="缓存上限 MB"
-                  aria-label="本机缓存上限（MB）"
-                  data-bridge-cache-max-mb=""
-                />
-                <input
-                  type="text"
-                  className="rwb-sp-input rwb-sp-bridge-input"
-                  value={reportsDirInput}
-                  onChange={(e) => setReportsDirInput(e.target.value)}
-                  placeholder="本机只读研报目录（可选，如 D:\\ResearchReports 或 ~/Documents/Reports）"
-                  aria-label="本机只读研报目录"
-                  maxLength={512}
-                  data-bridge-reports-dir=""
-                />
+              <div className="rwb-sp-bridge-field-row">
+                <div className="rwb-sp-bridge-field-copy">
+                  <span className="rwb-sp-row-title">本地缓存上限</span>
+                  <span className="rwb-sp-row-desc">
+                    行情与财报缓存存在你电脑硬盘{prefsHomeDir ? `（${prefsHomeDir}）` : ''}，不占服务器 500 MB 配额
+                  </span>
+                </div>
+                <div className="rwb-sp-bridge-unit-wrap">
+                  <input
+                    type="number"
+                    min={64}
+                    max={102400}
+                    className="rwb-sp-bridge-input rwb-sp-bridge-prefs-num"
+                    value={cacheMaxMbInput}
+                    onChange={(e) => setCacheMaxMbInput(e.target.value)}
+                    aria-label="本地缓存上限（MB）"
+                    data-bridge-cache-max-mb=""
+                  />
+                  <span className="rwb-sp-bridge-unit">MB</span>
+                </div>
+              </div>
+              <div className="rwb-sp-bridge-field-row">
+                <div className="rwb-sp-bridge-field-copy">
+                  <span className="rwb-sp-row-title">本地研报目录（可选）</span>
+                  <span className="rwb-sp-row-desc">
+                    选择或填写电脑中存放 PDF 研报的文件夹，网页可直接检索阅读
+                  </span>
+                </div>
+                <div className="rwb-sp-bridge-dir-pick-wrap">
+                  <input
+                    type="text"
+                    className="rwb-sp-bridge-input"
+                    value={reportsDirInput}
+                    onChange={(e) => setReportsDirInput(e.target.value)}
+                    placeholder="如 D:\ResearchReports"
+                    aria-label="本地研报目录"
+                    maxLength={512}
+                    data-bridge-reports-dir=""
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    pending={pickingReportsDir}
+                    onClick={() => void handlePickReportsDir()}
+                    data-bridge-pick-reports-dir=""
+                  >
+                    选择
+                  </Button>
+                </div>
+              </div>
+              <div className="rwb-sp-bridge-section-footer">
                 <Button
-                  variant="secondary"
+                  variant="primary"
+                  size="sm"
                   pending={prefsSaving}
                   onClick={() => void handleSavePreferences()}
                   data-bridge-prefs-save=""
                 >
-                  保存至本机
+                  保存
                 </Button>
               </div>
             </div>
           ) : null}
 
-          {diagnosis?.diagnostics ? (
-            <div className="rwb-sp-bridge-diag" data-bridge-diagnostics="">
-              {Object.entries(diagnosis.diagnostics).map(([key, item]) => (
-                <div key={key} className="rwb-sp-bridge-diag-row">
-                  <span className="rwb-sp-bridge-diag-name">{key}</span>
-                  <Badge tone={item.ready ? 'success' : 'warning'}>{item.ready ? '就绪' : '待配置'}</Badge>
-                  <span className="rwb-sp-row-desc rwb-ellipsis" data-tooltip={item.detail || item.code || ''}>
-                    {item.detail || item.code || '--'}
-                  </span>
+          {connected ? (
+            <details className="rwb-sp-bridge-diag-details">
+              <summary className="rwb-sp-bridge-diag-summary">
+                <span>环境诊断（排障用）</span>
+              </summary>
+              <div className="rwb-sp-bridge-diag-panel">
+                <div className="rwb-sp-bridge-section-head">
+                  <span className="rwb-sp-row-desc">检查本机 Wind 终端、天软组件与公开源环境</span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    pending={diagnosingId !== null}
+                    onClick={() => void handleDiagnose()}
+                  >
+                    检测环境
+                  </Button>
                 </div>
-              ))}
-            </div>
+                {diagnosis?.diagnostics ? (
+                  <div className="rwb-sp-bridge-diag" data-bridge-diagnostics="">
+                    {Object.entries(diagnosis.diagnostics).map(([key, item]) => (
+                      <div key={key} className="rwb-sp-bridge-diag-row">
+                        <span className="rwb-sp-bridge-diag-name">{formatDiagLabel(key)}</span>
+                        <Badge tone={item.ready ? 'success' : 'warning'}>
+                          {item.ready ? '已就绪' : '待准备'}
+                        </Badge>
+                        <span
+                          className="rwb-sp-row-desc rwb-ellipsis"
+                          data-tooltip={item.detail || item.code || ''}
+                        >
+                          {item.detail || item.code || '--'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </details>
           ) : null}
         </div>
-      ) : null}
-    </section>
+        )}
+      </GlassModal>
+    </>
   );
 }

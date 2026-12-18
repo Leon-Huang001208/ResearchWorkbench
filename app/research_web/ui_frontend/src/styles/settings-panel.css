@@ -1397,10 +1397,8 @@
 .rwb-sp-bridge-bar {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-1-5);
+  padding: 0 0 var(--space-2) 0;
   background: transparent;
 }
 
@@ -1494,22 +1492,87 @@
   color: var(--color-danger);
 }
 
-.rwb-sp-bridge-drawer {
+.rwb-sp-bridge-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-sp-bridge-title-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--space-6);
+  block-size: var(--space-6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease),
+    color var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease),
+    transform var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease);
+}
+
+.rwb-sp-bridge-title-info:hover,
+.rwb-sp-bridge-title-info.is-active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-sp-bridge-title-info:active {
+  transform: scale(0.96);
+}
+
+.rwb-sp-bridge-title-info:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-sp-bridge-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.rwb-sp-bridge-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-2);
+}
+
+.rwb-sp-bridge-modal-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-sp-bridge-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--line);
 }
 
-.rwb-sp-bridge-drawer-row {
+.rwb-sp-bridge-section-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
   flex-wrap: wrap;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments {
+.rwb-sp-bridge-section-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.rwb-sp-bridge-section-head .rwb-segments {
   margin: 0;
   padding: 0;
   border: 0;
@@ -1520,7 +1583,7 @@
   flex-shrink: 0;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments > div[role='radiogroup'] {
+.rwb-sp-bridge-section-head .rwb-segments > div[role='radiogroup'] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-0-5);
@@ -1530,7 +1593,7 @@
   background: transparent;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label {
+.rwb-sp-bridge-section-head .rwb-segments label {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1545,8 +1608,8 @@
   cursor: pointer;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label > span,
-.rwb-sp-bridge-drawer-row .rwb-segments label:hover:not([data-disabled='true']) > span {
+.rwb-sp-bridge-section-head .rwb-segments label > span,
+.rwb-sp-bridge-section-head .rwb-segments label:hover:not([data-disabled='true']) > span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1560,35 +1623,267 @@
   font-weight: inherit;
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:checked) {
+.rwb-sp-bridge-section-head .rwb-segments label:has(input:checked) {
   color: var(--text);
   font-weight: var(--weight-semibold);
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label:hover {
+.rwb-sp-bridge-section-head .rwb-segments label:hover {
   background: var(--hover);
   color: var(--text);
 }
 
-.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:focus-visible) {
+.rwb-sp-bridge-section-head .rwb-segments label:has(input:focus-visible) {
   outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
   outline-offset: 2px;
 }
 
-.rwb-sp-bridge-role-select {
-  min-width: 7.5rem;
-  flex: 0 0 auto;
+.rwb-sp-bridge-advanced-wrap {
+  display: flex;
+  flex-direction: column;
 }
 
-.rwb-sp-bridge-drawer-row > .rwb-button,
-.rwb-sp-bridge-prefs-fields > .rwb-button {
-  height: var(--space-8);
-  min-height: var(--space-8);
+.rwb-sp-bridge-disclosure {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-0-5) 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--glass-motion-fast, var(--duration-fast)) var(--glass-ease);
+}
+
+.rwb-sp-bridge-disclosure:hover {
+  color: var(--text);
+}
+
+.rwb-sp-bridge-disclosure:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-sp-bridge-disclosure-icon,
+.rwb-sp-bridge-info-icon {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
   flex-shrink: 0;
 }
 
+.rwb-sp-bridge-disclosure-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  transition: transform var(--glass-motion, var(--duration-base)) var(--glass-ease);
+}
+
+.rwb-sp-bridge-disclosure-icon.is-open {
+  transform: rotate(90deg);
+}
+
+.rwb-sp-bridge-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rwb-sp-bridge-guide-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rwb-sp-bridge-guide-steps {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+}
+
+@keyframes rwb-bridge-view-guide-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0.375rem, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rwb-bridge-view-main-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-0.375rem, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rwb-sp-bridge-view-guide {
+  animation: rwb-bridge-view-guide-in var(--glass-motion, 180ms) var(--glass-ease) backwards;
+}
+
+.rwb-sp-bridge-view-main {
+  animation: rwb-bridge-view-main-in var(--glass-motion, 180ms) var(--glass-ease) backwards;
+}
+
+.rwb-sp-bridge-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -0.25rem, 0);
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--glass-motion, 200ms) var(--glass-ease),
+    opacity var(--glass-motion-fast, 140ms) var(--glass-ease),
+    transform var(--glass-motion, 200ms) var(--glass-ease);
+}
+
+.rwb-sp-bridge-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.rwb-sp-bridge-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rwb-sp-bridge-collapse.is-open.is-settled > .rwb-sp-bridge-collapse-inner {
+  overflow: visible;
+}
+
+.rwb-sp-bridge-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2-5);
+}
+
+@keyframes rwb-bridge-row-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -0.25rem, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rwb-sp-bridge-row-enter,
+.rwb-sp-bridge-cmd {
+  animation: rwb-bridge-row-in var(--glass-motion, 180ms) var(--glass-ease) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-sp-bridge-disclosure-icon {
+    transition: none;
+  }
+
+  .rwb-sp-bridge-collapse {
+    transition: none;
+    transform: none;
+  }
+
+  .rwb-sp-bridge-row-enter,
+  .rwb-sp-bridge-cmd,
+  .rwb-sp-bridge-view-guide,
+  .rwb-sp-bridge-view-main {
+    animation: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-sp-bridge-disclosure-icon {
+  transition: none;
+}
+
+:root[data-motion='reduced'] .rwb-sp-bridge-collapse {
+  transition: none;
+  transform: none;
+}
+
+:root[data-motion='reduced'] .rwb-sp-bridge-row-enter,
+:root[data-motion='reduced'] .rwb-sp-bridge-cmd,
+:root[data-motion='reduced'] .rwb-sp-bridge-view-guide,
+:root[data-motion='reduced'] .rwb-sp-bridge-view-main {
+  animation: none !important;
+}
+
+.rwb-sp-bridge-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.rwb-sp-bridge-field-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.rwb-sp-bridge-field-control {
+  flex: 0 0 14.5rem;
+  width: 14.5rem;
+  max-width: 100%;
+}
+
+.rwb-sp-bridge-dir-select > .rwb-sp-dropdown-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+  transform-origin: bottom left;
+  transform: translate3d(0, 0.375rem, 0) scale(0.955);
+}
+
+.rwb-sp-bridge-dir-select.is-open > .rwb-sp-dropdown-menu {
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.rwb-sp-bridge-dir-pick-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 14.5rem;
+  width: 14.5rem;
+  max-width: 100%;
+}
+
+.rwb-sp-bridge-dir-pick-wrap > .rwb-sp-bridge-input {
+  flex: 1 1 auto;
+}
+
+.rwb-sp-bridge-unit-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+.rwb-sp-bridge-unit {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .rwb-sp-bridge-input {
-  flex: 1 1 8.5rem;
   min-width: 0;
   height: var(--space-8);
   min-height: var(--space-8);
@@ -1612,8 +1907,48 @@
   box-shadow: none;
 }
 
+.rwb-sp-bridge-prefs-num {
+  width: 6.5rem;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
 .rwb-sp-bridge-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   min-width: 0;
+}
+
+.rwb-sp-bridge-cmd .rwb-copy-id-btn {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  width: 100%;
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.rwb-sp-bridge-cmd .rwb-copy-id-btn code {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text);
+}
+
+.rwb-sp-bridge-cmd .rwb-copy-id-icon {
+  flex-shrink: 0;
+  margin-top: var(--space-0-5);
+  color: var(--muted);
 }
 
 .rwb-sp-bridge-devices,
@@ -1645,6 +1980,37 @@
   flex-shrink: 0;
 }
 
+.rwb-sp-bridge-diag-details {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-sp-bridge-diag-summary {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  padding: var(--space-0-5) 0;
+  border-radius: var(--radius-sm);
+}
+
+.rwb-sp-bridge-diag-summary:hover {
+  color: var(--text);
+}
+
+.rwb-sp-bridge-diag-summary:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-sp-bridge-diag-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2-5);
+}
+
 .rwb-sp-bridge-diag-row {
   display: flex;
   align-items: center;
@@ -1654,7 +2020,7 @@
 }
 
 .rwb-sp-bridge-diag-name {
-  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
   color: var(--text);
   flex-shrink: 0;
 }
@@ -1675,34 +2041,6 @@
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
   color: var(--muted);
-}
-
-.rwb-sp-bridge-prefs {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--line);
-}
-
-.rwb-sp-bridge-prefs-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.rwb-sp-bridge-prefs-fields {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.rwb-sp-bridge-prefs-num {
-  flex: 0 1 8rem;
-  min-width: 0;
 }
 
 .rwb-sp-title-with-count {
