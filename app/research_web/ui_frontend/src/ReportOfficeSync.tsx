@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Select, StatusBanner } from './components';
-import { fileDigest, pickOfficeFile, reportRequest, writeOfficeCopy, type OfficeConflict, type OfficeHandle, type Period, type Revision } from './report-editor-api';
+import { fileDigest, hasOfficeChangesSince, pickOfficeFile, reportRequest, writeOfficeCopy, type OfficeConflict, type OfficeHandle, type Period, type Revision } from './report-editor-api';
 
 interface LinkedCopy {
   handle: OfficeHandle;
@@ -33,6 +33,7 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
   const working = useRef(false);
   const revision = revisions[revisions.length - 1].sha;
   const versionUrl = url + '/versions/' + revision;
+  const needsReopen = linked && hasOfficeChangesSince(revisions, linked.base);
 
   useEffect(() => {
     onPending(!!merge || !!linked);
@@ -97,7 +98,7 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
   }
 
   useEffect(() => {
-    if (!linked || disabled || error || merge) return;
+    if (!linked || disabled || error || merge || needsReopen) return;
     let cancelled = false;
     const timer = window.setInterval(async () => {
       if (working.current) return;
@@ -112,7 +113,8 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
           await execute(async () => {
             if (await fileDigest(await linked.handle.getFile()) !== linked.last) return;
             await writeOfficeCopy(linked.handle, versionUrl, revision, linked.last);
-            setLinked({ ...linked, base: revision, last: revision });
+            // A disk write doesn't change the copy already open in Office.
+            setLinked({ ...linked, last: revision });
           });
         }
       } catch (e) {
@@ -120,16 +122,17 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
       }
     }, 3500);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [linked, disabled, revision, error, merge]);
+  }, [linked, disabled, revision, error, merge, needsReopen]);
 
   return <section className="rwb-stack-sm">
     <h3>本机 Office</h3>
     {error && <StatusBanner tone="danger">{error}</StatusBanner>}
     {linked ? <>
-      <span role="status">{error || merge || disabled ? '同步暂停' : '保存后自动同步，送审前请断开'}</span>
+      <span role="status">{error || merge || disabled || needsReopen ? '同步暂停' : '保存后自动同步，送审前请断开'}</span>
+      {needsReopen && <StatusBanner tone="info">已合并或收到另一份 Office 修订。请保存本机修改并停止关联，重新打开最新副本。</StatusBanner>}
       <div className="rwb-action-row">
-        {error && <Button size="sm" onClick={() => setError('')}>重试</Button>}
-        <Button size="sm" disabled={disabled || !!merge} onClick={() => execute(async () => {
+        {error && !needsReopen && <Button size="sm" onClick={() => setError('')}>重试</Button>}
+        <Button size="sm" disabled={disabled || !!merge || needsReopen} onClick={() => execute(async () => {
           const local = await linked.handle.getFile();
           if (await fileDigest(local) !== linked.last) {
             await sync(local, linked.base);
@@ -138,7 +141,7 @@ export function ReportOfficeSync({ url, filename, revisions, disabled, saved, on
           if (revision !== linked.last) await writeOfficeCopy(linked.handle, versionUrl, revision, linked.last);
           setLinked(undefined);
         })}>同步并断开</Button>
-        {error && <Button size="sm" disabled={disabled} onClick={() => { setLinked(undefined); setError(''); }}>停止关联</Button>}
+        {(error || needsReopen) && <Button size="sm" disabled={disabled} onClick={() => { setLinked(undefined); setError(''); }}>停止关联</Button>}
       </div>
     </> : <>
       {pickOfficeFile && <Button size="sm" disabled={disabled || !!merge} onClick={() => execute(link)}>另存并关联副本</Button>}

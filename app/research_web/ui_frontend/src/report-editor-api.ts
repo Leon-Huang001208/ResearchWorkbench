@@ -54,6 +54,11 @@ export interface OfficeConflict {
   office: string;
 }
 
+export function hasOfficeChangesSince(revisions: Revision[], base: string) {
+  const index = revisions.map(v => v.sha).lastIndexOf(base);
+  return index < 0 || revisions.slice(index + 1).some(v => v.origin === 'office');
+}
+
 export async function reportRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');

@@ -1198,7 +1198,7 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
             "xl/charts/chart1.xml",
             '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">'
             '<ser><tx><strRef><strCache><pt idx="0"><v>{{报告期}}</v></pt></strCache>'
-            "</strRef></tx></ser></chartSpace>",
+            "</strRef></tx></ser><ser><tx><v>{{系列名称}}</v></tx></ser></chartSpace>",
         )
     response = client.post(
         next_route + "/editor/legend.xlsx/office",
@@ -1211,4 +1211,4 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
         for name, edits in response.json()["run"]["editor"]["versions"].items()
     }
     blocked = client.post(next_route + "/editor/submit", json=latest_versions)
-    assert blocked.status_code == 409 and "legend.xlsx" in blocked.text
+    assert blocked.status_code == 409 and "legend.xlsx 还有 2 处" in blocked.text

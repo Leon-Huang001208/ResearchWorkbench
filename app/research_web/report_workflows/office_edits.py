@@ -251,6 +251,17 @@ class OfficeDocument:
                     source = series.find(f"c:{field}", NS)
                     if source is None:
                         continue
+                    literal = source.find("c:v", NS)
+                    if field == "tx" and literal is not None:
+                        self._add(
+                            f"{part}:s{i}:tx:literal",
+                            part,
+                            literal,
+                            group,
+                            f"系列 {i} · 图例",
+                            literal.text or "",
+                            "chart_text",
+                        )
                     formula = source.findtext(".//c:f", default="", namespaces=NS)
                     sheet, coords = _coordinates(formula)
                     for point in source.findall(".//c:pt", NS):
