@@ -1435,3 +1435,31 @@ test('late Hong Kong overview failure cannot overwrite recovered annual income',
   assert.equal(hub.state.data.errors.financials, undefined);
   assert.equal(hub.state.data.financials[0].revenue, 23);
 });
+
+for (const [status, extra, expected] of [
+  ['failed', ['gjresearch_security_inactive_or_unsupported'], '国金暂不支持该证券的公司资料和财报，请核对证券类型及上市状态'],
+  ['failed', ['datahub_busy'], '数据源繁忙，请稍后重试'],
+  ['failed', ['vendor_permission_denied'], '当前账号没有此项数据权限'],
+  ['failed', ['vendor_auth_failed'], '数据源认证失败，请检查登录状态'],
+  ['failed', ['provider_timeout'], '数据请求超时，请稍后重试'],
+  ['failed', ['vendor_unreachable'], '暂时无法连接数据源，请稍后重试'],
+  ['complete', [], null],
+]) {
+  test(`Hong Kong F9 distinguishes ${extra[0] || 'empty data'} from metadata`, async () => {
+    const api = { async request(path) {
+      if (!/\/get_stock_(financials|profile)\//.test(path)) return { rows: [] };
+      return { rows: [], status, data_success: status === 'complete',
+        limitations: ['historical_pit_not_verified', 'provider_native_fields', ...extra] };
+    } };
+    const hub = createAssetDataHubController({ api, onChange() {} });
+    await hub.activate({ asset: '99999.HK', assetType: 'stock', assetView: 'overview' });
+    const topic = 'statement:income_statement:annual';
+    await hub.loadTopic(topic);
+    await hub.loadTopic('materials');
+    const { errors, financials } = hub.state.data;
+    assert.equal(errors.financials, expected || '暂无财务指标');
+    assert.equal(errors[topic], expected || '来源没有提供该报表');
+    assert.equal(errors.profile, expected || '暂无公司档案');
+    assert.deepEqual(financials, []);
+  });
+}

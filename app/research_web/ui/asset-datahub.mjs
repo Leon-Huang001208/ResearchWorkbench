@@ -277,6 +277,25 @@ function extractRows(result) {
   return [];
 }
 
+function overseasReportMessage(res, emptyText) {
+  if (res.ok) return emptyText;
+  const flags = new Set(Array.isArray(res.raw?.limitations) ? res.raw.limitations : []);
+  flags.add(res.raw?.error?.code);
+  flags.add(res.code);
+  if (flags.has('gjresearch_security_inactive_or_unsupported')) {
+    return '国金暂不支持该证券的公司资料和财报，请核对证券类型及上市状态';
+  }
+  if (flags.has('vendor_permission_denied')) return '当前账号没有此项数据权限';
+  if (flags.has('vendor_auth_failed')) return '数据源认证失败，请检查登录状态';
+  if (flags.has('datahub_busy') || flags.has('provider_busy')) return '数据源繁忙，请稍后重试';
+  if (flags.has('provider_timeout') || flags.has('deadline')) return '数据请求超时，请稍后重试';
+  if (flags.has('vendor_unreachable')) return '暂时无法连接数据源，请稍后重试';
+  if (flags.has('historical_pit_not_verified') || flags.has('provider_native_fields')) {
+    return '数据请求失败，请稍后重试';
+  }
+  return res.limitation || res.message || '数据请求失败，请稍后重试';
+}
+
 function extractLimitation(result) {
   if (!result || typeof result !== 'object') return '';
   if (Array.isArray(result.limitations) && result.limitations.length) {
@@ -2173,11 +2192,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         if (res.ok && res.rows.length) {
           applyFinancials(res);
         } else {
-          entry.errors.financials = res.limitation || '暂无财务指标';
+          entry.errors.financials = overseas
+            ? overseasReportMessage(res, '暂无财务指标')
+            : res.limitation || '暂无财务指标';
         }
       } catch (err) {
         if (!isCurrent() || (overseas && previous !== entry.financials)) return;
-        entry.errors.financials = err?.message || '财务指标读取失败';
+        entry.errors.financials = overseas ? overseasReportMessage(err || {}) : err?.message || '财务指标读取失败';
         safeLog('asset_datahub_tool_failed', { tool: 'get_stock_financials', status: err?.code || 'failed' });
       }
     };
@@ -2193,10 +2214,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (res.ok && res.rows.length) {
             entry.statements[topic] = { rows: res.rows, provider: res.provider };
             if (topic === 'statement:income_statement:annual') applyFinancials(res);
-          } else entry.errors[topic] = res.limitation || '来源没有提供该报表';
+          } else entry.errors[topic] = overseasReportMessage(res, '来源没有提供该报表');
         } catch (err) {
           if (!isCurrent()) return;
-          entry.errors[topic] = err?.message || '报表加载失败';
+          entry.errors[topic] = overseasReportMessage(err || {});
           safeLog('asset_datahub_tool_failed', { tool: 'get_stock_financials', dataset, status: err?.code || 'failed' });
         }
       } else if (topic === 'overview' || topic === 'financials') await loadFinancials();
@@ -2208,10 +2229,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (row && row.asset === symbol) {
             entry.profile = { ...entry.profile, ...row, ORG_NAME: row.FULL_NAME || row.EngName || row.name, LISTING_DATE: row.listed_date };
             delete entry.errors.profile;
-          } else entry.errors.profile = '暂无公司档案';
+          } else entry.errors.profile = overseasReportMessage(res, '暂无公司档案');
         } catch (err) {
           if (!isCurrent()) return;
-          entry.errors.profile = '公司档案读取失败';
+          entry.errors.profile = overseasReportMessage(err || {});
           safeLog('asset_datahub_tool_failed', { tool: 'get_stock_profile', status: err?.code || 'failed' });
         }
       } else entry.errors[topic] = '该市场暂未接入此专题。';
