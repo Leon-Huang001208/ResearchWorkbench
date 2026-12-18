@@ -3475,6 +3475,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asset_directory`
 - `datetime`
 - `fastapi`
 - `pydantic`

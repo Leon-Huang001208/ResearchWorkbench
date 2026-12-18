@@ -61,7 +61,7 @@ search_assets(
 | `asset_type` | `string` | 可选，默认 `'stock'` | `Literal['stock', 'index', 'futures', 'options', 'all']` | 资产类别：stock（股票）、index（指数）、futures（期货合约）、options（期权合约）或 all。 |
 | `market` | `string` | 可选，默认 `'CN'` | `Literal['CN', 'HK', 'US', 'ALL']` | 默认 CN，港股 HK、美股 US，跨市场搜索传 ALL。 |
 | `exchange` | `string \| null` | 可选，默认 `None` | `str \| None` | 交易所筛选：股票支持 ALL/SH/SZ/BJ，衍生品支持 CFFEX/SHFE/DCE/CZCE/INE/GFEX。 |
-| `board` | `string` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | 股票板块筛选（all/main/chinext/star/bse）。 |
+| `board` | `string \| null` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | 股票板块筛选（all/main/chinext/star/bse）。 |
 | `underlying` | `string \| null` | 可选，默认 `None` | `str \| None` | 衍生品标的品种代码。 |
 | `limit` | `integer \| null` | 可选，默认 `None` | `int \| None` | `limit` 查询参数。 |
 
@@ -186,13 +186,13 @@ get_stock_quote(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `assets` | `array` | 可选，默认 `None` | `list[str] \| None` | 最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。 |
+| `assets` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | 最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
-| `indexes` | `array` | 可选，默认 `None` | `str \| list[str] \| None` | 截面指标列表（与 fields 等效）。 |
+| `indexes` | `string \| array \| null` | 可选，默认 `None` | `str \| list[str] \| None` | 截面指标列表（与 fields 等效）。 |
 | `begin` | `string \| null` | 可选，默认 `None` | `str \| None` | 分时起始时间（传 begin/end 取分钟线）。 |
 | `end` | `string \| null` | 可选，默认 `None` | `str \| None` | 分时结束时间。 |
-| `exchange` | `string` | 可选，默认 `None` | `Optional[Literal['ALL', 'SH', 'SZ', 'BJ']]` | `exchange` 查询参数。 |
-| `board` | `string` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | `board` 查询参数。 |
+| `exchange` | `string \| null` | 可选，默认 `None` | `Optional[Literal['ALL', 'SH', 'SZ', 'BJ']]` | `exchange` 查询参数。 |
+| `board` | `string \| null` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | `board` 查询参数。 |
 | `page` | `integer \| null` | 可选，默认 `None` | `int \| None` | `page` 查询参数。 |
 | `fields` | `array` | 可选，默认 `['price']` | `list[Literal['price', 'change_pct', 'volume', 'turnover', 'pe_ttm', 'pb', 'total_shares']]` | 仅 snapshot 可传，默认仅 price。 |
 | `view` | `string` | 可选，默认 `'snapshot'` | `Literal['snapshot', 'sina_source', 'sina_market_page']` | snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。 |
@@ -279,8 +279,8 @@ get_stock_kline(
 | `period` | `string \| null` | 可选，默认 `None` | `str \| None` | 周期代码，如 1/3/5/6/7/10/11/12。 |
 | `adjustment` | `string` | 可选，默认 `'none'` | `Literal['none', 'qfq', 'hfq']` | 仅 history 使用：none 不复权 / qfq 前复权 / hfq 后复权。 |
 | `price_source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'ext_gjresearch', 'global_indices', 'nasdaq', 'cboe']` | 港美股仅支持 history 不复权日线。自动按国金、腾讯顺序选源。指定来源不回退，nasdaq 和 cboe 仅限美股，经 OpenBB。 |
-| `aftime` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
-| `issusp` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
+| `aftime` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
+| `issusp` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
 | `afdate` | `string \| null` | 可选，默认 `None` | `str \| None` | `afdate` 查询参数。 |
 | `count` | `integer \| null` | 可选，默认 `None` | `int \| None` | 近端样本或条数限制。 |
 
@@ -408,7 +408,7 @@ get_stock_financials(
 | `dataset` | `string` | 可选，默认 `'summary'` | `Literal['summary', 'income_statement', 'balance_sheet', 'profitability', 'cash_flow', 'ratios', 'financial_highlights', 'indicators']` | financial_highlights 为东财沪深 A 股主要指标原生分页；indicators 为多期财务指标。 |
 | `periods` | `array \| integer \| null` | 可选，默认 `None` | `list[str] \| int \| None` | 港美股传 1 至 20 的整数，financial_highlights 禁传。 |
 | `period` | `string` | 可选，默认 `'annual'` | `Literal['annual', 'quarter']` | financial_highlights 禁传；美股默认 annual。 |
-| `statements` | `array` | 可选，默认 `None` | `list[str] \| None` | 港美股每次限一张表，仅 dataset=summary 时可显式传入。港股走国金，美股经 OpenBB 的 Nasdaq，建议明确指定 income_statement、balance_sheet、cash_flow 或 ratios。 |
+| `statements` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | 港美股每次限一张表，仅 dataset=summary 时可显式传入。港股走国金，美股经 OpenBB 的 Nasdaq，建议明确指定 income_statement、balance_sheet、cash_flow 或 ratios。 |
 | `page` | `integer \| null` | 可选，默认 `None` | `int \| None` | 仅 financial_highlights 可传，默认 1。 |
 
 #### 返回字段（get_stock_financials）
@@ -844,8 +844,8 @@ get_fund_kline(
 | `end_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `end_date` 查询参数。 |
 | `period` | `string \| null` | 可选，默认 `None` | `str \| None` | `period` 查询参数。 |
 | `count` | `integer \| null` | 可选，默认 `None` | `int \| None` | `count` 查询参数。 |
-| `aftime` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
-| `issusp` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
+| `aftime` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
+| `issusp` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
 | `afdate` | `string \| null` | 可选，默认 `None` | `str \| None` | `afdate` 查询参数。 |
 
 #### 返回字段（get_fund_kline）
@@ -987,12 +987,12 @@ get_index_quote(
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
-| `assets` | `array` | 可选，默认 `None` | `list[str] \| None` | `assets` 查询参数。 |
-| `index_set` | `string` | 可选，默认 `None` | `Optional[Literal['core-v1', 'terminal-v2', 'global-v1']]` | 批量指数看板集合（core-v1/terminal-v2/global-v1）。 |
+| `assets` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `assets` 查询参数。 |
+| `index_set` | `string \| null` | 可选，默认 `None` | `Optional[Literal['core-v1', 'terminal-v2', 'global-v1']]` | 批量指数看板集合（core-v1/terminal-v2/global-v1）。 |
 | `begin` | `string \| null` | 可选，默认 `None` | `str \| None` | 传 begin/end 时取沪深指数分时。 |
 | `end` | `string \| null` | 可选，默认 `None` | `str \| None` | `end` 查询参数。 |
-| `fields` | `array` | 可选，默认 `None` | `list[str] \| None` | `fields` 查询参数。 |
-| `indexes` | `array` | 可选，默认 `None` | `str \| list[str] \| None` | `indexes` 查询参数。 |
+| `fields` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `fields` 查询参数。 |
+| `indexes` | `string \| array \| null` | 可选，默认 `None` | `str \| list[str] \| None` | `indexes` 查询参数。 |
 | `refresh` | `boolean` | 可选，默认 `False` | `bool` | 工具参数或 HTTP 执行请求顶层任一处为 `true` 即请求刷新，仍需来源授权。 |
 
 #### 返回字段（get_index_quote）
@@ -1062,8 +1062,8 @@ get_index_kline(
 | `end_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `end_date` 查询参数。 |
 | `period` | `string \| null` | 可选，默认 `None` | `str \| None` | `period` 查询参数。 |
 | `count` | `integer \| null` | 可选，默认 `None` | `int \| None` | `count` 查询参数。 |
-| `aftime` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
-| `issusp` | `string` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
+| `aftime` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `aftime` 查询参数。 |
+| `issusp` | `string \| null` | 可选，默认 `None` | `Optional[Literal['0', '1']]` | `issusp` 查询参数。 |
 | `afdate` | `string \| null` | 可选，默认 `None` | `str \| None` | `afdate` 查询参数。 |
 | `frequency` | `string` | 可选，默认 `'daily'` | `Literal['daily']` | `frequency` 查询参数。 |
 | `adjustment` | `string` | 可选，默认 `'none'` | `Literal['none']` | `adjustment` 查询参数。 |
@@ -1127,11 +1127,11 @@ get_index_profile(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `dataset` | `string` | 可选，默认 `None` | `Optional[Literal['boards', 'members', 'flows', 'basicinfo', 'technicals']]` | boards=行业/概念板块列表；members=板块成分股；flows=板块资金流；basicinfo=指数档案；technicals=指数技术指标。 |
+| `dataset` | `string \| null` | 可选，默认 `None` | `Optional[Literal['boards', 'members', 'flows', 'basicinfo', 'technicals']]` | boards=行业/概念板块列表；members=板块成分股；flows=板块资金流；basicinfo=指数档案；technicals=指数技术指标。 |
 | `index` | `string \| null` | 可选，默认 `None` | `str \| None` | 沪深指数或全球代码（如 HSI、SP500）。目录代码 .HI/.GI 按单个指数提交，受来源实际映射及授权限制。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
-| `kind` | `string` | 可选，默认 `None` | `Optional[Literal['industry', 'concept']]` | `kind` 查询参数。 |
-| `period` | `string` | 可选，默认 `None` | `Optional[Literal['today', '5d', '10d']]` | `period` 查询参数。 |
+| `kind` | `string \| null` | 可选，默认 `None` | `Optional[Literal['industry', 'concept']]` | `kind` 查询参数。 |
+| `period` | `string \| null` | 可选，默认 `None` | `Optional[Literal['today', '5d', '10d']]` | `period` 查询参数。 |
 | `board_id` | `string \| null` | 可选，默认 `None` | `str \| None` | `board_id` 查询参数。 |
 
 #### 返回字段（get_index_profile）
@@ -1179,11 +1179,11 @@ get_index_constituents(request_id: str, index: str, as_of: str | None = None, vi
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 同键同参 | 请求标识 |
 | `index` | `string` | 必填 | 指数代码 | 例如 HSI |
-| `as_of` | `string` | 可选 | YYYY-MM-DD | 仅 `retrospective` 接受且必填，范围为 2024-12-06 至香港昨日。其他视图请省略。禁止将事后还原用于时点回测 |
+| `as_of` | `string \| null` | 可选 | YYYY-MM-DD | 仅 `retrospective` 接受且必填，范围为 2024-12-06 至香港昨日。其他视图请省略。禁止将事后还原用于时点回测 |
 | `page` | `integer` | 1 | 1–9999 | 国金港股成分超过末页返回 `empty`，保留总数且 `has_more=false`。原始记录达到 3000 条或分页不完整时报错。 |
 | `page_size` | `integer` | 100 | 1–500 | 每页行数 |
 | `view` | `string` | 默认 `'members'` | `members`、`changes`、`weights`、`retrospective`、`etf_reference` | 当前成分、调整区间、事后还原或基金参考。国金拒绝 weights |
-| `fund` | `string` | 可选 | SPY、IVV、VOO、QQQ、DIA、IWM | 仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM |
+| `fund` | `string \| null` | 可选 | SPY、IVV、VOO、QQQ、DIA、IWM | 仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM |
 
 #### 返回字段（get_index_constituents）
 
@@ -1295,8 +1295,8 @@ get_bond_market_data(
 | `dataset` | `string \| null` | 可选，默认 `None` | `str \| None` | `dataset` 查询参数。 |
 | `start_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `start_date` 查询参数。 |
 | `end_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `end_date` 查询参数。 |
-| `periods` | `array` | 可选，默认 `None` | `list[str] \| None` | `periods` 查询参数。 |
-| `statements` | `array` | 可选，默认 `None` | `list[str] \| None` | `statements` 查询参数。 |
+| `periods` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `periods` 查询参数。 |
+| `statements` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `statements` 查询参数。 |
 
 #### 返回字段（get_bond_market_data）
 
@@ -1369,8 +1369,8 @@ get_bond_basicinfo(
 | `dataset` | `string \| null` | 可选，默认 `None` | `str \| None` | `dataset` 查询参数。 |
 | `start_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `start_date` 查询参数。 |
 | `end_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `end_date` 查询参数。 |
-| `periods` | `array` | 可选，默认 `None` | `list[str] \| None` | `periods` 查询参数。 |
-| `statements` | `array` | 可选，默认 `None` | `list[str] \| None` | `statements` 查询参数。 |
+| `periods` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `periods` 查询参数。 |
+| `statements` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `statements` 查询参数。 |
 
 #### 返回字段（get_bond_basicinfo）
 
@@ -1977,7 +1977,7 @@ get_economic_series(
 | `currency` | `string \| null` | 可选，默认 `None` | `str \| None` | `currency` 查询参数。 |
 | `source` | `string \| null` | 可选，默认 `None` | `str \| None` | 官方外部宏观数据源 ID。 |
 | `dataset` | `string \| null` | 可选，默认 `None` | `str \| None` | `dataset` 查询参数。 |
-| `arguments_json` | `string \| null` | 可选，默认 `None` | `str \| dict \| None` | `arguments_json` 查询参数。 |
+| `arguments_json` | `string \| object \| null` | 可选，默认 `None` | `str \| dict \| None` | `arguments_json` 查询参数。 |
 
 #### 返回字段（get_economic_series）
 
@@ -2039,7 +2039,7 @@ get_economic_calendar(
 | `start_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `start_date` 查询参数。 |
 | `end_date` | `string \| null` | 可选，默认 `None` | `str \| None` | `end_date` 查询参数。 |
 | `scope` | `string` | 可选，默认 `'forexfactory'` | `Literal['forexfactory', 'official_schedule', 'trading_economics']` | `scope` 查询参数。 |
-| `source_id` | `string` | 可选，默认 `None` | `Optional[Literal['fed_fomc', 'bls_cpi', 'bls_jobs']]` | `source_id` 查询参数。 |
+| `source_id` | `string \| null` | 可选，默认 `None` | `Optional[Literal['fed_fomc', 'bls_cpi', 'bls_jobs']]` | `source_id` 查询参数。 |
 
 #### 返回字段（get_economic_calendar）
 
@@ -2222,8 +2222,8 @@ query_database_table(
 | `database` | `string` | 必填 | `str` | `database` 查询参数。 |
 | `table` | `string` | 必填 | `str` | `table` 查询参数。 |
 | `columns` | `array` | 必填 | `list[str]` | `columns` 查询参数。 |
-| `filters` | `array` | 可选，默认 `None` | `list[app.research_web.datahub.contracts.TableFilter] \| None` | `filters` 查询参数。 |
-| `order_by` | `array` | 可选，默认 `None` | `list[app.research_web.datahub.contracts.TableOrder] \| None` | `order_by` 查询参数。 |
+| `filters` | `array \| null` | 可选，默认 `None` | `list[app.research_web.datahub.contracts.TableFilter] \| None` | `filters` 查询参数。 |
+| `order_by` | `array \| null` | 可选，默认 `None` | `list[app.research_web.datahub.contracts.TableOrder] \| None` | `order_by` 查询参数。 |
 | `offset` | `integer` | 可选，默认 `0` | `int` | `offset` 查询参数。 |
 | `limit` | `integer` | 可选，默认 `100` | `int` | `limit` 查询参数。 |
 
@@ -2282,7 +2282,7 @@ query_external_dataset(
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `source` | `string` | 必填 | `Literal['ext_daole', 'ext_gjresearch', 'ext_finance_mcp', 'zhiqiu_reports', 'zhiqiu_wechat', 'zhiqiu_transcript']` | 已配置的受管外部数据源 ID。 |
 | `dataset` | `string` | 必填 | `str` | 目标数据源内的原生数据集名称。 |
-| `arguments_json` | `string \| null` | 可选，默认 `None` | `str \| dict \| None` | 数据集原生参数字典或 JSON 字符串。 |
+| `arguments_json` | `string \| object \| null` | 可选，默认 `None` | `str \| dict \| None` | 数据集原生参数字典或 JSON 字符串。 |
 
 #### 返回字段（query_external_dataset）
 
@@ -2822,13 +2822,13 @@ search_quant_factors(
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `source` | `string` | 可选，默认 `'mysql'` | `Literal['mysql', 'gsdatabase']` | mysql=华源金工 488 个 A 股因子目录；gsdatabase=国盛金工 L2 高频因子簇/合成信号/ETF 资金流因子目录。 |
-| `view` | `array` | 可选，默认 `None` | `Optional[Literal['factor_list', 'fc_list', 'factor_meta', 'fund_factor_list']]` | 国盛因子目录视图（传入时自动路由至 gsdatabase）。 |
+| `view` | `string \| null` | 可选，默认 `None` | `Optional[Literal['factor_list', 'fc_list', 'factor_meta', 'fund_factor_list']]` | 国盛因子目录视图（传入时自动路由至 gsdatabase）。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | `query` 查询参数。 |
 | `creator` | `string \| null` | 可选，默认 `None` | `str \| None` | `creator` 查询参数。 |
 | `direction` | `integer \| null` | 可选，默认 `None` | `int \| None` | `direction` 查询参数。 |
 | `schema_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `schema_name` 查询参数。 |
 | `fc_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `fc_name` 查询参数。 |
-| `factor_type` | `string` | 可选，默认 `None` | `Optional[Literal['financial', 'trading', 'barra']]` | `factor_type` 查询参数。 |
+| `factor_type` | `string \| null` | 可选，默认 `None` | `Optional[Literal['financial', 'trading', 'barra']]` | `factor_type` 查询参数。 |
 | `factor_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `factor_name` 查询参数。 |
 | `limit` | `integer \| null` | 可选，默认 `None` | `int \| None` | `limit` 查询参数。 |
 
@@ -2905,7 +2905,7 @@ get_quant_factor_values(
 | `index_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `index_name` 查询参数。 |
 | `schema_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `schema_name` 查询参数。 |
 | `fc_name` | `string \| null` | 可选，默认 `None` | `str \| None` | `fc_name` 查询参数。 |
-| `factor_type` | `string` | 可选，默认 `None` | `Optional[Literal['financial', 'trading', 'barra']]` | `factor_type` 查询参数。 |
+| `factor_type` | `string \| null` | 可选，默认 `None` | `Optional[Literal['financial', 'trading', 'barra']]` | `factor_type` 查询参数。 |
 | `factor_table` | `string \| null` | 可选，默认 `None` | `str \| None` | `factor_table` 查询参数。 |
 | `universe` | `string \| null` | 可选，默认 `None` | `str \| None` | `universe` 查询参数。 |
 | `group_id` | `string \| null` | 可选，默认 `None` | `str \| None` | `group_id` 查询参数。 |

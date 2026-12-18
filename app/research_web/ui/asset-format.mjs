@@ -48,6 +48,23 @@ export function formatAssetPrice(value, identity, fallback = n => n.toFixed(2)) 
     ? hkPrice.format(value) : fallback(value);
 }
 
+export const barCurrency = bar => String(bar?.currency || '').trim().toUpperCase();
+
+export function hasMixedCurrencies(bars) {
+  let known = '';
+  for (const bar of bars) {
+    const currency = barCurrency(bar);
+    if (bar?.mixedCurrency || (known && currency && currency !== known)) return true;
+    if (currency) known = currency;
+  }
+  return false;
+}
+
+// Only fall back to another bar when the two reported currencies do not conflict.
+export function comparablePreviousClose(current, previous) {
+  return hasMixedCurrencies([current, previous]) ? null : previous?.close;
+}
+
 // DataHub supplies exchange-local trading dates. Never interpret a date-only bar
 // as a UTC timestamp or infer a live trading session from the browser clock.
 export function overseasMarket(symbol) {

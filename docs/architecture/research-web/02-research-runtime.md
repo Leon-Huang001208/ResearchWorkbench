@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+`get_stock_quote` 和 `get_index_quote` 的 `indexes` 类型允许字符串、数组或 `null`。具体可用的指标仍取决于所选来源。
+
 内部 DSH 收到 `local_data_bridge_offline` 时可向会话返回该固定错误码。需要本地数据桥的非主租户应先连接本机数据源，再重试查询。
 
 `resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。

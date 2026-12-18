@@ -1465,3 +1465,22 @@ for (const [status, extra, expected] of [
     assert.deepEqual(financials, []);
   });
 }
+
+test('F9 projects explicit HK stock aliases per list without rewriting stored item keys', async () => {
+  const stock = asset => ({ asset, asset_type: 'stock' });
+  const lists = [
+    { id: 'old', items: [stock('9988.hk'), stock('700.HK')] },
+    { id: 'both', items: [stock('9988.HK'), stock('09988.HK')] },
+    { id: 'other', items: [stock('9988'), stock('0.HK'), stock('BABA.US'), { asset: '9988.HK', asset_type: 'index' }] },
+  ];
+  const original = structuredClone(lists);
+  const route = { page: 'assets', asset: '09988.HK', assetType: 'stock' };
+  const api = { watchlists: async () => ({ items: lists }) };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  assert.deepEqual(bridge.getF9Props().watchlists.map(list => list.items.map(item => item.asset)), [
+    ['09988.HK', '00700.HK'], ['09988.HK', '09988.HK'], ['9988', '0.HK', 'BABA.US', '9988.HK'],
+  ]);
+  assert.deepEqual(bridge.state.watchlists, original);
+  assert.deepEqual(lists, original);
+});
