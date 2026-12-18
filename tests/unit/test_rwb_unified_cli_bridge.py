@@ -198,6 +198,7 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
         assert sh_resp.headers.get("x-content-type-options") == "nosniff"
         assert "#!/bin/bash" in sh_resp.text
         assert f'RWB_SERVER_URL="{ORIGIN}"' in sh_resp.text
+        assert 'if [ -n "${RWB_URL:-}" ]' in sh_resp.text
         assert "evil.attacker.example" not in sh_resp.text
 
         ps_resp = await bearer.get("/api/server/data-bridge/install.ps1", headers=headers)
@@ -205,7 +206,30 @@ async def test_manifest_script_and_installers_http_endpoints(tmp_path: Path) -> 
         assert ps_resp.headers.get("x-content-type-options") == "nosniff"
         assert "Invoke-RestMethod" in ps_resp.text
         assert f"$ServerUrl = '{ORIGIN}'" in ps_resp.text
+        assert "if ($env:RWB_URL)" in ps_resp.text
+        assert "$ErrorActionPreference = 'Continue'" in ps_resp.text
         assert "evil.attacker.example" not in ps_resp.text
+
+        # Explicitly allowlisted reverse-proxy host + prefix is honored while preserving HTTPS scheme.
+        prev_trusted = os.environ.get("RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS")
+        os.environ["RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS"] = "www.huaanifd.com"
+        try:
+            proxy_headers = {
+                "Authorization": f"Bearer {pat}",
+                "X-Forwarded-Host": "www.huaanifd.com",
+                "X-Forwarded-Proto": "http",
+                "X-Forwarded-Prefix": "/rwb",
+            }
+            ps_proxy = await bearer.get(
+                "/api/server/data-bridge/install.ps1", headers=proxy_headers
+            )
+            assert ps_proxy.status_code == 200
+            assert "$ServerUrl = 'https://www.huaanifd.com/rwb'" in ps_proxy.text
+        finally:
+            if prev_trusted is None:
+                os.environ.pop("RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS", None)
+            else:
+                os.environ["RESEARCH_WEB_TRUSTED_PUBLIC_HOSTS"] = prev_trusted
 
 
 @pytest.mark.asyncio

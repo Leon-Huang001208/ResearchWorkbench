@@ -1444,6 +1444,15 @@
   min-width: 0;
 }
 
+.rwb-sp-bridge-target-select {
+  min-width: 8.5rem;
+}
+
+.rwb-sp-bridge-target-select .rwb-sp-dropdown-trigger {
+  height: var(--space-7);
+  background: transparent;
+}
+
 .rwb-sp-bridge-device-label {
   max-width: 12rem;
   font-size: var(--text-xs);
@@ -1490,16 +1499,101 @@
   flex-wrap: wrap;
 }
 
+.rwb-sp-bridge-drawer-row .rwb-segments {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  height: var(--space-8);
+  flex-shrink: 0;
+}
+
+.rwb-sp-bridge-drawer-row .rwb-segments > div[role='radiogroup'] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.rwb-sp-bridge-drawer-row .rwb-segments label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--space-8);
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rwb-sp-bridge-drawer-row .rwb-segments label > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.rwb-sp-bridge-drawer-row .rwb-segments label:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-sp-bridge-drawer-row .rwb-segments label:has(input:checked) {
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-sp-bridge-role-select {
+  min-width: 7.5rem;
+  flex: 0 0 auto;
+}
+
+.rwb-sp-bridge-drawer-row > .rwb-button,
+.rwb-sp-bridge-prefs-fields > .rwb-button {
+  height: var(--space-8);
+  min-height: var(--space-8);
+  flex-shrink: 0;
+}
+
 .rwb-sp-bridge-input {
-  flex: 1 1 10rem;
+  flex: 1 1 8.5rem;
   min-width: 0;
+  height: var(--space-8);
   min-height: var(--space-8);
   padding: 0 var(--space-2-5);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--color-well);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
   color: var(--text);
   font-size: var(--text-xs);
+  box-sizing: border-box;
+  transition: background-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.rwb-sp-bridge-input:hover {
+  background: var(--hover);
+}
+
+.rwb-sp-bridge-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
 }
 
 .rwb-sp-bridge-cmd {
