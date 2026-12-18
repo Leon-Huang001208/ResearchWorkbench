@@ -42,7 +42,7 @@ Host 批准范围的单轮研究复用原消息、Store 回执与 query／hit_id
 
 源码阅读检查点：`aea209e8790b6f5a7c6c34de6ea361438ced8515`，包含授权/工具、Doctor/生命周期/CI 接线、受限条件路由扫描及本轮 GET/临时 OAuth 故障修复；该提交仅本地存在，GitHub链接在受管发布完成前可能不可访问。最终修复仍待独立复核；此源码 pin 不认证最终文档提交、CI、常驻或原生宿主。
 
-可选[入站 MCP 访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)说明原私网网关中的应用授权、逐对象审批、四项读取工具和原 RuntimePool/冻结原件链。默认关闭；没有另建研究循环或身份服务。现有执行与报告图继续描述原 DSH 链；原生宿主实链、源码和部署验收各自记录，详见[入站合同](../../research-web-mcp-facade.md)。
+[早期入站 MCP 访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)记录早期公开序列试点，图中 query 授权数量仅代表当时版本。现行授权见[查询合同](../../research-web-mcp-datahub.md)。图中还说明原私网网关中的应用授权、逐对象审批、四项读取工具和原 RuntimePool/冻结原件链。默认关闭；没有另建研究循环或身份服务。现有执行与报告图继续描述原 DSH 链；原生宿主实链、源码和部署验收各自记录，详见[入站合同](../../research-web-mcp-facade.md)。
 
 导入quality增量源码检查点为 `6e85dc96e6e8b15352f31f2b920b915611ef606b`：owner+draft隔离原生File与旧响应、完整核心typing、清proxy/credential-home继承且Host只允许inbound网络。74不同Python、Node90、9真实旅程及proxy负例属于本地证据；先经原SPEC确认未退规格，再由原Python/JS reviewer复核，不代表已批准发布或部署。旧218记录和各旧epoch保持原界限。
 

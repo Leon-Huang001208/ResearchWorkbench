@@ -63,9 +63,17 @@
 预期结果中 items 是本页数据，total 表示冻结结果总量，partial 表示本次响应未覆盖完整结果，不能直接当作是否还有下一页；同时保留原件与行文件的校验信息。
 读取的是已冻结结果，不调用供应商取新数据。items 为空时，先判断是否本来没有数据或已到分页末尾。
 
+## 查询已配置的数据源
+
+获得 `rwb.data.configured` 后，可使用 DataHub 业务工具和以下六项控制工具。以当前令牌的 `tools/list` 和账号来源权限为准。
+
+1. 用 `rwb_datahub_catalog` 查可用来源，调用 `rwb_datahub_browse_domains` 浏览业务域。
+2. 用 `rwb_datahub_describe_tool` 查看参数，再用 `rwb_datahub_execute_tool` 按名称提交查询。
+3. 保存返回的 `id`，用 `rwb_datahub_status` 分页读取结果，或用 `rwb_datahub_cancel` 取消在途查询。
+
 ## 常见错误
 
-- 未认证、scope 不足：在客户端重新完成正确的授权，不用 Cookie 或代理绕过。若需调用 48 项十域 DataHub 工具及 `rwb_datahub_catalog` / `status` / `cancel`，须申请主权限 `rwb.read` + `rwb.data.configured`（不再以旧别名作为主授权申请）。
+- 未认证或 scope 不足时，在客户端重新授权。读取冻结资料只需 `rwb.read`。查询已配置的数据源时，已登记的 `rwb-weknora` 须同时申请 `rwb.read` 与 `rwb.data.configured`。旧授权不会自动增权。
 - 工具不存在：以当前 tools/list 为准；rwb.read 不会自动获得取数工具。
 - 后端未就绪、维护中或忙碌：按原错误处理；不能通过发现工具冷启动任意研究环境。
 - 原件校验失败：停止使用该结果，核对原件与来源，不用部分内容绕过校验。
@@ -74,5 +82,5 @@
 ## 相关参考
 
 - [数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)
-- [入站 MCP 的授权数据流](../../../outputs/research-web-architecture/15-inbound-mcp.html)
+- [入站 MCP 的授权数据流（早期公开取数试点）](../../../outputs/research-web-architecture/15-inbound-mcp.html)
 - [数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)

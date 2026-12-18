@@ -395,6 +395,30 @@ test('reportsWorkspaceModel filters directory, separates historical vs formal ru
   assert.equal(forbidden.allowed, false);
 });
 
+test('connector search header has no MCP creation link while the market remains available', () => {
+  const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const header = src.match(/搜索数据接口或连接器[\s\S]*?<\/header>/)?.[0];
+  assert.ok(header?.includes('data-cap-query'));
+  assert.doesNotMatch(header, /添加 MCP|view=market|onViewChange\('market'\)/);
+  assert.match(src, /showConnectorMarket \? <MCPMarketSection/);
+});
+
+test('skills catalog has only all and mine sources with no team template requests', () => {
+  const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  assert.deepEqual([...src.matchAll(/data-rail-source="([^"]+)"/g)].map((m) => m[1]), ['all', 'mine']);
+  assert.equal(/is-three-col|shared-templates|团队模板|团队技能模板/.test(src), false);
+  assert.match(src, /data-cap-import=""/);
+  assert.match(src, /接入外部 Harness Agent/);
+});
+
+test('skill categories keep names and counts, favorites stay identifiable without dots', () => {
+  const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  assert.equal(/group\.icon|rwb-skill-quick-dot/.test(src), false);
+  assert.match(src, /selectInstituteGroup\(group.id\)[\s\S]*?{group.shortName}[\s\S]*?{count}/);
+  assert.match(src, /<h2>{group.name}<\/h2>[\s\S]*?{items.length}/);
+  assert.match(src, /rwb-skill-quick-pill[\s\S]*?is-pinned[\s\S]*?sr-only">已收藏/);
+});
+
 test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css satisfy Phase 3 security, leaf host, and token contracts', () => {
   const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const reportsSrc = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');

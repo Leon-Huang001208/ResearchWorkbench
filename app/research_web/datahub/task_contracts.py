@@ -3712,7 +3712,9 @@ def describe_business_tool(tool_name: str) -> dict:
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="DataHub 47-tool DSH runtime manifest exporter.")
+    parser = argparse.ArgumentParser(
+        description=f"Export the DataHub DSH manifest for {len(TASKS)} business tools."
+    )
     parser.add_argument("--export-runtime", action="store_true", required=True)
     parser.add_argument("--output", type=Path, default=None)
     cli_args = parser.parse_args()

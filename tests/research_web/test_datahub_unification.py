@@ -434,7 +434,7 @@ def _offline_app(tmp_path):
     return create_app(service)
 
 
-def test_acceptance_all_7_domains_52_tools_and_fail_closed_execute(tmp_path):
+def test_acceptance_all_domains_and_tools_fail_closed_execute(tmp_path):
     expected_domains = [
         "stock_data",
         "fund_data",
@@ -567,7 +567,7 @@ def test_acceptance_frontend_uses_datahub_exclusively_without_retired_routes():
             assert not retired_pattern.search(content), path.name
 
 
-def test_acceptance_documentation_center_serves_all_7_domains_and_guides(tmp_path):
+def test_acceptance_documentation_center_serves_all_domains_and_guides(tmp_path):
     domain_pages = [
         "reference-datahub-tools-stock.html",
         "reference-datahub-tools-fund.html",
@@ -576,6 +576,9 @@ def test_acceptance_documentation_center_serves_all_7_domains_and_guides(tmp_pat
         "reference-datahub-tools-docs.html",
         "reference-datahub-tools-economic.html",
         "reference-datahub-tools-analytics.html",
+        "reference-datahub-tools-derivatives.html",
+        "reference-datahub-tools-industry-alt.html",
+        "reference-datahub-tools-quant-factor.html",
     ]
     with TestClient(_offline_app(tmp_path)) as client:
         index_resp = client.get("/api/research/documentation/index.html?theme=light")

@@ -259,7 +259,7 @@ API Atlas 采用领域目录与单列表查阅，领域、Method 和关键词联
 <!-- 2026-11-30 PyTorch 单行折叠侧栏与编写维护规范 -->
 2026-11-30 将 `API 参考手册` 与 `MCP 工具参考` 侧栏折叠收拢为 PyTorch 单行固定宽度（`scrollbar-gutter: stable`）+ 内联 SVG 箭头，将 MCP 工具参考拆分为总览→业务域→单工具三级子页并在 `DOCUMENT_NAMES` 同步登记 16 个只读子页，同时在 `docs/manual/writing-guide.md` 固化编写与维护规范；目录隔离与 CSP 不变。
 
-MCP 手册按「数据工具（DataHub Tools）」统一命名列出10 个业务域（48 个业务工具，按 `docs/manual/datahub-tools-catalog.json` 渲染四态可用性徽章）及 7 个 `rwb_*` MCP 协议配套工具；`Skills（研究技能）` 收录 89 项产品内置能力包（75 项 `skill` 含 33 项投资大师、4 项 `workflow`、10 项 `method`），并在各条目逐项渲染来自 `docs/manual/skill-reference.md` 的 5A 就绪状态徽章。58 个三级子页（10 域 + 48 单工具）均已在构建清单、文档提供器及验证范围同步登记，已下线工具与路由不再保留说明。
+MCP 手册按「数据工具（DataHub Tools）」统一命名列出 10 个业务域（48 个业务工具，按 `docs/manual/datahub-tools-catalog.json` 渲染四态可用性徽章）及 10 个 `rwb_*` MCP 协议配套工具；`Skills（研究技能）` 收录 89 项产品内置能力包（75 项 `skill` 含 33 项投资大师、4 项 `workflow`、10 项 `method`），并在各条目逐项渲染来自 `docs/manual/skill-reference.md` 的 5A 就绪状态徽章。58 个三级子页（10 域 + 48 单工具）均已在构建清单、文档提供器及验证范围同步登记，已下线工具与路由不再保留说明。
 
 <!-- 2026-12-03 Phase 1 SSOT 文档中心同步 -->
 2026-12-03 将文档中心重命名并对齐为「数据工具（DataHub Tools）」与「Skills（研究技能）」，`scripts/documentation_center.py` 保持默认 `build` 路径 100% 标准库纯离线执行，并新增 `--sync` 子命令从 live 源码同步生成 `api-reference.json`（454 操作 / 433 参数 / 9+445 响应口径）、`datahub-tools-catalog.json`（52 工具四态可用性）与 `skill-reference.md`（89 能力包及 22 项 `data_contract_missing` 5A 状态）。

@@ -178,7 +178,7 @@ const confirmDialog = createConfirmDialog();
 if (globalThis.window) {
   globalThis.window.__RWB_CONFIRM__ = confirmDialog.confirm;
 }
-const researchBots = createResearchBots({api, route:()=>state.route, notify:render, logger:safeLog, confirm: message => confirmDialog.confirm(message)});
+const researchBots = createResearchBots({api, route:workspaceRoute, notify:render, logger:safeLog, confirm: message => confirmDialog.confirm(message)});
 root.setAttribute?.('data-account-workspace-native', '1');
 const accountWorkspace = createAccountWorkspace({root,user:globalThis.__RWB_ACCOUNT__?{...globalThis.__RWB_ACCOUNT__,id:globalThis.__RWB_USER_ID__}:null,logger:safeLog,confirm: message => confirmDialog.confirm(message)});
 const accountMenu = createAccountMenu({ root, user: globalThis.__RWB_ACCOUNT__, logger: safeLog });
@@ -397,7 +397,7 @@ const localIntegrationFilter = createLocalIntegrationFilter({
   render: () => render(),
 });
 const intelController = createIntelController({ onChange: () => { if (state.route.page === 'intel') render(); } });
-const currentEventResearchView = (route = state.route) => {
+const currentEventResearchView = (route = workspaceRoute()) => {
   if (route?.page === 'intel' && route.intelTab === 'timeline') return 'timeline';
   if (route?.page !== 'simulation') return null;
   if (route.simulationView === 'events') return 'studies';
@@ -1506,7 +1506,7 @@ function mainPage() {
 }
 
 const reportPageCtrl = createReportPageController({
-  api, getRoute: () => state.route, setRoute: r => { state.route = r; },
+  api, getRoute: workspaceRoute, setRoute: r => { state.route = r; },
   getTicket: () => pageGeneration, nextTicket: () => ++pageGeneration,
   getCatalogList: () => catalog.reportWorkflows, getCatalogError: () => catalog.errors.reportWorkflows,
   loadCatalogList: () => loadCatalog(['reportWorkflows']), allowed: () => reportWorkflowsAllowed,
@@ -2491,9 +2491,9 @@ function scrollFrameworkTarget(anchor, behavior = 'auto') {
 }
 
 async function loadFrameworkPage(ticket = pageGeneration) {
-  const slug = state.route.frameworkSlug || '';
+  const slug = workspaceRoute().frameworkSlug || '';
   const request = frameworkLoadGuard.begin();
-  const current = () => frameworkLoadGuard.current(request) && ticket === pageGeneration && state.route.page === 'frameworks' && (state.route.frameworkSlug || '') === slug;
+  const current = () => frameworkLoadGuard.current(request) && ticket === pageGeneration && workspaceRoute().page === 'frameworks' && (workspaceRoute().frameworkSlug || '') === slug;
   const data = frameworkState.slug === slug ? frameworkState.data : null;
   frameworkState = { ...frameworkState, status: 'loading', data, slug, error: '' }; render();
   try {
@@ -2507,6 +2507,7 @@ async function loadFrameworkPage(ticket = pageGeneration) {
     render();
   } catch (error) {
     if (!current()) return;
+    safeLog('framework_page_load_failed');
     frameworkState.status = 'error'; frameworkState.error = error.message; render();
   }
 }
@@ -2610,12 +2611,15 @@ async function loadOperations({ force = false, rangeOnly = false } = {}) {
   render();
 }
 
-// A response belongs to the navigation that requested it, even after back/forward
-// returns to the same section. Server-side queries continue independently.
+// Settings owns the foreground only. Navigation still invalidates the page ticket.
+function workspaceRoute() {
+  return settingsOverlay.backgroundRoute || state.route;
+}
+
 function workbenchOwner() {
   const ticket = pageGeneration;
-  const section = state.route.section;
-  return () => ticket === pageGeneration && isDataWorkspaceRoute(state.route) && state.route.section === section;
+  const section = workspaceRoute().section;
+  return () => ticket === pageGeneration && isDataWorkspaceRoute(workspaceRoute()) && workspaceRoute().section === section;
 }
 
 async function loadIndexPreview(record, current) {
@@ -2632,13 +2636,14 @@ async function loadIndexPreview(record, current) {
 }
 
 async function loadWorkbench() {
-  if (!isDataWorkspaceRoute(state.route)) return;
-  if (isDossierRoute(state.route)) { await dossierController.activate(state.route); return; }
+  const route = workspaceRoute();
+  if (!isDataWorkspaceRoute(route)) return;
+  if (isDossierRoute(route)) { await dossierController.activate(route); return; }
   const owner = workbenchOwner();
   const request = ++workbenchLoadGeneration;
   const current = () => owner() && request === workbenchLoadGeneration;
-  const section = state.route.section || 'assets';
-  if(section==='hot'){await hotController.activate(state.route);return;}
+  const section = route.section || 'assets';
+  if(section==='hot'){await hotController.activate(route);return;}
 
   if (section === 'etf-paper') {
     try {
@@ -2652,7 +2657,7 @@ async function loadWorkbench() {
   if (section === 'bonds') return;
   if (section === 'assets') {
     delete catalog.errors.artifacts;
-    if (valuationSymbol(state.route)) await loadAssetWorkspace(current);
+    if (valuationSymbol(route)) await loadAssetWorkspace(current);
     else await Promise.all([loadCatalog(['dataCatalog']), loadAssetWorkspace(current)]);
     if (current()) render();
     return;
@@ -2684,16 +2689,18 @@ async function loadWorkbench() {
 
 async function loadAssetWorkspace(current = workbenchOwner(), { reload = false } = {}) {
   const ticket = pageGeneration;
-  const target = valuationSymbol(state.route);
+  const route = workspaceRoute();
+  const active = () => ticket === pageGeneration && current() && isAssetOverlayBackground(workspaceRoute());
+  const target = valuationSymbol(route);
   if (target) {
     workbenchContext = {};
     delete catalog.errors.assetWorkspace;
-    if (current() && isAssetPage()) await valuation.shared(target);
+    if (active()) await valuation.shared(target);
     return;
   }
   await assetBridge.loadPersonal({ reload });
-  if (ticket !== pageGeneration || !current() || !isAssetPage()) return;
-  const routeSymbol = normalizeAssetSymbol(state.route.asset || '');
+  if (!active()) return;
+  const routeSymbol = normalizeAssetSymbol(route.asset || '');
   if (!routeSymbol) {
     assetBridge.assetDataHub.clearActive?.();
     workbenchContext = {};
@@ -2701,11 +2708,11 @@ async function loadAssetWorkspace(current = workbenchOwner(), { reload = false }
     assetLiveRuntime.loadWatchlistPreview(current, reload);
     return;
   }
-  await assetBridge.assetDataHub.activate(state.route, {
+  await assetBridge.assetDataHub.activate(route, {
     fallbackSymbol: routeSymbol,
     refresh: reload,
   });
-  if (ticket !== pageGeneration || !current() || !isAssetPage()) return;
+  if (!active()) return;
   assetBridge.configureTerminal();
   const dh = assetBridge.assetDataHub.state.data;
   workbenchContext = dh?.symbol
@@ -2952,22 +2959,25 @@ async function showRoute() {
   if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) researchDraftRoute = { ...state.route };
   document.querySelector('#main')?.scrollTo({ top: 0 });
   await loadWorkflowVersion();
-  if (['claw', 'fingpt'].includes(state.route.page)) { sidebarCollapsed = conversationNavigation.state(state.route.page).view.collapsed; await conversationNavigation.load(state.route.page, true); }
-  if (state.route.page === 'history') await loadCatalog([state.route.historyView === 'deleted' ? 'deletedSessions' : 'sessions']);
-  if (state.route.page === 'reports') { await loadReportPage(ticket); armReportRefresh(ticket); }
-  if (state.route.page === 'frameworks') await loadFrameworkPage(ticket);
-  if (state.route.page === 'settings') {
+  if (ticket !== pageGeneration) return;
+  const route = requestedRoute;
+  const { page } = route;
+  if (['claw', 'fingpt'].includes(page)) { sidebarCollapsed = conversationNavigation.state(page).view.collapsed; await conversationNavigation.load(page, true); }
+  if (page === 'history') await loadCatalog([route.historyView === 'deleted' ? 'deletedSessions' : 'sessions']);
+  if (page === 'reports') { await loadReportPage(ticket); armReportRefresh(ticket); }
+  if (page === 'frameworks') await loadFrameworkPage(ticket);
+  if (page === 'settings') {
     await loadSettingsSection(() => ticket === pageGeneration && state.route.page === 'settings');
   }
-  if (state.route.page === 'skills') {
-    const nextKind = state.route.capabilityKind || 'skill';
+  if (page === 'skills') {
+    const nextKind = route.capabilityKind || 'skill';
     const stayedOnConnector = previousSkillsKind === 'connector' && nextKind === 'connector';
-    capabilityState.view = state.route.capabilityView || 'library';
+    capabilityState.view = route.capabilityView || 'library';
     capabilityState.kindFilter = nextKind;
-    capabilityState.context = state.route.capabilityContext || '';
+    capabilityState.context = route.capabilityContext || '';
     if (nextKind === 'skill' && capabilityState.view === 'library') {
-      capabilityState.source = state.route.capabilitySource || 'all';
-      capabilityState.group = state.route.capabilityGroup || 'all';
+      capabilityState.source = route.capabilitySource || 'all';
+      capabilityState.group = route.capabilityGroup || 'all';
     }
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
@@ -2993,28 +3003,31 @@ async function showRoute() {
       if (previousSkillsView === 'market') mcpController.resetOnContextChange({ resetDetailOnly: true });
     }
   }
-  if (state.route.page === 'claw') {
+  if (ticket !== pageGeneration) return;
+  if (page === 'claw') {
     try { const projects = await api.clawProjects(); if (ticket === pageGeneration) clawActions.workspace.projects = projects.items || []; }
     catch (error) { if (ticket === pageGeneration) clawActions.workspace.error = error.message; safeLog('claw_project_index_failed', { status: error.code || 'request_failed' }); }
   }
-  if (state.route.page === 'claw' && !state.route.sessionId && reportWorkflowsAllowed) await loadCatalog(['reportWorkflows']);
-  if (['claw', 'fingpt'].includes(state.route.page) && state.route.clawView === 'projects') await clawActions.loadProjects();
-  if (state.route.page === 'claw' && state.route.clawView === 'plans') await loadCatalog(['automations', 'automationRuns']);
-  if (state.route.page === 'claw' && state.route.clawView === 'skills') await loadCatalog(['capabilities', 'tools']);
-  if (isDataWorkspaceRoute(state.route)) await loadWorkbench();
   if (ticket !== pageGeneration) return;
-  if (state.route.page === 'operations') await loadOperations();
-  if (state.route.page === 'research-bots') await researchBots.activate();
-  if (state.route.page === 'market') await marketHub.activate(state.route);
-  if (state.route.page === 'aihot') await aihotController.activate(state.route);
+  if (page === 'claw' && !route.sessionId && reportWorkflowsAllowed) await loadCatalog(['reportWorkflows']);
+  if (['claw', 'fingpt'].includes(page) && route.clawView === 'projects') await clawActions.loadProjects();
+  if (page === 'claw' && route.clawView === 'plans') await loadCatalog(['automations', 'automationRuns']);
+  if (page === 'claw' && route.clawView === 'skills') await loadCatalog(['capabilities', 'tools']);
+  if (isDataWorkspaceRoute(route)) await loadWorkbench();
+  if (ticket !== pageGeneration) return;
+  if (page === 'operations') await loadOperations();
+  if (page === 'research-bots') await researchBots.activate();
+  if (page === 'market') await marketHub.activate(route);
+  if (page === 'aihot') await aihotController.activate(route);
+  if (ticket !== pageGeneration) return;
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
-  if (state.route.page === 'intel') {
-    if (state.route.intelTab === 'timeline') { /* Event lab owns this tab. */ }
-    else if (state.route.intelTab === 'discovery') await discoveryController.activate();
-    else if (state.route.intelTab === 'hot') await hotController.activate(state.route);
-    else if (state.route.intelTab === 'signals') await dossierController.activate(state.route);
+  if (page === 'intel') {
+    if (route.intelTab === 'timeline') { /* Event lab owns this tab. */ }
+    else if (route.intelTab === 'discovery') await discoveryController.activate();
+    else if (route.intelTab === 'hot') await hotController.activate(route);
+    else if (route.intelTab === 'signals') await dossierController.activate(route);
 
-    else if (state.route.intelTab !== 'search') await intelController.activate(state.route.intelTab);
+    else if (route.intelTab !== 'search') await intelController.activate(route.intelTab);
   }
   if (ticket === pageGeneration && pendingMCPMarketTabFocus) {
     const expected = pendingMCPMarketTabFocus;
@@ -3354,14 +3367,14 @@ root.addEventListener('keydown', (event) => {
   if (event.target.id === 'prompt' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); document.querySelector('#composer')?.requestSubmit(); }
   if (event.target.id === 'global-search' && ['ArrowDown', 'Enter'].includes(event.key)) {
     const first = document.querySelector('#global-search-results [data-global-result]');
-    if (first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus({ preventScroll: true }); }
+    if (first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus(); }
     return;
   }
   if (['ArrowUp', 'ArrowDown'].includes(event.key) && event.target.matches?.('[data-global-result]')) {
     const items = [...document.querySelectorAll('#global-search-results [data-global-result]')];
     const index = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
     const next = index < 0 ? document.querySelector('#global-search') : items[Math.min(index, items.length - 1)];
-    if (next) { event.preventDefault(); next.focus({ preventScroll: true }); }
+    if (next) { event.preventDefault(); next.focus(); }
     return;
   }
   if (event.key === 'Escape') {

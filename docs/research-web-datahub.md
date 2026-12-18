@@ -49,9 +49,9 @@ AKShare 与东财行情按显式请求的标的核对覆盖。部分缺失标为
 
 沪深个股的共享概览请求在天软保留原生日线默认字段，收盘价、成交量与成交额继续沿已核验的字段字典。天软指数报价的截止日期取返回行中的行情日期，缺失时留空。
 
-A 股行情样本、公司研究资料、行业分组和公告在七域中各有工具入口。东财 F10 经营分析经固定公开端点
+A 股行情样本、公司研究资料、行业分组和公告在业务目录中各有工具入口。东财 F10 经营分析经固定公开端点
 读取 `hxtc`，核对上市公司代码、保留来源文本与原始响应。结果使用现有账号查询和快照合同。
-可直接查阅[工具与覆盖](research-web-business-tools.md#七域工具缺口)。
+可直接查阅[工具与覆盖](research-web-business-tools.md#工具目录)。
 
 
 资产观察的 stock/daily/none 历史区块（截至昨日）与 MCP get_stock_kline 共用
@@ -59,7 +59,7 @@ A 股行情样本、公司研究资料、行业分组和公告在七域中各有
 页面来源/refresh保留，不新增MCP回环；原复权、分时和canonical历史继续独立路径。
 详见[业务工具合同](research-web-business-tools.md#k-线与仓库规划)。
 
-DataHub 业务工具复用原账号 Host 与查询/快照链；Wind 七域目录、岗底斯正式不复权行情绑定、
+DataHub 业务工具复用原账号 Host 与查询/快照链；十域工具目录、岗底斯正式不复权行情绑定、
 仓库交易日缺口合并及财务字段边界见[业务工具合同](research-web-business-tools.md)。
 开启 `RWB_LOCAL_DATA_READ_ENABLED=1` 时，`LocalDataReader` 同步衔接 `market_intraday`（股票/ETF 分钟线及 `[begin, end]` 窗口过滤）与带交易所后缀的 `fund_data` 代码（如 `510300.SH` 回落命中 6 位 `fund_records`），未命中或传 `refresh=true` 仍沿原链回源实时上游；详见[本地数据存储设计](research-web-local-data-store.md)。
 安装依赖与原固定 DSH 保持不变。
@@ -281,7 +281,7 @@ DSH仍是唯一研究引擎；Web只读资料，原生插件通过受控回环�
 Hot 的公开后台来源扩展目录为 `datahub/hot_public_sources.json`：OpenAI、Google DeepMind、
 Federal Reserve 与 ECB 四个固定官方 RSS/Atom 来源。不保存凭据，不导入 ResearchService。
 Hot Node 适配器读取这个目录并持久采集到独立 PG schema；原文和待解析条目先入库，
-然后按单轮上限分批生成不可变材料版本。此目录尚未注册到既有 Broker 的 15 项业务 Tool
+然后按单轮上限分批生成不可变材料版本。此目录尚未注册到既有 Broker 的业务工具目录
 或来源设置页，不能把四个后台来源的实测提升为全部 DataHub 已连通。
 `channelHint` 仅帮助后续频道配置，当前尚无事件或频道模型判断。
 
@@ -290,18 +290,18 @@ DataHub 是后台数据总机：统一描述“能查什么”、选择“从哪
 ```text
 FinGPT / Claw / Skill
           ↓
-datahub_* 业务 Tool
+十域规范业务工具
           ↓
 DataHub：静态目录 → 白名单路由 → Provider → 快照与审计
           ↓
 东方财富 / 财联社 / 用户 MySQL / 后续完成适配的来源
 ```
 
-Tool 统一使用 `datahub_*` 子系统前缀，而不是 `rwb_*` 产品品牌前缀。这样未来产品改名不会破坏 Skill、会话历史或 DSH 工具协议。`datahub_get_fund_data` 是基金数据能力的正式工具名。
+当前业务工具名以 `datahub/task_contracts.py` 为准。旧版 Tool 统一使用 `datahub_*` 子系统前缀，而不是 `rwb_*` 产品品牌前缀。这样未来产品改名不会破坏 Skill、会话历史或 DSH 工具协议。`datahub_get_fund_data` 是旧版基金数据能力的工具名。
 
 ## 全源静态目录
 
-`catalog.py` 始终声明并供页面展示 15 项业务能力和 22 个来源；读取目录不会连接数据库、导入旧 Connector、访问外网、启动 Excel 或产生供应商费用。15 个品牌无关 Runtime 工具始终注册，目录和协调器状态只决定 Broker 调用时能否找到真实 Provider，不再要求连接变化后重启 Runtime。
+`catalog.py` 声明供页面展示的业务能力和来源；读取目录不会连接数据库、导入旧 Connector、访问外网、启动 Excel 或产生供应商费用。48 个规范业务工具在 Runtime 注册，目录和协调器状态只决定 Broker 调用时能否找到真实 Provider，不再要求连接变化后重启 Runtime。
 
 业务能力在原有十三项基础上增加数据库目录和数据库单表查询。登记来源增加通用 `mysql`，显示名为“用户 MySQL 数据库”；连接名称可由本机用户命名为“阿里云因子库”等，不把品牌、主机、账号或口令固化到技术标识。
 
@@ -543,7 +543,7 @@ ProviderBinding按dataset发布已审阅的语义；未知频率/单位/历史�
 
 东财与新浪的 A 股研究端点由同一入口读取。目录条目的 `business_domain` 指明业务归属。
 新增端点只接受固定的 `params` 占位符，返回原生字段及当页覆盖，并保留原响应。
-上线工具的输入和覆盖见[业务工具合同](research-web-business-tools.md#七域工具缺口)，
+上线工具的输入和覆盖见[业务工具合同](research-web-business-tools.md#工具目录)，
 逐端点及实取状态见[数据源清单](DATA_SOURCES.md#a-股形态扫描与股东数据2026-11-30)。
 
 出口固定为目录内注册的 URL 与方法，拒绝重定向；单响应 1MiB、行数上限 5000，超限保留 `row_limit` 说明。

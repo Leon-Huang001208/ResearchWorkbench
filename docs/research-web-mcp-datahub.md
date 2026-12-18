@@ -6,7 +6,7 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 已覆盖的历史区块共用；MCP公共参数、原scope/grant、提交id和status读取保持不变。
 资产页面通过原资产API调用该内部合同，不借用外部应用令牌或跨账号MCP上下文。
 
-`get_stock_equity_holders(dataset=count_history)` 在原股票域提交东财固定历史户数查询。
+`get_stock_holders_events(dataset=count_history)` 在原股票域提交东财固定历史户数查询。
 每次按页取得原生资料，单独返回报告期和披露时间，暂未认证 PIT。
 [输入与覆盖](research-web-business-tools.md#股东户数历史)
 
@@ -24,11 +24,14 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 
 ## 当前账号已配置数据源
 
+OAuth 同意页从业务域目录统计工具数。另有 10 个 `rwb_*` 协议工具，其中 4 个只读冻结资料，6 个用于目录、查询与任务控制，均不计入 48 个业务工具。
+
 入站 MCP 现使用两级主 OAuth scope：`rwb.read`（4 个只读冻结工具）与 `rwb.data.configured`（10 域 48 个业务工具及目录浏览、Schema 查询、执行、状态与取消工具，仅供已登记的 `rwb-weknora` 客户端申请；不再要求或主动广告旧 `rwb.data.query`）。为保持已有授权兼容，服务端仍接受旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会因版本升级或刷新静默获得 `rwb.data.configured`。
 同意页说明复用账号的厂商配置、权限及可能计费的原额度，不返回凭据。
 
 - `rwb_datahub_catalog` 返回当前账号 callable 且 allowed 的来源、已实现绑定和业务参数；不取源。
   同一响应的 `business_domains` 按 10 个业务域列出当前可见业务工具（含代码级四态 `availability`）；它是目录元数据，不是权限授予。
+- `rwb_datahub_browse_domains` 列出业务域和工具摘要，`rwb_datahub_describe_tool` 返回指定工具的参数定义，`rwb_datahub_execute_tool` 用 `tool_name` 与 `arguments` 提交查询。三者均需 `rwb.data.configured`。
 - 十域工具是使用者和 Agent 的正式取数入口（权威契约位于 `app/research_web/datahub/{domains,task_contracts,public_data}.py`）。A 股工具按行情、交易事件、股东、公司资料及公告等用途查找。
   正式工具及参数见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)，旧调用的参数转换见 [A 股工具迁移表](research-web-mcp-facade.md#a-股工具迁移)。
 - 返回查询继续使用原 status/cancel 和 grant 上下文，保留原件、快照及质量含义。
@@ -45,14 +48,14 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 
 SDK 发现与令牌响应使用标准空格分隔 scope；已存授权 scope 与刷新请求必须一致，不能通过 refresh 为旧 read grant 增权。现有 SQLite 表与注册行不做结构迁移；既有客户端注册的 `rwb.read` 基线继续核验，WeKnora 可申请的额外 scope 由固定客户端代码声明。撤销、停用账号与改密的原链继续适用。
 
-工具目录按当前令牌过滤：read 令牌只看到原四项；带 query scope 时另看到以下三项。
+仅有 `rwb.read` 的令牌只看到四项冻结读取工具。旧 `rwb.data.query` 授权额外兼容下表两项，`rwb.data.configured` 也可使用这两项。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `rwb_datahub_status` | `query_id`、`offset=0`、`limit=100` | 读取本授权的状态；完成后返回原 manifest 和校验过的分页 rows |
 | `rwb_datahub_cancel` | `query_id` | 取消本授权的准确在途查询，已完成结果保留，不自动重取 |
 
-`source` 仅 `ext_fred` 或 `ext_bls`，系列仅字母、数字、下划线，日期跨度最多366天。服务端构造原 `BusinessQuery`，固定 `external_data/series`、`research/strict`、`refresh=true`、无 fallback，最多500行。FRED 使用清单内 Graph CSV；BLS 使用清单内 Public Data API v2 的系列 POST，不增加 API Key 或可选收费参数。BLS 按起止日期所在年份请求，返回的年月范围与原限制必须据 manifest 判断，不能把它伪装成精确日频。
+早期公开序列合同中，`source` 仅 `ext_fred` 或 `ext_bls`，系列仅字母、数字、下划线，日期跨度最多366天。服务端构造原 `BusinessQuery`，固定 `external_data/series`、`research/strict`、`refresh=true`、无 fallback，最多500行。FRED 使用清单内 Graph CSV；BLS 使用清单内 Public Data API v2 的系列 POST，不增加 API Key 或可选收费参数。BLS 按起止日期所在年份请求，返回的年月范围与原限制必须据 manifest 判断，不能把它伪装成精确日频。
 
 示例：
 
@@ -120,7 +123,7 @@ HTTP 受理、Provider 执行结束、数据质量可用分别判断。`status=c
 有 `rwb.data.configured` 的客户端可在 `financial_docs` 发现 `search_announcements`、
 `get_stock_news`、`search_research_reports`，在 `economic_data` 发现
 `get_economic_calendar`。提交后用查询 `id` 调用 `rwb_datahub_status` 读取冻结结果。
-来源、窗口和分页参数见[七域工具合同](research-web-business-tools.md#phase-6-文档与财经日历)。
+来源、窗口和分页参数见[业务工具合同](research-web-business-tools.md#phase-6-文档与财经日历)。
 
 <!-- 2026-12-03 Phase 1 契约所有权与两级 OAuth 收敛 -->
 2026-12-03 `mcp_facade/tools.py` 仅保留 7 个 `rwb_*` 只读/控制协议配套工具；入站 OAuth 主发现范围收敛为 `["rwb.read", "rwb.data.configured"]`（`rwb.data.query` 保留向后兼容别名用于历史授予读取 `status`/`cancel`，暴露 6 个工具，不能静默升权）；`rwb.data.configured` 暴露全部 7 域 52 个业务工具与 7 个协议配套工具（共 59 个工具），7 域与 52 工具契约权威移入 `app/research_web/datahub/{domains,task_contracts,public_data}.py`，`DataHubBackend.query` 死方法移除。

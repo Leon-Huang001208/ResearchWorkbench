@@ -79,7 +79,9 @@ sequenceDiagram
 
 > **2026-12-10 API 兼容说明**：`/api/research/events/calendar-feed` 与 `/api/research/discovery/research-docs(/detail)` 保持既有路由与响应结构兼容，仅补齐 `original_title` 中文映射与知丘详情附件/分节内容。
 
-## DataHub 内部桥与四通道 52 工具统一（2026-12-03 Phase 2）
+## DataHub 内部桥与四通道工具契约
+
+HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段记录 2026-12-03 Phase 2 的历史接口快照。
 
 `POST /api/research/internal/data/business-query` 新增 `InternalToolQuery`（按 `tool_name` + `arguments` 路由至 `DataHub.execute_tool` 并传递 `refresh`/`source`/`allow_fallback`/`purpose`/`quality`/`as_of` 覆盖），与公开 HTTP（`/api/research/data/tools*`）、入站 MCP（`/mcp`）及 `./rwb data` CLI 共用同一 7 域 52 工具契约；`NativeSearchActivity` 同步接纳规范检索工具（`web_search`、`search_research_reports`、`search_announcements`、`get_financial_news`、`get_stock_news`、`get_intel_feed`）及历史只读别名。`ResearchService` 与 `automation/service.py` 在新建/更新提交严格执行 `SELECTABLE`（拒绝新增旧 `datahub_*`），同时兼容已持久化会话、幂等重放与锁定 Automation 的只读延续；未新增公开 HTTP 路由，OpenAPI 保持 454 个操作。
 

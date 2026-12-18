@@ -3821,6 +3821,11 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   }
 }
 
+/* The grid item's stacking context must cover the page and dock through the exit animation. */
+.topbar:has(> .rwb-cmdk-backdrop) {
+  z-index: 280;
+}
+
 .rwb-cmdk-backdrop {
   position: fixed;
   inset: 0;
