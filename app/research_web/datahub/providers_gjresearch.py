@@ -95,31 +95,36 @@ def extract_mcp_payload(response: dict[str, Any]) -> dict[str, Any]:
     """Extract and validate JSON payload from a GJ-Research MCP tool call."""
     if not isinstance(response, dict):
         raise ProviderError("gjresearch_payload_invalid")
-    if response.get("isError"):
-        raise ProviderError("gjresearch_tool_failed")
+    tool_failed = response.get("isError")
+    invalid = "gjresearch_tool_failed" if tool_failed else "gjresearch_payload_invalid"
     value = response.get("structuredContent")
     if value is None:
+        content = response.get("content")
+        if not isinstance(content, list):
+            raise ProviderError(invalid)
         texts = [
             item["text"]
-            for item in response.get("content", [])
+            for item in content
             if isinstance(item, dict)
             and item.get("type") == "text"
             and isinstance(item.get("text"), str)
         ]
         if len(texts) != 1:
-            raise ProviderError("gjresearch_payload_invalid")
+            raise ProviderError(invalid)
         try:
             value = json.loads(texts[0])
         except ValueError as exc:
-            raise ProviderError("gjresearch_payload_invalid") from exc
+            raise ProviderError(invalid) from exc
     if not isinstance(value, dict):
-        raise ProviderError("gjresearch_payload_invalid")
-    if value.get("ok") is False or value.get("error"):
+        raise ProviderError(invalid)
+    if tool_failed or value.get("ok") is False or value.get("error"):
         error_obj = value.get("error")
-        code = error_obj.get("code") if isinstance(error_obj, dict) else str(error_obj or "")
-        if "DATA_ACCESS_DENIED" in str(code):
+        code = error_obj.get("code") if isinstance(error_obj, dict) else error_obj
+        if code == "DATA_ACCESS_DENIED":
             raise ProviderError("gjresearch_data_access_denied")
-        raise ProviderError("gjresearch_upstream_failed")
+        raise ProviderError(
+            "gjresearch_tool_failed" if tool_failed else "gjresearch_upstream_failed"
+        )
     return value
 
 
@@ -574,6 +579,19 @@ async def _call_mcp(
     return response, raw
 
 
+def _request_failure(exc: BaseException) -> str:
+    if isinstance(exc, ExceptionGroup):
+        codes = {_request_failure(child) for child in exc.exceptions}
+        if len(codes) == 1:
+            return codes.pop()
+    if isinstance(exc, httpx.HTTPStatusError) and exc.request.url == httpx.URL(ENDPOINT):
+        if exc.response.status_code == 401:
+            return "gjresearch_credential_missing"
+        if exc.response.status_code == 403:
+            return "gjresearch_data_access_denied"
+    return "gjresearch_request_failed"
+
+
 async def fetch(
     query: Any,
     *,
@@ -721,7 +739,7 @@ async def fetch(
         TypeError,
         ExceptionGroup,
     ) as exc:
-        code = str(exc) if isinstance(exc, ProviderError) else "gjresearch_request_failed"
+        code = str(exc) if isinstance(exc, ProviderError) else _request_failure(exc)
         result.status = "failed"
         result.limitations.append(code)
         log.warning(
