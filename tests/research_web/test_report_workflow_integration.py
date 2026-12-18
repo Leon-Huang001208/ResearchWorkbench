@@ -1403,6 +1403,8 @@ def test_editor_refresh_respects_external_workbooks_and_named_ranges():
             (2, "second.xlsx", "做图!$A$1:$A$2"),
             (3, "first.xlsx", "[0]!净值"),
             (4, "first.xlsx", "'做图'!日期"),
+            (5, "", "做图!$A$1:$A$2"),
+            (6, "", "[0]!净值"),
         ]:
             part = f"chart{index}.xml"
             package.writestr(
@@ -1413,11 +1415,18 @@ def test_editor_refresh_respects_external_workbooks_and_named_ranges():
                 "</numCache></numRef></val></ser></chart>"
                 '<externalData r:id="rId1"/></chartSpace>',
             )
+            target = (
+                f'TargetMode="External" Target="file:///private/path/{filename}"'
+                if filename
+                else 'Target="../embeddings/embedded.xlsx"'
+            )
             package.writestr(
                 f"ppt/charts/_rels/{part}.rels",
-                '<Relationships><Relationship TargetMode="External" Id="rId1" '
-                f'Target="file:///private/path/{filename}"/></Relationships>',
+                f'<Relationships><Relationship Id="rId1" {target}/></Relationships>',
             )
+        embedded = BytesIO()
+        Workbook().save(embedded)
+        package.writestr("ppt/embeddings/embedded.xlsx", embedded.getvalue())
     book = Workbook()
     sheet = book.active
     sheet.title = "做图"
@@ -1432,13 +1441,20 @@ def test_editor_refresh_respects_external_workbooks_and_named_ranges():
         doc.refresh(OfficeDocument("wrong.xlsx", data.getvalue()))
     assert error.value.code == "workbook_mismatch"
     assert not doc.dirty
-    original_chart = doc.parts["ppt/charts/chart2.xml"]
+    original = doc.parts.copy()
     assert doc.refresh(OfficeDocument("FIRST.xlsx", data.getvalue())) == {
         "matched": 6,
         "missing": 0,
     }
     after = OfficeDocument("report.pptx", doc.render())
     values = [item["value"] for item in after.items.values()]
-    assert values == ["10", "20", "1", "2", "11", "21", "12", "22"]
-    assert after.parts["ppt/charts/chart2.xml"] == original_chart
+    assert values[:8] == ["10", "20", "1", "2", "11", "21", "12", "22"]
+    assert values[8:] == ["1", "2", "1", "2"]
+    for part in (
+        "ppt/charts/chart2.xml",
+        "ppt/charts/chart5.xml",
+        "ppt/charts/chart6.xml",
+        "ppt/embeddings/embedded.xlsx",
+    ):
+        assert after.parts[part] == original[part]
     assert all("private/path" not in item["source"] for item in after.items.values())
