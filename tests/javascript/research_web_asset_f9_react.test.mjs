@@ -1379,6 +1379,8 @@ test('F5 and F9 reference the quote session even when the daily series ends earl
       ['HSCI.HI', '', 'HKD', {}, undefined],
       ['HSCI.HI', '', 'CNY', { yclose: 6 }, '+6.00 +100.00%'],
       ['HSCI.HI', '2026-12-17', 'HKD', { change: 3, change_pct: 33.33 }, '+3.00 +33.33%'],
+      ['HSCI.HI', '2026-12-19', null, { sessionCurrency: 'CNY' }, undefined],
+      ['HSCI.HI', '2026-12-19', null, { sessionCurrency: 'HKD' }, '-3.00 -20.00%'],
       ['HSCI.HI', '2026-12-19', 'HKD', { pct_chg: 5 }, '+5.00%'],
       ['HSCI.HI', '2026-12-19', 'HKD', { previous_close: 10, change: 1.99, change_pct: 19.98 }, '+1.99 +19.98%'],
       ['HSCI.HI', '2026-12-19', 'HKD', { previous_close: 10, change: 0, pct_chg: 0 }, '0.00 0.00%'],

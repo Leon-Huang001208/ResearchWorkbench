@@ -5,7 +5,7 @@
  */
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
-import { quoteBarContext, overseasMarket } from './asset-format.mjs';
+import { indexQuoteSession, quoteBarContext, overseasMarket } from './asset-format.mjs';
 import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
@@ -677,7 +677,7 @@ export function createAssetPageBridge({
     const snapshot = data?.assetType === 'index' ? {
       ...data,
       indexAnnual: indexAnnualHistory(data.klineRows || [],
-        data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date, data.quote),
+        indexQuoteSession(sym, data.assetType, data.quote) ?? (data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date), data.quote),
     } : data;
     const overseas = overseasMarket(sym);
     const validTabs = tabsForAssetType(snapshot?.assetType || route?.assetType || 'stock', sym);
