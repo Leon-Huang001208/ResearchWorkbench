@@ -214,14 +214,14 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
     (
         "tushare",
         "Tushare",
-        "legacy",
+        "datahub",
         "professional",
         "api_key",
         ["TUSHARE_TOKEN"],
-        ["tushare"],
+        [],
         ["A股"],
         "possibly_metered",
-        "旧多源行情适配器中的来源，积分与权限影响覆盖。",
+        "纯 HTTP 接口接入 A 股证券目录、交易日历、原始日线与财务指标（积分与权限影响覆盖）。",
     ),
     (
         "yahoo",
@@ -418,14 +418,26 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
     (
         "tavily",
         "Tavily",
-        "legacy",
+        "datahub",
         "search",
         "api_key",
         ["TAVILY_API_KEY"],
         [],
         ["公开网页"],
         "possibly_metered",
-        "旧网页搜索 Provider，尚未接入 DataHub 业务工具。",
+        "联网搜索 Provider，支持面向 AI 的英文/全球实时网页与研报检索。",
+    ),
+    (
+        "bocha",
+        "博查搜索",
+        "datahub",
+        "search",
+        "api_key",
+        ["BOCHA_API_KEY"],
+        [],
+        ["公开网页", "中文资讯"],
+        "possibly_metered",
+        "联网搜索 Provider，支持中文财经新闻与公开网页检索。",
     ),
     (
         "bing",
@@ -437,7 +449,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         [],
         ["公开网页"],
         "possibly_metered",
-        "旧网页搜索 Provider，尚未接入 DataHub 业务工具。",
+        "旧网页搜索占位项（微软独立 Bing Search API 已停服，仅保留历史凭据清理兼容）。",
     ),
     (
         "mysql",
@@ -899,7 +911,11 @@ BINDING_SPECS = {
             ],
         ),
     ],
-    "search_web": [("tavily", ["web_search"]), ("bing", ["web_search"])],
+    "search_web": [
+        ("bocha", ["web_search"]),
+        ("tavily", ["web_search"]),
+        ("bing", ["web_search"]),
+    ],
     "database_schema": [("mysql", ["databases", "tables", "columns"])],
     "table_query": [("mysql", ["single_table_select"])],
     "quant_factor_data": [
@@ -942,6 +958,9 @@ INTEGRATED = {
     "zhiqiu_wechat",
     "zhiqiu_transcript",
     "gsdatabase",
+    "tushare",
+    "tavily",
+    "bocha",
 }
 DISABLED = {"szse", "cninfo"}
 IMPLEMENTED_BINDINGS = {
@@ -986,6 +1005,12 @@ IMPLEMENTED_BINDINGS = {
     ("cls", "search_news"),
     ("mysql", "quant_factor_data"),
     ("gsdatabase", "quant_factor_data"),
+    ("tushare", "search_assets"),
+    ("tushare", "trading_calendar"),
+    ("tushare", "market_bars"),
+    ("tushare", "financials"),
+    ("tavily", "search_web"),
+    ("bocha", "search_web"),
 }
 BINDING_ASSETS = {
     ("baostock", "financials"): ["股票"],
@@ -1058,6 +1083,23 @@ BINDING_SEMANTICS = {
             "adjustments": ["none"],
             "historical_point_in_time": False,
             "units": {"unit_nav": "currency/share", "cumulative_nav": "currency/share"},
+        },
+    },
+    ("tushare", "market_bars"): {
+        "daily": {
+            "frequencies": ["daily"],
+            "adjustments": ["none"],
+            "historical_point_in_time": False,
+            "currency": "CNY",
+            "query_defaults": {"frequency": "daily", "adjustment": "none"},
+            "units": {
+                "open": "currency_per_share",
+                "high": "currency_per_share",
+                "low": "currency_per_share",
+                "close": "currency_per_share",
+                "volume": "share",
+                "turnover": "currency",
+            },
         },
     },
     ("wind", "market_bars"): {
@@ -1193,6 +1235,7 @@ def build_catalog(
                 "zhiqiu_wechat",
                 "zhiqiu_transcript",
                 "tavily",
+                "bocha",
                 "bing",
                 "mysql",
                 "gsdatabase",
@@ -1265,7 +1308,7 @@ def build_catalog(
         for priority, (source_id, datasets) in enumerate(candidates, 1):
             source = by_source[source_id]
             implemented = source_id in INTEGRATED and (
-                source_id not in {"tinysoft", "akshare", "wind", "baostock"}
+                source_id not in {"tinysoft", "akshare", "wind", "baostock", "tushare"}
                 or (source_id, capability_id) in IMPLEMENTED_BINDINGS
             )
             bindings.append(

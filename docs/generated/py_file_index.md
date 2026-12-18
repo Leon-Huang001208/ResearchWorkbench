@@ -6324,6 +6324,64 @@ Functions:
 - `fetch_stock`
 
 
+## `app/research_web/datahub/providers_tushare.py`
+
+Module docstring:
+> Pure-HTTP Tushare Pro DataHub provider (no third-party tushare SDK required).
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `providers`
+- `re`
+- `typing`
+
+Functions:
+- `_normalize_ts_code`
+- `_format_ts_date`
+- `_parse_ts_date`
+- `_validate_date_bounds`
+- `validate_supported_query`
+  - Validate whether a BusinessQuery falls within the reviewed Tushare HTTP boundary.
+- `_post_tushare`
+- `fetch`
+  - Execute a validated Tushare Pro HTTP query.
+- `probe`
+  - Verify a Tushare Pro token with a minimal single-day trade_cal call.
+
+
+## `app/research_web/datahub/providers_web_search.py`
+
+Module docstring:
+> Pure-HTTP web search providers for DataHub `search_web` (Tavily & Bocha).
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `math`
+- `providers`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_safe_http_url`
+- `validate_supported_query`
+  - Validate a `search_web` BusinessQuery and return `(cleaned_query, limit)`.
+- `_post_json`
+- `fetch`
+  - Execute a `search_web` query against Tavily or Bocha.
+- `probe`
+  - Verify a Tavily or Bocha API key with a bounded single-result probe.
+
+
 ## `app/research_web/datahub/providers_wgc.py`
 
 Module docstring:
@@ -31166,12 +31224,15 @@ Classes:
 - `LocalConnectionConfigStore`
   - Zero-server-secret per-source local credential store under ~/.rwb-bridge/connections/.
   - methods: __init__, _check_dir_safe, _ensure_dir, _path_for, _read_raw, _write_raw, _redact_record, get_summary, list_summaries, read_secret_record, read_single_secret, save, delete
+- `_NoRedirectHandler`
+  - Refuse HTTP 3xx redirects so outbound API tokens are never forwarded to another host.
+  - methods: redirect_request
 - `_LocalBridgeConnectionAdapter`
   - In-memory connection store adapter letting rwb-mode providers read local bridge secrets.
   - methods: __init__, read_source_secret, read_mysql_connection, read_accounts, __getattr__
 - `LocalExecutor`
   - Executes DataHub BusinessQuery payloads and read-only reports tasks locally.
-  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_prefs_get, execute_prefs_set, execute_prefs_pick_dir, execute_self_update, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
+  - methods: __init__, reports_mount_info, detect_sources, _detect_rwb_sources, _wind_standalone_ready, _detect_standalone_sources, diagnose_sources, execute, execute_prefs_get, execute_prefs_set, execute_prefs_pick_dir, execute_self_update, execute_config_list, execute_config_save, execute_config_delete, _probe_mcp_endpoint, _probe_ths, _probe_tushare, _probe_web_search, _probe_gsdatabase, _probe_mysql, execute_source_probe, _require_reports_root, _resolve_reports_target, execute_reports_list, execute_reports_read, _execute_rwb, _execute_standalone, _execute_tushare_standalone, _execute_web_search_standalone, _execute_mysql_standalone, _execute_mcp_standalone, _execute_gsdatabase_standalone, _execute_ths_standalone, _execute_zhiqiu_standalone, _execute_commercial_http_standalone, _execute_akshare_standalone, _execute_baostock_standalone, _execute_tinysoft_standalone, _execute_windpy_standalone, _execute_eastmoney_fund_standalone, _execute_cls_standalone
 - `BridgeHTTPClient`
   - Pure-stdlib HTTPS long-poll client authenticated with a user's Bearer PAT.
   - methods: __init__, _get, get_json, _post_json, poll, confirm, submit_result, disconnect
@@ -31216,6 +31277,9 @@ Functions:
 - `_clean_secret_field`
 - `_protect_windows_bridge_path`
   - Apply fail-closed protected NTFS DACL (current user, SYSTEM, Administrators) via stdlib ctypes.
+- `_safe_http_url`
+- `_safe_float_scaled`
+- `_format_tushare_date`
 - `_http_json_request`
 - `_parse_mcp_json_payload`
 - `run_once`
