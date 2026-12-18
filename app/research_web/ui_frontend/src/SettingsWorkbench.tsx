@@ -5627,7 +5627,6 @@ function DataSourceInlineEditor({
   bridgeConnected = true,
   onBridgeSave,
   onBridgeProbe,
-  onOpenBridgeSetup,
 }: {
   source: DataSourceRecord;
   configuration: Record<string, unknown> | null;
@@ -5638,7 +5637,6 @@ function DataSourceInlineEditor({
   bridgeConnected?: boolean;
   onBridgeSave?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onBridgeProbe?: (sourceId: string, mode: 'probe' | 'verify') => Promise<void> | void;
-  onOpenBridgeSetup?: () => void;
 }) {
   const cfg = configuration || {};
   const isConfigLoading = configuration === null;
@@ -5713,60 +5711,43 @@ function DataSourceInlineEditor({
   const renderFormRows = () => {
     if (source.id === 'wind') {
       return (
-        <>
-          <div className="rwb-sp-row">
-            <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-title">接入偏好</span>
-              <span className="rwb-sp-row-desc">
-                {bridgeMode
-                  ? '复用你本机已登录的 Wind 终端会话（需保持「本机连接」在线）。'
-                  : '复用本机已登录 Wind 会话，选择后自动保存。'}
-              </span>
-            </div>
-            <div className="rwb-sp-row-control">
-              {isConfigLoading && !windAdapter ? (
-                <span className="rwb-sp-select-skeleton" aria-busy="true">
-                  读取中…
-                </span>
-              ) : (
-                <SettingsSelect
-                  id="wind-adapter-select"
-                  name="preferred_adapter_ui"
-                  label="接入偏好"
-                  value={windAdapter || 'auto'}
-                  options={WIND_ADAPTER_OPTIONS}
-                  onChange={(nextValue) => {
-                    if (bridgeMode && !bridgeConnected) {
-                      setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
-                      return;
-                    }
-                    setWindAdapter(nextValue);
-                    if (bridgeMode && onBridgeSave) {
-                      void onBridgeSave('wind', { preferred_adapter: nextValue });
-                    } else {
-                      void onSaveConnectionSilent?.('wind', { preferred_adapter: nextValue });
-                    }
-                  }}
-                />
-              )}
-            </div>
+        <div className="rwb-sp-row">
+          <div className="rwb-sp-row-copy">
+            <span className="rwb-sp-row-title">接入偏好</span>
+            <span className="rwb-sp-row-desc">
+              {bridgeMode
+                ? '复用你本机已登录的 Wind 终端会话（需保持「本机连接」在线）。'
+                : '复用本机已登录 Wind 会话，选择后自动保存。'}
+            </span>
           </div>
-          {onOpenBridgeSetup ? (
-            <div className="rwb-sp-row">
-              <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-title">本机终端与数据桥</span>
-                <span className="rwb-sp-row-desc">
-                  在装有 Wind 终端的 Windows / macOS 电脑上运行数据桥即可接入个人 WindPy 额度。
-                </span>
-              </div>
-              <div className="rwb-sp-row-control">
-                <Button variant="secondary" size="sm" onClick={onOpenBridgeSetup}>
-                  接入指引
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </>
+          <div className="rwb-sp-row-control">
+            {isConfigLoading && !windAdapter ? (
+              <span className="rwb-sp-select-skeleton" aria-busy="true">
+                读取中…
+              </span>
+            ) : (
+              <SettingsSelect
+                id="wind-adapter-select"
+                name="preferred_adapter_ui"
+                label="接入偏好"
+                value={windAdapter || 'auto'}
+                options={WIND_ADAPTER_OPTIONS}
+                onChange={(nextValue) => {
+                  if (bridgeMode && !bridgeConnected) {
+                    setBridgeInlineNotice('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。');
+                    return;
+                  }
+                  setWindAdapter(nextValue);
+                  if (bridgeMode && onBridgeSave) {
+                    void onBridgeSave('wind', { preferred_adapter: nextValue });
+                  } else {
+                    void onSaveConnectionSilent?.('wind', { preferred_adapter: nextValue });
+                  }
+                }}
+              />
+            )}
+          </div>
+        </div>
       );
     }
 
@@ -6204,7 +6185,7 @@ function DataSourceInlineEditor({
           if (bridgeMode) {
             event.preventDefault();
             if (!bridgeConnected) {
-              setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+              setBridgeInlineNotice('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。');
               return;
             }
             const payload = buildBridgePayload();
@@ -6229,7 +6210,7 @@ function DataSourceInlineEditor({
                 disabled={busy}
                 onClick={() => {
                   if (bridgeMode && !bridgeConnected) {
-                    setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                    setBridgeInlineNotice('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。');
                     setConfirmingRemove(false);
                     return;
                   }
@@ -6263,7 +6244,7 @@ function DataSourceInlineEditor({
                     disabled={busy}
                     onClick={() => {
                       if (bridgeMode && !bridgeConnected) {
-                        setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                        setBridgeInlineNotice('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。');
                         return;
                       }
                       setConfirmingRemove(true);
@@ -6287,7 +6268,7 @@ function DataSourceInlineEditor({
                       bridgeMode
                         ? () => {
                             if (!bridgeConnected) {
-                              setBridgeInlineNotice('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。');
+                              setBridgeInlineNotice('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。');
                               return;
                             }
                             setBridgeInlineNotice('');
@@ -6371,7 +6352,6 @@ function DataSourcesSettingsTab({
   bridgeConnected = true,
   onBridgeSave,
   onBridgeProbe,
-  onOpenBridgeSetup,
 }: {
   connections: NonNullable<SettingsWorkbenchProps['connections']>;
   selectedConnectionId?: string;
@@ -6387,7 +6367,6 @@ function DataSourcesSettingsTab({
   bridgeConnected?: boolean;
   onBridgeSave?: (sourceId: string, payload: Record<string, unknown>) => Promise<void> | void;
   onBridgeProbe?: (sourceId: string, mode: 'probe' | 'verify') => Promise<void> | void;
-  onOpenBridgeSetup?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [showPlanned, setShowPlanned] = useState(false);
@@ -6514,7 +6493,6 @@ function DataSourcesSettingsTab({
             bridgeConnected={bridgeConnected}
             onBridgeSave={onBridgeSave}
             onBridgeProbe={onBridgeProbe}
-            onOpenBridgeSetup={onOpenBridgeSetup}
           />
         ) : null}
       </div>
@@ -6574,7 +6552,6 @@ function DataSourcesSettingsTab({
             bridgeConnected={bridgeConnected}
             onBridgeSave={onBridgeSave}
             onBridgeProbe={onBridgeProbe}
-            onOpenBridgeSetup={onOpenBridgeSetup}
           />
         ) : null}
       </div>
@@ -6914,7 +6891,7 @@ function UnifiedBridgeDataSourcesView({
 
   const handleBridgeSave = async (sourceId: string, payload: Record<string, unknown>) => {
     if (!bridgeConnected) {
-      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      notify('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。', 'warning');
       setSetupOpen(true);
       return;
     }
@@ -6943,7 +6920,7 @@ function UnifiedBridgeDataSourcesView({
         const code = body.error?.code || '';
         const text =
           code === 'local_data_bridge_offline' || code === 'bridge_device_offline'
-            ? '请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。'
+            ? '请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。'
             : code === 'bridge_upgrade_required'
               ? '当前电脑客户端版本较旧，请点击顶部「管理本机」升级至最新版。'
               : body.error?.message || '本机保存配置失败，请重试。';
@@ -6974,7 +6951,7 @@ function UnifiedBridgeDataSourcesView({
 
   const handleBridgeRemove = async (sourceId: string) => {
     if (!bridgeConnected) {
-      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      notify('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。', 'warning');
       setSetupOpen(true);
       return;
     }
@@ -6998,7 +6975,7 @@ function UnifiedBridgeDataSourcesView({
         error?: { code?: string; message?: string };
       };
       if (!res.ok) {
-        notify(body.error?.message || '清除本机配置失败，请确认数据桥在线。', 'error');
+        notify(body.error?.message || '清除本机配置失败，请确认本机连接在线。', 'error');
         return;
       }
       setSelectedConfig({ source_id: sourceId, configured: false, secret_configured: false });
@@ -7025,7 +7002,7 @@ function UnifiedBridgeDataSourcesView({
 
   const handleBridgeProbe = async (sourceId: string, mode: 'probe' | 'verify') => {
     if (!bridgeConnected) {
-      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      notify('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。', 'warning');
       setSetupOpen(true);
       return;
     }
@@ -7070,7 +7047,7 @@ function UnifiedBridgeDataSourcesView({
 
   const handleRefreshAll = () => {
     if (!bridgeConnected) {
-      notify('请先在本机启动数据桥客户端（凭据仅保存于你的电脑）。', 'warning');
+      notify('请先点击顶部「连接我的电脑」完成本机连接（账号仅保存于你的电脑）。', 'warning');
     }
     void loadSources();
   };
@@ -7111,7 +7088,6 @@ function UnifiedBridgeDataSourcesView({
       bridgeConnected={bridgeConnected}
       onBridgeSave={handleBridgeSave}
       onBridgeProbe={handleBridgeProbe}
-      onOpenBridgeSetup={() => setSetupOpen(true)}
       topSlot={
         <LocalBridgeStatusBar
           required
@@ -9351,7 +9327,6 @@ export function SettingsWorkbench({
                       busy={busy}
                       onSaveConnectionSilent={onSaveConnectionSilent}
                       onRemoveConnection={onRemoveConnection}
-                      onOpenBridgeSetup={account ? () => setAdminBridgeSetupOpen(true) : undefined}
                       topSlot={
                         account ? (
                           <LocalBridgeStatusBar
