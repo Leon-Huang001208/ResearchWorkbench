@@ -620,6 +620,7 @@ export interface AssetTopicTab {
 }
 
 export interface AssetWatchlistItem {
+  storedSymbol?: string;
   pinyinAbbr?: string;
   navigationUnavailable?: string;
   id?: string;

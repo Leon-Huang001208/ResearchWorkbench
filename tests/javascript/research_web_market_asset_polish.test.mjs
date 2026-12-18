@@ -887,6 +887,75 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     assert.deepEqual(await filterMembers('apple'), ['AAPL.US']);
     assertPreview('AAPL.US');
 
+    // The quote view uses one canonical symbol, while the manager edits distinct saved keys.
+    const rawItems = ['700.HK', '0700.HK', '00700.HK'].map(asset => ({ asset, name: '腾讯控股', asset_type: 'stock' }));
+    const legacyRows = assetWorkspaceModel({ assetState: { watchlists: [{ id: 'main', name: '旧组', items: rawItems }] } }).watchlistItems;
+    assert.deepEqual(legacyRows.map(row => row.symbol), ['00700.HK', '00700.HK', '00700.HK']);
+    const removed = [], reordered = [];
+    const paintGroup = watchlistItems => wb.paint({ ...baseShell, assets: {
+      section: 'assets', landingMode: 'watchlist', accountNamespace: 'u1', symbol: '', assetIdentity: '',
+      activeTopic: 'overview', topicTabs: [], watchlists: [{ id: 'main', name: '旧组' }], watchlistItems,
+      onRemoveWatchlistItem: async (id, code) => { removed.push([id, code]); },
+      onReorderWatchlistItems: async (id, codes) => { reordered.push([id, codes]); },
+    } });
+    paintGroup(legacyRows.slice(0, 1));
+    await flush();
+    container.querySelector('.asset-wl-group-btn').click();
+    await flush();
+    container.querySelector('.asset-wl-del-btn').click();
+    await flush();
+    assert.deepEqual(removed.shift(), ['main', '700.HK']);
+    paintGroup([...legacyRows, { listId: 'main', listName: '旧组', symbol: 'AAPL.US', name: '苹果' }]);
+    await flush();
+    const quoteRows = container.querySelectorAll('.asset-wl-row');
+    assert.equal(quoteRows.length, 2);
+    const displayOrder = Array.from(quoteRows, row => row.getAttribute('data-watchlist-symbol'));
+    assert.deepEqual([...displayOrder].sort(), ['00700.HK', 'AAPL.US']);
+    const startDrag = new env.FakeEvent('dragstart', { bubbles: true });
+    startDrag.dataTransfer = { setData() {} };
+    quoteRows[1].dispatchEvent(startDrag);
+    await flush();
+    quoteRows[0].dispatchEvent(new env.FakeEvent('drop', { bubbles: true, cancelable: true }));
+    await flush();
+    const expectedOrder = displayOrder.reverse().flatMap(code => code === '00700.HK' ? ['700.HK', '0700.HK', '00700.HK'] : [code]);
+    assert.deepEqual(reordered.shift(), ['main', expectedOrder]);
+    const chooseRecord = container.querySelector('[data-watchlist-symbol="00700.HK"] .asset-wl-del-btn');
+    chooseRecord.click();
+    await flush();
+    assert.deepEqual(removed, []);
+    assert.match(chooseRecord.getAttribute('title'), /板块管理.*选择/);
+    assert.equal(chooseRecord.getAttribute('aria-label'), chooseRecord.getAttribute('title'));
+    assert.deepEqual(Array.from(env.doc.querySelectorAll('.asset-wl-mgr-code'), row => row.textContent), ['700.HK', '0700.HK', '00700.HK', 'AAPL.US']);
+    env.doc.querySelectorAll('.asset-wl-mgr-stock')[1].click();
+    await flush();
+    env.doc.querySelector('.asset-wl-mgr-rail-btn').click();
+    await flush();
+    assert.deepEqual(reordered, [['main', ['0700.HK', '700.HK', '00700.HK', 'AAPL.US']]]);
+    env.doc.querySelector('.asset-wl-mgr-tools-right button').click();
+    await flush();
+    assert.deepEqual(removed, [['main', '0700.HK']]);
+
+    // The detail star also represents membership, not a choice of a particular saved key.
+    removed.length = 0;
+    wb.paint({ ...baseShell, assets: {
+      section: 'assets', accountNamespace: 'u1', symbol: '00700.HK', assetIdentity: '00700.HK',
+      assetName: '腾讯控股', activeTopic: 'overview', topicTabs: [],
+      watchlists: [{ id: 'main', name: '旧组' }, { id: 'single', name: '单条' }],
+      watchlistItems: [...legacyRows, { ...legacyRows[0], listId: 'single', listName: '单条' }],
+      onRemoveWatchlistItem: async (id, code) => { removed.push([id, code]); },
+    } });
+    await flush();
+    container.querySelector('.asset-star-btn').click();
+    await flush();
+    const starItems = container.querySelectorAll('.asset-star-pop-item');
+    starItems[0].click();
+    await flush();
+    assert.deepEqual(removed, []);
+    assert.match(container.querySelector('.asset-star-popover').textContent, /板块管理/);
+    starItems[1].click();
+    await flush();
+    assert.deepEqual(removed, [['single', '700.HK']]);
+
     // Detail view with listDrawerOpen + corrupt localStorage on 600519.SH
     wb.paint({
       ...baseShell,

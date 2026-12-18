@@ -507,7 +507,16 @@ export function createAssetPageBridge({
   const handleF9ToggleWatchlist = async ({ watchlistId = '', asset = '', name = '', remove = false } = {}) => {
     const sym = normalizeAssetSymbol(asset);
     if (!sym) return false;
+    const removingHK = remove && watchlistId && /^\d{1,5}\.HK$/.test(sym);
+    const conflictMessage = '该港股在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。';
     try {
+      if (removingHK) {
+        const group = getF9Watchlists().find(list => list.id === watchlistId);
+        if (group?.items?.filter(item => item?.asset_type === 'stock' && item.asset === sym).length > 1) {
+          notify?.(conflictMessage);
+          return false;
+        }
+      }
       if (remove && watchlistId) {
         await api.request(
           `/watchlists/${encodeURIComponent(watchlistId)}/items/${encodeURIComponent(sym)}`,
@@ -529,6 +538,7 @@ export function createAssetPageBridge({
       return true;
     } catch (err) {
       safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
+      if (removingHK && err?.status === 409) notify?.(conflictMessage);
       return false;
     }
   };
