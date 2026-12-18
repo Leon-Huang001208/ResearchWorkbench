@@ -69,7 +69,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -180,7 +180,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -238,8 +238,8 @@
       "example": "{\n  \"name\": \"get_trading_calendar\",\n  \"arguments\": {\n    \"request_id\": \"trading-cal-001\",\n    \"market\": \"CN\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-31\"\n  }\n}"
     },
     "get_stock_quote": {
-      "summary": "获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
-      "overview": "获取港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+      "summary": "获取北交所普通股标准报价（显式 920xxx.BJ）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+      "overview": "获取北交所普通股标准报价（显式 920xxx.BJ）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。 北交所股票请传完整代码，例如 920185.BJ。不从裸码推断市场，899xxx.BJ 指数不属于股票。",
       "parameters": [
         {
           "name": "request_id",
@@ -331,7 +331,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -405,8 +405,8 @@
       "example": "{\n  \"name\": \"get_stock_quote\",\n  \"arguments\": {\n    \"request_id\": \"stock-quote-001\",\n    \"assets\": [\n      \"600519.SH\"\n    ],\n    \"fields\": [\n      \"price\",\n      \"change_pct\"\n    ]\n  }\n}"
     },
     "get_stock_kline": {
-      "summary": "获取沪深 A 股（支持 none/qfq/hfq）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。",
-      "overview": "获取沪深 A 股（支持 none/qfq/hfq）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。",
+      "summary": "获取沪深 A 股（支持 none/qfq/hfq）、北交所股票（显式 920xxx.BJ）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。",
+      "overview": "获取沪深 A 股（支持 none/qfq/hfq）、北交所股票（显式 920xxx.BJ）、港股或美股历史日 K 线，及新浪/腾讯近端日线样本。 具体数据源与凭据约束见下方「底层已接入数据源」。 北交所股票请传完整代码，例如 920185.BJ。不从裸码推断市场，899xxx.BJ 指数不属于股票。北交所复权方式、币种和成交量单位以来源声明为准，不能套用沪深日线口径。",
       "parameters": [
         {
           "name": "request_id",
@@ -519,7 +519,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -625,8 +625,8 @@
       "example": "{\n  \"name\": \"get_stock_kline\",\n  \"arguments\": {\n    \"request_id\": \"stock-kline-001\",\n    \"asset\": \"600519.SH\",\n    \"start_date\": \"2026-01-01\",\n    \"end_date\": \"2026-01-31\",\n    \"adjustment\": \"qfq\"\n  }\n}"
     },
     "get_stock_profile": {
-      "summary": "获取境内及港美上市公司档案，经营要点仅限境内。",
-      "overview": "获取境内及港美上市公司档案，经营要点仅限境内。",
+      "summary": "获取境内及港美上市公司档案。北交所仅支持显式 920xxx.BJ 的公司概况，经营要点限沪深。",
+      "overview": "获取境内及港美上市公司档案。北交所仅支持显式 920xxx.BJ 的公司概况，经营要点限沪深。 具体数据源与凭据约束见下方「底层已接入数据源」。 北交所股票请传完整代码，例如 920185.BJ。不从裸码推断市场，899xxx.BJ 指数不属于股票。",
       "parameters": [
         {
           "name": "request_id",
@@ -662,7 +662,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -769,7 +769,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -924,7 +924,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1018,7 +1018,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1112,7 +1112,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1218,7 +1218,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1326,7 +1326,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1404,7 +1404,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1532,7 +1532,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1678,7 +1678,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1713,7 +1713,7 @@
     },
     "get_index_quote": {
       "summary": "获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。",
-      "overview": "获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。",
+      "overview": "获取沪深/全球单个指数最新快照、沪深指数分时（begin/end），或 core-v1/terminal-v2/global-v1 指数看板集合。 具体数据源与凭据约束见下方「底层已接入数据源」。 在 HTTP 请求的 scope=market 下，指数看板集合和 HSI、DJI、SP500 等 global-v1 单指数普通报价默认只读缓存。缺少快照时返回 not_loaded。要重新取数，请设置 refresh=true。HTTP 重试时省略或更换顶层 call_id，MCP 重试时更换 request_id，避免复用上次结果。指定 fields 或 indexes 的指标查询不适用上述单指数报价缓存规则。",
       "parameters": [
         {
           "name": "request_id",
@@ -1791,7 +1791,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -1957,7 +1957,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2097,7 +2097,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2249,7 +2249,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2369,7 +2369,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2537,7 +2537,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2651,7 +2651,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2772,7 +2772,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -2880,7 +2880,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3040,7 +3040,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3169,7 +3169,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3262,7 +3262,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3376,7 +3376,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3491,7 +3491,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3625,7 +3625,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3759,7 +3759,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3888,7 +3888,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -3960,7 +3960,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4059,7 +4059,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4130,7 +4130,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4248,7 +4248,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4334,7 +4334,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4420,7 +4420,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4506,7 +4506,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4592,7 +4592,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4698,7 +4698,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4784,7 +4784,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4848,7 +4848,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -4968,7 +4968,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -5159,7 +5159,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -5280,7 +5280,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -5443,7 +5443,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
@@ -5578,7 +5578,7 @@
           "name": "id",
           "type": "string",
           "unit": "查询 ID",
-          "description": "经 DataHub 冻结后的查询标识；HTTP 直接返回 rows，MCP 用 rwb_datahub_status 读取。"
+          "description": "MCP 返回 id，用 rwb_datahub_status(query_id=id) 读取快照。HTTP 成功响应直接提供 query_id、dataset_id 和 rows。"
         },
         {
           "name": "manifest.fields",
