@@ -709,3 +709,211 @@ def test_official_directory_rejects_ambiguous_or_partial_data():
     payload["data"] = payload["data"][:1]
     with pytest.raises(ValueError, match="incomplete_official_directory"):
         parse_directory("HK", json.dumps(payload))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,priority", [("HK.stock", False), ("US.stock", False), ("US.stock", True)]
+)
+@pytest.mark.parametrize(
+    "error", ["gjresearch_data_access_denied", "gjresearch_credential_missing", "timeout", "empty"]
+)
+async def test_gj_refresh_authorization_scope(account, monkeypatch, key, priority, error):
+    directory, conn = account
+    clock = [100.0]
+    readers = []
+
+    def reader(prefer=priority, root=conn.root, table=key):
+        part = gj.GJDirectory(root, table, conn, priority=prefer)
+        part.clock = lambda: clock[0]
+        readers.append(part)
+        return part
+
+    other = conn.root / "other"
+    other.mkdir()
+    target = reader()
+    opposite = not priority if key == "US.stock" else priority
+    sibling = reader(opposite)
+    warm = reader()
+    racing = reader(opposite)
+    separate = reader(root=other)
+    independent = reader(False, table="HK.index")
+    started, release = asyncio.Event(), asyncio.Event()
+    original = gj.providers.fetch
+
+    async def fetch(query, **kwargs):
+        if any(asyncio.current_task() is item.task for item in directory.partitions.values()):
+            raise TimeoutError
+        if asyncio.current_task() is racing.task:
+            started.set()
+            await release.wait()
+        if asyncio.current_task() is target.task and clock[0] > 100:
+            if error == "timeout":
+                raise TimeoutError
+            if error == "empty":
+                return page(gj.TABLES[key][0], [], total_rows=1)
+            return Result(limitations=[error])
+        return await original(query, **kwargs)
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+
+    def visible(part):
+        return bool(part.snapshot(refresh=False)["items"])
+
+    try:
+        for part in (target, sibling, separate, independent):
+            part.snapshot()
+            await part.wait()
+            assert visible(part)
+        assert visible(warm)
+        clock[0] += TTL + 1
+        racing.snapshot()
+        await asyncio.wait_for(started.wait(), 2)
+        assert target.snapshot()["status"] == "stale"
+        await target.wait()
+        transient = error in ("timeout", "empty")
+        for part in (target, warm, reader(), sibling):
+            assert visible(part) is transient
+        assert visible(separate) and visible(independent)
+        if not transient:
+            assert target.snapshot()["failure_code"] == "asset_directory_unauthorized"
+            assert not target.active
+            assert not warm.offline_snapshot()["items"]
+            assert not directory.search("阿里巴巴", market=key[:2], asset_type="stock")["items"]
+            await directory.close()
+        release.set()
+        await racing.wait()
+        assert visible(racing) is transient
+        assert visible(reader()) is transient
+        recovered = reader()
+        recovered.snapshot()
+        await recovered.wait()
+        assert visible(recovered) and visible(reader())
+        if key == "US.stock":
+            assert visible(reader(opposite)) is transient
+    finally:
+        release.set()
+        await asyncio.gather(directory.close(), *(part.close() for part in readers))
+
+
+@pytest.mark.asyncio
+async def test_gj_epoch_write_failure_and_unsafe_marker_hide_cache(account, monkeypatch):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "HK.stock", conn)
+    warm = gj.GJDirectory(conn.root, "HK.stock", conn)
+    try:
+        part.snapshot()
+        await part.wait()
+        assert warm.snapshot(refresh=False)["items"]
+        part.clock = lambda: 10**10
+
+        async def denied(*args, **kwargs):
+            return Result(limitations=["gjresearch_data_access_denied"])
+
+        original_replace = gj.os.replace
+
+        def no_replace(src, dst, **kwargs):
+            if dst == "epoch":
+                raise OSError("synthetic rename failure")
+            return original_replace(src, dst, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(gj.providers, "fetch", denied)
+            patch.setattr(gj.os, "replace", no_replace)
+            assert part.snapshot()["status"] == "stale"
+            await part.wait()
+        for candidate in (warm, part, gj.GJDirectory(conn.root, "HK.stock", conn)):
+            assert candidate.snapshot(refresh=False)["status"] == "unavailable"
+        (marker,) = conn.root.glob(".gj-directory-*/epoch")
+        assert len(list(marker.parent.glob("pending-*"))) == 1
+        assert not warm.snapshot()["items"]
+        await warm.wait()
+        assert warm.snapshot(refresh=False)["items"]
+        marker.unlink()
+        assert not warm.snapshot(refresh=False)["items"]
+        marker.symlink_to(part.root / "index.json")
+        assert warm.snapshot()["status"] == "unavailable"
+        assert not warm.active
+    finally:
+        await asyncio.gather(directory.close(), part.close(), warm.close())
+
+
+@pytest.mark.asyncio
+async def test_gj_delayed_denial_only_invalidates_original_configuration(account, monkeypatch):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "HK.stock", conn)
+    other = gj.GJDirectory(conn.root, "HK.stock", conn)
+    try:
+        part.snapshot()
+        await part.wait()
+        part.clock = lambda: 10**10
+        old_scope = gj._revision(conn, "HK.stock")
+
+        async def denied(*args, **kwargs):
+            conn.configuration_revision = lambda source: [2]
+            return Result(limitations=["gjresearch_data_access_denied"])
+
+        with monkeypatch.context() as patch:
+            patch.setattr(gj.providers, "fetch", denied)
+            assert part.snapshot()["items"]
+            await part.wait()
+        assert not other.snapshot(refresh=False)["items"]
+        assert not (conn.root / f'.gj-directory-{gj._revision(conn,"HK.stock")}').exists()
+        conn.configuration_revision = lambda source: [1]
+        assert gj._revision(conn, "HK.stock") == old_scope
+        assert not other.snapshot(refresh=False)["items"]
+    finally:
+        await asyncio.gather(directory.close(), part.close(), other.close())
+
+
+@pytest.mark.asyncio
+async def test_gj_first_denial_recovers_without_legacy_fingerprint(account, monkeypatch):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "US.stock", conn, priority=True)
+    clock = [100.0]
+    part.clock = lambda: clock[0]
+    try:
+
+        async def denied(*args, **kwargs):
+            return Result(limitations=["gjresearch_data_access_denied"])
+
+        with monkeypatch.context() as patch:
+            patch.setattr(gj.providers, "fetch", denied)
+            part.snapshot()
+            await part.wait()
+            assert part.snapshot()["failure_code"] == "asset_directory_unauthorized"
+            assert not part.active
+        clock[0] += 31
+        assert not part.snapshot()["items"]
+        await part.wait()
+        assert part.snapshot(refresh=False)["items"]
+        revisions = iter([[1], [2]])
+        conn.configuration_revision = lambda source: next(revisions)
+        assert part.snapshot(refresh=False)["items"]
+        assert next(revisions) == [2]
+    finally:
+        await asyncio.gather(directory.close(), part.close())
+
+
+@pytest.mark.asyncio
+async def test_gj_short_write_never_publishes_staging(account, monkeypatch):
+    directory, conn = account
+    part = gj.GJDirectory(conn.root, "HK.stock", conn)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(gj.os, "write", lambda fd, data: 0)
+            assert part.snapshot()["status"] == "unavailable"
+            assert not part.active
+        part.snapshot()
+        await part.wait()
+        assert part.snapshot(refresh=False)["items"]
+        part.clock = lambda: 10**10
+        with monkeypatch.context() as patch:
+            patch.setattr(gj.os, "write", lambda fd, data: 0)
+            assert part.snapshot()["status"] == "stale"
+            await part.wait()
+        assert part.snapshot(refresh=False)["items"]
+        assert not list(conn.root.glob(".gj-directory-*/pending-*"))
+        assert not list(conn.root.glob(".gj-directory-*/staging-*"))
+    finally:
+        await asyncio.gather(directory.close(), part.close())

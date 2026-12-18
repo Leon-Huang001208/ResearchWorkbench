@@ -319,13 +319,16 @@ class AssetDirectory:
             self.retry_at = self.clock() + 30
             log.warning("asset_directory_load_failed", error_type=type(exc).__name__)
 
+    def _snapshot_revision(self, refresh):
+        return self.fingerprint()
+
     def snapshot(self, *, refresh=True) -> dict:
         """Internal authorized view. Only ranked, detached hits may leave this account."""
         active = self.task is not None and not self.task.done()
         try:
             if self.closed:
                 raise ValueError("asset_directory_closed")
-            revision = self.fingerprint()
+            revision = self._snapshot_revision(refresh)
         except Exception as exc:  # noqa: BLE001 - any authorization failure hides the cache
             self.record = self.revision = None
             log.warning("asset_directory_authorization_failed", error_type=type(exc).__name__)

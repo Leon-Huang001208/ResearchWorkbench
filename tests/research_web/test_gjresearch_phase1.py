@@ -431,3 +431,46 @@ def test_snapshot_reports_close_and_missing_fields():
     assert result.rows[0]["price"] == 22 and result.rows[0]["trade_date"] == stamp
     assert result.rows[0]["change_pct"] == pytest.approx(10)
     assert result.metadata["realtime"] is False
+
+
+def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
+    import httpx
+
+    query = BusinessQuery(
+        capability="external_data",
+        source=SOURCE,
+        parameters={"dataset": "data_query", "arguments_json": "{}"},
+    )
+    connections = Mock(read_source_secret=Mock(return_value="fixture"))
+
+    def status(code, url=gj.ENDPOINT):
+        request = httpx.Request("POST", url)
+        return httpx.HTTPStatusError(
+            "fixture", request=request, response=httpx.Response(code, request=request)
+        )
+
+    denied = "gjresearch_data_access_denied"
+    failed = "gjresearch_request_failed"
+    for failure, expected in [
+        (status(401), "gjresearch_credential_missing"),
+        (status(403), denied),
+        (ExceptionGroup("wrapped", [ExceptionGroup("nested", [status(403)])]), denied),
+        (ExceptionGroup("mixed", [status(403), TimeoutError()]), failed),
+        (status(403, gj.ENDPOINT + "/other"), failed),
+        (status(429), failed),
+        (status(500), failed),
+        (httpx.ConnectTimeout("fixture"), failed),
+    ]:
+
+        async def reject(*args, exc=failure, **kwargs):
+            raise exc
+
+        monkeypatch.setattr(gj, "_call_mcp", reject)
+        result = asyncio.run(fetch(query, connections=connections))
+        assert result.status == "failed" and result.limitations == [expected]
+    with pytest.raises(ProviderError, match=denied):
+        extract_mcp_payload(
+            {"isError": True, "structuredContent": {"error": {"code": "DATA_ACCESS_DENIED"}}}
+        )
+    with pytest.raises(ProviderError, match="gjresearch_upstream_failed"):
+        extract_mcp_payload({"structuredContent": {"error": {"code": "NOT_DATA_ACCESS_DENIED"}}})

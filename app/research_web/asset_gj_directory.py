@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
+import stat
 from collections import Counter
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from core.observability import get_logger
@@ -94,6 +97,128 @@ def _revision(connections, key, hub=None):
         connections.configuration_revision(SOURCE),
     ]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+class _DirectoryDenied(PermissionError):
+    """Explicit provider rejection, distinct from local authorization checks."""
+
+
+@contextmanager
+def _epoch_directory(root, scope, *, create=False):
+    path = root / f".gj-directory-{scope}"
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
+    parent = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield parent
+    finally:
+        os.close(parent)
+
+
+@contextmanager
+def _epoch_file(parent, name, *, create=False):
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    flags |= (os.O_RDWR | os.O_CREAT | os.O_EXCL) if create else os.O_RDONLY
+    fd = os.open(name, flags, 0o600, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PermissionError("directory_epoch_invalid")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _check_pending(parent, name, fd):
+    opened = os.fstat(fd)
+    named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if not os.path.samestat(opened, named) or opened.st_nlink != 1:
+        raise PermissionError("directory_pending_identity_changed")
+
+
+@contextmanager
+def _new_epoch(parent, *, initial=False):
+    import fcntl
+
+    token = os.urandom(16).hex()
+    staging = "staging-" + token
+    name = "epoch" if initial else "pending-" + token
+    with _epoch_file(parent, staging, create=True) as fd:
+        published = False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.write(fd, token.encode()) != len(token):
+                raise OSError("directory_epoch_write_failed")
+            os.fsync(fd)
+            _check_pending(parent, staging, fd)
+            if initial:
+                # Never replace a generation another process initialized or revoked.
+                os.link(staging, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                os.unlink(staging, dir_fd=parent)
+            else:
+                os.replace(staging, name, src_dir_fd=parent, dst_dir_fd=parent)
+            published = True
+            os.fsync(parent)
+            _check_pending(parent, name, fd)
+            yield fd, name, token.encode()
+        finally:
+            if not published:
+                _check_pending(parent, staging, fd)
+                os.unlink(staging, dir_fd=parent)
+
+
+def _epoch(parent, *, create):
+    import fcntl
+
+    # A live refresh holds its own exclusive lock. An abandoned or denied refresh
+    # fences old readers even if the rename failed or the process exited.
+    for name in os.listdir(parent):
+        if not re.fullmatch(r"pending-[0-9a-f]{32}", name):
+            continue
+        try:
+            with _epoch_file(parent, name) as pending:
+                try:
+                    fcntl.flock(pending, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                if not create:
+                    raise PermissionError("directory_epoch_pending")
+                _check_pending(parent, name, pending)
+                if os.read(pending, 33) != name[8:].encode():
+                    raise PermissionError("directory_pending_invalid")
+                os.replace(name, "epoch", src_dir_fd=parent, dst_dir_fd=parent)
+                os.fsync(parent)
+        except FileNotFoundError:
+            continue
+    try:
+        with _epoch_file(parent, "epoch") as fd:
+            epoch = os.read(fd, 33)
+    except FileNotFoundError:
+        if not create:
+            raise
+        with _new_epoch(parent, initial=True) as (_, _, epoch):
+            return epoch
+    if not re.fullmatch(rb"[0-9a-f]{32}", epoch):
+        raise PermissionError("directory_epoch_invalid")
+    return epoch
+
+
+@contextmanager
+def _refresh_epoch(root, scope):
+    with _epoch_directory(root, scope) as parent, _new_epoch(parent) as (fd, name, _):
+        denied = False
+        try:
+            yield
+        except _DirectoryDenied:
+            denied = True
+            _check_pending(parent, name, fd)
+            os.replace(name, "epoch", src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+            raise
+        finally:
+            if not denied:
+                _check_pending(parent, name, fd)
+                os.unlink(name, dir_fd=parent)
 
 
 def _text(value):
@@ -194,7 +319,7 @@ async def load_pages(key, fetch_page, *, tickers=None):
         if {"gjresearch_data_access_denied", "gjresearch_credential_missing"}.intersection(
             result.limitations
         ):
-            raise PermissionError("directory_unauthorized")
+            raise _DirectoryDenied("directory_unauthorized")
         if result.status != "snapshot" or len(result.raw) != 1:
             raise ValueError("directory_page_failed")
         payload = providers_gjresearch.extract_mcp_payload(json.loads(result.raw[0]))["result"]
@@ -267,10 +392,20 @@ class GJDirectory(AssetDirectory):
         self.connections = connections
         self.transport = transport
         identity = key + ("-priority" if priority else "")
-        super().__init__(
-            root, loader=self._load, fingerprint=lambda: _revision(connections, identity, hub)
-        )
+        super().__init__(root, loader=self._load, fingerprint=self._fingerprint)
         self.root = root / ("asset-directory-" + identity.lower().replace(".", "-"))
+
+    def _snapshot_revision(self, refresh):
+        return self._fingerprint(create=refresh)
+
+    def _fingerprint(self, *, create=False, expected_scope=None):
+        scope = _revision(self.connections, self.key, self.hub)
+        if expected_scope is not None and expected_scope != scope:
+            raise PermissionError("directory_authorization_changed")
+        with _epoch_directory(self.root.parent, scope, create=create) as parent:
+            epoch = _epoch(parent, create=create)
+        partition = b"priority" if self.priority else b"full"
+        return hashlib.sha256(scope.encode() + partition + epoch).hexdigest()
 
     def validate_items(self, value):
         rows = value.get("items")
@@ -319,7 +454,7 @@ class GJDirectory(AssetDirectory):
         hub = self.hub
 
         async def page(query):
-            if self.closed or revision != self.fingerprint():
+            if self.closed or revision != self._fingerprint(expected_scope=scope):
                 raise PermissionError("directory_authorization_changed")
             self.pages_fetched += 1
             return await providers.fetch(
@@ -338,9 +473,22 @@ class GJDirectory(AssetDirectory):
                     raise PermissionError("directory_unauthorized")
                 hub.directory_tasks.add(task)
             try:
-                value = await load_pages(
-                    self.key, page, tickers=US_PRIORITY if self.priority else None
-                )
+                scope = _revision(self.connections, self.key, hub)
+                try:
+                    with _refresh_epoch(self.root.parent, scope):
+                        value = await load_pages(
+                            self.key, page, tickers=US_PRIORITY if self.priority else None
+                        )
+                except _DirectoryDenied:
+                    if self.revision == revision and scope == _revision(
+                        self.connections, self.key, hub
+                    ):
+                        self.record = None
+                        self.revision = self.fingerprint()
+                        self.failure = "asset_directory_unauthorized"
+                        self.retry_at = self.clock() + 30
+                    log.warning("gj_directory_denied", directory=self.key)
+                    raise
                 log.info("gj_directory_loaded", directory=self.key, count=value["total_count"])
                 return value
             finally:
