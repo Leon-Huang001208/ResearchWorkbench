@@ -1004,6 +1004,19 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
     await flush();
     assert.ok(host.querySelector('[data-report-workspace] .rwb-sticky-page-head'));
     assert.ok(host.querySelector('[data-report-workspace] .rwb-state[data-variant="empty"]'));
+    const backToWorkflows = '[data-report-workspace] a[href="#/reports?view=workflows"]';
+    assert.equal(host.querySelectorAll(backToWorkflows).length, 2);
+
+    wb.paint({
+      ...baseShell('reports', '#/reports/a/b'),
+      page: '',
+      reports: reportsWorkspaceModel({
+        route: parseRoute('#/reports/a/b'),
+        reportWorkspace: { allowed: true, items: [] },
+      }),
+    });
+    await flush();
+    assert.equal(host.querySelectorAll(backToWorkflows).length, 1);
   } finally {
     env.restore();
   }

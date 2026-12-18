@@ -96,12 +96,14 @@ function toTone(tone?: WorkspaceNotice['tone']): 'info' | 'success' | 'warning' 
   return 'info';
 }
 
+const workflowsHref = '#/reports?view=workflows';
+
 function reportHref(
   id: string,
   tab: 'production' | 'configuration' | 'history' = 'production',
   runId?: string,
 ): string {
-  if (!id) return '#/reports';
+  if (!id) return workflowsHref;
   const params = new URLSearchParams({ tab });
   if (runId) params.set('run', runId);
   return `#/reports/${encodeURIComponent(id)}?${params.toString()}`;
@@ -4352,7 +4354,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           variant="empty"
           title="报告地址无效"
           action={
-            <a className="rwb-button" data-variant="secondary" href={sanitizeHref('#/reports')}>
+            <a className="rwb-button" data-variant="secondary" href={workflowsHref}>
               返回固定报告
             </a>
           }
@@ -4398,7 +4400,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         <div className="rwb-sticky-page-head">
           <header className="rwb-section-head">
             <div className="rwb-report-head-title">
-              <a className="rwb-button" data-size="sm" data-variant="ghost" href={sanitizeHref('#/reports')}>
+              <a className="rwb-button" data-size="sm" data-variant="ghost" href={workflowsHref}>
                 <ShellIcon name="chevronLeft" />
                 <span>固定报告</span>
               </a>
@@ -4411,7 +4413,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           variant="empty"
           title="报告项目不存在或不可访问"
           action={
-            <a className="rwb-button" data-variant="secondary" href={sanitizeHref('#/reports')}>
+            <a className="rwb-button" data-variant="secondary" href={workflowsHref}>
               返回固定报告
             </a>
           }
