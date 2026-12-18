@@ -656,7 +656,7 @@ test('real app event handlers close/select slash, search and drawers without any
   let focused = '';
   const searchResults = { innerHTML: '' };
   const searchInput = { id: 'global-search', value: '', dataset: { globalSearch: '' }, closest: () => null, setAttribute() {}, focus() { focused = 'input'; } };
-  const resultItems = [0, 1].map(index => ({ dataset: { globalResult: 'skill' }, matches: () => true, focus() { focused = index; }, click() { focused = 'clicked'; } }));
+  const resultItems = [0, 1].map(index => ({ dataset: { globalResult: 'skill' }, matches: () => true, focus(options) { assert.ok(!options?.preventScroll, 'focused search results must scroll into view'); focused = index; }, click() { focused = 'clicked'; } }));
   const selectors = { '#app': rootElement, '#main': main, '#prompt': prompt, '#global-search': searchInput, '#global-search-results [data-global-result]': resultItems[0], '.primary-rail .search-trigger': { focus() { focused = 'toggle'; } }, '.topbar .menu-toggle': { focus() { focused = 'toggle'; } }, '.skip-link': { addEventListener() {} } };
   const previous = new Map(['document', 'window', 'location', 'history', 'fetch'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const originalLog = console.info;
@@ -717,7 +717,9 @@ test('real app event handlers close/select slash, search and drawers without any
     assert.match(searchResults.innerHTML, /公司/);
     await handlers.get('keydown')({ key: 'ArrowDown', target: searchInput, preventDefault() {} }); assert.equal(focused, 0);
     await handlers.get('keydown')({ key: 'ArrowDown', target: resultItems[0], preventDefault() {} }); assert.equal(focused, 1);
+    await handlers.get('keydown')({ key: 'ArrowDown', target: resultItems[1], preventDefault() {} }); assert.equal(focused, 1);
     await handlers.get('keydown')({ key: 'ArrowUp', target: resultItems[1], preventDefault() {} }); assert.equal(focused, 0);
+    await handlers.get('keydown')({ key: 'ArrowUp', target: resultItems[0], preventDefault() {} }); assert.equal(focused, 'input');
     await key('Escape'); assert.doesNotMatch(rootElement.innerHTML, /topbar search-open/);
     assert.equal(focused, 'toggle');
     await click({ skillDetail: selectedSkill.id }); assert.equal(globalThis.location.hash, '#/skills');

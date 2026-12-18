@@ -20,7 +20,7 @@ import {
 import { ShellIcon } from './icons';
 import { HarnessOnboardingPanel, formatCompactRelative } from './AccountHistoryWorkspace';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
-import { SafeMarkdown, sanitizeHref } from './workspace-utils';
+import { sanitizeHref } from './workspace-utils';
 import type {
   CapabilityEditorDraftModel,
   CapabilityWorkspaceEntry,
@@ -28,7 +28,6 @@ import type {
   DataCatalogSourceCard,
   MCPServerDialogModel,
   MCPTokensListResponse,
-  SharedTemplateItem,
   SkillsKindFilter,
   SkillsViewFilter,
   SkillsWorkspaceProps,
@@ -120,15 +119,6 @@ function withSkillsBase(path: string): string {
   if (!base || !path.startsWith('/') || path.startsWith('//')) return path;
   if (path === base || path.startsWith(`${base}/`)) return path;
   return `${base}${path}`;
-}
-
-function formatTemplateRelativeTime(ts?: number | null): string {
-  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return '';
-  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-  if (diffSec < 60) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m 前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h 前`;
-  return `${Math.floor(diffSec / 86400)}d 前`;
 }
 
 function toTone(tone: WorkspaceNoticeTone): Tone {
@@ -288,25 +278,24 @@ interface InstituteGroupMeta {
   shortName: string;
   division: 'macro_5' | 'industry_6' | 'foundation';
   divisionLabel: string;
-  icon: string;
   description: string;
 }
 
 const INSTITUTE_GROUPS_CATALOG: InstituteGroupMeta[] = [
-  { id: 'macro', name: '宏观经济', shortName: '宏观经济', division: 'macro_5', divisionLabel: '总量研究', icon: 'globe', description: '经济增长、通胀（CPI/PPI）、财政与货币政策、社融流动性与跨资产宏观传导。' },
-  { id: 'geopolitics', name: '地缘政治与政策', shortName: '地缘与政策', division: 'macro_5', divisionLabel: '总量研究', icon: 'radar', description: '全球地缘冲突、大国博弈、关税制裁、选举与国内政策定调及事件时间线传导。' },
-  { id: 'strategy', name: '策略研究', shortName: '策略研究', division: 'macro_5', divisionLabel: '总量研究', icon: 'navStrategy', description: '大盘择时、ERP、风格轮动、行业景气与拥挤度比较、市场心理与预期差定价。' },
-  { id: 'fixed_income', name: '固定收益', shortName: '固定收益', division: 'macro_5', divisionLabel: '总量研究', icon: 'layers', description: '利率债收益率曲线、资金面、利率均线择时、信用债排雷与可转债研究。' },
-  { id: 'quant', name: '金工量化', shortName: '金工量化', division: 'macro_5', divisionLabel: '总量研究', icon: 'navAssets', description: '多因子研究、形态学/缠论择时、公募基金评价、持仓穿透、组合重合度与 ETF 资金流。' },
-  { id: 'tech', name: '大科技（TMT）', shortName: '大科技', division: 'industry_6', divisionLabel: '产业研究', icon: 'cpu', description: '电子行业、信息技术、通信、文化传媒及 AI 产业链。' },
-  { id: 'manufacturing', name: '大制造与新能源', shortName: '制造与新能源', division: 'industry_6', divisionLabel: '产业研究', icon: 'industry', description: '机械设备、电气电力新能源、汽车零配、国防军工与机器人。' },
-  { id: 'consumer', name: '大消费', shortName: '大消费', division: 'industry_6', divisionLabel: '产业研究', icon: 'flame', description: '食品饮料、家用电器、农林牧渔、纺织服装、造纸轻工、商业贸易、餐旅服劳。' },
-  { id: 'healthcare', name: '医药保健', shortName: '医药保健', division: 'industry_6', divisionLabel: '产业研究', icon: 'activity', description: '化学原料药、化学制剂、中药、医疗器械、生物制品、医药流通与医疗服务。' },
-  { id: 'energy_materials', name: '能源材料与基建公用', shortName: '能源与基建', division: 'industry_6', divisionLabel: '产业研究', icon: 'database', description: '煤炭开采、石油化工、基础化工、黑色金属、有色金属、建筑材料、公用事业与交运物流。' },
-  { id: 'financials', name: '大金融与地产', shortName: '金融与地产', division: 'industry_6', divisionLabel: '产业研究', icon: 'company', description: '银行、非银金融（证券/保险/其他金融）与房地产。' },
-  { id: 'common', name: '公共研究底座', shortName: '公共底座', division: 'foundation', divisionLabel: '底座与视角', icon: 'book', description: '跨组通用的公司财报、行业通用研究、卖方研报脱水、上传资料精读与框架补证。' },
-  { id: 'investors_cn', name: '国内大师', shortName: '国内大师', division: 'foundation', divisionLabel: '底座与视角', icon: 'spark', description: '中国本土及华人买方投资大师的公开方法论视角，可叠加于各组结论交叉审视。' },
-  { id: 'investors_global', name: '国外大师', shortName: '国外大师', division: 'foundation', divisionLabel: '底座与视角', icon: 'spark', description: '海外经典买方投资大师的公开方法论视角，可叠加于各组结论交叉审视。' },
+  { id: 'macro', name: '宏观经济', shortName: '宏观经济', division: 'macro_5', divisionLabel: '总量研究', description: '经济增长、通胀（CPI/PPI）、财政与货币政策、社融流动性与跨资产宏观传导。' },
+  { id: 'geopolitics', name: '地缘政治与政策', shortName: '地缘与政策', division: 'macro_5', divisionLabel: '总量研究', description: '全球地缘冲突、大国博弈、关税制裁、选举与国内政策定调及事件时间线传导。' },
+  { id: 'strategy', name: '策略研究', shortName: '策略研究', division: 'macro_5', divisionLabel: '总量研究', description: '大盘择时、ERP、风格轮动、行业景气与拥挤度比较、市场心理与预期差定价。' },
+  { id: 'fixed_income', name: '固定收益', shortName: '固定收益', division: 'macro_5', divisionLabel: '总量研究', description: '利率债收益率曲线、资金面、利率均线择时、信用债排雷与可转债研究。' },
+  { id: 'quant', name: '金工量化', shortName: '金工量化', division: 'macro_5', divisionLabel: '总量研究', description: '多因子研究、形态学/缠论择时、公募基金评价、持仓穿透、组合重合度与 ETF 资金流。' },
+  { id: 'tech', name: '大科技（TMT）', shortName: '大科技', division: 'industry_6', divisionLabel: '产业研究', description: '电子行业、信息技术、通信、文化传媒及 AI 产业链。' },
+  { id: 'manufacturing', name: '大制造与新能源', shortName: '制造与新能源', division: 'industry_6', divisionLabel: '产业研究', description: '机械设备、电气电力新能源、汽车零配、国防军工与机器人。' },
+  { id: 'consumer', name: '大消费', shortName: '大消费', division: 'industry_6', divisionLabel: '产业研究', description: '食品饮料、家用电器、农林牧渔、纺织服装、造纸轻工、商业贸易、餐旅服劳。' },
+  { id: 'healthcare', name: '医药保健', shortName: '医药保健', division: 'industry_6', divisionLabel: '产业研究', description: '化学原料药、化学制剂、中药、医疗器械、生物制品、医药流通与医疗服务。' },
+  { id: 'energy_materials', name: '能源材料与基建公用', shortName: '能源与基建', division: 'industry_6', divisionLabel: '产业研究', description: '煤炭开采、石油化工、基础化工、黑色金属、有色金属、建筑材料、公用事业与交运物流。' },
+  { id: 'financials', name: '大金融与地产', shortName: '金融与地产', division: 'industry_6', divisionLabel: '产业研究', description: '银行、非银金融（证券/保险/其他金融）与房地产。' },
+  { id: 'common', name: '公共研究底座', shortName: '公共底座', division: 'foundation', divisionLabel: '底座与视角', description: '跨组通用的公司财报、行业通用研究、卖方研报脱水、上传资料精读与框架补证。' },
+  { id: 'investors_cn', name: '国内大师', shortName: '国内大师', division: 'foundation', divisionLabel: '底座与视角', description: '中国本土及华人买方投资大师的公开方法论视角，可叠加于各组结论交叉审视。' },
+  { id: 'investors_global', name: '国外大师', shortName: '国外大师', division: 'foundation', divisionLabel: '底座与视角', description: '海外经典买方投资大师的公开方法论视角，可叠加于各组结论交叉审视。' },
 ];
 
 const INSTITUTE_GROUP_BY_ID = new Map(INSTITUTE_GROUPS_CATALOG.map((g) => [g.id, g]));
@@ -3314,7 +3303,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       ? props.filters.group
       : 'all';
   const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>(initialInstituteGroup);
-  const [skillCatalogMode, setSkillCatalogMode] = useState<'catalog' | 'team'>('catalog');
   const currentAccount = (
     globalThis as {
       __RWB_ACCOUNT__?: {
@@ -3325,7 +3313,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       };
     }
   ).__RWB_ACCOUNT__;
-  const isAdmin = currentAccount?.role === 'admin';
   const isMultiuserSession = Boolean(currentAccount);
   const [harnessModalOpen, setHarnessModalOpen] = useState(false);
   const [harnessStatus, setHarnessStatus] = useState<{
@@ -3407,166 +3394,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       ? `${window.location.origin}${readSkillsBasePath()}/mcp/harness`
       : '/mcp/harness';
 
-  const [teamTemplates, setTeamTemplates] = useState<SharedTemplateItem[]>([]);
-  const [teamLoading, setTeamLoading] = useState(false);
-  const [teamError, setTeamError] = useState('');
-  const [teamLoaded, setTeamLoaded] = useState(false);
-  const [activeTeamTemplate, setActiveTeamTemplate] = useState<SharedTemplateItem | null>(null);
-  const [publishOpen, setPublishOpen] = useState(false);
-  const [publishTitle, setPublishTitle] = useState('');
-  const [publishCategory, setPublishCategory] = useState('');
-  const [publishSummary, setPublishSummary] = useState('');
-  const [publishContent, setPublishContent] = useState('');
-  const [publishBusy, setPublishBusy] = useState(false);
-  const [publishError, setPublishError] = useState('');
-  const [revokeTarget, setRevokeTarget] = useState<SharedTemplateItem | null>(null);
-  const [revokeBusy, setRevokeBusy] = useState(false);
-  const teamAbortRef = useRef<AbortController | null>(null);
-  const teamReqGenRef = useRef(0);
-
-  const loadTeamTemplates = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
-    if (typeof fetch !== 'function') return;
-    teamAbortRef.current?.abort();
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    teamAbortRef.current = controller;
-    const reqGen = ++teamReqGenRef.current;
-    if (!silent) setTeamLoading(true);
-    setTeamError('');
-    try {
-      const res = await fetch(withSkillsBase('/api/server/shared-templates?kind=skill'), {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        items?: SharedTemplateItem[];
-        error?: { message?: string };
-      } | null;
-      if (reqGen !== teamReqGenRef.current || controller?.signal.aborted) return;
-      if (!res.ok || !data || !Array.isArray(data.items)) {
-        throw new Error(data?.error?.message || '读取团队模板失败，请稍后重试。');
-      }
-      setTeamTemplates(data.items);
-      setTeamLoaded(true);
-    } catch (err) {
-      if (
-        reqGen !== teamReqGenRef.current ||
-        controller?.signal.aborted ||
-        (err instanceof Error && err.name === 'AbortError')
-      ) {
-        return;
-      }
-      setTeamError(err instanceof Error ? err.message : '读取团队模板失败，请稍后重试。');
-    } finally {
-      if (reqGen === teamReqGenRef.current) {
-        teamAbortRef.current = null;
-        setTeamLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (skillCatalogMode !== 'team') {
-      teamAbortRef.current?.abort();
-      teamAbortRef.current = null;
-      teamReqGenRef.current += 1;
-      setTeamLoading(false);
-    }
-  }, [skillCatalogMode]);
-
-  useEffect(() => () => {
-    teamAbortRef.current?.abort();
-    teamAbortRef.current = null;
-    teamReqGenRef.current += 1;
-  }, []);
-
-  useEffect(() => {
-    if (skillCatalogMode === 'team' && !teamLoaded && !teamLoading) {
-      void loadTeamTemplates();
-    }
-  }, [skillCatalogMode, teamLoaded, teamLoading, loadTeamTemplates]);
-
-  const handlePublishTemplate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (publishBusy) return;
-    const title = publishTitle.trim();
-    const content = publishContent.trim();
-    if (!title) {
-      setPublishError('请输入模板名称。');
-      return;
-    }
-    if (!content) {
-      setPublishError('请输入模板 Markdown 内容。');
-      return;
-    }
-    setPublishBusy(true);
-    setPublishError('');
-    try {
-      const res = await fetch(withSkillsBase('/api/server/shared-templates'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          kind: 'skill',
-          title,
-          category: publishCategory.trim(),
-          summary: publishSummary.trim(),
-          content,
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        item?: SharedTemplateItem;
-        error?: { message?: string };
-      } | null;
-      if (!res.ok) {
-        setPublishError(data?.error?.message || '发布团队模板失败，请重试。');
-        return;
-      }
-      setPublishOpen(false);
-      setPublishTitle('');
-      setPublishCategory('');
-      setPublishSummary('');
-      setPublishContent('');
-      notifyToast(`已发布团队模板「${title}」`, { tone: 'success' });
-      await loadTeamTemplates({ silent: true });
-    } catch (err) {
-      setPublishError(err instanceof Error ? err.message : '发布团队模板失败，请重试。');
-    } finally {
-      setPublishBusy(false);
-    }
-  };
-
-  const handleRevokeTemplate = async () => {
-    if (!revokeTarget || revokeBusy) return;
-    setRevokeBusy(true);
-    try {
-      const res = await fetch(
-        withSkillsBase(`/api/server/shared-templates/${encodeURIComponent(revokeTarget.id)}`),
-        {
-          method: 'DELETE',
-          credentials: 'same-origin',
-        },
-      );
-      const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      if (!res.ok) {
-        notifyToast(data?.error?.message || '撤回模板失败，请重试。', { tone: 'error' });
-        setRevokeTarget(null);
-        return;
-      }
-      if (activeTeamTemplate?.id === revokeTarget.id) {
-        setActiveTeamTemplate(null);
-      }
-      notifyToast(`已撤回「${revokeTarget.title}」`, { tone: 'info' });
-      setRevokeTarget(null);
-      await loadTeamTemplates({ silent: true });
-    } catch (err) {
-      notifyToast(err instanceof Error ? err.message : '撤回模板失败，请重试。', { tone: 'error' });
-      setRevokeTarget(null);
-    } finally {
-      setRevokeBusy(false);
-    }
-  };
-
   useEffect(() => {
     const synced =
       props.filters.group && INSTITUTE_GROUP_BY_ID.has(props.filters.group)
@@ -3576,7 +3403,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
   }, [props.filters.group]);
   const selectInstituteGroup = (nextGroup: string) => {
     const normalized = INSTITUTE_GROUP_BY_ID.has(nextGroup) ? nextGroup : 'all';
-    setSkillCatalogMode('catalog');
     setSelectedInstituteGroup(normalized);
     props.onFilterChange?.({ group: normalized, source: 'all' });
   };
@@ -5203,21 +5029,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             </button>
                           ) : null}
                         </div>
-
-                        <a
-                          className="rwb-button rwb-skills-btn-primary"
-                          data-variant="primary"
-                          href={sanitizeHref('#/skills?kind=connector&view=market')}
-                          onClick={(e) => {
-                            if (props.onViewChange) {
-                              e.preventDefault();
-                              props.onViewChange('market');
-                            }
-                          }}
-                        >
-                          <ShellIcon name="plus" />
-                          <span>添加 MCP</span>
-                        </a>
                       </div>
                     </header>
 
@@ -5461,22 +5272,13 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             if (bucket) bucket.push(entry);
           }
 
-          const isTeamView = skillCatalogMode === 'team';
-          const isMineView = !isTeamView && selectedInstituteGroup === 'all' && props.filters.source === 'mine';
-          const isAllSkillsView = !isTeamView && selectedInstituteGroup === 'all' && props.filters.source !== 'mine';
+          const isMineView = selectedInstituteGroup === 'all' && props.filters.source === 'mine';
+          const isAllSkillsView = selectedInstituteGroup === 'all' && props.filters.source !== 'mine';
           const activeGroupMeta =
-            !isTeamView && selectedInstituteGroup !== 'all'
+            selectedInstituteGroup !== 'all'
               ? INSTITUTE_GROUP_BY_ID.get(selectedInstituteGroup) || null
               : null;
           const activeQuery = (queryDraft || props.filters.query || '').trim();
-          const normTeamQuery = activeQuery.toLowerCase();
-          const filteredTeamTemplates = normTeamQuery
-            ? teamTemplates.filter((tpl) =>
-                `${tpl.title} ${tpl.category || ''} ${tpl.summary || ''}`
-                  .toLowerCase()
-                  .includes(normTeamQuery),
-              )
-            : teamTemplates;
           const hasSearchFilter = Boolean(
             activeQuery ||
               props.filters.category ||
@@ -5487,7 +5289,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             selectedInstituteGroup === 'all' || Boolean(activeQuery)
               ? props.entries
               : entriesByGroup.get(selectedInstituteGroup) || [];
-          const showGroupedSections = !isTeamView && selectedInstituteGroup === 'all' && !hasSearchFilter;
+          const showGroupedSections = selectedInstituteGroup === 'all' && !hasSearchFilter;
 
           const divisionSections: Array<{ key: InstituteGroupMeta['division']; label: string }> = [
             { key: 'macro_5', label: '总量研究' },
@@ -5499,7 +5301,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             <div key="skills-catalog" className="rwb-skills-split">
               <aside className="rwb-skills-rail" aria-label="研究所 Agent 能力架构">
                 <div className="rwb-skills-rail-inner">
-                  <div className={`rwb-skills-rail-top${isMultiuserSession ? ' is-three-col' : ''}`}>
+                  <div className="rwb-skills-rail-top">
                     <button
                       type="button"
                       className={`rwb-skills-rail-item rwb-skills-rail-all${isAllSkillsView ? ' is-active' : ''}`}
@@ -5521,7 +5323,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       aria-pressed={isMineView}
                       data-rail-source="mine"
                       onClick={() => {
-                        setSkillCatalogMode('catalog');
                         setSelectedInstituteGroup('all');
                         props.onFilterChange?.({ source: 'mine', group: 'all' });
                       }}
@@ -5534,27 +5335,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       </span>
                       <span className="rwb-skills-rail-count">{mineSkillCount}</span>
                     </button>
-                    {isMultiuserSession ? (
-                      <button
-                        type="button"
-                        className={`rwb-skills-rail-item${isTeamView ? ' is-active' : ''}`}
-                        aria-pressed={isTeamView}
-                        data-rail-source="team"
-                        onClick={() => {
-                          setSkillCatalogMode('team');
-                        }}
-                      >
-                        <span className="rwb-skills-rail-item-main">
-                          <span className="rwb-skills-rail-icon" aria-hidden="true">
-                            <ShellIcon name="layers" />
-                          </span>
-                          <span className="rwb-skills-rail-label">团队模板</span>
-                        </span>
-                        {teamLoaded ? (
-                          <span className="rwb-skills-rail-count">{teamTemplates.length}</span>
-                        ) : null}
-                      </button>
-                    ) : null}
                   </div>
 
                   <div className="rwb-skills-rail-divider" aria-hidden="true" />
@@ -5566,7 +5346,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         <div className="rwb-skills-rail-head">{sec.label}</div>
                         {rowGroups.map((group) => {
                           const count = groupCounts.get(group.id) || 0;
-                          const active = !isTeamView && selectedInstituteGroup === group.id;
+                          const active = selectedInstituteGroup === group.id;
                           return (
                             <button
                               key={group.id}
@@ -5577,9 +5357,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               onClick={() => selectInstituteGroup(group.id)}
                             >
                               <span className="rwb-skills-rail-item-main">
-                                <span className="rwb-skills-rail-icon" aria-hidden="true">
-                                  <ShellIcon name={group.icon} />
-                                </span>
                                 <span className="rwb-skills-rail-label">{group.shortName}</span>
                               </span>
                               <span className="rwb-skills-rail-count">{count}</span>
@@ -5599,30 +5376,18 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       <div className="rwb-skills-hero-copy">
                         <div className="rwb-skills-hero-heading">
                           <h1>
-                            {isTeamView
-                              ? '团队共享技能模板'
-                              : isMineView
-                                ? '我的技能'
-                                : activeGroupMeta
-                                  ? activeGroupMeta.name
-                                  : '全部技能'}
+                            {isMineView ? '我的技能' : activeGroupMeta?.name ?? '全部技能'}
                           </h1>
                           <span
                             className="rwb-skills-hero-count"
-                            aria-label={`共 ${isTeamView ? filteredTeamTemplates.length : visibleEntries.length} 项`}
+                            aria-label={`共 ${visibleEntries.length} 项`}
                           >
-                            {isTeamView
-                              ? filteredTeamTemplates.length
-                              : activeQuery && visibleEntries.length !== allSkillCount
-                                ? `${visibleEntries.length} / ${allSkillCount}`
-                                : visibleEntries.length}
+                            {activeQuery && visibleEntries.length !== allSkillCount
+                              ? `${visibleEntries.length} / ${allSkillCount}`
+                              : visibleEntries.length}
                           </span>
                         </div>
-                        {isTeamView ? (
-                          <p className="rwb-skills-hero-sub">
-                            只读团队标准模板，个人自定义技能仍隔离保存在「我的技能」。
-                          </p>
-                        ) : activeGroupMeta ? (
+                        {activeGroupMeta ? (
                           <p className="rwb-skills-hero-sub" data-tooltip={activeGroupMeta.description}>
                             {activeGroupMeta.description}
                           </p>
@@ -5642,7 +5407,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             type="search"
                             aria-label={`搜索 ${KIND_LABELS[props.kind]}`}
                             value={queryDraft}
-                            placeholder={isTeamView ? '搜索团队模板…' : '搜索技能…'}
+                            placeholder="搜索技能…"
                             onCompositionStart={handleQueryCompositionStart}
                             onCompositionEnd={handleQueryCompositionEnd}
                             onChange={handleQueryChange}
@@ -5687,65 +5452,33 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               <span>{allowHarness ? '接入外部 Agent' : 'Harness 已禁用'}</span>
                             </Button>
                           ) : null}
-                          {isTeamView ? (
-                            <>
-                              <RefreshButton
-                                size="sm"
-                                iconOnly
-                                label="刷新团队模板"
-                                loading={teamLoading}
-                                onClick={() => void loadTeamTemplates()}
-                              />
-                              {isAdmin ? (
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  className="rwb-skills-btn-primary"
-                                  onClick={() => {
-                                    setPublishTitle('');
-                                    setPublishCategory('');
-                                    setPublishSummary('');
-                                    setPublishContent('');
-                                    setPublishError('');
-                                    setPublishOpen(true);
-                                  }}
-                                >
-                                  <ShellIcon name="plus" />
-                                  <span>发布团队模板</span>
-                                </Button>
-                              ) : null}
-                            </>
-                          ) : (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                className="rwb-skills-btn-primary"
-                                data-cap-import=""
-                                disabled={props.busy}
-                                onClick={() => {
-                                  setImportModalError('');
-                                  setImportDragActive(false);
-                                  setImportClosing(false);
-                                  setImportModalOpen(true);
-                                }}
-                              >
-                                <ShellIcon name="download" />
-                                <span>导入技能</span>
-                              </Button>
-                              <input
-                                ref={fileInputRef}
-                                id="cap-import-file"
-                                type="file"
-                                accept=".md,.zip"
-                                hidden
-                                onChange={(e) => {
-                                  handleImportSelectedFile(e.target.files?.[0]);
-                                  e.currentTarget.value = '';
-                                }}
-                              />
-                            </>
-                          )}
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            className="rwb-skills-btn-primary"
+                            data-cap-import=""
+                            disabled={props.busy}
+                            onClick={() => {
+                              setImportModalError('');
+                              setImportDragActive(false);
+                              setImportClosing(false);
+                              setImportModalOpen(true);
+                            }}
+                          >
+                            <ShellIcon name="download" />
+                            <span>导入技能</span>
+                          </Button>
+                          <input
+                            ref={fileInputRef}
+                            id="cap-import-file"
+                            type="file"
+                            accept=".md,.zip"
+                            hidden
+                            onChange={(e) => {
+                              handleImportSelectedFile(e.target.files?.[0]);
+                              e.currentTarget.value = '';
+                            }}
+                          />
                         </div>
 
                         <div className="sr-only" aria-hidden="true">
@@ -5812,11 +5545,10 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                   key={`quick-${entry.id}`}
                                   type="button"
                                   className={`rwb-skill-quick-pill${pinned ? ' is-pinned' : ''}`}
+                                  data-tooltip={pinned ? '已收藏' : undefined}
                                   onClick={() => !props.busy && props.onPreviewEntry?.(entry)}
                                 >
-                                  {pinned ? (
-                                    <span className="rwb-skill-quick-dot" aria-label="已收藏" />
-                                  ) : null}
+                                  {pinned ? <span className="sr-only">已收藏</span> : null}
                                   <span>{entry.name.replace(/（.*）/, '')}</span>
                                 </button>
                               );
@@ -5827,138 +5559,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                     })() : null}
                   </div>
 
-                  {isTeamView ? (
-                    teamLoading && teamTemplates.length === 0 ? (
-                      <StateView variant="loading" layout="cards" title="正在读取团队模板…" />
-                    ) : teamError && teamTemplates.length === 0 ? (
-                      <StateView
-                        variant="error"
-                        title="读取团队模板失败"
-                        action={
-                          <Button size="sm" variant="secondary" onClick={() => void loadTeamTemplates()}>
-                            重试
-                          </Button>
-                        }
-                      >
-                        <p>{teamError}</p>
-                      </StateView>
-                    ) : filteredTeamTemplates.length === 0 ? (
-                      <StateView
-                        variant="empty"
-                        title={activeQuery ? '没有匹配的团队模板' : '暂无团队技能模板'}
-                        action={
-                          activeQuery ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                setQueryDraft('');
-                                props.onFilterChange?.({ query: '' });
-                              }}
-                            >
-                              重置搜索
-                            </Button>
-                          ) : isAdmin ? (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() => {
-                                setPublishTitle('');
-                                setPublishCategory('');
-                                setPublishSummary('');
-                                setPublishContent('');
-                                setPublishError('');
-                                setPublishOpen(true);
-                              }}
-                            >
-                              发布团队模板
-                            </Button>
-                          ) : undefined
-                        }
-                      >
-                        <p>
-                          {activeQuery
-                            ? '试试其他关键词。'
-                            : isAdmin
-                              ? '发布后的只读模板将对全部团队成员可见。'
-                              : '管理员发布共享模板后，将在此集中展示。'}
-                        </p>
-                      </StateView>
-                    ) : (
-                      <div key="skill-stage-team" className="rwb-stage-animated">
-                        <div className="rwb-skills-grid rwb-skills-card-grid">
-                          {filteredTeamTemplates.map((tpl) => {
-                            const clawHref = sanitizeHref(
-                              `#/claw?prompt=${encodeURIComponent(tpl.content)}`,
-                            );
-                            const updatedText = formatTemplateRelativeTime(tpl.updated_at);
-                            return (
-                              <article
-                                key={tpl.id}
-                                className="capability-workspace-card rwb-skill-card rwb-team-tpl-card"
-                                data-team-template={tpl.id}
-                              >
-                                <div className="rwb-skill-card-head">
-                                  <div className="rwb-skill-card-ident">
-                                    <h3 className="rwb-skill-card-title" data-tooltip={tpl.title}>
-                                      {tpl.title}
-                                    </h3>
-                                  </div>
-                                  <div className="rwb-skill-card-status">
-                                    <Badge size="sm" tone="neutral">只读</Badge>
-                                  </div>
-                                </div>
-                                <p
-                                  className="rwb-skill-card-desc"
-                                  data-tooltip={tpl.summary || undefined}
-                                >
-                                  {tpl.summary || '团队共享技能模板'}
-                                </p>
-                                <div className="rwb-team-tpl-foot">
-                                  <div className="rwb-skill-card-meta">
-                                    {tpl.category ? <span>{tpl.category}</span> : null}
-                                    {tpl.category && updatedText ? (
-                                      <span className="rwb-skill-card-meta-sep" aria-hidden="true">/</span>
-                                    ) : null}
-                                    {updatedText ? <span>{updatedText}</span> : null}
-                                  </div>
-                                  <div className="rwb-action-row">
-                                    <Button
-                                      size="sm"
-                                      variant="secondary"
-                                      onClick={() => setActiveTeamTemplate(tpl)}
-                                    >
-                                      查看模板
-                                    </Button>
-                                    {clawHref ? (
-                                      <a
-                                        className="rwb-button"
-                                        data-variant="primary"
-                                        data-size="sm"
-                                        href={clawHref}
-                                      >
-                                        在 Claw 中使用
-                                      </a>
-                                    ) : null}
-                                    {isAdmin ? (
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="rwb-team-tpl-revoke-btn"
-                                        onClick={() => setRevokeTarget(tpl)}
-                                      >
-                                        撤回
-                                      </Button>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              </article>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )
-                  ) : props.loading && !props.entries.length ? (
+                  {props.loading && !props.entries.length ? (
                     <StateView variant="loading" layout="cards" title="正在读取技能目录…" />
                   ) : visibleEntries.length ? (
                     <div
@@ -5974,9 +5575,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               <section key={group.id} className="rwb-skills-group-block">
                                 <header className="rwb-skills-group-head">
                                   <div className="rwb-skills-group-title">
-                                    <span className="rwb-skills-group-icon" aria-hidden="true">
-                                      <ShellIcon name={group.icon} />
-                                    </span>
                                     <h2>{group.name}</h2>
                                   </div>
                                   <span className="rwb-skills-group-count">{items.length}</span>
@@ -7563,192 +7161,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       ) : null}
 
       {showConnectorMarket ? <MCPMarketSection key="skills-connector-market" props={props} /> : null}
-
-      <GlassModal
-        title={
-          activeTeamTemplate ? (
-            <span className="rwb-tool-doc-title-inline">
-              <span>{activeTeamTemplate.title}</span>
-              <Badge size="sm" tone="neutral">只读</Badge>
-            </span>
-          ) : (
-            '团队模板'
-          )
-        }
-        open={Boolean(activeTeamTemplate)}
-        size="lg"
-        onClose={() => setActiveTeamTemplate(null)}
-        footer={
-          activeTeamTemplate ? (
-            <div className="rwb-action-row">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                    void navigator.clipboard.writeText(activeTeamTemplate.content);
-                    notifyToast('已复制模板内容', { tone: 'success' });
-                  }
-                }}
-              >
-                <ShellIcon name="copy" />
-                <span>复制模板</span>
-              </Button>
-              <a
-                className="rwb-button"
-                data-variant="primary"
-                data-size="sm"
-                href={sanitizeHref(`#/claw?prompt=${encodeURIComponent(activeTeamTemplate.content)}`)}
-              >
-                在 Claw 中使用
-              </a>
-              <Button size="sm" variant="ghost" onClick={() => setActiveTeamTemplate(null)}>
-                关闭
-              </Button>
-            </div>
-          ) : null
-        }
-      >
-        {activeTeamTemplate ? (
-          <div className="rwb-stack-sm">
-            <div className="rwb-muted-sm">
-              {[
-                activeTeamTemplate.category || null,
-                activeTeamTemplate.published_by ? `发布人：${activeTeamTemplate.published_by}` : null,
-                formatTemplateRelativeTime(activeTeamTemplate.updated_at) || null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </div>
-            {activeTeamTemplate.summary ? (
-              <p className="rwb-muted-sm">{activeTeamTemplate.summary}</p>
-            ) : null}
-            <div className="rwb-team-tpl-markdown">
-              <SafeMarkdown content={activeTeamTemplate.content} />
-            </div>
-          </div>
-        ) : null}
-      </GlassModal>
-
-      <GlassModal
-        title="发布团队技能模板"
-        open={publishOpen}
-        size="md"
-        onClose={() => {
-          if (!publishBusy) {
-            setPublishOpen(false);
-            setPublishError('');
-          }
-        }}
-        footer={
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={publishBusy}
-              onClick={() => {
-                setPublishOpen(false);
-                setPublishError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="rwb-team-skill-publish-form"
-              size="sm"
-              variant="primary"
-              pending={publishBusy}
-            >
-              发布模板
-            </Button>
-          </>
-        }
-      >
-        <form id="rwb-team-skill-publish-form" className="rwb-stack-sm" onSubmit={handlePublishTemplate}>
-          {publishError ? <StatusBanner tone="danger">{publishError}</StatusBanner> : null}
-          <Field label="模板名称" required>
-            {(attrs) => (
-              <input
-                {...attrs}
-                type="text"
-                maxLength={120}
-                placeholder="例如：财报点评标准框架"
-                value={publishTitle}
-                onChange={(e) => setPublishTitle(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-          <Field label="分类">
-            {(attrs) => (
-              <input
-                {...attrs}
-                type="text"
-                maxLength={40}
-                placeholder="例如：公司研究 / 宏观 / 行业"
-                value={publishCategory}
-                onChange={(e) => setPublishCategory(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-          <Field label="摘要说明">
-            {(attrs) => (
-              <input
-                {...attrs}
-                type="text"
-                maxLength={240}
-                placeholder="一句话概括适用场景"
-                value={publishSummary}
-                onChange={(e) => setPublishSummary(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-          <Field label="模板内容 (Markdown)" required>
-            {(attrs) => (
-              <textarea
-                {...attrs}
-                rows={8}
-                placeholder="输入可复用的技能指令或分析步骤（Markdown）"
-                value={publishContent}
-                onChange={(e) => setPublishContent(e.currentTarget.value)}
-              />
-            )}
-          </Field>
-        </form>
-      </GlassModal>
-
-      <GlassModal
-        title="确认撤回团队模板"
-        open={Boolean(revokeTarget)}
-        size="sm"
-        onClose={() => {
-          if (!revokeBusy) setRevokeTarget(null);
-        }}
-        footer={
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={revokeBusy}
-              onClick={() => setRevokeTarget(null)}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              pending={revokeBusy}
-              onClick={() => void handleRevokeTemplate()}
-            >
-              确认撤回
-            </Button>
-          </>
-        }
-      >
-        <p className="rwb-muted-sm">
-          确定撤回团队模板「{revokeTarget?.title ?? ''}」？撤回后成员将无法继续在团队模板库查看。
-        </p>
-      </GlassModal>
 
       <GlassModal
         title="接入外部 Harness Agent"
