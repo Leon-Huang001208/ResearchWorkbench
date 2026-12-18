@@ -796,6 +796,7 @@ class ExternalHarnessCoordinator:
             copy.deepcopy(item)
             for item in sorted(runs, key=lambda r: r.get("created_at", 0), reverse=True)
             if item.get("execution_mode") == "external_harness"
+            and not item.get("editor")
             and item.get("status") in {"dispatched", "revision_requested"}
         ]
         if pending:
@@ -1224,7 +1225,11 @@ class ExternalHarnessCoordinator:
                 "trigger": trigger,
                 "execution_mode": "external_harness",
                 "execution_purpose": "formal",
-                "status": "running" if auto_claim else "dispatched",
+                "status": (
+                    "editing"
+                    if trigger == "editor"
+                    else ("running" if auto_claim else "dispatched")
+                ),
                 "period_label": resolved_period,
                 "agent_name": (agent_name or "").strip(),
                 "claimed_at": ts if auto_claim else None,
@@ -1368,7 +1373,7 @@ class ExternalHarnessCoordinator:
                 existing = runs.get(run_id)
                 if existing is None or existing.get("workflow_id") != workflow_id:
                     raise WorkflowError("指定的生产单不存在", "run_not_found", 404)
-                if existing.get("execution_mode") != "external_harness":
+                if existing.get("editor") or existing.get("execution_mode") != "external_harness":
                     raise WorkflowError("该运行不是外部 Harness 生产单", "run_not_claimable", 409)
                 if existing.get("status") not in {"dispatched", "revision_requested", "running"}:
                     raise WorkflowError(
@@ -1390,6 +1395,7 @@ class ExternalHarnessCoordinator:
                         for item in runs.values()
                         if item.get("workflow_id") == workflow_id
                         and item.get("execution_mode") == "external_harness"
+                        and not item.get("editor")
                     ),
                     key=lambda item: item.get("created_at", 0),
                     reverse=True,
@@ -1475,7 +1481,7 @@ class ExternalHarnessCoordinator:
             row = self.catalog.data.get("runs", {}).get(run_id)
             if row is None:
                 raise WorkflowError("报告运行不存在", "run_not_found", 404)
-            if row.get("execution_mode") != "external_harness":
+            if row.get("editor") or row.get("execution_mode") != "external_harness":
                 raise WorkflowError(
                     "仅支持更新外部 Harness 生产单状态", "invalid_execution_mode", 409
                 )
@@ -1597,6 +1603,7 @@ class ExternalHarnessCoordinator:
         append: bool = False,
         mark_ready_for_review: bool = False,
         source_label: str = "external_harness",
+        editor_write: bool = False,
     ) -> dict[str, Any]:
         safe_name, ext = _safe_filename(filename)
         if len(content_bytes) > MAX_ARTIFACT_BYTES:
@@ -1606,6 +1613,8 @@ class ExternalHarnessCoordinator:
             row = self.catalog.data.get("runs", {}).get(run_id)
             if row is None:
                 raise WorkflowError("报告运行不存在", "run_not_found", 404)
+            if row.get("editor") and not editor_write:
+                raise WorkflowError("请通过本期编辑器保存修订", "editor_revision_required", 409)
             if row.get("finalization_status") == "finalized":
                 raise WorkflowError(
                     "已正式定稿的运行不能再追加或覆盖产物", "run_already_finalized", 409
@@ -1783,6 +1792,7 @@ class ExternalHarnessCoordinator:
         decision: str,
         notes: str = "",
         redispatch: bool = False,
+        expected_updated_at: float | None = None,
     ) -> dict[str, Any]:
         if decision not in {"approve", "reject"}:
             raise WorkflowError("审阅决定仅支持 approve 或 reject", "invalid_review_decision", 422)
@@ -1796,6 +1806,25 @@ class ExternalHarnessCoordinator:
                 raise WorkflowError("仅支持审阅外部 Harness 生产单", "invalid_execution_mode", 409)
             workflow_id = row["workflow_id"]
             period_label = row.get("period_label") or ""
+
+            if row.get("editor"):
+                if row["updated_at"] != expected_updated_at:
+                    raise WorkflowError(
+                        "送审版本已变化，请重新核对", "report_revision_conflict", 409
+                    )
+                if row.get("status") != "awaiting_review":
+                    raise WorkflowError("请先提交当前版本审阅", "review_required", 409)
+                if decision == "approve" and (
+                    row.get("missing") or row.get("data_status") == "blocked_data"
+                ):
+                    raise WorkflowError("请先补齐交付文件和数据缺口", "report_incomplete", 409)
+                review = {
+                    "at": time.time(),
+                    "decision": decision,
+                    "notes": clean_notes,
+                    "versions": {k: v[-1]["sha"] for k, v in row["editor"]["versions"].items()},
+                }
+                redispatch = False
 
             if decision == "approve":
                 artifacts = [item for item in row.get("artifacts", []) if item.get("valid", True)]
@@ -1812,17 +1841,23 @@ class ExternalHarnessCoordinator:
                     if not fpath.is_file() or not fpath.is_relative_to(outputs_dir):
                         raise WorkflowError(f"产物文件丢失：{art['name']}", "artifact_missing", 409)
                     digest = _sha256_bytes(fpath.read_bytes())
+                    if row.get("editor") and art.get("sha256") != digest:
+                        raise WorkflowError(
+                            "送审后文件已变化，请复核", "report_revision_conflict", 409
+                        )
                     art["sha256"] = digest
                     locked.append(
                         {"name": art["name"], "sha256": digest, "size": fpath.stat().st_size}
                     )
                 ts = time.time()
+                if row.get("editor"):
+                    row["editor"]["reviews"].append(review)
+                else:
+                    if row.get("data_status") != "blocked_data":
+                        row["data_status"] = "passed"
+                    row["quality_status"] = "passed"
                 row.update(
                     status="completed",
-                    data_status=(
-                        "passed" if row.get("data_status") != "blocked_data" else "blocked_data"
-                    ),
-                    quality_status="passed",
                     finalization_status="finalized",
                     review_notes=clean_notes,
                     reviewed_at=ts,
@@ -1837,6 +1872,8 @@ class ExternalHarnessCoordinator:
                 return {"run": self.runtime.public_run(approved), "redispatched": None}
 
             # Reject path
+            if row.get("editor"):
+                row["editor"]["reviews"].append(review)
             ts = time.time()
             row.update(
                 status="revision_requested",
