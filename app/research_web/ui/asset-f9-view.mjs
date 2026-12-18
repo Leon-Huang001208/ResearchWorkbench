@@ -6,7 +6,7 @@
 
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
-import { comparablePreviousClose, formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
+import { quoteBarContext, formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
 import { cleanSecurityName, indexAnnualHistory } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -606,10 +606,9 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   const fundHoldings = Array.isArray(dh?.fundHoldings) ? dh.fundHoldings : [];
   const fundDistributions = Array.isArray(dh?.fundDistributions) ? dh.fundDistributions : [];
 
-  const latestBar = klineRows.length ? klineRows[klineRows.length - 1] : null;
-  const prevBar = klineRows.length > 1 ? klineRows[klineRows.length - 2] : null;
+  const { latestBar, priorClose } = quoteBarContext(symbol, assetType, quote, klineRows);
   const closeNum = toNum(quote?.['最新价'] ?? quote?.close ?? quote?.price ?? latestBar?.close);
-  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? comparablePreviousClose(latestBar, prevBar));
+  const ycloseNum = toNum(quote?.['昨收'] ?? quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? priorClose);
   const openNum = toNum(quote?.['今开'] ?? quote?.open ?? latestBar?.open);
   const amountNum = toNum(quote?.['成交额'] ?? quote?.amount ?? latestBar?.amount);
   const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toNum(quote?.['涨跌额'] ?? quote?.change);
@@ -618,7 +617,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       ? toNum(quote?.change_pct ?? latestBar?.daily_change_pct)
       : closeNum !== null && ycloseNum !== null && ycloseNum > 0
         ? ((closeNum - ycloseNum) / ycloseNum) * 100
-        : toNum(quote?.['涨跌幅'] ?? quote?.change_pct);
+        : toNum(quote?.['涨跌幅'] ?? quote?.change_pct ?? quote?.pct_chg);
 
   const name = cleanSecurityName(
     quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || profile?.ORG_NAME || profile?.name || profile?.company_name || symbol || (ASSET_TYPE_BADGES[assetType] || '个股'),

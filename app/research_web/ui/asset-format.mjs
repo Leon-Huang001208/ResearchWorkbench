@@ -74,24 +74,55 @@ export function overseasMarket(symbol) {
   return '';
 }
 
+export function exchangeDay(market, value) {
+  const raw = String(value || '').trim();
+  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
+  return market && Number.isFinite(timestamp)
+    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
+    : raw.slice(0, 10);
+}
+
+// Normalized daily rows are sorted ascending. An independent quote need not
+// describe the last closed bar, and a missing session is not today's session.
+export function quoteBarContext(symbol, assetType, quote, bars) {
+  const market = assetType === 'index' && overseasMarket(symbol);
+  if (!market || (quote?.price ?? quote?.close ?? quote?.['最新价']) == null) {
+    const latestBar = bars.at(-1);
+    return { latestBar, priorClose: comparablePreviousClose(latestBar, bars.at(-2)) };
+  }
+  const day = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
+  const sessionDate = /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
+    && new Date(day).toISOString().startsWith(day) ? day : '';
+  const same = sessionDate ? bars.findLast(bar => bar.date === sessionDate) : null;
+  const previous = sessionDate ? bars.findLast(bar => bar.date < sessionDate) : null;
+  const latestBar = hasMixedCurrencies([quote, same]) ? null : same;
+  const supplied = (quote.change ?? quote.change_pct ?? quote.pct_chg ?? quote['涨跌额'] ?? quote['涨跌幅']) != null;
+  const priorClose = supplied || quote.currencyBreak || hasMixedCurrencies([quote, same, previous])
+    ? null : comparablePreviousClose(same, previous);
+  return { latestBar, priorClose, sessionDate };
+}
+
 export function overseasQuoteInfo(dh) {
   const market = overseasMarket(dh.symbol);
   if (!market) return null;
   const quote = dh.quote || {};
-  const currency = quote.currency || dh.klineMeta?.currency || (dh.assetType === 'index' ? '点' : '币种待核');
-  const raw = String(quote.date || quote['时间'] || dh.klineRows?.at(-1)?.date || '').trim();
-  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
-  const date = Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
-    : raw.slice(0, 10);
-  const provider = [dh?.quoteMeta?.provider, dh?.klineMeta?.provider]
-    .find((value) => typeof value === 'string' && value.trim())?.trim() || '';
+  const priced = (quote['最新价'] ?? quote.close ?? quote.price) != null;
+  const currency = quote.currency || (!priced && dh.klineMeta?.currency) || (dh.assetType === 'index' ? '点' : '币种待核');
+  const date = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of || (!priced && dh.klineRows?.at(-1)?.date));
+  const provider = [dh?.quoteMeta?.provider, !priced && dh?.klineMeta?.provider]
+    .find((value) => typeof value === 'string' && value.trim() && !value.includes('://'))?.trim() || '';
   const zone = market === 'HK' ? '香港时间' : '美东时间';
   const delay = quote.delay_minutes ?? dh.quoteMeta?.delay_minutes;
-  const discontinued = dh.assetType === 'index' && (dh.profile?.discontinued === true || dh.profile?.status === 'discontinued');
+  const retired = dh.assetType === 'index' && [dh.profile, quote].find(row => row?.discontinued === true || row?.status === 'discontinued');
   let status = '非实时';
-  if (discontinued) status = `已停编 ${String(dh.profile.end_date || date).slice(0, 10)}`.trim();
-  else if (delay != null && delay !== '' && Number.isFinite(Number(delay)) && Number(delay) >= 0) status = `延迟 ${Number(delay)} 分钟`;
+  if (retired) {
+    const end = typeof retired.end_date === 'string' ? retired.end_date.trim() : '';
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(end) && Number.isFinite(Date.parse(end)) && new Date(end).toISOString().startsWith(end);
+    status = `已停编 ${valid ? end : '日期待核'}`;
+  } else if (dh.quoteMeta?.frequency !== 'daily' && (typeof delay === 'number' || typeof delay === 'string')
+    && /^\d+(?:\.\d+)?$/.test(String(delay).trim()) && Number.isFinite(Number(delay))) {
+    status = `延迟 ${Number(delay)} 分钟`;
+  }
   return { market, currency, date, provider, zone, status };
 }
 

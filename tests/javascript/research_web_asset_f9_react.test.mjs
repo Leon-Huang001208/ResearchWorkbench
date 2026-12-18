@@ -1317,6 +1317,97 @@ test('AssetF9View handles PIT loading/error/unavailable/abort states, quiet_hour
   });
 });
 
+test('F5 and F9 stamps separate quote time, daily delay and explicit index retirement', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const [symbol, quote, quoteMeta, profile, expected] of [
+      ['09988.HK', { date: '2026-12-17', currency: 'HKD' }, { frequency: 'daily' }, {}, /HKD.*2026-12-17.*日线.*非实时/],
+      ['BABA.US', { date: '2026-12-16', currency: 'USD', delay_minutes: 15 }, {}, {}, /USD.*2026-12-16.*延迟 15 分钟/],
+      ['AAPL.US', { delay_minutes: false }, { asOf: '2026-12-18' }, {}, /币种待核.*时间待核.*延迟未知/],
+      ['SP500', { date: '2026-12-17', as_of: '2026-12-18T00:20:00Z' }, { delay_minutes: 0 }, {}, /2026-12-17 19:20.*美东.*延迟 0 分钟/],
+      ['HSI', { date: '2026-12-18', as_of: '2026-12-17T22:04:00Z' }, {}, {}, /2026-12-18 06:04 香港.*延迟未知/],
+      ['HSI', { date: '2025-12-30' }, {}, { discontinued: true, end_date: '2025-12-31' }, /已停编 2025-12-31/],
+      ['HSCI.HI', { date: '2025-12-30' }, {}, { status: 'discontinued' }, /已停编 日期待核/],
+      ['NASDAQ', { date: '2025-12-30' }, {}, { discontinued: true, end_date: '2025-02-29' }, /已停编 日期待核/],
+      ['NDX.GI', {}, {}, { end_date: '2026-01-01' }, /^US INDEX$/],
+      ['600519.SH', { date: '2026-12-16' }, {}, {}, /^SSE CNY · 2026-12-16$/],
+    ]) {
+      const assetType = /\.(HK|US|SH)$/.test(symbol) ? 'stock' : 'index';
+      const snapshot = { symbol, assetType, quote: symbol === 'NDX.GI' ? {} : { close: 100, ...quote }, quoteMeta, profile };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot }) });
+        await flush();
+        const text = container.querySelector('.rwb-f9-stamp').textContent;
+        assert.match(text, expected, `${symbol} ${mode} ${text}`);
+        if (symbol === 'AAPL.US') assert.doesNotMatch(text, /2026-12-18/);
+        assert.doesNotMatch(text, /2025-02-29|已停编 2025-12-30|HKEX HKD.*停编|US USD.*停编/);
+        if (mode === 'f9' && text.includes('已停编')) {
+          assert.match(container.textContent, /历史点位/);
+          assert.doesNotMatch(container.textContent, /最新点位/);
+        }
+      }
+    }
+  });
+});
+
+test('F5 and F9 keep mixed-currency index changes blank and separate quote and daily sources', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'HSCI.HI';
+    const assetType = 'index';
+    for (const currency of ['CNY', 'HKD']) {
+      const snapshot = { symbol, assetType, quote: { close: 12, currency, date: '2026-12-17' },
+        klineRows: [{ date: '2026-12-16', close: 8, currency: 'HKD' }, { date: '2026-12-17', close: 12, currency }],
+        quoteMeta: { provider: ' ' }, klineMeta: { provider: 'other_feed' } };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot, activeTab: 'materials' }) });
+        await flush();
+        assert.equal(container.querySelector('.rwb-f9-delta')?.textContent, currency === 'HKD' ? '+4.00 +50.00%' : undefined);
+        assert.doesNotMatch(container.textContent, /other_feed/);
+      }
+    }
+  });
+});
+
+test('F5 and F9 reference the quote session even when the daily series ends earlier or later', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const assetType = 'index';
+    const klineRows = [8, 10, 15].map((close, i) => ({ close, currency: 'HKD', date: `2026-12-${16 + i}` }));
+    for (const [symbol, date, currency, extra, expected] of [
+      ['HSCI.HI', '2026-12-19', 'HKD', {}, '-3.00 -20.00%'],
+      ['HSCI.HI', '2026-12-19', 'CNY', {}, undefined],
+      ['HSCI.HI', '2026-12-17', 'HKD', {}, '+4.00 +50.00%'],
+      ['HSCI.HI', '2026-12-17', 'CNY', {}, undefined],
+      ['HSCI.HI', '', 'HKD', {}, undefined],
+      ['HSCI.HI', '', 'CNY', { yclose: 6 }, '+6.00 +100.00%'],
+      ['HSCI.HI', '2026-12-17', 'HKD', { change: 3, change_pct: 33.33 }, '+3.00 +33.33%'],
+      ['HSCI.HI', '2026-12-19', 'HKD', { pct_chg: 5 }, '+5.00%'],
+      ['HSCI.HI', '2026-12-17', 'HKD', { discontinued: true, end_date: '2026-12-19' }, '+4.00 +50.00%'],
+      ['000001.SH', '2026-12-19', 'CNY', {}, '+2.00 +20.00%'],
+    ]) {
+      const snapshot = { symbol, assetType, quote: { price: 12, currency, date, ...extra }, klineRows };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot }) });
+        await flush();
+        assert.equal(container.querySelector('.rwb-f9-delta')?.textContent.trim(), expected, `${mode} ${symbol} ${date} ${currency}`);
+      }
+    }
+  });
+});
+
+test('index titles retain exchange words while stock titles strip quote prefixes', async t => {
+  const cases = [
+    ['ABQI.GI', 'index', 'NASDAQ OMX ABA Community Bank', 'NASDAQ OMX ABA Community Bank'],
+    ['AAPL.US', 'stock', 'NASDAQ Apple', 'Apple'],
+  ];
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const [symbol, assetType, name, expected] of cases) {
+      const snapshot = { symbol, assetType, quote: { name } };
+      handle.render({ children: h(shell.AssetF9View, { symbol, assetType, snapshot }) });
+      await flush();
+      assert.equal(container.querySelector('.rwb-f9-name').textContent, expected);
+    }
+  });
+});
+
 test('F5 pinned header preserves HK stock thousandths without changing percentages', async (t) => {
   await withDomHarness(t, async ({ shell, container, handle }) => {
     for (const [symbol, yclose, price, delta] of [
