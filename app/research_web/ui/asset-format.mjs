@@ -60,9 +60,9 @@ export function hasMixedCurrencies(bars) {
   return false;
 }
 
-// Only fall back to another bar when the two reported currencies do not conflict.
+// A boundary on the current bar can reflect a change across missing currency labels.
 export function comparablePreviousClose(current, previous) {
-  return hasMixedCurrencies([current, previous]) ? null : previous?.close;
+  return current?.currencyBreak || hasMixedCurrencies([current, previous]) ? null : previous?.close;
 }
 
 // DataHub supplies exchange-local trading dates. Never interpret a date-only bar
