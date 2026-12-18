@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { aggregateMarketBars, enrichMarketBars } from '../../app/research_web/ui/asset-indicators.mjs';
-import { createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
+import { buildMarketChartOption, createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
 import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
@@ -340,4 +340,15 @@ test('mixed watchlist keeps extra precision only for HK stock prices and changes
     assetState: { watchlistItems: symbols.map(symbol => ({ symbol })) }, assetDataHubState: { watchlistQuotes } });
   assert.equal(model.watchlistQuotesBySymbol['06168.HK'].change, '+0.005');
   assert.deepEqual(symbols.map(symbol => model.watchlistQuotesBySymbol[symbol].price), ['9.665', '9.66', '9.66', '9.66']);
+});
+
+test('K-line price axis and crosshair retain HK stock thousandths only', () => {
+  const bars = enrichMarketBars(snapshot('06168.HK').klineRows);
+  for (const [assetIdentity, expected] of [['stock:06168.HK', '9.665'], ['stock:BABA.US', '9.66'], ['index:HSCI.HI', '9.66']]) {
+    const axis = buildMarketChartOption(bars, {}, { assetIdentity }).yAxis[0];
+    assert.equal(axis.axisLabel.formatter(9.665), expected);
+    assert.equal(axis.axisPointer.label.formatter({ value: 9.665 }), expected);
+    assert.equal(axis.axisLabel.formatter(10), '10.00');
+    assert.equal(axis.axisLabel.formatter(NaN), '—');
+  }
 });
