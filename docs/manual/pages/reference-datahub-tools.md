@@ -341,7 +341,7 @@ get_stock_profile(
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | `asset` 查询参数。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
-| `dataset` | `string` | 可选，默认 `'profile'` | `Literal['profile', 'operations']` | 港美股仅支持 profile，走国金。境内可选东财 F10 概况与经营要点。 |
+| `dataset` | `string` | 可选，默认 `'profile'` | `Literal['profile', 'operations']` | 港美股仅支持 profile，走国金。沪深可选东财 F10 概况与经营要点，北交所仅支持概况。 |
 
 #### 返回字段（get_stock_profile）
 
