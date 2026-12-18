@@ -24,6 +24,8 @@ get_stock_kline 的规范原始日线请求构造下沉至 DataHub contracts，�
 
 ## 当前账号已配置数据源
 
+OAuth 同意页从业务域目录统计工具数。另有 10 个 `rwb_*` 协议工具，其中 4 个只读冻结资料，6 个用于目录、查询与任务控制，均不计入 48 个业务工具。
+
 入站 MCP 现使用两级主 OAuth scope：`rwb.read`（4 个只读冻结工具）与 `rwb.data.configured`（10 域 48 个业务工具及目录浏览、Schema 查询、执行、状态与取消工具，仅供已登记的 `rwb-weknora` 客户端申请；不再要求或主动广告旧 `rwb.data.query`）。为保持已有授权兼容，服务端仍接受旧 `rwb.data.query` 别名用于 `rwb_datahub_status` / `rwb_datahub_cancel`，但旧 `rwb.data.query` 令牌不会因版本升级或刷新静默获得 `rwb.data.configured`。
 同意页说明复用账号的厂商配置、权限及可能计费的原额度，不返回凭据。
 
@@ -120,7 +122,7 @@ HTTP 受理、Provider 执行结束、数据质量可用分别判断。`status=c
 有 `rwb.data.configured` 的客户端可在 `financial_docs` 发现 `search_announcements`、
 `get_stock_news`、`search_research_reports`，在 `economic_data` 发现
 `get_economic_calendar`。提交后用查询 `id` 调用 `rwb_datahub_status` 读取冻结结果。
-来源、窗口和分页参数见[七域工具合同](research-web-business-tools.md#phase-6-文档与财经日历)。
+来源、窗口和分页参数见[业务工具合同](research-web-business-tools.md#phase-6-文档与财经日历)。
 
 <!-- 2026-12-03 Phase 1 契约所有权与两级 OAuth 收敛 -->
 2026-12-03 `mcp_facade/tools.py` 仅保留 7 个 `rwb_*` 只读/控制协议配套工具；入站 OAuth 主发现范围收敛为 `["rwb.read", "rwb.data.configured"]`（`rwb.data.query` 保留向后兼容别名用于历史授予读取 `status`/`cancel`，暴露 6 个工具，不能静默升权）；`rwb.data.configured` 暴露全部 7 域 52 个业务工具与 7 个协议配套工具（共 59 个工具），7 域与 52 工具契约权威移入 `app/research_web/datahub/{domains,task_contracts,public_data}.py`，`DataHubBackend.query` 死方法移除。

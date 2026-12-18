@@ -36,7 +36,7 @@ Mac mini 常驻更新支持经 `rwb resident {deploy,rollback,recover,status}` �
 
 macOS 沙箱准备阶段为冷启动的 `otool` 链接检查预留最多 15 秒。Python 启动探测仍为 5 秒，链接检查超时会记日志并拒绝运行。DSH 监督时限单列准备和收尾时间，脚本执行时限和文件授权沿用现有约束。
 
-WeKnora 业务工具的 discovery 以 `mcp_facade/domains.py` 为七域骨架：域显式列出工具，
+WeKnora 业务工具的 discovery 以 `datahub/domains.py` 为十域骨架：域显式列出工具，
 `task_contracts.py` 派生归属并拒绝孤儿、重复或未知工具。`tools/list` 与
 `rwb_datahub_catalog` 只附加分组元数据；既有 OAuth、账号 Host、DataHub 查询、status
 分页与冻结快照链不变，不新增执行器、服务、数据库或 Provider 调用。
@@ -699,7 +699,7 @@ Research Web Host 启动时先恢复 `IntegrationCoordinator` 的安全快照，
 用户在设置页执行“重新检测全部”时创建独立手动批次。协调器只编排既有 DataHub Provider、本机发现
 和 Tabbit 状态，不进入 DSH 的研究事件链，也不改变 Automation 会话或恢复语义。
 
-Runtime 常驻 15 个品牌无关 DataHub 工具。每次业务查询由 Broker 按最新配置、授权、探测和 Provider
+Runtime 常驻 48 个规范 DataHub 业务工具。每次业务查询由 Broker 按最新配置、授权、探测和 Provider
 状态选源；缺少可调用来源时返回明确错误。这个动态路由取代启动时裁剪 `enabledTools` 的旧行为，
 但不放宽来源白名单、会话归属、参数校验、取消或禁止回退语义。
 

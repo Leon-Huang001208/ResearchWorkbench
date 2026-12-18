@@ -273,7 +273,7 @@ DSH仍是唯一研究引擎；Web只读资料，原生插件通过受控回环�
 Hot 的公开后台来源扩展目录为 `datahub/hot_public_sources.json`：OpenAI、Google DeepMind、
 Federal Reserve 与 ECB 四个固定官方 RSS/Atom 来源。不保存凭据，不导入 ResearchService。
 Hot Node 适配器读取这个目录并持久采集到独立 PG schema；原文和待解析条目先入库，
-然后按单轮上限分批生成不可变材料版本。此目录尚未注册到既有 Broker 的 15 项业务 Tool
+然后按单轮上限分批生成不可变材料版本。此目录尚未注册到既有 Broker 的业务工具目录
 或来源设置页，不能把四个后台来源的实测提升为全部 DataHub 已连通。
 `channelHint` 仅帮助后续频道配置，当前尚无事件或频道模型判断。
 
@@ -282,18 +282,18 @@ DataHub 是后台数据总机：统一描述“能查什么”、选择“从哪
 ```text
 FinGPT / Claw / Skill
           ↓
-datahub_* 业务 Tool
+十域规范业务工具
           ↓
 DataHub：静态目录 → 白名单路由 → Provider → 快照与审计
           ↓
 东方财富 / 财联社 / 用户 MySQL / 后续完成适配的来源
 ```
 
-Tool 统一使用 `datahub_*` 子系统前缀，而不是 `rwb_*` 产品品牌前缀。这样未来产品改名不会破坏 Skill、会话历史或 DSH 工具协议。`datahub_get_fund_data` 是基金数据能力的正式工具名。
+当前业务工具名以 `datahub/task_contracts.py` 为准。旧版 Tool 统一使用 `datahub_*` 子系统前缀，而不是 `rwb_*` 产品品牌前缀。这样未来产品改名不会破坏 Skill、会话历史或 DSH 工具协议。`datahub_get_fund_data` 是旧版基金数据能力的工具名。
 
 ## 全源静态目录
 
-`catalog.py` 始终声明并供页面展示 15 项业务能力和 22 个来源；读取目录不会连接数据库、导入旧 Connector、访问外网、启动 Excel 或产生供应商费用。15 个品牌无关 Runtime 工具始终注册，目录和协调器状态只决定 Broker 调用时能否找到真实 Provider，不再要求连接变化后重启 Runtime。
+`catalog.py` 声明供页面展示的业务能力和来源；读取目录不会连接数据库、导入旧 Connector、访问外网、启动 Excel 或产生供应商费用。48 个规范业务工具在 Runtime 注册，目录和协调器状态只决定 Broker 调用时能否找到真实 Provider，不再要求连接变化后重启 Runtime。
 
 业务能力在原有十三项基础上增加数据库目录和数据库单表查询。登记来源增加通用 `mysql`，显示名为“用户 MySQL 数据库”；连接名称可由本机用户命名为“阿里云因子库”等，不把品牌、主机、账号或口令固化到技术标识。
 
