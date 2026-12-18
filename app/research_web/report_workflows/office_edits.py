@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import re
+from collections import Counter
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -380,6 +381,13 @@ class OfficeDocument:
             else:
                 props.set("algn", {"left": "l", "center": "ctr", "right": "r"}[align])
 
+    def _text_counts(self) -> Counter:
+        return Counter(
+            (self.nodes[key][0], item["value"])
+            for key, item in self.items.items()
+            if item["kind"] == "text"
+        )
+
     def merge_web(self, original: OfficeDocument, latest: OfficeDocument, choices: dict):
         """Apply concurrent web changes to the native file, one property at a time."""
         moved = WorkflowError("原稿结构已变化，请核对原件后重新关联", "object_moved", 409)
@@ -391,8 +399,10 @@ class OfficeDocument:
         }
         displaced_parts = set()
         displaced_text = set()
+        original_counts = original._text_counts()
+        local_counts = self._text_counts()
         changed_sheets = {sheet for sheet, _ in self.cells.keys() ^ original.cells.keys()}
-        changed_labels: dict[str, set[str]] = {}
+        changed_cells: dict[str, set[str]] = {}
         for identity, previous in original.items.items():
             current = self.items.get(identity)
             if previous == current or not current:
@@ -400,16 +410,22 @@ class OfficeDocument:
             if previous["kind"] == "text" and previous["value"] != current["value"]:
                 displaced_text.add((original.nodes[identity][0], current["value"]))
             if previous["kind"] in {"number", "string", "formula", "readonly"}:
-                # A sheet has no immutable row IDs. A changed label, formula or a
-                # remapped sheet makes positional cell addresses ambiguous.
+                # Numeric values can be record IDs too. Without a row key, changes
+                # outside the target cell can indicate rows were shifted.
                 if (
                     previous["group"] != current["group"]
                     or previous["kind"] != current["kind"]
                     or previous.get("formula") != current.get("formula")
                 ):
                     changed_sheets.add(previous["group"])
-                elif previous["kind"] == "string":
-                    changed_labels.setdefault(previous["group"], set()).add(identity)
+                elif previous["kind"] != "formula":
+                    if previous["kind"] == "number":
+                        try:
+                            if float(previous["value"]) == float(current["value"]):
+                                continue
+                        except ValueError:
+                            pass
+                    changed_cells.setdefault(previous["group"], set()).add(identity)
         if displaced_text:
             displaced_parts = {
                 original.nodes[k][0]
@@ -424,11 +440,10 @@ class OfficeDocument:
             local = self.items.get(key)
             if not local or any(local.get(p) != prior.get(p) for p in ("kind", "source", "coord")):
                 raise moved
-            if web["kind"] in {"number", "string"} and (
-                prior["group"] in changed_sheets
-                or changed_labels.get(prior["group"], set()) - {key}
-            ):
-                raise moved
+            if web["kind"] in {"number", "string"}:
+                changed = changed_cells.get(prior["group"])
+                if prior["group"] in changed_sheets or (changed and changed != {key}):
+                    raise moved
             if web["kind"] == "text":
                 part = self.nodes[key][0]
                 para_id = "{http://schemas.microsoft.com/office/word/2010/wordml}paraId"
@@ -439,6 +454,8 @@ class OfficeDocument:
                     raise moved
                 if not previous_id and (
                     part in displaced_parts
+                    or original_counts[part, prior["value"]] != 1
+                    or local_counts[part, local["value"]] != 1
                     or (local["value"] != prior["value"] and web["value"] == prior["value"])
                 ):
                     raise moved
