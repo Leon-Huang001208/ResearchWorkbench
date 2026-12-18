@@ -191,7 +191,15 @@ def _profile(rows, hk, asset):
     if not rows:
         return None
     if hk:
-        current = [r for r in rows if not _day(r.get("DELIST_DATE"), optional=True)]
+        # Match the HK stock directory before joining a security to issuer accounts.
+        current = [
+            r
+            for r in rows
+            if str(r.get("STATUS")) == "101001000"
+            and r.get("SECURITYTYPE") == "ORD"
+            and str(r.get("ISTEMPORARYSYMBOL")) != "1"
+            and not _day(r.get("DELIST_DATE"), optional=True)
+        ]
     else:
         current = [
             r
