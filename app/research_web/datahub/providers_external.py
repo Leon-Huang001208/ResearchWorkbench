@@ -318,6 +318,11 @@ def stock_source_request(args, query):
         "date": r"[0-9]{8}",
         "count": r"[1-9][0-9]{0,2}",
     }
+    if (
+        query.source == "ext_eastmoney"
+        and query.parameters.get("dataset") == "stock-company-profile"
+    ):
+        patterns["symbol"] = r"(?:sh6[0-9]{5}|sz[03][0-9]{5}|bj920[0-9]{3})"
     for key, value in args.get("params", {}).items():
         if (
             isinstance(value, bool)
