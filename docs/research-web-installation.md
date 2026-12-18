@@ -37,7 +37,7 @@ Web 所需的[时点选择和归母 ROE](research-web-history-replay.md)随原 `
 此修复只影响`apply-reviewed`的核验等待，不变更公开安装入口、依赖锁或固定DSH，
 详见[联合升级](research-web-gateway-upgrade.md#已审完整版本的联合升级)。
 
-DataHub 业务工具复用原账号 Host 与查询/快照链；Wind 七域目录、岗底斯正式不复权行情绑定、
+DataHub 业务工具复用原账号 Host 与查询/快照链；十域工具目录、岗底斯正式不复权行情绑定、
 仓库交易日缺口合并及财务字段边界见[业务工具合同](research-web-business-tools.md)。
 源码变化尚未更新常驻服务；安装依赖与原固定 DSH 保持不变。
 

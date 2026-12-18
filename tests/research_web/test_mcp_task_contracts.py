@@ -513,7 +513,7 @@ class BusinessContractTests(unittest.TestCase):
 
 
 class BusinessDomainTests(unittest.TestCase):
-    def test_seven_domains_have_stable_order_and_expected_status(self):
+    def test_domains_have_stable_order_and_expected_status(self):
         self.assertEqual(
             [item.id for item in domains()],
             [
@@ -589,7 +589,7 @@ class BusinessDomainTests(unittest.TestCase):
         for name in TASKS:
             self.assertEqual(domain_metadata(name)["rwb.business"]["domain"], owners[name])
 
-    def test_all_seven_domains_are_active_and_non_empty(self):
+    def test_all_domains_are_active_and_non_empty(self):
         from app.research_web.datahub.domains import domain_availability
 
         self.assertEqual(len(TASKS), 48)

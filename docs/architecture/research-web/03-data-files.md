@@ -695,7 +695,7 @@ URL、SMTP 密码与 Webhook 签名秘密由 `ResearchWorkbench.Delivery` 系统
 
 ## 一个数据服务，两种消费者
 
-DataHub 是 FastAPI 进程内的后台“数据总机”，不是用户直接运行的第四种能力，也不是新服务。Web 通过“能力中心 → 数据”浏览 15 项业务数据能力、22 个登记来源及其绑定矩阵；其中 21 项是远程数据源，`local_cache` 是兼容的本机投影。DSH 通过品牌无关的 `datahub_*` 业务 Tool 取数。通用 MySQL 配置与会话文件位于当前设备数据根，密码由系统凭据库隔离；15 个稳定业务 Tool 常驻 Research Runtime，Broker 在每次调用时按最新状态选源，无可调用 Provider 时返回明确错误。
+DataHub 在 FastAPI 进程内运行。Web 通过“能力中心 → 数据”浏览业务数据能力、登记来源及其绑定矩阵，`local_cache` 是兼容的本机投影。DSH 通过十域 48 个规范业务工具取数。通用 MySQL 配置与会话文件位于当前设备数据根，密码由系统凭据库隔离。Broker 在每次调用时按最新状态选源，无可调用 Provider 时返回明确错误。
 
 统一连接中心由 `datahub/connection_center.py` 汇总来源声明、非秘密配置、系统凭据存在性、平台能力、最近探测和 Runtime 适配状态；`datahub/connections.py` 仅原子保存 `<RESEARCH_DATA_HOME>/connections/` 下的非秘密 JSON，秘密通过系统凭据库按规范化 data home 服务命名空间和来源/账号键隔离。`datahub/probes.py` 执行有界诊断：Wind 沿用本机登录会话，iFinD SDK 探测登录后在 `finally` 登出，Excel 与插件只有实际心跳或工作簿探测才能标记可用。保存配置或检测成功都不自动等价为 Provider 可调用。
 

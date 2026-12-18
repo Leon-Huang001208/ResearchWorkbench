@@ -108,7 +108,7 @@ Host 新增事件、研究与市场评分三组 API，以及账户绑定的事�
 
 ## 可选入站 MCP
 
-原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（10 域 48 项业务工具及 `rwb_datahub_catalog` / `status` / `cancel`，从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
+原私网 HTTPS 网关的授权服务与 `/mcp` 资源服务共用进程和规范 Origin；账户及授权同库，不增加代理、身份服务或研究内核。入站 OAuth 主发现范围为两级：`rwb.read`（4 项只读冻结工具，不调用 Provider）与 `rwb.data.configured`（10 域 48 项业务工具及 六项控制工具（`rwb_datahub_catalog`、`rwb_datahub_browse_domains`、`rwb_datahub_describe_tool`、`rwb_datahub_execute_tool`、`rwb_datahub_status`、`rwb_datahub_cancel`），从已存活的账号 Host 创建 grant 绑定的 Store-only 数据上下文，沿原 DataHub／Provider 查询；旧 `rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，不会静默升权）。该上下文不创建 DSH 研究会话；凭据、来源、冻结证据与金融质量仍由 RWB 负责。入口默认关闭，隔离验证不等于常驻接管。见[原只读合同](../../research-web-mcp-facade.md)、[查询合同](../../research-web-mcp-datahub.md)和[早期公开取数访问图](../../../outputs/research-web-architecture/15-inbound-mcp.html)。
 
 ## 交付证据与临时资源职责（2026-10-31）
 
@@ -562,7 +562,7 @@ Docker 路径由 `Dockerfile` 构建固定资产，以 `docker/stage_dsh.py` 派
 | 集成协调器 | `app/research_web/integrations/` | 聚合 DataHub、本机诊断与 Tabbit 的五阶段状态，编排启动/手动探测批次、逐来源授权和安全快照；不替代 Provider 或验证器 |
 | 本机集成诊断 | `app/research_web/local_integrations/` | 标准应用位置、已知注册信息和 Python 模块的无副作用发现；用户显式触发后，在受管临时目录与可终止子进程中验证 Office/Wind，Workbook 阶段 timeout 明确不超过 180 秒总预算减 10 秒协调余量，安全投影不返回路径或秘密 |
 | 受限脚本 | `app/research_web/sandbox.py` | 文件访问、环境和进程终止边界 |
-| 运行时组装 | `app/research_web/launch_runtime.py`、`runtime/` | 固定源码闭包、专属目录、私有模块链接校验；常驻注册 15 个 DataHub 业务工具，由 Broker 在调用时按最新状态选源。业务工具按 `datahub/domains.py` 与 `datahub/task_contracts.py` 的 Wind 七域目录提供 discovery 元数据与四态可用性，不改变执行链 |
+| 运行时组装 | `app/research_web/launch_runtime.py`、`runtime/` | 固定源码闭包、专属目录、私有模块链接校验；常驻注册 48 个 DataHub 业务工具，由 Broker 在调用时按最新状态选源。业务工具按 `datahub/domains.py` 与 `datahub/task_contracts.py` 的十域目录提供 discovery 元数据与四态可用性，不改变执行链 |
 | Tabbit 适配 | `app/research_web/tabbit.py`、`runtime/tabbit-adapter.mjs`、`vendor/dsh-tabbit/0.3.4/` | 固定供应包校验、会话级页面授权、实时标签 claim、一次性内存上下文与写操作审批；只复用唯一 `ctx.tabbit` 执行器 |
 | 服务管理 | `app/research_web/service_manager.py` | `rwb web` 的安装前置诊断、进程归属、健康检查、跨平台私有目录校验、项目私有 DSH 源码选择、持久后台启动、停止和失败回滚 |
 | 服务事实与生命周期锁 | `app/research_web/service_diagnostics.py`、`lifecycle_lock.py` | 无副作用的进程/监听/协议事实投影与受管服务操作排他；不授权未知 PID |

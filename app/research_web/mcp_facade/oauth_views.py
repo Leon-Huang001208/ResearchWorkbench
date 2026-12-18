@@ -123,9 +123,13 @@ def create_browser_routes(store: AuthorizationStore) -> list[Route]:
                 for item in materials
             )
             if CONFIGURED_DATA_SCOPE in pending.scopes:
+                from ..datahub.domains import DOMAINS
+
+                tool_count = sum(len(domain.tools) for domain in DOMAINS)
                 execution = (
-                    "<p>本次还申请使用当前账号已配置、依赖就绪且允许调用的 DataHub 数据源"
-                    "（含 52 个业务工具及 rwb_datahub_catalog / rwb_datahub_status / rwb_datahub_cancel）。"
+                    "<p>本次还申请使用当前账号已配置、依赖就绪且允许调用的 DataHub 数据源。"
+                    f"DataHub 目录包含 {len(DOMAINS)} 个业务域、{tool_count} 个业务工具，"
+                    "本次授权可用于浏览目录、查询参数、执行工具、查看状态及取消查询。"
                     "查询复用本账号的供应商凭据、权限与额度，可能消耗现有付费额度；凭据不返回给应用。"
                     "查询结果保存为本账号独立上下文与冻结快照，仅允许读取本次授权创建的上下文；"
                     "不允许修改数据源配置、调用模型、执行脚本或访问其他账号。</p>"
