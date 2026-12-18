@@ -118,10 +118,27 @@ def _english_date(year, month, day, weekday):
     return result
 
 
+def _nyse_early_dates(notice):
+    # Only the first sentence specifies the equity dates. The next describes late trading.
+    clause = notice.partition(".")[0]
+    clause = re.sub(r", respectively(?: \(the day after Thanksgiving\))?$", "", clause)
+    weekday = None
+    for part in re.split(r"(?<=\d{4})(?:, (?:and )?| and )", clause):
+        match = re.fullmatch(rf"(?:({_WEEKDAY}), )?({_MONTH}) ([0-9]{{1,2}}), (20[0-9]{{2}})", part)
+        if not match or not (match[1] or weekday):
+            raise ValueError("nyse_early_close_date_missing")
+        weekday = match[1] or weekday
+        yield _english_date(int(match[4]), match[2], match[3], weekday)
+
+
 def _nyse(source, raw):
     soup = BeautifulSoup(raw.decode("utf-8"), "html.parser")
     events, tables = [], 0
     for table in soup.find_all("table"):
+        # Numeric footnotes may be wrapped in CMS spans, including before an observed label.
+        for note in table.find_all("sup"):
+            if re.fullmatch(r"[0-9]+", note.get_text(strip=True)):
+                note.decompose()
         rows = [
             [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"], recursive=False)]
             for row in table.find_all("tr")
@@ -164,20 +181,8 @@ def _nyse(source, raw):
         )
         if not early:
             raise ValueError("nyse_early_close_unrecognized")
-        dates = re.findall(
-            rf"({_WEEKDAY}),\s+({_MONTH})\s+([0-9]{{1,2}}),\s+(20[0-9]{{2}})", early[1]
-        )
-        if not dates:
-            raise ValueError("nyse_early_close_date_missing")
-        for weekday, month, day, year in dates:
-            events.append(
-                _record(
-                    source,
-                    "half_day",
-                    _english_date(int(year), month, day, weekday),
-                    close_local="13:00",
-                )
-            )
+        for day in _nyse_early_dates(early[1]):
+            events.append(_record(source, "half_day", day, close_local="13:00"))
     return events
 
 

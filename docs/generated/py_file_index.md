@@ -8276,6 +8276,7 @@ Functions:
 - `_record`
 - `_sse`
 - `_english_date`
+- `_nyse_early_dates`
 - `_nyse`
 - `_hkex_pdf`
 - `_hkex_html`
