@@ -2,7 +2,7 @@
  * Live quote polling and keyboard navigation runtime for the Asset/Watchlist hub.
  * Extracted from app.mjs to preserve the 256 KiB static health-check budget.
  */
-import { detectAssetType, isCnEquitySymbol, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols } from './asset-datahub.mjs';
+import { detectAssetType, isCnEquitySymbol, isAShareTradingSession, normalizeAssetSymbol, readRecentAssetSymbols, watchlistNavigationSymbol } from './asset-datahub.mjs';
 import { valuationSymbol } from './asset-valuation.mjs';
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 
@@ -113,7 +113,7 @@ export function createAssetLiveRuntime({
       const table = root?.querySelector?.('table.asset-wl-table:not(.rwb-wlb-table)');
       const tbody = table?.tBodies?.[0] || table?.querySelector?.('tbody');
       for (const tr of tbody?.rows || tbody?.children || []) {
-        if (tr?.tagName !== 'TR') continue;
+        if (tr?.tagName !== 'TR' || tr.dataset?.navigationUnavailable) continue;
         const codeCell =
           tr.querySelector?.('.asset-wl-code-text') ||
           tr.querySelector?.('[data-rwb-wl-builtin="code"]') ||
@@ -159,7 +159,7 @@ export function createAssetLiveRuntime({
     const list = [];
     for (const wl of assetBridge.state.watchlists || []) {
       for (const item of wl?.items || []) {
-        const sym = normalizeAssetSymbol(item?.asset || item?.symbol || '');
+        const sym = watchlistNavigationSymbol(item);
         if (!sym || seen.has(sym)) continue;
         seen.add(sym);
         list.push({ symbol: sym, assetType: item?.asset_type || detectAssetType(sym) });

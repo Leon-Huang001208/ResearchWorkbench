@@ -6,7 +6,7 @@
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
 import { overseasMarket } from './asset-format.mjs';
-import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -172,14 +172,18 @@ function normalizeWatchlistItems(lists) {
   return lists.map((wl) => {
     if (!wl || typeof wl !== 'object') return wl;
     if (!Array.isArray(wl.items)) return wl;
-    return {
-      ...wl,
-      items: wl.items.map((item) =>
-        item && typeof item === 'object' && typeof item.name === 'string'
-          ? { ...item, name: cleanSecurityName(item.name) || item.name }
-          : item,
-      ),
-    };
+    const items = [];
+    let hasNasdaq100 = false;
+    for (const item of wl.items) {
+      if (item?.asset_type === 'index' && watchlistSymbol(item) === 'NDX.GI') {
+        if (hasNasdaq100) continue;
+        hasNasdaq100 = true;
+        items.push({ ...item, asset: 'NDX.GI', asset_type: 'index', name: cleanSecurityName(item.name) || lookupCatalogAsset('NDX.GI').name });
+      } else {
+        items.push(typeof item?.name === 'string' ? { ...item, name: cleanSecurityName(item.name) || item.name } : item);
+      }
+    }
+    return { ...wl, items };
   });
 }
 
@@ -634,7 +638,12 @@ export function createAssetPageBridge({
     const route = getState().route;
     const sym = normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || '');
     if (!sym) return null;
-    const snapshot = activeDataHubSnapshot();
+    const data = activeDataHubSnapshot();
+    const snapshot = data?.assetType === 'index' ? {
+      ...data,
+      indexAnnual: indexAnnualHistory(data.klineRows || [],
+        data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date, data.quote),
+    } : data;
     const overseas = overseasMarket(sym);
     const validTabs = tabsForAssetType(snapshot?.assetType || route?.assetType || 'stock', sym);
     if (overseas && !validTabs.some(tab => tab.id === reactF9State.activeTab)) reactF9State.activeTab = 'overview';
@@ -866,7 +875,7 @@ export function createAssetPageBridge({
     const wlSeen = new Set([resolvedAsset]);
     for (const wl of personalState.watchlists || []) {
       for (const item of Array.isArray(wl?.items) ? wl.items : []) {
-        const sym = normalizeAssetSymbol(item?.asset || item?.symbol || '');
+        const sym = watchlistNavigationSymbol(item);
         if (!sym || wlSeen.has(sym)) continue;
         const t = detectAssetType(sym, item?.asset_type || '');
         if (!['stock', 'index', 'etf', 'bond'].includes(t)) continue;

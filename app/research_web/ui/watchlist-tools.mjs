@@ -84,7 +84,7 @@ export function createWatchlistToolsController({
     const items = [];
     const seen = new Set();
     for (const tr of tbody.rows || tbody.children || []) {
-      if (tr?.tagName !== 'TR') continue;
+      if (tr?.tagName !== 'TR' || tr.dataset?.navigationUnavailable) continue;
       const codeCell =
         tr.querySelector?.('.asset-wl-code-text') ||
         tr.querySelector?.('[data-rwb-wl-builtin="code"]') ||

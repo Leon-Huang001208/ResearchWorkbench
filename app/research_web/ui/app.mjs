@@ -47,7 +47,7 @@ import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
 import { bindValuationLifecycle, createValuationController, valuationSymbol } from './asset-valuation.mjs';
-import { detectAssetType, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { detectAssetType, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistSymbol } from './asset-datahub.mjs';
 import { createAssetLiveRuntime } from './asset-live-runtime.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
@@ -567,7 +567,7 @@ watchlistBoards = createWatchlistBoardsController({
   getUserWatchlistSymbols: () =>
     new Set(
       (assetBridge.state.watchlists || []).flatMap((list) =>
-        (list?.items || []).map((item) => normalizeAssetSymbol(item?.asset || item?.symbol || '')).filter(Boolean),
+        (list?.items || []).map((item) => watchlistSymbol(item)).filter(Boolean),
       ),
     ),
   loadBoardCatalog: (kind, opts) => assetBridge.assetDataHub.loadPredefinedBoardCatalog(kind, opts),
@@ -577,8 +577,8 @@ watchlistBoards = createWatchlistBoardsController({
   requestQuote: (symbols) => assetBridge.assetDataHub.loadWatchlistQuotes(symbols),
   requestExtended: (symbols, opts) => assetBridge.assetDataHub.loadWatchlistExtendedMetrics(symbols, opts),
   requestPreviewKline: (sym) => assetBridge.assetDataHub.loadPreviewKline(sym),
-  onAddWatchlistSymbol: async ({ asset = '', name = '' } = {}) => {
-    const sym = normalizeAssetSymbol(asset);
+  onAddWatchlistSymbol: async ({ asset = '', name = '', asset_type } = {}) => {
+    const sym = watchlistSymbol({ asset, asset_type });
     if (!sym) return { ok: false };
     try {
       let listId = assetBridge.state.watchlists?.[0]?.id || '';
@@ -589,7 +589,7 @@ watchlistBoards = createWatchlistBoardsController({
       if (!listId) throw new Error('未能获取目标自选板块');
       await api.addWatchlistItem(listId, {
         asset: sym,
-        asset_type: detectAssetType(sym),
+        asset_type: asset_type || detectAssetType(sym),
         name: String(name || sym).trim() || sym,
       });
       await loadAssetWorkspace(() => true, { reload: true });
@@ -620,11 +620,11 @@ watchlistBoards = createWatchlistBoardsController({
         const chunk = items.slice(i, i + chunkSize);
         const results = await Promise.allSettled(
           chunk.map((item) => {
-            const sym = normalizeAssetSymbol(item.symbol || item.asset || '');
+            const sym = watchlistSymbol(item);
             if (!sym) return Promise.resolve();
             return api.addWatchlistItem(listId, {
               asset: sym,
-              asset_type: detectAssetType(sym),
+              asset_type: item.asset_type || detectAssetType(sym),
               name: String(item.name || sym).trim() || sym,
             });
           }),
@@ -674,12 +674,12 @@ const watchlistTools = createWatchlistToolsController({
     if (!targetId) return { added: 0, skipped: 0 };
     const targetList = (assetBridge.state.watchlists || []).find((wl) => String(wl?.id || '') === targetId);
     const existingSet = new Set(
-      (targetList?.items || []).map((it) => normalizeAssetSymbol(it?.asset || it?.symbol || '')).filter(Boolean),
+      (targetList?.items || []).map((it) => watchlistSymbol(it)).filter(Boolean),
     );
     let added = 0;
     let skipped = 0;
     for (const item of items) {
-      const sym = normalizeAssetSymbol(item?.asset || '');
+      const sym = watchlistSymbol(item);
       if (!sym) continue;
       if (existingSet.has(sym)) {
         skipped += 1;
@@ -1962,9 +1962,9 @@ function render() {
                   return { ok: false, error: message };
                 }
               },
-              onAddWatchlistSymbol: async ({ watchlistId = '', asset = '', name = '' } = {}) => {
+              onAddWatchlistSymbol: async ({ watchlistId = '', asset = '', name = '', asset_type } = {}) => {
                 const current = workbenchOwner();
-                const sym = normalizeAssetSymbol(asset);
+                const sym = watchlistSymbol({ asset, asset_type });
                 if (!sym) return { ok: false, error: '请输入有效的证券代码或名称。' };
                 try {
                   let listId = String(watchlistId || '').trim() || assetBridge.state.watchlists?.[0]?.id || '';
@@ -1975,7 +1975,7 @@ function render() {
                   if (!listId) throw new Error('未能获取目标自选板块。');
                   await api.addWatchlistItem(listId, {
                     asset: sym,
-                    asset_type: detectAssetType(sym),
+                    asset_type: asset_type || detectAssetType(sym),
                     name: String(name || sym).trim() || sym,
                   });
                   if (!current()) return { ok: false };
@@ -1999,7 +1999,7 @@ function render() {
               onRemoveWatchlistItem: async (watchlistId, asset) => {
                 const current = workbenchOwner();
                 const listId = String(watchlistId || '').trim();
-                const sym = normalizeAssetSymbol(asset);
+                const sym = String(asset || '').trim().toUpperCase();
                 if (!listId || !sym) return { ok: false };
                 try {
                   await api.request(
@@ -2116,7 +2116,7 @@ function render() {
               onReorderWatchlistItems: async (watchlistId, assets) => {
                 const current = workbenchOwner();
                 const listId = String(watchlistId || '').trim();
-                const orderedAssets = Array.isArray(assets) ? assets.map((a) => normalizeAssetSymbol(a)).filter(Boolean) : [];
+                const orderedAssets = Array.isArray(assets) ? assets.map((a) => String(a || '').trim().toUpperCase()).filter(Boolean) : [];
                 if (!listId || !orderedAssets.length) return { ok: false };
                 const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
                 assetBridge.state.watchlists = existing.map((wl) => {
@@ -2124,7 +2124,7 @@ function render() {
                   const items = Array.isArray(wl.items) ? wl.items : [];
                   const bySym = new Map();
                   for (const entry of items) {
-                    const sym = normalizeAssetSymbol(entry?.asset || entry?.symbol);
+                    const sym = watchlistSymbol(entry);
                     if (!bySym.has(sym)) bySym.set(sym, []);
                     bySym.get(sym).push(entry);
                   }
@@ -2137,7 +2137,7 @@ function render() {
                     }
                   }
                   for (const entry of items) {
-                    const sym = normalizeAssetSymbol(entry?.asset || entry?.symbol);
+                    const sym = watchlistSymbol(entry);
                     if (!used.has(sym)) nextItems.push(entry);
                   }
                   return { ...wl, items: nextItems };
