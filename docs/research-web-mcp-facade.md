@@ -177,27 +177,27 @@ issuer/resource、旧授权、批准选材或四项冻结工具。Doctor 只显�
 
 | 旧工具 | 旧 `dataset` | 正式工具 | 迁移后的业务参数 |
 | --- | --- | --- | --- |
-| `get_stock_market_sample` | `market_page` | `get_stock_market_snapshot` | `page` 可选 |
+| `get_stock_market_sample` | `market_page` | `get_stock_quote` | `view="sina_market_page"`，`page` 可选 |
 | `get_stock_market_sample` | `daily_sample` | `get_stock_kline` | `view="sina_recent"`，保留 `asset` 和可选 `count` |
 | `get_stock_market_sample` | `tencent_daily` | `get_stock_kline` | `view="tencent_qfq_recent"`，保留 `asset` |
 | `get_stock_market_sample` | `sina_quote` | `get_stock_quote` | `view="sina_source"`，把 `asset` 放入单元素数组 `assets` |
-| `get_stock_market_sample` | `limit_up` | `get_stock_limit_up_pool` | `date`，格式 `YYYY-MM-DD` |
+| `get_stock_market_sample` | `limit_up` | `get_stock_board` | `dataset="limit_up_pool"`，`date`，格式 `YYYY-MM-DD` |
 | `get_stock_research_data` | `financial_highlights` | `get_stock_financials` | 保留 `dataset`、`asset` 和可选 `page` |
-| `get_stock_research_data` | `billboard` | `get_stock_billboard` | 保留 `asset` 和可选 `page` |
-| `get_stock_research_data` | `free_float_holders` | `get_stock_equity_holders` | `dataset="historical_top10_free_float"`，保留 `asset` 和可选 `page` |
-| `get_stock_research_data` | `profile` | `get_stock_company_profile` | 保留 `dataset` 和 `asset` |
-| `get_stock_research_data` | `operations` | `get_stock_company_profile` | 保留 `dataset` 和 `asset` |
-| `get_stock_activity` | `fund_flow` | `get_stock_fund_flow` | 保留 `asset`、`start_date`、`end_date` |
-| `get_stock_activity` | `margin_trading` | `get_stock_margin_trading` | 保留 `asset`、`start_date`、`end_date` |
-| `get_stock_activity` | `holder_count` | `get_stock_equity_holders` | `dataset="latest_count"`，保留 `asset` |
-| `get_stock_activity` | `holder_count_history` | `get_stock_equity_holders` | `dataset="count_history"`，保留 `asset` 和可选 `page` |
-| `get_stock_activity` | `holder_data` | `get_stock_equity_holders` | `dataset="latest_top10_summary"`，保留 `asset` |
-| `get_stock_activity` | `holder_details` | `get_stock_equity_holders` | `dataset="latest_top10_details"`，保留 `asset` |
-| `get_industry_snapshot` | — | `get_industry_classification_snapshot` | 仅传 `request_id` |
+| `get_stock_research_data` | `billboard` | `get_stock_board` | `dataset="billboard"`，保留 `asset` 和可选 `page` |
+| `get_stock_research_data` | `free_float_holders` | `get_stock_holders_events` | `dataset="historical_top10_free_float"`，保留 `asset` 和可选 `page` |
+| `get_stock_research_data` | `profile` | `get_stock_profile` | 保留 `dataset` 和 `asset` |
+| `get_stock_research_data` | `operations` | `get_stock_profile` | 保留 `dataset` 和 `asset` |
+| `get_stock_activity` | `fund_flow` | `get_stock_flow_margin` | `dataset="fund_flow"`，保留 `asset`、`start_date`、`end_date` |
+| `get_stock_activity` | `margin_trading` | `get_stock_flow_margin` | `dataset="margin_trading"`，保留 `asset`、`start_date`、`end_date` |
+| `get_stock_activity` | `holder_count` | `get_stock_holders_events` | `dataset="latest_count"`，保留 `asset` |
+| `get_stock_activity` | `holder_count_history` | `get_stock_holders_events` | `dataset="count_history"`，保留 `asset` 和可选 `page` |
+| `get_stock_activity` | `holder_data` | `get_stock_holders_events` | `dataset="latest_top10_summary"`，保留 `asset` |
+| `get_stock_activity` | `holder_details` | `get_stock_holders_events` | `dataset="latest_top10_details"`，保留 `asset` |
+| `get_industry_snapshot` | — | `get_industry_classification` | 仅传 `request_id` |
 
 迁移时只发送该行列出的业务参数。新浪报价原生视图省略 `fields`，新浪和腾讯日线原生视图省略 `adjustment`，东财财务指标原生分页省略 `period` 和 `periods`。可选参数无值时省略，采用工具默认值。
 
-`get_stock_disclosure` 继续提供 `dataset="list"` 和 `dataset="body"`。完整工具合同见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)。
+原 `get_stock_disclosure` 的 `dataset="list"` 和 `dataset="body"` 分别迁移到 `search_announcements` 的 `view="disclosure_list"` 和 `view="disclosure_body"`。完整工具合同见 [数据工具（DataHub Tools）](manual/pages/reference-datahub-tools.md)。
 
 <!-- 2026-12-03 Phase 1 契约所有权与 OAuth 主分级收敛 -->
 2026-12-03 `mcp_facade/tools.py` 保留 7 个 `rwb_*` 只读/控制协议配套工具；主 OAuth 发现范围收敛为 `rwb.read` 与 `rwb.data.configured`（`rwb.data.query` 仅保留作为历史授予兼容别名用于 `status`/`cancel`，暴露 6 个工具，不能静默升权）；`rwb.data.configured` 暴露 7 个 `rwb_*` 协议配套工具及 7 域 52 个业务工具（共 59 个工具），并与 `docs/manual/pages/reference-mcp.md` 保持 1:1 标识符与契约同步。

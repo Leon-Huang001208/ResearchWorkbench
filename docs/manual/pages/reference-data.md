@@ -14,18 +14,18 @@ DataHub 十域规范工具是用户和 Agent 的统一取数入口。表中工�
 
 | 来源 | DataHub 工具 | 数据集与参数 |
 | --- | --- | --- |
-| 新浪全市场快照 / 榜单 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=market_snapshot`，传 `page` |
+| 新浪全市场分页快照 | [`get_stock_quote`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-quote.html) | `view=sina_market_page`，传 `page` |
 | 新浪日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html) | `view=sina_recent`，传 `asset`、`count` |
 | 腾讯前复权日 K 线 | [`get_stock_kline`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html) | `view=tencent_qfq_recent`，传 `asset` |
 | 东财 push2his 前复权日 K 线 | 尚未开放 | 连接中断，暂无工具绑定。 |
-| 东财 push2delay / `eastmoney_market` | 已并入市场与指数工具 | 已通过 `providers_market.py` 并入 `market_snapshot`、`market_intraday`、`index_data`、`market_activity` 能力与对应规范工具；全市场实时快照与榜单统一使用 `get_stock_board`。 |
+| 东财 push2delay / `eastmoney_market` | 已并入市场与指数工具 | 已通过 `providers_market.py` 并入 `market_snapshot`、`market_intraday`、`index_data`、`market_activity` 能力与对应规范工具。`get_stock_board` 仅支持涨停池与龙虎榜，不能替代全市场快照。 |
 | 东财 push2delay 单股快照 | 尚未开放 | 样本返回 HTTP 502，暂无工具绑定。当前可用新浪 `get_stock_quote(view=sina_source)`。 |
-| 东财涨停池及连板 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=limit_up_pool`，传交易日 `date` |
-| 东财公告列表 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=list`，传 `asset` 与 `page` |
-| 东财公告正文 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=body`，传列表中的 `art_code` 作为 `article_id` |
+| 东财涨停池及连板 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `dataset=limit_up_pool`，传交易日 `date` |
+| 东财公告列表 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=disclosure_list`，传 `asset` 与 `page` |
+| 东财公告正文 | [`search_announcements`](../../../outputs/research-web-architecture/reference-datahub-tools-search-announcements.html) | `view=disclosure_body`，传列表中的 `art_code` 作为 `article_id` |
 | 东财股东户数 | [`get_stock_holders_events`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-holders-events.html) | `dataset=count_history`，传 `asset`、`page` |
 | 东财主要财务指标 | [`get_stock_financials`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-financials.html) | `dataset=financial_highlights`，传 `asset`、`page` |
-| 东财龙虎榜 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `view=billboard`，传 `asset`、`page` |
+| 东财龙虎榜 | [`get_stock_board`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html) | `dataset=billboard`，传 `asset`、`page` |
 | 东财十大流通股东 | [`get_stock_holders_events`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-holders-events.html) | `dataset=historical_top10_free_float`，传 `asset`、`page` |
 | 东财 F10 公司概况 | [`get_stock_profile`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-profile.html) | `dataset=profile`，传 `asset` |
 | 东财 F10 经营分析 | [`get_stock_profile`](../../../outputs/research-web-architecture/reference-datahub-tools-get-stock-profile.html) | `dataset=operations`，传 `asset` |

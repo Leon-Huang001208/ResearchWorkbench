@@ -2,7 +2,7 @@
 
 源码实现，不代表常驻部署或 WeKnora 已刷新。业务工具现已实现 **HTTP API**（`/api/research/data/tools*`）、**入站 MCP**（`/mcp`）、**内部 DSH Agent**（`runtime/public-data.mjs` + `datahub-tools-schema.json`）与 **`./rwb data` CLI**（`domains|tools|describe|run|catalog`）四通道全量统一，共用同一套 10 域 48 工具契约、账号 Host、BusinessQuery、查询 id、status 分页、原件与冻结快照，不创建第二套取数任务。
 
-> **DSH Schema 投影与字段非冲突**：`task_contracts.dsh_schema_document()` 递归内联 `$defs`/`$ref` 并裁剪不被 DSH `assertSupportedJsonSchema` 接受的关键字（将 `anyOf` 转为 `oneOf`），服务端 `business_query()` 仍执行完整 Pydantic 校验；对声明了业务 `source` 字段的 `get_economic_data` / `get_financial_data`，DataHub 路由覆盖字段隔离为 `datahub_source`，对声明了 `refresh` 字段的 `get_stock_price_indicators` / `get_index_price_indicators` 同时保留在 `arguments` 与 `InternalToolQuery.refresh` 中。
+> **DSH Schema 投影与字段非冲突**：`task_contracts.dsh_schema_document()` 递归内联 `$defs`/`$ref` 并裁剪不被 DSH `assertSupportedJsonSchema` 接受的关键字（将 `anyOf` 转为 `oneOf`），服务端 `business_query()` 仍执行完整 Pydantic 校验。若业务工具声明 `source`，路由覆盖使用 `datahub_source`。业务字段中声明的 `refresh` 仍保留在 `arguments`，值为真时还会设置 `InternalToolQuery.refresh`。例如 `get_financial_news` 的业务参数 `source=golddata` 需同时传 `asset`，不能将该业务参数直接替换为 Provider 编号。
 
 资产观察的沪深个股概览与 `get_stock_quote` 使用同一 DataHub 请求构造，显式来源及刷新仍由资产观察请求控制。指数页使用 `get_index_quote` 和 `get_index_kline` 对应的能力和参数，结果保存为原有查询快照。
 
@@ -55,7 +55,7 @@ A 股交易日历和证券身份检索属于公共扩展能力。外部来源目
 
 ### 股东户数历史
 
-`get_stock_equity_holders` 接受 `dataset=count_history`，使用沪深规范代码，`page` 默认 1，
+`get_stock_holders_events` 接受 `dataset=count_history`，使用沪深规范代码，`page` 默认 1，
 每页最多 20 行。每页使用自己的请求 ID。当前按报告期倒序，不接受日期窗口。
 `END_DATE` 表示报告期，`HOLD_NOTICE_DATE` 表示披露日；
 `HOLDER_NUM` 为户数，`HOLDER_NUM_RATIO` 为与上期相比的变化百分比。

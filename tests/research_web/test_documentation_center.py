@@ -620,6 +620,34 @@ def test_a_share_source_table_links_to_the_business_tool_pages():
         assert text in artifact
 
 
+def test_a_share_migration_targets_and_holder_count_references_match_live_tools():
+    from app.research_web.datahub.task_contracts import TASKS, business_query
+
+    docs = ROOT / "docs"
+    facade = (docs / "research-web-mcp-facade.md").read_text()
+    table = facade.split("| 旧工具 |", 1)[1].split("\n\n", 1)[0]
+    targets = re.findall(r"(?m)^\| `[^`]+` \| [^|]+ \| `(\w+)` \|", table)
+    assert "get_stock_holders_events" in targets
+    assert set(targets) <= TASKS.keys()
+
+    for path in (
+        "DATA_SOURCES.md",
+        "manual/data-sources-catalog.json",
+        "research-web-mcp-datahub.md",
+    ):
+        text = (docs / path).read_text()
+        assert "get_stock_holders_events(dataset=count_history)" in text, path
+    contract = (docs / "research-web-business-tools.md").read_text()
+    history = contract.split("### 股东户数历史", 1)[1].split("\n## ", 1)[0]
+    assert "`get_stock_holders_events`" in history and "`dataset=count_history`" in history
+    _, query = business_query(
+        "get_stock_holders_events",
+        {"request_id": "holder-history", "asset": "002242.SZ", "dataset": "count_history"},
+    )
+    assert query.source == "ext_eastmoney"
+    assert query.parameters["dataset"] == "stock-holder-count-history"
+
+
 def test_mcp_reference_names_match_the_released_tool_definitions():
     source = ast.parse((ROOT / "app/research_web/mcp_facade/tools.py").read_text())
     names = {
