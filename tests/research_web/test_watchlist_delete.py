@@ -146,3 +146,26 @@ def test_reorder_watchlists_and_items(watchlist_client):
     assert renamed.json()["name"] == "核心持仓"
     listed_renamed = client.get("/api/research/watchlists").json()["items"]
     assert next(row for row in listed_renamed if row["id"] == w1)["name"] == "核心持仓"
+
+
+@pytest.mark.parametrize("legacy", ["NDX", "US.NDX"])
+def test_nasdaq100_watchlist_aliases(watchlist_client, legacy):
+    client, service = watchlist_client
+    wid = client.post("/api/research/watchlists", json={"name": "美指"}).json()["id"]
+    path = f"/api/research/watchlists/{wid}/items"
+    item = {"asset": legacy, "asset_type": "index", "name": "纳斯达克100指数"}
+    assert client.post(path, json=item).json()["asset"] == "NDX.GI"
+    for code in ("NASDAQ", "XNDX.GI", "NDX.US"):
+        kind = "stock" if code == "NDX.US" else "index"
+        assert (
+            client.post(path, json={**item, "asset": code, "asset_type": kind}).status_code == 201
+        )
+
+    # Simulate a pre-existing watchlist without migrating stored records.
+    service.store.data["watchlists"][wid]["items"][0]["asset"] = legacy
+    assert client.post(path, json={**item, "asset": "NDX.GI"}).status_code == 409
+    ordered = client.put(f"{path}/order", json={"assets": ["NASDAQ", "NDX.GI"]})
+    assert ordered.json()["assets"] == ["NASDAQ", legacy, "XNDX.GI", "NDX.US"]
+    assert client.delete(f"{path}/NDX.GI").status_code == 200
+    rows = client.get("/api/research/watchlists").json()["items"][0]["items"]
+    assert [row["asset"] for row in rows] == ["NASDAQ", "XNDX.GI", "NDX.US"]

@@ -333,6 +333,7 @@ function readRecentAssets(accountNamespace: string): RecentAssetEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
     return parsed
       .filter((item) => item && typeof item.symbol === 'string' && item.symbol.trim())
       .slice(0, MAX_RECENT_ASSETS)
@@ -340,7 +341,12 @@ function readRecentAssets(accountNamespace: string): RecentAssetEntry[] {
         symbol: canonicalSymbol(item.symbol),
         assetType: item.assetType || item.asset_type,
         name: String(item.name || item.symbol).trim(),
-      }));
+      }))
+      .filter(({ symbol }) => {
+        if (seen.has(symbol)) return false;
+        seen.add(symbol);
+        return true;
+      });
   } catch {
     return [];
   }

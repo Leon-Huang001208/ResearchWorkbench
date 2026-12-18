@@ -172,14 +172,18 @@ function normalizeWatchlistItems(lists) {
   return lists.map((wl) => {
     if (!wl || typeof wl !== 'object') return wl;
     if (!Array.isArray(wl.items)) return wl;
-    return {
-      ...wl,
-      items: wl.items.map((item) =>
-        item && typeof item === 'object' && typeof item.name === 'string'
-          ? { ...item, name: cleanSecurityName(item.name) || item.name }
-          : item,
-      ),
-    };
+    const items = [];
+    let hasNasdaq100 = false;
+    for (const item of wl.items) {
+      if (normalizeAssetSymbol(item?.asset || item?.symbol) === 'NDX.GI') {
+        if (hasNasdaq100) continue;
+        hasNasdaq100 = true;
+        items.push({ ...item, asset: 'NDX.GI', asset_type: 'index', name: cleanSecurityName(item.name) || lookupCatalogAsset('NDX.GI').name });
+      } else {
+        items.push(typeof item?.name === 'string' ? { ...item, name: cleanSecurityName(item.name) || item.name } : item);
+      }
+    }
+    return { ...wl, items };
   });
 }
 

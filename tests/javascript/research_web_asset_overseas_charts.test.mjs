@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { aggregateMarketBars, enrichMarketBars } from '../../app/research_web/ui/asset-indicators.mjs';
 import { buildMarketChartOption, createAssetChartController, renderMarketTerminal } from '../../app/research_web/ui/asset-chart.mjs';
-import { createAssetDataHubController } from '../../app/research_web/ui/asset-datahub.mjs';
+import { createAssetDataHubController, normalizeKlineRows, searchMultiAssetCatalog } from '../../app/research_web/ui/asset-datahub.mjs';
 import assert from 'node:assert/strict';
 import { createAssetPageBridge } from '../../app/research_web/ui/asset-page-bridge.mjs';
 import { buildWindRailViewModel, renderWindRailBodyHtml, resolveLimitPrices } from '../../app/research_web/ui/asset-wind-rail.mjs';
@@ -198,7 +198,7 @@ test('workspace and watchlist preserve index volume without assuming lots', asyn
   ]) {
     const assetType = symbol === '600519.SH' ? 'stock' : 'index';
     const quote = { price: 100, date: '2026-12-17' };
-    const cacheKey = ({ IXIC: 'NASDAQ', 'NDX.GI': 'NDX' })[symbol] || symbol;
+    const cacheKey = ({ IXIC: 'NASDAQ', NDX: 'NDX.GI' })[symbol] || symbol;
     const model = assetWorkspaceModel({
       section: 'assets', route: { asset: symbol, assetType, assetView: 'overview' },
       assetState: { watchlistItems: [{ symbol, assetType }] },
@@ -350,5 +350,50 @@ test('K-line price axis and crosshair retain HK stock thousandths only', () => {
     assert.equal(axis.axisPointer.label.formatter({ value: 9.665 }), expected);
     assert.equal(axis.axisLabel.formatter(10), '10.00');
     assert.equal(axis.axisLabel.formatter(NaN), '—');
+  }
+});
+
+
+test('Nasdaq-100 keeps its directory code across search, links, cache and legacy watchlists', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const { readRecentHistory, recordRecentHistory } = await import('../../app/research_web/ui/global-quick-search.mjs');
+  const aliases = ['NDX', 'US.NDX', 'NDX.GI'];
+  const symbols = [...aliases, 'NDX.US', 'XNDX.GI', 'NASDAQ'];
+  const items = symbols.map(asset => ({ asset, name: asset, asset_type: asset === 'NDX.US' ? 'stock' : 'index' }));
+  let stored = JSON.stringify(symbols.map(symbol => ({ symbol })));
+  const storage = { getItem: () => stored, setItem: (_, value) => { stored = value; } };
+  const expected = ['NDX.GI', 'NDX.US', 'XNDX.GI', 'NASDAQ'];
+  assert.deepEqual(readRecentHistory(storage).map(item => item.asset), expected);
+  recordRecentHistory(items[0], storage);
+  assert.deepEqual(JSON.parse(stored).map(item => item.symbol), expected);
+  const calls = [];
+  const route = { page: 'assets', asset: 'US.NDX', assetType: 'index' };
+  const api = {
+    watchlists: async () => ({ items: [{ id: 'a', items }, { id: 'b', items: [items[0]] }] }),
+    request: async path => { calls.push(path); return {}; },
+    searchAssets: async code => { calls.push(code); return { items: [items[2]] }; },
+  };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await bridge.loadPersonal();
+  assert.deepEqual(bridge.state.watchlists.map(wl => wl.items.map(i => i.asset)), [expected, ['NDX.GI']]);
+  const hub = bridge.assetDataHub;
+  for (const asset of aliases) {
+    assert.equal(searchMultiAssetCatalog(asset)[0].asset, 'NDX.GI');
+    route.asset = asset;
+    await hub.activate(route);
+    const model = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: hub.state });
+    assert.equal(model.symbol, 'NDX.GI');
+    assert.ok(model.topicTabs.every(tab => tab.href.includes('asset=NDX.GI&')));
+    assert.equal(bridge.getF9Props().snapshot.symbol, 'NDX.GI');
+    assert.match(hub.state.data.errors.kline, /仅有指数目录/);
+    assert.deepEqual(hub.state.data.klineRows, []);
+  }
+  await hub.loadWatchlistQuotes(aliases);
+  await hub.loadPreviewKline('NDX');
+  assert.ok(calls.length && calls.every(code => code === 'NDX.GI'), JSON.stringify(calls));
+  for (const symbol of ['NASDAQ', 'NDX.GI', 'XNDX.GI']) {
+    const rows = ['IXIC', 'US.NDX', 'XNDX.GI'].map(asset => ({ asset, date: '2026-12-17', close: 123 }));
+    rows.push({ ...rows[0], index_id: 'NDX' });
+    assert.deepEqual(normalizeKlineRows(rows, symbol).map(row => row.asset), [symbol]);
   }
 });

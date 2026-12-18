@@ -18,9 +18,9 @@ export function normalizeAssetSearch(value: unknown): string {
 }
 
 function detectAssetTypeFallback(symbol: string): string {
-  const upper = String(symbol || '').trim().toUpperCase();
+  const upper = canonicalSymbol(symbol);
   if (!upper) return 'stock';
-  if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'NDX', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
+  if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'NDX.GI', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
     return 'index';
   }
   if (/^(?:000001|000300|000688|000905|000852)\.SH$|^(?:399001|399006|399300)\.SZ$|^899050\.BJ$/.test(upper)) {
@@ -31,11 +31,11 @@ function detectAssetTypeFallback(symbol: string): string {
 }
 
 export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): string {
-  const upper = String(symbol || '').trim().toUpperCase();
+  const upper = canonicalSymbol(symbol);
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetTypeFallback(upper) : '');
   if (type === 'index') {
     if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
-    if (['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return '美指';
+    if (['DJI', 'NASDAQ', 'NDX.GI', 'SP500'].includes(upper)) return '美指';
     return '指数';
   }
   if (type === 'etf') return 'ETF';
@@ -127,7 +127,7 @@ function recordRecentHistory(
 ): void {
   try {
     if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return;
-    const sym = String(item?.asset || '').trim().toUpperCase();
+    const sym = canonicalSymbol(String(item?.asset || ''));
     if (!sym) return;
     const name = String(item?.name || sym).trim();
     const assetType = String(item?.asset_type || detectAssetTypeFallback(sym)).trim();
@@ -137,7 +137,7 @@ function recordRecentHistory(
     const list = Array.isArray(parsed) ? parsed : [];
     const next = [
       { symbol: sym, name, assetType },
-      ...list.filter((row: { symbol?: string }) => String(row?.symbol || '').trim().toUpperCase() !== sym),
+      ...list.filter((row: { symbol?: string }) => canonicalSymbol(String(row?.symbol || '')) !== sym),
     ].slice(0, MAX_RECENT_STORED);
     storage.setItem(key, JSON.stringify(next));
   } catch {

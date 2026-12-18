@@ -6,14 +6,14 @@ const indices = [
   ['HSCEI', '恒生国企', 'HK', '恒生国企指数 国企指数 hsgq'],
   ['DJI', '道琼斯工业平均指数', 'US', '道指 djia dow'],
   ['NASDAQ', '纳斯达克综合指数', 'US', 'ixic us.ixic 纳指 纳斯达克综合 nsdk nasdaqcomposite'],
-  ['NDX', '纳斯达克100指数', 'US', '纳指100 纳斯达克100 nasdaq100 us.ndx'],
+  ['NDX.GI', '纳斯达克100指数', 'US', '纳指100 纳斯达克100 nasdaq100 us.ndx'],
   ['SP500', '标普500', 'US', '标普500指数 spx s&p500'],
 ];
 
 export function canonicalSymbol(value: string): string {
   const text = value.normalize('NFKC').trim().toUpperCase();
   if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
-  if (text === 'US.NDX' || text === 'NDX.GI') return 'NDX';
+  if (text === 'US.NDX' || text === 'NDX') return 'NDX.GI';
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
   return hk ? `${hk[1].padStart(5, '0')}.HK` : text;
 }
