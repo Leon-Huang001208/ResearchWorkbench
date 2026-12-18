@@ -635,7 +635,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   let low52 = null;
   let maxDdPct = null;
   let peakClose = null;
-  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate) : null;
+  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate, quote) : null;
   const tailYear = annual?.year ?? klineRows.slice(-252);
   for (const bar of annual?.weeks52 ?? tailYear) {
     const h = toNum(bar?.high ?? bar?.close);

@@ -45,29 +45,34 @@ function shiftYmd(ymd, deltaDays) {
 }
 
 // Daily index bars are date-sorted. A partial history cannot establish a full-window extreme.
-export function indexAnnualHistory(rows, asOf) {
+export function indexAnnualHistory(rows, asOf, quote = null) {
   const date = String(asOf || '').slice(0, 10);
   const empty = { weeks52: [], year: [], previousClose: null };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || shiftYmd(date, 0) !== date) return empty;
   const priorYear = Number(date.slice(0, 4)) - 1;
   const yearStart = `${priorYear}${date.endsWith('-02-29') ? '-02-28' : date.slice(4)}`;
   const weekStart = shiftYmd(date, -52 * 7);
-  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date);
+  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
   const windowAfter = start => {
     if (!bars.length || bars[0].date > start) return [];
     const window = bars.filter(bar => bar.date > start);
-    // An isolated older bar must not bridge entire missing calendar months.
-    const months = new Set(window.map(bar => bar.date.slice(0, 7)));
-    for (let i = 1; i < 12; i += 1) {
-      const month = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 - i, 1));
-      if (!months.has(month.toISOString().slice(0, 7))) return [];
+    // Reject sparse snapshots and gaps longer than a two-week market closure.
+    if (new Set(window.map(bar => bar.date)).size < 220) return [];
+    let previous = start;
+    for (const bar of window) {
+      if (bar.date > shiftYmd(previous, 14)) return [];
+      previous = bar.date;
     }
-    return window;
+    return date <= shiftYmd(previous, 14) ? window : [];
   };
+  const weeks52 = windowAfter(weekStart);
+  if (weeks52.length && quote) {
+    weeks52.push({ date, high: toNum(quote.high ?? quote['最高']), low: toNum(quote.low ?? quote['最低']) });
+  }
   return {
-    weeks52: windowAfter(weekStart),
+    weeks52,
     year: windowAfter(yearStart),
-    previousClose: bars.findLast(bar => bar.date.startsWith(`${priorYear}-12-`))?.close ?? null,
+    previousClose: bars.findLast(bar => bar.date >= `${priorYear}-12-25` && bar.date <= `${priorYear}-12-31`)?.close ?? null,
   };
 }
 
@@ -296,13 +301,18 @@ export function isSupportedAssetSymbol(symbol, assetType = 'stock') {
 }
 
 /** Read recently viewed asset symbols from browser storage without coupling app.mjs to storage globals. */
+export function recentAssetSymbol(row) {
+  const type = row?.assetType || row?.asset_type;
+  return type ? watchlistNavigationSymbol(row) : normalizeAssetSymbol(row?.symbol || row?.asset);
+}
+
 export function readRecentAssetSymbols(accountId = 'single-user') {
   try {
     const storage = globalThis.localStorage;
     if (!storage || typeof storage.getItem !== 'function') return [];
     const raw = storage.getItem(`rwb.asset.recent.v1:${String(accountId || 'single-user')}`);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.map((row) => row?.symbol).filter(Boolean) : [];
+    return Array.isArray(parsed) ? parsed.map(recentAssetSymbol).filter(Boolean) : [];
   } catch {
     return [];
   }
@@ -358,7 +368,7 @@ function indexSessionFields(symbol, row) {
   const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
   if (!overseasMarket(symbol) || !date) return {};
   const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
-  if (bar.date !== date) return {};
+  if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
   return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
 }
 
@@ -367,8 +377,17 @@ const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{
 // The Composite, Nasdaq-100 and its total-return variant are distinct series.
 const nasdaqSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI']);
 function indexRowKeys(row) {
-  const keys = [row?.index_id, row?.asset, row?.code, row?.symbol].map(normalizeAssetSymbol);
-  return new Set(keys.filter((key) => nasdaqSeries.has(key))).size > 1 ? [] : keys;
+  if ([row?.asset_type, row?.assetType].some(type => type && String(type).trim().toLowerCase() !== 'index')) return [];
+  const keys = [row?.index_id, row?.asset, row?.code, row?.symbol].map(normalizeAssetSymbol).filter(Boolean);
+  if (keys.some(key => nasdaqSeries.has(key)) && new Set(keys).size > 1) return [];
+  return keys;
+}
+
+function matchesIndexBar(symbol, row) {
+  const identified = [row.index_id, row.asset, row.code, row.symbol].some(value => String(value ?? '').trim());
+  if (!identified && !row.asset_type && !row.assetType) return true;
+  if (!identified) return [row.asset_type, row.assetType].every(type => !type || String(type).trim().toLowerCase() === 'index');
+  return indexRowKeys(row).includes(symbol);
 }
 
 /** Normalize get_stock_kline (history or sina_recent) rows into asset-chart OHLCV bars. */
@@ -379,10 +398,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
-    if (nasdaqSeries.has(symbol)) {
-      const ids = indexRowKeys(row);
-      if (!ids.length || ids.some((id) => nasdaqSeries.has(id) && id !== symbol)) continue;
-    }
+    if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     const date = String(rawDate).slice(0, 10);
@@ -3191,7 +3207,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             if (!hit && isDirectoryIndex(sym)) {
               const res = await callTool('get_index_quote', { index: sym }, { scope: 'market', refresh, signal: controller.signal });
               if (ticket !== watchlistGen || controller.signal.aborted) return;
-              const row = res.ok && res.rows.find((r) => r.asset === sym);
+              const row = res.ok && res.rows.find((r) => indexRowKeys(r).includes(sym));
               if (row) hit = { row, provider: res.provider };
             }
             if (hit?.row) {

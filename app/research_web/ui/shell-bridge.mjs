@@ -969,7 +969,7 @@ function buildTerminalSnapshot({
   const avgPriceNum =
     amountNum !== null && volNum !== null && volNum > 0 ? amountNum / volNum : null;
 
-  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate) : null;
+  const annual = assetType === 'index' ? indexAnnualHistory(klineRows, quoteDate, quote) : null;
   let high52 = null;
   let low52 = null;
   for (const bar of annual?.weeks52 ?? klineRows) {
@@ -978,8 +978,8 @@ function buildTerminalSnapshot({
     if (h !== null && (high52 === null || h > high52)) high52 = h;
     if (l !== null && (low52 === null || l < low52)) low52 = l;
   }
-  if ((!annual || annual.weeks52.length) && highNum !== null && (high52 === null || highNum > high52)) high52 = highNum;
-  if ((!annual || annual.weeks52.length) && lowNum !== null && (low52 === null || lowNum < low52)) low52 = lowNum;
+  if (!annual && highNum !== null && (high52 === null || highNum > high52)) high52 = highNum;
+  if (!annual && lowNum !== null && (low52 === null || lowNum < low52)) low52 = lowNum;
 
   const quoteCells = [];
   if (openNum !== null) {

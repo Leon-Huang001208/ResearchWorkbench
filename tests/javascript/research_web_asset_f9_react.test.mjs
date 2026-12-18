@@ -1365,3 +1365,33 @@ test('overseas stock quote source follows the active symbol and never uses finan
     }
   });
 });
+
+test('React F9 consumes the same index coverage and session extremes as the terminal', async t => {
+  const { createAssetPageBridge } = await import('../../app/research_web/ui/asset-page-bridge.mjs');
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const route = { asset: 'NASDAQ', assetType: 'index', page: 'assets' };
+    const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+    const bars = Array.from({ length: 370 }, (_, days) => ({ date: new Date(Date.UTC(2026, 11, 16 - days)).toISOString().slice(0, 10),
+      open: 100, high: 106, low: 90, close: 100 })).reverse();
+    for (const klineRows of [bars.slice(-99), bars.filter(bar => bar.date.endsWith('-01')), bars]) {
+      bridge.assetDataHub.state.data = { symbol: route.asset, assetType: 'index', klineRows,
+        quote: { date: '2026-12-17', price: 110, high: 123, low: 80 } };
+      const props = bridge.getF9Props();
+      handle.render({ children: h(shell.AssetF9View, { ...props, symbol: route.asset, assetType: 'index', mode: 'f9' }) });
+      await flush();
+      const terminal = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: bridge.assetDataHub.state }).terminalSnapshot;
+      const stats = container.querySelectorAll('.rwb-f9-kv-row').map(row => row.textContent).join('|');
+      assert.match(stats, /最新点位/);
+      if (klineRows === bars) {
+        assert.match(stats, /今年以来/);
+        assert.match(stats, /近1年最大回撤/);
+        for (const label of ['52周高', '52周低']) {
+          const value = terminal.quoteCells.find(row => row.label === label).value;
+          assert.equal(value, label === '52周高' ? '123.00' : '80.00');
+          assert.ok(stats.includes(label + value));
+        }
+      } else assert.doesNotMatch(stats, /近1年最大回撤|52周|今年以来/);
+    }
+  });
+});

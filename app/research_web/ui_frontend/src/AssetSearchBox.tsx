@@ -100,7 +100,7 @@ function readRecentHistory(
     const out: AssetSearchItem[] = [];
     const seen = new Set<string>();
     for (const row of parsed) {
-      const sym = canonicalSymbol(String(row?.symbol || row?.asset || ''));
+      const sym = canonicalSymbol(String(row?.symbol || row?.asset || ''), row?.assetType || row?.asset_type);
       if (!sym || seen.has(sym)) continue;
       seen.add(sym);
       const name = String(row?.name || sym).trim();
@@ -127,7 +127,7 @@ function recordRecentHistory(
 ): void {
   try {
     if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return;
-    const sym = canonicalSymbol(String(item?.asset || ''));
+    const sym = canonicalSymbol(String(item?.asset || ''), item?.asset_type);
     if (!sym) return;
     const name = String(item?.name || sym).trim();
     const assetType = String(item?.asset_type || detectAssetTypeFallback(sym)).trim();
@@ -137,7 +137,7 @@ function recordRecentHistory(
     const list = Array.isArray(parsed) ? parsed : [];
     const next = [
       { symbol: sym, name, assetType },
-      ...list.filter((row: { symbol?: string }) => canonicalSymbol(String(row?.symbol || '')) !== sym),
+      ...list.filter((row: { symbol?: string; assetType?: string; asset_type?: string }) => canonicalSymbol(String(row?.symbol || ''), row?.assetType || row?.asset_type) !== sym),
     ].slice(0, MAX_RECENT_STORED);
     storage.setItem(key, JSON.stringify(next));
   } catch {

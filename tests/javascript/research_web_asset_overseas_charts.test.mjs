@@ -432,6 +432,13 @@ test('index terminal and F9 require independent YTD, 52-week and annual drawdown
   assert.equal(short[0]['60日'], '+10.00%');
   for (const values of short) assert.doesNotMatch(Object.keys(values).join(), /近一年|今年|52周|近1年最大回撤/);
   for (const values of metrics([bars[0], ...bars.slice(-99)])) assert.doesNotMatch(Object.keys(values).join(), /52周|近1年最大回撤/);
+  const earlyDecember = [{ date: '2025-12-01', close: 90 }, ...bars.slice(-99)];
+  for (const values of metrics(earlyDecember)) assert.doesNotMatch(Object.keys(values).join(), /今年|52周|近1年最大回撤/);
+  const monthly = [bars[0], ...bars.filter(b => b.date.endsWith('-28')), bars.at(-1)];
+  const sparse = metrics(monthly);
+  assert.equal(sparse[0]['今年来'], '+10.00%');
+  assert.equal(sparse[1]['今年以来'], '+10.00%');
+  for (const values of sparse) assert.doesNotMatch(Object.keys(values).join(), /52周|近1年最大回撤/);
   const ytd = metrics(bars.filter(b => b.date >= '2025-12-31'));
   assert.equal(ytd[0]['今年来'], '+10.00%');
   assert.equal(ytd[1]['今年以来'], '+10.00%');
@@ -442,4 +449,33 @@ test('index terminal and F9 require independent YTD, 52-week and annual drawdown
   }
   assert.equal(metrics(bars.slice(-365))[1]['近1年最大回撤'], undefined);
   assert.equal(metrics(bars)[1]['近1年最大回撤'], '0.00%');
+});
+
+test('NASDAQ rejects mixed index/stock identities but accepts unlabelled embedded daily bars', async () => {
+  const bar = { date: '2026-12-17', close: 110, high: 115, low: 99, volume: 1234 };
+  const conflicts = [{ asset: 'NDX.US' }, { index_id: 'NASDAQ', symbol: 'NDX.US' }, { asset_type: 'stock' }, { asset: 'IXIC', assetType: 'etf' }];
+  assert.deepEqual(normalizeKlineRows(conflicts.map(fields => ({ ...fields, ...bar })), 'NASDAQ'), []);
+  const quotes = [
+    { index_id: 'NASDAQ', symbol: 'NDX.US', price: 123 }, { index_id: 'NASDAQ', asset_type: 'stock', price: 125 },
+    { index_id: 'NASDAQ', symbol: 'us.IXIC', price: 111, quote_trade_date: bar.date,
+      partial_daily_bar: { ...bar, asset: 'NDX.GI' }, daily_bars: [{ ...bar, date: '2026-12-16' }] },
+  ];
+  const hub = createAssetDataHubController({ api: { request: async path => ({ provider: 'global_indices', data_success: true,
+    status: 'complete', rows: path.includes('get_index_quote') ? quotes : [{ ...bar, asset: 'NDX.US' }],
+  }) } });
+  await hub.activate({ asset: 'NASDAQ', assetType: 'index' });
+  await hub.loadWatchlistQuotes(['NASDAQ']);
+  assert.deepEqual(hub.state.data.klineRows.map(row => [row.asset, row.date]), [['NASDAQ', '2026-12-16']]);
+  for (const quote of [hub.state.data.quote, hub.state.watchlistQuotes.NASDAQ]) {
+    assert.equal(quote.price, 111);
+    assert.equal(quote.volume ?? null, null);
+    assert.equal(quote.high ?? null, null);
+  }
+});
+
+test('explicit stock aliases never enter recent index history or replace a full stock listing', async () => {
+  const { readRecentHistory } = await import('../../app/research_web/ui/global-quick-search.mjs');
+  const rows = [{ symbol: 'NDX', assetType: 'stock' }, { symbol: 'US.NDX', asset_type: 'stock' },
+    { symbol: 'NDX.US', assetType: 'stock' }, { symbol: 'NDX', assetType: 'index' }];
+  assert.deepEqual(readRecentHistory({ getItem: () => JSON.stringify(rows) }).map(r => r.asset), ['NDX.US', 'NDX.GI']);
 });

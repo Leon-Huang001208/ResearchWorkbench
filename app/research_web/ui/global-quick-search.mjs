@@ -6,7 +6,7 @@
  */
 
 import { safeLog } from './core.mjs';
-import { detectAssetType, isSupportedAssetSymbol, normalizeAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { detectAssetType, isSupportedAssetSymbol, normalizeAssetSymbol, recentAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -51,7 +51,7 @@ export function readRecentHistory(storage = globalThis.localStorage, accountId, 
     const out = [];
     const seen = new Set();
     for (const row of parsed) {
-      const sym = normalizeAssetSymbol(row?.symbol || row?.asset);
+      const sym = recentAssetSymbol(row);
       if (!sym || seen.has(sym)) continue;
       seen.add(sym);
       const name = String(row?.name || sym).trim();
@@ -74,7 +74,7 @@ export function readRecentHistory(storage = globalThis.localStorage, accountId, 
 export function recordRecentHistory(item, storage = globalThis.localStorage, accountId) {
   try {
     if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return;
-    const sym = normalizeAssetSymbol(item?.asset || item?.symbol);
+    const sym = recentAssetSymbol(item);
     if (!sym) return;
     const name = String(item?.name || sym).trim();
     const assetType = String(item?.asset_type || item?.assetType || detectAssetType(sym)).trim();
@@ -84,7 +84,7 @@ export function recordRecentHistory(item, storage = globalThis.localStorage, acc
     const list = Array.isArray(parsed) ? parsed : [];
     const next = [
       { symbol: sym, name, assetType },
-      ...list.filter((row) => normalizeAssetSymbol(row?.symbol || row?.asset) !== sym),
+      ...list.filter((row) => recentAssetSymbol(row) !== sym),
     ].slice(0, MAX_RECENT_STORED);
     storage.setItem(key, JSON.stringify(next));
   } catch {

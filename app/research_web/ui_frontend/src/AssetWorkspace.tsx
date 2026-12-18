@@ -338,12 +338,12 @@ function readRecentAssets(accountNamespace: string): RecentAssetEntry[] {
       .filter((item) => item && typeof item.symbol === 'string' && item.symbol.trim())
       .slice(0, MAX_RECENT_ASSETS)
       .map((item) => ({
-        symbol: canonicalSymbol(item.symbol),
+        symbol: canonicalSymbol(item.symbol, item.assetType || item.asset_type),
         assetType: item.assetType || item.asset_type,
         name: String(item.name || item.symbol).trim(),
       }))
       .filter(({ symbol }) => {
-        if (seen.has(symbol)) return false;
+        if (!symbol || seen.has(symbol)) return false;
         seen.add(symbol);
         return true;
       });

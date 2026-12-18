@@ -6,7 +6,7 @@
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
 import { overseasMarket } from './asset-format.mjs';
-import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -638,7 +638,12 @@ export function createAssetPageBridge({
     const route = getState().route;
     const sym = normalizeAssetSymbol(route?.asset || assetDataHub.state.symbol || '');
     if (!sym) return null;
-    const snapshot = activeDataHubSnapshot();
+    const data = activeDataHubSnapshot();
+    const snapshot = data?.assetType === 'index' ? {
+      ...data,
+      indexAnnual: indexAnnualHistory(data.klineRows || [],
+        data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date, data.quote),
+    } : data;
     const overseas = overseasMarket(sym);
     const validTabs = tabsForAssetType(snapshot?.assetType || route?.assetType || 'stock', sym);
     if (overseas && !validTabs.some(tab => tab.id === reactF9State.activeTab)) reactF9State.activeTab = 'overview';
