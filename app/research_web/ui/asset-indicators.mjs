@@ -119,7 +119,8 @@ export function aggregateMarketBars(bars, period = 'day') {
       return { ...result, mixedCurrency: true, closeCurrency: last.currency, open: null,
         high: null, low: null, amount: null, gap: true, validOHLC: false };
     }
-    if (last.currency) result.currency = last.currency;
+    const currency = barCurrency(group.find(bar => barCurrency(bar)));
+    if (currency) result.currency = currency;
     return result;
   });
   const result = calculateIndicators(aggregated); Object.defineProperty(result, 'diagnostics', { value: bars.diagnostics || {} }); return result;
