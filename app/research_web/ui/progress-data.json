@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-18",
+  "asOf": "2026-12-19",
   "features": [
     {
       "id": "report-period-editor",
       "module": "报告",
       "title": "按期次续写、审阅和下载报告",
-      "summary": "从模板或上一期原稿开始，修改正文、底稿、图表和排版，核对 Office 回传与改稿建议。",
+      "summary": "从模板或上一期原稿开始，修改正文、底稿、图表和排版。选中段落生成外部 Harness Agent 改稿任务单，核对建议后采纳。",
       "scope": "具有报告工作流权限的已发布 Office 项目。",
-      "next": "核对配套底稿、真实模型改稿及原生文件的完整往返。",
+      "next": "核对同一期底稿、图表、日历及交付文件。",
       "owner": "RWB 项目维护者",
       "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
-      "updated": "2026-12-18",
+      "updated": "2026-12-19",
       "status": "validating",
       "platforms": [
         "macos"
