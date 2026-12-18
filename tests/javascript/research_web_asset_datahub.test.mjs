@@ -1466,6 +1466,32 @@ for (const [status, extra, expected] of [
   });
 }
 
+test('F9 explains ambiguous HK removals without retrying or changing the list', async () => {
+  const items = ['700.HK', '0700.HK', '00700.HK'].map(asset => ({ asset, asset_type: 'stock' }));
+  const messages = [], requests = [];
+  const api = {
+    watchlists: async () => ({ items: [{ id: 'old', items }, { id: 'stale', items: items.slice(0, 1) }] }),
+    async request(path, options) {
+      requests.push([options.method, path]);
+      throw Object.assign(new Error('private detail'), { status: 409 });
+    },
+  };
+  const route = { page: 'assets', asset: '00700.HK', assetType: 'stock' };
+  const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }),
+    render() {}, safeLog() {}, notify: message => messages.push(message) });
+  await bridge.loadPersonal();
+  const { onToggleWatchlist } = bridge.getF9Props();
+  assert.equal(await onToggleWatchlist({ watchlistId: 'old', asset: route.asset, remove: true }), false);
+  const warning = '该港股在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。';
+  assert.deepEqual(requests, []);
+  assert.deepEqual(bridge.state.watchlists[0].items.map(item => item.asset), ['700.HK', '0700.HK', '00700.HK']);
+  assert.deepEqual(messages, [warning]);
+  // Another group has one local match, but the server reports a conflict after loading.
+  assert.equal(await onToggleWatchlist({ watchlistId: 'stale', asset: route.asset, remove: true }), false);
+  assert.deepEqual(requests, [['DELETE', '/watchlists/stale/items/00700.HK']]);
+  assert.deepEqual(messages, [warning, warning]);
+});
+
 test('F9 projects explicit HK stock aliases per list without rewriting stored item keys', async () => {
   const stock = asset => ({ asset, asset_type: 'stock' });
   const lists = [

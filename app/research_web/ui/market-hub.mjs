@@ -8,7 +8,7 @@
  */
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
-import { buildIntradayTimeline, cleanSecurityName, normalizeMinuteBars } from './asset-datahub.mjs';
+import { buildIntradayTimeline, cleanSecurityName, normalizeMinuteBars, watchlistSymbol, watchlistEditKey } from './asset-datahub.mjs';
 
 export const MARKET_HUB_VIEWS = Object.freeze([
   { id: 'dashboard', label: '市场全景', href: '#/market' },
@@ -1078,7 +1078,7 @@ export function createMarketHubController({
 
   function toggleWatchlist(symbol, name = '') {
     if (!symbol || !onToggleWatchlist) return;
-    Promise.resolve(onToggleWatchlist({ symbol, name: name || symbol })).finally(() => {
+    return Promise.resolve(onToggleWatchlist({ symbol, name: name || symbol })).finally(() => {
       syncWatchedSet();
       onChange();
     });
@@ -1147,54 +1147,81 @@ export function createMarketHubAdapter({
   safeLog,
   dispatchHarnessOpen,
 }) {
+  const account = () => String(globalThis.__RWB_USER_ID__ || 'single-user');
+  let session = null;
+  const current = scope => scope && scope === session && scope.account === account() && getState().route.page === 'market';
+  const warn = message => getToastController?.()?.show(message, { tone: 'warning', duration: 3000 });
+
+  async function readLists() {
+    const result = await api.watchlists();
+    if (!Array.isArray(result?.items) || result.items.some(list => !list?.id || !Array.isArray(list.items))) {
+      throw new Error('Invalid watchlists response');
+    }
+    return result.items;
+  }
+
+  function watchedSymbols() {
+    const out = new Set();
+    if (!current(session)) return out;
+    for (const list of session.lists || []) {
+      for (const item of list.items) {
+        if (item.asset_type !== 'stock') continue;
+        const symbol = watchlistSymbol(item);
+        out.add(symbol);
+        if (/^\d{6}\.(SH|SZ|BJ)$/.test(symbol)) out.add(symbol.slice(0, 6));
+      }
+    }
+    return out;
+  }
+
+  function selection(lists, symbol) {
+    const matches = lists.flatMap(list => list.items
+      .filter(item => watchlistSymbol(item) === symbol)
+      .map(item => ({ list, item })));
+    const first = matches[0];
+    if (!first) return { key: '' };
+    if (matches.length > 1 || first.list !== lists[0] || first.item.asset_type !== 'stock'
+      || watchlistEditKey(first.item) !== first.item.asset) return null;
+    return { key: first.item.asset, item: first.item };
+  }
+
   const hub = createMarketHubController({
     api,
     onChange: () => { if (getState().route.page === 'market') render(); },
-    getWatchlistSymbols: () => {
-      const out = new Set();
-      const lists = getState().watchlists;
-      for (const wl of Array.isArray(lists) ? lists : []) {
-        for (const item of Array.isArray(wl?.items) ? wl.items : []) {
-          const sym = String(item?.symbol || '').trim().toUpperCase();
-          if (sym) {
-            out.add(sym);
-            out.add(sym.replace(/\.[A-Z]+$/i, ''));
-          }
-        }
-      }
-      return out;
-    },
+    getWatchlistSymbols: watchedSymbols,
     onToggleWatchlist: async ({ symbol, name }) => {
-      const toast = getToastController?.();
+      const scope = session;
+      if (!current(scope) || scope.busy) return;
+      const asset = watchlistSymbol({ asset: symbol, asset_type: 'stock' });
+      const before = scope.lists;
+      scope.busy = true;
       try {
-        const st = getState();
-        let lists = Array.isArray(st.watchlists) ? st.watchlists : [];
-        if (!lists.length && typeof api.listWatchlists === 'function') {
-          const loaded = await api.listWatchlists();
-          lists = Array.isArray(loaded?.items) ? loaded.items : Array.isArray(loaded) ? loaded : [];
-          st.watchlists = lists;
-        }
+        const lists = await readLists();
+        if (!current(scope)) return;
+        scope.lists = lists;
         const primary = lists[0];
-        if (!primary?.id) {
-          toast?.show('请先在「资产 → 自选」中创建自选分组', { tone: 'warning', duration: 2400 });
-          return;
+        if (!primary) return warn('请先在「资产 → 自选」中创建自选分组');
+        const target = selection(lists, asset);
+        if (!target) return warn('请到自选列表的「板块管理」中选择分组和原代码移除。');
+        if (before?.[0]?.id !== primary.id || selection(before, asset)?.key !== target.key) {
+          return warn('已刷新自选列表，请确认星标后再操作。');
         }
-        const normSym = String(symbol || '').trim().toUpperCase();
-        const existing = (Array.isArray(primary.items) ? primary.items : []).find(
-          (it) => String(it?.symbol || '').trim().toUpperCase() === normSym,
-        );
-        if (existing) {
-          await api.request(`/watchlists/${encodeURIComponent(primary.id)}/items/${encodeURIComponent(normSym)}`, { method: 'DELETE' });
-          primary.items = (primary.items || []).filter((it) => String(it?.symbol || '').trim().toUpperCase() !== normSym);
-          toast?.show(`已将 ${name || normSym} 移出自选`, { tone: 'info', duration: 2000 });
+        const entry = { asset, name: name || asset, asset_type: 'stock' };
+        if (target.key) {
+          await api.request(`/watchlists/${encodeURIComponent(primary.id)}/items/${encodeURIComponent(target.key)}`, { method: 'DELETE', userAction: true });
         } else {
-          await api.addWatchlistItem(primary.id, { symbol: normSym, name: name || normSym, asset_type: 'stock' });
-          primary.items = [...(primary.items || []), { symbol: normSym, name: name || normSym, asset_type: 'stock' }];
-          toast?.show(`已将 ${name || normSym} 加入自选`, { tone: 'success', duration: 2000 });
+          await api.addWatchlistItem(primary.id, entry);
         }
+        if (!current(scope)) return;
+        const items = target.key ? primary.items.filter(item => item !== target.item) : [...primary.items, entry];
+        scope.lists = [{ ...primary, items }, ...lists.slice(1)];
+        globalThis.document?.dispatchEvent?.(new CustomEvent('rwb-watchlists-changed', { detail: { account: scope.account } }));
+        getToastController?.()?.show(`已将 ${entry.name} ${target.key ? '移出' : '加入'}自选`, { tone: target.key ? 'info' : 'success', duration: 2000 });
       } catch (err) {
         safeLog?.('market_hub_watchlist_toggle_failed', { status: err?.code || 'failed' });
-        toast?.show('更新自选失败，请稍后重试', { tone: 'warning', duration: 2400 });
+        if (current(scope)) warn(err?.status === 409 ? '请到自选列表的「板块管理」中按原代码移除。' : '更新自选失败，请稍后重试');
+      } finally {
+        scope.busy = false;
       }
     },
     onOpenRecap: (prompt) => {
@@ -1206,10 +1233,34 @@ export function createMarketHubAdapter({
     },
   });
 
+  const { activate, cancel } = hub;
+  hub.activate = async (...args) => {
+    const scope = { account: account(), lists: null, busy: true };
+    session = scope;
+    const load = readLists().then(lists => {
+      if (current(scope)) scope.lists = lists;
+    }).catch(err => {
+      safeLog?.('market_hub_watchlist_load_failed', { status: err?.code || 'failed' });
+      if (current(scope)) warn('读取自选失败，请刷新后重试');
+    }).finally(() => {
+      scope.busy = false;
+      if (current(scope)) {
+        hub.state.watchedSet = watchedSymbols();
+        render();
+      }
+    });
+    await Promise.all([activate(...args), load]);
+  };
+  hub.cancel = () => {
+    session = null;
+    hub.state.watchedSet = new Set();
+    cancel();
+  };
+
   const callbacks = Object.freeze({
     onRefresh: () => { void hub.activate({ marketView: hub.state.activeView }, { refresh: true }); },
     onOpenRecap: () => { hub.openRecap(); },
-    onToggleWatchlist: (symbol, name) => { hub.toggleWatchlist(symbol, name); },
+    onToggleWatchlist: (symbol, name) => hub.toggleWatchlist(symbol, name),
     onOpenPreview: (symbol, name, siblings) => { void hub.openPreview(symbol, name, siblings); },
     onPreviewTab: (tab) => { hub.setPreviewTab(tab); },
     onStepPreview: (delta) => { hub.stepPreview(delta); },
@@ -1230,6 +1281,7 @@ export function createMarketHubAdapter({
     const activeView = resolveHubView(route.marketView || hub.state.activeView || 'dashboard');
     return {
       ...hub.state,
+      watchedSet: current(session) ? hub.state.watchedSet : new Set(),
       activeView,
       legacyQuotesBanner: route.marketView === 'quotes',
       ...callbacks,
