@@ -481,7 +481,7 @@ function ProfileSection({
   isDual: boolean;
   profileDesc: string;
 }) {
-  const list = isDual ? rows : rows.filter((r) => r.k !== '最新财报').slice(0, 1);
+  const list = isDual ? rows : rows.filter((r) => r.k !== '最新财报').filter((r, i) => i === 0 || r.k === '行情来源');
   if (!list.length && !(isDual && profileDesc)) return null;
   return (
     <div className="rwb-wr-prof">

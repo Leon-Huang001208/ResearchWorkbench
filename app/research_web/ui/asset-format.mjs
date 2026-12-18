@@ -58,7 +58,8 @@ export function overseasQuoteInfo(dh) {
   const date = Number.isFinite(timestamp)
     ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
     : raw.slice(0, 10);
-  const provider = dh.quoteMeta?.provider || dh.klineMeta?.provider || '';
+  const provider = [dh?.quoteMeta?.provider, dh?.klineMeta?.provider]
+    .find((value) => typeof value === 'string' && value.trim())?.trim() || '';
   const zone = market === 'HK' ? '香港时间' : '美东时间';
   const delay = quote.delay_minutes ?? dh.quoteMeta?.delay_minutes;
   const discontinued = dh.assetType === 'index' && (dh.profile?.discontinued === true || dh.profile?.status === 'discontinued');

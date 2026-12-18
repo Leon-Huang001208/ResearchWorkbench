@@ -2280,6 +2280,7 @@ export function AssetF9View({
         p.ORG_NAME ? { label: '公司全称', value: String(p.ORG_NAME) } : null,
         p.SECUCODE || dh.symbol ? { label: '证券代码', value: String(p.SECUCODE || dh.symbol) } : null,
         p.TRADE_MARKET ? { label: '上市板块', value: String(p.TRADE_MARKET) } : null,
+        model.profileRows.find((row) => row.label === '行情来源'),
         p.EM2016 ? { label: '东财行业', value: String(p.EM2016) } : null,
         p.INDUSTRYCSRC1 ? { label: '证监会行业', value: String(p.INDUSTRYCSRC1) } : null,
         p.CHAIRMAN ? { label: '董事长', value: String(p.CHAIRMAN) } : null,

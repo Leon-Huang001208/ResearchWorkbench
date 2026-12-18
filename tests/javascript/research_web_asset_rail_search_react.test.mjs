@@ -1017,3 +1017,27 @@ test('AssetWorkspace integrates React AssetWindRail on stock detail and AssetSea
     assert.ok(container.querySelector('.asset-landing-search[data-asset-search-slot][data-rwb-react-asset-search="true"]'));
   });
 });
+
+test('overseas stock quote source follows the active symbol and never uses financials', async (t) => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const [symbol, provider, daily, expected] of [
+      ['09988.HK', ' quote_feed ', 'daily_feed', 'quote_feed'],
+      ['AAPL.US', '  ', ' daily_feed ', 'daily_feed'],
+      ['AAPL.US', 42, 'daily_feed', 'daily_feed'],
+      ['AAPL.US', '', ' ', ''],
+      ['600519.SH', 'quote_feed', 'daily_feed', ''],
+    ]) {
+      const snapshot = { symbol, assetType: 'stock', profile: { TRADE_MARKET: '日线' },
+        quoteMeta: { provider }, klineMeta: { provider: daily }, financialsMeta: { provider: 'reports' } };
+      const vm = buildWindRailViewModel({ dh: snapshot });
+      for (const isDual of [false, true]) {
+        handle.render({ children: h(shell.AssetWindRail, { vm, isDual, orderBookUnit: 'amount' }) });
+        await flush();
+        const rows = container.querySelectorAll('.rwb-wr-prof-row');
+        if (symbol.endsWith('.US')) assert.ok(container.textContent.includes('币种待核'));
+        const sources = Array.from(rows).filter((row) => row.textContent.startsWith('行情来源'));
+        assert.deepEqual(sources.map((row) => row.textContent), expected ? [`行情来源${expected}`] : [], symbol);
+      }
+    }
+  });
+});

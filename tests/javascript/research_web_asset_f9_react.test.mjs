@@ -1325,3 +1325,27 @@ test('Hong Kong profile warning remains visible alongside market and symbol', as
     assert.ok(container.textContent.includes(warning));
   });
 });
+
+test('overseas stock quote source follows the active symbol and never uses financials', async (t) => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const [symbol, provider, daily, expected] of [
+      ['09988.HK', ' quote_feed ', 'daily_feed', 'quote_feed'],
+      ['AAPL.US', '  ', ' daily_feed ', 'daily_feed'],
+      ['AAPL.US', 42, 'daily_feed', 'daily_feed'],
+      ['AAPL.US', '', ' ', ''],
+      ['600519.SH', 'quote_feed', 'daily_feed', ''],
+    ]) {
+      const snapshot = { symbol, assetType: 'stock', profile: { TRADE_MARKET: '日线' },
+        quoteMeta: { provider }, klineMeta: { provider: daily }, financialsMeta: { provider: 'reports' } };
+      for (const activeTab of ['overview', 'materials']) {
+        handle.render({ children: h(shell.AssetF9View, {
+          symbol, assetType: 'stock', mode: 'f9', activeTab, watchlists: [], snapshot,
+        }) });
+        await flush();
+        const rows = container.querySelectorAll('.rwb-f9-profile-row, .rwb-f9-kv-row');
+        const sources = Array.from(rows).filter((row) => row.textContent.startsWith('行情来源'));
+        assert.deepEqual(sources.map((row) => row.textContent), expected ? [`行情来源${expected}`] : [], symbol);
+      }
+    }
+  });
+});
