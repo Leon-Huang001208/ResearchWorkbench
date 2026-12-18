@@ -139,7 +139,7 @@ function supportsMinuteBars(type, symbol) {
 }
 
 function buildTerminalQuote(quote, bars, symbol, assetType) {
-  const { latestBar, priorClose, sessionDate } = quoteBarContext(symbol, assetType, quote, bars);
+  const { latestBar, priorClose, sessionDate, reportedChange, reportedPct } = quoteBarContext(symbol, assetType, quote, bars);
   const close = toNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toNum(latestBar?.close);
   const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? quote?.['昨收']) ?? toNum(priorClose);
   const open = toNum(quote?.open ?? quote?.['开盘']) ?? toNum(latestBar?.open);
@@ -147,11 +147,11 @@ function buildTerminalQuote(quote, bars, symbol, assetType) {
   const low = toNum(quote?.low ?? quote?.['最低']) ?? toNum(latestBar?.low);
   const volume = toNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toNum(latestBar?.volume);
   const amount = toNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toNum(latestBar?.amount);
-  const change = close !== null && yclose !== null ? close - yclose : toNum(quote?.change);
-  const changePct =
+  const change = reportedChange ?? (close !== null && yclose !== null ? close - yclose : sessionDate != null ? null : toNum(quote?.change));
+  const changePct = reportedPct ?? (
     close !== null && yclose !== null && yclose !== 0
       ? ((close - yclose) / yclose) * 100
-      : toNum(quote?.change_pct ?? quote?.pct_chg);
+      : sessionDate != null ? null : toNum(quote?.change_pct ?? quote?.pct_chg));
   return {
     close,
     yclose,
