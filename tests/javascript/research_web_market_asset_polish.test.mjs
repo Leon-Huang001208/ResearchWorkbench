@@ -935,6 +935,20 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     await flush();
     assert.deepEqual(removed, [['main', '0700.HK']]);
 
+    const mixedKeys = ['00700.HK', '700', '600519', '600519.SH', 'SH600519'];
+    const mixedItems = mixedKeys.map(asset => ({ asset, name: asset, asset_type: asset === '700' ? 'etf' : 'stock' }));
+    paintGroup(assetWorkspaceModel({ assetState: { watchlists: [{ id: 'main', name: '旧组', items: mixedItems }] } }).watchlistItems);
+    await flush();
+    assert.deepEqual(Array.from(env.doc.querySelectorAll('.asset-wl-mgr-code'), row => row.textContent), mixedKeys);
+    env.doc.querySelectorAll('.asset-wl-mgr-stock')[1].click();
+    await flush();
+    env.doc.querySelector('.asset-wl-mgr-rail-btn').click();
+    await flush();
+    assert.deepEqual(reordered.at(-1), ['main', ['700', '00700.HK', '600519', '600519.SH', 'SH600519']]);
+    env.doc.querySelector('.asset-wl-mgr-tools-right button').click();
+    await flush();
+    assert.deepEqual(removed.at(-1), ['main', '700']);
+
     // The detail star also represents membership, not a choice of a particular saved key.
     removed.length = 0;
     const indexOnly = { id: 'index-only', name: '同码指数', items: [{ asset: '0700.HK', asset_type: 'index', name: '指数' }] };
@@ -1059,4 +1073,11 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     env.cleanup();
     loaded?.cleanup();
   }
+});
+
+test('watchlist manager preserves saved keys except backend index aliases', () => {
+  const keys = ['IXIC', 'US.IXIC', 'NDX', 'US.NDX'];
+  const items = ['index', 'stock'].flatMap(asset_type => keys.map(asset => ({ asset, asset_type })));
+  const rows = assetWorkspaceModel({ assetState: { watchlists: [{ id: 'main', items }] } }).watchlistItems;
+  assert.deepEqual(rows.map(row => row.storedSymbol || row.symbol), ['IXIC', 'US.IXIC', 'NDX.GI', 'NDX.GI', ...keys]);
 });

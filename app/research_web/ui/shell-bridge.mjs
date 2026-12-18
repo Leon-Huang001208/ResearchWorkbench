@@ -1697,7 +1697,7 @@ export function assetWorkspaceModel({
     activeListName: safeText(assetState.activeListName || lists[0]?.name || ''),
     watchlistItems: rawWatchlistItems.map((w) => {
       const sym = watchlistSymbol(w);
-      const editKey = watchlistEditKey(w, sym);
+      const editKey = watchlistEditKey(w);
       const unavailable = sym && !watchlistNavigationSymbol(w);
       const live = sym && !unavailable ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
       const overseas = overseasMarket(sym);

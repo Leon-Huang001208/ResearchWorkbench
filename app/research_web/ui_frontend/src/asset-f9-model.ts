@@ -285,7 +285,7 @@ export interface F9DataHubSnapshot {
 export interface F9WatchlistEntry {
   id: string;
   name: string;
-  items?: Array<{ asset?: string; symbol?: string; name?: string }>;
+  items?: Array<{ asset?: string; symbol?: string; name?: string; asset_type?: string; assetType?: string }>;
 }
 
 export interface F9ChartPalette {

@@ -549,6 +549,7 @@ export function createAssetPageBridge({
     } catch (err) {
       safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
       if (removingHK && err?.status === 409) notify?.(conflictMessage);
+      if (!remove && err?.status === 409) notify?.('该组已有相同代码，请到「板块管理」核对证券类型。');
       return false;
     }
   };

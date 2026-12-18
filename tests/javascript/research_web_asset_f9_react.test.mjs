@@ -1438,7 +1438,8 @@ test('React F9 shows old HK stock membership and requests removal only in the se
   await withDomHarness(t, async ({ shell, handle, container }) => {
     const route = { asset: '09988.HK', assetType: 'stock', page: 'assets' };
     const items = [{ id: 'old', items: [{ asset: '9988.HK', asset_type: 'stock' }] },
-      { id: 'adr', items: [{ asset: 'BABA.US', asset_type: 'stock' }] }];
+      { id: 'adr', items: [{ asset: 'BABA.US', asset_type: 'stock' }] },
+      { id: 'other-type', items: [{ asset: route.asset, asset_type: 'etf' }] }];
     const api = { watchlists: async () => ({ items }) };
     const bridge = createAssetPageBridge({ api, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
     await bridge.loadPersonal();
@@ -1453,6 +1454,7 @@ test('React F9 shows old HK stock membership and requests removal only in the se
     const old = container.querySelector('[data-f9-wl-id="old"]');
     assert.equal(getReactProps(old)['aria-checked'], true);
     assert.equal(getReactProps(container.querySelector('[data-f9-wl-id="adr"]'))['aria-checked'], false);
+    assert.equal(getReactProps(container.querySelector('[data-f9-wl-id="other-type"]'))['aria-checked'], false);
     getReactProps(old).onClick();
     await flush();
     assert.deepEqual(calls.map(c => [c.watchlistId, c.asset, c.remove]), [['old', '09988.HK', true]]);
