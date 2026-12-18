@@ -2501,18 +2501,21 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="global_indices",
+                refresh=values["refresh"],
                 parameters={"dataset": "quotes", "index_set": "global-v1"},
             )
         if index_set in {"core-v1", "terminal-v2"}:
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="eastmoney_market",
+                refresh=values["refresh"],
                 parameters={"dataset": "price_indicators", "index_set": index_set},
             )
         if values.get("assets"):
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="eastmoney_market",
+                refresh=values["refresh"],
                 parameters={"dataset": "price_indicators", "assets": values["assets"]},
             )
         target = values.get("index") or values.get("windcode")
@@ -2525,7 +2528,10 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             if fields:
                 params["fields"] = fields
             return request_id, BusinessQuery(
-                capability="index_data", source="ext_gjresearch", parameters=params
+                capability="index_data",
+                source="ext_gjresearch",
+                refresh=values["refresh"],
+                parameters=params,
             )
         if values.get("indexes") or values.get("fields"):
             params = {"dataset": "price_indicators", "index": target}
@@ -2533,7 +2539,10 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             if fields:
                 params["fields"] = fields
             return request_id, BusinessQuery(
-                capability="index_data", source="auto", parameters=params
+                capability="index_data",
+                source="auto",
+                refresh=values["refresh"],
+                parameters=params,
             )
         if values.get("begin") or values.get("end"):
             if target in _GLOBAL_INDEX_IDS:
@@ -2543,6 +2552,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             return request_id, BusinessQuery(
                 capability="market_intraday",
                 source="auto",
+                refresh=values["refresh"],
                 parameters={
                     "asset": target,
                     "asset_type": "index",
@@ -2554,11 +2564,13 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="global_indices",
+                refresh=values["refresh"],
                 parameters={"dataset": "quotes", "index": target, "index_set": "global-v1"},
             )
         return request_id, BusinessQuery(
             capability="index_data",
             source="auto",
+            refresh=values["refresh"],
             parameters={"index": target, "dataset": "quotes"},
         )
 

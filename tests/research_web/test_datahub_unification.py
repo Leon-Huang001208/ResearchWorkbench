@@ -337,7 +337,10 @@ async def test_finance_mcp_configured_bond_and_risk_translate_to_alpha_query():
 
 
 @pytest.mark.asyncio
-async def test_system_execution_health_preserved_and_zero_write_index_set_not_loaded(tmp_path):
+@pytest.mark.parametrize("nested_refresh", [False, True])
+async def test_system_execution_health_preserved_and_zero_write_index_set_not_loaded(
+    tmp_path, nested_refresh
+):
     calls = []
 
     def handler(request):
@@ -384,7 +387,10 @@ async def test_system_execution_health_preserved_and_zero_write_index_set_not_lo
         assert not (tmp_path / "datahub_system").exists()
 
         refreshed = await hub.query_system(
-            "market", "get_index_quote", {"index_set": "core-v1"}, refresh=True
+            "market",
+            "get_index_quote",
+            {"index_set": "core-v1", "refresh": nested_refresh},
+            refresh=not nested_refresh,
         )
         assert refreshed["dataset_id"] is not None
         calls_after_refresh = len(calls)
