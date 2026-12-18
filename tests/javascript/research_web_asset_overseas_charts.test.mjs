@@ -557,3 +557,82 @@ test('explicit stock aliases never enter recent index history or replace a full 
     { symbol: 'NDX.US', assetType: 'stock' }, { symbol: 'NDX', assetType: 'index' }];
   assert.deepEqual(readRecentHistory({ getItem: () => JSON.stringify(rows) }).map(r => r.asset), ['NDX.US', 'NDX.GI']);
 });
+
+for (const [currency, pre_close, expected] of [
+  ['CNY', null, null], ['CNY', 0, null], ['CNY', 10, 10], [' hkd ', null, 8], [null, null, 8],
+]) {
+  test(`HK prior close fallback with ${currency} and reference ${pre_close}`, async () => {
+    const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+    const asset = '00700.HK';
+    const rows = [
+      { asset, date: '2026-12-10', close: 8, currency: 'HKD' },
+      { asset, date: '2026-12-16', close: 12, currency, pre_close },
+    ];
+    const hub = createAssetDataHubController({ api: { request: async () => ({ rows, provider: 'ext_gjresearch' }) } });
+    await hub.activate({ asset });
+    await hub.loadWatchlistQuotes([asset], { refresh: true });
+    const dh = hub.state.data;
+    for (const quote of [dh.quote, hub.state.watchlistQuotes[asset]]) {
+      assert.equal(quote.price, 12);
+      assert.equal(quote.yclose, expected);
+      assert.equal(quote.change, expected ? 12 - expected : null);
+      assert.equal(quote.change_pct, expected ? (12 - expected) / expected * 100 : null);
+    }
+    const chart = createAssetChartController();
+    chart.configure(dh.klineRows, asset, { frequency: 'daily' });
+    const movement = chart.getViewModel().readout.items.find(item => item.label === '幅');
+    assert.equal(movement.value, expected === 8 ? '+50.00%（+4.00）' : expected ? '+20.00%（+2.00）' : '—');
+    const html = renderMarketTerminal(dh.klineRows, { period: 'day' }, { frequency: 'daily' });
+    assert.equal(html.includes('+50.00%'), expected === 8);
+    if (expected !== null) return;
+    assert.equal(movement.tone, '');
+    const model = assetWorkspaceModel({ section: 'assets', route: { asset, assetType: 'stock' }, assetDataHubState: hub.state });
+    assert.equal(model.terminalSnapshot.changePct, '');
+    assert.equal(buildF9ViewModel(dh).change, '');
+    const rail = buildWindRailViewModel({ dh });
+    for (const cells of [rail.quoteCellsDual, rail.quoteCellsSingle]) {
+      assert.equal(cells.find(cell => cell.k === '昨收').v, '--');
+    }
+    const weekly = renderMarketTerminal(dh.klineRows, { period: 'week' }, { frequency: 'daily' });
+    assert.doesNotMatch(weekly, /\+50\.00%/);
+  });
+}
+
+test('week and month keep a dated close but never combine prices or turnover across currencies', async () => {
+  const { comparablePreviousClose } = await import('../../app/research_web/ui/asset-format.mjs');
+  const row = (day, price, currency) => ({
+    asset: '00700.HK', date: `2026-12-${day}`, open: price, close: price, high: price, low: price,
+    currency, volume: 100, amount: 100 * price,
+  });
+  for (const period of ['week', 'month']) {
+    const first = row(14, 8, 'HKD');
+    const last = row(15, 12, 'CNY');
+    const [bar] = aggregateMarketBars(enrichMarketBars([first, last]), period);
+    assert.equal(bar.validOHLC, false);
+    assert.equal(bar.gap, true);
+    assert.deepEqual([bar.open, bar.high, bar.low, bar.amount, bar.close], [null, null, null, null, 12]);
+    assert.equal(bar.currency, undefined);
+    assert.equal(bar.closeCurrency, 'CNY');
+    assert.equal(comparablePreviousClose(bar, first), null);
+    assert.equal(comparablePreviousClose(first, bar), null);
+    const [same] = aggregateMarketBars(enrichMarketBars([first, row(15, 12, ' hkd ')]), period);
+    assert.equal(same.validOHLC, true);
+    assert.deepEqual([same.open, same.high, same.low, same.amount, same.close], [8, 12, 8, 2000, 12]);
+  }
+});
+
+test('currency changes reset price indicator warmup and prevent mixed chip estimates', async () => {
+  const { calculatePanelIndicators } = await import('../../app/research_web/ui/asset-indicator-library.mjs');
+  const { estimateChips } = await import('../../app/research_web/ui/asset-chips.mjs');
+  const daily = enrichMarketBars(Array.from({ length: 10 }, (_, i) => {
+    const value = i < 5 ? 8 : 12;
+    return { date: `2026-12-${10 + i}`, asset: '00700.HK', currency: i < 5 ? 'HKD' : 'CNY',
+      open: value, close: value, high: value, low: value, volume: 100, turnover_rate_pct: 5 };
+  }));
+  const panel = calculatePanelIndicators(daily, { boll: { period: 5 } });
+  for (const key of ['ma5', 'panel_boll_middle']) {
+    assert.deepEqual(panel.slice(4).map(bar => bar[key]), [8, null, null, null, null, 12]);
+  }
+  assert.equal(estimateChips(daily).status, 'unavailable');
+  assert.equal(estimateChips(daily.slice(5)).status, 'ready');
+});

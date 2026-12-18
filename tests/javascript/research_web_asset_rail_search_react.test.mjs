@@ -1018,6 +1018,63 @@ test('AssetWorkspace integrates React AssetWindRail on stock detail and AssetSea
   });
 });
 
+test('stock rail offers only connected topics in both layouts', async (t) => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    for (const symbol of ['09988.HK', 'BRK.B.US', '600519.SH']) {
+      const domestic = symbol.endsWith('.SH');
+      const vm = buildWindRailViewModel({ dh: { symbol, assetType: 'stock' } });
+      vm.consensus = { years: [], ratingLabel: '买入' };
+      for (const isDual of [true, false]) {
+        const opts = { isDual, activeTab: 'news', loadingTab: 'news' };
+        handle.render({ children: h(shell.AssetWindRail, { vm, ...opts }) });
+        await flush();
+        const html = renderWindRailBodyHtml(vm, opts);
+        for (const target of ['news', 'financials', 'research']) {
+          const selector = `data-rwb-rail-f9-tab="${target}"`;
+          const expected = target === 'news' ? domestic : isDual && (target === 'financials' || domestic);
+          assert.equal(Boolean(container.querySelector(`[${selector}]`)), expected, symbol);
+          assert.equal(html.includes(selector), expected, symbol);
+        }
+        assert.equal(container.textContent.includes('该市场暂未接入此专题'), !domestic);
+        assert.equal(html.includes('该市场暂未接入此专题'), !domestic);
+        assert.equal(Boolean(container.querySelector('.rwb-wr-skel')), domestic);
+        assert.equal(html.includes('rwb-wr-skel'), domestic);
+      }
+    }
+  });
+});
+
+test('stock rail loads news and announcements only on connected markets through both event paths', async () => {
+  for (const symbol of ['09988.HK', 'BRK.B.US', '600519.SH']) {
+    const { documentObj, windowObj } = createDomShim();
+    const root = documentObj.createElement('div');
+    const route = { page: 'assets', section: 'assets', asset: symbol, assetView: 'overview' };
+    const bridge = createAssetPageBridge({
+      api: {}, root, document: documentObj, window: windowObj,
+      getState: () => ({ route }),
+      render() {}, notify() {}, safeLog() {}, location: { hash: `#/assets?asset=${symbol}` },
+    });
+    bridge.assetDataHub.state.symbol = symbol;
+    bridge.assetDataHub.state.data = { symbol, assetType: 'stock' };
+    const calls = [];
+    bridge.assetDataHub.loadTopic = (topic) => { calls.push(topic); };
+    const expected = symbol.endsWith('.SH') ? ['news', 'announcements'] : [];
+    const rail = bridge.getWindRailModel();
+    rail.onSelectTab('news');
+    assert.deepEqual(calls, expected);
+    calls.length = 0;
+    const target = documentObj.createElement('button');
+    target.setAttribute('data-rwb-rail-tab', 'news');
+    assert.equal(await bridge.handleClick({ target, preventDefault() {} }), true);
+    assert.deepEqual(calls, expected);
+    calls.length = 0;
+    route.asset = 'BABA.US';
+    rail.onSelectTab('news');
+    assert.equal(await bridge.handleClick({ target, preventDefault() {} }), true);
+    assert.deepEqual(calls, [], 'a stale button cannot load topics before the new snapshot arrives');
+  }
+});
+
 test('overseas stock quote source follows the active symbol and never uses financials', async (t) => {
   await withDomHarness(t, async ({ shell, handle, container }) => {
     for (const [symbol, provider, daily, expected] of [

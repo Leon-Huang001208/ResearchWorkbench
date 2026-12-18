@@ -44,7 +44,7 @@
         },
         {
           "name": "board",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]",
           "description": "股票板块筛选（all/main/chinext/star/bse）。"
@@ -266,7 +266,7 @@
         },
         {
           "name": "assets",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。"
@@ -280,7 +280,7 @@
         },
         {
           "name": "indexes",
-          "type": "array",
+          "type": "string | array | null",
           "required": "可选，默认 None",
           "constraint": "str | list[str] | None",
           "description": "截面指标列表（与 fields 等效）。"
@@ -301,14 +301,14 @@
         },
         {
           "name": "exchange",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['ALL', 'SH', 'SZ', 'BJ']]",
           "description": "exchange 查询参数。"
         },
         {
           "name": "board",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]",
           "description": "board 查询参数。"
@@ -503,14 +503,14 @@
         },
         {
           "name": "aftime",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "aftime 查询参数。"
         },
         {
           "name": "issusp",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "issusp 查询参数。"
@@ -775,7 +775,7 @@
         },
         {
           "name": "statements",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "港美股每次限一张表，仅 dataset=summary 时可显式传入。港股走国金，美股经 OpenBB 的 Nasdaq，建议明确指定 income_statement、balance_sheet、cash_flow 或 ratios。"
@@ -1539,14 +1539,14 @@
         },
         {
           "name": "aftime",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "aftime 查询参数。"
         },
         {
           "name": "issusp",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "issusp 查询参数。"
@@ -1778,14 +1778,14 @@
         },
         {
           "name": "assets",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "assets 查询参数。"
         },
         {
           "name": "index_set",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['core-v1', 'terminal-v2', 'global-v1']]",
           "description": "批量指数看板集合（core-v1/terminal-v2/global-v1）。"
@@ -1806,14 +1806,14 @@
         },
         {
           "name": "fields",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "fields 查询参数。"
         },
         {
           "name": "indexes",
-          "type": "array",
+          "type": "string | array | null",
           "required": "可选，默认 None",
           "constraint": "str | list[str] | None",
           "description": "indexes 查询参数。"
@@ -1958,14 +1958,14 @@
         },
         {
           "name": "aftime",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "aftime 查询参数。"
         },
         {
           "name": "issusp",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['0', '1']]",
           "description": "issusp 查询参数。"
@@ -2099,7 +2099,7 @@
         },
         {
           "name": "dataset",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['boards', 'members', 'flows', 'basicinfo', 'technicals']]",
           "description": "boards=行业/概念板块列表；members=板块成分股；flows=板块资金流；basicinfo=指数档案；technicals=指数技术指标。"
@@ -2120,14 +2120,14 @@
         },
         {
           "name": "kind",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['industry', 'concept']]",
           "description": "kind 查询参数。"
         },
         {
           "name": "period",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['today', '5d', '10d']]",
           "description": "period 查询参数。"
@@ -2206,7 +2206,7 @@
         },
         {
           "name": "as_of",
-          "type": "string",
+          "type": "string | null",
           "required": "可选",
           "constraint": "YYYY-MM-DD",
           "description": "仅 retrospective 接受且必填，范围为 2024-12-06 至香港昨日。其他视图请省略。禁止将事后还原用于时点回测"
@@ -2234,7 +2234,7 @@
         },
         {
           "name": "fund",
-          "type": "string",
+          "type": "string | null",
           "required": "可选",
           "constraint": "SPY、IVV、VOO、QQQ、DIA、IWM",
           "description": "仅 etf_reference 必填。SP500 或 SPX.GI 配前三只之一，NDX.GI 配 QQQ，DJI 或 DJI.GI 配 DIA，RUT.GI 配 IWM"
@@ -2399,14 +2399,14 @@
         },
         {
           "name": "periods",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "periods 查询参数。"
         },
         {
           "name": "statements",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "statements 查询参数。"
@@ -2575,14 +2575,14 @@
         },
         {
           "name": "periods",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "periods 查询参数。"
         },
         {
           "name": "statements",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
           "description": "statements 查询参数。"
@@ -3670,7 +3670,7 @@
         },
         {
           "name": "arguments_json",
-          "type": "string | null",
+          "type": "string | object | null",
           "required": "可选，默认 None",
           "constraint": "str | dict | None",
           "description": "arguments_json 查询参数。"
@@ -3804,7 +3804,7 @@
         },
         {
           "name": "source_id",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['fed_fomc', 'bls_cpi', 'bls_jobs']]",
           "description": "source_id 查询参数。"
@@ -4083,14 +4083,14 @@
         },
         {
           "name": "filters",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[app.research_web.datahub.contracts.TableFilter] | None",
           "description": "filters 查询参数。"
         },
         {
           "name": "order_by",
-          "type": "array",
+          "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[app.research_web.datahub.contracts.TableOrder] | None",
           "description": "order_by 查询参数。"
@@ -4175,7 +4175,7 @@
         },
         {
           "name": "arguments_json",
-          "type": "string | null",
+          "type": "string | object | null",
           "required": "可选，默认 None",
           "constraint": "str | dict | None",
           "description": "数据集原生参数字典或 JSON 字符串。"
@@ -4957,7 +4957,7 @@
         },
         {
           "name": "view",
-          "type": "array",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['factor_list', 'fc_list', 'factor_meta', 'fund_factor_list']]",
           "description": "国盛因子目录视图（传入时自动路由至 gsdatabase）。"
@@ -4999,7 +4999,7 @@
         },
         {
           "name": "factor_type",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['financial', 'trading', 'barra']]",
           "description": "factor_type 查询参数。"
@@ -5127,7 +5127,7 @@
         },
         {
           "name": "factor_type",
-          "type": "string",
+          "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "Optional[Literal['financial', 'trading', 'barra']]",
           "description": "factor_type 查询参数。"

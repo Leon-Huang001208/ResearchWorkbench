@@ -611,6 +611,15 @@ function IntelItemRow({
   );
 }
 
+function UnavailableIntel({ isDual }: { isDual: boolean }) {
+  return (
+    <div className={isDual ? 'rwb-wr-dual-intel' : 'rwb-wr-mini-list'}>
+      <div className="rwb-wr-sec-head"><span>公告与快讯</span></div>
+      <div className="rwb-wr-empty">该市场暂未接入此专题</div>
+    </div>
+  );
+}
+
 function DualIntelCard({
   vm,
   onOpenF9,
@@ -620,6 +629,7 @@ function DualIntelCard({
   onOpenF9: (tab: string) => void;
   onNewsClick?: (item: AssetWindRailIntelRow) => void;
 }) {
+  if (/\.(HK|US)$/.test(vm.symbol)) return <UnavailableIntel isDual={true} />;
   const items = Array.isArray(vm.intelRows) ? vm.intelRows.slice(0, 6) : [];
   return (
     <div className="rwb-wr-dual-intel">
@@ -687,7 +697,7 @@ function BasicPane({
         </>
       )}
       <FinancialsSection vm={vm} isDual={isDual} onOpenF9={onOpenF9} />
-      <ConsensusSection consensus={vm.consensus} onOpenF9={onOpenF9} />
+      {!/\.(HK|US)$/.test(vm.symbol) && <ConsensusSection consensus={vm.consensus} onOpenF9={onOpenF9} />}
       <ProfileSection rows={vm.profileRows} isDual={isDual} profileDesc={vm.profileDesc} />
       {isDual ? <DualIntelCard vm={vm} onOpenF9={onOpenF9} onNewsClick={onNewsClick} /> : null}
     </>
@@ -756,6 +766,7 @@ function NewsPane({
   onOpenF9: (tab: string) => void;
   onNewsClick?: (item: AssetWindRailIntelRow) => void;
 }) {
+  if (/\.(HK|US)$/.test(vm.symbol)) return <UnavailableIntel isDual={false} />;
   const items = Array.isArray(vm.intelRows) ? vm.intelRows : [];
   const showLoadingSkeleton = (loadingTab === 'news' || !vm.intelLoaded) && items.length === 0;
   return (

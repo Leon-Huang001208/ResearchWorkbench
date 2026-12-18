@@ -47,7 +47,7 @@ import { createClawActions } from './claw-actions.mjs';
 import { createAssetPageBridge } from './asset-page-bridge.mjs';
 import { mountGlobalQuickSearch } from './global-quick-search.mjs';
 import { bindValuationLifecycle, createValuationController, valuationSymbol } from './asset-valuation.mjs';
-import { detectAssetType, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistSymbol } from './asset-datahub.mjs';
+import { detectAssetType, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import { createAssetLiveRuntime } from './asset-live-runtime.mjs';
 import { readWorkbenchQuery, renderWorkbench, startWorkbenchQuery } from './workbench.mjs';
 import { readAssetObservation } from './asset-workspace.mjs';
@@ -2124,7 +2124,7 @@ function render() {
                   const items = Array.isArray(wl.items) ? wl.items : [];
                   const bySym = new Map();
                   for (const entry of items) {
-                    const sym = watchlistSymbol(entry);
+                    const sym = watchlistEditKey(entry);
                     if (!bySym.has(sym)) bySym.set(sym, []);
                     bySym.get(sym).push(entry);
                   }
@@ -2137,7 +2137,7 @@ function render() {
                     }
                   }
                   for (const entry of items) {
-                    const sym = watchlistSymbol(entry);
+                    const sym = watchlistEditKey(entry);
                     if (!used.has(sym)) nextItems.push(entry);
                   }
                   return { ...wl, items: nextItems };
