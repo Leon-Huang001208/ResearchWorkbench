@@ -1610,3 +1610,130 @@ def test_deploy_builds_shell_assets_and_reports_shell_frontend_ready(
     assert rc_legacy == 0 and res_legacy["revision"] == sha_b
     assert len(events["shell_builds"]) == 1
     assert sha_a != sha_shell
+
+
+def test_restore_snapshot_refreshes_st_dev_across_reboot_only_when_inode_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    slot = home / "releases" / "slot-prev"
+    data_root = home / "research-web"
+    slot.mkdir(parents=True)
+    data_root.mkdir(parents=True)
+    node = tmp_path / "fake-node"
+    node.write_text("#!/bin/sh\necho v24.19.0\n", encoding="utf-8")
+    node.chmod(0o755)
+    monkeypatch.setattr(deploy, "_discover_node24", lambda _h, _cfg=None: node)
+
+    slot_st = slot.lstat()
+    data_st = data_root.lstat()
+    stale_dev = slot_st.st_dev + 999
+
+    # 1. Matching inode + changed st_dev -> refreshed to current st_dev without mutating input
+    journal_same_ino = {
+        "manifest_snapshot": {"schema_version": 1},
+        "resident_snapshot": {
+            "version": 1,
+            "binding": {
+                "home": str(home),
+                "project": str(slot),
+                "project_identity": [stale_dev, slot_st.st_ino],
+                "data_identity": [stale_dev, data_st.st_ino],
+            },
+        },
+    }
+    deploy._restore_snapshot_or_reconstruct(
+        home, slot, "a" * 40, journal_same_ino, {}, 48088, 43081, 48089
+    )
+    written = json.loads((home / "server" / "resident.json").read_text(encoding="utf-8"))
+    assert written["binding"]["project_identity"] == [slot_st.st_dev, slot_st.st_ino]
+    assert written["binding"]["data_identity"] == [data_st.st_dev, data_st.st_ino]
+    assert journal_same_ino["resident_snapshot"]["binding"]["project_identity"][0] == stale_dev
+
+    # 1b. binding.project pointing to home/current also matches prev_slot
+    refreshed_cur = deploy._refresh_snapshot_binding_devices(
+        home,
+        slot,
+        {
+            "version": 1,
+            "binding": {
+                "home": str(home),
+                "project": str(home / "current"),
+                "project_identity": [stale_dev, slot_st.st_ino],
+                "data_identity": [stale_dev, data_st.st_ino],
+            },
+        },
+    )
+    assert refreshed_cur["binding"]["project_identity"] == [slot_st.st_dev, slot_st.st_ino]
+
+    # 2. Mismatched inode -> MUST NOT refresh (stays stale so downstream fails closed)
+    journal_diff_ino = {
+        "manifest_snapshot": {"schema_version": 1},
+        "resident_snapshot": {
+            "version": 1,
+            "binding": {
+                "home": str(home),
+                "project": str(slot),
+                "project_identity": [stale_dev, slot_st.st_ino + 1],
+                "data_identity": [stale_dev, data_st.st_ino + 1],
+            },
+        },
+    }
+    deploy._restore_snapshot_or_reconstruct(
+        home, slot, "a" * 40, journal_diff_ino, {}, 48088, 43081, 48089
+    )
+    written_bad = json.loads((home / "server" / "resident.json").read_text(encoding="utf-8"))
+    assert written_bad["binding"]["project_identity"] == [stale_dev, slot_st.st_ino + 1]
+    assert written_bad["binding"]["data_identity"] == [stale_dev, data_st.st_ino + 1]
+
+    # 3. Symlinked data_root -> MUST NOT refresh
+    symlink_home = tmp_path / "sym-home"
+    sym_slot = symlink_home / "releases" / "slot-prev"
+    sym_slot.mkdir(parents=True)
+    (symlink_home / "research-web").symlink_to(data_root)
+    journal_sym = {
+        "manifest_snapshot": {"schema_version": 1},
+        "resident_snapshot": {
+            "version": 1,
+            "binding": {
+                "home": str(symlink_home),
+                "project": str(sym_slot),
+                "project_identity": [stale_dev, sym_slot.lstat().st_ino],
+                "data_identity": [stale_dev, data_st.st_ino],
+            },
+        },
+    }
+    deploy._restore_snapshot_or_reconstruct(
+        symlink_home, sym_slot, "a" * 40, journal_sym, {}, 48088, 43081, 48089
+    )
+    written_sym = json.loads(
+        (symlink_home / "server" / "resident.json").read_text(encoding="utf-8")
+    )
+    assert written_sym["binding"]["data_identity"] == [stale_dev, data_st.st_ino]
+
+    # 4. Unhashable/mismatched binding fields, bool/non-positive identity, and relative paths fail closed
+    malformed = {
+        "version": 1,
+        "binding": {
+            "home": ["not-a-str"],
+            "project": {"unhashable": True},
+            "project_identity": [True, slot_st.st_ino],
+            "data_identity": [0, data_st.st_ino],
+        },
+    }
+    out_malformed = deploy._refresh_snapshot_binding_devices(home, slot, malformed)
+    assert out_malformed == malformed
+
+    monkeypatch.chdir(tmp_path)
+    rel_slot = Path("home/releases/slot-prev")
+    rel_snap = {
+        "version": 1,
+        "binding": {
+            "home": str(home),
+            "project": str(rel_slot),
+            "project_identity": [stale_dev, slot_st.st_ino],
+            "data_identity": [stale_dev, data_st.st_ino],
+        },
+    }
+    out_rel = deploy._refresh_snapshot_binding_devices(home, rel_slot, rel_snap)
+    assert out_rel["binding"]["project_identity"] == [stale_dev, slot_st.st_ino]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import errno
 import hashlib
 import http.client
@@ -1349,6 +1350,79 @@ def _reconstruct_configs_for_slot(
     return installer.dsh_source, node_bin
 
 
+def _refresh_snapshot_binding_devices(
+    home: Path,
+    prev_slot: Path,
+    resident_snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Refresh APFS st_dev in restored resident binding only when st_ino and ownership match.
+
+    On macOS, APFS dynamically assigns ``st_dev`` across host reboots while keeping directory
+    inodes (``st_ino``) and ownership invariant. Refreshing a changed ``st_dev`` during recovery
+    unblocks cross-reboot ``rwb resident recover`` without relaxing inode, symlink, or UID checks.
+    """
+    snapshot = copy.deepcopy(resident_snapshot)
+    binding = snapshot.get("binding")
+    if not isinstance(binding, dict):
+        return snapshot
+
+    def _same_dir_refreshed_identity(
+        target: Path,
+        saved: Any,
+        *,
+        label: str,
+    ) -> list[int] | None:
+        if (
+            type(saved) is not list
+            or len(saved) != 2
+            or any(type(v) is not int or v <= 0 for v in saved)
+        ):
+            return None
+        try:
+            if not target.is_absolute():
+                return None
+            st = target.lstat()
+            if (
+                stat.S_ISLNK(st.st_mode)
+                or not stat.S_ISDIR(st.st_mode)
+                or st.st_uid != os.getuid()
+                or target.resolve(strict=True) != target
+            ):
+                return None
+        except OSError:
+            return None
+        if saved[1] != st.st_ino:
+            return None
+        if saved[0] != st.st_dev:
+            log.info(
+                "resident_recover_refreshed_binding_st_dev target=%s old_dev=%s new_dev=%s ino=%s",
+                label,
+                saved[0],
+                st.st_dev,
+                st.st_ino,
+            )
+            return [st.st_dev, st.st_ino]
+        return None
+
+    proj = binding.get("project")
+    if isinstance(proj, str) and proj in (str(prev_slot), str(home / "current")):
+        refreshed_proj = _same_dir_refreshed_identity(
+            prev_slot, binding.get("project_identity"), label="project"
+        )
+        if refreshed_proj is not None:
+            binding["project_identity"] = refreshed_proj
+
+    b_home = binding.get("home")
+    if isinstance(b_home, str) and b_home == str(home):
+        refreshed_data = _same_dir_refreshed_identity(
+            home / "research-web", binding.get("data_identity"), label="data"
+        )
+        if refreshed_data is not None:
+            binding["data_identity"] = refreshed_data
+
+    return snapshot
+
+
 def _restore_snapshot_or_reconstruct(
     home: Path,
     prev_slot: Path,
@@ -1365,7 +1439,10 @@ def _restore_snapshot_or_reconstruct(
         private_root(home / "install")
         private_root(home / "server")
         _atomic_json(home / "install" / "manifest.json", journal["manifest_snapshot"])
-        _atomic_json(home / "server" / "resident.json", journal["resident_snapshot"])
+        restored_resident = _refresh_snapshot_binding_devices(
+            home, prev_slot, journal["resident_snapshot"]
+        )
+        _atomic_json(home / "server" / "resident.json", restored_resident)
         if isinstance(journal.get("endpoints_snapshot"), dict):
             _atomic_json(home / "install" / "endpoints.json", journal["endpoints_snapshot"])
         node_bin = _discover_node24(home, service_cfg)
