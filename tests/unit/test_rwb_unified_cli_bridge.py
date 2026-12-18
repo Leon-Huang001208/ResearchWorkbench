@@ -1092,3 +1092,114 @@ async def test_pick_directory_endpoint_version_gate_and_executor(
         monkeypatch.setattr(bridge_cli.subprocess, "run", lambda *a, **kw: _FakeSymProc())
         with pytest.raises(RuntimeError, match="invalid_reports_dir"):
             executor.execute_prefs_pick_dir({"payload": {"purpose": "reports_dir"}})
+
+
+def test_sync_venv_dependencies_skips_already_installed_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "rwb-fast-deps"
+    (home / "venv").mkdir(parents=True)
+    pip_calls: list[list[str]] = []
+
+    real_run = bridge_cli.subprocess.run
+
+    def _spy_run(cmd, *args, **kwargs):
+        if "-m" in cmd and "pip" in cmd:
+            pip_calls.append(list(cmd))
+
+            class _Ok:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+
+            return _Ok()
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(bridge_cli.subprocess, "run", _spy_run)
+
+    # 1. All packages already importable (stdlib 'json', 'pathlib') -> zero pip calls.
+    res_skip = bridge_cli._sync_venv_dependencies(
+        home,
+        {
+            "deps_fingerprint": "fp-fast-1",
+            "required_packages": ["json"],
+            "optional_packages": ["pathlib"],
+        },
+        Path(sys.executable),
+    )
+    assert res_skip["synced"] is True
+    assert pip_calls == []
+
+    # 2. One missing package -> pip installs ONLY the missing package, without '-U'.
+    res_miss = bridge_cli._sync_venv_dependencies(
+        home,
+        {
+            "deps_fingerprint": "fp-fast-2",
+            "required_packages": ["json"],
+            "optional_packages": ["pathlib", "nonexistent_rwb_test_pkg_xyz"],
+        },
+        Path(sys.executable),
+    )
+    assert res_miss["synced"] is True
+    assert len(pip_calls) == 1
+    assert "nonexistent_rwb_test_pkg_xyz" in pip_calls[0]
+    assert "pathlib" not in pip_calls[0]
+    assert "-U" not in pip_calls[0]
+
+
+@pytest.mark.asyncio
+async def test_self_update_timeout_budget_exceeds_default_cap() -> None:
+    from app.research_web.multiuser.data_bridge import DataBridgeError, LocalDataBridgeBroker
+
+    mgr = LocalDataBridgeBroker()
+    captured: list[float] = []
+    orig_wait_for = asyncio.wait_for
+
+    async def _capture_wait_for(aw, timeout):
+        captured.append(float(timeout))
+        return await orig_wait_for(aw, timeout=0.05)
+
+    # Register a live device so dispatch reaches wait_for.
+    await mgr.poll(
+        "user-timeout",
+        client_id="dev-1",
+        client_version="2.6.1",
+        host_platform="windows",
+        mode="standalone",
+        sources=["cls"],
+        wait_seconds=0.0,
+    )
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.research_web.multiuser.data_bridge.asyncio.wait_for", _capture_wait_for)
+        with pytest.raises(DataBridgeError, match="local_data_bridge_timeout"):
+            await mgr.dispatch_with_device(
+                "user-timeout",
+                {"capability": "bridge.self_update", "task": "bridge.self_update"},
+                timeout=120.0,
+            )
+        with pytest.raises(DataBridgeError, match="local_data_bridge_timeout"):
+            await mgr.dispatch_with_device(
+                "user-timeout",
+                {"capability": "bridge.prefs.get", "task": "bridge.prefs.get"},
+                timeout=120.0,
+            )
+    assert captured == [120.0, 60.0]
+
+    # Verify heartbeat TTL extends to 125s while bridge.self_update is in-flight so
+    # concurrent /status checks between 45s and 120s never abort an active update.
+    from app.research_web.multiuser.data_bridge import _PendingJob
+
+    dev = mgr._users["user-timeout"].devices["dev-1"]
+    base_ts = dev.last_seen_monotonic
+    assert dev.is_live(base_ts + 60.0) is False
+    loop = asyncio.get_running_loop()
+    dev.in_flight["job-update"] = _PendingJob(
+        job_id="job-update",
+        query={"capability": "bridge.self_update", "task": "bridge.self_update"},
+        future=loop.create_future(),
+    )
+    assert dev.is_live(base_ts + 60.0) is True
+    assert dev.is_live(base_ts + 130.0) is False
+    dev.in_flight.clear()
+    assert dev.is_live(base_ts + 60.0) is False

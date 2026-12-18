@@ -48,7 +48,7 @@ from typing import Any
 
 log = logging.getLogger("rwb.data_bridge")
 
-BRIDGE_CLIENT_VERSION = "2.6.1"
+BRIDGE_CLIENT_VERSION = "2.6.2"
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_CONFIG_MISSING = 2
@@ -4097,6 +4097,46 @@ def _smoke_check_script(script_path: Path, python_exe: Path) -> bool:
         return False
 
 
+_PKG_IMPORT_ALIASES: dict[str, str] = {
+    "pillow": "PIL",
+    "pyyaml": "yaml",
+    "beautifulsoup4": "bs4",
+    "python-dateutil": "dateutil",
+}
+
+
+def _package_import_name(pkg_spec: str) -> str:
+    base = re.split(r"[<>=!~;\[]", pkg_spec, maxsplit=1)[0].strip().lower()
+    if base in _PKG_IMPORT_ALIASES:
+        return _PKG_IMPORT_ALIASES[base]
+    return base.replace("-", "_")
+
+
+def _filter_missing_packages(python_exe: Path, packages: list[str]) -> list[str]:
+    """Return only packages not yet importable in python_exe to avoid slow redundant PyPI calls."""
+    if not packages:
+        return []
+    pairs = [(pkg, _package_import_name(pkg)) for pkg in packages]
+    probe_code = (
+        "import importlib.util, json, sys; "
+        "print(json.dumps([m for m in sys.argv[1:] if importlib.util.find_spec(m) is None]))"
+    )
+    try:
+        res = subprocess.run(
+            [str(python_exe), "-c", probe_code, *(mod for _, mod in pairs)],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            missing_mods = set(json.loads(res.stdout.strip()))
+            return [pkg for pkg, mod in pairs if mod in missing_mods]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        pass
+    return list(packages)
+
+
 def _sync_venv_dependencies(
     home: Path,
     manifest: dict[str, Any],
@@ -4122,7 +4162,8 @@ def _sync_venv_dependencies(
     opt_pkgs = [
         str(p) for p in (manifest.get("optional_packages") or []) if isinstance(p, str) and p
     ]
-    if req_pkgs:
+    missing_req = _filter_missing_packages(python_exe, req_pkgs)
+    if missing_req:
         req_ok = False
         for mirror in PIP_MIRRORS:
             res = subprocess.run(
@@ -4132,14 +4173,13 @@ def _sync_venv_dependencies(
                     "pip",
                     "install",
                     "-q",
-                    "-U",
                     "--timeout",
                     "15",
                     "--cache-dir",
                     str(wheelhouse),
                     "-i",
                     mirror,
-                    *req_pkgs,
+                    *missing_req,
                 ],
                 capture_output=True,
                 check=False,
@@ -4186,7 +4226,8 @@ def _sync_venv_dependencies(
                     shutil.rmtree(tmp_whl_dir, ignore_errors=True)
             else:
                 log.warning("cjpy_wheel_sha256_mismatch")
-    if opt_pkgs:
+    missing_opt = _filter_missing_packages(python_exe, opt_pkgs)
+    if missing_opt:
         for mirror in PIP_MIRRORS:
             res = subprocess.run(
                 [
@@ -4195,14 +4236,13 @@ def _sync_venv_dependencies(
                     "pip",
                     "install",
                     "-q",
-                    "-U",
                     "--timeout",
                     "15",
                     "--cache-dir",
                     str(wheelhouse),
                     "-i",
                     mirror,
-                    *opt_pkgs,
+                    *missing_opt,
                 ],
                 capture_output=True,
                 check=False,

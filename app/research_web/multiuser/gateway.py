@@ -1846,7 +1846,7 @@ def create_gateway(
             {"capability": "bridge.self_update", "task": "bridge.self_update"},
             target_client_id=target,
             broadcast=broadcast,
-            timeout=45.0,
+            timeout=120.0,
         )
         return JSONResponse(
             {

@@ -20,7 +20,6 @@ import {
   resolveBridgeDevices,
   withBase,
   type BridgeDeviceItem,
-  type BridgeDiagnoseData,
   type BridgeStatusData,
 } from './AccountHistoryWorkspace';
 
@@ -43,18 +42,27 @@ function formatDiskGb(bytes?: number | null): string | null {
   return gb >= 100 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
 }
 
-const DIAG_LABELS: Record<string, string> = {
-  wind: 'Wind 终端',
-  tinysoft: '天软',
-  akshare: 'AKShare 公开行情',
-  baostock: 'BaoStock 公开行情',
-  eastmoney_fund: '东方财富基金',
-  cls: '财联社快讯',
-  tushare: 'Tushare',
+const BRIDGE_ERROR_MESSAGES: Record<string, string> = {
+  local_data_bridge_timeout: '本机客户端响应超时，请稍后点击刷新确认最新状态。',
+  local_data_bridge_offline: '本机连接已离线，请确认电脑端客户端正在运行。',
+  bridge_device_offline: '本机连接已离线，请确认电脑端客户端正在运行。',
+  local_data_bridge_busy: '本机客户端正在处理其他任务，请稍后重试。',
+  bridge_upgrade_required: '当前电脑客户端版本较旧，请先更新至最新版后再操作。',
+  invalid_reports_dir: '所选研报目录不可用，请确认文件夹存在且非快捷方式。',
+  gui_picker_unavailable: '当前电脑环境不支持弹窗选择文件夹，请手动输入目录路径。',
+  invalid_bridge_preferences: '本地存储配置参数无效，请检查后重试。',
 };
 
-function formatDiagLabel(key: string): string {
-  return DIAG_LABELS[key.toLowerCase()] || key;
+function formatBridgeError(
+  err: { code?: string; message?: string } | undefined | null,
+  fallback: string,
+): string {
+  const code = (err?.code || '').trim();
+  if (code && BRIDGE_ERROR_MESSAGES[code]) return BRIDGE_ERROR_MESSAGES[code];
+  const rawMessage = (err?.message || '').trim();
+  if (rawMessage && BRIDGE_ERROR_MESSAGES[rawMessage]) return BRIDGE_ERROR_MESSAGES[rawMessage];
+  if (rawMessage && !/^[a-z0-9_]+$/i.test(rawMessage)) return rawMessage;
+  return fallback;
 }
 
 interface BridgePreferencesData {
@@ -104,21 +112,12 @@ export function LocalBridgeStatusBar({
   const [installCmd, setInstallCmd] = useState<string | null>(null);
   const [cmdCopied, setCmdCopied] = useState(false);
   const [showCmdPreview, setShowCmdPreview] = useState(false);
-  const [diagnosingId, setDiagnosingId] = useState<string | null>(null);
   const [clearingId, setClearingId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
-  const [diagnosis, setDiagnosis] = useState<BridgeDiagnoseData | null>(null);
-  const [prefsLoading, setPrefsLoading] = useState(false);
-  const [prefsSaving, setPrefsSaving] = useState(false);
-  const [pickingReportsDir, setPickingReportsDir] = useState(false);
-  const [prefsHomeDir, setPrefsHomeDir] = useState('');
-  const [cacheMaxMbInput, setCacheMaxMbInput] = useState('2048');
-  const [reportsDirInput, setReportsDirInput] = useState('');
   const [feedback, setFeedback] = useState<{ tone: Tone; text: string } | null>(null);
   const [modalFeedback, setModalFeedback] = useState<{ tone: Tone; text: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const prefsAutoLoadedForRef = useRef<string | null>(null);
   const guideBackBtnRef = useRef<HTMLButtonElement | null>(null);
   const guideInfoBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevGuideOpenRef = useRef(false);
@@ -234,70 +233,16 @@ export function LocalBridgeStatusBar({
     setShowCmdPreview(false);
   }, [osTab, deviceNameInput, installDirPreset, customInstallDir]);
 
-  useEffect(() => {
-    setPrefsHomeDir('');
-    setCacheMaxMbInput('2048');
-    setReportsDirInput('');
-    setDiagnosis(null);
-    prefsAutoLoadedForRef.current = null;
-  }, [activeClientId]);
-
   const triggerRefresh = useCallback(() => {
     if (onRefresh) onRefresh();
     else void loadSelfStatus();
   }, [onRefresh, loadSelfStatus]);
 
-  const handleLoadPreferences = useCallback(
-    async (targetCid?: string | null, silent = false) => {
-      if (!connected || prefsLoading || typeof fetch !== 'function') return;
-      const cid = targetCid || activeClientId;
-      setPrefsLoading(true);
-      if (!silent) setModalFeedback(null);
-      try {
-        const qs = cid ? `?client_id=${encodeURIComponent(cid)}` : '';
-        const res = await fetch(withBase(`/api/server/data-bridge/preferences${qs}`), {
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-        const data = (await res.json().catch(() => ({}))) as BridgePreferencesData & {
-          error?: { code?: string; message?: string };
-        };
-        if (!res.ok) {
-          if (!silent) {
-            const msg =
-              data.error?.code === 'bridge_upgrade_required'
-                ? '当前电脑客户端版本较旧，请先升级至最新版后再调整本地存储设置。'
-                : data.error?.message || '读取本机存储配置失败。';
-            setModalFeedback({ tone: 'warning', text: msg });
-          }
-          return;
-        }
-        if (typeof data.home_dir === 'string') setPrefsHomeDir(data.home_dir);
-        if (typeof data.cache_max_mb === 'number' && Number.isFinite(data.cache_max_mb)) {
-          setCacheMaxMbInput(String(data.cache_max_mb));
-        }
-        if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
-        if (!silent) {
-          setModalFeedback({ tone: 'success', text: '已同步你电脑上的当前存储设置。' });
-        }
-      } catch {
-        if (!silent) {
-          setModalFeedback({ tone: 'danger', text: '读取本机存储配置失败，请检查网络连接。' });
-        }
-      } finally {
-        setPrefsLoading(false);
-      }
-    },
-    [connected, prefsLoading, activeClientId],
-  );
-
-  // Auto-load local storage preferences once when the management modal opens for a connected device.
   useEffect(() => {
-    if (!setupOpen || !connected || !activeClientId) return;
-    if (prefsAutoLoadedForRef.current === activeClientId) return;
-    prefsAutoLoadedForRef.current = activeClientId;
-    void handleLoadPreferences(activeClientId, true);
-  }, [setupOpen, connected, activeClientId, handleLoadPreferences]);
+    if (connected && !bridge?.update_available) {
+      setFeedback((prev) => (prev && prev.tone !== 'success' ? null : prev));
+    }
+  }, [connected, bridge?.update_available]);
 
   const handleGenerateCmd = async () => {
     if (!mcpEnabled || !publicOrigin || generatingCmd) return;
@@ -340,12 +285,12 @@ export function LocalBridgeStatusBar({
       });
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
-        error?: { message?: string };
+        error?: { code?: string; message?: string };
       };
       if (!res.ok || !data.token) {
         setModalFeedback({
           tone: 'danger',
-          text: data.error?.message || '生成安装命令失败，请稍后重试。',
+          text: formatBridgeError(data.error, '生成安装命令失败，请稍后重试。'),
         });
         return;
       }
@@ -395,39 +340,6 @@ export function LocalBridgeStatusBar({
     }
   };
 
-  const handleDiagnose = async (targetCid?: string | null) => {
-    if (!connected || diagnosingId !== null) return;
-    const cid = targetCid || activeClientId;
-    setDiagnosingId(cid || '__default__');
-    setModalFeedback(null);
-    try {
-      const res = await fetch(withBase('/api/server/data-bridge/diagnose'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cid ? { client_id: cid } : {}),
-      });
-      const data = (await res.json().catch(() => ({}))) as BridgeDiagnoseData & {
-        error?: { message?: string };
-      };
-      if (!res.ok) {
-        setModalFeedback({ tone: 'danger', text: data.error?.message || '环境检测失败。' });
-        return;
-      }
-      setDiagnosis(data);
-      const readyCount = Object.values(data.diagnostics || {}).filter((d) => d.ready).length;
-      const totalCount = Object.keys(data.diagnostics || {}).length;
-      setModalFeedback({
-        tone: 'success',
-        text: `环境检测完成：${readyCount}/${totalCount} 项数据源已就绪。`,
-      });
-    } catch {
-      setModalFeedback({ tone: 'danger', text: '环境检测失败，请确认本机连接在线。' });
-    } finally {
-      setDiagnosingId(null);
-    }
-  };
-
   const handleClearCache = async (targetCid?: string | null) => {
     if (!connected || clearingId !== null) return;
     const cid = targetCid || activeClientId;
@@ -442,10 +354,13 @@ export function LocalBridgeStatusBar({
       });
       const data = (await res.json().catch(() => ({}))) as {
         cleared?: number;
-        error?: { message?: string };
+        error?: { code?: string; message?: string };
       };
       if (!res.ok) {
-        setModalFeedback({ tone: 'danger', text: data.error?.message || '清理缓存失败。' });
+        setModalFeedback({
+          tone: 'danger',
+          text: formatBridgeError(data.error, '清理缓存失败。'),
+        });
         return;
       }
       triggerRefresh();
@@ -489,7 +404,19 @@ export function LocalBridgeStatusBar({
           });
           return;
         }
-        const errMsg = data.error?.message || '触发客户端更新失败。';
+        const isTimeout =
+          res.status === 504 ||
+          data.error?.code === 'local_data_bridge_timeout' ||
+          data.error?.message === 'local_data_bridge_timeout';
+        if (isTimeout) {
+          const msg = '更新指令已下发，电脑正在安装依赖并重启客户端，请稍候点击刷新确认版本。';
+          triggerRefresh();
+          if (setupOpen) setModalFeedback({ tone: 'warning', text: msg });
+          else setFeedback({ tone: 'warning', text: msg });
+          showBridgeToast(msg, 'warning');
+          return;
+        }
+        const errMsg = formatBridgeError(data.error, '触发客户端更新失败。');
         if (setupOpen) setModalFeedback({ tone: 'danger', text: errMsg });
         else setFeedback({ tone: 'danger', text: errMsg });
         return;
@@ -510,108 +437,6 @@ export function LocalBridgeStatusBar({
       else setFeedback({ tone: 'danger', text: errMsg });
     } finally {
       setUpdatingId(null);
-    }
-  };
-
-  const handleSavePreferences = async (targetCid?: string | null) => {
-    if (!connected || prefsSaving) return;
-    const parsedMb = Number.parseInt(cacheMaxMbInput.trim(), 10);
-    if (!Number.isFinite(parsedMb) || parsedMb < 64 || parsedMb > 102400) {
-      setModalFeedback({ tone: 'danger', text: '本地缓存上限请输入 64 至 102400 之间的数字（MB）。' });
-      return;
-    }
-    const cid = targetCid || activeClientId;
-    setPrefsSaving(true);
-    setModalFeedback(null);
-    try {
-      const res = await fetch(withBase('/api/server/data-bridge/preferences'), {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: cid || undefined,
-          cache_max_mb: parsedMb,
-          reports_dir: reportsDirInput.trim(),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as BridgePreferencesData & {
-        error?: { code?: string; message?: string };
-      };
-      if (!res.ok) {
-        const msg =
-          data.error?.code === 'bridge_upgrade_required'
-            ? '当前电脑客户端版本较旧，请先升级至最新版后再修改本地存储设置。'
-            : data.error?.message || '保存本地存储设置失败。';
-        setModalFeedback({ tone: 'danger', text: msg });
-        return;
-      }
-      if (typeof data.home_dir === 'string') setPrefsHomeDir(data.home_dir);
-      if (typeof data.cache_max_mb === 'number') setCacheMaxMbInput(String(data.cache_max_mb));
-      if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
-      triggerRefresh();
-      const msg = '已直接保存到你的电脑本地配置（不占服务器空间）。';
-      setModalFeedback({ tone: 'success', text: msg });
-      showBridgeToast(msg, 'success');
-    } catch {
-      setModalFeedback({ tone: 'danger', text: '保存本地存储设置失败，请检查网络连接。' });
-    } finally {
-      setPrefsSaving(false);
-    }
-  };
-
-  const handlePickReportsDir = async (targetCid?: string | null) => {
-    if (!connected || pickingReportsDir || typeof fetch !== 'function') return;
-    const cid = targetCid || activeClientId;
-    setPickingReportsDir(true);
-    setModalFeedback({
-      tone: 'neutral',
-      text: '请在电脑弹出的系统文件夹窗口中选择研报目录…',
-    });
-    try {
-      const res = await fetch(withBase('/api/server/data-bridge/pick-directory'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: cid || undefined,
-          purpose: 'reports_dir',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        cancelled?: boolean;
-        path?: string;
-        message?: string;
-        error?: { code?: string; message?: string };
-      };
-      if (!res.ok) {
-        const msg =
-          data.error?.code === 'bridge_upgrade_required'
-            ? '当前电脑客户端版本较旧，请先点击「更新」升级后再使用弹窗选择，或直接手动输入路径。'
-            : data.error?.message || '打开系统文件夹选择窗口失败。';
-        setModalFeedback({ tone: 'warning', text: msg });
-        return;
-      }
-      if (data.ok === false) {
-        setModalFeedback({
-          tone: 'warning',
-          text: data.message || '当前环境不支持弹窗选择文件夹，请手动输入目录路径。',
-        });
-        return;
-      }
-      if (data.cancelled || !data.path) {
-        setModalFeedback(null);
-        return;
-      }
-      setReportsDirInput(data.path);
-      setModalFeedback({
-        tone: 'success',
-        text: '已选定本地研报目录，点击「保存」即可生效。',
-      });
-    } catch {
-      setModalFeedback({ tone: 'danger', text: '调用本机文件夹选择窗口失败，请检查网络连接。' });
-    } finally {
-      setPickingReportsDir(false);
     }
   };
 
@@ -733,7 +558,16 @@ export function LocalBridgeStatusBar({
             >
               {connected ? '管理本机' : '连接我的电脑'}
             </Button>
-            <RefreshButton size="sm" loading={loading} onClick={triggerRefresh} label="刷新本机连接状态" />
+            <RefreshButton
+              size="sm"
+              loading={loading}
+              onClick={() => {
+                setFeedback(null);
+                triggerRefresh();
+              }}
+              label="刷新"
+              aria-label="刷新本机连接状态"
+            />
           </div>
         </div>
 
@@ -896,7 +730,7 @@ export function LocalBridgeStatusBar({
               </div>
 
               <p className="rwb-sp-bridge-hint">
-                隐私与空间：所有商业数据源账号、行情缓存与本地研报仅保存在你的电脑，绝不上传服务器；连上后可在「管理本机」调整缓存上限与本地研报目录。
+                隐私与空间：所有商业数据源账号、行情缓存与本地研报仅保存在你的电脑，绝不上传服务器；连上后可在「知识库与数据仓」配置本机研报目录。
               </p>
             </div>
           </div>
@@ -1132,126 +966,236 @@ export function LocalBridgeStatusBar({
               ) : null}
             </div>
           ) : null}
+        </div>
+        )}
+      </GlassModal>
+    </>
+  );
+}
+
+export function LocalBridgeReportsDirCard() {
+  const [bridge, setBridge] = useState<BridgeStatusData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reportsDirInput, setReportsDirInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [notice, setNotice] = useState<{ tone: Tone; text: string } | null>(null);
+  const loadedClientRef = useRef<string | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    if (typeof fetch !== 'function') {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/status'), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        setBridge((await res.json()) as BridgeStatusData);
+      } else {
+        setBridge(null);
+      }
+    } catch {
+      setBridge(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  const devices = resolveBridgeDevices(bridge);
+  const connected = Boolean(bridge?.connected) && devices.length > 0;
+  const activeDevice = devices[0] || null;
+  const activeClientId = activeDevice?.client_id || null;
+  const deviceLabel = activeDevice?.device_name || activeDevice?.client_id || '已连接电脑';
+
+  useEffect(() => {
+    if (!connected || !activeClientId || typeof fetch !== 'function') return;
+    if (loadedClientRef.current === activeClientId) return;
+    loadedClientRef.current = activeClientId;
+    void (async () => {
+      try {
+        const res = await fetch(
+          withBase(`/api/server/data-bridge/preferences?client_id=${encodeURIComponent(activeClientId)}`),
+          { credentials: 'same-origin', cache: 'no-store' },
+        );
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as BridgePreferencesData;
+        if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
+      } catch {
+        // Ignore silent auto-load failures.
+      }
+    })();
+  }, [connected, activeClientId]);
+
+  const handlePick = async () => {
+    if (!connected || picking || typeof fetch !== 'function') return;
+    setPicking(true);
+    setNotice({ tone: 'neutral', text: '请在电脑弹出的系统文件夹窗口中选择研报目录…' });
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/pick-directory'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: activeClientId || undefined, purpose: 'reports_dir' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        cancelled?: boolean;
+        path?: string;
+        message?: string;
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        const msg =
+          data.error?.code === 'bridge_upgrade_required'
+            ? '当前电脑客户端版本较旧，请先在「数据源」页更新客户端后再弹窗选择，或直接输入路径。'
+            : formatBridgeError(data.error, '打开系统文件夹选择窗口失败。');
+        setNotice({ tone: 'warning', text: msg });
+        return;
+      }
+      if (data.ok === false) {
+        setNotice({
+          tone: 'warning',
+          text: data.message || '当前环境不支持弹窗选择文件夹，请手动输入目录路径。',
+        });
+        return;
+      }
+      if (data.cancelled || !data.path) {
+        setNotice(null);
+        return;
+      }
+      setReportsDirInput(data.path);
+      setNotice({ tone: 'success', text: '已选定本地研报目录，点击「保存」即可生效。' });
+    } catch {
+      setNotice({ tone: 'danger', text: '调用本机文件夹选择窗口失败，请检查网络连接。' });
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!connected || saving || typeof fetch !== 'function') return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch(withBase('/api/server/data-bridge/preferences'), {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: activeClientId || undefined,
+          reports_dir: reportsDirInput.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as BridgePreferencesData & {
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        const msg =
+          data.error?.code === 'bridge_upgrade_required'
+            ? '当前电脑客户端版本较旧，请先在「数据源」页更新客户端后再修改本机研报目录。'
+            : formatBridgeError(data.error, '保存本机研报目录失败。');
+        setNotice({ tone: 'danger', text: msg });
+        return;
+      }
+      if (typeof data.reports_dir === 'string') setReportsDirInput(data.reports_dir);
+      const msg = reportsDirInput.trim()
+        ? '已保存本机研报目录，网页可直接只读检索其中的 PDF 研报。'
+        : '已清除本机研报目录。';
+      setNotice({ tone: 'success', text: msg });
+      showBridgeToast(msg, 'success');
+    } catch {
+      setNotice({ tone: 'danger', text: '保存本机研报目录失败，请检查网络连接。' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rwb-sp-group" data-bridge-knowledge-reports="">
+      <div className="rwb-sp-group-header">
+        <h2 className="rwb-sp-group-title">本机研报目录</h2>
+      </div>
+      <div className="rwb-sp-card">
+        <div className="rwb-sp-bridge-reports-body">
+          <div className="rwb-sp-row">
+            <div className="rwb-sp-ds-left">
+              <span className="rwb-sp-ds-avatar" aria-hidden="true">
+                <ShellIcon name="folder" className="rwb-sp-ds-svg-icon" />
+              </span>
+              <div className="rwb-sp-row-copy">
+                <span className="rwb-sp-row-title">
+                  {connected ? `本机研报文件夹 · ${deviceLabel}` : '本机研报文件夹（可选）'}
+                </span>
+                <span className="rwb-sp-row-desc">
+                  {loading
+                    ? '正在检查本机连接状态…'
+                    : connected
+                      ? '只读挂载你电脑中的 PDF / Markdown 研报文件夹，文件不上传服务器，不占 500 MB 配额。'
+                      : '在「数据源」连接你的电脑后，可直接只读检索本机研报，不占服务器配额。'}
+                </span>
+              </div>
+            </div>
+            {!loading && !connected ? (
+              <div className="rwb-sp-row-control">
+                <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/settings/data">
+                  前往连接电脑
+                </a>
+              </div>
+            ) : null}
+          </div>
 
           {connected ? (
-            <div className="rwb-sp-bridge-section" data-bridge-preferences="">
-              <div className="rwb-sp-bridge-section-head">
-                <span className="rwb-sp-group-title">本机存储</span>
+            <div className="rwb-sp-bridge-reports-control" data-bridge-preferences="">
+              <div className="rwb-sp-bridge-dir-row">
+                <input
+                  type="text"
+                  className="rwb-sp-bridge-input"
+                  value={reportsDirInput}
+                  onChange={(e) => setReportsDirInput(e.target.value)}
+                  placeholder="如 D:\ResearchReports"
+                  aria-label="本机研报目录"
+                  maxLength={512}
+                  data-bridge-reports-dir=""
+                />
                 <Button
                   variant="ghost"
                   size="sm"
-                  pending={prefsLoading}
-                  onClick={() => void handleLoadPreferences()}
-                  data-bridge-prefs-load=""
+                  pending={picking}
+                  onClick={() => void handlePick()}
+                  data-bridge-pick-reports-dir=""
                 >
-                  重新读取
+                  选择
                 </Button>
-              </div>
-              <div className="rwb-sp-bridge-field-row">
-                <div className="rwb-sp-bridge-field-copy">
-                  <span className="rwb-sp-row-title">本地缓存上限</span>
-                  <span className="rwb-sp-row-desc">
-                    行情与财报缓存存在你电脑硬盘{prefsHomeDir ? `（${prefsHomeDir}）` : ''}，不占服务器 500 MB 配额
-                  </span>
-                </div>
-                <div className="rwb-sp-bridge-unit-wrap">
-                  <input
-                    type="number"
-                    min={64}
-                    max={102400}
-                    className="rwb-sp-bridge-input rwb-sp-bridge-prefs-num"
-                    value={cacheMaxMbInput}
-                    onChange={(e) => setCacheMaxMbInput(e.target.value)}
-                    aria-label="本地缓存上限（MB）"
-                    data-bridge-cache-max-mb=""
-                  />
-                  <span className="rwb-sp-bridge-unit">MB</span>
-                </div>
-              </div>
-              <div className="rwb-sp-bridge-field-row">
-                <div className="rwb-sp-bridge-field-copy">
-                  <span className="rwb-sp-row-title">本地研报目录（可选）</span>
-                  <span className="rwb-sp-row-desc">
-                    选择或填写电脑中存放 PDF 研报的文件夹，网页可直接检索阅读
-                  </span>
-                </div>
-                <div className="rwb-sp-bridge-dir-pick-wrap">
-                  <input
-                    type="text"
-                    className="rwb-sp-bridge-input"
-                    value={reportsDirInput}
-                    onChange={(e) => setReportsDirInput(e.target.value)}
-                    placeholder="如 D:\ResearchReports"
-                    aria-label="本地研报目录"
-                    maxLength={512}
-                    data-bridge-reports-dir=""
-                  />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    pending={pickingReportsDir}
-                    onClick={() => void handlePickReportsDir()}
-                    data-bridge-pick-reports-dir=""
-                  >
-                    选择
-                  </Button>
-                </div>
-              </div>
-              <div className="rwb-sp-bridge-section-footer">
                 <Button
                   variant="primary"
                   size="sm"
-                  pending={prefsSaving}
-                  onClick={() => void handleSavePreferences()}
+                  pending={saving}
+                  onClick={() => void handleSave()}
                   data-bridge-prefs-save=""
                 >
                   保存
                 </Button>
               </div>
+              {notice ? (
+                <p
+                  className={`rwb-sp-bridge-feedback is-${notice.tone}`}
+                  role={notice.tone === 'danger' ? 'alert' : 'status'}
+                >
+                  {notice.text}
+                </p>
+              ) : null}
             </div>
           ) : null}
-
-          {connected ? (
-            <details className="rwb-sp-bridge-diag-details">
-              <summary className="rwb-sp-bridge-diag-summary">
-                <span>环境诊断（排障用）</span>
-              </summary>
-              <div className="rwb-sp-bridge-diag-panel">
-                <div className="rwb-sp-bridge-section-head">
-                  <span className="rwb-sp-row-desc">检查本机 Wind 终端、天软组件与公开源环境</span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    pending={diagnosingId !== null}
-                    onClick={() => void handleDiagnose()}
-                  >
-                    检测环境
-                  </Button>
-                </div>
-                {diagnosis?.diagnostics ? (
-                  <div className="rwb-sp-bridge-diag" data-bridge-diagnostics="">
-                    {Object.entries(diagnosis.diagnostics).map(([key, item]) => (
-                      <div key={key} className="rwb-sp-bridge-diag-row">
-                        <span className="rwb-sp-bridge-diag-name">{formatDiagLabel(key)}</span>
-                        <Badge tone={item.ready ? 'success' : 'warning'}>
-                          {item.ready ? '已就绪' : '待准备'}
-                        </Badge>
-                        <span
-                          className="rwb-sp-row-desc rwb-ellipsis"
-                          data-tooltip={item.detail || item.code || ''}
-                        >
-                          {item.detail || item.code || '--'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            </details>
-          ) : null}
         </div>
-        )}
-      </GlassModal>
-    </>
+      </div>
+    </div>
   );
 }
