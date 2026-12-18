@@ -106,6 +106,8 @@ def _symbol(value: str) -> str:
 
 
 def _market_code(symbol: str) -> str:
+    if symbol.startswith("920"):
+        return "BJ"
     if symbol.startswith(("5", "6", "9")):
         return "SH"
     if symbol.startswith(("4", "8")):
@@ -244,7 +246,7 @@ def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False
                 )
             )
             if not is_bj_storage:
-                cn_stock_identity(asset_val)
+                cn_stock_identity(asset_val, allow_bj=True)
         _frequency(parameters)
         if parameters.get("adjustment", "qfq") not in {"none", "qfq", "hfq"}:
             raise ProviderError("invalid_adjustment")
@@ -271,7 +273,7 @@ def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False
         for asset in assets:
             if not isinstance(asset, str):
                 raise ProviderError("invalid_asset")
-            cn_stock_identity(asset)
+            cn_stock_identity(asset, allow_bj=True)
             code = _symbol(asset)
             exchange = _exchange_symbol(asset)
             if code in identities and identities[code] != exchange:
@@ -458,11 +460,15 @@ def _normalize_em_stock_bars(rows: list[dict], query: BusinessQuery) -> list[dic
     return normalized
 
 
-def _normalize_snapshot(rows: list[dict], query: BusinessQuery) -> list[dict]:
-    requested = {
+def _snapshot_assets(query: BusinessQuery) -> dict[str, str]:
+    return {
         _symbol(str(value)): f"{_symbol(str(value))}.{_exchange_symbol(str(value))[:2].upper()}"
         for value in query.parameters.get("assets", [])
     }
+
+
+def _normalize_snapshot(rows: list[dict], query: BusinessQuery) -> list[dict]:
+    requested = _snapshot_assets(query)
     normalized = []
     for row in rows:
         code = str(_pick(row, "代码", "code") or "").strip()
@@ -1591,6 +1597,13 @@ def _materialize(query, frame, normalizer):
     result.status = (
         ("complete" if result.pagination_complete else "partial") if result.rows else "empty"
     )
+    if normalizer is _normalize_snapshot:
+        present = {row["asset"] for row in result.rows}
+        result.missing = [
+            asset for asset in _snapshot_assets(query).values() if asset not in present
+        ]
+        if result.missing and result.rows:
+            result.status = "partial"
     if not result.pagination_complete:
         result.limitations.append("provider_response_row_limit")
         result.missing.append("remaining_provider_rows")

@@ -562,7 +562,7 @@ def stock_kline_query(
             if adjustment != "none":
                 raise ValueError("unsupported_overseas_adjustment")
             asset = foreign
-        elif cn_stock_identity(asset) != asset:
+        elif cn_stock_identity(asset, allow_bj=True) != asset:
             raise ValueError("invalid_asset")
         start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
         if start.isoformat() != start_date or end.isoformat() != end_date or start > end:
@@ -588,7 +588,10 @@ def stock_kline_query(
         source=source,
         refresh=refresh,
         allow_fallback=bool(foreign and source == "auto"),
-        required_semantics=RAW_STOCK_SEMANTICS if not foreign and adjustment == "none" else None,
+        # The reviewed raw CNY/share guarantee only covers Shanghai and Shenzhen.
+        required_semantics=(
+            RAW_STOCK_SEMANTICS if asset.endswith((".SH", ".SZ")) and adjustment == "none" else None
+        ),
         parameters={
             "asset": asset,
             "asset_type": "stock",
@@ -630,7 +633,7 @@ def stock_quote_query(
                 identities.append(overseas)
                 markets.add(overseas[-2:])
             else:
-                if not isinstance(asset, str) or cn_stock_identity(asset) != asset:
+                if cn_stock_identity(asset, allow_bj=True) != asset:
                     raise ValueError("invalid_asset")
                 identities.append(asset)
                 markets.add("CN")
