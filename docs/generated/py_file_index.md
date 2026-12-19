@@ -14828,6 +14828,15 @@ Functions:
 - `report_run_quality_issue_resolve`
 - `report_run_annotation_create`
 - `report_run_annotation_update`
+- `report_workflow_access_policy_get`
+- `report_workflow_access_policy_save`
+- `report_run_collaboration_get`
+- `report_run_share_create`
+- `report_run_share_revoke`
+- `report_run_access_check`
+- `report_run_chapter_upsert`
+- `report_run_conflict_create`
+- `report_run_conflict_merge`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14885,6 +14894,71 @@ Functions:
 - `_ensure_tree_safe`
 - `_safe_destination`
 - `_role`
+
+
+## `app/research_web/report_workflows/collaboration_acl.py`
+
+Module docstring:
+> Phase 4A: Fine-grained report sharing ACL, lead-author chapter collaboration, and conflict merge.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `SpaceMember`
+- `AccessPolicyUpdate`
+- `CreateShareGrantRequest`
+- `RevokeShareGrantRequest`
+- `AccessCheckRequest`
+- `UpsertChapterAssignmentRequest`
+- `ConflictCandidateInput`
+- `CreateConflictRequest`
+- `MergeConflictRequest`
+
+Functions:
+- `_manager`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_default_policy`
+- `_normalize_actions`
+- `_ensure_run_collaboration`
+- `_sync_run_acl_index`
+- `_policy_for_workflow`
+- `_catalog_payload`
+- `get_workflow_access_policy`
+- `save_workflow_access_policy`
+- `_locate_run_file`
+- `_current_artifact_sha`
+- `_visible_summary`
+- `get_run_collaboration`
+- `create_share_grant`
+- `revoke_share_grant`
+- `record_delivery_audit`
+  - Append an immutable delivery/download audit record preserved even after share revocation.
+- `_extract_scoped_excerpts`
+- `evaluate_run_access`
+  - Single authoritative permission check reused by 4A/4B/4C (report library, KB, delivery).
+- `check_run_access`
+- `upsert_chapter_assignment`
+- `create_conflict`
+- `merge_conflict`
 
 
 ## `app/research_web/report_workflows/editor.py`
