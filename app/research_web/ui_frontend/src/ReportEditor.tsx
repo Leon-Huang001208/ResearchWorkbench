@@ -5,6 +5,7 @@ import { ReportOfficeSync } from './ReportOfficeSync';
 import { RunCollaborationSection } from './ReportOrchestrationPanel';
 import { RunQualityReviewSection } from './ReportQualityReviewPanel';
 import { RunAccessCollabSection } from './ReportAccessCollabPanel';
+import { RunKnowledgeIngestSection } from './ReportKnowledgeInsightsPanel';
 import {
   editorScenarioKey,
   editorScenarioLabel,
@@ -788,6 +789,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
             await read();
           }}
         />
+        <RunKnowledgeIngestSection runId={run.id} activeFilename={filename} />
         <section className="rwb-stack-sm">
           <h3>审阅与交付</h3>
           {!locked && (run.status === 'awaiting_review' ? <>

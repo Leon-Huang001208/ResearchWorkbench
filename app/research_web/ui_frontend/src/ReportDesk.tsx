@@ -5,6 +5,7 @@ import type { ReportProjectSummary } from './workspace-types';
 import { reportRequest, type Period } from './report-editor-api';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportEditor } from './ReportEditor';
+import { ReportLibraryInsightsSection } from './ReportKnowledgeInsightsPanel';
 import './styles/report-editor.css';
 
 function periodHref(run: Period) {
@@ -138,6 +139,7 @@ export function ReportDesk({ projects, library, editorId, projectId, base, refre
         })}
       </section>;
     })}
+    {library && <ReportLibraryInsightsSection />}
     <ReportCreateModal
       open={creating}
       base={base}

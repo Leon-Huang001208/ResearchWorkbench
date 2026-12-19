@@ -14837,6 +14837,14 @@ Functions:
 - `report_run_chapter_upsert`
 - `report_run_conflict_create`
 - `report_run_conflict_merge`
+- `report_workflow_knowledge_policy_get`
+- `report_workflow_knowledge_policy_save`
+- `report_run_knowledge_ingest`
+- `report_library_search`
+- `report_viewpoints_list`
+- `report_viewpoints_trace`
+- `report_viewpoint_update`
+- `report_viewpoint_verify`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15121,6 +15129,61 @@ Functions:
 - `_validate_webhook_url`
 - `_atomic_write`
 - `_sha256_bytes`
+
+
+## `app/research_web/report_workflows/knowledge_views.py`
+
+Module docstring:
+> Phase 4B: Unified report library search, configurable KB ingestion, and cross-period viewpoint verification.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `KnowledgePolicyUpdate`
+- `IngestRunRequest`
+- `UpdateViewpointRequest`
+- `VerifyViewpointRequest`
+
+Functions:
+- `_manager`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_default_policy`
+- `_policy_for_workflow`
+- `get_workflow_knowledge_policy`
+- `save_workflow_knowledge_policy`
+- `_locate_run_file`
+- `_extract_viewpoint_candidate`
+- `ingest_run_to_knowledge`
+- `_principal_can_read_run`
+- `search_report_library`
+  - Unified report library search respecting 4A ACL (Item 25 + Item 30).
+- `_compute_scorecard`
+- `_filter_accessible_viewpoints`
+- `list_viewpoints`
+- `trace_earliest_viewpoint`
+  - Item 27 acceptance query: find earliest verifiable quote, evidence, verification & corrections.
+- `update_viewpoint`
+- `verify_viewpoint`
 
 
 ## `app/research_web/report_workflows/legacy_monitoring.py`
