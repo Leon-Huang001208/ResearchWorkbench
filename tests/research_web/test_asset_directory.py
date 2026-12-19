@@ -1096,3 +1096,199 @@ async def test_gj_short_write_never_publishes_staging(account, monkeypatch):
         assert not list(conn.root.glob(".gj-directory-*/staging-*"))
     finally:
         await asyncio.gather(directory.close(), part.close())
+
+
+def _us_search(text):
+    return BusinessQuery(
+        capability="search_assets",
+        source=gj.SOURCE,
+        parameters={"market": "US", "asset_type": "stock", "query": text},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ticker", ["META", "BRK.B"])
+async def test_us_exact_cold(account, monkeypatch, ticker):
+    _, conn = account
+    calls = []
+
+    async def fetch(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        calls.append(args["filters"])
+        if args["filters"][0]["field"] == "SecuCategory":
+            raise TimeoutError("full scan exceeds the shared deadline")
+        row = dict(US, SecuCode=ticker) if ticker in args["filters"][0]["value"] else US
+        return page("us_secu_main", [row])
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search(ticker.lower() + ".us"), connections=conn)
+    assert calls == [[{"field": "SecuCode", "operator": "in", "value": [ticker]}]]
+    assert result.status == "snapshot" and result.rows[0]["asset"] == ticker + ".US"
+    assert result.pagination_complete and result.pages_fetched == result.provider_total == 1
+    assert result.metadata["directories"]["US.stock"]["coverage"]["scope"] == "exact"
+    assert not list(conn.root.glob("asset-directory-us-*/index.json"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "empty",
+        "ambiguous",
+        "expired",
+        "mismatch",
+        "gap",
+        "large",
+        "denied",
+        "changed",
+        "false_empty",
+        "budget",
+    ],
+)
+async def test_us_exact_integrity(account, monkeypatch, case):
+    _, conn = account
+    offsets = []
+
+    async def fetch(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        offsets.append(args["offset"])
+        table = "us_secu_main"
+        row = dict(US, SecuCode="META")
+        if case == "denied":
+            return Result(limitations=["gjresearch_data_access_denied"])
+        if case == "changed":
+            conn.configuration_revision = lambda source: [2]
+        if case == "budget":
+            return page(
+                table,
+                [dict(row, ID=str(len(offsets)))],
+                total_rows=5,
+                has_more=True,
+                next_offset=len(offsets),
+            )
+        if case in ("empty", "false_empty"):
+            result = page(table, [], total_rows=int(case == "false_empty"))
+            result.status = "empty"
+            return result
+        if case == "ambiguous":
+            if not args["offset"]:
+                return page(table, [row], total_rows=2, has_more=True, next_offset=1)
+            return page(table, [dict(row, ID="b", InnerCode="43")], total_rows=2)
+        if case == "expired":
+            row["DelistingDate"] = "2000-01-01"
+        if case == "mismatch":
+            return page(table, [row, dict(US, ID="b", ListedState=5)])
+        if case == "gap":
+            return page(table, [row], total_rows=2)
+        if case == "large":
+            return page(table, [row], total_rows=70201, has_more=True, next_offset=1)
+        return page(table, [row])
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search("META.US"), connections=conn)
+    assert offsets == {"ambiguous": [0, 1], "budget": [0, 1, 2, 3]}.get(case, [0])
+    assert not result.rows
+    if case in ("empty", "ambiguous", "expired"):
+        assert result.status == "empty" and result.pagination_complete
+        if case == "ambiguous":
+            assert result.metadata["directories"]["US.stock"]["coverage"]["ambiguous"] == [
+                "META.US"
+            ]
+    else:
+        assert not result.pagination_complete
+        failure = "unauthorized" if case in ("denied", "changed") else "load_failed"
+        assert result.limitations == ["asset_directory_" + failure]
+
+
+@pytest.mark.asyncio
+async def test_us_exact_cache_scope(account, monkeypatch):
+    directory, conn = account
+    directory.search("BABA.US")
+    await directory.wait()
+    full = directory.partitions["US.stock"]
+    priority = directory.partitions["US.priority"]
+    cached = {part.root / "index.json" for part in (full, priority)}
+    before = {path: path.read_bytes() for path in cached}
+    calls = []
+
+    async def fetch(query, **kwargs):
+        calls.append(json.loads(query.parameters["arguments_json"])["filters"][0]["value"])
+        if len(calls) == 2:
+            return Result(limitations=["gjresearch_data_access_denied"])
+        return page("us_secu_main", [dict(US, SecuCode="META")])
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search("BABA.US"), connections=conn)
+    assert result.rows[0]["asset"] == "BABA.US" and not calls
+    assert (await search_gj_assets(_us_search("META.US"), connections=conn)).status == "empty"
+    assert not calls
+    restore = gj.GJDirectory._restore
+
+    def stale(part, revision):
+        restore(part, revision)
+        if part.record:
+            part.record["loaded_at"] -= TTL + 1
+
+    monkeypatch.setattr(gj.GJDirectory, "_restore", stale)
+    result = await search_gj_assets(_us_search("META.US"), connections=conn)
+    assert result.rows[0]["asset"] == "META.US" and calls == [["META"]]
+    assert {path: path.read_bytes() for path in cached} == before
+    denied = await search_gj_assets(_us_search("META.US"), connections=conn)
+    assert denied.limitations == ["asset_directory_unauthorized"]
+    assert not any(part.snapshot(refresh=False)["items"] for part in (full, priority))
+    await directory.close()
+
+
+@pytest.mark.asyncio
+async def test_us_exact_empty_only_for_verified_filter():
+    async def fetch(query):
+        result = page("us_secu_main", [])
+        result.status = "empty"
+        return result
+
+    for tickers in (None, gj.US_PRIORITY):
+        with pytest.raises(ValueError, match="directory_page_failed"):
+            await gj.load_pages("US.stock", fetch, tickers=tickers)
+
+
+@pytest.mark.asyncio
+async def test_us_fuzzy_keeps_directory_fallback(account, monkeypatch):
+    _, conn = account
+    calls = []
+
+    async def fetch(query, **kwargs):
+        args = json.loads(query.parameters["arguments_json"])
+        calls.append(args["filters"][0]["value"])
+        row = dict(US, SecuCode="META", EngName="Meta Platforms") if len(calls) == 2 else US
+        return page("us_secu_main", [row])
+
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search("Meta"), connections=conn)
+    assert result.rows[0]["asset"] == "META.US"
+    assert calls == [gj.US_PRIORITY, [74, 75]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_us_exact_cross_midnight(account, monkeypatch, replacement):
+    _, conn = account
+    today = "2026-12-17"
+    old = dict(US, SecuCode="META", DelistingDate="2026-12-18")
+    new = dict(US, SecuCode="META", ID="b", InnerCode="43")
+
+    async def fetch(query, **kwargs):
+        nonlocal today
+        offset = json.loads(query.parameters["arguments_json"])["offset"]
+        if replacement and offset == 0:
+            return page("us_secu_main", [old], total_rows=2, has_more=True, next_offset=1)
+        today = "2026-12-18"
+        return page("us_secu_main", [new if replacement else old], total_rows=offset + 1)
+
+    monkeypatch.setattr(gj.gjresearch_equities, "exchange_day", lambda hk: today)
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search("META.US"), connections=conn)
+    assert [row["inner_code"] for row in result.rows] == (["43"] if replacement else [])
+    view = result.metadata["directories"]["US.stock"]
+    assert view["total_count"] == view["coverage"]["included"] == int(replacement)
+    assert view["coverage"]["excluded"] == {"delist_date": 1}
+    assert not view["coverage"]["ambiguous"]

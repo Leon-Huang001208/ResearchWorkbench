@@ -3201,7 +3201,7 @@ Classes:
 - `_DirectoryDenied`
   - Explicit provider rejection, distinct from local authorization checks.
 - `GJDirectory`
-  - methods: __init__, _snapshot_revision, _fingerprint, snapshot, validate_items, _load
+  - methods: __init__, _snapshot_revision, _fingerprint, snapshot, validate_items, exact_us_snapshot, _load
 
 Functions:
 - `_query`
@@ -3245,6 +3245,7 @@ Functions:
 - `_public_indices`
 - `_selected`
 - `_merge`
+- `_search_snapshots`
 - `search_gj_assets`
   - DataHub provider entry. CN stays with the caller's existing CN broker route.
 
