@@ -63,6 +63,7 @@ const origins: Record<string, string> = {
   history: '历史报告',
   template: '项目模板',
   scratch: '从零创建',
+  smart_update: '智能更新',
   upload: '上传原稿',
   research: '研究成果',
   office: 'Office 回传',
@@ -96,6 +97,8 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const sending = useRef<AbortController | undefined>(undefined);
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const [smartUpdateBusy, setSmartUpdateBusy] = useState(false);
+  const [proposingRule, setProposingRule] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [officePending, setOfficePending] = useState(false);
   const [error, setError] = useState('');
@@ -113,6 +116,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const cancelled = run.status === 'cancelled';
   const locked = cancelled || run.final === 'finalized' || run.final === 'invalidated';
   const assignment = run.editor?.assignment;
+  const smartUpdate = run.editor?.smart_update;
   const unsent = assignment?.grant_id === 'webhook' && !assignment.sent && !busy;
   const frozen = locked || busy || syncing || !!collision || !!assignment;
   const history = versions[filename];
@@ -132,6 +136,57 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       .map(i => changes[i.id]?.value ?? i.value).filter(v => v.trim()).map(Number).filter(Number.isFinite);
   }, [file, active, changes]);
   const pageCount = Math.ceil(visible.length / pageSize);
+
+  async function handleSmartImpact(itemId: string, action: 'accept' | 'dismiss') {
+    if (!file || smartUpdateBusy) return;
+    setSmartUpdateBusy(true);
+    setError('');
+    try {
+      const res = await reportRequest<{ revision: string; run: Period }>(
+        base + '/smart-update/apply-item',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            revision: file.revision,
+            item_ids: [itemId],
+            action,
+          }),
+        },
+      );
+      setRun(res.run);
+      await read();
+      setNotice(action === 'accept' ? '已采纳智能更新建议并保存新版' : '已忽略该条更新建议');
+    } catch (err) {
+      setError((err as Error).message || '处理智能更新项失败');
+    } finally {
+      setSmartUpdateBusy(false);
+    }
+  }
+
+  async function promoteEditToLongTermRule() {
+    if (!current || current.kind !== 'text') return;
+    const editedVal = changes[current.id]?.value;
+    if (!editedVal || editedVal.trim() === current.value.trim()) return;
+    setProposingRule(true);
+    setError('');
+    try {
+      await reportRequest(api + '/report-style-rules', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'propose_from_diff',
+          section_scope: current.group || '全部章节',
+          before_text: current.value,
+          after_text: editedVal,
+          workflow_ids: [run.workflow],
+        }),
+      });
+      setNotice('已从本次修改提炼为待确认长期规则，可在模板库「风格与长期规则」确认后生效');
+    } catch (err) {
+      setError((err as Error).message || '提炼长期规则失败');
+    } finally {
+      setProposingRule(false);
+    }
+  }
 
   const read = useCallback(async (reset = false, editedRevision?: string) => {
     const ticket = ++loadId.current;
@@ -597,6 +652,54 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         })}
       </section>
       {showAssistantPane && <aside className="rwb-stack-md rwb-report-assistant-pane">
+        {smartUpdate && <section className="rwb-stack-sm" data-smart-update-panel="">
+          <div className="rwb-smart-tpl-head">
+            <h3>智能更新核对</h3>
+            <Badge size="sm" tone={smartUpdate.pending_count ? 'warning' : 'success'}>
+              待确认 {smartUpdate.pending_count}
+            </Badge>
+          </div>
+          <small className="rwb-muted-sm">
+            数值 {smartUpdate.updated_numbers.length} 处 · 图表 {smartUpdate.updated_charts.length} · 保留原图 {smartUpdate.preserved_images.length} · 反转 {smartUpdate.sign_flips.length}
+          </small>
+          {smartUpdate.sign_flips.length > 0 && (
+            <StatusBanner tone="warning">
+              检出 {smartUpdate.sign_flips.length} 处指标正负/方向反转，已定位受影响段落与标题。
+            </StatusBanner>
+          )}
+          {smartUpdate.applied_rules.length > 0 && (
+            <small className="rwb-muted-sm">
+              已带入长期规则：{smartUpdate.applied_rules.map((r) => r.title).join('、')}
+            </small>
+          )}
+          {smartUpdate.impact_items.slice(0, 12).map((imp) => (
+            <div key={imp.id} className="rwb-smart-slot-row rwb-stack-xs">
+              <div className="rwb-smart-tpl-head">
+                <small>{imp.section} · {imp.kind === 'chart_title' ? '图表标题' : imp.kind === 'heading' ? '标题' : '正文'}</small>
+                <Badge size="sm" tone={imp.status === 'applied' ? 'success' : imp.status === 'dismissed' ? 'neutral' : 'warning'}>
+                  {imp.status === 'applied' ? '已更新' : imp.status === 'dismissed' ? '已忽略' : '待确认'}
+                </Badge>
+              </div>
+              <small className="rwb-muted-sm">{imp.reason}</small>
+              <div className="rwb-action-row">
+                <Button size="sm" variant="ghost" onClick={() => {
+                  const target = file.items.find((it) => it.id === imp.object_id);
+                  if (target) {
+                    setSearch('');
+                    setGroup(target.group);
+                    setActive(target.id);
+                  }
+                }}>定位</Button>
+                {imp.status === 'pending' && !locked && <>
+                  <Button size="sm" variant="primary" disabled={frozen || !!count || smartUpdateBusy}
+                    onClick={() => void handleSmartImpact(imp.id, 'accept')}>采纳建议</Button>
+                  <Button size="sm" variant="ghost" disabled={frozen || smartUpdateBusy}
+                    onClick={() => void handleSmartImpact(imp.id, 'dismiss')}>忽略</Button>
+                </>}
+              </div>
+            </div>
+          ))}
+        </section>}
         {current && <section className="rwb-stack-sm">
           <h3>{current.group} · {current.label}</h3>
           {series.length > 1 && <SeriesPreview data={series} />}
@@ -636,6 +739,12 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
               <Button size="sm" variant="primary" disabled={frozen || !!count || !grant || !current.value.trim() || !instruction.trim()}
                 onClick={() => perform(rewrite)}>直接改稿</Button>
             </>}
+            {changes[active]?.value && changes[active].value.trim() !== current.value.trim() && (
+              <Button size="sm" variant="ghost" pending={proposingRule} disabled={frozen}
+                onClick={() => void promoteEditToLongTermRule()}>
+                沉淀本次修改为长期规则
+              </Button>
+            )}
           </>}
         </section>}
         {!locked && books.length > 0 && file.items.some(i => !!i.source) && <section className="rwb-stack-sm">

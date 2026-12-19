@@ -16,7 +16,9 @@ The project-level report workflow lives under `reporting/projects/` and connects
 
 `app/research_web/report_workflows/editor.py` 在项目发布版本下建立可编辑期次，沿用运行目录、权限和审阅接口；统一创建入口支持从零生成结构化 `.docx`、上传原稿及配套 `.xlsx` 底稿并自动识别结构、复用项目或团队模板、关联账号内已有研究成果（资产观察、研究档案、策略验证与研究框架）以及从历史定稿续做，并将创建元数据记录于 `editor.creation`。当前文件保存在 `outputs/`，历史快照按 SHA-256 存入同一期的 `revisions/`，索引记录来源、底稿版本、修订与审阅决定。外部认领跳过人工编辑稿。
 
-`app/research_web/report_workflows/smart_templates.py` 提供单/多期 Word/PPT 成稿与 Excel 底稿联合智能模板提取，识别中文周报章节标记（如 `■`、`※※` 与 Word/PPT 标题）、区分固定原文（`L0`）/动态数值（`L2`）/动态叙述（`L3`）槽位并提取图表外链与数据候选绑定，按账号隔离持久化在 `report-templates/index.json`，支持整份报告、章节/单页、图表/规则块三级粒度与六维（视觉、结构、数据、分析、写作、生产）筛选及跨项目组合应用生成可编辑 `.docx` 初稿。
+`app/research_web/report_workflows/smart_templates.py` 提供单/多期 Word/PPT 成稿与 Excel 底稿联合智能模板提取，识别中文周报章节标记（如 `■`、`※※` 与 Word/PPT 标题）、区分固定原文（`L0`）/动态数值（`L2`）/动态叙述（`L3`）槽位并提取图表外链、嵌入图片图表与数据候选绑定，按账号隔离持久化在 `report-templates/index.json`，支持整份报告、章节/单页、图表/规则块三级粒度与六维（视觉、结构、数据、分析、写作、生产）筛选及跨项目组合应用生成可编辑 `.docx` 初稿。
+
+`app/research_web/report_workflows/smart_update.py` 在智能模板上提供集中数据绑定与歧义确认（支持单元格/图表范围确认及图片图表「保留原图待关联」）、基于新期次 Excel 底稿的跨期智能更新（保留上期 `.docx` 原生排版、可编辑原生图表及未确认原图字节，按 `confirm_each`/`classified_default`/`auto` 权限控制更新并定位指标正负/方向反转影响的段落、标题与图表标题）、编辑器逐项采纳/忽略回写，以及账号隔离的写作风格与长期修改规则库（`report-templates/style-rules.json`；由修改对比提炼的建议默认为 `proposed`，须用户显式确认后才在后续期次及外部 Harness Agent 派单时生效）。
 
 `office_edits.py` 只改动涉及的 OOXML 部件。Excel 公式只读。同步比较本机来源版本、网页当前版本和本机文件，原生图表的位置、数值和文字分别处理。操作说明见[报告工作台和期次编辑](../research-web-ui.md#报告工作台和期次编辑)。
 

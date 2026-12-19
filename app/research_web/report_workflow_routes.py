@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .report_workflows import editor, smart_templates
+from .report_workflows import editor, smart_templates, smart_update
 from .report_workflows.models import (
     ReportWorkflowManifest,
     WorkflowError,
@@ -611,6 +611,7 @@ def report_editor_apply_agent(run_id: str, body: editor.AgentResult, request: Re
 
 
 SmartTemplateId = Annotated[str, Path(description="智能模板 ID")]
+StyleRuleId = Annotated[str, Path(description="写作风格与长期规则 ID")]
 
 
 @router.get("/report-templates")
@@ -667,3 +668,91 @@ def report_smart_templates_apply(
     request: Request,
 ):
     return smart_templates.apply_template(template_id, body, request)
+
+
+@router.patch("/report-templates/{template_id}/bindings")
+def report_smart_templates_confirm_bindings(
+    template_id: SmartTemplateId,
+    body: smart_update.ConfirmBindingsRequest,
+    request: Request,
+):
+    return smart_update.confirm_bindings(template_id, body, request)
+
+
+@router.post("/report-templates/{template_id}/smart-update", status_code=201)
+def report_smart_templates_smart_update(
+    template_id: SmartTemplateId,
+    request: Request,
+    period: str = Form(...),
+    title: str = Form(""),
+    workflow_id: str = Form(""),
+    source_run_id: str = Form(""),
+    update_mode: str = Form("classified_default"),
+    style_rule_ids: str = Form(""),
+    source_doc: UploadFile | None = None,
+    workbooks: list[UploadFile] | None = None,
+):
+    parsed_rules = [item.strip() for item in style_rule_ids.split(",") if item.strip()]
+    return smart_update.run_smart_update(
+        template_id,
+        request,
+        period=period,
+        title=title,
+        workflow_id=workflow_id,
+        source_run_id=source_run_id,
+        update_mode=update_mode,
+        style_rule_ids=parsed_rules or None,
+        source_doc=source_doc,
+        workbooks=workbooks,
+    )
+
+
+@router.post("/report-runs/{run_id}/smart-update/apply-item")
+def report_run_smart_update_apply_item(
+    run_id: str,
+    body: smart_update.ApplyUpdateItemRequest,
+    request: Request,
+):
+    return smart_update.apply_update_item(run_id, body, request)
+
+
+@router.get("/report-style-rules")
+def report_style_rules_list(
+    request: Request,
+    status: str | None = Query(default=None, max_length=24),
+    category: str | None = Query(default=None, max_length=24),
+    workflow_id: str | None = Query(default=None, max_length=80),
+    template_id: str | None = Query(default=None, max_length=32),
+):
+    return smart_update.list_style_rules(
+        request,
+        status=status,
+        category=category,
+        workflow_id=workflow_id,
+        template_id=template_id,
+    )
+
+
+@router.post("/report-style-rules", status_code=201)
+def report_style_rules_create(
+    body: smart_update.StyleRuleCreateRequest,
+    request: Request,
+):
+    return smart_update.create_style_rule(body, request)
+
+
+@router.patch("/report-style-rules/{rule_id}")
+def report_style_rules_update(
+    rule_id: StyleRuleId,
+    body: smart_update.StyleRuleUpdateRequest,
+    request: Request,
+):
+    return smart_update.update_style_rule(rule_id, body, request)
+
+
+@router.delete("/report-style-rules/{rule_id}")
+def report_style_rules_delete(
+    rule_id: StyleRuleId,
+    request: Request,
+):
+    return smart_update.delete_style_rule(rule_id, request)
