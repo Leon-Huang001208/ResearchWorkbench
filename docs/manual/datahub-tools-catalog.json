@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "15d83ae3edc64d1398c3a5267c31f014f254668d",
+  "source_revision": "ef85e2cd9b291f48dc38dbf5b15c9dd404a30811",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -829,13 +829,15 @@
           "badge_label": "公开可用",
           "implemented_sources": [
             "ext_gjresearch",
-            "ext_global_commodity"
+            "ext_global_commodity",
+            "mysql"
           ],
           "public_sources": [
             "ext_global_commodity"
           ],
           "credential_sources": [
-            "ext_gjresearch"
+            "ext_gjresearch",
+            "mysql"
           ],
           "supports_qa": false
         },

@@ -14,6 +14,9 @@ from .schemas_responses import AssetObservation, AssetObservationList, ErrorEnve
 router = APIRouter(prefix="/api/research")
 
 AssetType = Literal["stock", "etf", "index", "fund", "theme"]
+WatchlistAssetType = Literal[
+    "stock", "etf", "index", "fund", "theme", "bond", "futures", "commodity"
+]
 AssetBlock = Literal[
     "overview",
     "history",
@@ -152,7 +155,7 @@ class WatchlistCreate(BaseModel):
 
 class WatchlistItem(BaseModel):
     asset: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
-    asset_type: AssetType
+    asset_type: WatchlistAssetType
     name: str = Field(min_length=1, max_length=120)
 
 

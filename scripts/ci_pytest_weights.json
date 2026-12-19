@@ -215,6 +215,7 @@
     "tests/research_web/test_gateway_source.py": 0.677,
     "tests/research_web/test_gateway_upgrade.py": 19.86,
     "tests/research_web/test_gjresearch_phase1.py": 0.5,
+    "tests/research_web/test_commodity_and_derivatives.py": 0.5,
     "tests/research_web/test_global_market_indices.py": 0.091,
     "tests/research_web/test_gsdatabase_provider.py": 0.5,
     "tests/research_web/test_hot_insights.py": 0.5,

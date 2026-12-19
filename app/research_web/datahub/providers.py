@@ -718,7 +718,7 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
         if connections is None:
             raise ProviderError("mysql_configuration_unavailable")
         configuration, password = connections.credentials()
-        if query.capability == "quant_factor_data":
+        if query.capability in {"quant_factor_data", "derivatives_data"}:
             from .providers_quant_mysql import fetch as quant_mysql_fetch
 
             return await quant_mysql_fetch(query, configuration, password)

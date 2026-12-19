@@ -1,6 +1,8 @@
 # Module: scripts
 
 > **2026-12-13 Track A M1 CI 登记**：`scripts/select_ci_pytest_shard.py`（314 → 315）与 `scripts/ci_scope.py`（`app/research_web/local_store/`、`app/research_web/asset_routes.py`、`app/research_web/mcp_facade/`）登记 `tests/research_web/test_v2_lake_dq_and_readthrough.py`。
+>
+> **2026-12-19 国际大宗商品/衍生品/可转债 CI 登记**：`scripts/select_ci_pytest_shard.py`（323 → 324）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`（`app/research_web/asset_routes.py` 及 `app/research_web/datahub/` 相关模块）登记 `tests/research_web/test_commodity_and_derivatives.py`。
 
 Published PRs whose refreshed candidate is still prepared may adopt a second
 real master advance through the existing prepare operation. The recorded
