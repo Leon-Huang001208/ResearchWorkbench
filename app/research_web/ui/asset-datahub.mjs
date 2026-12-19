@@ -438,19 +438,20 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   symbol = normalizeAssetSymbol(symbol);
   const guojinHK = provider === 'ext_gjresearch' && symbol.endsWith('.HK');
   const out = [];
-  const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
+  const indexMarket = detectAssetType(symbol) === 'index' && overseasMarket(symbol);
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
     if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
-    const date = String(rawDate).slice(0, 10);
+    // Daily bars already carry the exchange day. Validate without shifting its timezone.
+    const date = exchangeDay(indexMarket, String(rawDate).slice(0, 10));
     const close = toNum(row.close ?? row['收盘']);
     if (!date || close === null) continue;
     const open = toNum(row.open ?? row['开盘']) ?? close;
     const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
     const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
-    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (preserveMissingVolume ? null : 0);
+    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (indexMarket ? null : 0);
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({

@@ -484,6 +484,21 @@ test('overseas index timestamps without trading days use the exchange calendar d
   }
 });
 
+test('impossible overseas index days cannot supply a previous close or complete a return window', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  for (const [symbol, currency] of [['NASDAQ', 'USD'], ['HSI', 'HKD']]) {
+    const rows = [24, 25, 26, 27, 29].map(day => ({ date: `2026-02-${day}`, close: day === 29 ? 10 : 8, currency }));
+    const klineRows = normalizeKlineRows(rows, symbol);
+    const data = { symbol, assetType: 'index', klineRows, quote: { date: '2026-03-02', price: 12, currency } };
+    const { terminalSnapshot } = assetWorkspaceModel({ route: { asset: symbol, assetType: 'index' }, assetDataHubState: { data } });
+    assert.equal(buildF9ViewModel(data).changePct, '+50.00%');
+    assert.equal(terminalSnapshot.changePct, '+50.00%');
+    assert.ok(!terminalSnapshot.returns.some(item => item.label === '5日'));
+    assert.equal(klineRows.length, 4);
+    assert.equal(normalizeKlineRows([{ date: '2024-02-29', close: 10 }], symbol)[0]?.date, '2024-02-29');
+  }
+});
+
 test('an invalid explicit index day blocks timestamp fallback and session calculations', async () => {
   const { overseasQuoteInfo, indexQuoteSession } = await import('../../app/research_web/ui/asset-format.mjs');
   const asset = 'SP500';
