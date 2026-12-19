@@ -723,6 +723,7 @@ def generate_weekly_allocation_brief(
         "market_state": market_state,
         "market_delta_wow": wow,
         "data_freshness": freshness,
+        "narrative": ctx.get("narrative") or {},
         "action_discipline": action_discipline,
         "schedule_change_summary": sched_change,
         "meta_schedule": meta_schedule,
