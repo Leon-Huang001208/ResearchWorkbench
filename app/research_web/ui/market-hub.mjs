@@ -1146,6 +1146,7 @@ export function createMarketHubAdapter({
   getToastController,
   safeLog,
   dispatchHarnessOpen,
+  onOpenDetail,
 }) {
   const account = () => String(globalThis.__RWB_USER_ID__ || 'single-user');
   let session = null;
@@ -1258,6 +1259,7 @@ export function createMarketHubAdapter({
   };
 
   const callbacks = Object.freeze({
+    onOpenDetail,
     onRefresh: () => { void hub.activate({ marketView: hub.state.activeView }, { refresh: true }); },
     onOpenRecap: () => { hub.openRecap(); },
     onToggleWatchlist: (symbol, name) => hub.toggleWatchlist(symbol, name),

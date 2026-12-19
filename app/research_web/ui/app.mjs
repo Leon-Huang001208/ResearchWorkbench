@@ -495,6 +495,10 @@ const marketHub = createMarketHubAdapter({
   render: () => render(),
   getToastController: () => toastController,
   safeLog,
+  onOpenDetail: (sym) => {
+    assetBridge.requestOpenF9(sym, 'overview');
+    location.hash = assetHref(sym, 'stock', 'overview');
+  },
   dispatchHarnessOpen,
 });
 const assetBridge = createAssetPageBridge({
@@ -524,6 +528,13 @@ const watchlistColumns = createWatchlistColumnsController({
     watchlistBoards?.scan?.(root);
   },
 });
+function openWatchlistDetail(sym, topic) {
+  assetLiveRuntime?.snapshotAssetNavSequence?.();
+  const targetTab = String(topic || '').trim();
+  if (targetTab) assetBridge.requestOpenF9?.(sym, targetTab);
+  location.hash = assetHref(sym, detectAssetType(sym), targetTab || 'overview');
+}
+
 const watchlistPreview = createWatchlistPreviewController({
   getQuotes: () => assetBridge.assetDataHub.state.watchlistQuotes,
   getExtended: () => assetBridge.assetDataHub.state.watchlistExtended,
@@ -541,14 +552,7 @@ const watchlistPreview = createWatchlistPreviewController({
   requestPreviewKline: (sym) => assetBridge.assetDataHub.loadPreviewKline?.(sym, detectAssetType(sym)),
   requestPreviewTimeshare: (sym) => assetBridge.assetDataHub.loadPreviewTimeshare(sym, { assetType: detectAssetType(sym) }),
   requestIntel: (sym, tab) => assetBridge.assetDataHub.loadWatchlistPreviewIntel(sym, tab),
-  onOpenDetail: (sym, topic) => {
-    assetLiveRuntime?.snapshotAssetNavSequence?.();
-    const targetTab = String(topic || '').trim();
-    if (targetTab) {
-      assetBridge.requestOpenF9?.(sym, targetTab);
-    }
-    location.hash = assetHref(sym, detectAssetType(sym), targetTab || 'overview');
-  },
+  onOpenDetail: openWatchlistDetail,
   onAskAI: ({ prompt }) => {
     dispatchHarnessOpen({ groupId: 'common', prompt });
   },
@@ -703,14 +707,7 @@ const watchlistTools = createWatchlistToolsController({
     }
     return { added, skipped };
   },
-  onOpenDetail: (sym, topic) => {
-    assetLiveRuntime?.snapshotAssetNavSequence?.();
-    const targetTab = String(topic || '').trim();
-    if (targetTab) {
-      assetBridge.requestOpenF9?.(sym, targetTab);
-    }
-    location.hash = assetHref(sym, detectAssetType(sym), targetTab || 'overview');
-  },
+  onOpenDetail: openWatchlistDetail,
   onToast: (message, opts) => {
     toastController.show(message, { duration: 2800, dedupeKey: 'wl-batch', ...(opts || {}) });
   },

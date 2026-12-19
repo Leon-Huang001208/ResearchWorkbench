@@ -904,7 +904,10 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
       page: '',
       market: {
         activeView: 'dashboard',
+        onOpenDetail: symbol => actions.push(`detail:${symbol}`),
+        crossAssetByCode: { '518880.SH': { unit_nav: 5 } },
         globalIndices: [
+          { index_id: 'HSI', market: 'HK', name: '恒生指数', price: 12 },
           { index_id: 'SSE', symbol: '000001.SH', market: 'CN', name: '上证综指', price: 3320, change: 36, change_pct: 1.1, daily_bars: [{ close: 3280 }, { close: 3300 }, { close: 3320 }] },
         ],
         allQuotes: [
@@ -928,6 +931,24 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
     await flush();
     assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'dashboard');
     assert.ok(container.querySelector('.rwb-mkt-drawer'));
+    const checkLink = (node, asset, assetType, assetView) => {
+      const route = parseRoute(node.getAttribute('href'));
+      assert.deepEqual([route.page, route.section, route.asset, route.assetType, route.assetView],
+        ['assets', 'assets', asset, assetType, assetView]);
+    };
+    checkLink([...container.querySelectorAll('.rwb-mkt-idx-row')].find(node => node.textContent.includes('恒生指数')), 'HSI', 'index', 'overview');
+    checkLink(container.querySelector('.rwb-mkt-tape-item'), '518880.SH', 'etf', 'overview');
+    const [chart, details] = container.querySelectorAll('.rwb-mkt-drawer-cta');
+    checkLink(chart, '600519.SH', 'stock', 'overview');
+    checkLink(details, '600519.SH', 'stock', 'overview');
+    for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) {
+      const event = new env.Event('click', { bubbles: true, cancelable: true });
+      event[modifier] = true;
+      assert.equal(details.dispatchEvent(event), true);
+    }
+    assert.deepEqual(actions, []);
+    assert.equal(details.dispatchEvent(new env.Event('click', { bubbles: true, cancelable: true })), false);
+    assert.deepEqual(actions.splice(0), ['detail:600519.SH']);
     container.querySelector('[data-mkt-preview-tab="timeshare"]').click();
     container.querySelector('.rwb-mkt-close-btn').click();
     assert.deepEqual(actions, ['tab:timeshare', 'close']);

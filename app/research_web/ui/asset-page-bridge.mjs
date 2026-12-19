@@ -5,7 +5,7 @@
  */
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
-import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
+import { indexQuoteSession, quoteBarContext, overseasMarket } from './asset-format.mjs';
 import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
@@ -138,21 +138,20 @@ function supportsMinuteBars(type, symbol) {
     || (type === 'etf' && /^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$/i.test(symbol));
 }
 
-function buildTerminalQuote(quote, bars = []) {
-  const latestBar = Array.isArray(bars) && bars.length ? bars.at(-1) : null;
-  const prevBar = Array.isArray(bars) && bars.length > 1 ? bars.at(-2) : null;
+function buildTerminalQuote(quote, bars, symbol, assetType) {
+  const { latestBar, priorClose, sessionDate, reportedChange, reportedPct } = quoteBarContext(symbol, assetType, quote, bars);
   const close = toNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toNum(latestBar?.close);
-  const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toNum(comparablePreviousClose(latestBar, prevBar));
+  const yclose = toNum(quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? quote?.['昨收']) ?? toNum(priorClose);
   const open = toNum(quote?.open ?? quote?.['开盘']) ?? toNum(latestBar?.open);
   const high = toNum(quote?.high ?? quote?.['最高']) ?? toNum(latestBar?.high);
   const low = toNum(quote?.low ?? quote?.['最低']) ?? toNum(latestBar?.low);
   const volume = toNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toNum(latestBar?.volume);
   const amount = toNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toNum(latestBar?.amount);
-  const change = close !== null && yclose !== null ? close - yclose : toNum(quote?.change);
-  const changePct =
+  const change = reportedChange ?? (close !== null && yclose !== null ? close - yclose : sessionDate != null ? null : toNum(quote?.change));
+  const changePct = reportedPct ?? (
     close !== null && yclose !== null && yclose !== 0
       ? ((close - yclose) / yclose) * 100
-      : toNum(quote?.change_pct ?? quote?.pct_chg);
+      : sessionDate != null ? null : toNum(quote?.change_pct ?? quote?.pct_chg));
   return {
     close,
     yclose,
@@ -163,7 +162,7 @@ function buildTerminalQuote(quote, bars = []) {
     amount,
     change,
     change_pct: changePct,
-    date: String(quote?.['时间'] || quote?.date || latestBar?.date || '').slice(0, 10),
+    date: sessionDate ?? String(quote?.['时间'] || quote?.date || latestBar?.date || '').slice(0, 10),
   };
 }
 
@@ -678,7 +677,7 @@ export function createAssetPageBridge({
     const snapshot = data?.assetType === 'index' ? {
       ...data,
       indexAnnual: indexAnnualHistory(data.klineRows || [],
-        data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date, data.quote),
+        indexQuoteSession(sym, data.assetType, data.quote) ?? (data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date), data.quote),
     } : data;
     const overseas = overseasMarket(sym);
     const validTabs = tabsForAssetType(snapshot?.assetType || route?.assetType || 'stock', sym);
@@ -974,7 +973,7 @@ export function createAssetPageBridge({
         lookupCatalogAsset(resolvedAsset)?.name ||
         resolvedAsset,
       ),
-      currentQuote: buildTerminalQuote(dhQuote, bars),
+      currentQuote: buildTerminalQuote(dhQuote, bars, resolvedAsset, assetType),
       asset_history: {
         canonical_version: canonicalVersion,
         adjustment: currentAdjustment,
@@ -1080,6 +1079,7 @@ export function createAssetPageBridge({
       benchmarkLoading: Boolean(metadata.benchmark?.loading),
       benchmarkError: metadata.benchmark?.error || '',
       currency: metadata.currency,
+      currentQuote: resolvedType === 'index' && overseasMarket(resolvedAsset) ? metadata.currentQuote : undefined,
       accountIdentity: metadata.accountIdentity,
       historySource: metadata.historySource,
       panels: personalState.preferences?.panels,
