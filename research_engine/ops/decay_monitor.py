@@ -434,90 +434,158 @@ def evaluate_strategy_decay(*, db_path: Path = DB_PATH) -> dict[str, Any]:
     }
 
 
+def _short_fw_name(name: str) -> str:
+    txt = str(name or "").strip()
+    for prefix in ("V3 ",):
+        txt = txt.removeprefix(prefix)
+    if txt.endswith("框架") and len(txt) > 4:
+        txt = txt[:-2]
+    return txt
+
+
 def generate_weekly_allocation_brief(
     *,
     db_path: Path = DB_PATH,
     output_dir: Path | None = None,
     external_channel: str | None = None,
+    wiki_audit: dict[str, Any] | None = None,
+    ref_date: str | None = None,
+    cockpit_url: str | None = None,
 ) -> dict[str, Any]:
-    """Generate structured + Markdown weekly allocation brief with guaranteed Decay↔Meta consistency."""
+    """Generate structured + Markdown + Feishu Card 2.0 weekly allocation brief with guaranteed Decay↔Meta consistency."""
+    from research_engine.ops.feishu_cards import (
+        DECAY_LIGHT_BADGE,
+        DEFAULT_COCKPIT_URL,
+        build_weekly_allocation_card,
+        regime_zh,
+    )
+    from research_engine.ops.market_briefs import (
+        collect_shared_brief_context,
+        compose_action_discipline,
+    )
+
     decay = evaluate_strategy_decay(db_path=db_path)
     decay_by_id = {str(f["framework_id"]): f for f in (decay.get("frameworks") or [])}
     now = utc_now_iso()
 
-    market_state: dict[str, Any] = {}
-    meta_schedule: dict[str, Any] = {}
-    sw1_top: list[dict[str, Any]] = []
-    sw1_bot: list[dict[str, Any]] = []
-    veto_latest_cnt = 0
-
-    if db_path.is_file():
-        with connect_research(db_path=db_path, readonly=True) as conn:
-            reg = conn.execute(
-                "SELECT * FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
-            ).fetchone()
-            if reg is not None:
-                market_state = {
-                    "as_of_date": str(reg["trade_date"]),
-                    "regime": str(reg["regime_label"]),
-                    "trend_score": reg["trend_score"],
-                    "fan_rotation_speed": reg["fan_rotation_speed"],
-                    "bubble_temp_score": reg["bubble_temp_score"],
-                    "growth_vs_value_20d": reg["growth_vs_value_20d"],
-                    "sentiment_phase": reg["sentiment_phase"],
-                }
-            try:
-                sig = conn.execute(
-                    "SELECT signals_json FROM macro_allocation_signals ORDER BY trade_date DESC LIMIT 1"
-                ).fetchone()
-                if sig is not None and sig["signals_json"]:
-                    meta_schedule = json.loads(sig["signals_json"])
-            except (sqlite3.Error, json.JSONDecodeError, ValueError, TypeError) as exc:
-                log.warning("weekly_brief_signal_read_failed error=%s", exc)
-                meta_schedule = {}
-            try:
-                vrow = conn.execute("""
-                    SELECT COUNT(*) FROM veto_flags_daily
-                    WHERE is_vetoed = 1 AND trade_date = (SELECT MAX(trade_date) FROM veto_flags_daily)
-                    """).fetchone()
-                veto_latest_cnt = int(vrow[0]) if vrow else 0
-            except (sqlite3.Error, ValueError, TypeError) as exc:
-                log.warning("weekly_brief_veto_read_failed error=%s", exc)
-                veto_latest_cnt = 0
-            try:
-                sw_rows = conn.execute(
-                    "SELECT symbol, name, trade_date, close FROM index_daily_bars WHERE kind='sw1' ORDER BY symbol, trade_date DESC"
-                ).fetchall()
-                by_s: dict[str, list[Any]] = {}
-                for r in sw_rows:
-                    lst = by_s.setdefault(str(r["symbol"]), [])
-                    if len(lst) < 25:
-                        lst.append(r)
-                ranked = []
-                for sym, lst in by_s.items():
-                    cs = [float(x["close"]) for x in lst if x["close"] is not None]
-                    if len(cs) >= 21 and cs[20] > 0:
-                        ranked.append(
-                            {
-                                "symbol": sym,
-                                "name": str(lst[0]["name"]),
-                                "ret20_pct": round((cs[0] / cs[20] - 1.0) * 100.0, 2),
-                            }
-                        )
-                ranked.sort(key=lambda x: x["ret20_pct"], reverse=True)
-                sw1_top = ranked[:5]
-                sw1_bot = list(reversed(ranked[-5:]))
-            except (sqlite3.Error, ValueError, TypeError) as exc:
-                log.warning("weekly_brief_sw1_read_failed error=%s", exc)
+    ctx = collect_shared_brief_context(db_path=db_path, ref_date=ref_date)
+    market_state: dict[str, Any] = ctx["market_state"]
+    meta_schedule: dict[str, Any] = ctx["meta_schedule"]
+    dual_profiles: dict[str, Any] = ctx["dual_profiles"]
+    sw1_top: list[dict[str, Any]] = ctx["sw1_top5_20d"]
+    sw1_bot: list[dict[str, Any]] = ctx["sw1_bottom5_20d"]
+    veto_latest_cnt = int((ctx["portfolio_check"] or {}).get("veto_total_count") or 0)
 
     # Enforce Decay <-> Meta-Regime closed-loop reconciliation before rendering brief
     if meta_schedule and decay_by_id:
         meta_schedule = reconcile_schedule_with_decay(meta_schedule, decay_by_id)
+    for prof_key in ("aggressive", "balanced"):
+        p_obj = dual_profiles.get(prof_key)
+        if isinstance(p_obj, dict) and p_obj.get("active_frameworks") and decay_by_id:
+            reconciled_p = reconcile_schedule_with_decay(p_obj, decay_by_id)
+            p_obj["active_frameworks"] = reconciled_p.get("active_frameworks") or []
+            p_obj["dormant_frameworks"] = reconciled_p.get("dormant_frameworks") or []
+            p_obj["cash_and_shield_weight"] = reconciled_p.get(
+                "cash_and_shield_weight", p_obj.get("cash_and_shield_weight", 1.0)
+            )
     consistency = verify_decay_meta_consistency(meta_schedule, decay)
 
-    as_of = market_state.get("as_of_date") or now[:10]
+    as_of = str(market_state.get("as_of_date") or now[:10])
     active_fws = meta_schedule.get("active_frameworks") or []
     dormant_fws = meta_schedule.get("dormant_frameworks") or []
+
+    # Build unified dual-profile active frameworks matrix with OOS quant metrics
+    bal_by_id = {
+        str(fw.get("framework_id") or ""): fw
+        for fw in ((dual_profiles.get("balanced") or {}).get("active_frameworks") or [])
+    }
+    agg_by_id = {
+        str(fw.get("framework_id") or ""): fw
+        for fw in ((dual_profiles.get("aggressive") or {}).get("active_frameworks") or active_fws)
+    }
+    ordered_active_ids: list[str] = []
+    for src in (active_fws, (dual_profiles.get("balanced") or {}).get("active_frameworks") or []):
+        for fw in src:
+            fid = str(fw.get("framework_id") or "")
+            if fid and fid not in ordered_active_ids:
+                ordered_active_ids.append(fid)
+
+    active_matrix: list[dict[str, Any]] = []
+    for fid in ordered_active_ids:
+        afw = agg_by_id.get(fid) or {}
+        bfw = bal_by_id.get(fid) or {}
+        ref_fw = afw or bfw
+        dinfo = decay_by_id.get(fid) or {}
+        active_matrix.append(
+            {
+                "framework_id": fid,
+                "name": str(ref_fw.get("name") or dinfo.get("name") or fid),
+                "short_name": _short_fw_name(str(ref_fw.get("name") or dinfo.get("name") or fid)),
+                "school": str(ref_fw.get("school") or ""),
+                "decay_status": str(
+                    ref_fw.get("decay_status") or dinfo.get("status") or "GREEN_HEALTHY"
+                ),
+                "agg_weight_pct": round(float(afw.get("suggested_weight") or 0.0) * 100.0, 1),
+                "bal_weight_pct": round(float(bfw.get("suggested_weight") or 0.0) * 100.0, 1),
+                "oos_cagr_pct": dinfo.get("oos_cagr_pct"),
+                "oos_sharpe": dinfo.get("oos_sharpe"),
+                "oos_max_dd_pct": dinfo.get("oos_max_dd_pct"),
+                "activation_reason": str(ref_fw.get("activation_reason") or "--"),
+                "kill_switch_rule": str(ref_fw.get("kill_switch_rule") or ""),
+            }
+        )
+
+    # Split dormant frameworks unambiguously: environment/fan sleep vs decay RED suspend
+    env_dormant: list[dict[str, Any]] = []
+    decay_suspended: list[dict[str, Any]] = []
+    seen_dormant: set[str] = set()
+    for fw in dormant_fws:
+        fid = str(fw.get("framework_id") or "")
+        if not fid or fid in seen_dormant:
+            continue
+        seen_dormant.add(fid)
+        dinfo = decay_by_id.get(fid) or {}
+        d_light = str(fw.get("decay_status") or dinfo.get("status") or "GREEN_HEALTHY")
+        item = {
+            "framework_id": fid,
+            "name": str(fw.get("name") or dinfo.get("name") or fid),
+            "decay_status": d_light,
+            "sleep_reason": str(fw.get("sleep_reason") or dinfo.get("action") or "--"),
+            "oos_cagr_pct": dinfo.get("oos_cagr_pct"),
+            "oos_sharpe": dinfo.get("oos_sharpe"),
+            "oos_max_dd_pct": dinfo.get("oos_max_dd_pct"),
+        }
+        if d_light == "RED_SUSPEND" or str(fw.get("status")) == "RED_DECAY_SUSPENDED":
+            decay_suspended.append(item)
+        else:
+            env_dormant.append(item)
+
+    # Ensure any RED_SUSPEND in decay monitor not already in dormant_fws is accounted for
+    for fid, dinfo in decay_by_id.items():
+        if dinfo.get("status") == "RED_SUSPEND" and fid not in seen_dormant:
+            decay_suspended.append(
+                {
+                    "framework_id": fid,
+                    "name": str(dinfo.get("name") or fid),
+                    "decay_status": "RED_SUSPEND",
+                    "sleep_reason": str(dinfo.get("action") or "衰减红灯熔断"),
+                    "oos_cagr_pct": dinfo.get("oos_cagr_pct"),
+                    "oos_sharpe": dinfo.get("oos_sharpe"),
+                    "oos_max_dd_pct": dinfo.get("oos_max_dd_pct"),
+                }
+            )
+
+    action_discipline = compose_action_discipline(
+        market_state,
+        regime_headline=str(meta_schedule.get("regime_headline") or ""),
+    )
+    wow = ctx["market_delta_wow"] or {}
+    prev_reg = str(wow.get("prev_regime") or "")
+    cur_reg = str(market_state.get("regime") or "")
+    if prev_reg and prev_reg != cur_reg:
+        sched_change = f"土壤由「{regime_zh(prev_reg)}」切换至「{regime_zh(cur_reg)}」，请按双档权重分批再平衡。"
+    else:
+        sched_change = f"维持「{regime_zh(cur_reg)}」状态，运行 {len(active_matrix)} 套常胜框架，暂休 {len(env_dormant)} 套，熔断 {len(decay_suspended)} 套。"
 
     def _fmt1(v: Any) -> str:
         try:
@@ -525,47 +593,104 @@ def generate_weekly_allocation_brief(
         except (TypeError, ValueError):
             return "--"
 
+    def _fmt2(v: Any) -> str:
+        try:
+            return f"{float(v):.2f}"
+        except (TypeError, ValueError):
+            return "--"
+
+    agg_p = dual_profiles.get("aggressive") or {}
+    bal_p = dual_profiles.get("balanced") or {}
+    freshness = ctx["data_freshness"]
+
+    # Clean, human-readable Markdown archive (no raw framework IDs or repeated red templates)
     md_lines = [
-        f"# 下周大类资产配置与动态常胜框架切换简报（截至 {as_of}）",
-        f"\n> **生成时间**：{now} ｜ **Decay↔Meta 闭环校验**：`{'PASS (0矛盾)' if consistency['verified'] else 'FAIL'}` ｜ **外部推送模式**：`dry_run / MANUAL_REQUIRED`\n",
-        "## 一、本周市场土壤诊断（V3 多宽基防抖模型）",
-        f"- **市场状态**：`{market_state.get('regime', '--')}` ｜ **多宽基土壤分**：`{_fmt1(market_state.get('trend_score'))}` ｜ **电风扇速度**：`{_fmt1(market_state.get('fan_rotation_speed'))}` ｜ **泡沫温度**：`{_fmt1(market_state.get('bubble_temp_score'))}`",
-        f"- **最新排雷一票否决股票数**：`{veto_latest_cnt}` 股（强制 0% 仓位）",
-        f"- **总控定调**：{meta_schedule.get('regime_headline', '待运行 Meta-Regime 调度器')}",
-        "\n## 二、下周激活框架与建议风险预算权重（已过 Decay Monitor 闭环过滤）",
-        "| 框架 ID | 名称 | 状态 | 衰减灯 | 建议权重 | 激活依据 |",
-        "| :--- | :--- | :---: | :---: | ---: | :--- |",
+        f"# RWB 周度大类资产配置与策略调度简报（截至 {as_of}）",
+        "",
+        f"> **市场土壤**：{regime_zh(cur_reg)} ｜ **土壤分**：{_fmt1(market_state.get('trend_score'))} ｜ **电风扇**：{_fmt1(market_state.get('fan_rotation_speed'))} ｜ **泡沫温度**：{_fmt1(market_state.get('bubble_temp_score'))} ｜ **ERP**：{_fmt2(market_state.get('erp_spread'))}%",
+        f"> **下周执行纪律**：{action_discipline}",
+        f"> **闭环校验**：`{'PASS (0矛盾)' if consistency['verified'] else 'FAIL'}` ｜ **生成时间**：{now} ｜ **外部推送模式**：`dry_run / MANUAL_REQUIRED`",
     ]
-    for fw in active_fws:
-        fid = str(fw.get("framework_id") or "")
-        d_light = fw.get("decay_status") or (decay_by_id.get(fid) or {}).get(
-            "status", "GREEN_HEALTHY"
-        )
-        md_lines.append(
-            f"| `{fid}` | {fw.get('name')} | `{fw.get('status')}` | `{d_light}` | {float(fw.get('suggested_weight', 0))*100:.1f}% | {fw.get('activation_reason', '--')} |"
-        )
-    if not active_fws:
-        md_lines.append("| -- | 暂无激活框架（建议全现金/国债黄金盾防御） | -- | -- | 0.0% | -- |")
+    if freshness.get("is_stale"):
+        md_lines.append(f"> ⚠️ **数据时效提醒**：{freshness.get('warning_text')}")
 
     md_lines += [
-        f"\n- **现金 / 债金避险缓冲权重**：`{float(meta_schedule.get('cash_and_shield_weight', 1.0))*100:.1f}%`",
-        f"- **红灯强制休眠/熔断框架数**：`{len(dormant_fws)}` 套",
-        "\n## 三、策略衰减监控告警（分类阈值：权益进攻 vs 债金防御）",
-        f"- 常胜框架：绿灯 `{decay['summary'].get('frameworks_green', 0)}` ｜ 黄灯降权 `{decay['summary'].get('frameworks_yellow', 0)}` ｜ 红灯停用 `{decay['summary'].get('frameworks_red', 0)}`",
+        "",
+        "## 一、下周大类资产配置（进攻档 vs 稳健均衡档）",
+        "| 资产大类 | 进攻主档（1.0x） | 稳健均衡档（0.7x） |",
+        "| :--- | ---: | ---: |",
+        f"| 股票权益 | **{_fmt1(agg_p.get('equity_pct'))}%** | **{_fmt1(bal_p.get('equity_pct'))}%** |",
+        f"| 国债/利率债 | {_fmt1(agg_p.get('bond_pct'))}% | {_fmt1(bal_p.get('bond_pct'))}% |",
+        f"| 黄金避险 | {_fmt1(agg_p.get('gold_pct'))}% | {_fmt1(bal_p.get('gold_pct'))}% |",
+        f"| 现金缓冲 | {_fmt1(agg_p.get('cash_pct'))}% | {_fmt1(bal_p.get('cash_pct'))}% |",
+        "",
+        f"## 二、激活常胜框架矩阵（共 {len(active_matrix)} 套运行 · 含样本外 OOS 指标）",
+        "| 策略名称 | 派系 | 健康灯 | 进攻档权重 | 均衡档权重 | OOS 年化 | OOS 夏普 | OOS MaxDD |",
+        "| :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for alert in [f for f in decay.get("frameworks", []) if f["status"] != "GREEN_HEALTHY"]:
+    for item in active_matrix:
+        badge = DECAY_LIGHT_BADGE.get(item["decay_status"], item["decay_status"])
         md_lines.append(
-            f"- **[{alert['status']}]** `{alert['framework_id']}` ({alert['name']} / `{alert['risk_archetype']}`): OOS年化 `{alert['oos_cagr_pct']}%`, 夏普 `{alert['oos_sharpe']}`, MaxDD `{alert['oos_max_dd_pct']}%` — {alert['action']}"
+            f"| {item['short_name']} | {item['school']} | {badge} | {item['agg_weight_pct']:.1f}% | {item['bal_weight_pct']:.1f}% | {_fmt1(item.get('oos_cagr_pct'))}% | {_fmt2(item.get('oos_sharpe'))} | {_fmt1(item.get('oos_max_dd_pct'))}% |"
         )
+    if not active_matrix:
+        md_lines.append(
+            "| 暂无激活框架（建议纯债金/现金防御） | -- | -- | 0.0% | 0.0% | -- | -- | -- |"
+        )
+
+    md_lines += [
+        f"| 未分配现金/债金缓冲 | 防御垫 | 🟢 | {float(agg_p.get('cash_and_shield_weight', meta_schedule.get('cash_and_shield_weight', 1.0)))*100:.1f}% | {float(bal_p.get('cash_and_shield_weight', 1.0))*100:.1f}% | -- | -- | -- |",
+        "",
+        "## 三、策略衰减监控与休眠框架口径汇总",
+        f"- **调度口径**：常胜库 `{decay['summary'].get('frameworks_total', 0)}` 套 ＝ 激活运行 `{len(active_matrix)}` 套 ＋ 环境/电风扇暂休 `{len(env_dormant)}` 套 ＋ 衰减红灯熔断 `{len(decay_suspended)}` 套",
+        f"- **健康灯统计**：🟢 健康 `{decay['summary'].get('frameworks_green', 0)}` ｜ 🟡 黄灯降权 `{decay['summary'].get('frameworks_yellow', 0)}` ｜ 🔴 红灯停用 `{decay['summary'].get('frameworks_red', 0)}`",
+    ]
+    if env_dormant:
+        md_lines.append("\n### A. 市场环境/电风扇暂休（策略健康，条件改善即自动恢复）")
+        for it in env_dormant:
+            md_lines.append(
+                f"- **{it['name']}**（{DECAY_LIGHT_BADGE.get(it['decay_status'], it['decay_status'])}）· OOS 年化 `{_fmt2(it.get('oos_cagr_pct'))}%` / 夏普 `{_fmt2(it.get('oos_sharpe'))}` / MaxDD `{_fmt2(it.get('oos_max_dd_pct'))}%` — {it['sleep_reason']}"
+            )
+    if decay_suspended:
+        md_lines.append(
+            "\n### B. 样本外衰减红灯熔断（强制归零；权益阈值：夏普 <0.05 / 年化 ≤-3% / MaxDD >35%）"
+        )
+        for it in decay_suspended:
+            md_lines.append(
+                f"- 🔴 **{it['name']}** · OOS 年化 `{_fmt2(it.get('oos_cagr_pct'))}%` / 夏普 `{_fmt2(it.get('oos_sharpe'))}` / MaxDD `{_fmt2(it.get('oos_max_dd_pct'))}%`"
+            )
 
     if sw1_top:
         md_lines += [
-            "\n## 四、申万 31 行业近 20 日动量领涨 / 领跌前五",
+            "",
+            "## 四、申万 31 行业动量（20 日 / 5 日）与策略观察池",
             "- **领涨 Top 5**："
-            + "、".join(f"{x['name']}({x['ret20_pct']:+.2f}%)" for x in sw1_top),
+            + "、".join(
+                (
+                    f"{x['name']}(20D {x['ret20_pct']:+.1f}%/5D {x.get('ret5_pct', 0.0):+.1f}%)"
+                    if x.get("ret5_pct") is not None
+                    else f"{x['name']}({x['ret20_pct']:+.2f}%)"
+                )
+                for x in sw1_top
+            ),
             "- **领跌 Bottom 5**："
-            + "、".join(f"{x['name']}({x['ret20_pct']:+.2f}%)" for x in sw1_bot),
+            + "、".join(
+                (
+                    f"{x['name']}(20D {x['ret20_pct']:+.1f}%/5D {x.get('ret5_pct', 0.0):+.1f}%)"
+                    if x.get("ret5_pct") is not None
+                    else f"{x['name']}({x['ret20_pct']:+.2f}%)"
+                )
+                for x in sw1_bot
+            ),
         ]
+
+    cands = ctx["strategy_candidates"] or []
+    if cands:
+        md_lines.append("\n### 下周策略精选观察池（Top 5，均已过排雷门）")
+        for idx, c in enumerate(cands[:5], 1):
+            md_lines.append(
+                f"{idx}. **{c['name']}** (`{c['symbol']}`) [{c.get('strategy_tag', '')}] · 收 `{c['close']}` · 20D `{c['ret20_pct']:+.1f}%` · 参考止损 `{c['ref_stop_loss']}` — {c.get('highlight', '')}"
+            )
 
     markdown = "\n".join(md_lines) + "\n"
     written_file: str | None = None
@@ -583,18 +708,40 @@ def generate_weekly_allocation_brief(
         "status": "MANUAL_REQUIRED",
         "reason": "外部飞书/微信推送须用户明确授权通道与接收目标，当前保持只读 dry-run 不外发。",
     }
-    return {
+    result: dict[str, Any] = {
         "available": True,
+        "brief_type": "weekly_allocation",
         "as_of_date": as_of,
         "generated_at": now,
         "market_state": market_state,
+        "market_delta_wow": wow,
+        "data_freshness": freshness,
+        "action_discipline": action_discipline,
+        "schedule_change_summary": sched_change,
         "meta_schedule": meta_schedule,
+        "dual_profiles": dual_profiles,
+        "active_frameworks_matrix": active_matrix,
+        "dormant_breakdown": {
+            "env_dormant": env_dormant,
+            "decay_suspended": decay_suspended,
+        },
         "decay_summary": decay["summary"],
         "decay_meta_consistency": consistency,
+        "cross_asset_perf": ctx["cross_asset_perf"],
         "sw1_top5": sw1_top,
         "sw1_bottom5": sw1_bot,
+        "style_rotation_top5": ctx["style_rotation_top5"],
+        "capital_flow": ctx["capital_flow"],
+        "portfolio_check": ctx["portfolio_check"],
+        "strategy_candidates": cands,
         "veto_latest_count": veto_latest_cnt,
+        "wiki_audit": wiki_audit or {},
         "written_file": written_file,
         "external_push": push_status,
         "markdown": markdown,
     }
+    result["feishu_card"] = build_weekly_allocation_card(
+        result,
+        cockpit_url=cockpit_url or DEFAULT_COCKPIT_URL,
+    )
+    return result
