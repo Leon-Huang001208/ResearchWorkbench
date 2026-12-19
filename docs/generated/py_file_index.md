@@ -3231,6 +3231,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub.overseas_indices`
 - `datahub.providers`
 - `market_indices`
 - `pathlib`

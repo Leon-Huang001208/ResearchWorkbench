@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import httpx
 
 from .asset_directory import AssetDirectory
-from .datahub.overseas_indices import nasdaq_classic_rows
+from .datahub.overseas_indices import HSI_PRICE_CODES, nasdaq_classic_rows
 from .tenant_policy import local_data_bridge_required
 
 URLS = {
@@ -69,6 +69,13 @@ def parse_directory(market, data):
         if code in seen or not isinstance(name, str) or not name.strip():
             raise ValueError("invalid_official_directory")
         seen.add(code)
+        aliases = [short] if isinstance(short, str) and short else []
+        if market == "HK" and code in HSI_PRICE_CODES:
+            symbol, _ = HSI_PRICE_CODES[code]
+            if short != symbol or extra["index_type"] != "PI":
+                raise ValueError("hsi_price_identity_mismatch")
+            aliases.append(asset)
+            asset = symbol + ".HI"
         items.append(
             {
                 "asset": KNOWN[market].get(code, asset),
@@ -79,7 +86,7 @@ def parse_directory(market, data):
                 "exchange": market,
                 "asset_type": "index",
                 "directory_only": True,
-                "aliases": [short] if isinstance(short, str) and short else [],
+                "aliases": aliases,
                 "pinyin_abbr": "",
                 "provider": "hang_seng_indexes" if market == "HK" else "nasdaq_directory",
                 **extra,

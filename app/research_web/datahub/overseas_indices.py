@@ -18,6 +18,17 @@ from .providers import MAX_ROWS, ProviderError, Result
 log = get_logger(__name__)
 Row = dict[str, Any]
 # Explicit observations, including identifiers absent from the description table.
+HSI_PRICE_CODES = {
+    "02033.00": ("HSHYLV", "hiHSHYLV"),
+    "02053.00": ("HSMCHYI", "hiHSMCHYI"),
+    "02055.00": ("HSSCHKY", "hiHSSCHKY"),
+    "02222.00": ("HSIT", "hiHSIT"),
+    "02223.00": ("HSITI", "hiHSITI"),
+    "02238.00": ("HSSEHDE", "hiHSSEHDE"),
+    "02288.00": ("HSCEISC", "hiHSCEISC"),
+    "02289.00": ("HSTECHSC", "hiHSTECHSC"),
+}
+_HSI_LEGACY = {"HSI" + k.replace(".", "V"): v[0] for k, v in HSI_PRICE_CODES.items()}
 _GJ_CODES = {
     "HSI": "hiHSI",
     "HSCEI": "hiHSCEI",
@@ -26,7 +37,7 @@ _GJ_CODES = {
     "HKEXAI": "hkHKEXAI",
     "HKEXSEMI": "hkHKEXSEMI",
     "HSTECHT": "hiHSTECHT",
-    "HSTECHSC": "hiHSTECHSC",
+    **dict(HSI_PRICE_CODES.values()),
 }
 _DESCRIPTION = "hk_eq_idx_description"
 _DAILY = "hk_eq_idx_daily_price"
@@ -75,13 +86,14 @@ def gj_index_code(symbol: str, catalog: Iterable[Row] = ()) -> str:
     ):
         raise ProviderError("gjresearch_index_invalid")
     key = symbol.upper().removesuffix(".HI")
-    matches = {v for k, v in _GJ_CODES.items() if key == k or symbol == v}
+    canonical = _HSI_LEGACY.get(key, key)
+    matches = {v for k, v in _GJ_CODES.items() if canonical == k or symbol == v}
     for row in catalog:
         code = row.get("INDEX_CODE")
         if (
             isinstance(code, str)
             and code
-            and (symbol == code or key == str(row.get("SYMBOL_CODE") or "").upper())
+            and (symbol == code or str(row.get("SYMBOL_CODE") or "").upper() in (key, canonical))
         ):
             matches.add(code)
     if len(matches) != 1:
@@ -363,6 +375,13 @@ def hsi_catalog_comparison(
         "00014.00": "hiHSCEI",
         "00011.00": "hiHSCI",
         "02083.00": "hiHSTECH",
+        **{
+            row["indexCode"]: HSI_PRICE_CODES[row["indexCode"]][1]
+            for row in baseline
+            if row["indexCode"] in HSI_PRICE_CODES
+            and row["indexType"] == "PI"
+            and row.get("indexShortName") == HSI_PRICE_CODES[row["indexCode"]][0]
+        },
     }
     candidates: dict[str, set[str]] = {}
     for row in descriptions:

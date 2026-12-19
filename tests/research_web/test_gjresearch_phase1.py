@@ -218,7 +218,7 @@ DATES = {"start_date": "2026-12-10", "end_date": "2026-12-16"}
 
 def _query(cap, asset, pages, **params):
     if cap != "market_snapshot":
-        params["asset"] = asset
+        params["index" if cap == "index_data" else "asset"] = asset
     query = BusinessQuery(capability=cap, source=gj.SOURCE, parameters=params)
     calls = []
     connections = Mock()
@@ -495,3 +495,32 @@ def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
     ):
         with pytest.raises(ProviderError, match="gjresearch_tool_failed"):
             extract_mcp_payload({"isError": True, "content": messages})
+
+
+@pytest.mark.parametrize("asset", ["HSI02033V00.HI", "HSHYLV.HI"])
+def test_verified_hsi_data_paths(asset):
+    from datetime import date, timedelta
+
+    native = {
+        "INDEX_CODE": "hiHSHYLV",
+        "SYMBOL_CODE": "HSHYLV",
+        "SYMBOL_NAME": "恒生港股通高股息低波动指数",
+    }
+    row = {
+        "INDEX_CODE": "hiHSHYLV",
+        "TRADE_DATE": "20261216",
+        "OPEN": 10,
+        "HIGH": 15,
+        "LOW": 8,
+        "CLOSE": 12,
+        "CURRENCY_CODE": "HKD",
+    }
+    profile, _ = _query("index_data", asset, [[native]], dataset="basicinfo")
+    assert profile.status == "snapshot" and profile.rows[0]["INDEX_CODE"] == "hiHSHYLV"
+    day = (date.today() - timedelta(days=3)).isoformat()
+    result, calls = _query("index_data", asset, [[dict(row, TRADE_DATE=day)]], dataset="quotes")
+    assert result.status == "snapshot" and result.rows[0]["close"] == 12
+    assert result.rows[0]["asset"] == asset and result.rows[0]["currency"] == "HKD"
+    assert calls[0]["filters"][0]["value"] == "hiHSHYLV"
+    bars, _ = _query("market_bars", asset, [[row]], asset_type="index", **DATES)
+    assert bars.rows[0]["close"] == 12

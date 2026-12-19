@@ -15,7 +15,7 @@
 | 可持续 | 42 | 3 | 39 |
 | 合计 | 560 | 29 | 531 |
 
-`hsi_catalog_comparison(官方 data, 国金基本资料行, 当日日线 INDEX_CODE 集合)` 现场复跑。`exact_name_candidates` 限恒生指数有限公司、无 `EXPIRE_DATE`，按 `INDEX_NAME_EN == indexName` 比对。29 个候选中 25 个有 12 月 16 日日线，缺 `22238.00/hiHSSEHDEN`、`22223.00/hiHSITIN`、`22288.00/hiHSCEISCN`、`22289.00/hiHSTECHSCN`。名称相同的记录仍需核对币种、收益口径和版本。`verified` 只纳入下表四个明确对应的恒生价格指数，日线命中 4，尚未核实 556。两组证据独立，均可从返回值 `missing.mapped`、`missing.daily` 取逐项官方代码。不能将 531 解释为国金无行情。
+`hsi_catalog_comparison(官方 data, 国金基本资料行, 当日日线 INDEX_CODE 集合)` 现场复跑。`exact_name_candidates` 限恒生指数有限公司、无 `EXPIRE_DATE`，按 `INDEX_NAME_EN == indexName` 比对。29 个候选中 25 个有 12 月 16 日日线，缺 `22238.00/hiHSSEHDEN`、`22223.00/hiHSITIN`、`22288.00/hiHSCEISCN`、`22289.00/hiHSTECHSCN`。名称相同的记录仍需核对币种、收益口径和版本。12 月 17 日基线 `verified` 只纳入下表四个明确对应的恒生价格指数，日线命中 4，尚未核实 556。两组证据独立，均可从返回值 `missing.mapped`、`missing.daily` 取逐项官方代码。不能将 531 解释为国金无行情。
 
 [Nasdaq GIW](https://indexes.nasdaqomx.com/Index/Directory) 的[官方导出](https://indexes.nasdaqomx.com/Index/ExportDirectory) 当日 `Index Directory` 工作表共 10,602 个唯一 Symbol，含 10,270 个 EQ。`nasdaq_classic_rows` 筛选 `Asset Type=EQ` 且 `Entitlement=U.S. Classic (NASDAQ / PHLX)` 得 437 个，Series 分为 NDQ 313、CLE 6、`-` 118。该授权组有跨市场指数，无法作为全部美股分母。以基线腾讯固定映射比较，唯一对应 `COMP → NASDAQ → us.IXIC`，该组其余 436 个未对应。`NDX` 为 Nasdaq-100，`NDXT` 为其科技行业指数，`XCMP` 和 `XNDX` 分别为综合与 100 的全收益版本。四者缺已核实的国金行情和成分。复算用 `index_coverage((r['Symbol'] for r in nasdaq_classic_rows(rows)), {'COMP': 'NASDAQ'})`，其中 `rows` 是按表头读入的字典行。
 
@@ -72,3 +72,22 @@
 2026-12-18，Mac 开发预览 `94302a6b` 登录会话通过 HTTP `get_index_constituents` 复核。恒指 2024-12-06 分页 50+32，12-09 分页 50+33，去重后数量不变。12-09 有 2 行后修订。早于范围的 12-05 和正式权重查询均返回 `data_success=false`。
 
 首次 QQQ、SPY 产品子进程均超时。后续逐只强制刷新，SPY、QQQ、VOO、DIA 各返回 10 项，IVV、IWM 各 9 项。批量验证曾遇到 `datahub_busy` 和浏览器操作超时，单次成功不能保证持续可用。
+
+## 恒生价格指数别名
+
+2026-12-19 补核。官方香港组的 `indexCode`、`indexShortName` 和 `PI` 同时匹配后，采用下表短码加 `.HI`。逐项核对 2026 年 11 月官方月报和国金基本资料的英文名、发布日、基日、基点，发行方为恒生指数有限公司，无到期日，收益处理为 `651001001`，日线为 HKD。香港组 560 项中，连同原有四项，`verified` 可对应 12 项，548 项待核。英文名候选仍独立计数。
+
+| 官方代码 | 短码及官方月报 | 国金原码 |
+|---|---|---|
+| 02033.00 | [HSHYLV](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hshylve.pdf) | `hiHSHYLV` |
+| 02053.00 | [HSMCHYI](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsmchyie.pdf) | `hiHSMCHYI` |
+| 02055.00 | [HSSCHKY](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsschkye.pdf) | `hiHSSCHKY` |
+| 02222.00 | [HSIT](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsite.pdf) | `hiHSIT` |
+| 02223.00 | [HSITI](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsitie.pdf) | `hiHSITI` |
+| 02238.00 | [HSSEHDE](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hssehdee.pdf) | `hiHSSEHDE` |
+| 02288.00 | [HSCEISC](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsceisce.pdf) | `hiHSCEISC` |
+| 02289.00 | [HSTECHSC](https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hstechsce.pdf) | `hiHSTECHSC` |
+
+`HSHYLV.HI` 与原 `HSI02033V00.HI` 共享身份。通过原有短码实查基本资料 1 行、日线 4 行（12 月 14 日收盘 4206.02）、当前成分 50 项。其余七项分别查到基本资料及 12 月 16 日日线，未据此推定成分可用。旧代码经同一映射查询基本资料、日线、收盘报价及当前成分。报价仍取最近可用收盘，历史成分仍限原四项，权重未开放。
+
+`12033.00` 全收益与 `22033.00` 净收益保持独立，不替补价格指数。`02290.00` 基日不符，`02096.00` 和 `02284.00` 至 `02287.00` 缺充分版本证据，不合并。搜索按官方代码、旧标识与短码去重，公开目录只证明身份，行情和成分仍受数据源授权限制。

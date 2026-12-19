@@ -320,3 +320,53 @@ def test_retrospective_rejects_unsupported_dates_and_ambiguous_members():
     for result in (sample(), sample("retired"), sample("hk0700", "hk00700")):
         with pytest.raises(ProviderError):
             oi.normalize_index_constituents(result, meta)
+
+
+@pytest.mark.parametrize(
+    "code,symbol",
+    [
+        ("02033", "HSHYLV"),
+        ("02053", "HSMCHYI"),
+        ("02055", "HSSCHKY"),
+        ("02222", "HSIT"),
+        ("02223", "HSITI"),
+        ("02238", "HSSEHDE"),
+        ("02288", "HSCEISC"),
+        ("02289", "HSTECHSC"),
+    ],
+)
+def test_hsi_verified_price_aliases(code, symbol):
+    row = {
+        "regionId": "hongkong",
+        "indexCode": code + ".00",
+        "indexShortName": symbol,
+        "indexType": "PI",
+        "indexName": "Sample",
+    }
+    assert oi.hsi_catalog_comparison([row], [], ["hi" + symbol])["verified"]["counts"]["daily"] == 1
+    assert (
+        oi.hsi_catalog_comparison([dict(row, indexType="TRI_Net")], [], [])["verified"]["counts"][
+            "mapped"
+        ]
+        == 0
+    )
+    asset = f"HSI{code}V00.HI"
+    expected = "hi" + symbol
+    assert oi.gj_index_code(asset) == oi.gj_index_code(symbol + ".HI") == expected
+    _, payload, meta = oi.gj_index_constituents_call({"index": asset})
+    assert payload["arguments"]["filters"][0]["value"] == expected
+    member = sample("hk0700")
+    member.rows[0]["INDEX_CODE"] = expected
+    assert oi.normalize_index_constituents(member, meta).rows[0]["asset"] == "00700.HK"
+    with pytest.raises(ProviderError, match="ambiguous"):
+        oi.gj_index_code(asset, [{"SYMBOL_CODE": symbol, "INDEX_CODE": "other"}])
+    with pytest.raises(ProviderError, match="history_unverified"):
+        oi.gj_index_constituents_call(
+            {"index": asset, "view": "retrospective", "as_of": "20241209"}
+        )
+
+
+def test_hsi_unverified_variants_are_separate():
+    for code in ("12033V00", "22033V00", "02033V01", "02290V00", "02096V00"):
+        with pytest.raises(ProviderError, match="unknown"):
+            oi.gj_index_code(f"HSI{code}.HI")
