@@ -6519,6 +6519,55 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-workflows/{workflow_id}/quality-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/quality-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-workflows/{workflow_id}/quality-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/quality-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/quality-check",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/quality-check",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/review-pack",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/review-pack",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/quality-issues/{issue_id}/resolve",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/quality-issues/{issue_id}/resolve",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/annotations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/annotations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/report-runs/{run_id}/annotations/{annotation_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/annotations/{annotation_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
       "declaredPath": "",

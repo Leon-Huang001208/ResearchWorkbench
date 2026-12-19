@@ -1844,6 +1844,9 @@ class ExternalHarnessCoordinator:
                 redispatch = False
 
             if decision == "approve":
+                from . import quality_gates as _quality_gates
+
+                _quality_gates.assert_can_finalize(row)
                 artifacts = [item for item in row.get("artifacts", []) if item.get("valid", True)]
                 if not artifacts:
                     raise WorkflowError(

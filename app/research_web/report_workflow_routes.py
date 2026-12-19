@@ -13,6 +13,7 @@ from .report_workflows import (
     editor,
     orchestration,
     production_control,
+    quality_gates,
     smart_templates,
     smart_update,
 )
@@ -888,3 +889,71 @@ def report_run_usage_record(
     request: Request,
 ):
     return production_control.record_run_usage(run_id, body, request)
+
+
+QualityIssuePathId = Annotated[str, Path(description="质检问题 ID")]
+AnnotationPathId = Annotated[str, Path(description="原位批注 ID")]
+
+
+@router.get("/report-workflows/{workflow_id}/quality-policy")
+def report_workflow_quality_policy_get(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return quality_gates.get_workflow_quality_policy(workflow_id, request)
+
+
+@router.put("/report-workflows/{workflow_id}/quality-policy")
+def report_workflow_quality_policy_save(
+    workflow_id: WorkflowPathId,
+    body: quality_gates.QualityPolicyUpdate,
+    request: Request,
+):
+    return quality_gates.save_workflow_quality_policy(workflow_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/quality-check")
+def report_run_quality_check(
+    run_id: RunPathId,
+    body: quality_gates.RunQualityCheckRequest,
+    request: Request,
+):
+    return quality_gates.run_quality_check(run_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/review-pack")
+def report_run_review_pack(
+    run_id: RunPathId,
+    request: Request,
+    filename: str = Query(default="", max_length=160, description="指定对比差异的目标文件名"),
+):
+    return quality_gates.get_run_review_pack(run_id, request, filename=filename)
+
+
+@router.post("/report-runs/{run_id}/quality-issues/{issue_id}/resolve")
+def report_run_quality_issue_resolve(
+    run_id: RunPathId,
+    issue_id: QualityIssuePathId,
+    body: quality_gates.ResolveQualityIssueRequest,
+    request: Request,
+):
+    return quality_gates.resolve_quality_issue(run_id, issue_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/annotations", status_code=201)
+def report_run_annotation_create(
+    run_id: RunPathId,
+    body: quality_gates.CreateAnnotationRequest,
+    request: Request,
+):
+    return quality_gates.create_annotation(run_id, body, request)
+
+
+@router.patch("/report-runs/{run_id}/annotations/{annotation_id}")
+def report_run_annotation_update(
+    run_id: RunPathId,
+    annotation_id: AnnotationPathId,
+    body: quality_gates.UpdateAnnotationRequest,
+    request: Request,
+):
+    return quality_gates.update_annotation(run_id, annotation_id, body, request)

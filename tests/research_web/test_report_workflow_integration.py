@@ -2673,3 +2673,201 @@ def test_phase3b_conditional_dedup_recovery_and_budget_ledger(api):
     assert final_budget["budget"]["retry_cost_usd"] == 0.45
     assert final_budget["dedup_count"] == 1
     assert final_budget["update_count"] == 1
+
+
+def test_phase3c_eight_dim_quality_gates_six_states_and_inline_annotations(api):
+    """Phase 3C: 8-dim check locates prose-vs-workbook conflict, blocks finalize, fixes in place & tracks 6 states."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+
+    wf_id = "huaan-etf-weekly-p3c"
+    created = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安 ETF 周报（3C 质检与六态测试）",
+            "delivery_formats": ["docx"],
+            "publish": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    # 1. Verify default 8-dimension quality policy & save custom review mode
+    pol_get = client.get(f"/api/research/report-workflows/{wf_id}/quality-policy")
+    assert pol_get.status_code == 200
+    assert len(pol_get.json()["dimensions"]) == 8
+    pol_put = client.put(
+        f"/api/research/report-workflows/{wf_id}/quality-policy",
+        json={
+            "review_mode": "independent_agent",
+            "agent_auto_check": True,
+            "rules": pol_get.json()["policy"]["rules"],
+        },
+    )
+    assert pol_put.status_code == 200
+    assert pol_put.json()["policy"]["review_mode"] == "independent_agent"
+
+    # 2. Upload a real .docx draft containing a direction conflict ("净流入" vs workbook -4.2 亿元)
+    doc = Document()
+    doc.add_paragraph("■ ETF 资金流向分析")
+    doc.add_paragraph("本周宽基ETF合计净流入 4.20 亿元，市场情绪回暖。")
+    buf = BytesIO()
+    doc.save(buf)
+
+    uploaded = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-W51", "workflow_id": wf_id, "title": "华安ETF周报3C测试"},
+        files={
+            "file": (
+                "report.docx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    uploaded_body = uploaded.json()
+    run_id = uploaded_body["id"]
+
+    # 3. Run 8-dim quality check -> detects direction conflict blocker + non-blocking appendix gap
+    qc = client.post(
+        f"/api/research/report-runs/{run_id}/quality-check",
+        json={
+            "filename": "report.docx",
+            "workbook": "周报数据.xlsx",
+            "expected_metrics": [
+                {
+                    "label": "宽基ETF资金流向",
+                    "keyword": "宽基ETF",
+                    "expected_sign": "negative",
+                    "workbook_value": -4.2,
+                    "unit": "亿元",
+                    "source_ref": "周报数据.xlsx!资金流!C5",
+                }
+            ],
+            "optional_missing_metrics": ["附录可选换手率指标"],
+        },
+    )
+    assert qc.status_code == 200, qc.text
+    qc_body = qc.json()
+    assert qc_body["six_states"]["content_quality"] == "blocked"
+    assert qc_body["six_states"]["can_finalize"] is False
+    blocker = next(it for it in qc_body["issues"] if it["dimension"] == "content_consistency")
+    warning = next(it for it in qc_body["issues"] if it["dimension"] == "data_accuracy")
+    assert blocker["block_finalization"] is True
+    assert "净流出" in blocker["suggested_text"]
+    assert warning["block_finalization"] is False
+
+    # 4. Submit for review -> approving while blocker is open must be strictly rejected (409)
+    rev_map_1 = {
+        name: edits[-1]["sha"] for name, edits in uploaded_body["editor"]["versions"].items()
+    }
+    sub = client.post(
+        f"/api/research/report-runs/{run_id}/editor/submit",
+        json=rev_map_1,
+    )
+    assert sub.status_code == 200, sub.text
+    updated_at = sub.json()["updated"]
+
+    blocked_approve = client.post(
+        f"/api/research/report-runs/{run_id}/review",
+        json={
+            "decision": "approve",
+            "notes": "尝试带阻断项定稿",
+            "expected_updated_at": updated_at,
+        },
+    )
+    assert blocked_approve.status_code == 409
+
+    # Blocker cannot be waived with accept_with_note
+    waive_blocker = client.post(
+        f"/api/research/report-runs/{run_id}/quality-issues/{blocker['id']}/resolve",
+        json={"action": "accept_with_note", "acceptance_note": "试图跳过阻断项"},
+    )
+    assert waive_blocker.status_code == 409
+
+    # 5. Add inline annotation on conflicting paragraph, apply in-place fix, verify diff & resolve annotation
+    ann_resp = client.post(
+        f"/api/research/report-runs/{run_id}/annotations",
+        json={
+            "filename": "report.docx",
+            "object_id": blocker["object_id"],
+            "label": blocker["location_label"],
+            "comment": "请将净流入修正为净流出以匹配底稿 -4.2 亿元",
+            "author": "审阅人A",
+        },
+    )
+    assert ann_resp.status_code == 201, ann_resp.text
+    ann_id = ann_resp.json()["annotation"]["id"]
+    assert "净流入" in ann_resp.json()["annotation"]["before_text"]
+
+    # Reject back to editing to apply in-place fix cleanly
+    rej = client.post(
+        f"/api/research/report-runs/{run_id}/review",
+        json={
+            "decision": "reject",
+            "notes": "退回修复冲突",
+            "expected_updated_at": ann_resp.json()["annotation"]["updated_at"],
+        },
+    )
+    assert rej.status_code == 200
+
+    fix_resp = client.post(
+        f"/api/research/report-runs/{run_id}/quality-issues/{blocker['id']}/resolve",
+        json={"action": "apply_fix"},
+    )
+    assert fix_resp.status_code == 200, fix_resp.text
+    assert fix_resp.json()["issue"]["status"] == "fixed"
+    assert fix_resp.json()["six_states"]["content_quality"] == "passed"
+
+    # Resolve inline annotation -> captures after_text & after_revision
+    ann_upd = client.patch(
+        f"/api/research/report-runs/{run_id}/annotations/{ann_id}",
+        json={"status": "resolved", "verification_note": "已复核修正为净流出"},
+    )
+    assert ann_upd.status_code == 200
+    assert "净流出" in ann_upd.json()["annotation"]["after_text"]
+
+    # 6. Accept non-blocking optional missing metric with documented note -> preserves record
+    accept_warn = client.post(
+        f"/api/research/report-runs/{run_id}/quality-issues/{warning['id']}/resolve",
+        json={
+            "action": "accept_with_note",
+            "acceptance_note": "正文未引用该附录可选指标，本期带说明定稿",
+        },
+    )
+    assert accept_warn.status_code == 200
+    assert accept_warn.json()["six_states"]["data_check"] == "warning_accepted"
+    assert accept_warn.json()["six_states"]["can_finalize"] is True
+
+    # Review pack shows revision diff, resolved annotation, and all 6 states ready
+    pack = client.get(
+        f"/api/research/report-runs/{run_id}/review-pack",
+        params={"filename": "report.docx"},
+    ).json()
+    assert len(pack["diff"]["changes"]) >= 1
+    assert any("净流出" in c["after"] for c in pack["diff"]["changes"])
+
+    # 7. Resubmit and finalize -> succeeds and updates six_states to approved/finalized
+    rev_map_2 = dict(pack["six_states"]["bound_revisions"])
+    sub2 = client.post(
+        f"/api/research/report-runs/{run_id}/editor/submit",
+        json=rev_map_2,
+    )
+    assert sub2.status_code == 200, sub2.text
+    approve2 = client.post(
+        f"/api/research/report-runs/{run_id}/review",
+        json={
+            "decision": "approve",
+            "notes": "核对通过，附带附录可选缺项说明定稿",
+            "expected_updated_at": sub2.json()["updated"],
+        },
+    )
+    assert approve2.status_code == 200, approve2.text
+    final_pack = client.get(f"/api/research/report-runs/{run_id}/review-pack").json()
+    assert final_pack["six_states"]["human_review"] == "approved"
+    assert final_pack["six_states"]["finalization"] == "finalized"
+    assert final_pack["six_states"]["data_check"] == "warning_accepted"

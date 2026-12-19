@@ -3,6 +3,7 @@ import { Badge, Button, SegmentedControl, Select, StateView, StatusBanner } from
 import { ShellIcon } from './icons';
 import { ReportOfficeSync } from './ReportOfficeSync';
 import { RunCollaborationSection } from './ReportOrchestrationPanel';
+import { RunQualityReviewSection } from './ReportQualityReviewPanel';
 import {
   editorScenarioKey,
   editorScenarioLabel,
@@ -762,6 +763,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
           defaultSectionTitle={current?.group || ''}
           locked={locked}
           compact
+        />
+        <RunQualityReviewSection
+          runId={run.id}
+          activeFilename={filename}
+          activeObjectId={active}
+          activeLabel={current?.label || ''}
+          locked={locked}
+          onLocateObject={(objectId) => {
+            const target = file.items.find((item) => item.id === objectId);
+            if (target) setActive(target.id);
+          }}
+          onMutated={async () => {
+            await read();
+          }}
         />
         <section className="rwb-stack-sm">
           <h3>审阅与交付</h3>
