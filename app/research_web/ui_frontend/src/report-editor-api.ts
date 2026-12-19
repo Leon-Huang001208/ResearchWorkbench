@@ -375,6 +375,137 @@ export interface RunCollaborationsResponse {
   depth_tiers: Array<{ id: ResearchDepthTier; label: string; description: string }>;
 }
 
+export type TriggerConditionKind =
+  | 'manual'
+  | 'schedule'
+  | 'trading_calendar'
+  | 'data_ready'
+  | 'file_arrived'
+  | 'event_alert'
+  | 'upstream_done';
+
+export type RecoveryModeType = 'pause_on_failure' | 'auto_retry' | 'auto_diagnose_switch';
+export type ModelPolicyPresetType = 'quality_first' | 'cost_first' | 'speed_first' | 'custom';
+export type CostBasisType = 'actual' | 'estimated' | 'unknown';
+
+export interface ProductionControlPolicy {
+  workflow_id: string;
+  combine_mode: 'all' | 'any';
+  trigger_conditions: Array<{
+    id: string;
+    kind: TriggerConditionKind;
+    label: string;
+    required: boolean;
+    target_ref: string;
+    dedup_window_seconds: number;
+  }>;
+  recovery_policy: {
+    mode: RecoveryModeType;
+    max_retries: number;
+    fallback_executors: Array<{
+      executor: string;
+      model: string;
+      tools_override: string[];
+      note: string;
+    }>;
+    require_human_on_scope_change: boolean;
+  };
+  model_policy: {
+    preset: ModelPolicyPresetType;
+    primary_model: string;
+    fallback_models: string[];
+    auto_route_by_complexity: boolean;
+  };
+  budget_policy: {
+    max_cost_usd: number | null;
+    max_duration_seconds: number | null;
+    section_budgets: Array<{
+      section_id: string;
+      section_title: string;
+      max_cost_usd: number | null;
+      max_duration_seconds: number | null;
+    }>;
+    protect_core_first: boolean;
+  };
+  updated_at?: number | null;
+}
+
+export interface WorkflowProductionControlResponse {
+  workflow_id: string;
+  policy: ProductionControlPolicy;
+  condition_kinds: Array<{ id: TriggerConditionKind; label: string }>;
+  recovery_modes: Array<{ id: RecoveryModeType; label: string }>;
+  model_presets: Array<{ id: ModelPolicyPresetType; label: string }>;
+  cost_bases: Array<{ id: CostBasisType; label: string }>;
+}
+
+export interface RunBudgetControlResponse {
+  run_id: string;
+  workflow_id: string;
+  policy: ProductionControlPolicy;
+  budget: {
+    total_cost_usd: number;
+    actual_cost_usd: number;
+    estimated_cost_usd: number;
+    unknown_cost_entries: number;
+    retry_cost_usd: number;
+    total_duration_seconds: number;
+    total_input_tokens: number;
+    total_output_tokens: number;
+    entry_count: number;
+    max_cost_usd: number | null;
+    max_duration_seconds: number | null;
+    remaining_cost_usd: number | null;
+    remaining_duration_seconds: number | null;
+    budget_exceeded: boolean;
+    paid_calls_paused: boolean;
+    budget_pause_reason: string;
+    protect_core_first: boolean;
+  };
+  usage_entries: Array<{
+    id: string;
+    at: number;
+    step_id: string;
+    section_id: string;
+    executor: string;
+    model: string;
+    tool: string;
+    input_tokens: number;
+    output_tokens: number;
+    cost_usd: number | null;
+    cost_basis: CostBasisType;
+    duration_seconds: number;
+    is_retry: boolean;
+    coverage_note: string;
+  }>;
+  signals: Array<{
+    id: string;
+    condition_kind: TriggerConditionKind;
+    signal_key: string;
+    source_note: string;
+    is_correction: boolean;
+    deduplicated: boolean;
+    received_at: number;
+  }>;
+  update_count: number;
+  dedup_count: number;
+  correction_count: number;
+  deferred_steps: string[];
+  affected_recalc_targets: string[];
+  recovery_events: Array<{
+    id: string;
+    at: number;
+    step_id: string;
+    error_code: string;
+    failed_executor: string;
+    action: string;
+    next_executor: string | null;
+    next_model: string | null;
+    diagnosis: string;
+    cumulative_cost_usd: number;
+  }>;
+}
+
 export function hasOfficeChangesSince(revisions: Revision[], base: string) {
   const index = revisions.map(v => v.sha).lastIndexOf(base);
   return index < 0 || revisions.slice(index + 1).some(v => v.origin === 'office');
