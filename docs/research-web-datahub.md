@@ -2,6 +2,8 @@
 
 `search_assets` 沿用港美目录授权。恒生跨市场及海外目录在 HK、US、ALL 分别有 107、33、110 版，重合的 30 版只计一次。若系列缺版或身份变更，受影响的入口会在 `limitations` 返回 `HS.official:partial`。例如 `query=03101.00, asset_type=index, market=ALL` 返回恒生港美科技价格版，`asset=HSI03101V00.HSID`。用 `region_id` 读取原始地区，`search_markets` 仅标注检索入口。`.HSID` 仅供[目录检索](overseas-indices.md#恒生跨市场及海外目录)，指数行情、K 线、档案和成分工具拒绝该标识。
 
+[十三项恒生价格指数](overseas-indices.md#恒生价格指数别名)的官方旧标识和短码可查询国金基本资料、日线、收盘报价及当前成分。实际返回依授权及源端覆盖而定，不扩大历史成分或权重权限。
+
 当前公开的[业务工具目录](research-web-business-tools.md)覆盖 10 个业务域、48 项工具。实际可用范围取决于授权和数据源配置。
 
 国金 `search_assets` 对 `META.US`、`BRK.B.US` 等完整美股代码优先复用新鲜目录。目录缺失或过期时仅按 `SecuCode` 过滤，覆盖信息标为 `scope=exact`，不写入全量或优先目录。收齐所有匹配页后，按此时的纽约日期统一排除已退市证券。同码仍有多个不同在市身份时不选取，过滤失效时不回退全表。名称与无后缀查询沿用原目录检索。

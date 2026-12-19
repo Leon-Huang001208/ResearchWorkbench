@@ -5,22 +5,26 @@ from __future__ import annotations
 import copy
 import hashlib
 import html
+import io
 import json
 import re
 import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from docx import Document as DocxDocument
 from fastapi import Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
+from ..store import StoreError
+from ..strategy_validation.storage import StrategyStore
 from .external_harness import (
     MAX_ARTIFACT_BYTES,
     _atomic_write,
@@ -36,6 +40,33 @@ log = get_logger(__name__)
 class StartDraft(BaseModel):
     period: str = Field(min_length=1, max_length=80)
     source: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+
+
+class ResearchSourceRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: Literal["observation", "dossier", "strategy_run", "framework"]
+    id: str = Field(min_length=1, max_length=160)
+
+
+class CreateDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["scratch", "template", "research", "history"]
+    workflow_id: str | None = Field(
+        default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=2, max_length=80
+    )
+    title: str = Field(default="", max_length=160)
+    period: str = Field(min_length=1, max_length=80)
+    source: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    prompt: str = Field(default="", max_length=4000)
+    audience: str = Field(default="", max_length=120)
+    delivery_note: str = Field(default="", max_length=1000)
+    sections: list[str] = Field(default_factory=list, max_length=32)
+    template_id: str | None = Field(default=None, max_length=120)
+    template_title: str = Field(default="", max_length=160)
+    template_content: str = Field(default="", max_length=32000)
+    research_sources: list[ResearchSourceRef] = Field(default_factory=list, max_length=20)
 
 
 class Edit(BaseModel):
@@ -74,6 +105,566 @@ class AgentResult(BaseModel):
 
 def _manager(request):
     return request.app.state.research.report_workflows
+
+
+SOURCE_KIND_LABELS = {
+    "observation": "资产观察",
+    "dossier": "研究档案",
+    "strategy_run": "策略回测",
+    "framework": "研究框架",
+}
+
+
+def _collect_research_sources(request: Request) -> list[dict[str, Any]]:
+    service = request.app.state.research
+    items: list[dict[str, Any]] = []
+    try:
+        for row in service.asset_workspace.list_observations()[:40]:
+            obs_id = str(row.get("id") or "").strip()
+            if not obs_id:
+                continue
+            symbol = str(row.get("asset") or row.get("symbol") or "").strip()
+            name = str(
+                row.get("display_name")
+                or row.get("asset_name")
+                or row.get("name")
+                or symbol
+                or obs_id
+            ).strip()
+            title = f"{name}（{symbol}）" if symbol and symbol not in name else name
+            blocks = row.get("blocks") or {}
+            ready_blocks = [
+                key
+                for key, val in blocks.items()
+                if isinstance(val, dict) and val.get("status") in {"ready", "complete", "ok"}
+            ]
+            summary_parts = [
+                str(row.get("asset_type") or "").strip(),
+                f"已就绪模块：{len(ready_blocks)} 项" if ready_blocks else "",
+                str(row.get("notes") or "").strip()[:180],
+            ]
+            items.append(
+                {
+                    "kind": "observation",
+                    "kind_label": SOURCE_KIND_LABELS["observation"],
+                    "id": obs_id,
+                    "title": title,
+                    "summary": " · ".join(part for part in summary_parts if part) or "资产观察记录",
+                    "updated_at": row.get("updated_at") or 0,
+                }
+            )
+    except (
+        StoreError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RuntimeError,
+    ) as exc:
+        log.warning("report_sources_observations_unavailable", error_type=type(exc).__name__)
+
+    try:
+        dossiers_result = service.dossiers.list(include_archived=False, limit=40)
+        for row in dossiers_result.get("items") or []:
+            did = str(row.get("id") or "").strip()
+            if not did:
+                continue
+            title = str(row.get("title") or row.get("name") or did).strip()
+            summary = str(row.get("summary") or row.get("thesis") or "").strip()[:240]
+            status = str(row.get("status") or "").strip()
+            meta = " · ".join(part for part in (status, summary) if part)
+            items.append(
+                {
+                    "kind": "dossier",
+                    "kind_label": SOURCE_KIND_LABELS["dossier"],
+                    "id": did,
+                    "title": title,
+                    "summary": meta or "研究档案记录",
+                    "updated_at": row.get("updated_at") or 0,
+                }
+            )
+    except (
+        StoreError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RuntimeError,
+    ) as exc:
+        log.warning("report_sources_dossiers_unavailable", error_type=type(exc).__name__)
+
+    try:
+        strategy_listing = StrategyStore(service.store.root).list()
+        for row in (strategy_listing.get("runs") or [])[:40]:
+            rid = str(row.get("id") or "").strip()
+            if not rid:
+                continue
+            title = str(
+                row.get("name") or row.get("strategy_name") or f"策略验证 {rid[:8]}"
+            ).strip()
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            parts = [
+                str(row.get("status") or "").strip(),
+                (
+                    f"区间 {row.get('start_date')} 至 {row.get('end_date')}"
+                    if row.get("start_date") and row.get("end_date")
+                    else ""
+                ),
+                (
+                    f"年化 {metrics.get('annual_return')}"
+                    if metrics.get("annual_return") is not None
+                    else ""
+                ),
+            ]
+            items.append(
+                {
+                    "kind": "strategy_run",
+                    "kind_label": SOURCE_KIND_LABELS["strategy_run"],
+                    "id": rid,
+                    "title": title,
+                    "summary": " · ".join(part for part in parts if part) or "策略验证回测记录",
+                    "updated_at": row.get("updated_at") or row.get("created_at") or 0,
+                }
+            )
+    except (
+        StoreError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RuntimeError,
+    ) as exc:
+        log.warning("report_sources_strategy_unavailable", error_type=type(exc).__name__)
+
+    try:
+        catalog = service.frameworks.catalog()
+        for row in (catalog.get("items") or [])[:40]:
+            slug = str(row.get("slug") or row.get("id") or "").strip()
+            if not slug:
+                continue
+            title = str(row.get("title") or row.get("name") or slug).strip()
+            summary = str(row.get("summary") or row.get("description") or "").strip()[:240]
+            items.append(
+                {
+                    "kind": "framework",
+                    "kind_label": SOURCE_KIND_LABELS["framework"],
+                    "id": slug,
+                    "title": title,
+                    "summary": summary or "研究框架快照",
+                    "updated_at": row.get("updated_at") or 0,
+                }
+            )
+    except (
+        StoreError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        RuntimeError,
+    ) as exc:
+        log.warning("report_sources_frameworks_unavailable", error_type=type(exc).__name__)
+
+    return items
+
+
+def sources(request: Request) -> dict[str, Any]:
+    items = _collect_research_sources(request)
+    counts = {kind: 0 for kind in SOURCE_KIND_LABELS}
+    for item in items:
+        counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+    return {"items": items, "counts": counts}
+
+
+def _slugify_project_id(manager, title: str) -> str:
+    ascii_slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
+    base = ascii_slug if len(ascii_slug) >= 2 else "report"
+    existing = set(manager.catalog.data["workflows"].keys())
+    candidate = f"{base}-{uuid.uuid4().hex[:6]}"
+    while candidate in existing:
+        candidate = f"{base}-{uuid.uuid4().hex[:6]}"
+    return candidate
+
+
+def _ensure_project(
+    manager,
+    *,
+    workflow_id: str | None,
+    title: str,
+    delivery_formats: list[str],
+    instructions: str = "",
+) -> str:
+    if workflow_id:
+        row = manager.catalog._row(workflow_id)
+        if not row.get("current_version"):
+            raise WorkflowError("请先发布项目版本", "version_required", 409)
+        return workflow_id
+    clean_title = title.strip()
+    if not clean_title:
+        raise WorkflowError("请输入报告名称或选择已有项目", "report_title_required", 422)
+    new_id = _slugify_project_id(manager, clean_title)
+    manager.harness.quick_create_workflow(
+        workflow_id=new_id,
+        name=clean_title,
+        description=instructions.strip()[:400],
+        instructions=instructions.strip()[:16000],
+        delivery_formats=delivery_formats,
+        publish=True,
+        manager=manager,
+    )
+    return new_id
+
+
+def _build_docx_bytes(
+    *,
+    title: str,
+    period: str,
+    mode: str,
+    prompt: str = "",
+    audience: str = "",
+    delivery_note: str = "",
+    sections: list[str] | None = None,
+    template_title: str = "",
+    template_content: str = "",
+    research_items: list[dict[str, Any]] | None = None,
+) -> bytes:
+    document = DocxDocument()
+    document.add_heading(title.strip() or "未命名研究报告", level=1)
+    meta_parts = [f"报告期：{period}"]
+    if audience.strip():
+        meta_parts.append(f"目标读者：{audience.strip()}")
+    if template_title.strip():
+        meta_parts.append(f"来源模板：{template_title.strip()}")
+    if delivery_note.strip():
+        meta_parts.append(f"交付要求：{delivery_note.strip()}")
+    document.add_paragraph(" ｜ ".join(meta_parts))
+
+    if prompt.strip():
+        document.add_heading("研究问题与写作要求", level=2)
+        document.add_paragraph(prompt.strip())
+
+    if mode == "template" and template_content.strip():
+        for raw_line in template_content.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            heading_match = re.match(r"^(#{1,4})\s+(.+)$", line)
+            if heading_match:
+                level = min(4, max(2, len(heading_match.group(1)) + 1))
+                document.add_heading(heading_match.group(2).strip(), level=level)
+            else:
+                document.add_paragraph(line)
+    elif mode == "research":
+        document.add_heading("核心结论", level=2)
+        document.add_paragraph("待基于以下研究成果提炼本期核心判断与结论。")
+        document.add_heading("引用研究成果与依据", level=2)
+        for item in research_items or []:
+            document.add_heading(f"[{item['kind_label']}] {item['title']}", level=3)
+            document.add_paragraph(item.get("summary") or "已关联来源记录，待补充详细数据与解读。")
+        for heading in sections or ["综合分析与推演", "风险提示与后续跟踪"]:
+            clean_heading = heading.strip()
+            if clean_heading:
+                document.add_heading(clean_heading, level=2)
+                document.add_paragraph(f"围绕「{clean_heading}」结合已选研究成果展开分析。")
+    else:
+        default_sections = [s.strip() for s in (sections or []) if s.strip()] or [
+            "核心结论",
+            "研究背景与问题界定",
+            "核心数据与分析",
+            "风险提示与待补证据",
+        ]
+        for heading in default_sections:
+            document.add_heading(heading, level=2)
+            document.add_paragraph(
+                f"请在此撰写「{heading}」正文，或选中段落交由外部 Harness Agent 改稿。"
+            )
+
+    buffer = io.BytesIO()
+    document.save(buffer)
+    raw = buffer.getvalue()
+    OfficeDocument("report.docx", raw)
+    return raw
+
+
+def _inspect_office_summary(
+    name: str, raw: bytes, workbook_name: str | None = None
+) -> dict[str, Any]:
+    doc = OfficeDocument(name, raw)
+    groups = list(dict.fromkeys(item["group"] for item in doc.items.values()))
+    text_count = sum(1 for item in doc.items.values() if item["kind"] == "text")
+    chart_count = sum(
+        1
+        for item in doc.items.values()
+        if item["kind"] in {"chart_text", "chart_num"} or item.get("source")
+    )
+    table_count = sum(
+        1 for item in doc.items.values() if item["kind"] in {"number", "string", "formula"}
+    )
+    return {
+        "filename": name,
+        "format": Path(name).suffix.lower().lstrip("."),
+        "groups": groups[:20],
+        "group_count": len(groups),
+        "text_count": text_count,
+        "table_count": table_count,
+        "chart_count": chart_count,
+        "has_formulas": doc.has_formulas,
+        "workbook": workbook_name,
+    }
+
+
+def _create_editor_run(
+    manager,
+    *,
+    workflow_id: str,
+    period: str,
+    source: str | None,
+    files: dict[str, bytes],
+    origin: str,
+    creation: dict[str, Any],
+) -> dict[str, Any]:
+    catalog = manager.catalog
+    for row in catalog.data["runs"].values():
+        if (
+            row["workflow_id"] == workflow_id
+            and row.get("editor")
+            and row.get("period_label") == period
+        ):
+            if (
+                source is not None
+                and row["editor"].get("source") == source
+                and row.get("finalization_status") != "finalized"
+            ):
+                return _summary(row)
+            raise WorkflowError("已有同名期次，请更换报告期或打开原稿", "duplicate_period", 409)
+    previous = copy.deepcopy(catalog._row(workflow_id))
+    result = manager.harness.create_dispatched_run(
+        workflow_id, trigger="editor", period_label=period
+    )
+    run_id = result["run"]["id"]
+    row = catalog.data["runs"][run_id]
+    row["editor"] = {
+        "source": source,
+        "creation": creation,
+        "versions": {},
+        "reviews": [],
+    }
+    try:
+        for name, raw in files.items():
+            _save(manager, row, name, raw, origin)
+    except Exception:
+        catalog.data["runs"].pop(run_id, None)
+        catalog.data["workflows"][workflow_id] = previous
+        catalog._save()
+        manager._remove_tree_safe(catalog.root / "runs" / run_id, catalog.root / "runs")
+        raise
+    log.info(
+        "report_editor_draft_created",
+        run_id=run_id,
+        workflow_id=workflow_id,
+        mode=creation.get("mode"),
+    )
+    return _summary(row)
+
+
+def create_draft(body: CreateDraft, request: Request) -> dict[str, Any]:
+    manager = _manager(request)
+    period = body.period.strip()
+    if not period:
+        raise WorkflowError("请输入报告期")
+    resolved_sources: list[dict[str, Any]] = []
+    if body.mode == "research":
+        if not body.research_sources:
+            raise WorkflowError("请至少选择一项研究成果", "research_sources_required", 422)
+        available = {
+            (item["kind"], item["id"]): item for item in _collect_research_sources(request)
+        }
+        for ref in body.research_sources:
+            matched = available.get((ref.kind, ref.id))
+            if not matched:
+                raise WorkflowError(
+                    "所选研究成果不存在或无权访问，请刷新后重试", "research_source_not_found", 404
+                )
+            resolved_sources.append(matched)
+
+    with manager.catalog._exclusive():
+        if body.mode == "history":
+            if not body.workflow_id or not body.source:
+                raise WorkflowError(
+                    "请选择要更新的报告项目和历史期次", "history_source_required", 422
+                )
+            files = _source_files(manager, body.workflow_id, body.source)
+            creation = {
+                "mode": "history",
+                "source_run_id": body.source,
+                "prompt": body.prompt.strip(),
+                "audience": body.audience.strip(),
+                "delivery_note": body.delivery_note.strip(),
+            }
+            return _create_editor_run(
+                manager,
+                workflow_id=body.workflow_id,
+                period=period,
+                source=body.source,
+                files=files,
+                origin="history",
+                creation=creation,
+            )
+
+        if body.mode == "template" and body.workflow_id and not body.template_content.strip():
+            files = _source_files(manager, body.workflow_id, None)
+            creation = {
+                "mode": "template",
+                "template_id": body.template_id or body.workflow_id,
+                "template_title": body.template_title.strip()
+                or manager.catalog._row(body.workflow_id).get("name")
+                or body.workflow_id,
+                "prompt": body.prompt.strip(),
+                "audience": body.audience.strip(),
+                "delivery_note": body.delivery_note.strip(),
+            }
+            return _create_editor_run(
+                manager,
+                workflow_id=body.workflow_id,
+                period=period,
+                source=None,
+                files=files,
+                origin="template",
+                creation=creation,
+            )
+
+        if body.mode == "template" and not body.template_content.strip():
+            raise WorkflowError("请选择项目模板或团队模板", "template_required", 422)
+
+        report_title = (
+            body.title.strip()
+            or body.template_title.strip()
+            or (resolved_sources[0]["title"] + "专题报告" if resolved_sources else "")
+            or (
+                manager.catalog._row(body.workflow_id).get("name")
+                if body.workflow_id and body.workflow_id in manager.catalog.data["workflows"]
+                else ""
+            )
+        )
+        target_workflow = _ensure_project(
+            manager,
+            workflow_id=body.workflow_id,
+            title=report_title,
+            delivery_formats=["docx"],
+            instructions=body.prompt or body.template_content[:4000],
+        )
+        raw_docx = _build_docx_bytes(
+            title=report_title or manager.catalog._row(target_workflow).get("name") or period,
+            period=period,
+            mode=body.mode,
+            prompt=body.prompt,
+            audience=body.audience,
+            delivery_note=body.delivery_note,
+            sections=body.sections,
+            template_title=body.template_title,
+            template_content=body.template_content,
+            research_items=resolved_sources,
+        )
+        draft_creation: dict[str, Any] = {
+            "mode": body.mode,
+            "prompt": body.prompt.strip(),
+            "audience": body.audience.strip(),
+            "delivery_note": body.delivery_note.strip(),
+            "template_id": body.template_id,
+            "template_title": body.template_title.strip(),
+            "research_sources": [
+                {
+                    "kind": item["kind"],
+                    "kind_label": item["kind_label"],
+                    "id": item["id"],
+                    "title": item["title"],
+                }
+                for item in resolved_sources
+            ],
+        }
+        return _create_editor_run(
+            manager,
+            workflow_id=target_workflow,
+            period=period,
+            source=None,
+            files={"report.docx": raw_docx},
+            origin=body.mode,
+            creation=draft_creation,
+        )
+
+
+def upload_draft(
+    request: Request,
+    *,
+    file: UploadFile,
+    period: str,
+    workflow_id: str = "",
+    title: str = "",
+    prompt: str = "",
+    workbook: UploadFile | None = None,
+) -> dict[str, Any]:
+    manager = _manager(request)
+    clean_period = period.strip()
+    if not clean_period or len(clean_period) > 80:
+        raise WorkflowError("请输入 1 至 80 字的报告期", "invalid_period", 422)
+    if not file.filename:
+        raise WorkflowError("请选择要上传的 Office 报告文件", "report_file_required", 422)
+    safe_name, ext = _safe_filename(file.filename)
+    if f".{ext}" not in OFFICE:
+        raise WorkflowError(
+            "仅支持上传 Word (.docx)、PowerPoint (.pptx) 或 Excel (.xlsx) 文件",
+            "unsupported_report_file",
+            422,
+        )
+    raw = _checked(file.file.read(MAX_ARTIFACT_BYTES + 1))
+    if not raw:
+        raise WorkflowError("上传文件不能为空", "empty_report_file", 422)
+    files: dict[str, bytes] = {safe_name: raw}
+    workbook_name: str | None = None
+    if workbook is not None and workbook.filename:
+        wb_safe, wb_ext = _safe_filename(workbook.filename)
+        if wb_ext != "xlsx":
+            raise WorkflowError("配套底稿必须为 Excel (.xlsx) 文件", "invalid_workbook", 422)
+        if wb_safe.casefold() == safe_name.casefold():
+            raise WorkflowError("配套底稿文件名不能与主报告相同", "duplicate_filename", 409)
+        wb_raw = _checked(workbook.file.read(MAX_ARTIFACT_BYTES + 1))
+        if not wb_raw:
+            raise WorkflowError("配套底稿文件不能为空", "empty_workbook_file", 422)
+        OfficeDocument(wb_safe, wb_raw)
+        files[wb_safe] = wb_raw
+        workbook_name = wb_safe
+
+    detected = _inspect_office_summary(safe_name, raw, workbook_name=workbook_name)
+    clean_workflow = workflow_id.strip() or None
+    if clean_workflow and not re.fullmatch(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", clean_workflow):
+        raise WorkflowError("报告项目标识无效", "project_not_found", 404)
+    inferred_title = title.strip() or Path(safe_name).stem
+    with manager.catalog._exclusive():
+        target_workflow = _ensure_project(
+            manager,
+            workflow_id=clean_workflow,
+            title=inferred_title,
+            delivery_formats=[ext],
+            instructions=prompt.strip()[:16000],
+        )
+        creation = {
+            "mode": "upload",
+            "prompt": prompt.strip()[:4000],
+            "uploaded_files": list(files.keys()),
+            "detected": detected,
+        }
+        return _create_editor_run(
+            manager,
+            workflow_id=target_workflow,
+            period=clean_period,
+            source=None,
+            files=files,
+            origin="upload",
+            creation=creation,
+        )
 
 
 def _digest(raw):

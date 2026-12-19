@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Select, StateView, StatusBanner } from './components';
+import { Badge, Button, SegmentedControl, Select, StateView, StatusBanner } from './components';
+import { ShellIcon } from './icons';
 import { ReportOfficeSync } from './ReportOfficeSync';
-import { hasOfficeChangesSince, reportRequest, type Assignment, type DraftFile, type Period } from './report-editor-api';
+import {
+  editorScenarioKey,
+  editorScenarioLabel,
+  hasOfficeChangesSince,
+  readLayoutPrefs,
+  reportRequest,
+  writeLayoutPrefs,
+  type Assignment,
+  type DraftFile,
+  type EditorLayoutMode,
+  type EditorLayoutPrefs,
+  type Period,
+} from './report-editor-api';
 
 interface Connection {
   id: string;
@@ -47,8 +60,21 @@ function SeriesPreview({ data }: {data: number[]}) {
 
 const pageSize = 60;
 const origins: Record<string, string> = {
-  history: '历史报告', template: '项目模板', office: 'Office 回传', web: '网页编辑', agent: '采纳 Agent 建议', harness: '外部 Agent 改稿',
+  history: '历史报告',
+  template: '项目模板',
+  scratch: '从零创建',
+  upload: '上传原稿',
+  research: '研究成果',
+  office: 'Office 回传',
+  web: '网页编辑',
+  agent: '采纳 Agent 建议',
+  harness: '外部 Agent 改稿',
 };
+const LAYOUT_OPTIONS = [
+  { value: 'three_pane', label: '三栏' },
+  { value: 'focus', label: '全屏' },
+  { value: 'split_agent', label: '对话预览' },
+] as const;
 
 export function ReportEditor({ initial, api, title }: {initial: Period; api: string; title: string}) {
   const [run, setRun] = useState(initial);
@@ -76,6 +102,8 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const [notice, setNotice] = useState('');
   const [collision, setCollision] = useState<DraftFile>();
   const [resolutions, setResolutions] = useState<Record<string, string>>({});
+  const scenario = editorScenarioKey(filename, run.status, run.final);
+  const [layoutPrefs, setLayoutPrefs] = useState<EditorLayoutPrefs>(() => readLayoutPrefs(scenario));
   const loadId = useRef(0);
   const upload = useRef<HTMLInputElement>(null);
   const base = api + '/report-runs/' + run.id;
@@ -152,6 +180,28 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       window.removeEventListener('beforeunload', warn);
     };
   }, [count, officePending]);
+
+  useEffect(() => {
+    setLayoutPrefs(readLayoutPrefs(scenario));
+  }, [scenario]);
+
+  function updateLayoutPrefs(patchPrefs: Partial<EditorLayoutPrefs>) {
+    setLayoutPrefs((prev) => {
+      const next: EditorLayoutPrefs = { ...prev, ...patchPrefs };
+      if (patchPrefs.layout === 'focus') {
+        next.leftCollapsed = true;
+        if (patchPrefs.rightCollapsed === undefined) next.rightCollapsed = true;
+      } else if (patchPrefs.layout === 'split_agent') {
+        next.leftCollapsed = true;
+        next.rightCollapsed = false;
+      } else if (patchPrefs.layout === 'three_pane' && prev.layout !== 'three_pane') {
+        next.leftCollapsed = false;
+        next.rightCollapsed = false;
+      }
+      writeLayoutPrefs(scenario, next);
+      return next;
+    });
+  }
 
   useEffect(() => {
     setInstruction('');
@@ -334,6 +384,19 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       edit[key] !== undefined && edit[key] !== before[key] && latest[key] !== before[key] && latest[key] !== edit[key]);
   }) : [];
 
+  const creation = run.editor?.creation;
+  const showOutlinePane = layoutPrefs.layout === 'three_pane' && !layoutPrefs.leftCollapsed;
+  const showAssistantPane =
+    layoutPrefs.layout === 'split_agent' || !layoutPrefs.rightCollapsed;
+  const editorGridClass = [
+    'rwb-report-editor',
+    `is-layout-${layoutPrefs.layout}`,
+    !showOutlinePane ? 'is-left-collapsed' : '',
+    !showAssistantPane ? 'is-right-collapsed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   if (run.final === 'invalidated') return <StateView variant="error" title="定稿文件校验失败，请核对原件" />;
   return <div className="rwb-stack-sm">
     <header className="rwb-report-toolbar">
@@ -341,6 +404,39 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         <Badge tone={run.final === 'finalized' ? 'success' : 'neutral'}>{cancelled ? '已取消' : locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
       </div>
       <div className="rwb-action-row">
+        <SegmentedControl
+          label="编辑布局"
+          hideLegend
+          size="sm"
+          value={layoutPrefs.layout}
+          options={LAYOUT_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+          onChange={(next) => updateLayoutPrefs({ layout: next as EditorLayoutMode })}
+        />
+        {layoutPrefs.layout === 'three_pane' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={layoutPrefs.leftCollapsed ? '展开大纲栏' : '收起大纲栏'}
+            data-tooltip={`${layoutPrefs.leftCollapsed ? '展开' : '收起'}大纲与文件栏（记住于${editorScenarioLabel(scenario)}）`}
+            aria-pressed={!layoutPrefs.leftCollapsed}
+            onClick={() => updateLayoutPrefs({ leftCollapsed: !layoutPrefs.leftCollapsed })}
+          >
+            <ShellIcon name="sidebar" />
+          </Button>
+        )}
+        {layoutPrefs.layout !== 'split_agent' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={layoutPrefs.rightCollapsed ? '展开助手栏' : '收起助手栏'}
+            data-tooltip={`${layoutPrefs.rightCollapsed ? '展开' : '收起'}助手与属性栏（记住于${editorScenarioLabel(scenario)}）`}
+            aria-pressed={!layoutPrefs.rightCollapsed}
+            onClick={() => updateLayoutPrefs({ rightCollapsed: !layoutPrefs.rightCollapsed })}
+          >
+            <ShellIcon name="panel" />
+            {layoutPrefs.layout === 'focus' && <span>助手</span>}
+          </Button>
+        )}
         {count > 0 && <Button size="sm" disabled={busy} onClick={() => {
           loadId.current++;
           setChanges({});
@@ -414,8 +510,8 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       }}>合并到草稿</Button>
     </section>}
     {!file && !error && <StateView variant="loading" layout="feed" title="正在读取稿件" />}
-    {file && <div className="rwb-report-editor">
-      <aside className="rwb-stack-sm">
+    {file && <div className={editorGridClass} data-editor-layout={layoutPrefs.layout} data-editor-scenario={scenario}>
+      {showOutlinePane && <aside className="rwb-stack-sm rwb-report-outline-pane">
         <h3>文件与底稿</h3>
         {filenames.map(name => <Button key={name} size="sm" aria-pressed={name === filename} disabled={!!count || busy || syncing || officePending || !!assignment}
           onClick={() => setFilename(name)}>{name}</Button>)}
@@ -430,10 +526,51 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         <h3>大纲</h3>
         {groups.map(name => <Button size="sm" key={name} aria-pressed={group === name && !search}
           onClick={() => { setSearch(''); setGroup(name); setPage(0); setActive(''); }}>{name}</Button>)}
-      </aside>
+        {creation && <section className="rwb-stack-xs">
+          <h3>来源信息</h3>
+          <small>方式 · {origins[creation.mode] || creation.mode}</small>
+          {creation.template_title && <small>模板 · {creation.template_title}</small>}
+          {creation.detected && (
+            <small>
+              识别 · {creation.detected.group_count} 节/页 · {creation.detected.text_count} 段 · {creation.detected.chart_count} 图表对象
+            </small>
+          )}
+          {!!creation.research_sources?.length && (
+            <small>
+              研究成果 · {creation.research_sources.map((s) => s.title).join('、')}
+            </small>
+          )}
+          {creation.prompt && <small data-tooltip={creation.prompt}>要求 · {creation.prompt}</small>}
+        </section>}
+      </aside>}
       <section className="rwb-report-page">
         <div className="rwb-report-toolbar">
-          <strong>{search ? '搜索结果' : group} · {visible.length}</strong>
+          <div className="rwb-action-row">
+            {!showOutlinePane && filenames.length > 1 && (
+              <Select
+                aria-label="切换文件"
+                value={filename}
+                disabled={!!count || busy || syncing || officePending || !!assignment}
+                onChange={(e) => setFilename(e.target.value)}
+              >
+                {filenames.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </Select>
+            )}
+            {!showOutlinePane && groups.length > 1 && (
+              <Select
+                aria-label="切换大纲章节"
+                value={group}
+                onChange={(e) => { setSearch(''); setGroup(e.target.value); setPage(0); setActive(''); }}
+              >
+                {groups.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </Select>
+            )}
+            <strong>{search ? '搜索结果' : group} · {visible.length}</strong>
+          </div>
           <input type="search" placeholder="搜索文字、单元格或图表" aria-label="搜索文件" value={search}
             onChange={e => { setSearch(e.target.value); setPage(0); setActive(''); }} />
         </div>
@@ -459,7 +596,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
           </label>;
         })}
       </section>
-      <aside className="rwb-stack-md">
+      {showAssistantPane && <aside className="rwb-stack-md rwb-report-assistant-pane">
         {current && <section className="rwb-stack-sm">
           <h3>{current.group} · {current.label}</h3>
           {series.length > 1 && <SeriesPreview data={series} />}
@@ -524,13 +661,13 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         </section>
         <details><summary>文件历史 · {history.length} 版</summary>
           {history.map((v, i) => <p key={i}><a download={filename} href={url + '/versions/' + v.sha}>
-            第 {i+1} 版 · {origins[v.origin]} · {new Date(v.at*1000).toLocaleString('zh-CN')}</a>
+            第 {i+1} 版 · {origins[v.origin] || v.origin} · {new Date(v.at*1000).toLocaleString('zh-CN')}</a>
             {v.workbook && <small> · {v.workbook} · 匹配 {v.matched}，缺少 {v.missing}</small>}
             {!!v.objects?.length && <small> · 共 {v.affected ?? v.objects.length} 处 · {v.objects.slice(0, 3).map(key =>
               file.items.find(item => item.id === key)?.label || '已移除').join('、')}</small>}
           </p>)}
         </details>
-      </aside>
+      </aside>}
     </div>}
   </div>;
 }

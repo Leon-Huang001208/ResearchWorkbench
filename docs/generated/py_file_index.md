@@ -3232,6 +3232,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `market_indices`
 - `pathlib`
@@ -3418,7 +3419,7 @@ Imports:
 - `asset_hsi_regions`
 - `asyncio`
 - `core.observability`
-- `datahub.overseas_indices`
+- `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
 - `io`
@@ -3576,6 +3577,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datahub.contracts`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `datetime`
 - `hashlib`
@@ -3600,6 +3602,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_hk_symbol`
 - `_watchlist_hk_aliases`
 - `_watchlist_target`
 - `_uuid_record`
@@ -5175,6 +5178,20 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/overseas_index_identity.py`
+
+Module docstring:
+> Public index identity rules shared by the asset workspace and quote adapters.
+
+Imports:
+- `collections.abc`
+- `typing`
+
+Functions:
+- `nasdaq_classic_rows`
+  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
+
+
 ## `app/research_web/datahub/overseas_indices.py`
 
 Module docstring:
@@ -5193,8 +5210,6 @@ Imports:
 - `typing`
 
 Functions:
-- `nasdaq_classic_rows`
-  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
 - `index_coverage`
   - One publisher/series at a time. Capability sets contain local IDs with evidence.
 - `gj_index_code`
@@ -14720,6 +14735,9 @@ Functions:
 - `download_report_run_artifact`
 - `review_report_run`
 - `report_editor_periods`
+- `report_editor_sources`
+- `report_editor_create`
+- `report_editor_upload`
 - `report_editor_begin`
 - `report_editor_document`
 - `report_editor_version`
@@ -14799,18 +14817,22 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `docx`
 - `external_harness`
 - `fastapi`
 - `fastapi.responses`
 - `hashlib`
 - `html`
 - `httpx`
+- `io`
 - `json`
 - `models`
 - `office_edits`
 - `pathlib`
 - `pydantic`
 - `re`
+- `store`
+- `strategy_validation.storage`
 - `time`
 - `typing`
 - `urllib.parse`
@@ -14818,6 +14840,8 @@ Imports:
 
 Classes:
 - `StartDraft`
+- `ResearchSourceRef`
+- `CreateDraft`
 - `Edit`
 - `Changes`
 - `AgentAssignment`
@@ -14825,6 +14849,15 @@ Classes:
 
 Functions:
 - `_manager`
+- `_collect_research_sources`
+- `sources`
+- `_slugify_project_id`
+- `_ensure_project`
+- `_build_docx_bytes`
+- `_inspect_office_summary`
+- `_create_editor_run`
+- `create_draft`
+- `upload_draft`
 - `_digest`
 - `_checked`
 - `_source_files`
