@@ -942,6 +942,84 @@ def test_data_run_preserves_provider_pagination(
     assert payload["pages_fetched"] == fetched
 
 
+def test_data_run_overseas_kline_trace(tmp_path, monkeypatch):
+    from app.cli import main as cli_module
+    from app.cli.commands import data as data_cmd
+
+    gj, tencent = "ext_gjresearch", "global_indices"
+    skipped = {"source": gj, "status": "skipped", "reason": "runtime_source_exhausted"}
+    selected = {"source": tencent, "status": "selected"}
+    failed = {"source": gj, "status": "failed", "failure_code": "vendor_unreachable"}
+    complete = {"source": tencent, "status": "complete"}
+    span = {"start_date": "2026-12-10", "end_date": "2026-12-16"}
+    result = {
+        "provider": tencent,
+        "status": "complete",
+        "attempted_sources": [dict(skipped, extra="PRIVATE"), selected],
+        "provider_metadata": {
+            "extra": "PRIVATE",
+            "execution_attempts": [dict(failed, extra="PRIVATE"), complete],
+        },
+        "actual_range": dict(span, path="PRIVATE"),
+        "sample": [{"date": "2026-12-10"}],
+    }
+
+    class FakeHub:
+        async def query_system(self, scope_key, tool_name, arguments, **kwargs):
+            assert scope_key == "cli" and tool_name == "get_stock_kline"
+            return result
+
+    monkeypatch.setattr(data_cmd, "_build_datahub", lambda data_home: FakeHub())
+
+    def run(target, *, human=False):
+        args = ["data", "run", "get_stock_kline", "--data-home", str(tmp_path), "--limit", "1"]
+        for param in (target, "start_date=20261210", "end_date=20261216"):
+            args.extend(["--param", param])
+        if not human:
+            args.append("--json")
+        res = CliRunner().invoke(cli_module.cli, args)
+        assert res.exit_code == 0, res.output
+        assert "PRIVATE" not in res.stdout
+        return res.stdout if human else json.loads(res.stdout)
+
+    for target in ("asset=AAPL.US", "windcode=09988.HK"):
+        payload = run(target)
+        assert payload["attempted_sources"] == [skipped, selected]
+        assert payload["execution_attempts"] == [failed, complete]
+        assert payload["actual_range"] == span and payload["as_of"] is None
+        assert "provider_metadata" not in payload
+    text = run("asset=BRK.B.US", human=True)
+    assert "runtime_source_exhausted" in text and "vendor_unreachable" in text
+    assert "2026-12-16" in text
+    fields = {"execution_attempts", "attempted_sources", "actual_range"}
+    assert fields.isdisjoint(run("asset=600519.SH"))
+
+    result.update(status="failed", data_success=False, actual_range=None)
+    second = {"source": tencent, "status": "failed", "failure_code": "provider_timeout"}
+    result["provider_metadata"]["execution_attempts"] = [failed, second]
+    payload = run("asset=AAPL.US")
+    assert payload["ok"] and not payload["data_success"] and payload["status"] == "failed"
+    assert payload["execution_attempts"] == [failed, second] and "actual_range" not in payload
+
+    result.update(
+        attempted_sources=[dict(skipped, reason="PRIVATE"), dict(selected, source="PRIVATE")],
+        provider_metadata={
+            "execution_attempts": [
+                None,
+                dict(failed, failure_code="PRIVATE"),
+                dict(complete, status="PRIVATE"),
+            ]
+        },
+        actual_range=dict(span, start_date="2026-02-30"),
+    )
+    payload = run("asset=AAPL.US")
+    assert payload["attempted_sources"] == [{"source": gj, "status": "skipped"}]
+    assert payload["execution_attempts"] == [{"source": gj, "status": "failed"}]
+    assert "actual_range" not in payload
+    result.clear()
+    assert fields.isdisjoint(run("asset=AAPL.US"))
+
+
 def test_data_run_fail_closed_cases(tmp_path):
     from app.cli import main as cli_module
 
