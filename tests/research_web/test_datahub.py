@@ -145,7 +145,7 @@ async def test_cancelled_probe_waiter_releases_retention_guard(hub_module, tmp_p
     hub.connections.source_configuration = lambda _: SimpleNamespace(
         model_dump=lambda: {"preferred_adapter": "auto"}
     )
-    hub.connections.statuses = lambda: {}
+    hub.connections.statuses = dict
     try:
         waiter = asyncio.create_task(hub.run_probe("wind", "cancel-waiter"))
         await asyncio.wait_for(started.wait(), 5)
