@@ -34,10 +34,18 @@ from research_engine import resolve_research_lake_root
 from research_engine.ingest.backfill_commercial_full_market import (
     run_daily_commercial_and_bond_incremental,
 )
+from research_engine.ingest.daily_equity_sync import run_daily_equity_and_signal_incremental
 from research_engine.ingest.lake_store import utc_now_iso
 from research_engine.ops.decay_monitor import (
     evaluate_strategy_decay,
     generate_weekly_allocation_brief,
+)
+from research_engine.ops.feishu_cards import build_intraday_alert_card
+from research_engine.ops.market_briefs import (
+    generate_daily_post_close_brief,
+    generate_midday_brief,
+    generate_pre_market_brief,
+    is_a_share_trading_day,
 )
 
 log = logging.getLogger(__name__)
@@ -134,21 +142,36 @@ def run_intraday_l0(
                         "detail": veto["veto_reasons_json"],
                     }
                 )
-            if bar is not None and stop_px is not None and float(bar["close"]) <= float(stop_px):
-                alerts.append(
-                    {
-                        "severity": "HIGH",
-                        "type": "STOP_LOSS_BREACHED",
-                        "symbol": sym,
-                        "trade_date": str(bar["trade_date"]),
-                        "close": float(bar["close"]),
-                        "stop_loss_price": float(stop_px),
-                    }
-                )
+            if bar is not None and stop_px is not None:
+                close_px = float(bar["close"])
+                stop_val = float(stop_px)
+                if close_px <= stop_val:
+                    alerts.append(
+                        {
+                            "severity": "HIGH",
+                            "type": "STOP_LOSS_BREACHED",
+                            "symbol": sym,
+                            "trade_date": str(bar["trade_date"]),
+                            "close": close_px,
+                            "stop_loss_price": stop_val,
+                        }
+                    )
+                elif stop_val > 0 and ((close_px / stop_val - 1.0) * 100.0) < 2.0:
+                    alerts.append(
+                        {
+                            "severity": "MEDIUM",
+                            "type": "STOP_LOSS_NEAR",
+                            "symbol": sym,
+                            "trade_date": str(bar["trade_date"]),
+                            "close": close_px,
+                            "stop_loss_price": stop_val,
+                            "cushion_pct": round((close_px / stop_val - 1.0) * 100.0, 2),
+                        }
+                    )
     finally:
         conn.close()
 
-    return {
+    res: dict[str, Any] = {
         "tier": "intraday_l0",
         "token_cost": 0,
         "dry_run": dry_run,
@@ -156,6 +179,73 @@ def run_intraday_l0(
         "checked_positions": checked_positions,
         "alert_count": len(alerts),
         "alerts": alerts,
+        "executed_at": utc_now_iso(),
+    }
+    if alerts:
+        res["feishu_card"] = build_intraday_alert_card(res)
+    return res
+
+
+def run_pre_market(
+    *,
+    db_path: Path,
+    wiki_root: Path,
+    brief_output_dir: Path | None = None,
+    dry_run: bool = True,
+    skip_non_trading_day: bool = False,
+    enable_live_network: bool = True,
+) -> dict[str, Any]:
+    """Trading-day 08:30 pre-market overnight briefing & opportunity radar."""
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
+        return {
+            "tier": "pre_market",
+            "dry_run": dry_run,
+            "status": "SKIPPED_NON_TRADING_DAY",
+            "executed_at": utc_now_iso(),
+        }
+    out_dir = None if dry_run else brief_output_dir
+    brief = generate_pre_market_brief(
+        db_path=db_path,
+        output_dir=out_dir,
+        enable_live_network=enable_live_network and not dry_run,
+    )
+    return {
+        "tier": "pre_market",
+        "dry_run": dry_run,
+        "status": "OK",
+        "trade_date": brief.get("trade_date"),
+        "as_of_date": brief.get("as_of_date"),
+        "written_file": brief.get("written_file"),
+        "feishu_card": brief.get("feishu_card"),
+        "executed_at": utc_now_iso(),
+    }
+
+
+def run_midday_brief(
+    *,
+    db_path: Path,
+    dry_run: bool = True,
+    skip_non_trading_day: bool = False,
+    enable_live_network: bool = True,
+) -> dict[str, Any]:
+    """Trading-day 11:35 midday live pulse & stop-loss safety check."""
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
+        return {
+            "tier": "midday_brief",
+            "dry_run": dry_run,
+            "status": "SKIPPED_NON_TRADING_DAY",
+            "executed_at": utc_now_iso(),
+        }
+    brief = generate_midday_brief(
+        db_path=db_path,
+        enable_live_network=enable_live_network and not dry_run,
+    )
+    return {
+        "tier": "midday_brief",
+        "dry_run": dry_run,
+        "status": "OK",
+        "as_of_time": brief.get("as_of_time"),
+        "feishu_card": brief.get("feishu_card"),
         "executed_at": utc_now_iso(),
     }
 
@@ -167,10 +257,21 @@ def run_daily_post_close(
     l1_budget_max_items: int = 20,
     l2_budget_max_items: int = 3,
     dry_run: bool = True,
+    skip_non_trading_day: bool = False,
+    include_equity_sync: bool = False,
+    brief_output_dir: Path | None = None,
     commercial_sync_fn: Callable[..., dict[str, Any]] | None = None,
+    equity_sync_fn: Callable[..., dict[str, Any]] | None = None,
     p0_l2_batch_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Tier 2 (1x/day after market close): L0 sync/DQ/screen -> L1 hard-budgeted 1-Hop -> L2 capped selection."""
+    """Tier 2 (1x/day after market close at 17:15): L0 equity+bond+commercial sync -> L1/L2 -> Daily Brief Card."""
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
+        return {
+            "tier": "daily_post_close",
+            "dry_run": dry_run,
+            "status": "SKIPPED_NON_TRADING_DAY",
+            "executed_at": utc_now_iso(),
+        }
     l0_summary: dict[str, Any] = {"token_cost": 0, "lake_available": db_path.is_file()}
     if db_path.is_file():
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
@@ -219,6 +320,23 @@ def run_daily_post_close(
             "error": f"{type(exc).__name__}:{exc}",
         }
 
+    # Daily A-share equity/index/SW31/ETF/LHB/margin sync & regime/veto/signal recompute
+    if include_equity_sync or equity_sync_fn is not None:
+        eq_fn = equity_sync_fn or run_daily_equity_and_signal_incremental
+        try:
+            l0_summary["equity_and_signal_sync"] = eq_fn(
+                db_path=db_path,
+                lake_root=lake_root,
+                dry_run=dry_run,
+                export_parquet=not dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_post_close_equity_sync_failed error=%s", exc)
+            l0_summary["equity_and_signal_sync"] = {
+                "status": "failed_isolated",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
+
     # L1 budget-capped intake triage
     intake_dir = wiki_root / "00-intake"
     triage_path = intake_dir / "value-triage-queue.json"
@@ -265,6 +383,31 @@ def run_daily_post_close(
                 "error": f"{type(exc).__name__}:{exc}",
             }
 
+    daily_brief_out: dict[str, Any] = {}
+    if db_path.is_file():
+        out_dir = None if dry_run else brief_output_dir
+        bond_st = (l0_summary.get("commercial_and_bond_sync") or {}).get("status", "--")
+        eq_st = (l0_summary.get("equity_and_signal_sync") or {}).get("status", "--")
+        try:
+            dbrief = generate_daily_post_close_brief(
+                db_path=db_path,
+                output_dir=out_dir,
+                sync_summary={
+                    "market_sync_status": eq_st,
+                    "bond_sync_status": bond_st,
+                    "l1_scheduled": l1_dispatched,
+                    "l2_scheduled": l2_dispatched,
+                },
+            )
+            daily_brief_out = {
+                "as_of_date": dbrief.get("as_of_date"),
+                "written_file": dbrief.get("written_file"),
+                "feishu_card": dbrief.get("feishu_card"),
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_post_close_brief_failed error=%s", exc)
+            daily_brief_out = {"status": "failed_isolated", "error": f"{type(exc).__name__}:{exc}"}
+
     return {
         "tier": "daily_post_close",
         "dry_run": dry_run,
@@ -283,6 +426,7 @@ def run_daily_post_close(
             "mode": "dry_run" if dry_run else "budget_capped_deep_research",
             "p0_l2_queue": l2_queue_dispatch,
         },
+        "daily_brief": daily_brief_out,
         "executed_at": utc_now_iso(),
     }
 
@@ -323,6 +467,8 @@ def run_weekend_dag(
         db_path=db_path,
         output_dir=out_dir,
         external_channel="feishu",
+        wiki_audit=wiki_audit,
+        enable_live_network=not dry_run,
     )
 
     return {
@@ -339,7 +485,50 @@ def run_weekend_dag(
             "as_of_date": brief.get("as_of_date"),
             "written_file": brief.get("written_file"),
             "external_push": brief.get("external_push"),
+            "feishu_card": brief.get("feishu_card"),
         },
+        "executed_at": utc_now_iso(),
+    }
+
+
+def run_weekly_brief(
+    *,
+    db_path: Path,
+    wiki_root: Path,
+    brief_output_dir: Path | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Sunday 19:30 weekly asset allocation & dynamic framework switch brief card."""
+    wiki_db = wiki_root / "wiki_index.sqlite"
+    wiki_audit: dict[str, Any] = {"wiki_index_available": wiki_db.is_file()}
+    if wiki_db.is_file():
+        wconn = sqlite3.connect(f"file:{wiki_db}?mode=ro", uri=True, timeout=5.0)
+        try:
+            wiki_audit.update(
+                {
+                    "sqlite_quick_check": str(wconn.execute("PRAGMA quick_check").fetchone()[0]),
+                    "nodes_count": int(wconn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]),
+                    "edges_count": int(wconn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]),
+                }
+            )
+        finally:
+            wconn.close()
+    out_dir = None if dry_run else brief_output_dir
+    brief = generate_weekly_allocation_brief(
+        db_path=db_path,
+        output_dir=out_dir,
+        external_channel="feishu",
+        wiki_audit=wiki_audit,
+        enable_live_network=not dry_run,
+    )
+    return {
+        "tier": "weekly_brief",
+        "dry_run": dry_run,
+        "status": "OK",
+        "as_of_date": brief.get("as_of_date"),
+        "written_file": brief.get("written_file"),
+        "external_push": brief.get("external_push"),
+        "feishu_card": brief.get("feishu_card"),
         "executed_at": utc_now_iso(),
     }
 
@@ -349,6 +538,7 @@ def render_launchd_plist_templates(
     *,
     python_executable: str = "/Volumes/WorkDisk/Data/RWB/a_share_research_lake/.venv/bin/python",
     repo_root: Path = REPO_ROOT,
+    include_extended_briefs: bool = False,
 ) -> dict[str, Any]:
     """Render standard macOS launchd plist templates into `output_dir` (NEVER installs to ~/Library/LaunchAgents)."""
     # Hard safety guardrail: refuse writing directly into ~/Library/LaunchAgents
@@ -397,7 +587,7 @@ def render_launchd_plist_templates(
                 ],
                 "WorkingDirectory": str(repo_root),
                 "StartCalendarInterval": [
-                    {"Weekday": wd, "Hour": 17, "Minute": 30} for wd in (1, 2, 3, 4, 5)
+                    {"Weekday": wd, "Hour": 17, "Minute": 15} for wd in (1, 2, 3, 4, 5)
                 ],
                 "StandardOutPath": f"{logs_dir}/daily_post_close.out.log",
                 "StandardErrorPath": f"{logs_dir}/daily_post_close.err.log",
@@ -419,6 +609,69 @@ def render_launchd_plist_templates(
             },
         ),
     ]
+    if include_extended_briefs:
+        templates.extend(
+            [
+                (
+                    "com.rwb.pit-lake.pre-market.plist",
+                    {
+                        "Label": "com.rwb.pit-lake.pre-market",
+                        "ProgramArguments": [
+                            python_executable,
+                            script_path,
+                            "--tier",
+                            "pre_market",
+                        ],
+                        "WorkingDirectory": str(repo_root),
+                        "StartCalendarInterval": [
+                            {"Weekday": wd, "Hour": 8, "Minute": 30} for wd in (1, 2, 3, 4, 5)
+                        ],
+                        "StandardOutPath": f"{logs_dir}/pre_market.out.log",
+                        "StandardErrorPath": f"{logs_dir}/pre_market.err.log",
+                        "RunAtLoad": False,
+                        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+                    },
+                ),
+                (
+                    "com.rwb.pit-lake.midday-brief.plist",
+                    {
+                        "Label": "com.rwb.pit-lake.midday-brief",
+                        "ProgramArguments": [
+                            python_executable,
+                            script_path,
+                            "--tier",
+                            "midday_brief",
+                        ],
+                        "WorkingDirectory": str(repo_root),
+                        "StartCalendarInterval": [
+                            {"Weekday": wd, "Hour": 11, "Minute": 35} for wd in (1, 2, 3, 4, 5)
+                        ],
+                        "StandardOutPath": f"{logs_dir}/midday_brief.out.log",
+                        "StandardErrorPath": f"{logs_dir}/midday_brief.err.log",
+                        "RunAtLoad": False,
+                        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+                    },
+                ),
+                (
+                    "com.rwb.pit-lake.weekly-brief.plist",
+                    {
+                        "Label": "com.rwb.pit-lake.weekly-brief",
+                        "ProgramArguments": [
+                            python_executable,
+                            script_path,
+                            "--tier",
+                            "weekly_brief",
+                        ],
+                        "WorkingDirectory": str(repo_root),
+                        "StartCalendarInterval": {"Weekday": 0, "Hour": 19, "Minute": 30},
+                        "StandardOutPath": f"{logs_dir}/weekly_brief.out.log",
+                        "StandardErrorPath": f"{logs_dir}/weekly_brief.err.log",
+                        "RunAtLoad": False,
+                        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+                    },
+                ),
+            ]
+        )
 
     written: list[str] = []
     for filename, payload in templates:
@@ -449,11 +702,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--tier",
-        choices=("intraday_l0", "daily_post_close", "weekend_dag", "all"),
+        choices=(
+            "pre_market",
+            "midday_brief",
+            "intraday_l0",
+            "daily_post_close",
+            "weekend_dag",
+            "weekly_brief",
+            "all",
+        ),
         default="all",
     )
     parser.add_argument("--dry-run", action="store_true", default=False)
     parser.add_argument("--self-check", action="store_true", default=False)
+    parser.add_argument("--trading-day-only", action="store_true", default=False)
+    parser.add_argument("--no-equity-sync", action="store_true", default=False)
     parser.add_argument("--db-path", type=Path, default=None)
     parser.add_argument("--wiki-root", type=Path, default=None)
     parser.add_argument("--l1-budget", type=int, default=20)
@@ -465,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
     db_path = args.db_path or (lake_root / "lake" / "research.sqlite3")
     wiki_root = resolve_wiki_root(args.wiki_root)
     effective_dry = bool(args.dry_run or args.self_check)
+    brief_dir = (wiki_root / "00-intake" / "daily-briefs") if not effective_dry else None
 
     report: dict[str, Any] = {
         "generated_at": utc_now_iso(),
@@ -476,6 +740,20 @@ def main(argv: list[str] | None = None) -> int:
         "tiers": {},
     }
 
+    if args.tier == "pre_market":
+        report["tiers"]["pre_market"] = run_pre_market(
+            db_path=db_path,
+            wiki_root=wiki_root,
+            brief_output_dir=brief_dir,
+            dry_run=effective_dry,
+            skip_non_trading_day=args.trading_day_only,
+        )
+    if args.tier == "midday_brief":
+        report["tiers"]["midday_brief"] = run_midday_brief(
+            db_path=db_path,
+            dry_run=effective_dry,
+            skip_non_trading_day=args.trading_day_only,
+        )
     if args.tier in ("intraday_l0", "all"):
         report["tiers"]["intraday_l0"] = run_intraday_l0(db_path=db_path, dry_run=effective_dry)
     if args.tier in ("daily_post_close", "all"):
@@ -485,10 +763,19 @@ def main(argv: list[str] | None = None) -> int:
             l1_budget_max_items=args.l1_budget,
             l2_budget_max_items=args.l2_budget,
             dry_run=effective_dry,
+            skip_non_trading_day=args.trading_day_only,
+            include_equity_sync=not args.no_equity_sync,
+            brief_output_dir=brief_dir,
         )
     if args.tier in ("weekend_dag", "all"):
-        brief_dir = (wiki_root / "00-intake" / "daily-briefs") if not effective_dry else None
         report["tiers"]["weekend_dag"] = run_weekend_dag(
+            db_path=db_path,
+            wiki_root=wiki_root,
+            brief_output_dir=brief_dir,
+            dry_run=effective_dry,
+        )
+    if args.tier == "weekly_brief":
+        report["tiers"]["weekly_brief"] = run_weekly_brief(
             db_path=db_path,
             wiki_root=wiki_root,
             brief_output_dir=brief_dir,

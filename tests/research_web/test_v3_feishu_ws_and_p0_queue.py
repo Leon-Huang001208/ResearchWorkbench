@@ -1147,3 +1147,33 @@ def test_regression_closed_position_stop_loss_rejected_even_within_same_second(
         upd_res = bot.handle_owner_message(text="/rwb 改止损 600519 1400", ctx=ctx, event_id="e_u1")
         assert upd_res["update"]["updated"] is False
         assert upd_res["update"]["reason"] == "position_already_closed"
+
+
+def test_personal_bot_emits_feishu_cards_for_brief_stock_and_journal(tmp_path: Path) -> None:
+    from research_engine.ops.feishu_cards import validate_feishu_card_payload
+
+    lake = _create_isolated_pit_lake(tmp_path)
+    wiki = tmp_path / "wiki"
+    init_research_wiki(wiki, dry_run=False)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(503))
+    ) as offline_client:
+        ctx = bot.BotContext(
+            lake_root=lake,
+            wiki_root=wiki,
+            require_workdisk_uuid=False,
+            http_client=offline_client,
+        )
+        stock_res = bot.handle_owner_message(text="/rwb stock 600519", ctx=ctx, event_id="card_s1")
+        assert isinstance(stock_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(stock_res["reply_card"])["valid"] is True
+
+        brief_res = bot.handle_owner_message(text="/rwb brief", ctx=ctx, event_id="card_b1")
+        assert isinstance(brief_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(brief_res["reply_card"])["valid"] is True
+
+        bot.handle_owner_message(text="/rwb 买 600519 1500 止损 1380", ctx=ctx, event_id="card_j1")
+        list_res = bot.handle_owner_message(text="/rwb list", ctx=ctx, event_id="card_l1")
+        assert isinstance(list_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(list_res["reply_card"])["valid"] is True
