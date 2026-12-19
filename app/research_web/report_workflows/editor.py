@@ -445,7 +445,7 @@ def _assigned_task(row, body):
     return task
 
 
-def _request_webhook(manager, run_id, body):
+def _apply_webhook(manager, run_id, body):
     with manager.catalog._exclusive():
         row = _run(manager, run_id)
         task = _assigned_task(row, body)
@@ -468,6 +468,21 @@ def _request_webhook(manager, run_id, body):
 
     # Release the catalog lock during the network call so cancellation can win.
     try:
+        value = _request_webhook(target, payload)
+        return _write_agent_result(manager, run_id, body, value)
+    except Exception:
+        # The tab may have closed. Only retire the task claimed by this request.
+        with manager.catalog._exclusive():
+            editor = _run(manager, run_id)["editor"]
+            if editor.get("assignment", {}).get("task_id") == body.task_id:
+                del editor["assignment"]
+                manager.catalog._save()
+                log.warning("report_webhook_task_failed", run_id=run_id, task_id=body.task_id)
+        raise
+
+
+def _request_webhook(target, payload):
+    try:
         # A single transport request keeps private webhook URLs out of client request logs.
         request = httpx.Request(
             "POST",
@@ -487,12 +502,14 @@ def _request_webhook(manager, run_id, body):
                 if len(raw) > 128 * 1024:
                     raise ValueError("response_too_large")
             result = json.loads(raw)
-            if isinstance(result, dict) and result.get("task_id") == body.task_id:
+            if isinstance(result, dict) and result.get("task_id") == payload["task_id"]:
                 value = result.get("value")
                 if isinstance(value, str) and 0 < len(value) <= 24000:
                     return value
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError) as exc:
-        log.warning("report_agent_webhook_failed", run_id=run_id, error_type=type(exc).__name__)
+        log.warning(
+            "report_agent_webhook_failed", run_id=payload["run_id"], error_type=type(exc).__name__
+        )
     raise WorkflowError(
         "Webhook 未返回匹配的任务 ID 和正文，请核对接口", "report_webhook_failed", 502
     )
@@ -500,9 +517,13 @@ def _request_webhook(manager, run_id, body):
 
 def apply_agent(run_id: str, body: AgentResult, request: Request):
     manager = _manager(request)
-    if body.grant_id != "webhook":
-        _require_harness_grant(request, body.grant_id)
-    value = _request_webhook(manager, run_id, body) if body.grant_id == "webhook" else body.value
+    if body.grant_id == "webhook":
+        return _apply_webhook(manager, run_id, body)
+    _require_harness_grant(request, body.grant_id)
+    return _write_agent_result(manager, run_id, body, body.value)
+
+
+def _write_agent_result(manager, run_id, body, value):
     with manager.catalog._exclusive():
         row = _run(manager, run_id)
         task = _assigned_task(row, body)
@@ -512,7 +533,9 @@ def apply_agent(run_id: str, body: AgentResult, request: Request):
         value = (value or "").strip()
         if not value or value == original:
             raise WorkflowError("请返回修改后的正文", "report_text_unchanged")
-        numbers = re.compile(r"[+−-]?\d+(?:[,，]\d{3})*(?:\.\d+)?[%％]?")
+        numbers = re.compile(
+            r"(?:[+＋﹢−－﹣-][ \t\u00a0\u3000]*)?\d+(?:[,，]\d{3})*(?:[.．]\d+)?[%％]?"
+        )
         if numbers.findall(original) != numbers.findall(value):
             raise WorkflowError(
                 "改稿中的数字与原文不一致，请保留数字和顺序", "report_numbers_changed"

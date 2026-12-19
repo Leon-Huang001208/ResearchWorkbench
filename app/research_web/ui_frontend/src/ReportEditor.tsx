@@ -304,9 +304,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         method: 'POST', signal: controller.signal, body: JSON.stringify({task_id: task.task_id, grant_id: 'webhook'}),
       });
     } catch (err) {
-      if (err instanceof Error && 'code' in err && err.code === 'report_task_sent') {
+      if (err instanceof Error && 'code' in err && err.code) {
         await read(false, pendingRevision);
-        return;
+        if (err.code === 'report_task_sent') return;
+        throw err;
       }
       await cancelTask(task);
       if (controller.signal.aborted) return;

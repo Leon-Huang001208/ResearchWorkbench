@@ -14826,8 +14826,10 @@ Functions:
 - `_require_harness_grant`
 - `next_agent_task`
 - `_assigned_task`
+- `_apply_webhook`
 - `_request_webhook`
 - `apply_agent`
+- `_write_agent_result`
 - `upload_office`
 - `submit`
 
