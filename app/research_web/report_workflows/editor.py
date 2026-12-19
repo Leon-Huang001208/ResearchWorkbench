@@ -971,6 +971,7 @@ def assign_agent(run_id: str, name: str, body: AgentAssignment, request: Request
         _paragraph(doc, body.object_id)
         if body.grant_id == "webhook":
             _checked_target(manager, row, body.webhook_id)
+        from . import orchestration as _orchestration
         from . import smart_update as _smart_update
 
         tpl_id = (row["editor"].get("creation") or {}).get("template_id") or (
@@ -981,9 +982,27 @@ def assign_agent(run_id: str, name: str, body: AgentAssignment, request: Request
             workflow_id=row.get("workflow_id"),
             template_id=str(tpl_id) if tpl_id else None,
         )
+        orch_summary = _orchestration.orchestration_summary_for_brief(
+            Path(manager.catalog.root).parent,
+            row.get("workflow_id") or "",
+            run_row=row,
+        )
         task = dict(body.model_dump(exclude_none=True), task_id=uuid.uuid4().hex, filename=name)
         if active_rules:
             task["style_rules"] = active_rules
+        orch_cfg = orch_summary.get("config") or {}
+        if (
+            orch_cfg.get("updated_at")
+            or orch_cfg.get("capability_constraints")
+            or orch_summary.get("collaborations")
+        ):
+            task["orchestration"] = {
+                "default_depth": orch_cfg.get("default_depth", "L3"),
+                "gap_policy": orch_cfg.get("gap_policy", "fill_gaps_on_demand"),
+                "collaboration_mode": orch_cfg.get("collaboration_mode", "lead_decides"),
+                "capability_constraints": list(orch_cfg.get("capability_constraints") or []),
+                "elevated_depths": dict(orch_summary.get("elevated_depths") or {}),
+            }
         row["editor"]["assignment"] = task
         manager.catalog._save()
         log.info("report_agent_assigned", run_id=run_id, task_id=task["task_id"])

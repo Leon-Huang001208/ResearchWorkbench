@@ -4,6 +4,10 @@ import { ReportDesk } from './ReportDesk';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportTemplateLibrary } from './ReportTemplateLibrary';
 import { ReportStyleRulesPanel } from './ReportStyleRulesPanel';
+import {
+  RunCollaborationSection,
+  WorkflowOrchestrationSection,
+} from './ReportOrchestrationPanel';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -3484,6 +3488,11 @@ function ProductionTab({
         </StatusBanner>
       ) : null}
 
+      <RunCollaborationSection
+        runId={run.id}
+        locked={isFinalized}
+      />
+
       <details
         className="report-original-evidence"
         onToggle={(e) => {
@@ -4134,6 +4143,11 @@ function ConfigurationTab({
             </Button>
           </div>
         </form>
+
+        <WorkflowOrchestrationSection
+          workflowId={detail.id}
+          blocks={detail.blocks.map((b, i) => ({ id: b.id || `sec_${i + 1}`, title: b.title }))}
+        />
 
         <div className="rwb-rep-subblock">
           <header className="rwb-rep-pane-head">

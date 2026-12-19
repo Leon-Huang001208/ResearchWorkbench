@@ -361,7 +361,7 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     wiki_root = tmp_path / "mini_wiki"
     (wiki_root / "00-intake").mkdir(parents=True)
 
-    # 1. Weekly brief card 2.0 validates schema, dual profiles & dormant breakdown
+    # 1. Weekly brief card 2.0 validates schema, dual profiles, narrative & zero backticks
     wbrief = generate_weekly_allocation_brief(
         db_path=db_path, output_dir=tmp_path / "briefs", ref_date="2026-12-11"
     )
@@ -370,7 +370,11 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert w_check["valid"] is True, w_check
     assert "进攻主档" in wbrief["markdown"]
     assert "稳健均衡档" in wbrief["markdown"]
-    assert extract_card_fallback_text(wbrief["feishu_card"])
+    assert wbrief["narrative"]["market_tone"]
+    assert wbrief["narrative"]["execution_stance"]
+    w_fallback = extract_card_fallback_text(wbrief["feishu_card"])
+    assert w_fallback
+    assert "`" not in w_fallback
 
     # 2. Daily post-close brief card 2.0 + Markdown archive
     dbrief = generate_daily_post_close_brief(
@@ -379,15 +383,31 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert dbrief["available"] is True
     assert dbrief["written_file"] and Path(dbrief["written_file"]).is_file()
     assert validate_feishu_card_payload(dbrief["feishu_card"])["valid"] is True
+    assert "`" not in extract_card_fallback_text(dbrief["feishu_card"])
 
     # 3. Pre-market & Midday brief cards (offline deterministic, zero network)
     pbrief = generate_pre_market_brief(
         db_path=db_path, trade_date="2026-12-14", enable_live_network=False
     )
     assert validate_feishu_card_payload(pbrief["feishu_card"])["valid"] is True
+    assert "`" not in extract_card_fallback_text(pbrief["feishu_card"])
 
     mbrief = generate_midday_brief(db_path=db_path, enable_live_network=False)
     assert validate_feishu_card_payload(mbrief["feishu_card"])["valid"] is True
+    assert "`" not in extract_card_fallback_text(mbrief["feishu_card"])
+
+    # 3b. V3 executive formatting & cleaning helpers
+    from research_engine.ops.feishu_cards import _crowd_badge, _fmt_wan_smart, _fmt_yi_smart
+    from research_engine.ops.market_briefs import _clean_theme_name, _short_lhb_tag
+
+    assert _clean_theme_name("IT服务II") == "IT服务"
+    assert _clean_theme_name("通用设备III") == "通用设备"
+    assert _fmt_wan_smart(125383.1, signed=True) == "+12.54 亿"
+    assert _fmt_wan_smart(-36438.0, signed=True) == "-3.64 亿"
+    assert _fmt_wan_smart(8500.0, signed=True) == "+8,500 万"
+    assert _fmt_yi_smart(22255.0) == "2.23 万亿"
+    assert "极低拥挤" in _crowd_badge(-1.43)
+    assert _short_lhb_tag("机构买入2.1亿元", "") == "机构净买"
 
     # 4. Scheduler tiers dry-run
     assert run_pre_market(db_path=db_path, wiki_root=wiki_root, dry_run=True)["status"] == "OK"

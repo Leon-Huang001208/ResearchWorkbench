@@ -655,7 +655,10 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "research_engine/ops/",
-        ("test_v2_track_d_skills_mcp_and_ops.py",),
+        (
+            "test_v2_track_d_skills_mcp_and_ops.py",
+            "test_v3_feishu_ws_and_p0_queue.py",
+        ),
     ),
     (
         "research_engine/knowledge/",
