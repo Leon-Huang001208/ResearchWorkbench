@@ -4,6 +4,8 @@
 
 当前公开的[业务工具目录](research-web-business-tools.md)覆盖 10 个业务域、48 项工具。实际可用范围取决于授权和数据源配置。
 
+目录查询在清退过期记录后读取已完成探测的独立快照，再核对当前配置摘要。并发启动或结束的探测可在下一次查询中看到。幂等键、等待者和结果一起维护，等待者取消不会取消共享探测。配置读取、供应商调用和完成通知均在锁外执行。
+
 国金 `search_assets` 对 `META.US`、`BRK.B.US` 等完整美股代码优先复用新鲜目录。目录缺失或过期时仅按 `SecuCode` 过滤，覆盖信息标为 `scope=exact`，不写入全量或优先目录。收齐所有匹配页后，按此时的纽约日期统一排除已退市证券。同码仍有多个不同在市身份时不选取，过滤失效时不回退全表。名称与无后缀查询沿用原目录检索。
 
 国金港美股票按香港或纽约当地退市生效日筛选。自动日线查询接受空结果和短期快照，不跨源补行。国金失败时优先记录具体错误码，保留历史时点和原生字段限制。详见[日线对照与日期口径](overseas-source-audit.md#港美日线自动选源与末日核对)。
@@ -32,7 +34,7 @@ AKShare 与东财行情按显式请求的标的核对覆盖。部分缺失标为
 
 适配器只看到编译后的请求，`query_external_dataset` 提交相同结构时也会得到上述结果。请求参数仅含 `dataset`（`equity_income`、`equity_balance`、`equity_cash` 或 `equity_ratios`）和 `arguments_json`。后者仅含 `params`，其中四个字段分别为美股裸代码 `symbol`（如 `AAPL`、`BRK.B`）、`provider=nasdaq`、`period=annual|quarter` 和整数 `limit`（1–20）。仅传同名数据集、使用港股或 A 股代码、指定其他提供方时，仍返回 `gjresearch_dataset_unknown`。
 
-<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"显式指定国金查询美股财报时，仅在现有适配器中识别业务工具生成的财报数据集并返回既有错误码。沿用查询授权、凭据检查及错误记录路径，无新增服务或数据流。","diagrams":[]} -->
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"目录和探测共享进程内状态，快照读取不改变服务边界、接口与授权。显式指定国金查询美股财报时，仅在现有适配器中识别业务工具生成的财报数据集并返回既有错误码。沿用查询授权、凭据检查及错误记录路径，无新增服务或数据流。","diagrams":[]} -->
 
 `get_index_quote` 支持在 `arguments` 内或执行请求顶层传 `refresh=true`，任一处为真即请求刷新，仍须通过原有来源授权。`scope=market` 的指数集合及 `HSI`、`DJI`、`SP500` 等全球指数单查默认只读缓存，尚无快照时返回 `not_loaded`。
 
