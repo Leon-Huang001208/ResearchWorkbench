@@ -4,6 +4,8 @@
 
 读取个人自选列表时，条目附带 `pinyin_abbr` 供本地筛选。旧响应缺少该字段时，客户端仍可按名称、代码和别名匹配。
 
+国金 `search_assets` 对带 `.US` 的完整股票代码精确匹配。缺少新鲜全量目录时，`metadata.directories["US.stock"].coverage.scope` 为 `exact`，最多核对 500 行、4 页。超限、错码或分页中断均返回加载失败，合法零行返回 `empty`。
+
 个人自选新增港股股票时，显式带 `.HK` 的非零数字代码补足五位。排序和删除先匹配原键，未找到时才匹配唯一的股票别名。多条旧记录对应同一规范代码时返回 409，请指定原键。
 
 `get_stock_board` 的涨停池按日期查询，不接受 `asset`。`search_announcements` 用东财按股票分页时不接受关键词和日期，知丘公告的证券参数限沪深 A 股。`get_earnings_transcript` 的公开来源只支持 `meeting`，会议日历只按起始日和条数查询。
