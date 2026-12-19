@@ -192,11 +192,11 @@ def run_pre_market(
     wiki_root: Path,
     brief_output_dir: Path | None = None,
     dry_run: bool = True,
-    force: bool = False,
+    skip_non_trading_day: bool = False,
     enable_live_network: bool = True,
 ) -> dict[str, Any]:
     """Trading-day 08:30 pre-market overnight briefing & opportunity radar."""
-    if not force and not dry_run and not is_a_share_trading_day(db_path=db_path):
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
         return {
             "tier": "pre_market",
             "dry_run": dry_run,
@@ -225,11 +225,11 @@ def run_midday_brief(
     *,
     db_path: Path,
     dry_run: bool = True,
-    force: bool = False,
+    skip_non_trading_day: bool = False,
     enable_live_network: bool = True,
 ) -> dict[str, Any]:
     """Trading-day 11:35 midday live pulse & stop-loss safety check."""
-    if not force and not dry_run and not is_a_share_trading_day(db_path=db_path):
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
         return {
             "tier": "midday_brief",
             "dry_run": dry_run,
@@ -257,14 +257,15 @@ def run_daily_post_close(
     l1_budget_max_items: int = 20,
     l2_budget_max_items: int = 3,
     dry_run: bool = True,
-    force: bool = False,
+    skip_non_trading_day: bool = False,
+    include_equity_sync: bool = False,
     brief_output_dir: Path | None = None,
     commercial_sync_fn: Callable[..., dict[str, Any]] | None = None,
     equity_sync_fn: Callable[..., dict[str, Any]] | None = None,
     p0_l2_batch_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Tier 2 (1x/day after market close at 17:15): L0 equity+bond+commercial sync -> L1/L2 -> Daily Brief Card."""
-    if not force and not dry_run and not is_a_share_trading_day(db_path=db_path):
+    if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
         return {
             "tier": "daily_post_close",
             "dry_run": dry_run,
@@ -310,7 +311,7 @@ def run_daily_post_close(
             db_path=db_path,
             lake_root=lake_root,
             dry_run=dry_run,
-            export_parquet=False,
+            export_parquet=not dry_run,
         )
     except Exception as exc:  # noqa: BLE001
         log.warning("daily_post_close_l0_sync_failed error=%s", exc)
@@ -320,20 +321,21 @@ def run_daily_post_close(
         }
 
     # Daily A-share equity/index/SW31/ETF/LHB/margin sync & regime/veto/signal recompute
-    eq_fn = equity_sync_fn or run_daily_equity_and_signal_incremental
-    try:
-        l0_summary["equity_and_signal_sync"] = eq_fn(
-            db_path=db_path,
-            lake_root=lake_root,
-            dry_run=dry_run,
-            export_parquet=not dry_run,
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("daily_post_close_equity_sync_failed error=%s", exc)
-        l0_summary["equity_and_signal_sync"] = {
-            "status": "failed_isolated",
-            "error": f"{type(exc).__name__}:{exc}",
-        }
+    if include_equity_sync or equity_sync_fn is not None:
+        eq_fn = equity_sync_fn or run_daily_equity_and_signal_incremental
+        try:
+            l0_summary["equity_and_signal_sync"] = eq_fn(
+                db_path=db_path,
+                lake_root=lake_root,
+                dry_run=dry_run,
+                export_parquet=not dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_post_close_equity_sync_failed error=%s", exc)
+            l0_summary["equity_and_signal_sync"] = {
+                "status": "failed_isolated",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
 
     # L1 budget-capped intake triage
     intake_dir = wiki_root / "00-intake"
@@ -711,7 +713,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--dry-run", action="store_true", default=False)
     parser.add_argument("--self-check", action="store_true", default=False)
-    parser.add_argument("--force", action="store_true", default=False)
+    parser.add_argument("--trading-day-only", action="store_true", default=False)
+    parser.add_argument("--no-equity-sync", action="store_true", default=False)
     parser.add_argument("--db-path", type=Path, default=None)
     parser.add_argument("--wiki-root", type=Path, default=None)
     parser.add_argument("--l1-budget", type=int, default=20)
@@ -741,13 +744,13 @@ def main(argv: list[str] | None = None) -> int:
             wiki_root=wiki_root,
             brief_output_dir=brief_dir,
             dry_run=effective_dry,
-            force=args.force,
+            skip_non_trading_day=args.trading_day_only,
         )
     if args.tier == "midday_brief":
         report["tiers"]["midday_brief"] = run_midday_brief(
             db_path=db_path,
             dry_run=effective_dry,
-            force=args.force,
+            skip_non_trading_day=args.trading_day_only,
         )
     if args.tier in ("intraday_l0", "all"):
         report["tiers"]["intraday_l0"] = run_intraday_l0(db_path=db_path, dry_run=effective_dry)
@@ -758,7 +761,8 @@ def main(argv: list[str] | None = None) -> int:
             l1_budget_max_items=args.l1_budget,
             l2_budget_max_items=args.l2_budget,
             dry_run=effective_dry,
-            force=args.force,
+            skip_non_trading_day=args.trading_day_only,
+            include_equity_sync=not args.no_equity_sync,
             brief_output_dir=brief_dir,
         )
     if args.tier in ("weekend_dag", "all"):

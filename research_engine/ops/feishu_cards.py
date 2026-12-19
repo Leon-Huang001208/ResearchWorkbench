@@ -17,11 +17,21 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from typing import Any
 
 log = logging.getLogger(__name__)
 
 DEFAULT_COCKPIT_URL = "http://127.0.0.1:8088/#/market?view=cockpit"
+
+
+def _resolve_cockpit_url(explicit: str | None = None) -> str:
+    if explicit and explicit != DEFAULT_COCKPIT_URL:
+        return explicit
+    env_url = os.environ.get("RWB_COCKPIT_URL", "").strip()
+    return env_url or (explicit or DEFAULT_COCKPIT_URL)
+
+
 MAX_CARD_UTF8_BYTES = 28_000
 MAX_TABLES_PER_CARD = 5
 
@@ -238,18 +248,19 @@ def _collapsible(
 
 
 def _footer_actions(cockpit_url: str, note: str) -> list[dict[str, Any]]:
+    resolved_url = _resolve_cockpit_url(cockpit_url)
     els: list[dict[str, Any]] = [
         _hr(),
         _md(f"<font color='grey'>{note}</font>"),
     ]
-    if cockpit_url:
+    if resolved_url:
         els.append(
             {
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": "打开 PIT 投研指挥舱"},
                 "type": "primary",
                 "size": "small",
-                "behaviors": [{"type": "open_url", "default_url": cockpit_url}],
+                "behaviors": [{"type": "open_url", "default_url": resolved_url}],
             }
         )
     return els
