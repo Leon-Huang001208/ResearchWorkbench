@@ -328,6 +328,65 @@ def test_reject_unrelated_or_corrupt_data(kwargs, error):
     assert result.status == "failed" and result.limitations == [error] and not result.rows
 
 
+_BUYBACK = {
+    "cqr": "2025-12-23",
+    "FHcontent": "",
+    "HGcontent": "回购105.10万股，均价604.979港元",
+    "paixiri": "",
+    "hgcgContent": "",
+    "ggContent": "",
+}
+_DAY = ["2025-12-23", "613.500", "602.000", "614.500", "601.500", "15623392.000"]
+
+
+def _stock_series(bars, asset="00700.HK", ticker="00700", currency="HKD"):
+    request = query("global_indices", asset=asset, start_date="2025-12-23", end_date="2026-06-10")
+    return asyncio.run(fetch(request, transport=transport(ticker, currency, bars)))
+
+
+def test_hk_raw_day_with_notes():
+    # Mix an ordinary row with the two observed note shapes in a synthetic series.
+    dividend = dict(
+        _BUYBACK,
+        cqr="2026-06-10",
+        FHcontent="末期息0.13125美元",
+        HGcontent="",
+        paixiri="2026-07-06",
+    )
+    raw = [_DAY, ["2025-12-24", 610, 612, 620, 605, 100], ["2026-06-10", 500, 510, 520, 490, 200]]
+    expected = _stock_series(raw)
+    actual = _stock_series([[*_DAY, _BUYBACK], raw[1], [*raw[2], dividend]])
+    assert actual.status == expected.status == "complete"
+    assert len(actual.rows) == 3 and actual.rows == expected.rows
+    assert actual.metadata["trade_date"] == "2026-06-10"
+    assert actual.metadata["currency"] == "HKD" and actual.metadata["adjustment"] == "none"
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        [None],
+        [_BUYBACK, ""],
+        [dict(_BUYBACK, cqr="2025-12-24")],
+        [dict(_BUYBACK, unknown="")],
+        [{k: v for k, v in _BUYBACK.items() if k != "ggContent"}],
+        [dict(_BUYBACK, HGcontent=[])],
+        [dict(_BUYBACK, paixiri="2025-02-29")],
+    ],
+)
+def test_hk_invalid_note(tail):
+    result = _stock_series([[*_DAY, *tail]])
+    assert result.status == "failed" and result.limitations == ["invalid_series_shape"]
+    assert not result.rows
+
+
+def test_hk_note_keeps_market_identity_and_prices_strict():
+    bars = [[*_DAY, _BUYBACK]]
+    assert _stock_series(bars, ticker="09988").limitations == ["stock_identity_mismatch"]
+    assert _stock_series(bars, "BRK.B.US", "BRK.B.N", "USD").limitations == ["invalid_series_shape"]
+    assert _stock_series([[*_DAY[:-1], -1, _BUYBACK]]).limitations == ["invalid_ohlcv"]
+
+
 def test_authorized_fallback(monkeypatch):
     catalog = broker.build_catalog(environ={}, connection_statuses={})
     for source in catalog["sources"]:

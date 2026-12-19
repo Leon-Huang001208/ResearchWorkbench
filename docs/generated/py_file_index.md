@@ -6339,6 +6339,7 @@ Imports:
 Functions:
 - `supports`
 - `_read`
+- `_valid_hk_note`
 - `_parse`
 - `fetch_stock`
 

@@ -50,7 +50,22 @@ async def _read(client, result, url, symbol, window):
         raise ProviderError("invalid_tencent_schema") from exc
 
 
-def _parse(bar, previous, today):
+def _valid_hk_note(note, trading_day):
+    fields = {"cqr", "FHcontent", "HGcontent", "paixiri", "hgcgContent", "ggContent"}
+    if not isinstance(note, dict) or note.keys() != fields:
+        return False
+    if note["cqr"] != trading_day or not all(isinstance(v, str) for v in note.values()):
+        return False
+    payout = note["paixiri"]
+    try:
+        return not payout or date.fromisoformat(payout).isoformat() == payout
+    except ValueError:
+        return False
+
+
+def _parse(bar, previous, today, *, hk):
+    if hk and isinstance(bar, list) and len(bar) == 7 and _valid_hk_note(bar[6], bar[0]):
+        bar = bar[:6]
     if not isinstance(bar, list) or len(bar) != 6 or not isinstance(bar[0], str):
         raise ProviderError("invalid_series_shape")
     try:
@@ -112,7 +127,7 @@ async def fetch_stock(client, result, query, url):
             raise ProviderError("currency_mismatch")
         currency = unit
         for bar in bars:
-            day, row = _parse(bar, previous, now.date())
+            day, row = _parse(bar, previous, now.date(), hk=hk)
             if not cursor <= day <= stop:
                 raise ProviderError("invalid_series_dates")
             previous = day
