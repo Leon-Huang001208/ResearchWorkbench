@@ -12,6 +12,10 @@ import {
   RunProductionControlSection,
   WorkflowProductionControlSection,
 } from './ReportProductionControlPanel';
+import {
+  RunQualityReviewSection,
+  WorkflowQualityPolicySection,
+} from './ReportQualityReviewPanel';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -3499,6 +3503,8 @@ function ProductionTab({
 
       <RunProductionControlSection runId={run.id} />
 
+      <RunQualityReviewSection runId={run.id} locked={isFinalized} />
+
       <details
         className="report-original-evidence"
         onToggle={(e) => {
@@ -4156,6 +4162,8 @@ function ConfigurationTab({
         />
 
         <WorkflowProductionControlSection workflowId={detail.id} />
+
+        <WorkflowQualityPolicySection workflowId={detail.id} />
 
         <div className="rwb-rep-subblock">
           <header className="rwb-rep-pane-head">
