@@ -399,6 +399,7 @@ test('connector categories and group headings keep labels and counts without dec
   const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const inventory = src.split('key="skills-connector-inventory"')[1].split('key="skills-catalog"')[0];
   assert.doesNotMatch(inventory, /rwb-skills-(rail|group)-icon/);
+  assert.doesNotMatch(inventory, /dom\.icon|name=\"plug\"/);
   assert.match(inventory, /setSelectedConnectorSection\(dom.id\)[\s\S]*?{dom.name}[\s\S]*?{count}/);
   assert.match(inventory, /<h2>{dom.name}<\/h2>[\s\S]*?{items.length}/);
   assert.match(inventory, /MCP 连接器[\s\S]*?{installedMcp.length}/);
