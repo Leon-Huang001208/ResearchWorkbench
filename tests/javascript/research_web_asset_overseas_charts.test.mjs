@@ -956,3 +956,78 @@ test('HSI return series and unverified prices keep their directory-only identiti
   }
   assert.deepEqual(calls, []);
 });
+
+function hsiHistoryFixture(asset, start, first = {}, second = {}) {
+  const calls = [];
+  const row = { asset, date: start, open: 100, high: 102, low: 99, close: 101 };
+  const base = { source: 'ext_gjresearch', provider: 'ext_gjresearch', provider_metadata: { asset } };
+  const api = { request: async (path, { body }) => {
+    if (path.includes('get_index_quote')) return { ...base, rows: [{ ...row, price: 101, daily_bars: [row] }] };
+    if (!path.includes('get_index_kline')) return { rows: [] };
+    calls.push(body.arguments);
+    if (calls.length === 1) return { ...base, status: 'failed', data_success: false, row_count: 0, rows: [],
+      limitations: ['missing_required_number', 'historical_pit_not_verified'], ...first };
+    return { ...base, status: 'snapshot', data_success: true, row_count: 1, rows: [row], ...second };
+  } };
+  return { calls, hub: createAssetDataHubController({ api }), row };
+}
+
+for (const [asset, start] of [['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15']]) {
+  test(`HSI suffix ${asset} labels partial history on F5 and F9 and stops backward paging`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+    const { calls, hub } = hsiHistoryFixture(asset, start);
+    const route = { page: 'assets', asset, assetType: 'index' };
+    await hub.activate(route);
+    assert.equal(await hub.loadOlderKline(asset), false);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].start_date < start);
+    assert.equal(calls[1].start_date, start);
+    assert.equal(calls[1].end_date, calls[0].end_date);
+    const dh = hub.state.data;
+    assert.equal(dh.klineRows.length, 1);
+    assert.equal(dh.klineMeta.status, 'partial');
+    assert.equal(dh.klineMeta.fullHistory, false);
+    assert.equal(dh.klineMeta.loadedStartDate, start);
+    const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+    bridge.assetDataHub.state.data = dh;
+    bridge.configureTerminal();
+    const vm = bridge.assetChart.getViewModel();
+    assert.equal(vm.showHistoryStatus, true);
+    assert.ok(vm.historyStatusText.includes(start));
+    assert.ok(buildF9ViewModel(dh).intro.includes(start));
+    const { indexAnnual } = bridge.getF9Props().snapshot;
+    assert.deepEqual(indexAnnual, { weeks52: [], year: [], previousClose: null });
+    await hub.activate(route, { refresh: true });
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].start_date, calls[0].start_date);
+    assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+    assert.equal(hub.state.data.klineMeta.olderUnavailable, undefined);
+  });
+}
+
+test('HSI suffix rejects missing prices, mismatches and incomplete replays without quote substitution', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSCEISC.HI', start = '2026-05-18';
+  const { row } = hsiHistoryFixture(asset, start);
+  for (const second of [{ data_success: false }, { status: 'partial' }, { provider: 'other' }, { row_count: 2 },
+    { rows: [row, row], row_count: 2 }, ...[{ open: null }, { high: 98 }, { asset: 'HSIT.HI' }, { date: '2026-05-15' }].map(p => ({ rows: [{ ...row, ...p }] }))]) {
+    const { hub } = hsiHistoryFixture(asset, start, {}, second);
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.klineRows.length, 0);
+    assert.match(hub.state.data.errors.kline, /日线/);
+    assert.ok(hub.state.data.quote);
+  }
+});
+
+test('HSI suffix only narrows a matching Guojin failure inside the requested range', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  for (const first of [{ provider: 'other' }, { limitations: ['timeout'] }, { status: 'empty' },
+    { provider_metadata: { asset: 'HSIT.HI' } }, { asset: 'HSIT.HI' }, { future: true }]) {
+    if (first.future) t.mock.timers.setTime(Date.parse('2030-01-01T04:00:00Z'));
+    const asset = first.asset || 'HSCEISC.HI';
+    const { hub, calls } = hsiHistoryFixture(asset, '2026-05-18', first);
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(calls[1].start_date, calls[0].start_date);
+    assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+  }
+});
