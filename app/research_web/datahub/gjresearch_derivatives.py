@@ -16,6 +16,7 @@ log = get_logger(__name__)
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMPACT_DATE_RE = re.compile(r"^\d{8}$")
 _BOND_SYMBOL_RE = re.compile(r"^(?:(\d{6})\.(SH|SZ)|(SH|SZ)(\d{6}))$", re.IGNORECASE)
+_SGE_RAW_CODE_RE = re.compile(r"^sge[A-Za-z0-9()+._-]{1,29}$", re.IGNORECASE)
 _FUTURES_EXACT_RE = re.compile(r"^([A-Z]{1,3})(\d{3,4})(?:\.[A-Z]{2,5})?$")
 _FUTURES_CONTI_RE = re.compile(r"^([A-Z]{1,3})(?:0|M|88|99)?(?:\.[A-Z]{2,5})?$")
 _GJ_NATIVE_FUTURES_RE = re.compile(r"^(shf|dce|czc|ine|gfe|cfe)[A-Za-z0-9_]+$")
@@ -214,7 +215,7 @@ def resolve_sge_spot(asset: object) -> tuple[str, str, str, str]:
             "AG(T+D)": "AGTD",
         }.get(canonical, canonical)
         return canonical, hit[0], hit[1], hit[2]
-    if raw.lower().startswith("sge") and len(raw) <= 32:
+    if _SGE_RAW_CODE_RE.fullmatch(raw):
         return raw, raw, raw, "元/克"
     raise ProviderError("gjresearch_spot_code_unsupported")
 
@@ -278,6 +279,10 @@ def _futures_table_and_col(kind: str) -> tuple[str, str]:
     if kind == "bond":
         return "cn_futures_daily_price_bond", "FUTURE_CODE"
     return "cn_futures_daily_price_commodity", "FUTURE_CODE"
+
+
+def is_cn_exchange_bond_code(asset: object) -> bool:
+    return bool(_BOND_SYMBOL_RE.fullmatch(str(asset or "").strip().upper()))
 
 
 def normalize_cn_bond_code(asset: object) -> tuple[str, str]:

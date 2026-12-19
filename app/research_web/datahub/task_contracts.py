@@ -1791,7 +1791,10 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
         return sorted(candidates)
 
     if tool_name == "search_assets":
-        return sorted(capability_sources("search_assets") | capability_sources("derivatives_data"))
+        return sorted(
+            capability_sources("search_assets")
+            | (capability_sources("derivatives_data") - {"mysql"})
+        )
 
     if tool_name == "get_stock_kline":
         candidates = capability_sources("market_bars") | {
@@ -1867,6 +1870,11 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
 
     if tool_name == "get_bond_market_data":
         return sorted(capability_sources("bond_data") | capability_sources("market_bars"))
+
+    if task.capability == "derivatives_data":
+        if tool_name == "get_commodity_spot":
+            return sorted(capability_sources("derivatives_data"))
+        return sorted(capability_sources("derivatives_data") - {"mysql"})
 
     if task.capability == "quant_factor_data":
         return sorted(capability_sources("quant_factor_data") & {"mysql", "gsdatabase"})
@@ -3217,6 +3225,8 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             explicit_src = str(values.get("source") or "auto").strip()
             spot_asset = deriv_params.get("asset") or deriv_params.get("code")
             resolved_global = resolve_global_commodity(spot_asset)
+            if resolved_global is not None:
+                deriv_params["asset"] = resolved_global[0]
             if explicit_src != "auto":
                 spot_source = explicit_src
                 allow_fb = False

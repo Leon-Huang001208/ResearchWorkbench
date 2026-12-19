@@ -482,8 +482,11 @@ def _query_gold_timing(
 def _query_gold_spot_kline(
     cursor: Any, params: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
-    asset = str(params.get("asset") or "XAUUSD").strip().upper()
-    if asset not in {"XAUUSD", "XAU", "XAU/USD", "GOLD"}:
+    from .providers_public_phase2 import resolve_global_commodity
+
+    raw_asset = params.get("asset") or "XAUUSD"
+    resolved = resolve_global_commodity(raw_asset)
+    if resolved is None or resolved[0] != "XAUUSD":
         raise ProviderError("mysql_commodity_spot_unsupported")
     limit = _parse_limit(params.get("limit"), default=200)
     start_date = _normalize_iso_date(params.get("start_date"))
@@ -665,12 +668,20 @@ def _execute_quant_sync(query: BusinessQuery, configuration: Any, password: str)
     handler = dispatch.get(dataset)
     if handler is None:
         raise ProviderError("unsupported_dataset")
+    if dataset == "commodity_spot" and (
+        query.as_of is not None or query.purpose == "backtest" or query.required_semantics
+    ):
+        raise ProviderError("mysql_historical_semantics_unverified")
 
     connection = _connect(configuration, password)
     result = Result(
         source_url="mysql://",
         provider_id="mysql",
-        limitations=["tls_certificate_unverified", "read_only_index_enforced"],
+        limitations=[
+            "tls_certificate_unverified",
+            "read_only_index_enforced",
+            *(["historical_pit_not_verified"] if dataset == "commodity_spot" else []),
+        ],
     )
     try:
         with connection.cursor() as cursor:
@@ -688,8 +699,17 @@ def _execute_quant_sync(query: BusinessQuery, configuration: Any, password: str)
             result.pages_fetched = 1
             result.pagination_complete = True
             result.source_url = source_url
-            result.status = "complete" if rows else "empty"
-            result.metadata = {**meta, "row_count": len(rows)}
+            if dataset == "commodity_spot":
+                result.status = "snapshot" if rows else "empty"
+                result.metadata = {
+                    **meta,
+                    "row_count": len(rows),
+                    "historical_point_in_time": False,
+                    "formal_backtest_eligible": False,
+                }
+            else:
+                result.status = "complete" if rows else "empty"
+                result.metadata = {**meta, "row_count": len(rows)}
             log.info(
                 "datahub_quant_mysql_query_completed",
                 dataset=dataset,

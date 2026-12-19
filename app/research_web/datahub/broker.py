@@ -433,13 +433,18 @@ def resolve(
             reviewed_bond_bars = (
                 query.capability == "market_bars"
                 and query.parameters.get("asset_type") == "bond"
+                and query.parameters.get("adjustment") == "none"
+                and query.parameters.get("frequency") in {"1d", "daily", "day"}
                 and source_id in {"ext_gjresearch", "tinysoft"}
             )
+            from .providers_public_phase2 import resolve_global_commodity
+
+            gold_resolved = resolve_global_commodity(query.parameters.get("asset"))
             reviewed_gold_spot = (
                 query.capability == "derivatives_data"
                 and query.parameters.get("dataset") == "commodity_spot"
-                and str(query.parameters.get("asset") or "").strip().upper()
-                in {"XAUUSD", "XAU", "XAU/USD", "GOLD"}
+                and gold_resolved is not None
+                and gold_resolved[0] == "XAUUSD"
                 and source_id in {"ext_global_commodity", "mysql"}
             )
             if not (reviewed_raw_bars or reviewed_bond_bars or reviewed_gold_spot):

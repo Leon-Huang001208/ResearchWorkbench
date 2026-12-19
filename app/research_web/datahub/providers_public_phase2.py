@@ -216,9 +216,12 @@ def _parse_rss_xml(raw: bytes, limit: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _parse_csv_rows(raw: bytes, limit: int) -> list[dict[str, Any]]:
+def _parse_csv_rows(raw: bytes, limit: int, *, tail: bool = False) -> list[dict[str, Any]]:
     text = raw.decode("utf-8", errors="replace")
     reader = csv.DictReader(io.StringIO(text))
+    if tail:
+        all_rows = [dict(row) for row in reader]
+        return all_rows[-limit:] if len(all_rows) > limit else all_rows
     rows: list[dict[str, Any]] = []
     for row in reader:
         rows.append(dict(row))
@@ -260,6 +263,23 @@ def _parse_sina_daily_jsonp(raw: bytes) -> list[dict[str, Any]]:
     return [row for row in parsed if isinstance(row, dict)]
 
 
+def _validate_iso_date(raw: object) -> str | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if not _ISO_DATE_RE.fullmatch(text):
+        raise ProviderError("commodity_date_invalid")
+    from datetime import date as _date
+
+    try:
+        _date.fromisoformat(text)
+    except ValueError as exc:
+        raise ProviderError("commodity_date_invalid") from exc
+    return text
+
+
 def _parse_sina_hf_quote(raw: bytes) -> dict[str, Any] | None:
     text = raw.decode("gb18030", errors="replace")
     match = _SINA_HQ_RE.search(text)
@@ -273,6 +293,12 @@ def _parse_sina_hf_quote(raw: bytes) -> dict[str, Any] | None:
         return None
     quote_date = parts[12].strip()
     if not _ISO_DATE_RE.fullmatch(quote_date):
+        return None
+    from datetime import date as _date
+
+    try:
+        _date.fromisoformat(quote_date)
+    except ValueError:
         return None
     return {
         "price": price,
@@ -300,12 +326,10 @@ async def _fetch_global_commodity_spot(
     if resolved is None:
         raise ProviderError("global_commodity_symbol_unsupported")
     canonical, sina_sym, display_name, unit, exchange, currency = resolved
-    start_date = str(params.get("start_date") or "").strip()[:10]
-    end_date = str(params.get("end_date") or "").strip()[:10]
-    if start_date and not _ISO_DATE_RE.fullmatch(start_date):
-        raise ProviderError("commodity_date_invalid")
-    if end_date and not _ISO_DATE_RE.fullmatch(end_date):
-        raise ProviderError("commodity_date_invalid")
+    start_date = _validate_iso_date(params.get("start_date")) or ""
+    end_date = _validate_iso_date(params.get("end_date")) or ""
+    if start_date and end_date and start_date > end_date:
+        raise ProviderError("commodity_date_range_invalid")
 
     daily_url = (
         "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
@@ -571,11 +595,15 @@ def _build_request(source: str, query: Any) -> tuple[str, dict[str, Any], dict[s
             raise ProviderError("commodity_indicator_invalid")
         url = "https://fred.stlouisfed.org/graph/fredgraph.csv"
         query_params = {"id": series_id}
-        if params.get("start_date"):
-            query_params["cosd"] = str(params["start_date"])
-        if params.get("end_date"):
-            query_params["coed"] = str(params["end_date"])
-        return url, query_params, headers, "csv"
+        start_iso = _validate_iso_date(params.get("start_date"))
+        end_iso = _validate_iso_date(params.get("end_date"))
+        if start_iso and end_iso and start_iso > end_iso:
+            raise ProviderError("commodity_date_range_invalid")
+        if start_iso:
+            query_params["cosd"] = start_iso
+        if end_iso:
+            query_params["coed"] = end_iso
+        return url, query_params, headers, "csv_tail"
 
     if source == "ext_tech_industry":
         metric = str(params.get("metric") or params.get("series") or "semi_ip").strip()
@@ -690,6 +718,8 @@ async def fetch(
             rows = _parse_rss_xml(raw, limit)
         elif parser_kind == "csv":
             rows = _parse_csv_rows(raw, limit)
+        elif parser_kind == "csv_tail":
+            rows = _parse_csv_rows(raw, limit, tail=True)
         elif parser_kind == "json":
             payload = json.loads(raw.decode("utf-8"))
             if isinstance(payload, list):

@@ -23,11 +23,13 @@ from app.research_web.datahub.gjresearch_derivatives import (
 from app.research_web.datahub.providers import ProviderError, Result
 from app.research_web.datahub.providers_public_phase2 import (
     ALLOWED_PUBLIC_HOSTS,
+    fetch,
     resolve_global_commodity,
 )
-from app.research_web.datahub.providers_public_phase2 import fetch as phase2_fetch
 from app.research_web.datahub.providers_quant_mysql import _query_gold_spot_kline
 from app.research_web.datahub.task_contracts import business_query
+
+phase2_fetch = fetch
 
 
 def test_global_commodity_symbol_resolution_and_routing() -> None:
@@ -399,3 +401,109 @@ def test_watchlist_accepts_commodity_futures_bond_while_observation_stays_strict
 
     with pytest.raises(ValidationError):
         ObservationRequest(asset="XAUUSD", asset_type="commodity")  # type: ignore[arg-type]
+
+
+def test_review_fixes_pit_aliases_dates_bond_ib_and_tool_sources() -> None:
+    from app.research_web.datahub.gjresearch_derivatives import is_cn_exchange_bond_code
+    from app.research_web.datahub.providers_quant_mysql import _execute_quant_sync
+    from app.research_web.datahub.task_contracts import tool_availability_detail
+
+    # 1. mysql only appears on get_commodity_spot, never leaks to search_assets / futures / options
+    assert "mysql" in tool_availability_detail("get_commodity_spot")["implemented_sources"]
+    for other in (
+        "search_assets",
+        "get_futures_kline",
+        "get_futures_positions",
+        "get_option_chain",
+    ):
+        assert "mysql" not in tool_availability_detail(other)["implemented_sources"]
+
+    # 2. Chinese alias canonicalizes to XAUUSD and passes MySQL failover & explicit source=mysql
+    _, q_cn = business_query("get_commodity_spot", {"request_id": "r-cn-gold", "asset": "伦敦金现"})
+    assert q_cn.parameters["asset"] == "XAUUSD"
+    assert q_cn.source == "ext_global_commodity"
+    assert q_cn.allow_fallback is True
+
+    # 3. MySQL commodity_spot fails closed on as_of / backtest / required_semantics
+    for bad_q in (
+        BusinessQuery(
+            capability="derivatives_data",
+            source="mysql",
+            as_of="2026-12-18T15:00:00+08:00",
+            parameters={"dataset": "commodity_spot", "asset": "XAUUSD"},
+        ),
+        BusinessQuery(
+            capability="derivatives_data",
+            source="mysql",
+            purpose="backtest",
+            as_of="2026-12-18T15:00:00+08:00",
+            parameters={"dataset": "commodity_spot", "asset": "XAUUSD"},
+        ),
+    ):
+        with pytest.raises(ProviderError, match="mysql_historical_semantics_unverified"):
+            _execute_quant_sync(bad_q, configuration=None, password="")
+
+    # 4. Interbank .IB bond codes are not hijacked by exchange-only bond handler
+    assert is_cn_exchange_bond_code("113052.SH") is True
+    assert is_cn_exchange_bond_code("240004.IB") is False
+    assert is_cn_exchange_bond_code(None) is False
+
+    # 5. Invalid dates & invalid Sina hq date are handled safely, and FRED takes tail rows
+    bad_date_res = asyncio.run(
+        phase2_fetch(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="ext_global_commodity",
+                parameters={
+                    "dataset": "commodity_spot",
+                    "asset": "XAUUSD",
+                    "start_date": "2026-12-19",
+                    "end_date": "2026-12-10",
+                },
+            )
+        )
+    )
+    assert bad_date_res.status == "failed"
+    assert "commodity_date_range_invalid" in bad_date_res.limitations
+
+    def invalid_hq_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "stock2.finance.sina.com.cn":
+            return httpx.Response(
+                200,
+                text='var _rwb=([{"date":"2026-12-18","open":"3690","high":"3700","low":"3650","close":"3658"}]);',
+            )
+        hq = 'var hq_str_hf_XAU="3658.02,0,3658,3658.4,3700,3650,05:54:00,3690,3690,0,0,0,0000-00-00,伦敦金";\n'
+        return httpx.Response(200, content=hq.encode("gb18030"))
+
+    res_hq = asyncio.run(
+        phase2_fetch(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="ext_global_commodity",
+                parameters={"dataset": "commodity_spot", "asset": "XAUUSD", "limit": 5},
+            ),
+            transport=httpx.MockTransport(invalid_hq_handler),
+        )
+    )
+    assert res_hq.status == "snapshot"
+    assert len(res_hq.rows) == 1
+    assert res_hq.rows[0]["realtime"] is False
+
+    def tail_fred_handler(request: httpx.Request) -> httpx.Response:
+        csv_body = (
+            "observation_date,DCOILWTICO\n1986-01-02,25.56\n2026-12-14,79.19\n2026-12-15,77.73\n"
+        )
+        return httpx.Response(200, text=csv_body)
+
+    res_fred = asyncio.run(
+        phase2_fetch(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="ext_global_commodity",
+                parameters={"dataset": "fred_commodity", "indicator": "CRUDE_WTI", "limit": 2},
+            ),
+            transport=httpx.MockTransport(tail_fred_handler),
+        )
+    )
+    assert res_fred.status == "snapshot"
+    assert [r["observation_date"] for r in res_fred.rows] == ["2026-12-14", "2026-12-15"]

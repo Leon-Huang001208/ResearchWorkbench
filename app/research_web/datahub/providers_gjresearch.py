@@ -696,12 +696,16 @@ async def fetch(
             return await fetch_derivatives(query, result, read_table)
         if (query.capability == "market_bars" and query.parameters.get("asset_type") == "bond") or (
             query.capability == "bond_data"
+            and not query.parameters.get("question")
             and query.parameters.get("dataset", "bond_market_data")
             in {"bond_market_data", "bond_basicinfo", "convertible_bond"}
         ):
-            from .gjresearch_derivatives import fetch_bond
+            from .gjresearch_derivatives import fetch_bond, is_cn_exchange_bond_code
 
-            return await fetch_bond(query, result, read_table)
+            if query.capability == "market_bars" or is_cn_exchange_bond_code(
+                query.parameters.get("asset") or query.parameters.get("code")
+            ):
+                return await fetch_bond(query, result, read_table)
 
         asset = str(query.parameters.get("asset", "")).strip().upper()
         hk = asset.endswith(".HK") or bool(
