@@ -479,6 +479,76 @@ def _query_gold_timing(
     return rows, f"mysql://goldtiming/{tbl}", {"dataset": "gold_timing", "view": view}
 
 
+def _query_gold_spot_kline(
+    cursor: Any, params: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
+    from .providers_public_phase2 import resolve_global_commodity
+
+    raw_asset = params.get("asset") or "XAUUSD"
+    resolved = resolve_global_commodity(raw_asset)
+    if resolved is None or resolved[0] != "XAUUSD":
+        raise ProviderError("mysql_commodity_spot_unsupported")
+    limit = _parse_limit(params.get("limit"), default=200)
+    start_date = _normalize_iso_date(params.get("start_date"))
+    end_date = _normalize_iso_date(params.get("end_date"))
+    clauses: list[str] = []
+    values: list[Any] = []
+    if start_date:
+        clauses.append("bar_date >= %s")
+        values.append(start_date)
+    if end_date:
+        clauses.append("bar_date <= %s")
+        values.append(end_date)
+    sql = "SELECT bar_date, bid_open, bid_high, bid_low, bid_close FROM `goldtiming`.`gold`"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY bar_date DESC LIMIT %s"
+    values.append(limit)
+    cursor.execute(sql, values)
+    raw_rows = _serialize_rows(cursor.fetchall())
+    normalized: list[dict[str, Any]] = []
+    for row in reversed(raw_rows):
+        day = str(row.get("bar_date") or "")[:10]
+        close_val = row.get("bid_close")
+        if not day or close_val is None:
+            continue
+        close_f = float(close_val)
+        open_f = float(row["bid_open"]) if row.get("bid_open") is not None else close_f
+        high_f = float(row["bid_high"]) if row.get("bid_high") is not None else close_f
+        low_f = float(row["bid_low"]) if row.get("bid_low") is not None else close_f
+        normalized.append(
+            {
+                **row,
+                "asset": "XAUUSD",
+                "code": "XAUUSD",
+                "name": "伦敦金现 (XAU/USD)",
+                "date": day,
+                "trade_date": day,
+                "open": open_f,
+                "high": high_f,
+                "low": low_f,
+                "close": close_f,
+                "price": close_f,
+                "currency": "USD",
+                "unit": "USD/盎司",
+                "exchange": "LBMA/OTC",
+                "realtime": False,
+            }
+        )
+    return (
+        normalized,
+        "mysql://goldtiming/gold",
+        {
+            "dataset": "commodity_spot",
+            "asset": "XAUUSD",
+            "currency": "USD",
+            "unit": "USD/盎司",
+            "source_table": "goldtiming.gold",
+            "realtime": False,
+        },
+    )
+
+
 def _query_quant_papers(
     cursor: Any, params: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
@@ -592,17 +662,26 @@ def _execute_quant_sync(query: BusinessQuery, configuration: Any, password: str)
         "cne6_risk": _query_cne6_risk,
         "ai_scores": _query_ai_scores,
         "gold_timing": _query_gold_timing,
+        "commodity_spot": _query_gold_spot_kline,
         "quant_papers": _query_quant_papers,
     }
     handler = dispatch.get(dataset)
     if handler is None:
         raise ProviderError("unsupported_dataset")
+    if dataset == "commodity_spot" and (
+        query.as_of is not None or query.purpose == "backtest" or query.required_semantics
+    ):
+        raise ProviderError("mysql_historical_semantics_unverified")
 
     connection = _connect(configuration, password)
     result = Result(
         source_url="mysql://",
         provider_id="mysql",
-        limitations=["tls_certificate_unverified", "read_only_index_enforced"],
+        limitations=[
+            "tls_certificate_unverified",
+            "read_only_index_enforced",
+            *(["historical_pit_not_verified"] if dataset == "commodity_spot" else []),
+        ],
     )
     try:
         with connection.cursor() as cursor:
@@ -620,8 +699,17 @@ def _execute_quant_sync(query: BusinessQuery, configuration: Any, password: str)
             result.pages_fetched = 1
             result.pagination_complete = True
             result.source_url = source_url
-            result.status = "complete" if rows else "empty"
-            result.metadata = {**meta, "row_count": len(rows)}
+            if dataset == "commodity_spot":
+                result.status = "snapshot" if rows else "empty"
+                result.metadata = {
+                    **meta,
+                    "row_count": len(rows),
+                    "historical_point_in_time": False,
+                    "formal_backtest_eligible": False,
+                }
+            else:
+                result.status = "complete" if rows else "empty"
+                result.metadata = {**meta, "row_count": len(rows)}
             log.info(
                 "datahub_quant_mysql_query_completed",
                 dataset=dataset,

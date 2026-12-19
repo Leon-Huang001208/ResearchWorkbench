@@ -103,7 +103,7 @@ DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "zhiqiu_transcript": frozenset({"search_research"}),
     "zhiqiu_wechat": frozenset({"search_research", "search_news"}),
     "ext_eastmoney": frozenset({"company_profile"}),
-    "mysql": frozenset({"database_schema", "table_query", "quant_factor_data"}),
+    "mysql": frozenset({"database_schema", "table_query", "quant_factor_data", "derivatives_data"}),
     "gsdatabase": frozenset({"quant_factor_data"}),
     "tushare": frozenset({"search_assets", "trading_calendar", "market_bars", "financials"}),
     "tavily": frozenset({"search_web"}),
@@ -369,6 +369,13 @@ def resolve(
     elif overseas:
         ordered = [query.source]
     if (
+        query.capability == "market_bars"
+        and query.parameters.get("asset_type") == "bond"
+        and query.source == "auto"
+        and "ext_gjresearch" in ordered
+    ):
+        ordered = ["ext_gjresearch", *(sid for sid in ordered if sid != "ext_gjresearch")]
+    if (
         query.capability in {"company_profile", "search_assets", "market_snapshot", "index_data"}
         and query.source != "ext_gjresearch"
     ):
@@ -423,7 +430,24 @@ def resolve(
                 and query.parameters.get("adjustment") == "none"
                 and query.parameters.get("frequency") in {"1d", "daily", "day"}
             )
-            if not reviewed_raw_bars:
+            reviewed_bond_bars = (
+                query.capability == "market_bars"
+                and query.parameters.get("asset_type") == "bond"
+                and query.parameters.get("adjustment") == "none"
+                and query.parameters.get("frequency") in {"1d", "daily", "day"}
+                and source_id in {"ext_gjresearch", "tinysoft"}
+            )
+            from .providers_public_phase2 import resolve_global_commodity
+
+            gold_resolved = resolve_global_commodity(query.parameters.get("asset"))
+            reviewed_gold_spot = (
+                query.capability == "derivatives_data"
+                and query.parameters.get("dataset") == "commodity_spot"
+                and gold_resolved is not None
+                and gold_resolved[0] == "XAUUSD"
+                and source_id in {"ext_global_commodity", "mysql"}
+            )
+            if not (reviewed_raw_bars or reviewed_bond_bars or reviewed_gold_spot):
                 reason = "data_not_equivalent"
         if reason is None and source_id == "ext_finance_mcp" and query.capability == "market_bars":
             from .providers_finance_market import validate_supported_query as validate_finance_query

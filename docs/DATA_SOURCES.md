@@ -1,5 +1,10 @@
 # 数据源清单
 
+2026-12-19（商品、衍生品与债券实盘核验，macOS）：
+- **国际贵金属与大宗商品现货/基准（`ext_global_commodity`, `dataset=commodity_spot`）**：经免密钥公开新浪财经端点（`stock2.finance.sina.com.cn/.../GlobalFuturesService.getGlobalFuturesDailyKLine` 日 K + `hq.sinajs.cn/list=hf_*` 最新报价，白名单主机、禁止重定向、回测 PIT 拒绝）接入 8 个国际基准：`XAUUSD`（伦敦金现，`hf_XAU`，`2026-12-18` 收 `3658.02 USD/盎司`）、`XAGUSD`（伦敦银现，`hf_XAG`，`42.91 USD/盎司`）、`WTI`（纽约原油，`hf_CL`，`81.103 USD/桶`）、`BRENT`（布伦特原油，`hf_OIL`，`88.33 USD/桶`）、`LMECU`（LME 伦铜，`hf_CAD`，`11968.77 USD/吨`）及 COMEX 黄金/白银/美铜（`COMEXGC`/`COMEXSI`/`COMEXHG`），对周末凌晨盘后镜像报价合并至周五交易日不生成周六假 K 线；`XAUUSD` 另保留华源金工 MySQL `goldtiming.gold`（`2026-12-18` `bid_close=3657.095 USD`）作为备用与显式 `source=mysql` 入口。
+- **国金上金所现货、期货主力连续与可转债（`ext_gjresearch`）**：由 `gjresearch_derivatives.py` 改用显式字段白名单与索引 `filters` 实测直达 `2026-12-18`——上金所现货 `cn_gold_spot_daily_price`（`sgeAu9999` `792.82`、`sgeAu(T+D)` `792.68`、`sgeSHAU` `792.56`、`sgePt9995` `327.28` 元/克；该表不含 `sgeAg(T+D)`，白银由 `XAGUSD` 与 `AG0` 承接）；16 品种期货主力连续（`FS_TYPE=3`：`shfAU`..`gfeLC`、`cfeIF`..`cfeIM` 走 `cn_futures_index_daily_price` `INDEX_CODE` 键、`cfeTL`..`cfeTS` 走 `cn_futures_daily_price_bond`）；在市可转债 `cn_bond_daily_price` 与 `cn_bond_description`（小写 `sh`/`sz` 前缀，如 `113052.SH` 兴业转债 `110.823`、`127045.SZ` 牧原转债 `109.145`）。
+- **`get_commodity_fundamentals`（`ext_global_commodity`）**：默认切至免密钥 FRED CSV（`dataset=fred_commodity`，`CRUDE_WTI` → `DCOILWTICO` 单次实测 HTTP 200，突发连发可能触发上游 `http_403` 限流）；显式 `worldbank_pink_sheet`（`CRUDE_BRENT` 实测上游 `http_502`）与 `cftc_disaggregated`（实测上游 `http_403`）继续保留并如实透传上游失败码，不伪报可用。
+
 2026-12-19 增核[十三项恒生价格指数](overseas-indices.md#恒生价格指数别名)。官方香港组 560 项中共 17 项身份与国金明确对应。行情、成分、权重分别计证。
 
 七项早期仅有收盘价，已核对[完整日线起点和行数](overseas-indices.md#恒生价格指数别名)。

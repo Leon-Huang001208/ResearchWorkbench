@@ -1082,16 +1082,32 @@ class OptionChain(TaskArguments):
 
 
 class CommoditySpot(TaskArguments):
-    asset: str | None = Field(default=None, max_length=64, description="大宗商品或黄金现货代码。")
+    asset: str | None = Field(
+        default=None,
+        max_length=64,
+        description="大宗商品或黄金现货代码（如 XAUUSD/XAGUSD/WTI/BRENT/LMECU/AU9999/AUTD/SHAU/PT9995）。",
+    )
+    source: Literal["auto", "ext_global_commodity", "ext_gjresearch", "mysql"] = Field(
+        default="auto",
+        description="auto=按品种自动路由（国际现货走公开源、伦敦金现可回退华源MySQL、上金所走国金）；也可显式指定来源。",
+    )
     start_date: str | None = None
     end_date: str | None = None
     limit: int = Field(default=200, ge=1, le=500)
 
 
 class CommodityFundamentals(TaskArguments):
-    dataset: Literal["worldbank_pink_sheet", "cftc_disaggregated"] = "worldbank_pink_sheet"
+    dataset: Literal["fred_commodity", "worldbank_pink_sheet", "cftc_disaggregated"] = (
+        "fred_commodity"
+    )
     commodity: str | None = Field(default=None, max_length=64, description="商品名称或代码。")
-    indicator: str | None = Field(default=None, max_length=64, description="官方指标编号。")
+    indicator: str | None = Field(
+        default=None,
+        max_length=64,
+        description="官方指标编号（如 CRUDE_BRENT/CRUDE_WTI/COPPER/IRON_ORE 或 FRED 序列号）。",
+    )
+    start_date: str | None = None
+    end_date: str | None = None
     limit: int = Field(default=100, ge=1, le=500)
 
 
@@ -1775,7 +1791,10 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
         return sorted(candidates)
 
     if tool_name == "search_assets":
-        return sorted(capability_sources("search_assets") | capability_sources("derivatives_data"))
+        return sorted(
+            capability_sources("search_assets")
+            | (capability_sources("derivatives_data") - {"mysql"})
+        )
 
     if tool_name == "get_stock_kline":
         candidates = capability_sources("market_bars") | {
@@ -1851,6 +1870,11 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
 
     if tool_name == "get_bond_market_data":
         return sorted(capability_sources("bond_data") | capability_sources("market_bars"))
+
+    if task.capability == "derivatives_data":
+        if tool_name == "get_commodity_spot":
+            return sorted(capability_sources("derivatives_data"))
+        return sorted(capability_sources("derivatives_data") - {"mysql"})
 
     if task.capability == "quant_factor_data":
         return sorted(capability_sources("quant_factor_data") & {"mysql", "gsdatabase"})
@@ -3162,7 +3186,8 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             comm_params = {
                 key: value
                 for key, value in values.items()
-                if key in {"dataset", "commodity", "indicator", "limit"} and value is not None
+                if key in {"dataset", "commodity", "indicator", "start_date", "end_date", "limit"}
+                and value is not None
             }
             return request_id, BusinessQuery(
                 capability="derivatives_data",
@@ -3194,6 +3219,29 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
             and value is not None
         }
         deriv_params["dataset"] = dataset_map[name]
+        if name == "get_commodity_spot":
+            from .providers_public_phase2 import resolve_global_commodity
+
+            explicit_src = str(values.get("source") or "auto").strip()
+            spot_asset = deriv_params.get("asset") or deriv_params.get("code")
+            resolved_global = resolve_global_commodity(spot_asset)
+            if resolved_global is not None:
+                deriv_params["asset"] = resolved_global[0]
+            if explicit_src != "auto":
+                spot_source = explicit_src
+                allow_fb = False
+            elif resolved_global is not None:
+                spot_source = "ext_global_commodity"
+                allow_fb = resolved_global[0] == "XAUUSD"
+            else:
+                spot_source = "ext_gjresearch"
+                allow_fb = False
+            return request_id, BusinessQuery(
+                capability="derivatives_data",
+                source=spot_source,
+                allow_fallback=allow_fb,
+                parameters=deriv_params,
+            )
         return request_id, BusinessQuery(
             capability="derivatives_data",
             source="ext_gjresearch",

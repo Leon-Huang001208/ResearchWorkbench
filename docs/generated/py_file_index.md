@@ -5100,6 +5100,40 @@ Functions:
   - No provider query is fabricated: this is a stored-evidence snapshot kind.
 
 
+## `app/research_web/datahub/gjresearch_derivatives.py`
+
+Module docstring:
+> Read authorized GJ-Research SGE precious-metal spot, domestic futures, and exchange bond data.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `gjresearch_equities`
+- `providers`
+- `re`
+- `typing`
+
+Functions:
+- `_compact_date`
+- `_iso_date`
+- `_default_date_window`
+- `resolve_sge_spot`
+  - Return (canonical_symbol, gj_spot_code, display_name, price_unit).
+- `resolve_futures_contract`
+  - Return (canonical_symbol, gj_code, table, code_col, display_name).
+- `_futures_table_and_col`
+- `is_cn_exchange_bond_code`
+- `normalize_cn_bond_code`
+  - Return (canonical_symbol, gj_bond_code), e.g. ('113052.SH', 'sh113052').
+- `_bounded_limit`
+- `_build_table_args`
+- `fetch_derivatives`
+  - Fetch SGE precious-metal spot or domestic futures daily bars with indexed filters.
+- `fetch_bond`
+  - Fetch domestic exchange bond daily bars, basic info, or convertible bond valuation.
+
+
 ## `app/research_web/datahub/gjresearch_equities.py`
 
 Module docstring:
@@ -6283,6 +6317,7 @@ Imports:
 - `httpx`
 - `io`
 - `json`
+- `math`
 - `providers`
 - `re`
 - `typing`
@@ -6290,10 +6325,18 @@ Imports:
 - `xml.etree.ElementTree`
 
 Functions:
+- `resolve_global_commodity`
+  - Resolve a canonical global commodity symbol or alias -> (canonical, sina_sym, name, unit, exchange, currency).
+- `is_global_commodity_symbol`
 - `normalize_cik`
 - `validate_public_https_url`
 - `_parse_rss_xml`
 - `_parse_csv_rows`
+- `_safe_float`
+- `_parse_sina_daily_jsonp`
+- `_validate_iso_date`
+- `_parse_sina_hf_quote`
+- `_fetch_global_commodity_spot`
 - `_build_request`
 - `fetch`
   - Fetch bounded read-only data from allowlisted keyless public sources.
@@ -6328,6 +6371,7 @@ Functions:
 - `_query_ai_scores`
 - `_read_ai_scores`
 - `_query_gold_timing`
+- `_query_gold_spot_kline`
 - `_query_quant_papers`
 - `_execute_quant_sync`
 - `fetch`
