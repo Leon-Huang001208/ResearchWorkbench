@@ -55,21 +55,39 @@ DEFAULT_UNIFIED_LAKE_ROOT = Path("/Volumes/WorkDisk/Data/RWB/a_share_research_la
 
 _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
     "baostock": "baostock",
+    "baostock_gap_backfill": "baostock",
     "akshare": "akshare",
     "akshare_sina_bj": "akshare",
     "akshare_sina_etf": "akshare",
+    "akshare_sina_etf_daily": "akshare",
+    "akshare_sina_etf_category": "akshare",
     "akshare_sina": "akshare",
     "akshare_sina_fut": "akshare",
+    "akshare_futures_main_sina": "akshare",
     "akshare_sw": "akshare",
+    "akshare_sw_daily": "akshare",
     "akshare_em": "akshare",
     "akshare_em_lhb": "akshare",
     "akshare_macro": "akshare",
     "akshare_bond_zh_us": "akshare",
+    "akshare_bond_cb_sina": "akshare",
     "akshare_lpr": "akshare",
+    "akshare_fund_exchange_nav_em": "eastmoney_fund",
+    "sina_market_center_daily": "akshare",
+    "sina_hk_market_center": "akshare",
+    "sina_us_category": "akshare",
+    "sina_global_futures": "akshare",
+    "tencent_fqkline": "akshare",
+    "tencent_fqkline_bj": "akshare",
+    "tencent_fqkline_overseas": "akshare",
     "wind": "wind",
     "tinysoft": "tinysoft",
     "ext_finance_mcp": "ext_finance_mcp",
 }
+
+_GLOBAL_COMMODITY_LAKE_SYMBOLS: frozenset[str] = frozenset(
+    {"XAUUSD", "XAGUSD", "BRENT", "LMECU", "WTI", "GC.CMX", "COMEXSI"}
+)
 
 
 @dataclass(frozen=True)
@@ -393,7 +411,10 @@ class LocalDataReader:
         if lake_root is not None:
             self.lake_root: Path | None = Path(os.path.abspath(os.path.expanduser(str(lake_root))))
         else:
-            env_lake = os.environ.get("RWB_PIT_LAKE_ROOT", "").strip()
+            env_lake = (
+                os.environ.get("RWB_PIT_LAKE_ROOT", "").strip()
+                or os.environ.get("RWB_RESEARCH_LAKE_ROOT", "").strip()
+            )
             if env_lake:
                 self.lake_root = Path(os.path.abspath(os.path.expanduser(env_lake)))
             elif root is None:
@@ -1454,7 +1475,21 @@ class LocalDataReader:
         as_of_day = as_of_dt.astimezone(_SHANGHAI_TZ).date().isoformat() if as_of_dt else None
 
         # Asset type mapping in bars_daily_raw (unary + forces SQLite to use PRIMARY KEY (symbol, trade_date))
-        if asset_type == "stock":
+        market_code = "CN"
+        currency_code = "CNY"
+        if asset_type == "commodity" or asset in _GLOBAL_COMMODITY_LAKE_SYMBOLS:
+            type_clause = "+asset_type = 'commodity'"
+            market_code = "US"
+            currency_code = "USD"
+        elif asset_type == "hk_stock" or (asset_type == "stock" and asset.endswith(".HK")):
+            type_clause = "+asset_type = 'hk_stock'"
+            market_code = "HK"
+            currency_code = "HKD"
+        elif asset_type == "us_stock" or (asset_type == "stock" and asset.endswith(".US")):
+            type_clause = "+asset_type = 'us_stock'"
+            market_code = "US"
+            currency_code = "USD"
+        elif asset_type == "stock":
             type_clause = "+asset_type = 'stock'"
         elif asset_type == "etf":
             type_clause = "+asset_type = 'etf'"
@@ -1547,7 +1582,7 @@ class LocalDataReader:
         if expected_dates is not None and len(expected_dates) > 0:
             exp_dates = sorted({normalize_date_str(d) for d in expected_dates})
         elif start_d is not None and end_d is not None:
-            exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market="CN")
+            exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market=market_code)
             # Trim days strictly before stock's earliest known listing date in lake
             first_row = conn.execute(
                 "SELECT MIN(trade_date) AS mn FROM bars_daily_raw WHERE symbol = ?",
@@ -1621,14 +1656,14 @@ class LocalDataReader:
         raw_bytes = [canonical_json_bytes(out_rows)]
         fields = (
             dict(_CNY_STOCK_FIELDS)
-            if asset_type == "stock"
+            if (asset_type == "stock" and currency_code == "CNY")
             else {
-                "open": {"unit": "currency_per_share", "currency": "CNY"},
-                "high": {"unit": "currency_per_share", "currency": "CNY"},
-                "low": {"unit": "currency_per_share", "currency": "CNY"},
-                "close": {"unit": "currency_per_share", "currency": "CNY"},
+                "open": {"unit": "currency_per_share", "currency": currency_code},
+                "high": {"unit": "currency_per_share", "currency": currency_code},
+                "low": {"unit": "currency_per_share", "currency": currency_code},
+                "close": {"unit": "currency_per_share", "currency": currency_code},
                 "volume": {"unit": "share", "currency": None},
-                "turnover": {"unit": "currency", "currency": "CNY"},
+                "turnover": {"unit": "currency", "currency": currency_code},
             }
         )
         as_of_val = (
@@ -1880,6 +1915,271 @@ class LocalDataReader:
                 raw_bytes=sum(len(b) for b in raw_bytes),
                 provider_id=mapped_source,
                 metadata=metadata,
+            )
+            return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        if cap == "derivatives_data":
+            raw_asset = str(params.get("asset") or params.get("symbol") or "").strip().upper()
+            if not raw_asset:
+                return None
+            sym = raw_asset if "." in raw_asset else f"{raw_asset}.FUT"
+            start_d = (
+                normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            )
+            end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+            clauses = ["symbol = ?"]
+            sql_params = [sym]
+            if start_d:
+                clauses.append("trade_date >= ?")
+                sql_params.append(start_d)
+            if end_d:
+                clauses.append("trade_date <= ?")
+                sql_params.append(end_d)
+            if as_of_day is not None:
+                clauses.append("available_at <= ?")
+                sql_params.append(as_of_day)
+            try:
+                rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, trade_date, contract_type, open, high, low, close, settle,
+                           volume, open_interest, amount, pct_chg, available_at, pit_basis, source
+                    FROM derivatives_daily_raw
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY trade_date ASC
+                    """,
+                    sql_params,
+                ).fetchall()
+            except sqlite3.Error:
+                return None
+            if not rows_db:
+                return None
+            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            if exact_source is not None and row_sources != {exact_source}:
+                return None
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
+                return None
+            mapped_source = (
+                exact_source
+                if exact_source is not None
+                else _map_lake_source(str(rows_db[-1]["source"]))
+            )
+            out_rows = [
+                {
+                    "asset": str(r["symbol"]),
+                    "date": str(r["trade_date"]),
+                    "contract_type": str(r["contract_type"]),
+                    "open": r["open"],
+                    "high": r["high"],
+                    "low": r["low"],
+                    "close": r["close"],
+                    "settle": r["settle"],
+                    "volume": r["volume"],
+                    "open_interest": r["open_interest"],
+                    "turnover": r["amount"],
+                    "pct_chg": r["pct_chg"],
+                }
+                for r in rows_db
+            ]
+            raw_bytes = [canonical_json_bytes(out_rows)]
+            res = providers.Result(
+                rows=out_rows,
+                raw=raw_bytes,
+                source_url=f"unified-lake://derivatives_daily_raw/{mapped_source}",
+                status="complete",
+                pages_fetched=1,
+                provider_total=len(out_rows),
+                pagination_complete=True,
+                fields={},
+                as_of=max((str(r["trade_date"]) for r in rows_db), default=None),
+                raw_bytes=sum(len(b) for b in raw_bytes),
+                provider_id=mapped_source,
+                metadata={
+                    "local_store_hit": True,
+                    "unified_lake_hit": True,
+                    "local_store_dataset_id": "unified_lake.derivatives_daily_raw",
+                    "availability_basis": str(rows_db[0]["pit_basis"] or "exchange_close"),
+                    "historical_point_in_time": True,
+                    "quality_accepted": True,
+                },
+            )
+            return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        if cap == "bond_data":
+            raw_asset = str(params.get("asset") or params.get("code") or "").strip().upper()
+            if not raw_asset:
+                return None
+            candidates = [raw_asset]
+            if "." not in raw_asset and len(raw_asset) == 6 and raw_asset.isdigit():
+                candidates.extend([f"{raw_asset}.SH", f"{raw_asset}.SZ", f"{raw_asset}.BJ"])
+            start_d = (
+                normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            )
+            end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+            placeholders = ",".join("?" for _ in candidates)
+            clauses = [f"symbol IN ({placeholders})"]
+            sql_params = list(candidates)
+            if start_d:
+                clauses.append("trade_date >= ?")
+                sql_params.append(start_d)
+            if end_d:
+                clauses.append("trade_date <= ?")
+                sql_params.append(end_d)
+            if as_of_day is not None:
+                clauses.append("available_at <= ?")
+                sql_params.append(as_of_day)
+            try:
+                rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, trade_date, bond_type, open, high, low, close,
+                           clean_price, dirty_price, ytm, volume, amount,
+                           conv_premium_pct, available_at, pit_basis, source
+                    FROM bond_daily_raw
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY trade_date ASC
+                    """,
+                    sql_params,
+                ).fetchall()
+            except sqlite3.Error:
+                return None
+            if not rows_db:
+                return None
+            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            if exact_source is not None and row_sources != {exact_source}:
+                return None
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
+                return None
+            mapped_source = (
+                exact_source
+                if exact_source is not None
+                else _map_lake_source(str(rows_db[-1]["source"]))
+            )
+            out_rows = [
+                {
+                    "asset": str(r["symbol"]),
+                    "date": str(r["trade_date"]),
+                    "bond_type": str(r["bond_type"]),
+                    "open": r["open"],
+                    "high": r["high"],
+                    "low": r["low"],
+                    "close": r["close"],
+                    "clean_price": r["clean_price"],
+                    "dirty_price": r["dirty_price"],
+                    "ytm": r["ytm"],
+                    "volume": r["volume"],
+                    "turnover": r["amount"],
+                    "conv_premium_pct": r["conv_premium_pct"],
+                }
+                for r in rows_db
+            ]
+            raw_bytes = [canonical_json_bytes(out_rows)]
+            res = providers.Result(
+                rows=out_rows,
+                raw=raw_bytes,
+                source_url=f"unified-lake://bond_daily_raw/{mapped_source}",
+                status="complete",
+                pages_fetched=1,
+                provider_total=len(out_rows),
+                pagination_complete=True,
+                fields={},
+                as_of=max((str(r["trade_date"]) for r in rows_db), default=None),
+                raw_bytes=sum(len(b) for b in raw_bytes),
+                provider_id=mapped_source,
+                metadata={
+                    "local_store_hit": True,
+                    "unified_lake_hit": True,
+                    "local_store_dataset_id": "unified_lake.bond_daily_raw",
+                    "availability_basis": str(rows_db[0]["pit_basis"] or "exchange_close"),
+                    "historical_point_in_time": True,
+                    "quality_accepted": True,
+                },
+            )
+            return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        if cap == "fund_data":
+            raw_code = str(params.get("code") or params.get("asset") or "").strip().upper()
+            if not raw_code:
+                return None
+            candidates = [raw_code]
+            if "." not in raw_code and len(raw_code) == 6 and raw_code.isdigit():
+                candidates.extend([f"{raw_code}.SH", f"{raw_code}.SZ"])
+            elif "." in raw_code:
+                candidates.append(raw_code.split(".", 1)[0])
+            start_d = (
+                normalize_date_str(params.get("start_date")) if params.get("start_date") else None
+            )
+            end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+            placeholders = ",".join("?" for _ in candidates)
+            clauses = [f"symbol IN ({placeholders})", "record_type = 'nav'"]
+            sql_params = list(candidates)
+            if start_d:
+                clauses.append("business_date >= ?")
+                sql_params.append(start_d)
+            if end_d:
+                clauses.append("business_date <= ?")
+                sql_params.append(end_d)
+            if as_of_day is not None:
+                clauses.append("available_at <= ?")
+                sql_params.append(as_of_day)
+            try:
+                rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, business_date, available_at, pit_basis,
+                           unit_nav, acc_nav, shares, source
+                    FROM fund_records_pit
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY business_date ASC
+                    """,
+                    sql_params,
+                ).fetchall()
+            except sqlite3.Error:
+                return None
+            if not rows_db:
+                return None
+            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            if exact_source is not None and row_sources != {exact_source}:
+                return None
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
+                return None
+            mapped_source = (
+                exact_source
+                if exact_source is not None
+                else _map_lake_source(str(rows_db[-1]["source"]))
+            )
+            out_rows = [
+                {
+                    "code": str(r["symbol"]).split(".", 1)[0],
+                    "asset": str(r["symbol"]),
+                    "date": str(r["business_date"]),
+                    "unit_nav": r["unit_nav"],
+                    "acc_nav": r["acc_nav"],
+                    "shares": r["shares"],
+                }
+                for r in rows_db
+            ]
+            raw_bytes = [canonical_json_bytes(out_rows)]
+            res = providers.Result(
+                rows=out_rows,
+                raw=raw_bytes,
+                source_url=f"unified-lake://fund_records_pit/{mapped_source}",
+                status="complete",
+                pages_fetched=1,
+                provider_total=len(out_rows),
+                pagination_complete=True,
+                fields={
+                    "unit_nav": {"unit": "currency/share", "currency": "CNY"},
+                    "acc_nav": {"unit": "currency/share", "currency": "CNY"},
+                },
+                as_of=max((str(r["business_date"]) for r in rows_db), default=None),
+                raw_bytes=sum(len(b) for b in raw_bytes),
+                provider_id=mapped_source,
+                metadata={
+                    "local_store_hit": True,
+                    "unified_lake_hit": True,
+                    "local_store_dataset_id": "unified_lake.fund_records_pit",
+                    "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
+                    "historical_point_in_time": True,
+                    "quality_accepted": True,
+                },
             )
             return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
 

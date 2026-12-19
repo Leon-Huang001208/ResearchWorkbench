@@ -904,3 +904,7 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 
 <!-- sync-note 2026-12-18-tushare-tavily-bocha: 新增纯 HTTP `providers_tushare.py`（`search_assets`、`trading_calendar`、`market_bars`、`financials` 及探活）与 `providers_web_search.py`（`bocha` 博查搜索与 `tavily` 接入 `search_web` 及探活），同步接入 `catalog.py`、`connections.py`、`connection_center.py`、`broker.py` 与 `providers.py`，零新增第三方依赖。 -->
 <!-- sync-note 2026-12-19-mysql-spot-route: 修复 `providers.py` 中 `capability == "derivatives_data"` 路由截胡 `source == "mysql"` 的顺序缺陷（收窄为 `query.source != "mysql"`），确保 `XAUUSD` 显式指定 `mysql` 或由 `ext_global_commodity` 回退 `mysql` 时准确进入 `providers_quant_mysql.fetch`，不改变既有安全与目录契约。 -->
+
+## 统一 PIT 研究湖多资产优先直读（2026-12-19）
+
+`app/research_web/local_store/reader.py` 的 `LocalDataReader` 已扩展对 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（兼容 `RWB_PIT_LAKE_ROOT` 与 `RWB_RESEARCH_LAKE_ROOT`）的多资产只读直读：除 A 股/ETF/指数/交易日历/财报外，新增港股（`hk_stock`）、美股（`us_stock`）、国际商品（`XAUUSD`/`XAGUSD`/`BRENT`/`LMECU`/`WTI`/`GC.CMX`/`COMEXSI`）、国内期货主连（`derivatives_data`）、可转债与债券（`bond_data`）以及场内 ETF 净值（`fund_data`），全部遵循既有 `_authorize_query` 与 `as_of` PIT 门禁。

@@ -516,3 +516,5 @@ Git管理面新增 closeout-recover：默认预览不fetch；执行绑定预览�
 - 2026-12-18：`scripts/rwb_data_bridge.py` 升级至 `v2.6.1`，`_sync_venv_dependencies` 支持从鉴权端点 `/api/server/data-bridge/cjpy.whl` 下载并校验 SHA-256 后离线安装天软 `cjpy`（`--no-index --no-deps`），`LocalExecutor` 新增 `bridge.prefs.pick_dir` 调用系统原生文件夹选择弹窗回填本地研报目录（拒绝符号链接），并中文化 Wind / 天软诊断提示文案。
 - 2026-12-18：`scripts/rwb_data_bridge.py` 升级至 `v2.6.2`，`_sync_venv_dependencies` 新增 `_filter_missing_packages` 增量探测已导入模块，跳过已存在的 `required_packages` / `optional_packages` 且安装缺失包时不强制 `-U` 全量升级传递依赖，避免远程自更新触发网关超时。
 - 2026-12-18：`scripts/rwb_data_bridge.py` 补齐 `bocha`（博查搜索）凭据配置与 `tushare` / `tavily` / `bocha` 纯 HTTP 本机探测、探活与查询执行，移除 `tushare` 对第三方 Python SDK 的依赖门槛。
+
+- 2026-12-19：`scripts/pit_lake_schedule.py` 在 `run_pre_market` 接入海外港美股与国际商品增量（`research_engine/ingest/multi_asset_sync.py`），`daily_post_close` 同步执行 A 股缺口自动回补、16 个期货主连/现货、全量 ETF/净值与活跃可转债增量。

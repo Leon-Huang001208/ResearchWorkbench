@@ -31565,7 +31565,7 @@ Functions:
 - `run_intraday_l0`
   - Tier 1 (0 Token): Check open trade_decision_journal positions against latest stop-loss & veto flags.
 - `run_pre_market`
-  - Trading-day 08:30 pre-market overnight briefing & opportunity radar.
+  - Trading-day 08:30 pre-market overnight overseas sync, briefing & opportunity radar.
 - `run_midday_brief`
   - Trading-day 11:35 midday live pulse & stop-loss safety check.
 - `run_daily_post_close`
