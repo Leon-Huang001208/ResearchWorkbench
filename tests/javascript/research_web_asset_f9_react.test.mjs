@@ -1578,3 +1578,24 @@ test('React F9 shows old HK stock membership and requests removal only in the se
     assert.equal(items[0].items[0].asset, '9988.HK');
   });
 });
+
+test('expired Guojin index shows a dated historical close and historical constituents', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'HSSCYCI.HI';
+    const assetType = 'index';
+    const snapshot = { symbol, assetType, quote: { date: '2026-08-13', close: 4456.98, open: 4470, yclose: 4474.32, currency: 'CNY' },
+      quoteMeta: { frequency: 'daily' }, profile: { discontinued: true, end_date: '2026-08-14', INDEX_CODE: 'hiHSSCYCI', SYMBOL_CODE: 'HSSCYCI', EXPIRE_DATE: '20260814' },
+      indexMembers: [{ source_asset: 'hk0700', asset: '00700.HK', effective_from: '2024-01-01' }] };
+    for (const mode of ['f5', 'f9']) {
+      handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot, activeTab: 'materials' }) });
+      await flush();
+      assert.match(container.querySelector('.rwb-f9-stamp').textContent, /末值 2026-08-13.*已停编 2026-08-14/);
+      assert.doesNotMatch(container.textContent, /最新点位|今开|昨收|日线非实时|当前成分/);
+      if (mode === 'f9') {
+        assert.match(container.textContent, /历史成分.*1 项/);
+        assert.doesNotMatch(container.textContent, /INDEX_CODE|SYMBOL_CODE|EXPIRE_DATE/);
+        assert.match(container.textContent, /终止日期2026-08-14/);
+      }
+    }
+  });
+});

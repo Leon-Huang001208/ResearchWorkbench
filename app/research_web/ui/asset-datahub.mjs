@@ -473,6 +473,19 @@ function indexRetirement(row) {
   return { discontinued: true, ...(row.end_date ? { end_date: row.end_date } : {}) };
 }
 
+// Guojin publishes compact termination dates in both directory and basic-info rows.
+function indexExpiry(symbol, row, provider) {
+  if (!symbol.endsWith('.HI') || row?.asset !== symbol || provider !== 'ext_gjresearch') return {};
+  const code = symbol.slice(0, -3);
+  if ((row.provider_code ?? row.INDEX_CODE) !== `hi${code}` || (row.code ?? row.SYMBOL_CODE) !== code) return {};
+  const day = raw => typeof raw === 'string' && /^\d{8}$/.test(raw)
+    ? exchangeDay('HK', `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6)}`) : '';
+  const end = day(row.expire_date ?? row.EXPIRE_DATE);
+  const start = row.listed_date ?? row.LIST_DATE;
+  if (!end || (start && (!day(start) || end < day(start))) || end >= exchangeDay('HK', new Date().toISOString())) return {};
+  return { discontinued: true, end_date: end };
+}
+
 // Partial sessions belong to the quote only, never to the closed history.
 function indexSessionFields(symbol, row, date) {
   if (!overseasMarket(symbol)) return {};
@@ -1574,7 +1587,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
-        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
+        if (match) {
+          const profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
+          delete profile.discontinued;
+          delete profile.end_date;
+          entry.profile = { ...profile, ...indexExpiry(symbol, match, match.provider), ...indexRetirement(match) };
+        }
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -2364,7 +2382,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         callTool('get_index_constituents', { index: symbol, page: 1, page_size: 500 }, options),
       ]);
       if (!isCurrent()) return;
-      if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
+      if (profile.status === 'fulfilled' && profile.value.ok && profile.value.rows.length === 1) {
+        const row = profile.value.rows[0];
+        entry.profile = { ...entry.profile, ...row, ...indexExpiry(symbol, row, profile.value.provider) };
+      }
       entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
       if (entry.indexMembers.length) delete entry.errors.indexMembers;
       else entry.errors.indexMembers = '当前来源未提供可核验的成分';

@@ -715,10 +715,10 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
     const priceLabel = market?.retired ? '历史点位' : assetType === 'index' ? '最新点位' : '最新价';
     pushStat(priceLabel, fmtAssetPrice(closeNum), tone);
     if (changePctNum !== null) pushStat('涨跌幅', fmtSigned(changePctNum, '%'), tone);
-    pushStat('今开', fmtAssetPrice(openNum));
-    pushStat('昨收', fmtAssetPrice(ycloseNum));
+    pushStat(market?.retired ? '当日开盘' : '今开', fmtAssetPrice(openNum));
+    pushStat(market?.retired ? '前收' : '昨收', fmtAssetPrice(ycloseNum));
     if (amountNum !== null && amountNum > 0) pushStat('成交额', fmtAmount(amountNum));
-    if (ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
+    if (!market?.retired && ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
     if (maxDdPct !== null) pushStat('近1年最大回撤', `${maxDdPct.toFixed(2)}%`, maxDdPct < 0 ? 'down' : 'flat');
     if (high52 !== null) pushStat('52周高', fmtAssetPrice(high52));
     if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));

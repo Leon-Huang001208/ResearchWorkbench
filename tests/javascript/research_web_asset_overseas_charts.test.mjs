@@ -610,10 +610,15 @@ test('independent overseas index quotes select compatible same-day fields and st
       assert.ok(model.keyStats.some(x => x.label === '历史点位'));
       assert.ok(!model.keyStats.some(x => x.label === '最新点位'));
     }
-    assert.equal(model.keyStats.find(x => x.label === '今开')?.value, open?.toFixed(2));
+    assert.equal(model.keyStats.find(x => x.label === (fields.discontinued ? '当日开盘' : '今开'))?.value, open?.toFixed(2));
     const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data: dh } });
     assert.equal(terminalSnapshot.changePct, pct);
-    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '昨收')?.value, previous?.toFixed(2));
+    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === (fields.discontinued ? '前收' : '昨收'))?.value, previous?.toFixed(2));
+    if (fields.discontinued) {
+      assert.equal(terminalSnapshot.quoteDate, '末值 2026-12-17');
+      assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '当日开盘')?.value, '9.00');
+      assert.ok(!terminalSnapshot.returns.some(x => ['今年来', '近一年'].includes(x.label)));
+    }
   }
 });
 
@@ -1172,4 +1177,41 @@ test('HK index daily readout uses published deltas while weeks and months compar
     assert.ok(html.includes(label) && html.includes(expected));
   }
   assert.equal(bars[2].close, 6509.01);
+});
+
+test('expired Guojin index requires a verified past date and keeps its last trading day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+  for (const [code, price] of [['HSSCYCI', 4456.98], ['HSSCVCI', 4606.38]]) {
+    const asset = `${code}.HI`;
+    const provider = 'ext_gjresearch';
+    const item = { asset, code, market: 'HK', asset_type: 'index', provider, provider_code: `hi${code}`,
+      listed_date: '20210920', expire_date: '20260814', directory_only: true };
+    const profile = { asset, INDEX_CODE: `hi${code}`, SYMBOL_CODE: code, EXPIRE_DATE: '20260814' };
+    let directory = item;
+    let basic = profile;
+    const hub = createAssetDataHubController({ api: {
+      searchAssets: async () => ({ items: [directory] }),
+      request: async path => ({ provider, rows: path.includes('get_index_kline')
+        ? [{ asset, date: '2026-08-14', open: price, high: price, low: price, close: price, currency: 'CNY' }]
+        : path.includes('get_index_profile') ? [basic] : [] }),
+    } });
+    async function load(assetView = 'overview') {
+      await hub.activate({ asset, assetType: 'index', assetView }, { refresh: true });
+      return overseasQuoteInfo(hub.state.data);
+    }
+    assert.equal((await load()).status, '已停编 2026-08-14');
+    assert.equal(hub.state.data.quote.price, price);
+    assert.equal(hub.state.data.quote.date, '2026-08-14');
+    assert.doesNotMatch(JSON.stringify(buildF9ViewModel(hub.state.data, asset).keyStats), /今开|昨收|最新点位/);
+    for (const patch of [{ expire_date: '' }, { expire_date: '20260229' }, { expire_date: '20261220' },
+      { expire_date: '20201231' }, { provider: 'other' }, { provider_code: 'hiOTHER' }]) {
+      directory = { ...item, ...patch };
+      assert.equal((await load()).retired, false, JSON.stringify(patch));
+    }
+    directory = { ...item, expire_date: '' };
+    assert.equal((await load('materials')).status, '已停编 2026-08-14');
+    basic = { ...profile, INDEX_CODE: 'hiOTHER' };
+    assert.equal((await load('materials')).retired, false);
+  }
 });
