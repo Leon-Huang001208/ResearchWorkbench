@@ -1334,6 +1334,20 @@ const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function createAssetDataHubController({ api, onChange = () => {}, retryDelaysMs = [350, 750, 1300] } = {}) {
   const cache = new Map();
+  // Directory, quote and basic info resolve independently. Replace each source atomically.
+  const indexProfiles = new WeakMap();
+  function updateIndexProfile(entry, patch) {
+    const parts = { ...indexProfiles.get(entry), ...patch };
+    indexProfiles.set(entry, parts);
+    const { directory, basic, quote } = parts;
+    const profile = { ...directory, ...basic, ...quote };
+    const dates = new Set([directory, basic, quote].map(row => row?.end_date).filter(Boolean));
+    if (dates.size > 1) {
+      delete profile.end_date;
+      delete profile.EXPIRE_DATE;
+    }
+    entry.profile = Object.keys(profile).length ? profile : null;
+  }
   const topicInflight = new Map();
   // OpenBB accepts one request at a time, including the F9 overview.
   let usFinancialQueue = Promise.resolve();
@@ -1588,10 +1602,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
         if (match) {
-          const profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
-          delete profile.discontinued;
-          delete profile.end_date;
-          entry.profile = { ...profile, ...indexExpiry(symbol, match, match.provider), ...indexRetirement(match) };
+          const directory = { SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code,
+            ...indexExpiry(symbol, match, match.provider), ...indexRetirement(match) };
+          if (symbol.endsWith('.HI')) updateIndexProfile(entry, { directory });
+          else entry.profile = { ...entry.profile, ...directory };
         }
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
@@ -1696,7 +1710,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (match) {
             const overseas = overseasMarket(symbol);
             const retirement = indexRetirement(match);
-            if (overseas && retirement.discontinued) entry.profile = { ...entry.profile, ...retirement };
+            if (overseas && retirement.discontinued) {
+              if (symbol.endsWith('.HI')) updateIndexProfile(entry, { quote: retirement });
+              else entry.profile = { ...entry.profile, ...retirement };
+            }
             const provider = overseas ? indexProvider(res.provider, match.source) : res.provider;
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
@@ -2382,10 +2399,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         callTool('get_index_constituents', { index: symbol, page: 1, page_size: 500 }, options),
       ]);
       if (!isCurrent()) return;
-      if (profile.status === 'fulfilled' && profile.value.ok && profile.value.rows.length === 1) {
-        const row = profile.value.rows[0];
-        entry.profile = { ...entry.profile, ...row, ...indexExpiry(symbol, row, profile.value.provider) };
-      }
+      const row = profile.status === 'fulfilled' && profile.value.ok && profile.value.rows.length === 1
+        ? profile.value.rows[0] : null;
+      if (symbol.endsWith('.HI')) {
+        const code = symbol.slice(0, -3);
+        const verified = row?.asset === symbol && profile.value.provider === 'ext_gjresearch'
+          && row.INDEX_CODE === `hi${code}` && row.SYMBOL_CODE === code;
+        if (row && !verified) safeLog('asset_index_profile_identity_mismatch', { status: 'rejected', method: 'get_index_profile' });
+        updateIndexProfile(entry, { basic: verified ? { ...row, ...indexExpiry(symbol, row, profile.value.provider) } : null });
+      } else if (row) entry.profile = { ...entry.profile, ...row };
       entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
       if (entry.indexMembers.length) delete entry.errors.indexMembers;
       else entry.errors.indexMembers = '当前来源未提供可核验的成分';
@@ -2863,6 +2885,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
     const entry = getOrCreateCache(symbol, assetType);
     const needsCore = refresh || !entry.loadedCore || Boolean(entry.klineDegraded);
+    if (needsCore && assetType === 'index' && symbol.endsWith('.HI')) {
+      if (refresh) delete entry.loadedTopics.materials;
+      updateIndexProfile(entry, { directory: null, quote: null, ...(refresh && { basic: null }) });
+    }
     const needsTopic = refresh || !entry.loadedTopics[topic];
 
     state.symbol = symbol;

@@ -1215,3 +1215,43 @@ test('expired Guojin index requires a verified past date and keeps its last trad
     assert.equal((await load('materials')).retired, false);
   }
 });
+
+test('HK retirement refresh merges only current matching evidence in either response order', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+  const asset = 'HSSCYCI.HI';
+  const provider = 'ext_gjresearch';
+  const item = { asset, asset_type: 'index', provider, provider_code: 'hiHSSCYCI', code: 'HSSCYCI', expire_date: '' };
+  const profile = { asset, INDEX_CODE: 'hiHSSCYCI', SYMBOL_CODE: 'HSSCYCI', EXPIRE_DATE: '20260814', COMP_NAME: '正确' };
+  for (const directoryLast of [false, true]) {
+    let items = [item];
+    let basic = profile;
+    const hub = createAssetDataHubController({ api: {
+      searchAssets: async () => {
+        if (directoryLast) await new Promise(resolve => setImmediate(resolve));
+        return { items };
+      },
+      request: async path => ({ provider, rows: path.includes('get_index_kline')
+        ? [{ asset, date: '2026-08-13', open: 10, high: 10, low: 10, close: 10, currency: 'CNY' }]
+        : path.includes('get_index_profile') ? [basic] : [] }),
+    } });
+    async function load() {
+      await hub.activate({ asset, assetType: 'index', assetView: 'materials' }, { refresh: true });
+      return overseasQuoteInfo(hub.state.data);
+    }
+    assert.equal((await load()).status, '已停编 2026-08-14');
+    items = [];
+    basic = { ...profile, EXPIRE_DATE: '' };
+    assert.equal((await load()).retired, false);
+    for (const patch of [{ INDEX_CODE: 'hiOTHER' }, { SYMBOL_CODE: 'OTHER' }, { asset: 'OTHER.HI' }]) {
+      basic = { ...profile, ...patch, COMP_NAME: 'WRONG' };
+      assert.equal((await load()).retired, false);
+      assert.equal(hub.state.data.profile?.COMP_NAME, undefined);
+    }
+    items = [{ ...item, expire_date: '20260813' }];
+    basic = profile;
+    assert.equal((await load()).status, '已停编 日期待核');
+    basic = { ...profile, EXPIRE_DATE: '' };
+    assert.equal((await load()).status, '已停编 2026-08-13');
+  }
+});
