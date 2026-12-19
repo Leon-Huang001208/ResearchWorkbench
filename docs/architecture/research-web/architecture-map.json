@@ -6568,6 +6568,69 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-workflows/{workflow_id}/access-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/access-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-workflows/{workflow_id}/access-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/access-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/collaboration",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/collaboration",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/shares",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/shares",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/shares/{grant_id}/revoke",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/shares/{grant_id}/revoke",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/access-check",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/access-check",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/chapters",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/chapters",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/conflicts",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/conflicts",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/conflicts/{conflict_id}/merge",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/conflicts/{conflict_id}/merge",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
       "declaredPath": "",

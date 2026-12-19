@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .report_workflows import (
+    collaboration_acl,
     editor,
     orchestration,
     production_control,
@@ -957,3 +958,88 @@ def report_run_annotation_update(
     request: Request,
 ):
     return quality_gates.update_annotation(run_id, annotation_id, body, request)
+
+
+ShareGrantPathId = Annotated[str, Path(description="共享授权记录 ID")]
+ConflictPathId = Annotated[str, Path(description="并发合稿冲突记录 ID")]
+
+
+@router.get("/report-workflows/{workflow_id}/access-policy")
+def report_workflow_access_policy_get(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return collaboration_acl.get_workflow_access_policy(workflow_id, request)
+
+
+@router.put("/report-workflows/{workflow_id}/access-policy")
+def report_workflow_access_policy_save(
+    workflow_id: WorkflowPathId,
+    body: collaboration_acl.AccessPolicyUpdate,
+    request: Request,
+):
+    return collaboration_acl.save_workflow_access_policy(workflow_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/collaboration")
+def report_run_collaboration_get(
+    run_id: RunPathId,
+    request: Request,
+):
+    return collaboration_acl.get_run_collaboration(run_id, request)
+
+
+@router.post("/report-runs/{run_id}/shares", status_code=201)
+def report_run_share_create(
+    run_id: RunPathId,
+    body: collaboration_acl.CreateShareGrantRequest,
+    request: Request,
+):
+    return collaboration_acl.create_share_grant(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/shares/{grant_id}/revoke")
+def report_run_share_revoke(
+    run_id: RunPathId,
+    grant_id: ShareGrantPathId,
+    body: collaboration_acl.RevokeShareGrantRequest,
+    request: Request,
+):
+    return collaboration_acl.revoke_share_grant(run_id, grant_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/access-check")
+def report_run_access_check(
+    run_id: RunPathId,
+    body: collaboration_acl.AccessCheckRequest,
+    request: Request,
+):
+    return collaboration_acl.check_run_access(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/chapters", status_code=201)
+def report_run_chapter_upsert(
+    run_id: RunPathId,
+    body: collaboration_acl.UpsertChapterAssignmentRequest,
+    request: Request,
+):
+    return collaboration_acl.upsert_chapter_assignment(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/conflicts", status_code=201)
+def report_run_conflict_create(
+    run_id: RunPathId,
+    body: collaboration_acl.CreateConflictRequest,
+    request: Request,
+):
+    return collaboration_acl.create_conflict(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/conflicts/{conflict_id}/merge")
+def report_run_conflict_merge(
+    run_id: RunPathId,
+    conflict_id: ConflictPathId,
+    body: collaboration_acl.MergeConflictRequest,
+    request: Request,
+):
+    return collaboration_acl.merge_conflict(run_id, conflict_id, body, request)
