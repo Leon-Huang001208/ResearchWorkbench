@@ -52,6 +52,7 @@ export interface ReportObject {
 }
 
 export interface DraftFile {
+  webhook?: {host: string; id: string} | null;
   revision: string;
   run: Period;
   items: ReportObject[];

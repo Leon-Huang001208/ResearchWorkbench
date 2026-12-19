@@ -14774,6 +14774,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `contextlib`
 - `copy`
 - `core.observability`
 - `external_harness`
@@ -14781,6 +14782,7 @@ Imports:
 - `fastapi.responses`
 - `hashlib`
 - `html`
+- `httpx`
 - `json`
 - `models`
 - `office_edits`
@@ -14789,6 +14791,7 @@ Imports:
 - `re`
 - `time`
 - `typing`
+- `urllib.parse`
 - `uuid`
 
 Classes:
@@ -14813,11 +14816,16 @@ Functions:
 - `document`
 - `version`
 - `save_edits`
+- `_editable`
 - `_draft_only`
+- `_project_webhook`
+- `_checked_target`
 - `_paragraph`
 - `assign_agent`
 - `cancel_agent`
 - `next_agent_task`
+- `_assigned_task`
+- `_request_webhook`
 - `apply_agent`
 - `upload_office`
 - `submit`
