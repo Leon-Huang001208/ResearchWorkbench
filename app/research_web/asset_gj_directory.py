@@ -315,6 +315,7 @@ def _normalize(key, row, excluded, *, today=None):
 
 async def load_pages(key, fetch_page, *, tickers=None):
     """Require a contiguous stable total and unique upstream IDs, including excluded rows."""
+    exact = key == "US.stock" and tickers is not None and len(tickers) == 1
     seen = set()
     today = gjresearch_equities.exchange_day(key == "HK.stock") if key.endswith(".stock") else None
     items = {}
@@ -329,7 +330,8 @@ async def load_pages(key, fetch_page, *, tickers=None):
             result.limitations
         ):
             raise _DirectoryDenied("directory_unauthorized")
-        if result.status != "snapshot" or len(result.raw) != 1:
+        empty = exact and not offset and result.status == "empty" and not result.rows
+        if (result.status != "snapshot" and not empty) or len(result.raw) != 1:
             raise ValueError("directory_page_failed")
         payload = providers_gjresearch.extract_mcp_payload(json.loads(result.raw[0]))["result"]
         meta = payload["meta"]
@@ -338,9 +340,11 @@ async def load_pages(key, fetch_page, *, tickers=None):
         if (
             payload.get("table") != TABLES[key][0]
             or type(count) is not int
-            or not 1 <= count <= 150000
+            or not (0 if empty else 1) <= count <= (BATCH if exact else 150000)
+            or (empty and (count != 0 or payload.get("data") != []))
             or (total is not None and total != count)
-            or not 1 <= len(rows) <= BATCH
+            or not (0 if empty else 1) <= len(rows) <= BATCH
+            or (exact and type(meta.get("row_count")) is not int)
             or meta.get("row_count") != len(rows)
             or offset + len(rows) > count
         ):
@@ -348,6 +352,12 @@ async def load_pages(key, fetch_page, *, tickers=None):
         total = count
         pages += 1
         for row in rows:
+            if exact and (
+                not isinstance(row.get("SecuCode"), str)
+                or not row["SecuCode"].isascii()
+                or row["SecuCode"].strip().upper() != tickers[0]
+            ):
+                raise ValueError("directory_filter_mismatch")
             uid = _text(row.get("ID" if key == "US.stock" else "UID"))
             if not uid or uid in seen:
                 raise ValueError("directory_page_duplicate")
@@ -367,13 +377,16 @@ async def load_pages(key, fetch_page, *, tickers=None):
             else:
                 items[asset] = item
         more = len(seen) < total
+        if exact and more and type(meta.get("next_offset")) is not int:
+            raise ValueError("directory_page_gap")
         if meta.get("has_more") is not more or meta.get("next_offset") != (
             len(seen) if more else None
         ):
             raise ValueError("directory_page_gap")
         if not more:
             break
-        if pages >= 320:
+        # A single ticker should fit in one batch. Bound short server-side pages too.
+        if pages >= (4 if exact else 320):
             raise ValueError("directory_page_budget")
     return {
         "items": list(items.values()),
@@ -494,7 +507,27 @@ class GJDirectory(AssetDirectory):
             seen.add(code)
         return rows
 
-    async def _load(self):
+    async def exact_us_snapshot(self, ticker):
+        """Read a single ticker without publishing it as a directory cache."""
+        if self.key != "US.stock" or self.priority or not SYMBOL.fullmatch(ticker):
+            raise ValueError("directory_ticker_invalid")
+        scope = _revision(self.connections, self.key, self.hub)
+        revision = self._fingerprint(create=True, expected_scope=scope)
+        view = self.snapshot(refresh=False)
+        if self.revision != revision:
+            raise PermissionError("directory_authorization_changed")
+        if view["status"] == "ready":
+            view["items"] = [row for row in view["items"] if row["code"] == ticker]
+            return view
+        value = await self._load(ticker=ticker)
+        if self.closed or self._fingerprint(expected_scope=scope) != revision:
+            raise PermissionError("directory_authorization_changed")
+        if value["items"]:
+            self.validate_items(value)
+        value["coverage"]["scope"] = "exact"
+        return dict(value, status="ready", provider=SOURCE)
+
+    async def _load(self, *, ticker=None):
         revision = self.revision
         hub = self.hub
 
@@ -521,9 +554,8 @@ class GJDirectory(AssetDirectory):
                 scope = _revision(self.connections, self.key, hub)
                 try:
                     with _refresh_epoch(self.root.parent, scope):
-                        value = await load_pages(
-                            self.key, page, tickers=US_PRIORITY if self.priority else None
-                        )
+                        tickers = [ticker] if ticker else US_PRIORITY if self.priority else None
+                        value = await load_pages(self.key, page, tickers=tickers)
                 except _DirectoryDenied:
                     if self.revision == revision and scope == _revision(
                         self.connections, self.key, hub
