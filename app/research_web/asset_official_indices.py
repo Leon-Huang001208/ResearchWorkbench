@@ -27,13 +27,69 @@ KNOWN = {
 }
 
 
+# Official code, short name, version and region are independent publisher fields.
+# Listing scopes come from the three methodologies cited in docs/overseas-indices.md.
+REGIONAL = {
+    "01041.00": ("AHXAH", "PI", "chinaah", "cross", ("HK",)),
+    "11041.00": ("AHXAH TRI", "TRI_Grs", "totalreturn", "cross", ("HK",)),
+    "21041.00": ("AHXAH NET TRI", "TRI_Net", "totalreturn", "cross", ("HK",)),
+    "03101.00": ("HSUST", "PI", "hsust", "cross", ("HK", "US")),
+    "13101.00": ("HSUST-TOTAL RETURN", "TRI_Grs", "totalreturn", "cross", ("HK", "US")),
+    "23101.00": ("HSUST-NET TOTAL RETURN", "TRI_Net", "totalreturn", "cross", ("HK", "US")),
+    "03110.00": ("HSUSH", "PI", "hsush", "overseas", ("US",)),
+    "13110.00": ("HSUSH TRI", "TRI_Grs", "totalreturn", "overseas", ("US",)),
+    "23110.00": ("HSUSH NTRI", "TRI_Net", "totalreturn", "overseas", ("US",)),
+}
+
+
+def _regional_items(data):
+    payload = json.loads(data)
+    if str(payload["code"]) != "0":
+        raise ValueError("hsi_directory_failed")
+    items = {}
+    for row in payload["data"]:
+        code = row.get("indexCode")
+        if code not in REGIONAL:
+            continue
+        short, version, series, region, markets = REGIONAL[code]
+        name = row.get("indexName")
+        if (
+            code in items
+            or row.get("indexShortName") != short
+            or row.get("indexType") != version
+            or row.get("indexSeriesCode") != series
+            or row.get("regionId") != region
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
+            raise ValueError("hsi_regional_identity_mismatch")
+        items[code] = {
+            "asset": "HSI" + code.replace(".", "V") + ".HSID",
+            "asset_type": "index",
+            "provider": "hang_seng_indexes",
+            "code": code,
+            "official_code": code,
+            "name": name.strip(),
+            "aliases": [short],
+            "pinyin_abbr": "",
+            "index_type": version,
+            "region_id": region,
+            "market": region.upper(),
+            "search_markets": list(markets),
+            "directory_only": True,
+        }
+    if items.keys() != REGIONAL.keys():
+        raise ValueError("incomplete_hsi_regional_directory")
+    return list(items.values())
+
+
 def _records(market, data):
     if market == "HK":
         payload = json.loads(data)
         if str(payload["code"]) != "0":
             raise ValueError("hsi_directory_failed")
         for row in payload["data"]:
-            if row["regionId"] == "hongkong":
+            if row.get("indexCode") not in REGIONAL and row["regionId"] == "hongkong":
                 code = row["indexCode"]
                 if not re.fullmatch(r"[0-9]{5}\.[0-9]{2}", code):
                     raise ValueError("invalid_hsi_code")
@@ -63,6 +119,8 @@ def _records(market, data):
 
 
 def parse_directory(market, data):
+    if market == "HS":
+        return _regional_items(data)
     items = []
     seen = set()
     for code, name, asset, short, extra in _records(market, data):
@@ -93,9 +151,11 @@ def parse_directory(market, data):
 class OfficialIndices(AssetDirectory):
     """Reuse the account's background refresh, TTL, stale status and redacted load errors."""
 
-    def __init__(self, root, market):
+    def __init__(self, root, market, *, shared=None):
+        self._shared = shared
+        self._pending = None
         self.market = market
-        self.provider = "hang_seng_indexes" if market == "HK" else "nasdaq_directory"
+        self.provider = "nasdaq_directory" if market == "US" else "hang_seng_indexes"
         super().__init__(root, loader=self._load, fingerprint=self._scope)
 
     def _scope(self):
@@ -114,16 +174,30 @@ class OfficialIndices(AssetDirectory):
     def validate_items(value):
         return value["items"]
 
-    async def _load(self):
+    async def _download(self):
         data = bytearray()
         async with (
             httpx.AsyncClient(timeout=12, follow_redirects=False) as client,
-            client.stream("GET", URLS[self.market]) as response,
+            client.stream("GET", URLS["HK" if self.market == "HS" else self.market]) as response,
         ):
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
                 data.extend(chunk)
                 if len(data) > 4 * 1024 * 1024:
                     raise ValueError("index_directory_too_large")
+        return data
+
+    async def _load(self):
+        # Share only the in-flight download within this account. Refresh state,
+        # validation failures and stale snapshots remain independent.
+        source = self._shared or self
+        if source._pending is None or source._pending.done():
+            source._pending = asyncio.create_task(source._download())
+        pending = source._pending
+        try:
+            data = await pending
+        finally:
+            if source._pending is pending:
+                source._pending = None
         items = await asyncio.to_thread(parse_directory, self.market, data)
         return {"items": items, "retrieved_at": datetime.now(UTC).isoformat()}

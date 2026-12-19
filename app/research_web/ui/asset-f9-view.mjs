@@ -764,6 +764,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       }
     }
   } else if (assetType === 'index') {
+    if (profile?.directoryLabel) profileRows.push({ label: '恒生目录', value: String(profile.directoryLabel) });
     if (quote?.market) profileRows.push({ label: '所属市场', value: String(quote.market) });
     if (quote?.currency) profileRows.push({ label: '计价币种', value: String(quote.currency) });
     if (quote?.publisher) profileRows.push({ label: '发布机构', value: String(quote.publisher) });

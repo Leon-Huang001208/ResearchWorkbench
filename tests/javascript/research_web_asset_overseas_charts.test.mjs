@@ -143,6 +143,47 @@ test('watchlist quote preserves index names, currency and original overseas volu
   assert.match(model.watchlistItems[2].volume, /1.23万（单位待核）/);
 });
 
+test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and overlay', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');
+  const calls = [];
+  for (const [code, region, version, label] of [
+    ['01041.00', 'cross', 'PI', '跨市场 · 价格'],
+    ['13101.00', 'cross', 'TRI_Grs', '跨市场 · 全收益'],
+    ['23110.00', 'overseas', 'TRI_Net', '海外 · 净全收益'],
+  ]) {
+    const asset = `HSI${code.replace('.', 'V')}.HSID`;
+    const route = { page: 'assets', asset, assetType: 'index', assetView: 'materials' };
+    const item = { asset, asset_type: 'index', name: 'Regional test', official_code: code,
+      region_id: region, index_type: version, directory_only: true, provider: 'hang_seng_indexes' };
+    const hub = createAssetDataHubController({ api: {
+      request: async path => { calls.push(path); return {}; },
+      searchAssets: async symbol => ({ items: symbol === asset ? [item] : [] }),
+    } });
+    assert.equal(marketTagForSymbol(asset), '恒生目录');
+    hub.state.watchlistQuotes[asset] = { price: 42, volume: 111 };
+    hub.state.previewBars = [{ close: 43 }];
+    hub.state.benchmarkBars = [{ close: 44 }];
+    await hub.activate(route);
+    await hub.loadWatchlistQuotes([asset]);
+    await hub.loadPreviewKline(asset);
+    assert.equal(await hub.setBenchmarkOverlay(asset), false);
+    assert.deepEqual(hub.state.benchmarkBars, []);
+    assert.deepEqual(hub.state.previewBars, []);
+    assert.deepEqual(hub.state.data.klineRows, []);
+    const view = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: hub.state,
+      assetState: { watchlistItems: [{ ...item, price: 45, change_pct: 2 }] } });
+    assert.equal(view.terminalSnapshot.marketStamp, `${label} · ${code}`);
+    assert.equal(view.watchlistItems[0].priceNum, null);
+    assert.equal(view.watchlistItems[0].changePctNum, null);
+    assert.ok(!(asset in view.watchlistQuotesBySymbol));
+    const f9 = buildF9ViewModel(hub.state.data);
+    assert.ok(f9.profileRows.some(row => row.value === `${label} · ${code}`));
+    assert.match(f9.intro, /仅有指数目录/);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('directory-only indices show the coverage gap on the F9 overview', () => {
   const gap = '仅有指数目录，暂无已核验的行情';
   const model = buildF9ViewModel({ symbol: 'NDX', assetType: 'index', errors: { kline: gap } });

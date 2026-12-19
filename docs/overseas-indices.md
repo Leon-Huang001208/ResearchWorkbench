@@ -28,6 +28,18 @@
 | [MSCI](https://www.msci.com/indexes/index-resources/index-finder) | Challenge Validation，已停止访问，需人工取得授权目录 |
 | [FTSE Russell](https://www.lseg.com/en/ftse-russell/indices/russell-us)、[NYSE](https://www.nyse.com/market-data/indices)、[Cboe](https://www.cboe.com/us/indices/) | 介绍页 200，未取得可界定版本的全表。Cboe 旧 `market_statistics/index_directory/` 路径 404。需逐家核实授权导出与停编记录 |
 
+## 恒生跨市场及海外目录
+
+2026-12-19 复核恒生指数公司[英文目录](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/product-data/pub/indexes/metadata/v2?data=allIndexes&language=eng) 776 条。只纳入下列三个系列，按 `indexCode`、`indexShortName`、`indexType`、`indexSeriesCode`、`regionId` 逐项校验。价格版系列代码依次为 `chinaah`、`hsust`、`hsush`，两种收益版均为 `totalreturn`。出现重复、缺版或身份不符时本组刷新失败，香港组独立校验。
+
+| 系列及编制细则 | 原始地区 | 检索入口 | 价格 PI | 全收益 TRI_Grs | 净全收益 TRI_Net |
+| --- | --- | --- | --- | --- | --- |
+| [AHXAH 沪深港通中国 A+H](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/chinaah/IM_chinaah.pdf) | cross | HK | 01041.00 | 11041.00 | 21041.00 |
+| [HSUST 港美科技](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsust/IM_hsust.pdf) | cross | HK、US | 03101.00 | 13101.00 | 23101.00 |
+| [HSUSH 美国医疗](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsush/IM_hsush.pdf) | overseas | US | 03110.00 | 13110.00 | 23110.00 |
+
+`HK` 与 `US` 各六项，共有港美科技三版，`ALL` 排序和分页前只计九项，`CN` 不收录。入口依据成分上市范围，不能推断指数交易所、币种或时区。单独保留 `region_id` 和 `index_type`，不并入恒生香港 560 或 Nasdaq U.S. Classic 437。`.HSID` 是本项目内部目录后缀，例如 `HSI03101V00.HSID` 对应 `03101.00`。只支持身份搜索和个人自选。未确认行情或成分映射，不借用同名、价格版或同地区指数数据。
+
 ## 工作树目录与行情复核
 
 `OfficialIndices` 读取上述两组公开目录，分别与固定标识合并。对每项以业务标识、名称、官方代码逐一调用 `ranked_hits`，检查前八项是否含目标业务标识。香港组三种查询各命中 560/560，Nasdaq 组各命中 437/437。合并后美国分区有 439 项，额外两项不计入 Nasdaq 分母。此检查只覆盖内存目录排序，未逐项验证浏览器、行情或成分。

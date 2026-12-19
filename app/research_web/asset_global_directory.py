@@ -98,14 +98,39 @@ def _selected(query, market, asset_type):
     if forced and market not in ("ALL", forced):
         raise ValueError("asset_search_market_conflict")
     target = forced or market
-    kind = {"HK": "stock", "US": "stock", "HI": "index", "GI": "index"}.get(suffix)
+    kind = {"HK": "stock", "US": "stock", "HI": "index", "GI": "index", "HSID": "index"}.get(suffix)
     if kind and asset_type not in (None, "all", kind):
         raise ValueError("asset_search_type_conflict")
+    if suffix == "HSID":
+        if target == "CN":
+            raise ValueError("asset_search_market_conflict")
+        return ["HS." + target]
     return [
         key
         for key in ("CN.stock", "CN.index", *TABLES, "US.index")
         if target in ("ALL", key[:2]) and (kind or asset_type) in (None, "all", key[3:])
     ]
+
+
+def _official_keys(selected, query):
+    for market in ("HK", "US"):
+        if market + ".index" in selected:
+            yield market + ".official"
+    if not query.strip().upper().endswith((".HI", ".GI")) and any(
+        k in ("HK.index", "US.index") or k.startswith("HS.") for k in selected
+    ):
+        yield "HS.official"
+
+
+def _regional_snapshot(snapshot, selected):
+    # One partition even under ALL, so jointly listed series count once before ranking.
+    markets = {m for m in ("HK", "US") if m + ".index" in selected or "HS." + m in selected}
+    rows = [
+        row
+        for row in snapshot["items"]
+        if "HS.ALL" in selected or markets.intersection(row["search_markets"])
+    ]
+    return {**snapshot, "items": rows, "total_count": len(rows)}
 
 
 def _merge(query, limit, selected, snapshots):
@@ -126,6 +151,8 @@ def _merge(query, limit, selected, snapshots):
         if asset.endswith(".GI") and asset in by_asset:
             by_asset[asset]["official_code"] = by_asset[asset]["code"]
     for key, snapshot in snapshots.items():
+        if key == "HS.official":
+            snapshot = _regional_snapshot(snapshot, selected)
         parts[key] = {k: v for k, v in snapshot.items() if k != "items"}
         for row in snapshot["items"]:
             if key == "HK.index" and ("HK", row["code"]) in indices:
@@ -219,7 +246,11 @@ class MarketDirectory(AssetDirectory):
 
     def _partition(self, key):
         if key not in self.partitions and key.endswith(".official"):
-            self.partitions[key] = OfficialIndices(self.root.parent, key[:2])
+            self.partitions[key] = OfficialIndices(
+                self.root.parent,
+                key[:2],
+                shared=self._partition("HK.official") if key == "HS.official" else None,
+            )
         if key not in self.partitions:
             hub = self.service.datahub
             priority = key == "US.priority"
@@ -248,9 +279,8 @@ class MarketDirectory(AssetDirectory):
                 snapshots[key] = self.snapshot()
             elif key in TABLES:
                 snapshots[key] = self._partition(key).snapshot()
-            if key in ("HK.index", "US.index"):
-                official = key[:2] + ".official"
-                snapshots[official] = self._partition(official).snapshot()
+        for official in _official_keys(selected, query):
+            snapshots[official] = self._partition(official).snapshot()
         if snapshots.get("US.stock", {}).get("status") == "loading":
             snapshots["US.priority"] = self._partition("US.priority").snapshot()
         return _merge(query, limit, selected, snapshots)
@@ -360,9 +390,12 @@ async def search_gj_assets(query, *, connections, transport=None):
         if k in TABLES
     }
     try:
-        for key in keys:
-            if key in ("HK.index", "US.index"):
-                partitions[key[:2] + ".official"] = OfficialIndices(Path(connections.root), key[:2])
+        for key in _official_keys(keys, text):
+            partitions[key] = OfficialIndices(
+                Path(connections.root),
+                key[:2],
+                shared=partitions.get("HK.official") if key == "HS.official" else None,
+            )
         snapshots = await _search_snapshots(partitions, text, connections, transport)
         if revision != _revision(connections, "search"):
             raise PermissionError("directory_authorization_changed")

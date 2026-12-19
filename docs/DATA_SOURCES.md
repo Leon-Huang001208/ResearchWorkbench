@@ -139,6 +139,8 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 
 国金股票目录及资料查询按交易所当地日期判断退市是否生效。公开指数目录只补充精确匹配的资料，Nasdaq `entitlement` 仅标识目录分组。见[日期边界与目录限制](overseas-source-audit.md#退市生效日与指数目录分组)。下列国金目录数量来自原抽样，未按新日期口径重跑全量。
 
+2026-12-19 复核[恒生跨市场及海外目录](overseas-indices.md#恒生跨市场及海外目录)。恒生公开英文目录中的 AHXAH、HSUST、HSUSH 共九版可按官方代码、简称、名称或内部 `.HSID` 搜索。与香港组共同排序复核，36 次查询均首位命中。未核验报价、历史、成分或权重。
+
 `search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 目录分组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
 
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。

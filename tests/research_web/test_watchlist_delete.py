@@ -158,6 +158,20 @@ def test_reorder_watchlists_and_items(watchlist_client):
     assert next(row for row in listed_renamed if row["id"] == w1)["name"] == "核心持仓"
 
 
+def test_regional_index_watchlist(watchlist_client):
+    client, _ = watchlist_client
+    wid = client.post("/api/research/watchlists", json={"name": "跨市场"}).json()["id"]
+    path = f"/api/research/watchlists/{wid}/items"
+    symbols = ["HSI03101V00.HSID", "HSI13101V00.HSID", "HSI23101V00.HSID"]
+    for symbol in symbols:
+        item = {"asset": symbol, "asset_type": "index", "name": "HSUST"}
+        assert client.post(path, json=item).status_code == 201
+        assert client.post(path, json=item).status_code == 409
+    assert client.delete(f"{path}/{symbols[0]}").status_code == 200
+    rows = client.get("/api/research/watchlists").json()["items"][0]["items"]
+    assert [row["asset"] for row in rows] == symbols[1:]
+
+
 @pytest.mark.parametrize("legacy", ["NDX", "US.NDX"])
 def test_nasdaq100_watchlist_aliases(watchlist_client, legacy):
     client, service = watchlist_client

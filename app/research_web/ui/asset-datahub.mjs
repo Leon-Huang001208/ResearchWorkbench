@@ -276,7 +276,8 @@ function normalizeQuoteRecord(row) {
 }
 
 /** Detect canonical asset type from symbol & optional explicit hint. */
-const isDirectoryIndex = (symbol) => /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
+export const isRegionalIndex = (symbol) => /^HSI\d{5}V\d{2}\.HSID$/.test(symbol);
+const isDirectoryIndex = (symbol) => isRegionalIndex(symbol) || /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
 
 export function detectAssetType(symbol, explicitType = '') {
   const upper = String(symbol || '').trim().toUpperCase();
@@ -415,7 +416,7 @@ function indexQuoteFields(symbol, row) {
   };
 }
 
-const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
+const isIdentityOnlyIndex = (symbol) => isRegionalIndex(symbol) || symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
 
 // The Composite, Nasdaq-100 and its total-return variant are distinct series.
 const nasdaqSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI']);
@@ -1470,12 +1471,24 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const symbol = entry.symbol;
     const today = daysAgoYmd(0);
     const identityOnly = isIdentityOnlyIndex(symbol);
+    if (isRegionalIndex(symbol)) entry.profile = null;
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
         const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
-        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
+        if (match && isRegionalIndex(symbol)) {
+          const region = { cross: '跨市场', overseas: '海外' }[match.region_id];
+          const version = { PI: '价格', TRI_Grs: '全收益', TRI_Net: '净全收益' }[match.index_type];
+          const matchesCode = `HSI${String(match.official_code).replace('.', 'V')}.HSID` === symbol;
+          if (matchesCode && region && version && match.provider === 'hang_seng_indexes' && match.directory_only) {
+            entry.profile = {
+              SECURITY_NAME_ABBR: match.name, official_code: match.official_code,
+              region_id: match.region_id, index_type: match.index_type,
+              directoryLabel: `${region} · ${version} · ${match.official_code}`,
+            };
+          }
+        } else if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -3709,6 +3722,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     }
     const liveQuoteFor = (targetSym) =>
       state.watchlistQuotes[targetSym] || marketSnapshotMap?.get(targetSym) || null;
+    if (isIdentityOnlyIndex(sym)) {
+      ++previewGen;
+      previewInflightSym = '';
+      previewInflightPromise = null;
+      const changed = state.previewSymbol !== sym || state.previewBars.length;
+      state.previewSymbol = sym;
+      state.previewBars = [];
+      if (changed) onChange();
+      return;
+    }
     const cachedPreview = previewKlineCache.get(sym);
     if (cachedPreview?.length) {
       const mergedCached = type === 'stock' && isCnEquitySymbol(sym) ? appendLivePreviewBar(cachedPreview, liveQuoteFor(sym), sym) : cachedPreview;
@@ -3743,12 +3766,6 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     previewAttemptTs.set(sym, Date.now());
     state.previewSymbol = sym;
     state.previewBars = [];
-    if (isIdentityOnlyIndex(sym)) {
-      previewInflightSym = '';
-      previewInflightPromise = null;
-      if (prevSym !== sym || hadBars) onChange();
-      return;
-    }
     const today = daysAgoYmd(0);
     const yesterday = daysAgoYmd(1);
     const startPreview = daysAgoYmd(400);
@@ -4651,6 +4668,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const start = /^\d{4}-\d{2}-\d{2}$/.test(activeEarliest) && activeEarliest < defaultStart
       ? activeEarliest
       : defaultStart;
+    if (isIdentityOnlyIndex(sym)) {
+      state.benchmarkSymbol = sym;
+      state.benchmarkName = label;
+      state.benchmarkBars = [];
+      state.benchmarkLoading = false;
+      state.benchmarkError = '仅有指数目录，暂无已核验的行情';
+      onChange();
+      return false;
+    }
     const cached = benchmarkKlineCache.get(sym);
     if (cached?.bars?.length && Date.now() - cached.ts <= 300000 && (!cached.startDate || cached.startDate <= start)) {
       state.benchmarkSymbol = sym;

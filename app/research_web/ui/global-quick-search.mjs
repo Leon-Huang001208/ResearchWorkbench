@@ -6,7 +6,7 @@
  */
 
 import { safeLog } from './core.mjs';
-import { detectAssetType, isSupportedAssetSymbol, normalizeAssetSymbol, recentAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { detectAssetType, isRegionalIndex, isSupportedAssetSymbol, normalizeAssetSymbol, recentAssetSymbol, searchMultiAssetCatalog } from './asset-datahub.mjs';
 
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
@@ -24,6 +24,7 @@ export function marketTagForSymbol(symbol = '', fallback = '', assetType = '') {
   const upper = normalizeAssetSymbol(symbol);
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetType(upper) : '');
   if (type === 'index') {
+    if (isRegionalIndex(upper)) return '恒生目录';
     if (upper.endsWith('.HI') || ['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
     if (upper.endsWith('.GI') || ['DJI', 'NASDAQ', 'NDX', 'SP500'].includes(upper)) return '美指';
     return '指数';
@@ -748,7 +749,7 @@ export function mountGlobalQuickSearch({
           asset: normalizeAssetSymbol(item.asset),
           name: String(item.name).trim(),
           asset_type: item.asset_type,
-          exchange: item.exchange || item.asset.split('.')[1] || '',
+          exchange: isRegionalIndex(item.asset) ? '' : item.exchange || item.asset.split('.')[1] || '',
           tag: marketTagForSymbol(item.asset, item.exchange, item.asset_type),
         }));
       const merged = [];

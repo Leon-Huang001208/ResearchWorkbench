@@ -195,6 +195,14 @@ class SearchAssets(TaskArguments):
     @model_validator(mode="after")
     def require_search_target(self):
         is_deriv = self.asset_type in {"futures", "options"} or self.underlying is not None
+        if (self.query or "").strip().upper().endswith(".HSID") and (
+            self.market == "CN"
+            or self.asset_type not in {"index", "all"}
+            or is_deriv
+            or self.exchange is not None
+            or self.board is not None
+        ):
+            raise ValueError("asset_search_identity_conflict")
         if is_deriv:
             if self.market not in {"CN", "ALL"} or self.asset_type == "index":
                 raise ValueError("invalid_derivatives_market")
@@ -2320,6 +2328,14 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
     end = values.get("end_date") or values.get("endDate")
     if start and end and start > end:
         raise ValueError("invalid_date_range")
+
+    # Regional publisher IDs are for directory lookup only, including in mixed batches.
+    if name.startswith("get_index_"):
+        for field in ("index", "windcode", "assets", "indexes"):
+            target = values.get(field, [])
+            targets = target if isinstance(target, list) else [target]
+            if any(".HSID" in item.upper() for item in targets):
+                raise ValueError("directory_only_index")
 
     # Reject ambiguous identities before selecting a market-specific route.
     if name in {

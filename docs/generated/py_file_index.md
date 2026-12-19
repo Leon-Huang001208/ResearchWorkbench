@@ -3244,6 +3244,8 @@ Classes:
 Functions:
 - `_public_indices`
 - `_selected`
+- `_official_keys`
+- `_regional_snapshot`
 - `_merge`
 - `_search_snapshots`
 - `search_gj_assets`
@@ -3413,9 +3415,10 @@ Imports:
 Classes:
 - `OfficialIndices`
   - Reuse the account's background refresh, TTL, stale status and redacted load errors.
-  - methods: __init__, _scope, _restore, _persist, validate_items, _load
+  - methods: __init__, _scope, _restore, _persist, validate_items, _download, _load
 
 Functions:
+- `_regional_items`
 - `_records`
 - `parse_directory`
 
