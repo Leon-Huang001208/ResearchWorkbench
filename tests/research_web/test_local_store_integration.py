@@ -1858,6 +1858,20 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
                     "exchange_close",
                     "sina_global_futures",
                 ),
+                (
+                    "GC.CMX",
+                    "2026-12-18",
+                    "commodity",
+                    4620.0,
+                    4655.0,
+                    4601.0,
+                    4638.5,
+                    12000.0,
+                    None,
+                    "2026-12-18",
+                    "exchange_close",
+                    "sina_global_futures",
+                ),
             ],
         )
         conn.execute("""
@@ -1902,8 +1916,46 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_hk is not None and p_hk.status == "complete"
+    assert p_hk.local_result.provider_id == "global_indices"
     assert p_hk.local_result.fields["close"]["currency"] == "HKD"
     assert p_hk.local_result.rows[0]["close"] == 420.0
+
+    # HK/US must never satisfy cn_stock_daily_cny_share_v1 and refresh=True bypasses local lake
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                refresh=True,
+                parameters={
+                    "asset": "00700.HK",
+                    "asset_type": "stock",
+                    "start_date": "2026-12-18",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    hk_cny_query = BusinessQuery.model_construct(
+        capability="market_bars",
+        source="auto",
+        allow_fallback=True,
+        refresh=False,
+        purpose="analysis",
+        quality="strict",
+        as_of=None,
+        required_semantics="cn_stock_daily_cny_share_v1",
+        parameters={
+            "asset": "00700.HK",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2026-12-18",
+            "end_date": "2026-12-18",
+        },
+    )
+    assert reader.plan_read_through(hk_cny_query) is None
 
     p_us = reader.plan_read_through(
         BusinessQuery(
@@ -1918,6 +1970,7 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_us is not None and p_us.status == "complete"
+    assert p_us.local_result.provider_id == "global_indices"
     assert p_us.local_result.fields["close"]["currency"] == "USD"
 
     p_xau = reader.plan_read_through(
@@ -1933,7 +1986,61 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_xau is not None and p_xau.status == "complete"
+    assert p_xau.local_result.provider_id == "ext_global_commodity"
+    assert p_xau.local_result.fields["close"] == {"unit": "currency", "currency": "USD"}
     assert p_xau.local_result.rows[0]["close"] == 3658.02
+
+    # COMEXGC <-> GC.CMX alias works on both market_bars and derivatives_data (commodity_spot)
+    p_comex_bar = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "COMEXGC",
+                "asset_type": "commodity",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_comex_bar is not None and p_comex_bar.status == "complete"
+    assert p_comex_bar.local_result.rows[0]["asset"] == "COMEXGC"
+    assert p_comex_bar.local_result.rows[0]["close"] == 4638.5
+
+    p_comex_spot = reader.plan_read_through(
+        BusinessQuery(
+            capability="derivatives_data",
+            source="auto",
+            parameters={
+                "asset": "COMEXGC",
+                "dataset": "commodity_spot",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_comex_spot is not None and p_comex_spot.status == "complete"
+    assert p_comex_spot.local_result.provider_id == "ext_global_commodity"
+    assert p_comex_spot.local_result.rows[0]["asset"] == "COMEXGC"
+    assert p_comex_spot.local_result.rows[0]["close"] == 4638.5
+
+    # Explicit source='mysql' on derivatives_data bypasses lake cleanly (preserves PR #549)
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="mysql",
+                allow_fallback=False,
+                parameters={
+                    "asset": "XAUUSD",
+                    "dataset": "commodity_spot",
+                    "start_date": "2026-12-18",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
 
     p_fut = reader.plan_read_through(
         BusinessQuery(
@@ -1943,6 +2050,7 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_fut is not None and p_fut.status == "complete"
+    assert p_fut.local_result.provider_id == "ext_global_commodity"
     assert p_fut.local_result.rows[0]["asset"] == "TL0.FUT"
 
     p_cb = reader.plan_read_through(

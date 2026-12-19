@@ -206,6 +206,7 @@ GLOBAL_COMMODITY_SPECS: tuple[tuple[str, str, str, str, str, str, str], ...] = (
     ("WTI", "CL", "WTI 纽约原油", "NYMEX", "GLOBAL_WTI_SINA_SPOT", "crude_wti", "usd_bbl"),
     ("GC.CMX", "GC", "COMEX 黄金", "COMEX", "GLOBAL_COMEX_GOLD_FUT", "gold", "usd_oz"),
     ("COMEXSI", "SI", "COMEX 白银", "COMEX", "GLOBAL_COMEX_SILVER_FUT", "silver", "usd_oz"),
+    ("COMEXHG", "HG", "COMEX 美铜", "COMEX", "GLOBAL_COMEX_COPPER_FUT", "copper", "usd_lb"),
 )
 
 

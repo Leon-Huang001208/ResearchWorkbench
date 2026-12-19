@@ -37,6 +37,7 @@ from ..datahub.providers_external import (
     official_numeric_contract,
 )
 from ..datahub.providers_kapsarc import KAPSARC_NUMERIC_CONTRACT
+from ..datahub.providers_public_phase2 import resolve_global_commodity
 from ..datahub.providers_wgc import WGC_DATASETS, WGC_NUMERIC_CONTRACT
 from .models import (
     BEA_ARCHIVE_SERIES,
@@ -62,8 +63,8 @@ _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
     "akshare_sina_etf_daily": "akshare",
     "akshare_sina_etf_category": "akshare",
     "akshare_sina": "akshare",
-    "akshare_sina_fut": "akshare",
-    "akshare_futures_main_sina": "akshare",
+    "akshare_sina_fut": "ext_global_commodity",
+    "akshare_futures_main_sina": "ext_global_commodity",
     "akshare_sw": "akshare",
     "akshare_sw_daily": "akshare",
     "akshare_em": "akshare",
@@ -74,20 +75,34 @@ _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
     "akshare_lpr": "akshare",
     "akshare_fund_exchange_nav_em": "eastmoney_fund",
     "sina_market_center_daily": "akshare",
-    "sina_hk_market_center": "akshare",
-    "sina_us_category": "akshare",
-    "sina_global_futures": "akshare",
+    "sina_hk_market_center": "global_indices",
+    "sina_us_category": "global_indices",
+    "sina_global_futures": "ext_global_commodity",
     "tencent_fqkline": "akshare",
     "tencent_fqkline_bj": "akshare",
-    "tencent_fqkline_overseas": "akshare",
+    "tencent_fqkline_overseas": "global_indices",
     "wind": "wind",
     "tinysoft": "tinysoft",
     "ext_finance_mcp": "ext_finance_mcp",
 }
 
-_GLOBAL_COMMODITY_LAKE_SYMBOLS: frozenset[str] = frozenset(
-    {"XAUUSD", "XAGUSD", "BRENT", "LMECU", "WTI", "GC.CMX", "COMEXSI"}
-)
+
+def _resolve_global_commodity_lake_candidates(
+    raw_asset: str,
+) -> tuple[str, tuple[str, ...]] | None:
+    """Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols."""
+    cleaned = str(raw_asset or "").strip().upper()
+    if not cleaned:
+        return None
+    if cleaned == "GC.CMX":
+        return ("GC.CMX", ("GC.CMX", "COMEXGC"))
+    resolved = resolve_global_commodity(cleaned)
+    if resolved is None:
+        return None
+    canonical = resolved[0]
+    if canonical == "COMEXGC":
+        return ("COMEXGC", ("COMEXGC", "GC.CMX"))
+    return (canonical, (canonical,))
 
 
 @dataclass(frozen=True)
@@ -1477,10 +1492,18 @@ class LocalDataReader:
         # Asset type mapping in bars_daily_raw (unary + forces SQLite to use PRIMARY KEY (symbol, trade_date))
         market_code = "CN"
         currency_code = "CNY"
-        if asset_type == "commodity" or asset in _GLOBAL_COMMODITY_LAKE_SYMBOLS:
+        is_commodity = False
+        query_symbols: list[str] = [asset]
+        out_asset_symbol = asset
+        commodity_match = _resolve_global_commodity_lake_candidates(asset)
+        if asset_type == "commodity" or commodity_match is not None:
             type_clause = "+asset_type = 'commodity'"
             market_code = "US"
             currency_code = "USD"
+            is_commodity = True
+            if commodity_match is not None:
+                out_asset_symbol, cand_tuple = commodity_match
+                query_symbols = list(cand_tuple)
         elif asset_type == "hk_stock" or (asset_type == "stock" and asset.endswith(".HK")):
             type_clause = "+asset_type = 'hk_stock'"
             market_code = "HK"
@@ -1498,8 +1521,13 @@ class LocalDataReader:
         else:
             return None
 
-        clauses = ["symbol = ?", type_clause]
-        sql_params: list[Any] = [asset]
+        if len(query_symbols) == 1:
+            clauses = ["symbol = ?", type_clause]
+            sql_params: list[Any] = [query_symbols[0]]
+        else:
+            placeholders = ",".join("?" for _ in query_symbols)
+            clauses = [f"symbol IN ({placeholders})", type_clause]
+            sql_params = list(query_symbols)
         if start_d is not None:
             clauses.append("trade_date >= ?")
             sql_params.append(start_d)
@@ -1523,6 +1551,7 @@ class LocalDataReader:
         ).fetchall()
         if not raw_rows:
             return None
+        matched_lake_symbol = str(raw_rows[0]["symbol"])
 
         row_sources = {_map_lake_source(str(r["source"])) for r in raw_rows}
         if exact_source is not None and row_sources != {exact_source}:
@@ -1537,6 +1566,8 @@ class LocalDataReader:
         if query.required_semantics == RAW_STOCK_SEMANTICS:
             if (
                 asset_type != "stock"
+                or currency_code != "CNY"
+                or is_commodity
                 or adj != "none"
                 or not row_sources.issubset(_CN_STOCK_VERIFIED_SOURCES)
             ):
@@ -1549,7 +1580,7 @@ class LocalDataReader:
         bars_dicts = [dict(r) for r in raw_rows]
         if adj in {"qfq", "hfq"}:
             fac_clauses = ["symbol = ?"]
-            fac_params: list[Any] = [asset]
+            fac_params: list[Any] = [matched_lake_symbol]
             if as_of_day is not None:
                 fac_clauses.append("available_at <= ?")
                 fac_params.append(as_of_day)
@@ -1586,7 +1617,7 @@ class LocalDataReader:
             # Trim days strictly before stock's earliest known listing date in lake
             first_row = conn.execute(
                 "SELECT MIN(trade_date) AS mn FROM bars_daily_raw WHERE symbol = ?",
-                (asset,),
+                (matched_lake_symbol,),
             ).fetchone()
             if first_row and first_row["mn"]:
                 first_seen = str(first_row["mn"])
@@ -1603,7 +1634,7 @@ class LocalDataReader:
         # Open gaps explicitly tracked in sync_gaps
         open_gap_dates: set[str] = set()
         gap_clauses = ["symbol = ?", "state = 'open'", "dataset_key = 'bars_daily_raw'"]
-        gap_params: list[Any] = [asset]
+        gap_params: list[Any] = [matched_lake_symbol]
         if start_d is not None:
             gap_clauses.append("missing_date >= ?")
             gap_params.append(start_d)
@@ -1636,7 +1667,7 @@ class LocalDataReader:
 
         out_rows = [
             {
-                "asset": b["symbol"],
+                "asset": out_asset_symbol if is_commodity else b["symbol"],
                 "date": b["trade_date"],
                 "open": b.get("open"),
                 "high": b.get("high"),
@@ -1654,10 +1685,19 @@ class LocalDataReader:
             for b in bars_dicts
         ]
         raw_bytes = [canonical_json_bytes(out_rows)]
-        fields = (
-            dict(_CNY_STOCK_FIELDS)
-            if (asset_type == "stock" and currency_code == "CNY")
-            else {
+        if is_commodity:
+            fields: dict[str, dict[str, str | None]] = {
+                "open": {"unit": "currency", "currency": currency_code},
+                "high": {"unit": "currency", "currency": currency_code},
+                "low": {"unit": "currency", "currency": currency_code},
+                "close": {"unit": "currency", "currency": currency_code},
+                "volume": {"unit": "contract", "currency": None},
+                "turnover": {"unit": "currency", "currency": currency_code},
+            }
+        elif asset_type == "stock" and currency_code == "CNY":
+            fields = dict(_CNY_STOCK_FIELDS)
+        else:
+            fields = {
                 "open": {"unit": "currency_per_share", "currency": currency_code},
                 "high": {"unit": "currency_per_share", "currency": currency_code},
                 "low": {"unit": "currency_per_share", "currency": currency_code},
@@ -1665,7 +1705,6 @@ class LocalDataReader:
                 "volume": {"unit": "share", "currency": None},
                 "turnover": {"unit": "currency", "currency": currency_code},
             }
-        )
         as_of_val = (
             query.as_of.astimezone(UTC).isoformat()
             if query.as_of is not None
@@ -1922,11 +1961,98 @@ class LocalDataReader:
             raw_asset = str(params.get("asset") or params.get("symbol") or "").strip().upper()
             if not raw_asset:
                 return None
-            sym = raw_asset if "." in raw_asset else f"{raw_asset}.FUT"
             start_d = (
                 normalize_date_str(params.get("start_date")) if params.get("start_date") else None
             )
             end_d = normalize_date_str(params.get("end_date")) if params.get("end_date") else None
+
+            # Global spot & benchmark commodities (XAUUSD, COMEXGC <-> GC.CMX, BRENT, WTI, LMECU, etc.)
+            commodity_match = _resolve_global_commodity_lake_candidates(raw_asset)
+            if commodity_match is not None:
+                canonical_sym, cand_symbols = commodity_match
+                placeholders = ",".join("?" for _ in cand_symbols)
+                c_clauses = [f"symbol IN ({placeholders})", "+asset_type = 'commodity'"]
+                c_params: list[Any] = list(cand_symbols)
+                if start_d:
+                    c_clauses.append("trade_date >= ?")
+                    c_params.append(start_d)
+                if end_d:
+                    c_clauses.append("trade_date <= ?")
+                    c_params.append(end_d)
+                if as_of_day is not None:
+                    c_clauses.append("available_at <= ?")
+                    c_params.append(as_of_day)
+                try:
+                    c_rows = conn.execute(
+                        f"""
+                        SELECT symbol, trade_date, open, high, low, close, volume, amount,
+                               pct_chg, available_at, pit_basis, source
+                        FROM bars_daily_raw
+                        WHERE {' AND '.join(c_clauses)}
+                        ORDER BY trade_date ASC
+                        """,
+                        c_params,
+                    ).fetchall()
+                except sqlite3.Error:
+                    return None
+                if not c_rows:
+                    return None
+                c_sources = {_map_lake_source(str(r["source"])) for r in c_rows}
+                if exact_source is not None and c_sources != {exact_source}:
+                    return None
+                if allowed_sources is not None and not c_sources.issubset(allowed_sources):
+                    return None
+                mapped_source = (
+                    exact_source
+                    if exact_source is not None
+                    else _map_lake_source(str(c_rows[-1]["source"]))
+                )
+                c_out_rows = [
+                    {
+                        "asset": canonical_sym,
+                        "date": str(r["trade_date"]),
+                        "open": r["open"],
+                        "high": r["high"],
+                        "low": r["low"],
+                        "close": r["close"],
+                        "volume": r["volume"],
+                        "turnover": r["amount"],
+                        "pct_chg": r["pct_chg"],
+                    }
+                    for r in c_rows
+                ]
+                c_raw_bytes = [canonical_json_bytes(c_out_rows)]
+                c_res = providers.Result(
+                    rows=c_out_rows,
+                    raw=c_raw_bytes,
+                    source_url=f"unified-lake://bars_daily_raw/{mapped_source}",
+                    status="complete",
+                    pages_fetched=1,
+                    provider_total=len(c_out_rows),
+                    pagination_complete=True,
+                    fields={
+                        "open": {"unit": "currency", "currency": "USD"},
+                        "high": {"unit": "currency", "currency": "USD"},
+                        "low": {"unit": "currency", "currency": "USD"},
+                        "close": {"unit": "currency", "currency": "USD"},
+                    },
+                    as_of=max((str(r["trade_date"]) for r in c_rows), default=None),
+                    raw_bytes=sum(len(b) for b in c_raw_bytes),
+                    provider_id=mapped_source,
+                    metadata={
+                        "local_store_hit": True,
+                        "unified_lake_hit": True,
+                        "local_store_dataset_id": "unified_lake.bars_daily_raw.commodity",
+                        "availability_basis": str(c_rows[0]["pit_basis"] or "exchange_close"),
+                        "historical_point_in_time": True,
+                        "quality_accepted": True,
+                    },
+                )
+                return LocalReadThroughPlan(
+                    status="complete", local_result=c_res, source=mapped_source
+                )
+
+            sym = raw_asset if "." in raw_asset else f"{raw_asset}.FUT"
             clauses = ["symbol = ?"]
             sql_params = [sym]
             if start_d:

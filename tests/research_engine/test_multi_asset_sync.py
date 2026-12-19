@@ -269,7 +269,7 @@ def test_p0_p1_futures_spot_global_commodities_etfs_cb_and_hk_us(tmp_path: Path)
     assert fut_res["status"] == "succeeded"
     assert fut_res["derivatives_rows_written"] == 16
 
-    # 2. Global commodities (XAUUSD, XAGUSD, BRENT, LMECU, WTI, GC.CMX, COMEXSI)
+    # 2. Global commodities (XAUUSD, XAGUSD, BRENT, LMECU, WTI, GC.CMX, COMEXSI, COMEXHG)
     def fake_global(sina_sym: str) -> list[dict[str, str]]:
         return [
             {
@@ -297,7 +297,7 @@ def test_p0_p1_futures_spot_global_commodities_etfs_cb_and_hk_us(tmp_path: Path)
         today=date(2026, 12, 19),
     )
     assert gc_res["status"] == "succeeded"
-    assert gc_res["bars_written"] == 14
+    assert gc_res["bars_written"] == 16
 
     # 3. All ETFs + Exchange Fund NAV + Convertible Bonds
     def fake_etf_spot() -> pd.DataFrame:
