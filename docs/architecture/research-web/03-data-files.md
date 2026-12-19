@@ -1182,3 +1182,7 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 日历用户状态从 `bookmarks` 字典的键读取事件 ID，非字典输入按空书签处理。事件仓储的 SQL 文本匹配继续使用 SQLAlchemy 的 `cast(payload, Text)`，与 Python 侧的类型标注分开。两者均沿用已有持久化格式。
 
 港美个股的行情来源取自当前报价或日线元数据，浏览器不把它写回自选文件。
+
+## 统一 PIT 研究湖多资产覆盖与读路径收口（2026-12-19）
+
+闲置的早期 `/Volumes/WorkDisk/Data/RWB/market-data` 已退役；WorkDisk 唯一主写库统一收口至 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`。`research_engine/ingest/multi_asset_sync.py` 补充了 A 股断档回补与复权因子、16 个国内期货主连、上金所/FRED 现货、7 个国际商品、全市场 A 股 ETF/净值、在市可转债及全市场港美股日更；`app/research_web/local_store/reader.py` 直接只读同一研究湖表覆盖上述全部品类。

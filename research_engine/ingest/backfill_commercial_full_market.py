@@ -2002,6 +2002,36 @@ def run_daily_commercial_and_bond_incremental(
                     "error": f"{type(exc).__name__}:{exc}",
                 }
 
+        # Auto-resolve historical open commercial sync_gaps for sources that succeeded
+        gap_map = {
+            "mysql_cne6": ("commercial:barra_cne6_risk_daily",),
+            "gsdatabase_rotation": ("commercial:guosheng_rotation_signals",),
+            "zhiqiu_reports": (
+                "commercial:zhiqiu_consensus",
+                "commercial:analyst_consensus_pit",
+                "commercial:commercial_industry_hf_spot",
+            ),
+            "tinysoft_margin": ("commercial:stock_margin_and_capital_events",),
+        }
+        resolved_keys: list[str] = []
+        for src_name, ds_keys in gap_map.items():
+            out = source_outcomes.get(src_name) or {}
+            if out.get("status") in ("succeeded", "partial", "up_to_date"):
+                resolved_keys.extend(ds_keys)
+        if resolved_keys:
+            now_iso = utc_now_iso()
+            with lake_write_lock(lake_root), connect_research(db_path=db_path) as conn:
+                placeholders = ",".join("?" for _ in resolved_keys)
+                conn.execute(
+                    f"""
+                    UPDATE sync_gaps
+                    SET state = 'resolved', resolved_at = ?
+                    WHERE state = 'open' AND dataset_key IN ({placeholders})
+                    """,
+                    (now_iso, *resolved_keys),
+                )
+                conn.commit()
+
     # 3. Atomic Parquet / DuckDB export — always attempted even if one commercial source failed
     export_res: dict[str, Any]
     if export_parquet:
