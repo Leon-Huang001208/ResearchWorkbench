@@ -35,6 +35,8 @@ for (const [symbol, currency] of [['09988.HK', 'HKD'], ['BABA.US', 'USD'], ['AAP
     }
     assert.equal(resolveLimitPrices(symbol, '', 100).limitUp, null);
     assert.equal(vm.financialMatrix.rows[0].values[0].text, 'CNY');
+    assert.equal(vm.financialMatrix.unitNotice, '来源原值，金额单位待核');
+    assert.equal(vm.financialMatrix.rows[1].values[0].text, '500,000,000');
     assert.ok(!vm.financialMatrix.rows.some(row => row.label === '营收同比'));
     for (const isDual of [true, false]) assert.doesNotMatch(renderWindRailBodyHtml(vm, { isDual }), /涨停|跌停|两融|挂单手数/);
     const model = buildF9ViewModel(dh);
@@ -43,7 +45,10 @@ for (const [symbol, currency] of [['09988.HK', 'HKD'], ['BABA.US', 'USD'], ['AAP
     assert.equal(model.latestFinPeriod, '2026-03-31 · CNY');
     assert.equal(model.miniBars.length, 1);
     assert.ok(!tabsForAssetType('stock', symbol).some(t => t.id === 'pit'));
-    assert.match(renderF9SubTabMarkup('financials', dh), /40\.00亿/);
+    const finMarkup = renderF9SubTabMarkup('financials', dh);
+    assert.match(finMarkup, /4,000,000,000/);
+    assert.match(finMarkup, /金额单位待核/);
+    assert.doesNotMatch(finMarkup, /40\.00亿/);
     assert.match(renderF9SubTabMarkup('materials', dh), /交易币种/);
   });
 }

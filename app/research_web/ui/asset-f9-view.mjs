@@ -1424,6 +1424,11 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
 
   if (tabId === 'financials') {
     const overseas = overseasMarket(dh.symbol);
+    const fmtFinVal = (val) => {
+      if (!overseas) return fmtAmount(val);
+      const num = toNum(val);
+      return num === null ? '--' : num.toLocaleString('zh-CN', { maximumSignificantDigits: 15 });
+    };
     const filtered = filterFinancialRows(dh?.financials, overseas ? 'all' : finPeriod).slice(0, 20);
     const rows = filtered.map((r) => {
       const rev = toNum(r?.TOTAL_OPERATE_INCOME ?? r?.revenue);
@@ -1432,11 +1437,11 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
       return {
         reportDate: fmtDate(r?.REPORTDATE || r?.report_date),
         currency: reportCurrency(r, dh.financialsMeta) || '--',
-        assets: fmtAmount(r?.total_assets),
-        liabilities: fmtAmount(r?.total_liabilities),
-        cashflow: fmtAmount(r?.operating_cash_flow ?? r?.operating_cashflow),
-        revenue: fmtAmount(rev),
-        netProfit: fmtAmount(np),
+        assets: fmtFinVal(r?.total_assets),
+        liabilities: fmtFinVal(r?.total_liabilities),
+        cashflow: fmtFinVal(r?.operating_cash_flow ?? r?.operating_cashflow),
+        revenue: fmtFinVal(rev),
+        netProfit: fmtFinVal(np),
         netMargin: npm,
         roe: fmtPct(r?.WEIGHTAVG_ROE ?? r?.roe),
       };
@@ -1447,7 +1452,7 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     const chartHtml = filtered.length
       ? `<div class="rwb-f9-chart-legend"><span><i class="is-rev"></i>营业总收入(左轴)</span><span><i class="is-np"></i>${overseas ? '净利润' : '归母净利润'}(左轴)</span><span><i class="is-roe"></i>${overseas ? 'ROE' : '加权 ROE'}(右轴)</span></div><div class="rwb-f9-chart" data-f9-chart="financials" role="img" aria-label="核心财务指标趋势图"></div>`
       : '';
-    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>核心财务指标</h3>${filterHtml}</div>${chartHtml}${renderSubTable(
+    return `<section class="rwb-f9-sub"><div class="rwb-f9-sec-head"><h3>核心财务指标${overseas ? ' · 来源原值，金额单位待核' : ''}</h3>${filterHtml}</div>${chartHtml}${renderSubTable(
       [
         { key: 'reportDate', label: '报告期' },
         ...(overseas ? [{ key: 'currency', label: '财报币种' }] : []),

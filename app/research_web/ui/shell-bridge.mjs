@@ -1057,18 +1057,26 @@ function buildTerminalSnapshot({
     }
   }
 
+  const overseasFin = Boolean(overseasMarket(symbol));
+  const formatTerminalFinAmount = (raw) => {
+    if (!overseasFin) return formatAmountYuan(raw);
+    const n = toFiniteNum(raw);
+    return n === null ? '--' : n.toLocaleString('zh-CN', { maximumSignificantDigits: 15 });
+  };
   const recentThree = financials.slice(0, 3);
   const financialMatrix = recentThree.length
     ? {
+        overseas: overseasFin,
+        unitNotice: overseasFin ? '来源原值，金额单位待核' : '',
         periods: recentThree.map((r) => formatPeriodShort(r?.REPORTDATE || r?.report_date)),
         rows: [
           {
             label: '营业收入',
-            values: recentThree.map((r) => formatAmountYuan(r?.TOTAL_OPERATE_INCOME ?? r?.revenue)),
+            values: recentThree.map((r) => formatTerminalFinAmount(r?.TOTAL_OPERATE_INCOME ?? r?.revenue)),
           },
           {
-            label: '归母净利',
-            values: recentThree.map((r) => formatAmountYuan(r?.PARENT_NETPROFIT ?? r?.net_profit)),
+            label: overseasFin ? '净利润' : '归母净利',
+            values: recentThree.map((r) => formatTerminalFinAmount(r?.PARENT_NETPROFIT ?? r?.net_profit)),
           },
           {
             label: '净利率',
@@ -1080,7 +1088,7 @@ function buildTerminalSnapshot({
             }),
           },
           {
-            label: '加权ROE',
+            label: overseasFin ? 'ROE' : '加权ROE',
             values: recentThree.map((r) => formatRatioPct(r?.WEIGHTAVG_ROE ?? r?.roe)),
           },
         ],
@@ -1100,8 +1108,8 @@ function buildTerminalSnapshot({
           const net = toFiniteNum(row?.PARENT_NETPROFIT ?? row?.net_profit) ?? 0;
           return {
             label: formatBarPeriodShort(row?.REPORTDATE || row?.report_date),
-            revenueText: formatAmountYuan(rev),
-            profitText: formatAmountYuan(net),
+            revenueText: formatTerminalFinAmount(rev),
+            profitText: formatTerminalFinAmount(net),
             revPct: Math.max(6, Math.round((Math.abs(rev) / maxFinVal) * 100)),
             profitPct: Math.max(4, Math.round((Math.abs(net) / maxFinVal) * 100)),
             profitNegative: net < 0,

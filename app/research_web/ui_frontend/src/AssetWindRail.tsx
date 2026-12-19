@@ -343,9 +343,10 @@ function FinancialsSection({
               {row.values.map((cell, idx) => {
                 const txt = typeof cell === 'object' ? cell.text : cell;
                 const tone = typeof cell === 'object' ? cell.tone : undefined;
+                const tooltip = typeof cell === 'object' ? cell.tooltip : undefined;
                 const toneCls = tone && tone !== 'flat' ? `tone-${tone}` : undefined;
                 return (
-                  <td key={`${row.label}-${idx}`} className={toneCls}>
+                  <td key={`${row.label}-${idx}`} className={toneCls} data-tooltip={tooltip || undefined}>
                     {txt}
                   </td>
                 );
@@ -354,6 +355,11 @@ function FinancialsSection({
           ))}
         </tbody>
       </table>
+      {vm.financialMatrix.unitNotice ? (
+        <div className="rwb-wr-fin-note" role="note">
+          {vm.financialMatrix.unitNotice}
+        </div>
+      ) : null}
       {Array.isArray(vm.miniBars) && vm.miniBars.length > 0 ? (
         <div className="rwb-wr-bars-wrap">
           <div className="rwb-wr-bars-legend">
@@ -371,7 +377,7 @@ function FinancialsSection({
               <div
                 key={`${b.label}-${idx}`}
                 className="rwb-wr-bar-col"
-                data-tooltip={`${b.label}｜营收 ${b.revText}｜${/\.(HK|US)$/.test(vm.symbol) ? '净利' : '归母净利'} ${b.npText}`}
+                data-tooltip={`${b.label}｜营收 ${b.revText}｜${/\.(HK|US)$/.test(vm.symbol) ? '净利' : '归母净利'} ${b.npText}${/\.(HK|US)$/.test(vm.symbol) ? '（金额单位待核）' : ''}`}
               >
                 <div className="rwb-wr-bar-pair">
                   <span className="is-rev" style={{ height: `${b.revPct}%` }} />
