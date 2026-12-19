@@ -270,7 +270,8 @@ export function computeBenchmarkProjection(bars = [], benchmarkBars = [], startI
 function priceDomain(bars, state, metadata = {}, extraValues = []) {
   const { start, end } = rangeFor(bars.length, state); const keys = metadata?.lockPriceDomainToCandles ? [] : overlayKeys(state); const values = [];
   for (const bar of bars.slice(start, end)) {
-    if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
+    if (metadata.chartMode === 'line' && finite(bar.close) !== null) values.push(bar.close);
+    else if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
     for (const key of keys) if (finite(bar[key]) !== null) values.push(bar[key]);
   }
   for (const v of extraValues) if (finite(v) !== null) values.push(v);

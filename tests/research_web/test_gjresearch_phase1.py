@@ -588,3 +588,42 @@ def test_verified_hsi_data_paths(legacy, symbol, use_legacy):
     assert calls[0]["filters"][0]["value"] == expected
     bars, _ = _query("market_bars", asset, [[row]], asset_type="index", **DATES)
     assert bars.rows[0]["close"] == 12
+
+
+def test_gj_index_incomplete_prices_preserve_observations():
+    from datetime import date, timedelta
+
+    symbol = "HSHYLV.HI"
+    row = {"INDEX_CODE": "hiHSHYLV", "TRADE_DATE": "20261216", "CLOSE": 12, "CURRENCY_CODE": "HKD"}
+    bars, _ = _query(
+        "market_bars",
+        symbol,
+        [
+            [
+                row,
+                dict(row, TRADE_DATE="20261215", HIGH=15, LOW=8),
+                dict(row, TRADE_DATE="20261214", OPEN=10, HIGH=15, LOW=8),
+            ]
+        ],
+        asset_type="index",
+        **DATES,
+    )
+    assert bars.status == "partial" and bars.missing == ["open", "high", "low"]
+    assert [b["date"] for b in bars.rows] == ["2026-12-14", "2026-12-15", "2026-12-16"]
+    assert [(b["open"], b["high"], b["low"], b["close"]) for b in bars.rows] == [
+        (10, 15, 8, 12),
+        (None, 15, 8, 12),
+        (None, None, None, 12),
+    ]
+    day = date.today() - timedelta(days=3)
+    latest = dict(row, TRADE_DATE=day.isoformat())
+    quote, _ = _query("index_data", symbol, [[latest]], dataset="quotes")
+    assert quote.status == "partial" and quote.rows[0]["currency"] == "HKD"
+    assert quote.rows[0]["price"] == 12 and quote.rows[0]["volume"] is None
+    full = dict(latest, OPEN=10, HIGH=15, LOW=8)
+    older = dict(row, TRADE_DATE=(day - timedelta(days=1)).isoformat())
+    quote, _ = _query("index_data", symbol, [[full, older]], dataset="quotes")
+    assert quote.status == "snapshot" and not quote.missing
+    for bad in [dict(row, CLOSE=None), dict(row, CLOSE="bad"), dict(row, HIGH="bad")]:
+        failed, _ = _query("market_bars", symbol, [[bad]], asset_type="index", **DATES)
+        assert failed.status == "failed" and not failed.rows

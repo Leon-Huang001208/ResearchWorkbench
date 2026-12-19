@@ -65,8 +65,9 @@ export function indexAnnualHistory(rows, asOf, quote = null) {
     }
     return date <= shiftYmd(previous, 14) ? window : [];
   };
-  const weeks52 = windowAfter(weekStart);
-  if (weeks52.length && quote) {
+  const window52 = windowAfter(weekStart);
+  const weeks52 = window52.every(b => toNum(b.high) > 0 && toNum(b.low) > 0) ? window52 : [];
+  if (weeks52.length && quote && weeks52.at(-1).date !== date) {
     weeks52.push({ date, high: toNum(quote.high ?? quote['最高']), low: toNum(quote.low ?? quote['最低']) });
   }
   return {
@@ -224,6 +225,42 @@ const hsiOhlcStarts = new Map([
   ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
   ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
 ]);
+
+export function indexCloseNotice(symbol, bars = []) {
+  if (overseasMarket(symbol) !== 'HK' || !bars.some(b => b.open == null || b.high == null || b.low == null)) return undefined;
+  const backfilled = ['HSBIO2L.HI', 'HSBIOS.HI', 'HSB2SI.HI', 'HSB2LT.HI'].includes(symbol)
+    && bars[0].date < '2026-04-30';
+  return '开高低价不完整，显示收盘线' + (backfilled ? ' · 2026-04-30 发布前为回溯数据' : '');
+}
+
+// Strict DataHub quality remains rejected. Only F5/F9 may display these verified daily closes.
+function canDisplayIndexCloses(symbol, res, start, end) {
+  const { raw, rows } = res;
+  const meta = raw?.provider_metadata;
+  const optional = ['open', 'high', 'low'];
+  const allowed = ['index_incomplete_ohlc', 'historical_pit_not_verified', 'index_volume_amount_units_unverified',
+    'CSV公式样式文本前置单引号；原始JSON保留原值，合法数值不转义。'];
+  if (!symbol.endsWith('.HI') || res.provider !== 'ext_gjresearch' || raw?.source !== res.provider
+      || raw.status !== 'partial' || raw.data_success !== false || meta?.quality_accepted !== false
+      || meta.asset !== symbol || !meta.source_symbol || raw.manifest?.pagination_complete !== true
+      || !rows.length || rows.length !== raw.row_count || !Array.isArray(raw.limitations)
+      || !raw.limitations.includes('index_incomplete_ohlc') || raw.limitations.some(code => !allowed.includes(code))
+      || !Array.isArray(raw.missing) || !raw.missing.length || raw.missing.some(key => !optional.includes(key))) return false;
+  const missing = new Set();
+  let previous = '';
+  for (const row of rows) {
+    if (row?.asset !== symbol || row.INDEX_CODE !== meta.source_symbol || !matchesIndexBar(symbol, row)
+        || !row.date || row.date !== row.trade_date || exchangeDay('HK', row.date) !== row.date
+        || row.date < start || row.date > end || row.date <= previous || !Number.isFinite(row.close)
+        || row.close <= 0 || row.price !== row.close || row.currency !== row.CURRENCY_CODE) return false;
+    for (const key of optional) {
+      if (row[key] === null) missing.add(key);
+      else if (!Number.isFinite(row[key]) || row[key] <= 0) return false;
+    }
+    previous = row.date;
+  }
+  return missing.size === raw.missing.length && raw.missing.every(key => missing.has(key));
+}
 
 function hsiRetryStart(symbol, res, start, end) {
   const day = hsiOhlcStarts.get(symbol);
@@ -499,9 +536,10 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const date = exchangeDay(indexMarket, String(rawDate).slice(0, 10));
     const close = toNum(row.close ?? row['收盘']);
     if (!date || close === null) continue;
-    const open = toNum(row.open ?? row['开盘']) ?? close;
-    const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
-    const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
+    const preserveMissing = indexMarket === 'HK';
+    const open = toNum(row.open ?? row['开盘']) ?? (preserveMissing ? null : close);
+    const high = toNum(row.high ?? row['最高']) ?? (preserveMissing ? null : Math.max(open, close));
+    const low = toNum(row.low ?? row['最低']) ?? (preserveMissing ? null : Math.min(open, close));
     const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (indexMarket ? null : 0);
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
@@ -1552,7 +1590,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     let fallbackProvider;
     function markHistoryFailure(message) {
       entry.klineDegraded = true;
-      entry.errors.kline = message;
+      entry.errors.kline = message === 'historical_pit_not_verified' || message === 'index_incomplete_ohlc'
+        ? '指数日线数据不完整，暂无法显示' : message;
       if (hsiOhlcStarts.has(symbol) && entry.klineRows.length) {
         const label = entry.klineMeta?.olderUnavailable ? '上次部分日线' : '上次日线';
         entry.errors.kline = `刷新失败，保留${label}`;
@@ -1568,7 +1607,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             { index: symbol, start_date: startHistory, end_date: today },
             { scope: 'market', refresh, signal },
           );
-          let bars = res.ok ? normalizeKlineRows(res.rows, symbol) : [];
+          let displayOnly = canDisplayIndexCloses(symbol, res, startHistory, today);
+          let bars = res.ok || displayOnly ? normalizeKlineRows(res.rows, symbol) : [];
           if (!bars.length && isCurrent()) {
             retryStart = hsiRetryStart(symbol, res, startHistory, today);
             res = await callTool(
@@ -1576,7 +1616,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               { index: symbol, start_date: retryStart || startHistory, end_date: today },
               { scope: 'market', refresh: true, signal },
             );
-            bars = retryStart ? hsiRetryBars(symbol, res, retryStart, today) : res.ok ? normalizeKlineRows(res.rows, symbol) : [];
+            displayOnly = !retryStart && canDisplayIndexCloses(symbol, res, startHistory, today);
+            bars = retryStart ? hsiRetryBars(symbol, res, retryStart, today) : res.ok || displayOnly ? normalizeKlineRows(res.rows, symbol) : [];
           }
           if (!isCurrent()) return;
           if (bars.length) {
@@ -1588,6 +1629,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               provider: overseasMarket(symbol) ? indexProvider(res.provider, res.raw?.metadata?.source) : res.provider,
               asOf: res.asOf || bars.at(-1)?.date || today,
               status: retryStart ? 'partial' : res.status,
+              ...(displayOnly ? { quality_accepted: false, data_success: false } : {}),
+              historyNotice: indexCloseNotice(symbol, bars),
               ...(retryStart ? { historyNotice: `部分日线 · ${bars[0].date} 起`, olderUnavailable: true } : {}),
               rowCount: bars.length,
               degraded: false,
@@ -4010,12 +4053,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     try {
       let res = { ok: false, rows: [] };
       let incoming = [];
+      let displayOnly = false;
       if (resolvedType === 'index') {
         res = await callTool('get_index_kline', { index: sym, start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: false, signal });
-        if ((!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
+        displayOnly = canDisplayIndexCloses(sym, res, chunkStart, chunkEnd);
+        if (!displayOnly && (!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
           res = await callTool('get_index_kline', { index: sym, start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: true, signal });
         }
-        incoming = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+        displayOnly = canDisplayIndexCloses(sym, res, chunkStart, chunkEnd);
+        incoming = res.ok || displayOnly ? normalizeKlineRows(res.rows, sym) : [];
       } else if (resolvedType === 'etf' || resolvedType === 'fund') {
         const code6 = sym.split('.')[0];
         res = await callTool('get_fund_detail', { code: code6, dataset: 'nav', start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: false, signal });
@@ -4050,9 +4096,11 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       const nextMeta = {
         ...(entry.klineMeta || {}),
         ...(res.provider ? { provider: res.provider } : {}),
+        ...(displayOnly && added > 0 ? { status: 'partial', data_success: false, quality_accepted: false } : {}),
+        ...(resolvedType === 'index' && added > 0 ? { historyNotice: indexCloseNotice(sym, merged) } : {}),
         rowCount: merged.length,
         adjustment: adj,
-        loadedStartDate: res.ok ? chunkStart : anchor,
+        loadedStartDate: res.ok || displayOnly ? chunkStart : anchor,
         fullHistory: reachedEnd,
         olderLoading: false,
       };
@@ -4060,7 +4108,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       entry.klineMeta = nextMeta;
       entry.klineByAdjustment = { ...(entry.klineByAdjustment || {}), [adj]: { rows: merged, meta: nextMeta, degraded: entry.klineDegraded } };
       if (state.symbol === sym) syncSnapshot(entry);
-      return res.ok;
+      return res.ok || (displayOnly && added > 0);
     } catch (err) {
       entry.klineMeta = { ...(entry.klineMeta || {}), olderLoading: false };
       safeLog('asset_datahub_older_kline_failed', { symbol: sym, status: err?.code || 'failed' });

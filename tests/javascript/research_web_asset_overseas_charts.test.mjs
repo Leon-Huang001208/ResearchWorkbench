@@ -428,6 +428,9 @@ test('index terminal and F9 require independent YTD, 52-week and annual drawdown
     const values = cells => Object.fromEntries(cells.map(c => [c.label, c.value]));
     return [values([...terminalSnapshot.quoteCells, ...terminalSnapshot.returns]), values(buildF9ViewModel(dh).keyStats)];
   }
+  const mixed = metrics(bars.map((b, i) => i === 20 ? { ...b, high: null, low: null } : b));
+  for (const values of mixed) assert.doesNotMatch(Object.keys(values).join(), /52周/);
+  assert.ok(mixed[1]['近1年最大回撤']);
   const short = metrics(bars.slice(-99));
   assert.equal(short[0]['60日'], '+10.00%');
   for (const values of short) assert.doesNotMatch(Object.keys(values).join(), /近一年|今年|52周|近1年最大回撤/);
@@ -1065,4 +1068,77 @@ test('HSI suffix retains the last good history on failed refresh and clears stal
   bridge.configureTerminal();
   assert.equal(bridge.assetChart.getViewModel().showHistoryStatus, false);
   assert.doesNotMatch(buildF9ViewModel(hub.state.data).intro, /刷新失败/);
+});
+
+test('incomplete HK index prices preserve real fields and switch mixed periods to close lines', () => {
+  const asset = 'HSHYLV.HI';
+  const rows = normalizeKlineRows([
+    { asset, date: '2026-12-14', open: 10, high: 14, low: 9, close: 12 },
+    { asset, date: '2026-12-15', open: null, high: 15, low: 9, close: 13 },
+    { asset, date: '2026-12-16', open: null, high: null, low: null, close: 17, currency: 'HKD' },
+  ], asset);
+  assert.deepEqual(rows.map(b => [b.open, b.high, b.low, b.close]), [[10,14,9,12], [null,15,9,13], [null,null,null,17]]);
+  assert.equal(rows.at(-1).currency, 'HKD');
+  const route = { page: 'assets', asset, assetType: 'index' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  const state = bridge.assetDataHub.state;
+  state.data = { symbol: asset, assetType: 'index', klineRows: rows.slice(0, 1), loadedCore: true };
+  bridge.configureTerminal();
+  assert.equal(bridge.assetChart.getViewModel().isLineMode, false);
+  state.data = { ...state.data, klineRows: rows };
+  bridge.configureTerminal();
+  for (const period of ['day', 'week', 'month']) {
+    bridge.assetChart.actions.setPeriod(period);
+    const vm = bridge.assetChart.getViewModel();
+    assert.equal(vm.isLineMode, true);
+    assert.match(vm.historyStatusText, /收盘线/);
+    const bars = aggregateMarketBars(enrichMarketBars(rows), period);
+    assert.equal(bars.at(-1).date, '2026-12-16');
+    const opt = buildMarketChartOption(bars, {}, { chartMode: 'line' });
+    assert.ok(opt.yAxis[0].min < 17 && opt.yAxis[0].max > 17);
+    assert.equal(opt.series.find(s => s.id === 'asset-kline-price').data.at(-1)[1], 17);
+  }
+});
+
+
+test('published biotech index keeps pre-launch closes with a retrospective notice and no suffix retry', async () => {
+  const asset = 'HSBIO2L.HI';
+  const rows = [{ asset, date: '2026-04-29', close: 19875.71, currency: 'HKD' }];
+  const { calls, hub } = hsiHistoryFixture(asset, '2026-04-30', {
+    status: 'partial', data_success: true, row_count: 1, rows, limitations: ['index_incomplete_ohlc'],
+  });
+  await hub.activate({ asset, assetType: 'index' });
+  assert.equal(calls.length, 1);
+  assert.equal(hub.state.data.klineRows[0].close, 19875.71);
+  assert.match(hub.state.data.klineMeta.historyNotice, /2026-04-30 发布前为回溯数据/);
+});
+
+test('strict rejected HK snapshot can only display a verified complete close series', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSUST.HI';
+  const row = { asset, INDEX_CODE: 'hiHSUST', date: '2026-12-17', trade_date: '2026-12-17',
+    close: 12, price: 12, currency: 'HKD', CURRENCY_CODE: 'HKD', high: null, low: null, open: null };
+  const raw = { provider: 'ext_gjresearch', source: 'ext_gjresearch', data_success: false, status: 'partial',
+    provider_metadata: { asset, source_symbol: row.INDEX_CODE, quality_accepted: false },
+    missing: ['open', 'high', 'low'], manifest: { pagination_complete: true },
+    limitations: ['historical_pit_not_verified', 'index_incomplete_ohlc', 'index_volume_amount_units_unverified'],
+    row_count: 1, rows: [row] };
+  async function load(patch) {
+    const hub = createAssetDataHubController({ api: { request: async path => path.includes('get_index_kline') ? { ...raw, ...patch } : { rows: [] } } });
+    await hub.activate({ asset, assetType: 'index' });
+    return hub.state.data;
+  }
+  const accepted = await load({});
+  assert.equal(accepted.klineRows.length, 1);
+  assert.equal(accepted.klineMeta.status, 'partial');
+  assert.equal(accepted.klineMeta.quality_accepted, false);
+  assert.match(accepted.klineMeta.historyNotice, /收盘线/);
+  for (const patch of [{ row_count: 2 }, { source: 'other' }, { manifest: { pagination_complete: false } },
+    { limitations: [] }, { limitations: [...raw.limitations, 'vendor_permission_denied'] }, { missing: ['close'] },
+    { rows: [row, row], row_count: 2 }, ...[{ close: null }, { close: -1 }, { date: '2027-01-01' },
+      { INDEX_CODE: 'hiHSUSTN' }, { asset: 'HSUSTN.HI' }, { high: 'bad' }].map(bad => ({ rows: [{ ...row, ...bad }] }))]) {
+    const rejected = await load(patch);
+    assert.equal(rejected.klineRows.length, 0);
+    assert.doesNotMatch(rejected.errors.kline, /historical_pit_not_verified/);
+  }
 });
