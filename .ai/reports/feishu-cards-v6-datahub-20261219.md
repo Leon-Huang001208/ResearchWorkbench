@@ -8,3 +8,4 @@ macOS Web。本次交付集成 Phase 1–3 飞书个人研究终端 V6 体系，
 Product-Progress: not-required — 本次在既有 DataHub 业务工具、本地 PIT 研究湖与飞书个人机器人架构内扩展工具参数与卡片渲染，不新增独立常驻服务、第三方依赖、对外端口或新凭据后端。
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在既有 DataHub global_indices 与 ext_official_schedule 边界内扩展 global-extended-v1（STAR_ALL/HXC）、FTSE_A50/USDCNH 新浪宏观快照及 china_calendar（LPR/峰会/新股）有界解析路由，并保持 providers.py:591 derivatives_data/mysql 守卫与 research_engine 零反向导入边界，不改变模块拓扑、凭据隔离或公开安装入口。","diagrams":[]} -->
+<!-- architecture-review {"group":"runtime","structure":"unchanged","reason":"仅由 export_runtime_tool_manifest() 同步生成 app/research_web/runtime/datahub-tools-schema.json 中 get_index_quote 与 get_economic_calendar 的枚举参数清单，保持 DSH 工具投影、guard.mjs 与 public-data.mjs 运行时拓扑和安全边界不变。","diagrams":[]} -->
