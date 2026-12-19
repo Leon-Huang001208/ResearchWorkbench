@@ -7,7 +7,7 @@
 import { assetHref, assetModalBlocksKey } from './asset-navigation.mjs';
 import { safeLog } from './core.mjs';
 import { quoteBarContext, formatAssetPrice, hasFinancialPair, overseasMarket, overseasQuoteInfo, reportCurrency } from './asset-format.mjs';
-import { cleanSecurityName, indexAnnualHistory } from './asset-datahub.mjs';
+import { cleanSecurityName, hsiPriceSymbol, indexAnnualHistory } from './asset-datahub.mjs';
 
 const SAFE_HTTP_RE = /^https?:\/\//i;
 
@@ -589,7 +589,8 @@ function isEditableTarget(target) {
 
 /** Build a pure F9 overview view model strictly from live assetDataHub snapshot fields. */
 export function buildF9ViewModel(dh = {}, symbolFallback = '') {
-  const symbol = String(dh?.symbol || symbolFallback || '').trim();
+  const rawSymbol = String(dh?.symbol || symbolFallback || '').trim();
+  const symbol = hsiPriceSymbol(rawSymbol) || rawSymbol;
   const assetType = String(dh?.assetType || 'stock').toLowerCase();
   const market = overseasQuoteInfo({ ...dh, symbol });
   const isFundLike = assetType === 'fund' || assetType === 'etf';
@@ -812,7 +813,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
   const introRaw = isFundLike
     ? [profile?.ORG_NAME, profile?.['业绩比较基准'] ? `业绩比较基准：${profile['业绩比较基准']}` : ''].filter(Boolean).join(' · ')
     : assetType === 'index'
-      ? `${name}（${symbol}） · ${indexGap || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
+      ? `${name}（${symbol}） · ${indexGap || dh?.klineMeta?.historyNotice || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
       : String(profile?.ORG_PROFILE || profile?.description || '').replace(/\s+/g, ' ').trim();
   const intro = introRaw.length > 260 ? `${introRaw.slice(0, 260).trimEnd()}…` : introRaw;
 

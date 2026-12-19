@@ -240,7 +240,7 @@ export interface F9DataHubSnapshot {
   assetType?: string;
   quote?: Record<string, any> | null;
   quoteMeta?: { asOf?: string; provider?: string; frequency?: string; delay_minutes?: number | string } | null;
-  klineMeta?: { provider?: string; asOf?: string } | null;
+  klineMeta?: { provider?: string; asOf?: string; historyNotice?: string } | null;
   profile?: Record<string, any> | null;
   bondInfo?: Record<string, any> | null;
   statements?: Record<string, { provider: string; rows: Array<Record<string, unknown>> }>;
@@ -1161,7 +1161,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
   const introRaw = isFundLike
     ? [profile?.ORG_NAME, profile?.['业绩比较基准'] ? `业绩比较基准：${profile['业绩比较基准']}` : ''].filter(Boolean).join(' · ')
     : assetType === 'index'
-      ? `${name}（${symbol}） · ${indexGap || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
+      ? `${name}（${symbol}） · ${indexGap || dh?.klineMeta?.historyNotice || (klineRows.length ? '可查看历史走势和区间回撤。' : '暂无已核验的历史行情。')}`
       : String(profile?.ORG_PROFILE || '').replace(/\s+/g, ' ').trim();
   const intro = introRaw.length > 260 ? `${introRaw.slice(0, 260).trimEnd()}…` : introRaw;
 

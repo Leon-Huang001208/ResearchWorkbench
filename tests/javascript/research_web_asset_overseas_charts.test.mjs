@@ -866,3 +866,203 @@ test('currency changes reset price indicator warmup and prevent mixed chip estim
   assert.equal(estimateChips(daily).status, 'unavailable');
   assert.equal(estimateChips(daily.slice(5)).status, 'ready');
 });
+
+const hsiPrices = {
+  '02033': 'HSHYLV', '02053': 'HSMCHYI', '02055': 'HSSCHKY', '02222': 'HSIT',
+  '02096': 'HSTECH2L', '02284': 'HSBIO2L', '02285': 'HSBIOS', '02286': 'HSB2SI', '02287': 'HSB2LT',
+  '02223': 'HSITI', '02238': 'HSSEHDE', '02288': 'HSCEISC', '02289': 'HSTECHSC',
+};
+for (const [id, code] of Object.entries(hsiPrices)) {
+  const legacy = `HSI${id}V00.HI`, canonical = `${code}.HI`;
+  test(`HSI ${id} routes prices, materials and previews through one verified identity`, async () => {
+    const { watchlistNavigationSymbol, watchlistEditKey } = await import('../../app/research_web/ui/asset-datahub.mjs');
+    const item = { asset: legacy, asset_type: 'index' };
+    assert.equal(watchlistNavigationSymbol(item), canonical);
+    assert.equal(watchlistEditKey(item), legacy);
+    assert.equal(watchlistNavigationSymbol({ ...item, asset_type: 'stock' }), '');
+    assert.equal(watchlistNavigationSymbol({ symbol: canonical, storedAssetType: 'index', storedSymbol: legacy }), canonical);
+    assert.equal(buildF9ViewModel({ assetType: 'index' }, legacy).symbol, canonical);
+    const calls = [];
+    const bar = { asset: canonical, date: '2026-12-14', open: 100, high: 105, low: 99, close: 101, price: 101 };
+    assert.deepEqual(normalizeKlineRows([
+      { ...bar, asset: legacy, index_id: canonical },
+      { ...bar, asset: legacy, index_id: 'HSI12033V00.HI' },
+      { ...bar, asset: 'HSI22033V00.HI' }, { ...bar, asset_type: 'stock' },
+    ], legacy).map(row => row.asset), [canonical]);
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      const { index } = body.arguments;
+      if (index) calls.push([path, index]);
+      return { data_success: true, rows: index === canonical ? [bar] : [] };
+    } } });
+    await hub.loadPreviewKline(legacy);
+    assert.equal(hub.state.previewBars.length, 1);
+    await hub.loadWatchlistQuotes([legacy, canonical]);
+    assert.equal(hub.state.watchlistQuotes[canonical].price, 101);
+    calls.length = 0;
+    await hub.activate({ asset: legacy, assetType: 'index', assetView: 'materials' });
+    assert.equal(hub.state.symbol, canonical);
+    assert.equal(hub.state.data.klineRows.length, 1);
+    assert.equal(hub.state.data.indexMembers.length, 1);
+    for (const tool of ['get_index_kline', 'get_index_profile', 'get_index_constituents']) {
+      assert.ok(calls.some(([path]) => path.includes(tool)), tool);
+    }
+    assert.ok(calls.every(([, index]) => index === canonical));
+  });
+}
+
+test('HSI F9 checks both directions, preserves edit keys and refuses ambiguous or stale removals', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const legacy = 'HSI02033V00.HI', canonical = 'HSHYLV.HI';
+  const lists = [[legacy], [canonical], [legacy, canonical], []].map((assets, i) => ({
+    id: String(i), items: assets.map(asset => ({ asset, asset_type: 'index' })),
+  }));
+  const requests = [], messages = [];
+  const route = { page: 'assets', asset: canonical, assetType: 'index' };
+  const api = { watchlists: async () => ({ items: structuredClone(lists) }),
+    request: async (path, options) => { if (options.method === 'DELETE') requests.push(path); } };
+  const bridge = createAssetPageBridge({ api, getState: () => ({ route }), root: { querySelector: () => null },
+    render() {}, safeLog() {}, notify: message => messages.push(message) });
+  await bridge.loadPersonal();
+  const { watchlists, onToggleWatchlist } = bridge.getF9Props();
+  assert.deepEqual(watchlists.map(list => list.items.map(item => item.asset)), [[canonical], [canonical], [canonical, canonical], []]);
+  const model = assetWorkspaceModel({ section: 'assets', route, assetState: { watchlistItems: lists[2].items } });
+  assert.deepEqual(model.watchlistItems.map(i => [i.symbol, i.storedSymbol || i.symbol]), [[canonical, legacy], [canonical, canonical]]);
+  const remove = (watchlistId, asset) => onToggleWatchlist({ watchlistId, asset, remove: true });
+  assert.equal(await remove('2', canonical), false);
+  assert.match(messages[0], /板块管理/);
+  assert.equal(await remove('3', legacy), false);
+  assert.equal(await remove('0', canonical), true);
+  assert.equal(await remove('1', legacy), true);
+  const prior = globalThis.__RWB_USER_ID__;
+  try {
+    globalThis.__RWB_USER_ID__ = 'another-account';
+    assert.equal(await remove('0', canonical), false);
+  } finally {
+    if (prior === undefined) delete globalThis.__RWB_USER_ID__;
+    else globalThis.__RWB_USER_ID__ = prior;
+  }
+  assert.deepEqual(requests, [`/watchlists/0/items/${legacy}`, `/watchlists/1/items/${canonical}`]);
+  assert.deepEqual(bridge.state.watchlists, lists);
+});
+
+test('HSI return series and unverified prices keep their directory-only identities', async () => {
+  const calls = [];
+  const hub = createAssetDataHubController({ api: { request: async path => calls.push(path) } });
+  for (const asset of ['HSI12033V00.HI', 'HSI22033V00.HI', 'HSI02290V00.HI', 'HSI12287V00.HI', 'HSI02096V01.HI']) {
+    await hub.activate({ asset, assetType: 'index', assetView: 'materials' });
+    await hub.loadPreviewKline(asset);
+    await hub.loadWatchlistQuotes([asset]);
+    assert.equal(hub.state.symbol, asset);
+    assert.match(hub.state.data.errors.kline, /仅有指数目录/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+function hsiHistoryFixture(asset, start, first = {}, second = {}) {
+  const calls = [];
+  const row = { asset, date: start, open: 100, high: 102, low: 99, close: 101 };
+  const base = { source: 'ext_gjresearch', provider: 'ext_gjresearch', provider_metadata: { asset } };
+  const api = { request: async (path, { body }) => {
+    if (path.includes('get_index_quote')) return { ...base, rows: [{ ...row, price: 101, daily_bars: [row] }] };
+    if (!path.includes('get_index_kline')) return { rows: [] };
+    calls.push(body.arguments);
+    if (calls.length === 1) return { ...base, status: 'failed', data_success: false, row_count: 0, rows: [],
+      limitations: ['missing_required_number', 'historical_pit_not_verified'], ...first };
+    return { ...base, status: 'snapshot', data_success: true, row_count: 1, rows: [row], ...second };
+  } };
+  return { calls, hub: createAssetDataHubController({ api }), row };
+}
+
+for (const [asset, start] of [
+  ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
+  ['HSBIO2L.HI', '2026-04-30'], ['HSBIOS.HI', '2026-04-30'],
+  ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
+]) {
+  test(`HSI suffix ${asset} labels partial history on F5 and F9 and stops backward paging`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+    const { calls, hub } = hsiHistoryFixture(asset, start);
+    const route = { page: 'assets', asset, assetType: 'index' };
+    await hub.activate(route);
+    assert.equal(await hub.loadOlderKline(asset), false);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].start_date < start);
+    assert.equal(calls[1].start_date, start);
+    assert.equal(calls[1].end_date, calls[0].end_date);
+    const dh = hub.state.data;
+    assert.equal(dh.klineRows.length, 1);
+    assert.equal(dh.klineMeta.status, 'partial');
+    assert.equal(dh.klineMeta.fullHistory, false);
+    assert.equal(dh.klineMeta.loadedStartDate, start);
+    const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+    bridge.assetDataHub.state.data = dh;
+    bridge.configureTerminal();
+    const vm = bridge.assetChart.getViewModel();
+    assert.equal(vm.showHistoryStatus, true);
+    assert.ok(vm.historyStatusText.includes(start));
+    assert.ok(buildF9ViewModel(dh).intro.includes(start));
+    const { indexAnnual } = bridge.getF9Props().snapshot;
+    assert.deepEqual(indexAnnual, { weeks52: [], year: [], previousClose: null });
+    await hub.activate(route, { refresh: true });
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].start_date, calls[0].start_date);
+    assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+    assert.equal(hub.state.data.klineMeta.olderUnavailable, undefined);
+  });
+}
+
+test('HSI suffix rejects missing prices, mismatches and incomplete replays without quote substitution', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSCEISC.HI', start = '2026-05-18';
+  const { row } = hsiHistoryFixture(asset, start);
+  for (const second of [{ data_success: false }, { status: 'partial' }, { provider: 'other' }, { row_count: 2 },
+    { provider_metadata: { asset, quality_accepted: false } }, { rows: [row, row], row_count: 2 },
+    ...[{ open: null }, { high: 98 }, { asset: 'HSIT.HI' }, { date: '2026-05-15' }].map(p => ({ rows: [{ ...row, ...p }] }))]) {
+    const { hub } = hsiHistoryFixture(asset, start, {}, second);
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.klineRows.length, 0);
+    assert.match(hub.state.data.errors.kline, /日线/);
+    assert.ok(hub.state.data.quote);
+  }
+});
+
+test('HSI suffix only narrows a matching Guojin failure inside the requested range', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  for (const first of [{ provider: 'other' }, { limitations: ['timeout'] }, { status: 'empty' },
+    { provider_metadata: { asset: 'HSIT.HI' } }, { asset: 'HSIT.HI' }, { asset: 'HSTECH2L.HI' }, { future: true }]) {
+    if (first.future) t.mock.timers.setTime(Date.parse('2030-01-01T04:00:00Z'));
+    const asset = first.asset || 'HSCEISC.HI';
+    const { hub, calls } = hsiHistoryFixture(asset, '2026-05-18', first);
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(calls[1].start_date, calls[0].start_date);
+    assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+  }
+});
+
+test('HSI suffix retains the last good history on failed refresh and clears stale notices after recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSCEISC.HI', start = '2026-05-18';
+  const route = { page: 'assets', asset, assetType: 'index' };
+  const response = {};
+  const { hub, calls } = hsiHistoryFixture(asset, start, {}, response);
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await hub.activate(route);
+  const saved = hub.state.data.klineRows;
+  Object.assign(response, { status: 'failed', data_success: false, rows: [], row_count: 0, limitations: ['missing_required_number'] });
+  await hub.activate(route, { refresh: true });
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].start_date, start);
+  assert.deepEqual(hub.state.data.klineRows, saved);
+  assert.match(hub.state.data.errors.kline, /刷新失败/);
+  bridge.assetDataHub.state.data = hub.state.data;
+  bridge.configureTerminal();
+  assert.match(bridge.assetChart.getViewModel().historyStatusText, /刷新失败.*2026-05-18/);
+  assert.match(buildF9ViewModel(hub.state.data).intro, /刷新失败.*2026-05-18/);
+  for (const key of Object.keys(response)) delete response[key];
+  await hub.activate(route, { refresh: true });
+  assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+  assert.equal(hub.state.data.errors.kline, undefined);
+  bridge.assetDataHub.state.data = hub.state.data;
+  bridge.configureTerminal();
+  assert.equal(bridge.assetChart.getViewModel().showHistoryStatus, false);
+  assert.doesNotMatch(buildF9ViewModel(hub.state.data).intro, /刷新失败/);
+});

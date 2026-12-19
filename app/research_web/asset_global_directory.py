@@ -11,6 +11,7 @@ from core.observability import get_logger
 from .asset_directory import AssetDirectory, pinyin_abbr, ranked_hits
 from .asset_gj_directory import SOURCE, SYMBOL, TABLES, GJDirectory, _revision
 from .asset_official_indices import KNOWN, OfficialIndices
+from .datahub.overseas_indices import HSI_PRICE_CODES
 from .datahub.providers import Result
 from .market_indices import public_catalog
 from .tenant_policy import local_data_bridge_required
@@ -116,6 +117,31 @@ def _merge(query, limit, selected, snapshots):
         for row in _public_indices()
         if row["market"] + ".index" in selected
     }
+    # Seed from the exact native identity first, regardless of publisher refresh order.
+    prices = {symbol: (code, native) for code, (symbol, native) in HSI_PRICE_CODES.items()}
+    for row in snapshots.get("HK.index", {}).get("items", []):
+        symbol = row["code"]
+        if symbol not in prices:
+            continue
+        code, native = prices[symbol]
+        if (
+            row.get("market") != "HK"
+            or row.get("asset") != symbol + ".HI"
+            or row.get("provider") != SOURCE
+            or row.get("provider_code") != native
+            or row.get("asset_type") != "index"
+            or row.get("return_basis_code") != "651001001"
+            or row.get("publisher") != "恒生指数有限公司"
+            or row.get("expire_date")
+        ):
+            log.warning("gj_index_identity_mismatch", market="HK")
+            continue
+        indices["HK", symbol] = dict(
+            row,
+            official_code=code,
+            index_type="PI",
+            aliases=[*row["aliases"], code, "HSI" + code.replace(".", "V") + ".HI"],
+        )
     by_asset = {row["asset"]: row for row in indices.values()}
     for mapping in KNOWN.values():
         for code, asset in mapping.items():
@@ -128,7 +154,7 @@ def _merge(query, limit, selected, snapshots):
     for key, snapshot in snapshots.items():
         parts[key] = {k: v for k, v in snapshot.items() if k != "items"}
         for row in snapshot["items"]:
-            if key == "HK.index" and ("HK", row["code"]) in indices:
+            if key == "HK.index" and (("HK", row["code"]) in indices or row["code"] in prices):
                 continue
             if key.endswith(".official") and row["asset"] in by_asset:
                 known = by_asset[row["asset"]]
