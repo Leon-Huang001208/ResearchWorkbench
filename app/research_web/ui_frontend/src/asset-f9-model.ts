@@ -247,6 +247,7 @@ export interface F9DataHubSnapshot {
   statements?: Record<string, { provider: string; rows: Array<Record<string, unknown>> }>;
   indexMembers?: Array<Record<string, any>>;
   financials?: Array<Record<string, any>>;
+  financialsMeta?: { provider?: string; asOf?: string; status?: string } | null;
   klineRows?: Array<Record<string, any>>;
   indexAnnual?: {
     weeks52: Array<Record<string, any>>;
@@ -415,6 +416,58 @@ export function fmtReportAmount(value: unknown, overseas: boolean): string {
   if (!overseas) return fmtAmount(value);
   const number = toNum(value);
   return number === null ? '--' : number.toLocaleString('zh-CN', { maximumSignificantDigits: 15 });
+}
+
+function normalizeIsoDate(raw: unknown): string {
+  const text = String(raw || '').trim();
+  const hyphen = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+  if (hyphen) return `${hyphen[1]}-${hyphen[2]}-${hyphen[3]}`;
+  const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(text);
+  if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
+  return '';
+}
+
+function latestRowIsoDate(rows: Array<Record<string, unknown>> | undefined | null): string {
+  if (!Array.isArray(rows) || !rows.length) return '';
+  let latest = '';
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const candidate = normalizeIsoDate(
+      row.report_period || row.period_ending || row.REPORTDATE || row.report_date || row.date,
+    );
+    if (candidate && candidate > latest) latest = candidate;
+  }
+  return latest;
+}
+
+export function buildStatementFreshnessNotice(input: {
+  period: string;
+  datasetTitle: string;
+  statement?: { provider?: string; rows?: Array<Record<string, unknown>> } | null;
+  annualStatement?: { provider?: string; rows?: Array<Record<string, unknown>> } | null;
+  annualFinancials?: Array<Record<string, unknown>> | null;
+  financialsProvider?: string | null;
+}): string {
+  if (input.period !== 'quarter') return '';
+  const provider = String(input.statement?.provider || '').trim();
+  if (!provider) return '';
+  const quarterLatest = latestRowIsoDate(input.statement?.rows);
+  if (!quarterLatest) return '';
+
+  let annualLatest = '';
+  if (input.annualStatement && String(input.annualStatement.provider || '').trim() === provider) {
+    annualLatest = latestRowIsoDate(input.annualStatement.rows);
+  }
+  const sameFinProvider = String(input.financialsProvider || '').trim() === provider;
+  if (Array.isArray(input.annualFinancials) && input.annualFinancials.length) {
+    const matchedRows = sameFinProvider
+      ? input.annualFinancials
+      : input.annualFinancials.filter((row) => String(row?.provider || '').trim() === provider);
+    const finLatest = latestRowIsoDate(matchedRows);
+    if (finLatest && finLatest > annualLatest) annualLatest = finLatest;
+  }
+  if (!annualLatest || quarterLatest >= annualLatest) return '';
+  return `该来源（${provider}）季度${input.datasetTitle}最新截止日为 ${quarterLatest}，早于同来源年报最新期（${annualLatest}）；此差异仅反映当前来源返回范围，不能推定发行人未披露最新季报。`;
 }
 
 export function fmtAmount(v: unknown, signed = false): string {

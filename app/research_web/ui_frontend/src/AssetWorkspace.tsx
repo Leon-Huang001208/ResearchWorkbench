@@ -308,6 +308,8 @@ interface AssetTerminalSnapshot {
   quoteCells?: TerminalCell[];
   returns?: TerminalCell[];
   financialMatrix?: {
+    overseas?: boolean;
+    unitNotice?: string;
     periods: string[];
     rows: Array<{ label: string; values: string[] }>;
   } | null;
@@ -3537,29 +3539,47 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
                                 </tr>
                               </thead>
                               <tbody>
-                                {terminalSnapshot.financialMatrix.rows.map((row) => (
-                                  <tr key={row.label}>
-                                    <td>{row.label}</td>
-                                    {row.values.map((val, idx) => (
-                                      <td key={`${row.label}-${idx}`}>{val}</td>
-                                    ))}
-                                  </tr>
-                                ))}
+                                {terminalSnapshot.financialMatrix.rows.map((row) => {
+                                  const isOverseasAmountRow = Boolean(
+                                    terminalSnapshot.financialMatrix?.overseas
+                                      && (row.label === '营业收入' || row.label === '净利润' || row.label === '归母净利'),
+                                  );
+                                  return (
+                                    <tr key={row.label}>
+                                      <td>{row.label}</td>
+                                      {row.values.map((val, idx) => (
+                                        <td
+                                          key={`${row.label}-${idx}`}
+                                          data-tooltip={isOverseasAmountRow && val !== '--' ? `来源原值 ${val}（金额单位待核）` : undefined}
+                                        >
+                                          {val}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  );
+                                })}
                               </tbody>
                             </table>
+                            {terminalSnapshot.financialMatrix.unitNotice ? (
+                              <div className="rwb-wr-fin-note" role="note">
+                                {terminalSnapshot.financialMatrix.unitNotice}
+                              </div>
+                            ) : null}
 
                             {terminalSnapshot.miniBars?.length ? (
                               <div className="asset-rail-bars-wrap">
                                 <div className="asset-rail-bars-legend">
                                   <span className="legend-rev">营业总收入</span>
-                                  <span className="legend-profit">归母净利润</span>
+                                  <span className="legend-profit">
+                                    {terminalSnapshot.financialMatrix.overseas ? '净利润' : '归母净利润'}
+                                  </span>
                                 </div>
                                 <div className="asset-rail-bars" role="img" aria-label="近六期营收与净利润趋势">
                                   {terminalSnapshot.miniBars.map((bar) => (
                                     <div
                                       key={bar.label}
                                       className="asset-rail-bar-col"
-                                      data-tooltip={`${bar.label}｜营收 ${bar.revenueText}｜归母净利 ${bar.profitText}`}
+                                      data-tooltip={`${bar.label}｜营收 ${bar.revenueText}｜${terminalSnapshot.financialMatrix?.overseas ? '净利' : '归母净利'} ${bar.profitText}${terminalSnapshot.financialMatrix?.overseas ? '（金额单位待核）' : ''}`}
                                     >
                                       <div className="asset-rail-bar-pair">
                                         <span className="asset-bar-rev" style={{ height: `${bar.revPct}%` }} />

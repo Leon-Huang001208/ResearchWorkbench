@@ -338,3 +338,78 @@ def test_m6_ops_scheduler_decay_monitor_weekly_brief_and_launchd_guard(tmp_path:
 
     with pytest.raises(PermissionError, match="launchd_install_blocked"):
         render_launchd_plist_templates(Path.home() / "Library" / "LaunchAgents")
+
+
+def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Path):
+    from research_engine.ops.feishu_cards import (
+        extract_card_fallback_text,
+        validate_feishu_card_payload,
+    )
+    from research_engine.ops.market_briefs import (
+        generate_daily_post_close_brief,
+        generate_midday_brief,
+        generate_pre_market_brief,
+    )
+    from scripts.pit_lake_schedule import (
+        run_midday_brief,
+        run_pre_market,
+        run_weekly_brief,
+    )
+
+    lake = _create_mini_pit_lake(tmp_path)
+    db_path = lake / "lake" / "research.sqlite3"
+    wiki_root = tmp_path / "mini_wiki"
+    (wiki_root / "00-intake").mkdir(parents=True)
+
+    # 1. Weekly brief card 2.0 validates schema, dual profiles & dormant breakdown
+    wbrief = generate_weekly_allocation_brief(
+        db_path=db_path, output_dir=tmp_path / "briefs", ref_date="2026-12-11"
+    )
+    assert wbrief["available"] is True
+    w_check = validate_feishu_card_payload(wbrief["feishu_card"])
+    assert w_check["valid"] is True, w_check
+    assert "进攻主档" in wbrief["markdown"]
+    assert "稳健均衡档" in wbrief["markdown"]
+    assert extract_card_fallback_text(wbrief["feishu_card"])
+
+    # 2. Daily post-close brief card 2.0 + Markdown archive
+    dbrief = generate_daily_post_close_brief(
+        db_path=db_path, output_dir=tmp_path / "briefs", ref_date="2026-12-11"
+    )
+    assert dbrief["available"] is True
+    assert dbrief["written_file"] and Path(dbrief["written_file"]).is_file()
+    assert validate_feishu_card_payload(dbrief["feishu_card"])["valid"] is True
+
+    # 3. Pre-market & Midday brief cards (offline deterministic, zero network)
+    pbrief = generate_pre_market_brief(
+        db_path=db_path, trade_date="2026-12-14", enable_live_network=False
+    )
+    assert validate_feishu_card_payload(pbrief["feishu_card"])["valid"] is True
+
+    mbrief = generate_midday_brief(db_path=db_path, enable_live_network=False)
+    assert validate_feishu_card_payload(mbrief["feishu_card"])["valid"] is True
+
+    # 4. Scheduler tiers dry-run
+    assert run_pre_market(db_path=db_path, wiki_root=wiki_root, dry_run=True)["status"] == "OK"
+    assert run_midday_brief(db_path=db_path, dry_run=True)["status"] == "OK"
+    wk = run_weekly_brief(db_path=db_path, wiki_root=wiki_root, dry_run=True)
+    assert wk["status"] == "OK"
+    assert validate_feishu_card_payload(wk["feishu_card"])["valid"] is True
+
+    # 5. Extended launchd templates include pre-market (08:30), midday (11:35), post-close (17:15), weekly (Sun 19:30)
+    ext_dir = tmp_path / "launchd_ext"
+    ext_res = render_launchd_plist_templates(ext_dir, include_extended_briefs=True)
+    assert len(ext_res["templates_written"]) == 6
+    by_label = {
+        plistlib.loads(Path(p).read_bytes())["Label"]: plistlib.loads(Path(p).read_bytes())
+        for p in ext_res["templates_written"]
+    }
+    assert by_label["com.rwb.pit-lake.pre-market"]["StartCalendarInterval"][0]["Hour"] == 8
+    assert by_label["com.rwb.pit-lake.midday-brief"]["StartCalendarInterval"][0]["Minute"] == 35
+    assert by_label["com.rwb.pit-lake.daily-post-close"]["StartCalendarInterval"][0]["Hour"] == 17
+    assert by_label["com.rwb.pit-lake.daily-post-close"]["StartCalendarInterval"][0]["Minute"] == 15
+    assert by_label["com.rwb.pit-lake.weekly-brief"]["StartCalendarInterval"] == {
+        "Weekday": 0,
+        "Hour": 19,
+        "Minute": 30,
+    }

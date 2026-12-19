@@ -729,13 +729,14 @@ export interface AssetWindRailOrderBook {
 export interface AssetWindRailFinancialRow {
   label: string;
   labelShort: string;
-  values: Array<{ text: string; tone?: string } | string>;
+  values: Array<{ text: string; tone?: string; tooltip?: string } | string>;
 }
 
 export interface AssetWindRailFinancialMatrix {
   periodsCompact: string[];
   periodsFull: string[];
   rows: AssetWindRailFinancialRow[];
+  unitNotice?: string;
 }
 
 export interface AssetWindRailMiniBar {
