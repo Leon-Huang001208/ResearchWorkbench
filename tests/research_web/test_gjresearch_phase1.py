@@ -210,6 +210,7 @@ US = {
     "CompanyCode": "987",
     "ListedState": "1",
     "SecuCategory": "75",
+    "SecuMarket": 78,
     "DelistingDate": "0000-00-00",
     "EngName": "Alibaba",
 }
@@ -270,6 +271,44 @@ def test_hk_bars_read_all_pages_sort_and_scale():
     assert [r["date"] for r in result.rows] == ["2026-12-10", "2026-12-16"]
     assert result.rows[0]["amount"] == 1200 and result.rows[0]["volume"] == 13
     assert result.rows[0]["currency"] == "HKD" and result.rows[0]["close"] == 342.4
+
+
+@pytest.mark.parametrize(
+    ("cap", "params"),
+    [
+        ("company_profile", {}),
+        ("company_profile", {"dataset": "concepts"}),
+        ("market_bars", DATES),
+        ("market_snapshot", {"assets": ["FB.US"], "fields": ["price"]}),
+    ],
+)
+def test_us_rejects_foreign_ticker_before_join(cap, params):
+    foreign = dict(US, SecuCode="FB", SecuCategory=74, SecuMarket=280, InnerCode=7122940)
+    result, calls = _query(cap, "FB.US", [[foreign], []], **params)
+    assert result.status == "failed" and not result.rows
+    assert "gjresearch_security_inactive_or_unsupported" in result.limitations
+    assert [c["table"] for c in calls] == ["us_secu_main"]
+
+
+@pytest.mark.parametrize("market", [None, "", "77x"])
+def test_us_rejects_unknown_market(market):
+    row = {k: v for k, v in US.items() if k != "SecuMarket"}
+    if market is not None:
+        row["SecuMarket"] = market
+    result, _ = _query("company_profile", "BABA.US", [[row]])
+    assert result.status == "failed" and not result.rows
+    assert "gjresearch_security_inactive_or_unsupported" in result.limitations
+
+
+@pytest.mark.parametrize(
+    ("market", "category"),
+    [(76, 201), ("77", 74), (78, 75), (360, 74), (370, 74), (460, 101), (480, 74), (500, 74)],
+)
+def test_us_selects_domestic_market_before_delisting_date(market, category):
+    foreign = dict(US, SecuMarket="280", DelistingDate="invalid", InnerCode="foreign")
+    domestic = dict(US, SecuMarket=market, SecuCategory=category)
+    result, _ = _query("company_profile", "BABA.US", [[foreign, domestic]])
+    assert result.status == "snapshot" and [row["InnerCode"] for row in result.rows] == ["123"]
 
 
 def test_us_adr_and_concepts_use_security_key():
@@ -491,6 +530,33 @@ def test_snapshot_reports_close_and_missing_fields():
     assert result.rows[0]["price"] == 22 and result.rows[0]["trade_date"] == stamp
     assert result.rows[0]["change_pct"] == pytest.approx(10)
     assert result.metadata["realtime"] is False
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "gjresearch_security_inactive_or_unsupported",
+        "gjresearch_security_ambiguous",
+        "gjresearch_identity_mismatch",
+    ],
+)
+def test_gj_batch_retains_only_uniform_identity_failures(code):
+    nested = ExceptionGroup("nested", [ProviderError(code)])
+    assert gj._request_failure(ExceptionGroup("batch", [nested, ProviderError(code)])) == code
+    for other in (
+        RuntimeError(code),
+        ProviderError(code + " private detail"),
+        ProviderError("gjresearch_data_access_denied"),
+        TimeoutError(),
+    ):
+        assert gj._request_failure(ExceptionGroup("batch", [other])) == "gjresearch_request_failed"
+        mixed = ExceptionGroup("batch", [nested, other])
+        assert gj._request_failure(mixed) == "gjresearch_request_failed"
+    distinct = [
+        ProviderError("gjresearch_security_ambiguous"),
+        ProviderError("gjresearch_identity_mismatch"),
+    ]
+    assert gj._request_failure(ExceptionGroup("mixed", distinct)) == "gjresearch_request_failed"
 
 
 def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
