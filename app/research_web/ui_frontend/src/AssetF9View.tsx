@@ -1185,6 +1185,12 @@ function F9PitTab({
   );
 }
 
+const INDEX_PROFILE_LABELS: Record<string, string> = {
+  INDEX_CODE: '来源代码', SYMBOL_CODE: '指数代码', SYMBOL_NAME: '指数简称', COMP_NAME: '指数全称',
+  INDEX_NAME_EN: '英文名称', LIST_DATE: '发布日', EXPIRE_DATE: '终止日期', PUBLISHER: '发布机构',
+  INDEX_BASEPER: '基日', INDEX_BASEPT: '基点', WEIGHT_TYPE: '加权方式',
+};
+
 export function AssetF9View({
   symbol,
   assetType,
@@ -2244,11 +2250,14 @@ export function AssetF9View({
             : null,
           ...Object.entries(b)
             .filter(([k, val]) => val != null && String(val).trim() && k !== 'SECURITY_NAME_ABBR'
-              && !(type === 'index' && ['discontinued', 'end_date', 'status'].includes(k)))
+              && !(type === 'index' && ['discontinued', 'end_date', 'status'].includes(k))
+              && !(type === 'index' && k === 'PUBLISHER' && q.publisher === val))
             .slice(0, 12)
             .map(([k, val]) => ({
-              label: k === 'official_code' ? '官方代码' : k === 'TRADE_MARKET' ? '所属市场' : k,
-              value: String(val),
+              label: k === 'official_code' ? '官方代码' : k === 'TRADE_MARKET' ? '所属市场'
+                : type === 'index' ? INDEX_PROFILE_LABELS[k] ?? k : k,
+              value: type === 'index' && ['LIST_DATE', 'EXPIRE_DATE', 'INDEX_BASEPER'].includes(k)
+                ? String(val).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3') : String(val),
             })),
         ].filter((item): item is { label: string; value: string } => Boolean(item));
         return (
@@ -2260,7 +2269,7 @@ export function AssetF9View({
             {dh.indexMembers && type === 'index' && (
               <details>
                 <summary>
-                  当前成分 · {dh.indexMembers.length
+                  {model.retired ? '历史成分' : '当前成分'} · {dh.indexMembers.length
                     ? `${errors.indexMembers ? '部分结果 · ' : ''}${dh.indexMembers.length} 项 · 国金未提供权重`
                     : errors.indexMembers || '当前来源未提供可核验的成分'}
                 </summary>

@@ -65,8 +65,9 @@ export function indexAnnualHistory(rows, asOf, quote = null) {
     }
     return date <= shiftYmd(previous, 14) ? window : [];
   };
-  const weeks52 = windowAfter(weekStart);
-  if (weeks52.length && quote) {
+  const window52 = windowAfter(weekStart);
+  const weeks52 = window52.every(b => toNum(b.high) > 0 && toNum(b.low) > 0) ? window52 : [];
+  if (weeks52.length && quote && weeks52.at(-1).date !== date) {
     weeks52.push({ date, high: toNum(quote.high ?? quote['最高']), low: toNum(quote.low ?? quote['最低']) });
   }
   return {
@@ -229,6 +230,48 @@ const hsiOhlcStarts = new Map([
   ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
   ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
 ]);
+
+export function indexCloseNotice(symbol, bars = []) {
+  if (overseasMarket(symbol) !== 'HK' || !bars.some(b => b.open == null || b.high == null || b.low == null)) return undefined;
+  const backfilled = ['HSBIO2L.HI', 'HSBIOS.HI', 'HSB2SI.HI', 'HSB2LT.HI'].includes(symbol)
+    && bars[0].date < '2026-04-30';
+  return '开高低价不完整，显示收盘线' + (backfilled ? ' · 2026-04-30 发布前为回溯数据' : '');
+}
+
+// Strict DataHub quality remains rejected. Only F5/F9 may display these verified daily closes.
+function canDisplayIndexCloses(symbol, res, start, end, quote = false) {
+  const { raw, rows } = res;
+  const meta = raw?.provider_metadata;
+  const optional = ['open', 'high', 'low'];
+  const allowed = ['index_incomplete_ohlc', 'historical_pit_not_verified', 'index_volume_amount_units_unverified',
+    'CSV公式样式文本前置单引号；原始JSON保留原值，合法数值不转义。'];
+  if (quote) {
+    allowed.push('daily_close_not_realtime');
+    if (rows.length !== 1 || rows[0]?.realtime !== false || rows[0].quote_trade_date !== rows[0].date
+        || !Array.isArray(raw?.limitations) || !raw.limitations.includes('daily_close_not_realtime')) return false;
+  }
+  if (!symbol.endsWith('.HI') || res.provider !== 'ext_gjresearch' || raw?.source !== res.provider
+      || raw.status !== 'partial' || raw.data_success !== false || meta?.quality_accepted !== false
+      || meta.asset !== symbol || !meta.source_symbol || raw.manifest?.pagination_complete !== true
+      || !rows.length || rows.length !== raw.row_count || !Array.isArray(raw.limitations)
+      || !raw.limitations.includes('index_incomplete_ohlc') || raw.limitations.some(code => !allowed.includes(code))
+      || !Array.isArray(raw.missing) || !raw.missing.length || raw.missing.some(key => !optional.includes(key))) return false;
+  const missing = new Set();
+  let previous = '';
+  for (const row of rows) {
+    if (row?.asset !== symbol || row.INDEX_CODE !== meta.source_symbol || !matchesIndexBar(symbol, row)
+        || !row.date || row.date !== row.trade_date || exchangeDay('HK', row.date) !== row.date
+        || row.date < start || row.date > end || row.date <= previous || !Number.isFinite(row.close)
+        || row.close <= 0 || row.price !== row.close || row.currency !== row.CURRENCY_CODE) return false;
+    for (const key of optional) {
+      if (row[key] === null) missing.add(key);
+      else if (!Number.isFinite(row[key]) || row[key] <= 0) return false;
+    }
+    previous = row.date;
+  }
+  return missing.size === raw.missing.length && new Set(raw.missing).size === missing.size
+    && raw.missing.every(key => missing.has(key));
+}
 
 function hsiRetryStart(symbol, res, start, end) {
   const day = hsiOhlcStarts.get(symbol);
@@ -460,6 +503,19 @@ function indexRetirement(row) {
   return { discontinued: true, ...(row.end_date ? { end_date: row.end_date } : {}) };
 }
 
+// Guojin publishes compact termination dates in both directory and basic-info rows.
+function indexExpiry(symbol, row, provider) {
+  if (!symbol.endsWith('.HI') || row?.asset !== symbol || provider !== 'ext_gjresearch') return {};
+  const code = symbol.slice(0, -3);
+  if ((row.provider_code ?? row.INDEX_CODE) !== `hi${code}` || (row.code ?? row.SYMBOL_CODE) !== code) return {};
+  const day = raw => typeof raw === 'string' && /^\d{8}$/.test(raw)
+    ? exchangeDay('HK', `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6)}`) : '';
+  const end = day(row.expire_date ?? row.EXPIRE_DATE);
+  const start = row.listed_date ?? row.LIST_DATE;
+  if (!end || (start && (!day(start) || end < day(start))) || end >= exchangeDay('HK', new Date().toISOString())) return {};
+  return { discontinued: true, end_date: end };
+}
+
 // Partial sessions belong to the quote only, never to the closed history.
 function indexSessionFields(symbol, row, date) {
   if (!overseasMarket(symbol)) return {};
@@ -529,11 +585,14 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const date = exchangeDay(indexMarket, String(rawDate).slice(0, 10));
     const close = toNum(row.close ?? row['收盘']);
     if (!date || close === null) continue;
-    const open = toNum(row.open ?? row['开盘']) ?? close;
-    const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
-    const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
+    const preserveMissing = indexMarket === 'HK';
+    const open = toNum(row.open ?? row['开盘']) ?? (preserveMissing ? null : close);
+    const high = toNum(row.high ?? row['最高']) ?? (preserveMissing ? null : Math.max(open, close));
+    const low = toNum(row.low ?? row['最低']) ?? (preserveMissing ? null : Math.min(open, close));
     const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (indexMarket ? null : 0);
-    const reference = guojinHK ? finite(row.pre_close) : null;
+    const reference = guojinHK || preserveMissing ? finite(row.pre_close) : null;
+    const sessionChange = preserveMissing ? finite(row.change) : null;
+    const sessionChangePct = preserveMissing ? finite(row.change_pct) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
       asset: strictIndexSeries.has(symbol) ? symbol : row.asset || symbol,
@@ -544,6 +603,8 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
       close,
       volume,
       ...(reference > 0 ? { sessionReferenceClose: reference } : {}),
+      ...(sessionChange !== null ? { sessionChange } : {}),
+      ...(sessionChangePct !== null ? { sessionChangePct } : {}),
       ...(row.currency ? { currency: row.currency } : {}),
       ...(row.currencyBreak ? { currencyBreak: true } : {}),
       ...(row.mixedCurrency ? { mixedCurrency: true } : {}),
@@ -1303,6 +1364,20 @@ const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function createAssetDataHubController({ api, onChange = () => {}, retryDelaysMs = [350, 750, 1300] } = {}) {
   const cache = new Map();
+  // Directory, quote and basic info resolve independently. Replace each source atomically.
+  const indexProfiles = new WeakMap();
+  function updateIndexProfile(entry, patch) {
+    const parts = { ...indexProfiles.get(entry), ...patch };
+    indexProfiles.set(entry, parts);
+    const { directory, basic, quote } = parts;
+    const profile = { ...directory, ...basic, ...quote, ...parts.regional };
+    const dates = new Set([directory, basic, quote].map(row => row?.end_date).filter(Boolean));
+    if (dates.size > 1) {
+      delete profile.end_date;
+      delete profile.EXPIRE_DATE;
+    }
+    entry.profile = Object.keys(profile).length ? profile : null;
+  }
   const topicInflight = new Map();
   // OpenBB accepts one request at a time, including the F9 overview.
   let usFinancialQueue = Promise.resolve();
@@ -1570,9 +1645,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (isRegionalIndex(symbol)) entry.profile = null;
     const regionalCode = regionalPrices.get(symbol);
     if (regionalCode) {
-      entry.profile = { ...entry.profile, official_code: regionalCode, region_id: 'cross', index_type: 'PI',
+      updateIndexProfile(entry, { regional: { official_code: regionalCode, region_id: 'cross', index_type: 'PI',
         directoryDetails: { 官方代码: regionalCode, 指数区域: '跨市场', 指数版本: '价格' },
-        directoryLabel: `跨市场 · 价格 · ${regionalCode}` };
+        directoryLabel: `跨市场 · 价格 · ${regionalCode}` } });
     }
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
@@ -1592,7 +1667,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           }
         } else if (match && (!regionalCode || (match.asset === symbol && match.official_code === regionalCode
           && match.region_id === 'cross' && match.index_type === 'PI'
-          && ['hang_seng_indexes', 'ext_gjresearch'].includes(match.provider)))) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
+          && ['hang_seng_indexes', 'ext_gjresearch'].includes(match.provider)))) {
+          const directory = { SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code,
+            ...indexExpiry(symbol, match, match.provider), ...indexRetirement(match) };
+          if (symbol.endsWith('.HI')) updateIndexProfile(entry, { directory });
+          else entry.profile = { ...entry.profile, ...directory };
+        }
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -1621,7 +1701,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     let fallbackProvider;
     function markHistoryFailure(message) {
       entry.klineDegraded = true;
-      entry.errors.kline = message;
+      entry.errors.kline = message === 'historical_pit_not_verified' || message === 'index_incomplete_ohlc'
+        ? '指数日线数据不完整，暂无法显示' : message;
       if (hsiOhlcStarts.has(symbol) && entry.klineRows.length) {
         const label = entry.klineMeta?.olderUnavailable ? '上次部分日线' : '上次日线';
         entry.errors.kline = `刷新失败，保留${label}`;
@@ -1637,7 +1718,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             { index: symbol, start_date: startHistory, end_date: today },
             { scope: 'market', refresh, signal },
           );
-          let bars = res.ok ? normalizeKlineRows(res.rows, symbol) : [];
+          let displayOnly = canDisplayIndexCloses(symbol, res, startHistory, today);
+          let bars = res.ok || displayOnly ? normalizeKlineRows(res.rows, symbol) : [];
           if (!bars.length && isCurrent()) {
             retryStart = hsiRetryStart(symbol, res, startHistory, today);
             res = await callTool(
@@ -1645,7 +1727,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               { index: symbol, start_date: retryStart || startHistory, end_date: today },
               { scope: 'market', refresh: true, signal },
             );
-            bars = retryStart ? hsiRetryBars(symbol, res, retryStart, today) : res.ok ? normalizeKlineRows(res.rows, symbol) : [];
+            displayOnly = !retryStart && canDisplayIndexCloses(symbol, res, startHistory, today);
+            bars = retryStart ? hsiRetryBars(symbol, res, retryStart, today) : res.ok || displayOnly ? normalizeKlineRows(res.rows, symbol) : [];
           }
           if (!isCurrent()) return;
           if (bars.length) {
@@ -1657,6 +1740,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               provider: overseasMarket(symbol) ? indexProvider(res.provider, res.raw?.metadata?.source) : res.provider,
               asOf: res.asOf || bars.at(-1)?.date || today,
               status: retryStart ? 'partial' : res.status,
+              ...(displayOnly ? { quality_accepted: false, data_success: false } : {}),
+              historyNotice: indexCloseNotice(symbol, bars),
               ...(retryStart ? { historyNotice: `部分日线 · ${bars[0].date} 起`, olderUnavailable: true } : {}),
               rowCount: bars.length,
               degraded: false,
@@ -1684,15 +1769,21 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         try {
           const quoteArgs = isDirectoryIndex(symbol) ? { index: symbol } : { index_set: isGlobal ? 'global-v1' : 'core-v1' };
           let res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh, signal });
-          if ((!res.ok || !res.rows.length) && isCurrent()) {
+          const displayQuote = result => canDisplayIndexCloses(symbol, result, shiftYmd(today, -22), today, true);
+          if ((!res.ok || !res.rows.length) && !displayQuote(res) && isCurrent()) {
             res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh: true, signal });
           }
           if (!isCurrent()) return;
+          const displayOnly = displayQuote(res);
+          if (symbol.endsWith('.HI') && !res.ok && !displayOnly) return;
           const match = (res.rows || []).find((r) => indexRowKeys(r).includes(symbol));
           if (match) {
             const overseas = overseasMarket(symbol);
             const retirement = indexRetirement(match);
-            if (overseas && retirement.discontinued) entry.profile = { ...entry.profile, ...retirement };
+            if (overseas && retirement.discontinued) {
+              if (symbol.endsWith('.HI')) updateIndexProfile(entry, { quote: retirement });
+              else entry.profile = { ...entry.profile, ...retirement };
+            }
             const provider = overseas ? indexProvider(res.provider, match.source) : res.provider;
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
@@ -1713,6 +1804,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 || (provider === 'ext_gjresearch' && match.realtime === false);
               entry.quoteMeta = {
                 provider, asOf: match.as_of || (overseas ? entry.quote.date : res.asOf), status: res.status,
+                ...(displayOnly ? { quality_accepted: false, data_success: false } : {}),
                 ...(overseas && daily ? { frequency: 'daily' } : {}),
               };
               delete entry.errors.quote;
@@ -1746,9 +1838,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (!entry.quote && entry.klineRows.length) {
       const last = entry.klineRows.at(-1);
       const prev = entry.klineRows.length > 1 ? entry.klineRows.at(-2) : null;
-      const previousClose = comparablePreviousClose(last, prev) ?? null;
-      const change = previousClose === null ? null : last.close - previousClose;
-      const changePct = previousClose ? (change / previousClose) * 100 : null;
+      const previousClose = last.sessionReferenceClose ?? comparablePreviousClose(last, prev) ?? null;
+      const change = last.sessionChange ?? (previousClose === null ? null : last.close - previousClose);
+      const changePct = last.sessionChangePct ?? (previousClose ? (change / previousClose) * 100 : null);
       entry.quote = {
         name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || symbol,
         close: last.close,
@@ -2377,7 +2469,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         callTool('get_index_constituents', { index: symbol, page: 1, page_size: 500 }, options),
       ]);
       if (!isCurrent()) return;
-      if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
+      const row = profile.status === 'fulfilled' && profile.value.ok && profile.value.rows.length === 1
+        ? profile.value.rows[0] : null;
+      if (symbol.endsWith('.HI')) {
+        const code = symbol.slice(0, -3);
+        const verified = row?.asset === symbol && profile.value.provider === 'ext_gjresearch'
+          && row.INDEX_CODE === `hi${code}` && row.SYMBOL_CODE === code;
+        if (row && !verified) safeLog('asset_index_profile_identity_mismatch', { status: 'rejected', method: 'get_index_profile' });
+        updateIndexProfile(entry, { basic: verified ? { ...row, ...indexExpiry(symbol, row, profile.value.provider) } : null });
+      } else if (row) entry.profile = { ...entry.profile, ...row };
       const first = members.status === 'fulfilled' ? members.value : null;
       const firstPage = indexMemberPage(first);
       entry.indexMembers = first?.ok ? firstPage.rows : [];
@@ -2860,6 +2960,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
     const entry = getOrCreateCache(symbol, assetType);
     const needsCore = refresh || !entry.loadedCore || Boolean(entry.klineDegraded);
+    if (needsCore && assetType === 'index' && symbol.endsWith('.HI')) {
+      if (refresh) delete entry.loadedTopics.materials;
+      updateIndexProfile(entry, { directory: null, quote: null, ...(refresh && { basic: null }) });
+    }
     const needsTopic = refresh || !entry.loadedTopics[topic];
 
     state.symbol = symbol;
@@ -4089,12 +4193,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     try {
       let res = { ok: false, rows: [] };
       let incoming = [];
+      let displayOnly = false;
       if (resolvedType === 'index') {
         res = await callTool('get_index_kline', { index: sym, start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: false, signal });
-        if ((!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
+        displayOnly = canDisplayIndexCloses(sym, res, chunkStart, chunkEnd);
+        if (!displayOnly && (!res.ok || !res.rows.length) && ticket === generation && !signal?.aborted) {
           res = await callTool('get_index_kline', { index: sym, start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: true, signal });
         }
-        incoming = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+        displayOnly = canDisplayIndexCloses(sym, res, chunkStart, chunkEnd);
+        incoming = res.ok || displayOnly ? normalizeKlineRows(res.rows, sym) : [];
       } else if (resolvedType === 'etf' || resolvedType === 'fund') {
         const code6 = sym.split('.')[0];
         res = await callTool('get_fund_detail', { code: code6, dataset: 'nav', start_date: chunkStart, end_date: chunkEnd }, { scope: 'market', refresh: false, signal });
@@ -4129,9 +4236,11 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       const nextMeta = {
         ...(entry.klineMeta || {}),
         ...(res.provider ? { provider: res.provider } : {}),
+        ...(displayOnly && added > 0 ? { status: 'partial', data_success: false, quality_accepted: false } : {}),
+        ...(resolvedType === 'index' && added > 0 ? { historyNotice: indexCloseNotice(sym, merged) } : {}),
         rowCount: merged.length,
         adjustment: adj,
-        loadedStartDate: res.ok ? chunkStart : anchor,
+        loadedStartDate: res.ok || displayOnly ? chunkStart : anchor,
         fullHistory: reachedEnd,
         olderLoading: false,
       };
@@ -4139,7 +4248,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       entry.klineMeta = nextMeta;
       entry.klineByAdjustment = { ...(entry.klineByAdjustment || {}), [adj]: { rows: merged, meta: nextMeta, degraded: entry.klineDegraded } };
       if (state.symbol === sym) syncSnapshot(entry);
-      return res.ok;
+      return res.ok || (displayOnly && added > 0);
     } catch (err) {
       entry.klineMeta = { ...(entry.klineMeta || {}), olderLoading: false };
       safeLog('asset_datahub_older_kline_failed', { symbol: sym, status: err?.code || 'failed' });

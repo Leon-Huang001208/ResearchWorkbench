@@ -270,7 +270,8 @@ export function computeBenchmarkProjection(bars = [], benchmarkBars = [], startI
 function priceDomain(bars, state, metadata = {}, extraValues = []) {
   const { start, end } = rangeFor(bars.length, state); const keys = metadata?.lockPriceDomainToCandles ? [] : overlayKeys(state); const values = [];
   for (const bar of bars.slice(start, end)) {
-    if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
+    if (metadata.chartMode === 'line' && finite(bar.close) !== null) values.push(bar.close);
+    else if (bar.validOHLC && !bar.gap) values.push(bar.low, bar.high);
     for (const key of keys) if (finite(bar[key]) !== null) values.push(bar[key]);
   }
   for (const v of extraValues) if (finite(v) !== null) values.push(v);
@@ -1159,22 +1160,31 @@ function buildEventMarkerPoints(bars, metadata = {}, palette = CHART_THEMES.dark
     eventStems,
   };
 }
-function readout(bar, previous, metadata = {}) {
+function barMovement(bar, previous) {
+  const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous));
+  const close = finite(bar.close);
+  const change = finite(bar.sessionChangePct) ?? (base && close !== null ? (close / base - 1) * 100 : finite(bar.daily_change_pct));
+  const changeAmount = finite(bar.sessionChange) ?? (base !== null && close !== null ? close - base : null);
+  return { base, change, changeAmount };
+}
+function movementLabel(period) {
+  return period === 'week' ? '周涨跌' : period === 'month' ? '月涨跌' : '日涨跌';
+}
+function readout(bar, previous, metadata = {}, period = metadata.activePeriod) {
   if (!bar) {
     if (metadata.chartLoading) {
       return '<span class="asset-history-skel" role="status" aria-label="正在加载行情历史"><span class="rwb-skel-bar asset-skel-chip-sm"></span><span class="rwb-skel-bar asset-skel-chip-md"></span><span class="rwb-skel-bar asset-skel-chip-md"></span><span class="rwb-skel-bar asset-skel-chip-sm"></span></span>';
     }
     return '<span>没有可绘制的有效日期历史记录。不会生成模拟行情。</span>';
   }
-  const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous)); const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
-  const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
+  const { base, change, changeAmount } = barMovement(bar, previous);
   if (metadata.chartMode === 'line') {
     const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
     const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%${changeAmount !== null ? `（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount, decimals)}）` : ''}`;
     const isFund = metadata.assetType === 'fund' || metadata.assetType === 'etf';
     const items = [
       [isFund ? '单位净值' : '收盘', fmt(bar.close, decimals), assetPriceClass(bar.close, base)],
-      ['日涨跌', movement, assetChangeClass(change)],
+      [movementLabel(period), movement, assetChangeClass(change)],
       ...(finite(bar.cumulative_nav) !== null ? [['累计净值', fmt(bar.cumulative_nav, decimals), '']] : []),
       ...(bar.distribution_text ? [['分红', String(bar.distribution_text), '']] : []),
     ];
@@ -1465,7 +1475,7 @@ export function renderMarketTerminal(rows = [], state = {}, metadata = {}) {
         '<div class="asset-chip-chart"',
         `${renderChipLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-chip-chart"`,
       );
-  return `<section class="asset-market-terminal${chartLoadingEmpty ? ' is-chart-loading' : ''}" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label${chartLoadingEmpty ? ' hidden' : ''}>${chartLoadingEmpty ? '' : overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div>${renderChartLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-panel-headers" data-asset-panel-headers${chartLoadingEmpty ? ' hidden' : ''}>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipHtml}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
+  return `<section class="asset-market-terminal${chartLoadingEmpty ? ' is-chart-loading' : ''}" aria-label="行情与技术指标">${controls(normalized, bars.length, metadata)}<div class="asset-terminal-quote asset-history-readout" data-asset-history aria-live="off">${readout(active, previous, metadata, normalized.period)}</div><div class="kline-terminal-layout${metadata.hideChipPanel ? ' is-no-chips' : ''}"><div class="asset-kline-stage"><div class="asset-main-overlay" tabindex="0" aria-label="主图指标读数，可横向滚动" data-asset-overlay-label${chartLoadingEmpty ? ' hidden' : ''}>${chartLoadingEmpty ? '' : overlayReadout(bars[activeIndex], normalized)}</div><div class="asset-terminal-chart" style="height:${layout.height}px" data-asset-chart data-asset-echarts role="img" tabindex="0" aria-label="K线与自定义副图；方向键选择历史交易日"></div>${renderChartLoadingSkeleton(!chartLoadingEmpty)}<div class="asset-panel-headers" data-asset-panel-headers${chartLoadingEmpty ? ' hidden' : ''}>${panelHeaders(normalized)}</div>${resizerHtml}${priceScaleHtml}<div class="asset-panel-controls"><details class="asset-panel-legacy" hidden><summary>增加副图</summary><div data-asset-panel-choices>${Object.entries(PANEL_NAMES).map(([id,name])=>`<button type="button" data-asset-chart-action="panel-add-${id}"${normalized.panels.includes(id)?' disabled':''}>${name}</button>`).join('')}</div></details><div data-asset-indicator-strip>${indicatorStrip(normalized)}</div><span class="asset-range-summary" data-asset-range-summary>第 ${bars.length ? normalized.start + 1 : 0}–${normalized.end} 条 / 共 ${bars.length} 条</span></div></div>${chipHtml}</div><dialog class="asset-indicator-dialog" data-asset-indicator-manager aria-label="指标管理"></dialog><dialog class="asset-indicator-dialog asset-indicator-parameters-dialog" data-asset-indicator-parameter-dialog aria-label="指标参数"></dialog></section>`;
 }
 
 export function renderChartExplanation() { return `<p class="asset-chart-help">滚轮缩放 · 拖动平移 · 底部滑块联动所有副图。点击 / 方向键选择交易日，End 回到最新，视区变化保留所选日。</p><details class="asset-indicator-method"><summary>指标计算与数据缺口</summary><p>MA5/10/20/60/120/250 使用完整窗口；BOLL20 为样本标准差 ±2σ。EMA12/26 首收盘价起算，DIF 第26条、DEA9 与 MACD×2 第34条显示。KDJ9 从首个有效 RSV 起算、α=1/3；RSI14 为14个实际涨跌的简单滚动均值。缺失或无效 OHLC 和明确间断重置预热，周/月先聚合 OHLCV 再重算全部指标。筹码始终使用同一版本日线的首日至所选日，视区和主图指标只改变显示价格轴。源字段单位缺失时不推测。</p></details>`; }
@@ -2129,16 +2139,14 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       if (metadata.chartLoading) return { mode: 'loading-kline', items: [] };
       return { mode: 'empty', emptyText: '没有可绘制的有效日期历史记录。不会生成模拟行情。', items: [] };
     }
-    const base = finite(bar.sessionReferenceClose) ?? finite(comparablePreviousClose(bar, previous));
-    const change = base && finite(bar.close) !== null ? (bar.close / base - 1) * 100 : finite(bar.daily_change_pct);
-    const changeAmount = base !== null && finite(bar.close) !== null ? bar.close - base : null;
+    const { base, change, changeAmount } = barMovement(bar, previous);
     if (metadata.chartMode === 'line') {
       const decimals = finite(bar.close) !== null && Math.abs(bar.close) < 20 ? 4 : 2;
       const movement = change === null ? '—' : `${change > 0 ? '+' : ''}${fmt(change)}%${changeAmount !== null ? `（${changeAmount > 0 ? '+' : ''}${fmt(changeAmount, decimals)}）` : ''}`;
       const isFund = metadata.assetType === 'fund' || metadata.assetType === 'etf';
       const items = [
         { label: isFund ? '单位净值' : '收盘', value: fmt(bar.close, decimals), tone: assetPriceClass(bar.close, base) },
-        { label: '日涨跌', value: movement, tone: assetChangeClass(change) },
+        { label: movementLabel(state.period), value: movement, tone: assetChangeClass(change) },
         ...(finite(bar.cumulative_nav) !== null ? [{ label: '累计净值', value: fmt(bar.cumulative_nav, decimals), tone: '' }] : []),
         ...(bar.distribution_text ? [{ label: '分红', value: String(bar.distribution_text), tone: '' }] : []),
       ];
@@ -2563,7 +2571,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
     if (history) {
       history.innerHTML = tsMode
         ? (chartLoadingEmpty ? readout(null, null, metadata) : timeshareReadout(tsPoint, metadata.timeshareTimeline, metadata))
-        : readout(bar, bars[state.activeIndex - 1], metadata);
+        : readout(bar, bars[state.activeIndex - 1], metadata, state.period);
     }
     const overlay = find('[data-asset-overlay-label]');
     if (overlay) {

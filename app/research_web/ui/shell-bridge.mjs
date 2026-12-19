@@ -1,4 +1,4 @@
-import { comparableIndexBars, quoteBarContext, formatAssetPrice, overseasMarket, reportedNumber } from './asset-format.mjs';
+import { comparableIndexBars, quoteBarContext, formatAssetPrice, overseasMarket, overseasQuoteInfo, reportedNumber } from './asset-format.mjs';
 import { detectAssetType, isRegionalIndex, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -967,6 +967,7 @@ function buildTerminalSnapshot({
   changeNum,
   changePctNum,
   quoteDate,
+  retired,
   provider,
 }) {
   const hasAny = Boolean(closeNum !== null || klineRows.length || financials.length || profile);
@@ -995,12 +996,12 @@ function buildTerminalSnapshot({
   const quoteCells = [];
   if (openNum !== null) {
     quoteCells.push({
-      label: '今开',
+      label: retired ? '当日开盘' : '今开',
       value: formatPrice(openNum, symbol),
       tone: ycloseNum !== null ? toneFromNumber(openNum - ycloseNum) : 'flat',
     });
   }
-  if (ycloseNum !== null) quoteCells.push({ label: '昨收', value: formatPrice(ycloseNum, symbol) });
+  if (ycloseNum !== null) quoteCells.push({ label: retired ? '前收' : '昨收', value: formatPrice(ycloseNum, symbol) });
   if (highNum !== null) {
     quoteCells.push({
       label: '最高',
@@ -1051,7 +1052,7 @@ function buildTerminalSnapshot({
     const ytdBase = annual ? toFiniteNum(annual.previousClose) : toFiniteNum((prevYearBar || klineRows[0])?.close);
     const ytdLabel = prevYearBar ? '今年来' : '近一年';
     const ytdPct = computeReturnPct(refPrice, ytdBase);
-    if (ytdPct !== null) {
+    if (!retired && ytdPct !== null) {
       returns.push({ label: ytdLabel, value: formatPct(ytdPct), tone: toneFromNumber(ytdPct) });
     }
   }
@@ -1146,7 +1147,7 @@ function buildTerminalSnapshot({
     change: formatSignedPrice(changeNum, symbol),
     changePct: changePctNum !== null ? formatPct(changePctNum) : '',
     tone: toneFromNumber(changePctNum),
-    quoteDate: quoteDate !== '--' ? quoteDate : '',
+    quoteDate: quoteDate !== '--' ? (retired && refPrice !== null ? `末值 ${quoteDate}` : quoteDate) : '',
     marketStamp,
     provider: safeText(provider),
     quoteCells,
@@ -1247,10 +1248,11 @@ export function assetWorkspaceModel({
       (symbol.endsWith('.SH') ? '上交所' : symbol.endsWith('.SZ') ? '深交所' : symbol.endsWith('.BJ') ? '北交所' : ''),
   );
 
+  const retired = Boolean(dh && assetType === 'index' && overseasQuoteInfo(dh)?.retired);
   const quoteMetrics = [];
   if (closeNum !== null) {
     quoteMetrics.push({
-      label: '最新价',
+      label: retired ? '历史点位' : '最新价',
       value: formatPrice(closeNum, symbol),
       tone: toneFromNumber(changePctNum),
     });
@@ -1265,7 +1267,7 @@ export function assetWorkspaceModel({
   }
   if (openNum !== null || ycloseNum !== null) {
     quoteMetrics.push({
-      label: '今开 / 昨收',
+      label: retired ? '当日开盘 / 前收' : '今开 / 昨收',
       value: `${formatPrice(openNum, symbol)} / ${formatPrice(ycloseNum, symbol)}`,
     });
   }
@@ -1296,8 +1298,8 @@ export function assetWorkspaceModel({
   }
 
   const windMetrics = [];
-  if (ycloseNum !== null) windMetrics.push({ label: '昨收', value: formatPrice(ycloseNum, symbol) });
-  if (openNum !== null) windMetrics.push({ label: '今开', value: formatPrice(openNum, symbol) });
+  if (ycloseNum !== null) windMetrics.push({ label: retired ? '前收' : '昨收', value: formatPrice(ycloseNum, symbol) });
+  if (openNum !== null) windMetrics.push({ label: retired ? '当日开盘' : '今开', value: formatPrice(openNum, symbol) });
   if (highNum !== null) windMetrics.push({ label: '最高', value: formatPrice(highNum, symbol) });
   if (lowNum !== null) windMetrics.push({ label: '最低', value: formatPrice(lowNum, symbol) });
   if (volNum !== null) windMetrics.push({ label: '成交量', value: assetVolume(symbol, volNum, quote) });
@@ -1315,7 +1317,7 @@ export function assetWorkspaceModel({
     windMetrics.push({ label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) });
   }
   const quoteDate = formatDateText(sessionDate ?? (quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date));
-  if (quoteDate !== '--') windMetrics.push({ label: '行情日期', value: quoteDate });
+  if (quoteDate !== '--') windMetrics.push({ label: retired ? '末值日期' : '行情日期', value: quoteDate });
 
   const terminalSnapshot = buildTerminalSnapshot({
     symbol,
@@ -1334,6 +1336,7 @@ export function assetWorkspaceModel({
     changeNum,
     changePctNum,
     quoteDate,
+    retired,
     provider: '',
   });
 
