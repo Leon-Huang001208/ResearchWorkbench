@@ -5213,11 +5213,12 @@
       "description": "获取大宗商品与黄金现货价格行情数据。",
       "business_fields": [
         "asset",
+        "source",
         "start_date",
         "end_date",
         "limit"
       ],
-      "policy_source_field": "source",
+      "policy_source_field": "datahub_source",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -5234,9 +5235,21 @@
                 "type": "null"
               }
             ],
-            "description": "大宗商品或黄金现货代码。",
+            "description": "大宗商品或黄金现货代码（如 XAUUSD/XAGUSD/WTI/BRENT/LMECU/AU9999/AUTD/SHAU/PT9995）。",
             "title": "Asset",
             "default": null
+          },
+          "source": {
+            "default": "auto",
+            "description": "auto=按品种自动路由（国际现货走公开源、伦敦金现可回退华源MySQL、上金所走国金）；也可显式指定来源。",
+            "enum": [
+              "auto",
+              "ext_global_commodity",
+              "ext_gjresearch",
+              "mysql"
+            ],
+            "title": "Source",
+            "type": "string"
           },
           "start_date": {
             "oneOf": [
@@ -5292,9 +5305,9 @@
           "refresh": {
             "type": "boolean"
           },
-          "source": {
+          "datahub_source": {
             "type": "string",
-            "description": "目录来源 ID；默认 auto"
+            "description": "DataHub 目录来源 ID（默认 auto；仅用于路由覆盖，不替代业务 source 参数）"
           }
         },
         "required": [],
@@ -5310,6 +5323,8 @@
         "dataset",
         "commodity",
         "indicator",
+        "start_date",
+        "end_date",
         "limit"
       ],
       "policy_source_field": "source",
@@ -5321,8 +5336,9 @@
             "type": "string"
           },
           "dataset": {
-            "default": "worldbank_pink_sheet",
+            "default": "fred_commodity",
             "enum": [
+              "fred_commodity",
               "worldbank_pink_sheet",
               "cftc_disaggregated"
             ],
@@ -5351,8 +5367,32 @@
                 "type": "null"
               }
             ],
-            "description": "官方指标编号。",
+            "description": "官方指标编号（如 CRUDE_BRENT/CRUDE_WTI/COPPER/IRON_ORE 或 FRED 序列号）。",
             "title": "Indicator",
+            "default": null
+          },
+          "start_date": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date",
+            "default": null
+          },
+          "end_date": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date",
             "default": null
           },
           "limit": {

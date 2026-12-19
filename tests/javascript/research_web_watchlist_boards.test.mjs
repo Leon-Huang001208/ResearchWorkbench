@@ -219,8 +219,24 @@ test('Wind asset-class tabs, curated pools, route hash detection, and pin normal
   assert.ok(CURATED_INDEX_BOARDS.length >= 12);
   assert.ok(CURATED_ETF_BOARDS.length >= 6);
   assert.ok(CURATED_BOND_BOARDS.length >= 2);
+  assert.ok(CURATED_COMMODITY_BOARDS.some((b) => b.id === 'commodity:global_spot'));
   assert.ok(CURATED_COMMODITY_BOARDS.some((b) => b.id === 'commodity:futures' && b.name === '商品期货主力'));
   assert.ok(CURATED_DERIVATIVES_BOARDS.some((b) => b.id === 'derivatives:equity_index'));
+  // Strict asset-class separation: all ETFs stay under 基金 (CURATED_ETF_BOARDS), never under 商品 or 债券.
+  assert.equal(CURATED_BOND_BOARDS.some((b) => b.assetType === 'etf' || b.sourceKind === 'fund_nav'), false);
+  assert.equal(CURATED_COMMODITY_BOARDS.some((b) => b.assetType === 'etf' || b.sourceKind === 'fund_nav'), false);
+  assert.equal(CURATED_COMMODITY_BOARDS[0].id, 'commodity:global_spot');
+  assert.equal(CURATED_COMMODITY_BOARDS[0].items[0].symbol, 'XAUUSD');
+  // No expired 2025 futures contracts remain in curated commodity/derivatives boards.
+  const allFuturesSymbols = [
+    ...CURATED_COMMODITY_BOARDS.flatMap((b) => b.items || []),
+    ...CURATED_DERIVATIVES_BOARDS.flatMap((b) => b.items || []),
+  ]
+    .filter((item) => item.asset_type === 'futures')
+    .map((item) => item.symbol);
+  assert.ok(allFuturesSymbols.length >= 16);
+  assert.equal(allFuturesSymbols.some((sym) => /250[56]$/.test(sym)), false);
+  assert.ok(allFuturesSymbols.every((sym) => sym.endsWith('0')));
   assert.ok(CURATED_INDEX_BOARDS.some((b) => b.id === 'BK0500' && b.name === '沪深300'));
   assert.equal(cleanBoardName('上证50_'), '上证50');
   assert.equal(boardBadgeLabel({ kind: 'industry' }), '行业');

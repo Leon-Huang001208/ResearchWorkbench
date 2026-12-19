@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -49,8 +50,108 @@ ALLOWED_PUBLIC_HOSTS = frozenset(
         "www.ici.org",
         "tradingeconomics.com",
         "www.swsresearch.com",
+        "hq.sinajs.cn",
+        "stock2.finance.sina.com.cn",
     }
 )
+
+# Canonical international spot & benchmark commodities -> (sina_symbol, name, unit, exchange, currency)
+GLOBAL_COMMODITY_SPECS: dict[str, tuple[str, str, str, str, str]] = {
+    "XAUUSD": ("XAU", "伦敦金现 (XAU/USD)", "USD/盎司", "LBMA/OTC", "USD"),
+    "XAGUSD": ("XAG", "伦敦银现 (XAG/USD)", "USD/盎司", "LBMA/OTC", "USD"),
+    "WTI": ("CL", "WTI 纽约原油", "USD/桶", "NYMEX", "USD"),
+    "BRENT": ("OIL", "布伦特原油", "USD/桶", "ICE", "USD"),
+    "LMECU": ("CAD", "LME 伦铜", "USD/吨", "LME", "USD"),
+    "COMEXGC": ("GC", "COMEX 黄金", "USD/盎司", "COMEX", "USD"),
+    "COMEXSI": ("SI", "COMEX 白银", "USD/盎司", "COMEX", "USD"),
+    "COMEXHG": ("HG", "COMEX 美铜", "美分/磅", "COMEX", "USD"),
+}
+
+GLOBAL_COMMODITY_ALIASES: dict[str, str] = {
+    "XAU": "XAUUSD",
+    "XAU/USD": "XAUUSD",
+    "GOLD": "XAUUSD",
+    "SPOTGOLD": "XAUUSD",
+    "HF_XAU": "XAUUSD",
+    "伦敦金": "XAUUSD",
+    "伦敦金现": "XAUUSD",
+    "现货黄金": "XAUUSD",
+    "XAG": "XAGUSD",
+    "XAG/USD": "XAGUSD",
+    "SILVER": "XAGUSD",
+    "SPOTSILVER": "XAGUSD",
+    "HF_XAG": "XAGUSD",
+    "伦敦银": "XAGUSD",
+    "伦敦银现": "XAGUSD",
+    "现货白银": "XAGUSD",
+    "CL": "WTI",
+    "USOIL": "WTI",
+    "CRUDE_WTI": "WTI",
+    "HF_CL": "WTI",
+    "纽约原油": "WTI",
+    "美原油": "WTI",
+    "OIL": "BRENT",
+    "UKOIL": "BRENT",
+    "CRUDE_BRENT": "BRENT",
+    "HF_OIL": "BRENT",
+    "布伦特": "BRENT",
+    "布伦特原油": "BRENT",
+    "CAD": "LMECU",
+    "COPPER": "LMECU",
+    "HF_CAD": "LMECU",
+    "伦铜": "LMECU",
+    "LME铜": "LMECU",
+    "GC": "COMEXGC",
+    "HF_GC": "COMEXGC",
+    "纽约黄金": "COMEXGC",
+    "SI": "COMEXSI",
+    "HF_SI": "COMEXSI",
+    "纽约白银": "COMEXSI",
+    "HG": "COMEXHG",
+    "HF_HG": "COMEXHG",
+    "美铜": "COMEXHG",
+}
+
+FRED_COMMODITY_SERIES: dict[str, tuple[str, str, str]] = {
+    "CRUDE_BRENT": ("DCOILBRENTEU", "布伦特原油现货日频 (FRED)", "USD/桶"),
+    "BRENT": ("DCOILBRENTEU", "布伦特原油现货日频 (FRED)", "USD/桶"),
+    "CRUDE_WTI": ("DCOILWTICO", "WTI 原油现货日频 (FRED)", "USD/桶"),
+    "WTI": ("DCOILWTICO", "WTI 原油现货日频 (FRED)", "USD/桶"),
+    "COPPER": ("PCOPPUSDM", "全球铜价基准月频 (FRED/IMF)", "USD/吨"),
+    "LMECU": ("PCOPPUSDM", "全球铜价基准月频 (FRED/IMF)", "USD/吨"),
+    "IRON_ORE": ("PIORECRUSDM", "全球铁矿石价格月频 (FRED/IMF)", "USD/吨"),
+    "NATURAL_GAS": ("PNGASUSUSDM", "美国天然气基准月频 (FRED/IMF)", "USD/MMBtu"),
+    "WHEAT": ("PWHEAMTUSDM", "全球小麦基准月频 (FRED/IMF)", "USD/吨"),
+    "SOYBEANS": ("PSOYBUSDM", "全球大豆基准月频 (FRED/IMF)", "USD/吨"),
+}
+
+SINA_REFERER_HEADERS = {
+    "Referer": "https://finance.sina.com.cn",
+    "User-Agent": "Mozilla/5.0 (compatible; ResearchWorkbench/1.0)",
+    "Accept": "*/*",
+}
+
+
+def resolve_global_commodity(raw: object) -> tuple[str, str, str, str, str, str] | None:
+    """Resolve a canonical global commodity symbol or alias -> (canonical, sina_sym, name, unit, exchange, currency)."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    key = text.upper()
+    canonical = (
+        key
+        if key in GLOBAL_COMMODITY_SPECS
+        else GLOBAL_COMMODITY_ALIASES.get(key) or GLOBAL_COMMODITY_ALIASES.get(text)
+    )
+    if canonical is None:
+        return None
+    sina_sym, name, unit, exchange, currency = GLOBAL_COMMODITY_SPECS[canonical]
+    return canonical, sina_sym, name, unit, exchange, currency
+
+
+def is_global_commodity_symbol(raw: object) -> bool:
+    return resolve_global_commodity(raw) is not None
+
 
 TECH_CHAIN_FRED_SERIES: dict[str, tuple[str, str]] = {
     "semi_ip": ("IPG3344S", "美国半导体及电子元件工业产出指数"),
@@ -115,15 +216,311 @@ def _parse_rss_xml(raw: bytes, limit: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _parse_csv_rows(raw: bytes, limit: int) -> list[dict[str, Any]]:
+def _parse_csv_rows(raw: bytes, limit: int, *, tail: bool = False) -> list[dict[str, Any]]:
     text = raw.decode("utf-8", errors="replace")
     reader = csv.DictReader(io.StringIO(text))
+    if tail:
+        all_rows = [dict(row) for row in reader]
+        return all_rows[-limit:] if len(all_rows) > limit else all_rows
     rows: list[dict[str, Any]] = []
     for row in reader:
         rows.append(dict(row))
         if len(rows) >= limit:
             break
     return rows
+
+
+_MAX_SINA_DAILY_BYTES = 2 * 1024 * 1024
+_SINA_JSONP_ARRAY_RE = re.compile(r"\[.*\]", re.DOTALL)
+_SINA_HQ_RE = re.compile(r'hq_str_hf_[A-Za-z0-9_]+="([^"]*)"')
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _safe_float(value: object) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text in {"-", "--", "null", "None", "."}:
+        return None
+    try:
+        num = float(text)
+    except ValueError:
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _parse_sina_daily_jsonp(raw: bytes) -> list[dict[str, Any]]:
+    text = raw.decode("utf-8", errors="replace")
+    match = _SINA_JSONP_ARRAY_RE.search(text)
+    if not match:
+        raise ProviderError("global_commodity_daily_parse_failed")
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError as exc:
+        raise ProviderError("global_commodity_daily_parse_failed") from exc
+    if not isinstance(parsed, list):
+        raise ProviderError("global_commodity_daily_parse_failed")
+    return [row for row in parsed if isinstance(row, dict)]
+
+
+def _validate_iso_date(raw: object) -> str | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if not _ISO_DATE_RE.fullmatch(text):
+        raise ProviderError("commodity_date_invalid")
+    from datetime import date as _date
+
+    try:
+        _date.fromisoformat(text)
+    except ValueError as exc:
+        raise ProviderError("commodity_date_invalid") from exc
+    return text
+
+
+def _parse_sina_hf_quote(raw: bytes) -> dict[str, Any] | None:
+    text = raw.decode("gb18030", errors="replace")
+    match = _SINA_HQ_RE.search(text)
+    if not match or not match.group(1):
+        return None
+    parts = match.group(1).split(",")
+    if len(parts) < 13:
+        return None
+    price = _safe_float(parts[0])
+    if price is None:
+        return None
+    quote_date = parts[12].strip()
+    if not _ISO_DATE_RE.fullmatch(quote_date):
+        return None
+    from datetime import date as _date
+
+    try:
+        _date.fromisoformat(quote_date)
+    except ValueError:
+        return None
+    return {
+        "price": price,
+        "bid": _safe_float(parts[2]),
+        "ask": _safe_float(parts[3]),
+        "high": _safe_float(parts[4]),
+        "low": _safe_float(parts[5]),
+        "quote_time": parts[6].strip() or None,
+        "pre_close": _safe_float(parts[7]),
+        "open": _safe_float(parts[8]),
+        "quote_date": quote_date,
+        "vendor_name": parts[13].strip() if len(parts) > 13 else None,
+    }
+
+
+async def _fetch_global_commodity_spot(
+    query: Any,
+    result: Result,
+    *,
+    limit: int,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> Result:
+    params = dict(query.parameters or {})
+    resolved = resolve_global_commodity(params.get("asset") or params.get("commodity") or "XAUUSD")
+    if resolved is None:
+        raise ProviderError("global_commodity_symbol_unsupported")
+    canonical, sina_sym, display_name, unit, exchange, currency = resolved
+    start_date = _validate_iso_date(params.get("start_date")) or ""
+    end_date = _validate_iso_date(params.get("end_date")) or ""
+    if start_date and end_date and start_date > end_date:
+        raise ProviderError("commodity_date_range_invalid")
+
+    daily_url = (
+        "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
+        "var%20_rwb=/GlobalFuturesService.getGlobalFuturesDailyKLine"
+    )
+    quote_url = f"https://hq.sinajs.cn/list=hf_{sina_sym}"
+    validate_public_https_url(daily_url)
+    validate_public_https_url(quote_url)
+    result.source_url = daily_url
+
+    quote_info: dict[str, Any] | None = None
+    quote_raw: bytes | None = None
+    limitations: list[str] = ["public_source_native_fields", "historical_pit_not_verified"]
+
+    async with (
+        asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
+        httpx.AsyncClient(
+            transport=transport,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            trust_env=False,
+            follow_redirects=False,
+            headers=SINA_REFERER_HEADERS,
+        ) as client,
+    ):
+        daily_resp = await client.get(daily_url, params={"symbol": sina_sym})
+        if daily_resp.is_redirect:
+            raise ProviderError("redirect_denied")
+        if daily_resp.status_code != 200:
+            raise ProviderError(f"http_{daily_resp.status_code}")
+        daily_raw = daily_resp.content
+        if len(daily_raw) > _MAX_SINA_DAILY_BYTES:
+            raise ProviderError("response_size_limit")
+
+        try:
+            q_resp = await client.get(quote_url)
+            if (
+                not q_resp.is_redirect
+                and q_resp.status_code == 200
+                and len(q_resp.content) <= MAX_RESPONSE_BYTES
+            ):
+                quote_raw = q_resp.content
+                quote_info = _parse_sina_hf_quote(quote_raw)
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            limitations.append("realtime_quote_unavailable")
+
+    raw_items = _parse_sina_daily_jsonp(daily_raw)
+    by_date: dict[str, dict[str, Any]] = {}
+    for item in raw_items:
+        day = str(item.get("date") or "").strip()[:10]
+        if not _ISO_DATE_RE.fullmatch(day):
+            continue
+        if start_date and day < start_date:
+            continue
+        if end_date and day > end_date:
+            continue
+        close_v = _safe_float(item.get("close"))
+        if close_v is None:
+            continue
+        open_v = _safe_float(item.get("open"))
+        high_v = _safe_float(item.get("high"))
+        low_v = _safe_float(item.get("low"))
+        vol_v = _safe_float(item.get("volume"))
+        by_date[day] = {
+            "asset": canonical,
+            "code": canonical,
+            "name": display_name,
+            "date": day,
+            "trade_date": day,
+            "open": open_v if open_v is not None else close_v,
+            "high": high_v if high_v is not None else close_v,
+            "low": low_v if low_v is not None else close_v,
+            "close": close_v,
+            "price": close_v,
+            "volume": vol_v,
+            "currency": currency,
+            "unit": unit,
+            "exchange": exchange,
+            "source_symbol": f"hf_{sina_sym}",
+            "realtime": False,
+        }
+
+    ordered_dates = sorted(by_date)
+    rows = [by_date[d] for d in ordered_dates]
+
+    if quote_info is not None:
+        q_price = quote_info["price"]
+        q_pre = quote_info.get("pre_close")
+        q_date = quote_info["quote_date"]
+        q_open = quote_info.get("open")
+        q_high = quote_info.get("high")
+        q_low = quote_info.get("low")
+        q_change = round(q_price - q_pre, 4) if q_pre is not None else None
+        q_pct = (
+            round(((q_price - q_pre) / q_pre) * 100.0, 4)
+            if q_pre is not None and q_pre > 0
+            else None
+        )
+        last_bar = rows[-1] if rows else None
+        # Distinguish live new-session quote from post-close overnight mirror of Friday's close
+        from datetime import date as _date
+
+        q_weekday = _date.fromisoformat(q_date).weekday()
+        q_time_str = str(quote_info.get("quote_time") or "")
+        overnight_weekend = (
+            last_bar is not None
+            and q_weekday >= 5
+            and (_date.fromisoformat(q_date) - _date.fromisoformat(last_bar["date"])).days <= 2
+            and (not q_time_str or q_time_str < "08:30:00")
+        )
+        same_as_last = last_bar is not None and (
+            (
+                abs(float(last_bar["close"]) - q_price) < 1e-6
+                and (q_high is None or abs(float(last_bar["high"]) - q_high) < 1e-6)
+                and (q_low is None or abs(float(last_bar["low"]) - q_low) < 1e-6)
+            )
+            or overnight_weekend
+        )
+        if last_bar is not None and (q_date == last_bar["date"] or same_as_last):
+            last_bar.update(
+                price=q_price,
+                close=q_price,
+                pre_close=q_pre,
+                change=q_change,
+                change_pct=q_pct,
+                bid=quote_info.get("bid"),
+                ask=quote_info.get("ask"),
+                quote_time=quote_info.get("quote_time"),
+                quote_date=q_date,
+                realtime=True,
+            )
+        elif (not end_date or q_date <= end_date) and (not start_date or q_date >= start_date):
+            rows.append(
+                {
+                    "asset": canonical,
+                    "code": canonical,
+                    "name": display_name,
+                    "date": q_date,
+                    "trade_date": q_date,
+                    "open": q_open if q_open is not None else q_price,
+                    "high": q_high if q_high is not None else q_price,
+                    "low": q_low if q_low is not None else q_price,
+                    "close": q_price,
+                    "price": q_price,
+                    "pre_close": q_pre,
+                    "change": q_change,
+                    "change_pct": q_pct,
+                    "bid": quote_info.get("bid"),
+                    "ask": quote_info.get("ask"),
+                    "quote_time": quote_info.get("quote_time"),
+                    "quote_date": q_date,
+                    "volume": None,
+                    "currency": currency,
+                    "unit": unit,
+                    "exchange": exchange,
+                    "source_symbol": f"hf_{sina_sym}",
+                    "realtime": True,
+                }
+            )
+
+    total_rows = len(rows)
+    sliced = rows[-limit:] if total_rows > limit else rows
+    compact_raw = json.dumps(sliced, ensure_ascii=False).encode("utf-8")
+    result.raw = [compact_raw] if quote_raw is None else [compact_raw, quote_raw]
+    result.raw_bytes = sum(len(chunk) for chunk in result.raw)
+    result.pages_fetched = 2 if quote_raw is not None else 1
+    result.rows = sliced
+    result.provider_total = total_rows
+    result.pagination_complete = total_rows <= limit
+    result.status = "snapshot" if sliced else "empty"
+    result.limitations = limitations
+    result.metadata = {
+        "schema_version": "rwb-public-global-commodity-v1",
+        "parser_kind": "sina_global_futures",
+        "asset": canonical,
+        "source_symbol": f"hf_{sina_sym}",
+        "currency": currency,
+        "unit": unit,
+        "exchange": exchange,
+        "realtime": quote_info is not None,
+        "quote_time": quote_info.get("quote_time") if quote_info else None,
+        "quote_date": quote_info.get("quote_date") if quote_info else None,
+        "historical_point_in_time": False,
+        "formal_backtest_eligible": False,
+    }
+    log.info(
+        "phase2_global_commodity_spot_completed",
+        asset=canonical,
+        rows=len(sliced),
+        realtime=quote_info is not None,
+    )
+    return result
 
 
 def _build_request(source: str, query: Any) -> tuple[str, dict[str, Any], dict[str, str], str]:
@@ -178,12 +575,35 @@ def _build_request(source: str, query: Any) -> tuple[str, dict[str, Any], dict[s
             if isinstance(commodity, str) and commodity.strip():
                 query_params["$q"] = commodity.strip()
             return url, query_params, headers, "json"
-        indicator = str(params.get("indicator") or "CRUDE_BRENT").strip()
-        if not _SERIES_PATTERN.fullmatch(indicator):
+        if dataset == "worldbank_pink_sheet":
+            indicator = str(params.get("indicator") or "CRUDE_BRENT").strip()
+            if not _SERIES_PATTERN.fullmatch(indicator):
+                raise ProviderError("commodity_indicator_invalid")
+            url = f"https://api.worldbank.org/v2/country/WLD/indicator/{indicator}"
+            query_params = {"format": "json", "per_page": min(int(params.get("limit", 100)), 500)}
+            return url, query_params, headers, "json"
+        # Default: FRED commodity spot/benchmark series (verified HTTP 200 keyless CSV)
+        raw_ind = (
+            str(params.get("indicator") or params.get("commodity") or "CRUDE_WTI").strip().upper()
+        )
+        series_entry = FRED_COMMODITY_SERIES.get(raw_ind)
+        if series_entry is not None:
+            series_id = series_entry[0]
+        elif _SERIES_PATTERN.fullmatch(raw_ind):
+            series_id = raw_ind
+        else:
             raise ProviderError("commodity_indicator_invalid")
-        url = f"https://api.worldbank.org/v2/country/WLD/indicator/{indicator}"
-        query_params = {"format": "json", "per_page": min(int(params.get("limit", 100)), 500)}
-        return url, query_params, headers, "json"
+        url = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+        query_params = {"id": series_id}
+        start_iso = _validate_iso_date(params.get("start_date"))
+        end_iso = _validate_iso_date(params.get("end_date"))
+        if start_iso and end_iso and start_iso > end_iso:
+            raise ProviderError("commodity_date_range_invalid")
+        if start_iso:
+            query_params["cosd"] = start_iso
+        if end_iso:
+            query_params["coed"] = end_iso
+        return url, query_params, headers, "csv_tail"
 
     if source == "ext_tech_industry":
         metric = str(params.get("metric") or params.get("series") or "semi_ip").strip()
@@ -262,6 +682,11 @@ async def fetch(
         if type(limit) is not int or not 1 <= limit <= MAX_ROWS:
             limit = 100
 
+        if source == "ext_global_commodity" and query.parameters.get("dataset") == "commodity_spot":
+            return await _fetch_global_commodity_spot(
+                query, result, limit=limit, transport=transport
+            )
+
         url, query_params, headers, parser_kind = _build_request(source, query)
         validate_public_https_url(url)
         result.source_url = url
@@ -293,6 +718,8 @@ async def fetch(
             rows = _parse_rss_xml(raw, limit)
         elif parser_kind == "csv":
             rows = _parse_csv_rows(raw, limit)
+        elif parser_kind == "csv_tail":
+            rows = _parse_csv_rows(raw, limit, tail=True)
         elif parser_kind == "json":
             payload = json.loads(raw.decode("utf-8"))
             if isinstance(payload, list):

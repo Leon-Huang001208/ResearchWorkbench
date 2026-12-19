@@ -57,6 +57,11 @@ export function marketLabel(item: Pick<AssetSearchItem, 'asset' | 'asset_type' |
     const exchange = indices.find(([id]) => id === item.asset)?.[2] || item.exchange || market;
     return exchange === 'HK' ? '港指' : exchange === 'US' ? '美指' : '指数';
   }
+  if (item.asset_type === 'commodity') return '商品';
+  if (item.asset_type === 'futures') return '期货';
+  if (item.asset_type === 'bond') return '债券';
+  if (item.asset_type === 'etf') return 'ETF';
+  if (item.asset_type === 'fund') return '基金';
   return market === 'HK' ? '港股' : market === 'US' ? '美股' : '';
 }
 
