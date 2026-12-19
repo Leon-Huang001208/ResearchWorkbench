@@ -51,7 +51,7 @@ CROSS_ASSET_SPECS: tuple[tuple[str, str, str], ...] = (
 
 OVERNIGHT_TENCENT_SPECS: tuple[tuple[str, str], ...] = (
     ("usIXIC", "纳斯达克"),
-    ("usSPX", "标普500"),
+    ("usINX", "标普500"),
     ("usDJI", "道琼斯"),
     ("hkHSI", "恒生指数"),
     ("hkHSTECH", "恒生科技"),
@@ -876,6 +876,74 @@ def select_strategy_candidates(
     return selected[:top_n]
 
 
+def _query_hot_themes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Aggregate latest trading day's limit-up / hot-sector themes from full-market bars."""
+    if not _table_exists(conn, "bars_daily_raw") or not _table_exists(conn, "dim_assets"):
+        return []
+    bar_cols = _table_columns(conn, "bars_daily_raw")
+    dim_cols = _table_columns(conn, "dim_assets")
+    if "pct_chg" not in bar_cols or "sector_sw1" not in dim_cols:
+        return []
+    max_dt_row = conn.execute(
+        "SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = 'stock'"
+    ).fetchone()
+    if not max_dt_row or not max_dt_row[0]:
+        return []
+    as_of = str(max_dt_row[0])
+    sec_col = (
+        "COALESCE(NULLIF(d.sector_sw2, ''), d.sector_sw1)"
+        if "sector_sw2" in dim_cols
+        else "d.sector_sw1"
+    )
+    rows = conn.execute(
+        f"""
+        SELECT b.symbol, d.name, {sec_col} AS theme, b.pct_chg
+        FROM bars_daily_raw b
+        JOIN dim_assets d ON d.symbol = b.symbol
+        WHERE b.asset_type = 'stock'
+          AND b.trade_date = ?
+          AND b.pct_chg IS NOT NULL
+          AND {sec_col} IS NOT NULL
+          AND {sec_col} != ''
+        """,
+        (as_of,),
+    ).fetchall()
+    if not rows:
+        return []
+    buckets: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        theme = str(r["theme"]).strip()
+        pct = _f(r["pct_chg"])
+        if not theme or pct is None:
+            continue
+        ent = buckets.setdefault(
+            theme, {"theme": theme, "as_of": as_of, "limit_up": 0, "strong_cnt": 0, "leaders": []}
+        )
+        if pct >= 9.5:
+            ent["limit_up"] += 1
+        if pct >= 5.0:
+            ent["strong_cnt"] += 1
+            ent["leaders"].append((pct, str(r["name"] or r["symbol"])))
+
+    ranked = [v for v in buckets.values() if v["limit_up"] > 0 or v["strong_cnt"] >= 2]
+    ranked.sort(key=lambda x: (x["limit_up"], x["strong_cnt"]), reverse=True)
+    out: list[dict[str, Any]] = []
+    for item in ranked[:5]:
+        top_leaders = [
+            nm for _, nm in sorted(item["leaders"], key=lambda t: t[0], reverse=True)[:2]
+        ]
+        out.append(
+            {
+                "theme": item["theme"],
+                "as_of": as_of,
+                "limit_up": item["limit_up"],
+                "strong_cnt": item["strong_cnt"],
+                "leaders": top_leaders,
+            }
+        )
+    return out
+
+
 def collect_shared_brief_context(
     db_path: Path = DB_PATH,
     *,
@@ -897,6 +965,7 @@ def collect_shared_brief_context(
         "sw1_bottom5_1d": [],
         "etf_top3_1d": [],
         "etf_bottom3_1d": [],
+        "hot_themes": [],
         "style_rotation_top5": [],
         "capital_flow": {"margin": {"available": False}, "lhb": {"available": False}},
         "portfolio_check": {"veto_total_count": 0, "positions": []},
@@ -911,6 +980,7 @@ def collect_shared_brief_context(
         meta_sched, dual = _query_dual_profiles_with_delta(conn)
         sectors = _query_sector_and_etf_momentum(conn)
         cross = _query_cross_asset_perf(conn)
+        themes = _query_hot_themes(conn)
         styles = _query_style_rotation(conn)
         cap = _query_capital_flow(conn)
         port = _query_portfolio_check(conn, live_quotes=live_quotes)
@@ -932,6 +1002,7 @@ def collect_shared_brief_context(
             "meta_schedule": meta_sched,
             "dual_profiles": dual,
             "cross_asset_perf": cross,
+            "hot_themes": themes,
             "style_rotation_top5": styles,
             "capital_flow": cap,
             "portfolio_check": port,
@@ -979,7 +1050,7 @@ def fetch_tencent_quotes(
         pct = _f(parts[32])
         if pct is None and price and prev_close and prev_close > 0:
             pct = round((price / prev_close - 1.0) * 100.0, 2)
-        as_of_raw = str(parts[30] or "")
+        as_of_raw = str(parts[30] or "").strip().replace("/", "-")
         as_of = (
             f"{as_of_raw[:4]}-{as_of_raw[4:6]}-{as_of_raw[6:8]}"
             if len(as_of_raw) >= 8 and as_of_raw[:8].isdigit()
@@ -1030,49 +1101,108 @@ def fetch_overnight_news(*, limit: int = 6, timeout: float = 8.0) -> list[dict[s
     return out
 
 
-def fetch_today_calendar_summary(trade_date: str, *, timeout: float = 8.0) -> dict[str, list[str]]:
-    """Fetch today's high-importance macro & corporate events from public Baidu/Eastmoney endpoints."""
+def fetch_today_calendar_summary(
+    trade_date: str,
+    *,
+    horizon_days: int = 7,
+    timeout: float = 8.0,
+) -> dict[str, list[str]]:
+    """Fetch upcoming macro, policy/industry theme events (CLS) & corporate IPOs over next N days."""
     macro: list[str] = []
+    themes: list[str] = []
     corporate: list[str] = []
-    # 1. Baidu finance calendar (macro)
+    try:
+        start_d = date.fromisoformat(trade_date[:10])
+    except ValueError:
+        start_d = _beijing_now().date()
+    end_d = start_d + timedelta(days=max(1, horizon_days))
+    start_iso = start_d.isoformat()
+    end_iso = end_d.isoformat()
+
+    # 1. CLS investment calendar (policy conferences, industry summits & recurring themes)
+    try:
+        cls_url = "https://www.cls.cn/api/calendar/web/list?app=CailianpressWeb&flag=0&os=web&sv=7.7.5&type=0"
+        cls_data = json.loads(
+            _no_proxy_open(cls_url, timeout=timeout).decode("utf-8", errors="replace")
+        )
+        seen_t: set[str] = set()
+        for day_blk in cls_data.get("data") or []:
+            day_iso = str(day_blk.get("calendar_day") or "")[:10]
+            if not day_iso or day_iso < start_iso or day_iso > end_iso:
+                continue
+            for it in day_blk.get("items") or []:
+                ev = it.get("event") if isinstance(it.get("event"), dict) else {}
+                title = str(ev.get("title") or it.get("title") or "").strip()
+                star = int(_f(ev.get("star") or it.get("star")) or 0)
+                if not title or title[:24] in seen_t:
+                    continue
+                if star >= 4 or it.get("type") == 2:
+                    seen_t.add(title[:24])
+                    themes.append(f"[{day_iso[5:]}] {title[:44]}")
+                if len(themes) >= 6:
+                    break
+            if len(themes) >= 6:
+                break
+    except Exception as exc:  # noqa: BLE001
+        log.warning("upcoming_cls_calendar_failed error=%s", exc)
+
+    # 2. Baidu finance calendar (macro economic_data)
     try:
         url = "https://finance.pae.baidu.com/api/financecalendar?" + urllib.parse.urlencode(
-            {"start_date": trade_date, "end_date": trade_date, "market": "all", "cate": "economic"}
+            {
+                "start_date": start_iso,
+                "end_date": end_iso,
+                "market": "",
+                "cate": "economic_data",
+            }
         )
         data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
-        result = data.get("Result") or data.get("result") or []
+        result = data.get("Result") or []
+        seen_m: set[str] = set()
         if isinstance(result, list):
             for day_blk in result:
+                d_iso = str(day_blk.get("date") or "")[:10]
                 for ev in day_blk.get("list") or []:
                     star = int(_f(ev.get("star") or ev.get("importance")) or 0)
-                    title = str(ev.get("title") or ev.get("name") or "").strip()
-                    country = str(ev.get("country") or "").strip()
-                    if title and (star >= 3 or country in {"中国", "美国"}):
-                        macro.append(f"{country}{title}".strip())
+                    title = str(ev.get("title") or "").strip()
+                    if not title or title[:20] in seen_m:
+                        continue
+                    is_key_country = any(
+                        k in title for k in ("中国", "美国", "美联储", "欧元区", "日本")
+                    )
+                    if star >= 3 or (star >= 2 and is_key_country):
+                        seen_m.add(title[:20])
+                        fv = str(ev.get("formerVal") or "").strip()
+                        iv = str(ev.get("indicateVal") or "").strip()
+                        extra = f"(预期{iv}/前值{fv})" if iv else (f"(前值{fv})" if fv else "")
+                        macro.append(f"[{d_iso[5:]}] {title}{extra}")
                     if len(macro) >= 5:
                         break
+                if len(macro) >= 5:
+                    break
     except Exception as exc:  # noqa: BLE001
-        log.warning("pre_market_baidu_calendar_failed error=%s", exc)
+        log.warning("upcoming_baidu_calendar_failed error=%s", exc)
 
-    # 2. Eastmoney IPO / earnings forecast summary
+    # 3. Eastmoney upcoming IPOs within window
     try:
         url = "https://datacenter-web.eastmoney.com/api/data/v1/get?" + urllib.parse.urlencode(
             {
                 "reportName": "RPTA_APP_IPOAPPLY",
                 "columns": "SECURITY_NAME,APPLY_DATE",
-                "filter": f"(APPLY_DATE='{trade_date}')",
-                "pageSize": "5",
+                "filter": f"(APPLY_DATE>='{start_iso}')(APPLY_DATE<='{end_iso}')",
+                "pageSize": "6",
             }
         )
         data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
-        for row in ((data.get("result") or {}).get("data") or [])[:4]:
+        for row in ((data.get("result") or {}).get("data") or [])[:5]:
             nm = str(row.get("SECURITY_NAME") or "").strip()
+            ad = str(row.get("APPLY_DATE") or "")[:10]
             if nm:
-                corporate.append(f"新股申购：{nm}")
+                corporate.append(f"[{ad[5:]}] 新股申购：{nm}")
     except Exception as exc:  # noqa: BLE001
-        log.warning("pre_market_em_ipo_failed error=%s", exc)
+        log.warning("upcoming_em_ipo_failed error=%s", exc)
 
-    return {"macro": macro[:5], "corporate": corporate[:5]}
+    return {"macro": macro[:5], "themes": themes[:6], "corporate": corporate[:5]}
 
 
 def fetch_midday_pulse(
@@ -1122,9 +1252,13 @@ def fetch_midday_pulse(
                     total_amt_wan += amt
         if total_amt_wan > 0:
             amt_bn = round(total_amt_wan / 1e4, 1)
-            # Midday is 2 hours out of 4 trading hours -> rough full-day scale ~1.75x morning volume
+            bj = _beijing_now()
+            is_morning_session = bj.weekday() < 5 and (9 <= bj.hour < 13)
             pulse["amount_bn"] = amt_bn
-            pulse["estimated_full_day_bn"] = round(amt_bn * 1.75, 1)
+            pulse["is_full_day_actual"] = not is_morning_session
+            pulse["estimated_full_day_bn"] = (
+                round(amt_bn * 1.75, 1) if is_morning_session else amt_bn
+            )
     except Exception as exc:  # noqa: BLE001
         log.warning("midday_volume_fetch_failed error=%s", exc)
 
@@ -1308,6 +1442,25 @@ def generate_midday_brief(
 
     ctx = collect_shared_brief_context(db_path=db_path, live_quotes=live_pos_quotes)
     ms = ctx["market_state"]
+    if pulse.get("up_count") is None and db_path.is_file():
+        try:
+            with connect_research(db_path=db_path, readonly=True) as conn:
+                if _table_exists(conn, "bars_daily_raw") and "pct_chg" in _table_columns(
+                    conn, "bars_daily_raw"
+                ):
+                    row = conn.execute("""
+                        SELECT
+                            SUM(CASE WHEN pct_chg > 0 THEN 1 ELSE 0 END) AS up_c,
+                            SUM(CASE WHEN pct_chg < 0 THEN 1 ELSE 0 END) AS dn_c
+                        FROM bars_daily_raw
+                        WHERE asset_type = 'stock'
+                          AND trade_date = (SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = 'stock')
+                        """).fetchone()
+                    if row and row[0] is not None:
+                        pulse["up_count"] = int(row[0])
+                        pulse["down_count"] = int(row[1] or 0)
+        except sqlite3.Error as exc:
+            log.debug("midday_breadth_fallback_failed error=%s", exc)
     afternoon_discipline = compose_action_discipline(ms)
 
     brief: dict[str, Any] = {
@@ -1319,6 +1472,9 @@ def generate_midday_brief(
         "market_pulse": pulse,
         "sectors_top5": top_sec,
         "sectors_bottom5": bot_sec,
+        "hot_themes": ctx["hot_themes"],
+        "style_rotation_top5": ctx["style_rotation_top5"],
+        "dual_profiles": ctx["dual_profiles"],
         "afternoon_discipline": afternoon_discipline,
         "portfolio_check": ctx["portfolio_check"],
         "market_state": ms,

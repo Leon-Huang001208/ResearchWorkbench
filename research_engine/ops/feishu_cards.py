@@ -555,6 +555,61 @@ def _render_candidates_md(candidates: list[dict[str, Any]] | None, title: str) -
     return "\n".join(lines)
 
 
+def _render_hot_themes_md(
+    hot_themes: list[dict[str, Any]] | None, *, title: str = "市场涨停热点主线"
+) -> str:
+    if not hot_themes:
+        return ""
+    as_of = str(hot_themes[0].get("as_of") or "--")
+    parts = []
+    for item in hot_themes[:5]:
+        leaders = "/".join(item.get("leaders") or [])
+        lead_txt = f" · 龙头 {leaders}" if leaders else ""
+        parts.append(
+            f"**{item['theme']}**(涨停`{item.get('limit_up', 0)}`家/强股`{item.get('strong_cnt', 0)}`只{lead_txt})"
+        )
+    return f"• 🔥 **{title}**（{as_of[5:]}）：" + "；".join(parts)
+
+
+def _render_style_rotation_md(
+    styles: list[dict[str, Any]] | None,
+    ms: dict[str, Any] | None = None,
+) -> str:
+    ms = ms or {}
+    lines: list[str] = []
+    gvv = _f(ms.get("growth_vs_value_20d"))
+    lvs = _f(ms.get("large_vs_small_20d"))
+    if gvv is not None or lvs is not None:
+        g_txt = f"成长-价值 {_fmt_num(gvv, 1, '%', signed=True)}({'成长强' if (gvv or 0) >= 0 else '价值强'})"
+        l_txt = f"大盘-小盘 {_fmt_num(lvs, 1, '%', signed=True)}({'大盘强' if (lvs or 0) >= 0 else '小盘强'})"
+        lines.append(f"• **20D 风格剪刀差**：{g_txt} ｜ {l_txt}")
+    if styles:
+        st_dt = str(styles[0].get("trade_date") or "--")
+        st_s = "、".join(
+            f"{s['style_name']}(分{_fmt_num(s.get('composite_score'), 1)}/拥挤{_fmt_num(s.get('crowding_score'), 2)})"
+            for s in styles[:5]
+        )
+        lines.append(f"• **高赔率低拥挤风格 Top 5**（截至 `{st_dt}`）：{st_s}")
+    return "\n".join(lines)
+
+
+def _render_calendar_md(cal: dict[str, Any] | None, *, title: str) -> str:
+    cal = cal or {}
+    themes = cal.get("themes") or []
+    macro = cal.get("macro") or []
+    corp = cal.get("corporate") or []
+    lines = [f"**{title}**"]
+    if themes:
+        lines.append("• **定期热点/产业峰会**：\n  " + "\n  ".join(f"▸ {x}" for x in themes[:5]))
+    if macro:
+        lines.append("• **重磅宏观数据**：\n  " + "\n  ".join(f"▸ {x}" for x in macro[:4]))
+    if corp:
+        lines.append("• **新股/公司排期**：" + "；".join(corp[:4]))
+    if not themes and not macro and not corp:
+        lines.append("• <font color='grey'>近期暂无高重要度公开日历事件。</font>")
+    return "\n".join(lines)
+
+
 def _render_margin_lhb_md(capital_flow: dict[str, Any] | None) -> str:
     if not capital_flow:
         return "**资金与筹码情绪**：暂无两融与龙虎榜最新数据。"
@@ -767,11 +822,11 @@ def build_weekly_allocation_card(
         ]
         elements.append(_md("**跨资产基准**：" + " ｜ ".join(cross_parts)))
 
-    # Section 5: SW31 momentum + style crowding + margin/LHB
+    # Section 5: SW31 momentum + hot themes + style rotation + margin/LHB
     elements.append(_hr())
     sw_top = brief.get("sw1_top5") or []
     sw_bot = brief.get("sw1_bottom5") or []
-    sec5_lines = ["**四、申万行业动量（20日 / 本周5日）与风格拥挤度**"]
+    sec5_lines = ["**四、行业轮动（20日 / 本周5日）、热点主线与风格轮动**"]
     if sw_top:
         top_s = "、".join(
             (
@@ -781,7 +836,7 @@ def build_weekly_allocation_card(
             )
             for x in sw_top[:5]
         )
-        sec5_lines.append(f"• <font color='red'>**领涨 Top 5**</font>：{top_s}")
+        sec5_lines.append(f"• <font color='red'>**行业领涨 Top 5**</font>：{top_s}")
     if sw_bot:
         bot_s = "、".join(
             (
@@ -791,25 +846,34 @@ def build_weekly_allocation_card(
             )
             for x in sw_bot[:5]
         )
-        sec5_lines.append(f"• <font color='green'>**领跌 Bottom 5**</font>：{bot_s}")
+        sec5_lines.append(f"• <font color='green'>**行业领跌 Bottom 5**</font>：{bot_s}")
 
-    styles = brief.get("style_rotation_top5") or []
-    if styles:
-        st_dt = styles[0].get("trade_date") or "--"
-        st_s = "、".join(
-            f"{s['style_name']}(分{_fmt_num(s.get('composite_score'), 1)}/拥挤{_fmt_num(s.get('crowding_score'), 2)})"
-            for s in styles[:5]
-        )
-        sec5_lines.append(f"• **高赔率低拥挤风格**（截至 `{st_dt}`）：{st_s}")
+    hot_line = _render_hot_themes_md(brief.get("hot_themes"), title="本周涨停热点主线")
+    if hot_line:
+        sec5_lines.append(hot_line)
+    style_line = _render_style_rotation_md(brief.get("style_rotation_top5"), ms)
+    if style_line:
+        sec5_lines.append(style_line)
     elements.append(_md("\n".join(sec5_lines)))
     elements.append(_md(_render_margin_lhb_md(brief.get("capital_flow"))))
+
+    up_cal = brief.get("upcoming_calendar") or {}
+    if any(up_cal.get(k) for k in ("themes", "macro", "corporate")):
+        elements.append(_hr())
+        elements.append(
+            _md(
+                _render_calendar_md(
+                    up_cal, title="五、下周定期热点、产业峰会与重磅宏观日历（未来 7 日）"
+                )
+            )
+        )
 
     # Section 6: Top-5 Strategy Candidates
     elements.append(_hr())
     elements.append(
         _md(
             _render_candidates_md(
-                brief.get("strategy_candidates"), "五、下周激活策略精选观察池（Top 5）"
+                brief.get("strategy_candidates"), "六、下周激活策略精选观察池（Top 5）"
             )
         )
     )
@@ -825,7 +889,7 @@ def build_weekly_allocation_card(
     )
     elements.append(
         _md(
-            f"**六、策略衰减与休眠口径汇总（零矛盾闭环校验：{'PASS' if (brief.get('decay_meta_consistency') or {}).get('verified') else 'FAIL'}）**\n"
+            f"**七、策略衰减与休眠口径汇总（零矛盾闭环校验：{'PASS' if (brief.get('decay_meta_consistency') or {}).get('verified') else 'FAIL'}）**\n"
             f"• **调度分布（共 `{total_fw}` 套）**：运行 `{len(active_matrix)}` 套 ｜ 环境/电风扇暂休 `{len(env_sleep)}` 套 ｜ 衰减红灯熔断归零 `{len(red_suspend)}` 套\n"
             f"• **健康灯统计**：🟢 健康 `{dec_sum.get('frameworks_green', 0)}` ｜ 🟡 黄灯降权 `{dec_sum.get('frameworks_yellow', 0)}` ｜ 🔴 红灯停用 `{dec_sum.get('frameworks_red', 0)}`"
         )
@@ -1003,13 +1067,13 @@ def build_daily_post_close_card(
     elements.append(_md("**二、市场土壤与情绪温度计（较昨日变化）**"))
     elements.extend(_render_soil_kpi_columns(ms, delta))
 
-    # 4. SW31 & Core ETFs (1D + 5D)
+    # 4. SW31, Core ETFs, Hot Themes & Style Rotation (directly visible, not hidden!)
     elements.append(_hr())
     sw_top = brief.get("sw1_top5_1d") or []
     sw_bot = brief.get("sw1_bottom5_1d") or []
     etf_top = brief.get("etf_top3_1d") or []
     etf_bot = brief.get("etf_bottom3_1d") or []
-    sec4 = ["**三、申万行业与核心 ETF 强弱（今日 / 5日）**"]
+    sec4 = ["**三、行业轮动、涨停热点与风格风向**"]
     if sw_top:
         sec4.append(
             "• <font color='red'>**行业领涨**</font>："
@@ -1030,50 +1094,45 @@ def build_daily_post_close_card(
         t_s = "、".join(f"{x['name']}({x['ret1_pct']:+.1f}%)" for x in etf_top[:3])
         b_s = "、".join(f"{x['name']}({x['ret1_pct']:+.1f}%)" for x in etf_bot[:3])
         sec4.append(f"• **核心 ETF**：强 `{t_s or '--'}` ｜ 弱 `{b_s or '--'}`")
+    hot_line = _render_hot_themes_md(brief.get("hot_themes"), title="今日涨停热点主线")
+    if hot_line:
+        sec4.append(hot_line)
+    style_line = _render_style_rotation_md(brief.get("style_rotation_top5"), ms)
+    if style_line:
+        sec4.append(style_line)
     elements.append(_md("\n".join(sec4)))
 
     # 5. Margin & LHB capital flow
     elements.append(_hr())
     elements.append(_md(_render_margin_lhb_md(brief.get("capital_flow"))))
 
-    # 6. Portfolio & Veto check
+    # 6. Dual-profile quick allocation bar + Strategy Top-5 candidates
     elements.append(_hr())
-    elements.extend(portfolio_els)
-
-    # 7. Strategy Top-5 candidates
-    elements.append(_hr())
-    elements.append(
-        _md(
-            _render_candidates_md(
-                brief.get("strategy_candidates"), "四、明日策略精选观察池（Top 5）"
-            )
-        )
-    )
-
-    # 8. Collapsible details: style rotation + dual profile quick ref + sync status
-    detail_els: list[dict[str, Any]] = []
     dual = brief.get("dual_profiles") or {}
     agg = dual.get("aggressive") or {}
     bal = dual.get("balanced") or {}
     if agg or bal:
-        detail_els.append(
+        elements.append(
             _md(
-                "**双档配置速查**：\n"
-                f"• 进攻主档：股 `{_fmt_num(agg.get('equity_pct'), 1, '%')}` / 债 `{_fmt_num(agg.get('bond_pct'), 1, '%')}` / 金 `{_fmt_num(agg.get('gold_pct'), 1, '%')}` / 现 `{_fmt_num(agg.get('cash_pct'), 1, '%')}`\n"
-                f"• 稳健均衡：股 `{_fmt_num(bal.get('equity_pct'), 1, '%')}` / 债 `{_fmt_num(bal.get('bond_pct'), 1, '%')}` / 金 `{_fmt_num(bal.get('gold_pct'), 1, '%')}` / 现 `{_fmt_num(bal.get('cash_pct'), 1, '%')}`"
+                "**四、双档资产配置速查（股 / 债 / 金 / 现）**\n"
+                f"• **进攻主档**：股 `{_fmt_num(agg.get('equity_pct'), 1, '%')}` ｜ 债 `{_fmt_num(agg.get('bond_pct'), 1, '%')}` ｜ 金 `{_fmt_num(agg.get('gold_pct'), 1, '%')}` ｜ 现 `{_fmt_num(agg.get('cash_pct'), 1, '%')}`\n"
+                f"• **稳健均衡**：股 `{_fmt_num(bal.get('equity_pct'), 1, '%')}` ｜ 债 `{_fmt_num(bal.get('bond_pct'), 1, '%')}` ｜ 金 `{_fmt_num(bal.get('gold_pct'), 1, '%')}` ｜ 现 `{_fmt_num(bal.get('cash_pct'), 1, '%')}`"
             )
         )
-    styles = brief.get("style_rotation_top5") or []
-    if styles:
-        detail_els.append(
-            _md(
-                f"**高赔率低拥挤风格（截至 `{styles[0].get('trade_date', '--')}`）**："
-                + "、".join(
-                    f"{s['style_name']}({_fmt_num(s.get('composite_score'), 1)})"
-                    for s in styles[:5]
-                )
+    elements.append(
+        _md(
+            _render_candidates_md(
+                brief.get("strategy_candidates"), "五、明日策略精选观察池（Top 5）"
             )
         )
+    )
+
+    # 7. Portfolio & Veto check
+    elements.append(_hr())
+    elements.extend(portfolio_els)
+
+    # 8. Collapsible details: sync status & archive path
+    detail_els: list[dict[str, Any]] = []
     sync_summary = brief.get("sync_summary") or {}
     if sync_summary:
         detail_els.append(
@@ -1087,7 +1146,7 @@ def build_daily_post_close_card(
         detail_els.append(_md(f"<font color='grey'>Markdown 归档：{brief['written_file']}</font>"))
     if detail_els:
         elements.append(
-            _collapsible("展开查看：双档仓位速查、风格因子与同步健康度", detail_els, expanded=False)
+            _collapsible("展开查看：盘后数据同步与归档明细", detail_els, expanded=False)
         )
 
     footer_note = f"盘后收盘截至 {as_of} ｜ 生成时间 {str(brief.get('generated_at') or '')[:19].replace('T', ' ')} UTC"
@@ -1133,20 +1192,30 @@ def build_pre_market_card(
         )
     )
 
-    # 2. Overnight global markets
+    # 2. Overnight global markets (clean 3-column table, single baseline date in header)
     elements.append(_hr())
-    elements.append(_md("**一、隔夜外盘与跨资产定价**"))
     overnight = brief.get("overnight_markets") or []
+    norm_dates = [
+        str(x.get("as_of") or "").replace("/", "-")[:10] for x in overnight if x.get("as_of")
+    ]
+    base_dt = max(norm_dates) if norm_dates else str(ms.get("as_of_date") or "--")
+    elements.append(
+        _md(f"**一、隔夜外盘与跨资产定价** <font color='grey'>（基准收盘：{base_dt}）</font>")
+    )
     if overnight:
-        rows = [
-            {
-                "name": str(x.get("name") or x.get("symbol")),
-                "price": _fmt_num(x.get("price"), 2),
-                "chg": _fmt_pct_colored(x.get("pct_chg"), 2),
-                "dt": str(x.get("as_of") or "--")[-5:],
-            }
-            for x in overnight[:8]
-        ]
+        rows = []
+        for x in overnight[:8]:
+            d_str = str(x.get("as_of") or "").replace("/", "-")[:10]
+            nm = str(x.get("name") or x.get("symbol"))
+            if d_str and base_dt and d_str != base_dt:
+                nm = f"{nm} ({d_str[5:]})"
+            rows.append(
+                {
+                    "name": nm,
+                    "price": _fmt_num(x.get("price"), 2),
+                    "chg": _fmt_pct_colored(x.get("pct_chg"), 2),
+                }
+            )
         elements.append(
             _table(
                 columns=[
@@ -1168,13 +1237,6 @@ def build_pre_market_card(
                         "name": "chg",
                         "display_name": "涨跌幅",
                         "data_type": "lark_md",
-                        "horizontal_align": "right",
-                        "width": "auto",
-                    },
-                    {
-                        "name": "dt",
-                        "display_name": "日期",
-                        "data_type": "text",
                         "horizontal_align": "right",
                         "width": "auto",
                     },
@@ -1200,29 +1262,58 @@ def build_pre_market_card(
         news_lines.append("• <font color='grey'>暂无隔夜要闻抓取结果。</font>")
     elements.append(_md("\n".join(news_lines)))
 
-    # 4. Today's calendar (macro / earnings / unlock / IPO / halt)
-    elements.append(_hr())
-    cal = brief.get("today_calendar") or {}
-    cal_lines = [f"**三、今日大事日历（{trade_date}）**"]
-    macro_ev = cal.get("macro") or []
-    corp_ev = cal.get("corporate") or []
-    if macro_ev:
-        cal_lines.append("• **宏观/政策**：" + "；".join(str(x)[:45] for x in macro_ev[:4]))
-    if corp_ev:
-        cal_lines.append("• **财报/解禁/新股**：" + "；".join(str(x)[:45] for x in corp_ev[:4]))
-    if not macro_ev and not corp_ev:
-        cal_lines.append("• <font color='grey'>今日暂无高重要度宏观或重点事件排期。</font>")
-    elements.append(_md("\n".join(cal_lines)))
-
-    # 5. Today's strategy opportunity watchlist (Top 5)
+    # 4. Upcoming macro, policy & recurring hot-theme calendar (next 7 days)
     elements.append(_hr())
     elements.append(
         _md(
-            _render_candidates_md(brief.get("strategy_candidates"), "四、今日策略观察机会（Top 5）")
+            _render_calendar_md(
+                brief.get("today_calendar"),
+                title="三、近期定期热点、产业峰会与重磅宏观日历",
+            )
         )
     )
 
-    # 6. Portfolio opening defense lines
+    # 5. Previous session rotation, hot themes, style & capital flow (LHB + margin)
+    elements.append(_hr())
+    sw_top = brief.get("sw1_top5_1d") or []
+    sw_bot = brief.get("sw1_bottom5_1d") or []
+    rot_lines = [
+        f"**四、昨收行业轮动、热点主线与风格风向** <font color='grey'>（截至 {ms.get('as_of_date', '--')}）</font>"
+    ]
+    if sw_top:
+        rot_lines.append(
+            "• <font color='red'>**行业领涨**</font>："
+            + "、".join(
+                f"{x['name']}({x['ret1_pct']:+.1f}%/5D {x.get('ret5_pct', 0):+.1f}%)"
+                for x in sw_top[:5]
+            )
+        )
+    if sw_bot:
+        rot_lines.append(
+            "• <font color='green'>**行业领跌**</font>："
+            + "、".join(
+                f"{x['name']}({x['ret1_pct']:+.1f}%/5D {x.get('ret5_pct', 0):+.1f}%)"
+                for x in sw_bot[:5]
+            )
+        )
+    hot_line = _render_hot_themes_md(brief.get("hot_themes"), title="昨收涨停热点主线")
+    if hot_line:
+        rot_lines.append(hot_line)
+    style_line = _render_style_rotation_md(brief.get("style_rotation_top5"), ms)
+    if style_line:
+        rot_lines.append(style_line)
+    elements.append(_md("\n".join(rot_lines)))
+    elements.append(_md(_render_margin_lhb_md(brief.get("capital_flow"))))
+
+    # 6. Today's strategy opportunity watchlist (Top 5)
+    elements.append(_hr())
+    elements.append(
+        _md(
+            _render_candidates_md(brief.get("strategy_candidates"), "五、今日策略观察机会（Top 5）")
+        )
+    )
+
+    # 7. Portfolio opening defense lines
     elements.append(_hr())
     elements.extend(portfolio_els)
 
@@ -1263,26 +1354,32 @@ def build_midday_card(
     down_cnt = pulse.get("down_count")
     amt_bn = _f(pulse.get("amount_bn"))
     est_amt_bn = _f(pulse.get("estimated_full_day_bn"))
+    is_full = bool(pulse.get("is_full_day_actual"))
+    amt_label = "沪深全天成交" if is_full else "早盘成交额"
+    est_label = "量能状态" if is_full else "推演全天量能"
+    est_val = (
+        ("活跃万亿+" if (amt_bn or 0) >= 10000 else "温和成交")
+        if is_full
+        else _fmt_num(est_amt_bn, 0, " 亿")
+    )
     elements.append(
         _column_set(
             [
                 _col(
                     [
                         _md(
-                            f"<font color='grey'>早盘涨跌家数</font>\n**<font color='red'>{up_cnt if up_cnt is not None else '--'}</font> / <font color='green'>{down_cnt if down_cnt is not None else '--'}</font>**"
+                            f"<font color='grey'>涨跌家数</font>\n**<font color='red'>{up_cnt if up_cnt is not None else '--'}</font> / <font color='green'>{down_cnt if down_cnt is not None else '--'}</font>**"
                         )
                     ]
-                ),
-                _col(
-                    [_md(f"<font color='grey'>早盘成交额</font>\n**{_fmt_num(amt_bn, 0, ' 亿')}**")]
                 ),
                 _col(
                     [
                         _md(
-                            f"<font color='grey'>推演全天量能</font>\n**{_fmt_num(est_amt_bn, 0, ' 亿')}**"
+                            f"<font color='grey'>{amt_label}</font>\n**{_fmt_num(amt_bn, 0, ' 亿')}**"
                         )
                     ]
                 ),
+                _col([_md(f"<font color='grey'>{est_label}</font>\n**{est_val}**")]),
             ],
             background_style="grey",
             flex_mode="bisect",
@@ -1335,23 +1432,41 @@ def build_midday_card(
     else:
         elements.append(_md("<font color='grey'>实时指数快照暂未返回。</font>"))
 
-    # 3. Morning sectors
+    # 3. Morning sectors, hot themes & style rotation
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
-    if top_sec or bot_sec:
+    hot_line = _render_hot_themes_md(brief.get("hot_themes"), title="延续涨停热点")
+    style_line = _render_style_rotation_md(
+        brief.get("style_rotation_top5"), brief.get("market_state")
+    )
+    if top_sec or bot_sec or hot_line or style_line:
         elements.append(_hr())
-        s_lines = ["**二、早盘领涨 / 领跌主线**"]
+        s_lines = ["**二、行业轮动、热点与风格风向**"]
         if top_sec:
             s_lines.append(
-                "• <font color='red'>**领涨**</font>："
+                "• <font color='red'>**领涨板块**</font>："
                 + "、".join(f"{x['name']}({x['pct_chg']:+.1f}%)" for x in top_sec[:5])
             )
         if bot_sec:
             s_lines.append(
-                "• <font color='green'>**领跌**</font>："
+                "• <font color='green'>**领跌板块**</font>："
                 + "、".join(f"{x['name']}({x['pct_chg']:+.1f}%)" for x in bot_sec[:5])
             )
+        if hot_line:
+            s_lines.append(hot_line)
+        if style_line:
+            s_lines.append(style_line)
         elements.append(_md("\n".join(s_lines)))
+
+    dual = brief.get("dual_profiles") or {}
+    agg = dual.get("aggressive") or {}
+    bal = dual.get("balanced") or {}
+    if agg or bal:
+        elements.append(
+            _md(
+                f"**参考仓位**：进攻权益 `{_fmt_num(agg.get('equity_pct'), 1, '%')}` ｜ 均衡权益 `{_fmt_num(bal.get('equity_pct'), 1, '%')}`"
+            )
+        )
 
     # 4. Portfolio live safety check
     elements.append(_hr())

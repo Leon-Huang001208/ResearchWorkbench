@@ -468,6 +468,7 @@ def run_weekend_dag(
         output_dir=out_dir,
         external_channel="feishu",
         wiki_audit=wiki_audit,
+        enable_live_network=not dry_run,
     )
 
     return {
@@ -518,6 +519,7 @@ def run_weekly_brief(
         output_dir=out_dir,
         external_channel="feishu",
         wiki_audit=wiki_audit,
+        enable_live_network=not dry_run,
     )
     return {
         "tier": "weekly_brief",

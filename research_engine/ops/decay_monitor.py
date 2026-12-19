@@ -451,6 +451,7 @@ def generate_weekly_allocation_brief(
     wiki_audit: dict[str, Any] | None = None,
     ref_date: str | None = None,
     cockpit_url: str | None = None,
+    enable_live_network: bool = False,
 ) -> dict[str, Any]:
     """Generate structured + Markdown + Feishu Card 2.0 weekly allocation brief with guaranteed Decay↔Meta consistency."""
     from research_engine.ops.feishu_cards import (
@@ -462,6 +463,7 @@ def generate_weekly_allocation_brief(
     from research_engine.ops.market_briefs import (
         collect_shared_brief_context,
         compose_action_discipline,
+        fetch_today_calendar_summary,
     )
 
     decay = evaluate_strategy_decay(db_path=db_path)
@@ -708,6 +710,11 @@ def generate_weekly_allocation_brief(
         "status": "MANUAL_REQUIRED",
         "reason": "外部飞书/微信推送须用户明确授权通道与接收目标，当前保持只读 dry-run 不外发。",
     }
+    upcoming_calendar = (
+        fetch_today_calendar_summary(ref_date or now[:10], horizon_days=7)
+        if enable_live_network
+        else {"macro": [], "themes": [], "corporate": []}
+    )
     result: dict[str, Any] = {
         "available": True,
         "brief_type": "weekly_allocation",
@@ -730,7 +737,9 @@ def generate_weekly_allocation_brief(
         "cross_asset_perf": ctx["cross_asset_perf"],
         "sw1_top5": sw1_top,
         "sw1_bottom5": sw1_bot,
+        "hot_themes": ctx["hot_themes"],
         "style_rotation_top5": ctx["style_rotation_top5"],
+        "upcoming_calendar": upcoming_calendar,
         "capital_flow": ctx["capital_flow"],
         "portfolio_check": ctx["portfolio_check"],
         "strategy_candidates": cands,
