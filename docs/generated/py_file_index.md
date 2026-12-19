@@ -10639,6 +10639,7 @@ Imports:
 - `datahub.providers_bea_archive`
 - `datahub.providers_external`
 - `datahub.providers_kapsarc`
+- `datahub.providers_public_phase2`
 - `datahub.providers_wgc`
 - `datetime`
 - `json`
@@ -10662,6 +10663,8 @@ Classes:
   - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
+- `_resolve_global_commodity_lake_candidates`
+  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
 - `_map_lake_source`
 - `_is_live_stock_quote_query`
   - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
