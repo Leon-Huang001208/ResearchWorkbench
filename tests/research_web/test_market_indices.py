@@ -331,6 +331,11 @@ def test_retrospective_rejects_unsupported_dates_and_ambiguous_members():
         ("02222", "HSIT"),
         ("02223", "HSITI"),
         ("02238", "HSSEHDE"),
+        ("02096", "HSTECH2L"),
+        ("02284", "HSBIO2L"),
+        ("02285", "HSBIOS"),
+        ("02286", "HSB2SI"),
+        ("02287", "HSB2LT"),
         ("02288", "HSCEISC"),
         ("02289", "HSTECHSC"),
     ],
@@ -367,6 +372,14 @@ def test_hsi_verified_price_aliases(code, symbol):
 
 
 def test_hsi_unverified_variants_are_separate():
-    for code in ("12033V00", "22033V00", "02033V01", "02290V00", "02096V00"):
+    for code in (
+        "12033V00",
+        "22033V00",
+        "02033V01",
+        "02290V00",
+        "02096V01",
+        "12287V00",
+        "22287V00",
+    ):
         with pytest.raises(ProviderError, match="unknown"):
             oi.gj_index_code(f"HSI{code}.HI")

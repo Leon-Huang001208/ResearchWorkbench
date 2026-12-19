@@ -212,11 +212,16 @@ const hsiPriceAliases = new Map([
   ['HSI02033V00.HI', 'HSHYLV.HI'], ['HSI02053V00.HI', 'HSMCHYI.HI'],
   ['HSI02055V00.HI', 'HSSCHKY.HI'], ['HSI02222V00.HI', 'HSIT.HI'],
   ['HSI02223V00.HI', 'HSITI.HI'], ['HSI02238V00.HI', 'HSSEHDE.HI'],
+  ['HSI02096V00.HI', 'HSTECH2L.HI'],
+  ['HSI02284V00.HI', 'HSBIO2L.HI'], ['HSI02285V00.HI', 'HSBIOS.HI'],
+  ['HSI02286V00.HI', 'HSB2SI.HI'], ['HSI02287V00.HI', 'HSB2LT.HI'],
   ['HSI02288V00.HI', 'HSCEISC.HI'], ['HSI02289V00.HI', 'HSTECHSC.HI'],
 ]);
 const hsiPrices = new Set(hsiPriceAliases.values());
 // Verified first complete Guojin candles after the close-only period (docs/overseas-indices.md).
 const hsiOhlcStarts = new Map([
+  ['HSBIO2L.HI', '2026-04-30'], ['HSBIOS.HI', '2026-04-30'],
+  ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
   ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
 ]);
 

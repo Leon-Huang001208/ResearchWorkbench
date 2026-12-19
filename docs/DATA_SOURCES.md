@@ -1,8 +1,8 @@
 # 数据源清单
 
-2026-12-19 增核[八项恒生价格指数](overseas-indices.md#恒生价格指数别名)。官方香港组 560 项中共 12 项身份与国金明确对应。行情、成分、权重分别计证。
+2026-12-19 增核[十三项恒生价格指数](overseas-indices.md#恒生价格指数别名)。官方香港组 560 项中共 17 项身份与国金明确对应。行情、成分、权重分别计证。
 
-三项早期仅有收盘价，已核对[完整日线起点和重查行数](overseas-indices.md#恒生价格指数别名)。
+七项早期仅有收盘价，已核对[完整日线起点和行数](overseas-indices.md#恒生价格指数别名)。
 
 2026-12-13（Wave 3 · Track D / M5 + M6）：WorkDisk A 股 PIT 研究湖完成日周频多因子评测、六步论文复现、22 套跨流派框架挖掘与顶层 Meta-Regime 调度实盘落盘（APFS UUID `2BC466D2-FD62-4395-86AC-45CFF653BC51` + `lake_write_lock` + ZSTD Parquet/DuckDB 原子刷新）：`quant_factor_catalog` 写入 12 项经典与行为量化因子评测（5 项通过 SW1/市值/风格中性化与 `quant_audit` R1–R10 门禁正式上架，7 项未达标/反面对照落盘 WorkDisk `06-methodology/quant-papers/` 避坑库），`quant_factor_values` 写入最新截面 60,648 行，`framework_backtest_ledgers` 写入 22 套跨流派回测账本（入选 9 套带强制空仓 Kill-Switch 精品常胜框架），`macro_allocation_signals` 写入最新 Meta-Regime 动态框架调度信号，`knowledge.sqlite3` 扩充至 22 本经典投研著作 PIT 验真；华源 MySQL `quant_paper`（4,190 篇）商业全量拉取在缺已授权凭据时保持 `MANUAL_REQUIRED`，严禁伪报未拉取论文，详见 [Track D 验收报告](../.ai/reports/2026-12-13-v2-track-d-m5-m6.md)。
 

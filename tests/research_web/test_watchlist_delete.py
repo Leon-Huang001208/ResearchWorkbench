@@ -264,7 +264,11 @@ def test_personal_hk_watchlist_aliases(watchlist_client, initial, action, values
 
 @pytest.mark.parametrize(
     "old,current",
-    [("HSI02033V00.HI", "HSHYLV.HI"), ("HSI02289V00.HI", "HSTECHSC.HI")],
+    [
+        ("HSI02033V00.HI", "HSHYLV.HI"),
+        ("HSI02289V00.HI", "HSTECHSC.HI"),
+        ("HSI02287V00.HI", "HSB2LT.HI"),
+    ],
 )
 def test_hsi_watchlist_identity(watchlist_client, old, current):
     client, service = watchlist_client

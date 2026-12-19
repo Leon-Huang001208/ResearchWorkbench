@@ -1111,6 +1111,7 @@ def test_hsi_exact_alias_merge():
             "indexShortName": short,
         }
         for code, kind, short in [
+            ("02287.00", "PI", "HSB2LT"),
             ("02033.00", "PI", "HSHYLV"),
             ("12033.00", "TRI_Grs", "HSHYLV TRI"),
             ("22033.00", "TRI_Net", "HSHYLV NTRI"),
@@ -1133,6 +1134,9 @@ def test_hsi_exact_alias_merge():
         "directory_only": True,
     }
     published = {"HK.official": {"items": items, "status": "ready"}}
+    for text in ("HSI02287V00.HI", "02287.00", "HSB2LT.HI"):
+        result = _merge(text, 10, ["HK.index"], published)
+        assert [r["asset"] for r in result["items"]] == ["HSB2LT.HI"]
     vendor = {"HK.index": {"items": [native], "status": "ready"}}
     for sources in [published, vendor, {**published, **vendor}, {**vendor, **published}]:
         for text in ("HSHYLV.HI", "HSI02033V00.HI", "02033.00"):

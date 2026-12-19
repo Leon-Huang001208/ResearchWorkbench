@@ -869,6 +869,7 @@ test('currency changes reset price indicator warmup and prevent mixed chip estim
 
 const hsiPrices = {
   '02033': 'HSHYLV', '02053': 'HSMCHYI', '02055': 'HSSCHKY', '02222': 'HSIT',
+  '02096': 'HSTECH2L', '02284': 'HSBIO2L', '02285': 'HSBIOS', '02286': 'HSB2SI', '02287': 'HSB2LT',
   '02223': 'HSITI', '02238': 'HSSEHDE', '02288': 'HSCEISC', '02289': 'HSTECHSC',
 };
 for (const [id, code] of Object.entries(hsiPrices)) {
@@ -947,7 +948,7 @@ test('HSI F9 checks both directions, preserves edit keys and refuses ambiguous o
 test('HSI return series and unverified prices keep their directory-only identities', async () => {
   const calls = [];
   const hub = createAssetDataHubController({ api: { request: async path => calls.push(path) } });
-  for (const asset of ['HSI12033V00.HI', 'HSI22033V00.HI', 'HSI02290V00.HI']) {
+  for (const asset of ['HSI12033V00.HI', 'HSI22033V00.HI', 'HSI02290V00.HI', 'HSI12287V00.HI', 'HSI02096V01.HI']) {
     await hub.activate({ asset, assetType: 'index', assetView: 'materials' });
     await hub.loadPreviewKline(asset);
     await hub.loadWatchlistQuotes([asset]);
@@ -972,7 +973,11 @@ function hsiHistoryFixture(asset, start, first = {}, second = {}) {
   return { calls, hub: createAssetDataHubController({ api }), row };
 }
 
-for (const [asset, start] of [['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15']]) {
+for (const [asset, start] of [
+  ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
+  ['HSBIO2L.HI', '2026-04-30'], ['HSBIOS.HI', '2026-04-30'],
+  ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
+]) {
   test(`HSI suffix ${asset} labels partial history on F5 and F9 and stops backward paging`, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
     const { calls, hub } = hsiHistoryFixture(asset, start);
@@ -1023,7 +1028,7 @@ test('HSI suffix rejects missing prices, mismatches and incomplete replays witho
 test('HSI suffix only narrows a matching Guojin failure inside the requested range', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
   for (const first of [{ provider: 'other' }, { limitations: ['timeout'] }, { status: 'empty' },
-    { provider_metadata: { asset: 'HSIT.HI' } }, { asset: 'HSIT.HI' }, { future: true }]) {
+    { provider_metadata: { asset: 'HSIT.HI' } }, { asset: 'HSIT.HI' }, { asset: 'HSTECH2L.HI' }, { future: true }]) {
     if (first.future) t.mock.timers.setTime(Date.parse('2030-01-01T04:00:00Z'));
     const asset = first.asset || 'HSCEISC.HI';
     const { hub, calls } = hsiHistoryFixture(asset, '2026-05-18', first);
