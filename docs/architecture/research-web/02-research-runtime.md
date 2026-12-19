@@ -4,7 +4,7 @@
 
 内部 DSH 收到 `local_data_bridge_offline` 时可向会话返回该固定错误码。需要本地数据桥的非主租户应先连接本机数据源，再重试查询。
 
-`resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。`recover` 还原 `resident_snapshot` 时如遇主机重启导致 APFS `st_dev` 漂移，仅在 `st_ino`、目录类型、非符号链接与 `st_uid` 严格匹配时刷新绑定设备号，避免跨重启恢复死锁。
+`resident deploy`、`rollback` 和 `recover` 在持有 `admission.lock` 时检查网关子进程，再进入首次停服。预检失败返回 `resident_gateway_owner_unverified`。自动补偿路径不另做这次检查，预检也不能排除进程在检查后退出。`recover` 还原 `resident_snapshot` 时如遇主机重启导致 APFS `st_dev` 漂移，仅在 `st_ino`、目录类型、非符号链接与 `st_uid` 严格匹配时刷新绑定设备号，避免跨重启恢复死锁。可选外部 OpenBB 解释器路径可经 `rwb resident deploy --openbb-python` 或 `RWB_OPENBB_PYTHON` 持久化到 `resident/service.json`（默认空串、严格校验绝对可执行文件），由常驻部署/回滚/恢复自动注入 Web Host 与网关（含 LaunchAgent plist），多用户 `RuntimePool` 仅向主租户透传、非主租户严格隔离，`WebServiceManager.doctor()` 仅暴露无路径的 `openbb_runtime` 就绪状态。
 
 DSH 的 `get_index_constituents` 接受 `YYYYMMDD` 或 `YYYY-MM-DD` 生效日。该字段仅进入 `arguments`，其他工具的回测截止时间仍要求带时区。
 

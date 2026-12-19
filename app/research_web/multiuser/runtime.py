@@ -442,6 +442,7 @@ class RuntimePool:
         runtime_port: int | None,
         *,
         credentials_root: Path | None = None,
+        is_primary: bool = False,
     ) -> dict[str, str]:
         return {
             "PATH": os.pathsep.join(
@@ -508,6 +509,12 @@ class RuntimePool:
             **(
                 {"RESEARCH_WEKNORA_ORIGIN": os.environ["RESEARCH_WEKNORA_ORIGIN"]}
                 if os.environ.get("RESEARCH_WEKNORA_ORIGIN")
+                else {}
+            ),
+            # Optional operator-owned external OpenBB interpreter; primary tenant only.
+            **(
+                {"RWB_OPENBB_PYTHON": os.environ["RWB_OPENBB_PYTHON"].strip()}
+                if is_primary and os.environ.get("RWB_OPENBB_PYTHON", "").strip()
                 else {}
             ),
         }
@@ -824,7 +831,12 @@ class RuntimePool:
             self._instances[user] = entry
             _create_private(state / "gateway.key", entry.backend.key.encode("ascii"))
             environment = self._environment(
-                root, state, web_port, runtime_port, credentials_root=credentials_root
+                root,
+                state,
+                web_port,
+                runtime_port,
+                credentials_root=credentials_root,
+                is_primary=primary is not None,
             )
             environment.pop("RWB_TENANT_PRIMARY", None)
             environment.update(
