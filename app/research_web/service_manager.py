@@ -172,6 +172,43 @@ class _WebReadiness:
         return self.ready
 
 
+def openbb_diagnostic(data_root: Path) -> dict[str, Any]:
+    """Path-free optional external OpenBB interpreter readiness check."""
+    raw_env = os.environ.get("RWB_OPENBB_PYTHON", "")
+    source = "none"
+    raw = ""
+    if raw_env and raw_env.strip():
+        raw = raw_env
+        source = "env"
+    else:
+        fact = read_private_json(
+            data_root.parent / "resident" / "service.json",
+            trusted_root=data_root.parent,
+            max_bytes=STATE_LIMIT_BYTES,
+        )
+        if (
+            fact.state == "valid"
+            and isinstance(fact.value, dict)
+            and fact.value.get("schema_version") == 1
+        ):
+            candidate = fact.value.get("openbb_python")
+            if isinstance(candidate, str) and candidate.strip():
+                raw = candidate
+                source = "resident_config"
+    ready = False
+    if raw and not any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        try:
+            path = Path(raw.strip()).expanduser()
+            ready = path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
+        except (OSError, RuntimeError, ValueError):
+            ready = False
+    return {
+        "configured": bool(raw),
+        "ready": ready,
+        "source": source,
+    }
+
+
 class WebServiceManager:
     """Start and stop only processes whose private state and command both match."""
 
@@ -3581,7 +3618,7 @@ class WebServiceManager:
             "research_warehouse": warehouse_diagnostic(self.data_root),
             "event_research": event_diagnostic(self.data_root),
             "knowledge_backend": knowledge_diagnostic(self.data_root),
-            "openbb_runtime": self._openbb_diagnostic(),
+            "openbb_runtime": openbb_diagnostic(self.data_root),
             "mcp_managed_local_sandbox": {
                 "available": available(),
                 "policy": POLICY_VERSION,
@@ -3595,39 +3632,7 @@ class WebServiceManager:
 
     def _openbb_diagnostic(self) -> dict[str, Any]:
         """Path-free optional external OpenBB interpreter readiness check."""
-        raw_env = os.environ.get("RWB_OPENBB_PYTHON", "")
-        source = "none"
-        raw = ""
-        if raw_env and raw_env.strip():
-            raw = raw_env
-            source = "env"
-        else:
-            fact = read_private_json(
-                self.data_root.parent / "resident" / "service.json",
-                trusted_root=self.data_root.parent,
-                max_bytes=STATE_LIMIT_BYTES,
-            )
-            if (
-                fact.state == "valid"
-                and isinstance(fact.value, dict)
-                and fact.value.get("schema_version") == 1
-            ):
-                candidate = fact.value.get("openbb_python")
-                if isinstance(candidate, str) and candidate.strip():
-                    raw = candidate
-                    source = "resident_config"
-        ready = False
-        if raw and not any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
-            try:
-                path = Path(raw.strip()).expanduser()
-                ready = path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
-            except (OSError, RuntimeError, ValueError):
-                ready = False
-        return {
-            "configured": bool(raw),
-            "ready": ready,
-            "source": source,
-        }
+        return openbb_diagnostic(self.data_root)
 
     def _weekly_report_diagnostic(self) -> dict:
         """Dependency discovery only; never start a vendor session or run a report."""

@@ -17843,6 +17843,8 @@ Functions:
   - Load the expensive DSH build scanner only for installation diagnosis.
 - `_is_unsafe_private_directory`
   - Validate directory structure without treating Windows mode bits as ACLs.
+- `openbb_diagnostic`
+  - Path-free optional external OpenBB interpreter readiness check.
 - `format_status`
 - `format_tabbit_status`
   - Render diagnostics without paths, page metadata, cookies, or content.
