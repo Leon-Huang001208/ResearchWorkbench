@@ -10,7 +10,7 @@ test('asset search normalizes full-width text without losing leading zeroes', ()
   assert.equal(normalizeAssetSearch(' ０００００１ '), '000001');
   assert.equal(normalizeAssetSearch(' ZYCX '), 'zycx');
   assert.equal(normalizeAssetSearch('兆易创新'), '兆易创新');
-  assert.equal(normalizeAssetSearch('x'.repeat(100)).length, 80);
+  assert.equal(normalizeAssetSearch('x'.repeat(121)).length, 120);
 });
 
 test('asset search renders one accessible search input and escaped candidates', () => {

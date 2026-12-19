@@ -3227,6 +3227,7 @@ Imports:
 - `__future__`
 - `asset_directory`
 - `asset_gj_directory`
+- `asset_hsi_regions`
 - `asset_official_indices`
 - `asyncio`
 - `copy`
@@ -3311,6 +3312,18 @@ Classes:
 
 Functions:
 - `digest`
+
+
+## `app/research_web/asset_hsi_regions.py`
+
+Module docstring:
+> Publisher identities checked against the sources in docs/overseas-indices.md.
+
+Imports:
+- `typing`
+
+Classes:
+- `RegionalIdentity`
 
 
 ## `app/research_web/asset_indicator_preferences.py`
@@ -3402,7 +3415,9 @@ Module docstring:
 Imports:
 - `__future__`
 - `asset_directory`
+- `asset_hsi_regions`
 - `asyncio`
+- `core.observability`
 - `datahub.overseas_indices`
 - `datetime`
 - `httpx`

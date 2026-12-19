@@ -10,6 +10,7 @@ from core.observability import get_logger
 
 from .asset_directory import AssetDirectory, pinyin_abbr, ranked_hits
 from .asset_gj_directory import SOURCE, SYMBOL, TABLES, GJDirectory, _revision
+from .asset_hsi_regions import REGIONAL
 from .asset_official_indices import KNOWN, OfficialIndices
 from .datahub.providers import Result
 from .market_indices import public_catalog
@@ -130,7 +131,15 @@ def _regional_snapshot(snapshot, selected):
         for row in snapshot["items"]
         if "HS.ALL" in selected or markets.intersection(row["search_markets"])
     ]
-    return {**snapshot, "items": rows, "total_count": len(rows)}
+    expected = sum(
+        1
+        for entry in REGIONAL.values()
+        if "HS.ALL" in selected or markets.intersection(entry.markets)
+    )
+    part = {**snapshot, "items": rows, "total_count": len(rows)}
+    if snapshot["status"] == "ready" and len(rows) != expected:
+        part.update(status="partial", failure_code="hsi_regional_incomplete")
+    return part
 
 
 def _merge(query, limit, selected, snapshots):
@@ -193,7 +202,9 @@ def _merge(query, limit, selected, snapshots):
         rows.append(item)
     states = {part["status"] for part in parts.values()}
     unavailable = [
-        key for key, part in parts.items() if part["status"] in ("unavailable", "error", "stale")
+        key
+        for key, part in parts.items()
+        if part["status"] in ("unavailable", "error", "stale", "partial")
     ]
     loading = {k for k, v in parts.items() if v["status"] == "loading"}
     if loading == {"US.stock"} and rows and "US.priority" in snapshots:
@@ -267,7 +278,7 @@ class MarketDirectory(AssetDirectory):
     def search(self, query, limit=20, *, market="ALL", asset_type=None):
         if (
             not isinstance(query, str)
-            or len(query) > 80
+            or len(query) > 120
             or type(limit) is not int
             or not 1 <= limit <= 50
         ):

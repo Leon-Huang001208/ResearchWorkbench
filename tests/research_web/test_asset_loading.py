@@ -859,7 +859,7 @@ def test_search_and_load_http_validate_limits_sections_intervals_and_idempotency
     with TestClient(app) as client:
         assert client.get("/api/research/assets/search?q=gzmt").json()["limit"] == 20
         assert client.get("/api/research/assets/search?limit=51").status_code == 422
-        assert client.get("/api/research/assets/search", params={"q": "x" * 81}).status_code == 422
+        assert client.get("/api/research/assets/search", params={"q": "x" * 121}).status_code == 422
         path = "/api/research/assets/observations/observation/blocks/events/load"
         assert (
             client.post(

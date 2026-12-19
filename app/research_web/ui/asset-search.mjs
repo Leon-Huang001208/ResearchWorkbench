@@ -9,7 +9,7 @@ import {
   clearRecentHistory,
 } from './global-quick-search.mjs';
 
-export const normalizeAssetSearch = value => String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 80);
+export const normalizeAssetSearch = value => String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 120);
 const validStockItem = item => item && item.asset_type === 'stock' && /^\d{6}\.(SH|SZ|BJ)$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
 const MULTI_ASSET_TYPES = new Set(['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity']);
 const validMultiItem = item => item && MULTI_ASSET_TYPES.has(item.asset_type) && /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(item.asset) && typeof item.name === 'string' && item.name.trim();
@@ -58,7 +58,7 @@ function resultHTML(state) {
 }
 
 export function renderAssetSearch(state = {}, { placeholder = '代码 / 名称 / 简拼' } = {}) {
-  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="80" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${hasPopupContent(state)}"${state.selected >= 0 && hasPopupContent(state) ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
+  return `<div class="asset-code-search"><label class="sr-only" for="asset-search-input">搜索A股：代码、名称或拼音首字母</label><input id="asset-search-input" type="search" maxlength="120" role="combobox" aria-autocomplete="list" aria-controls="${listId}" aria-expanded="${hasPopupContent(state)}"${state.selected >= 0 && hasPopupContent(state) ? ` aria-activedescendant="${optionId(state.selected)}"` : ''} autocomplete="off" spellcheck="false" placeholder="${e(placeholder)}" value="${e(state.query || '')}"><div data-asset-search-results>${resultHTML(state)}</div></div>`;
 }
 
 export function createAssetSearchController({ api, onChange = () => {}, onSelect = () => {}, account = () => globalThis.__RWB_USER_ID__ || 'single-user', storage = globalThis.localStorage, debounceMs = 120, pollMs = 500, maxPollMs = 60000, multiAsset = false } = {}) {

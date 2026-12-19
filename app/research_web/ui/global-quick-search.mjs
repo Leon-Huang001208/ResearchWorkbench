@@ -61,7 +61,7 @@ export function readRecentHistory(storage = globalThis.localStorage, accountId, 
         asset: sym,
         name,
         asset_type: assetType,
-        exchange: sym.split('.')[1] || '',
+        exchange: isRegionalIndex(sym) ? '' : sym.split('.')[1] || '',
         tag: marketTagForSymbol(sym, '', assetType),
       });
       if (out.length >= limit) break;
@@ -360,7 +360,7 @@ export function mountGlobalQuickSearch({
             aria-label="快捷搜索代码、名称或简拼"
             autocomplete="off"
             spellcheck="false"
-            maxlength="80"
+            maxlength="120"
           />
           <kbd class="rwb-gqs-kbd" title="按 / 快速聚焦">/</kbd>
         </div>
@@ -889,7 +889,7 @@ export function mountGlobalQuickSearch({
     const sym = String(btn.getAttribute('data-dock-index-symbol') || '').trim();
     const name = String(btn.getAttribute('data-dock-index-name') || sym).trim();
     if (!sym) return;
-    commitItem({ asset: sym, name, asset_type: 'index', exchange: sym.split('.')[1] || '', tag: marketTagForSymbol(sym, '', 'index') });
+    commitItem({ asset: sym, name, asset_type: 'index', exchange: isRegionalIndex(sym) ? '' : sym.split('.')[1] || '', tag: marketTagForSymbol(sym, '', 'index') });
   };
 
   const onPopupMouseDown = (e) => {

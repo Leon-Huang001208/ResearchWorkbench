@@ -46,7 +46,12 @@ export function overseasIndices(query: string): AssetSearchItem[] {
   ).map(([asset, name, exchange]) => ({ asset, name, exchange, asset_type: 'index' }));
 }
 
+export function isRegionalIndex(symbol: string): boolean {
+  return /^HSI[0-9]{5}V[0-9]{2}\.HSID$/.test(symbol);
+}
+
 export function marketLabel(item: Pick<AssetSearchItem, 'asset' | 'asset_type' | 'exchange'>): string {
+  if (isRegionalIndex(item.asset)) return '恒生目录';
   const market = item.asset.split('.').at(-1);
   if (item.asset_type === 'index') {
     const exchange = indices.find(([id]) => id === item.asset)?.[2] || item.exchange || market;

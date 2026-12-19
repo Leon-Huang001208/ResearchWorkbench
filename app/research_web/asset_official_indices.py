@@ -11,7 +11,10 @@ from zipfile import ZipFile
 
 import httpx
 
+from core.observability import get_logger
+
 from .asset_directory import AssetDirectory
+from .asset_hsi_regions import REGIONAL
 from .datahub.overseas_indices import nasdaq_classic_rows
 from .tenant_policy import local_data_bridge_required
 
@@ -27,42 +30,30 @@ KNOWN = {
 }
 
 
-# Official code, short name, version and region are independent publisher fields.
-# Listing scopes come from the three methodologies cited in docs/overseas-indices.md.
-REGIONAL = {
-    "01041.00": ("AHXAH", "PI", "chinaah", "cross", ("HK",)),
-    "11041.00": ("AHXAH TRI", "TRI_Grs", "totalreturn", "cross", ("HK",)),
-    "21041.00": ("AHXAH NET TRI", "TRI_Net", "totalreturn", "cross", ("HK",)),
-    "03101.00": ("HSUST", "PI", "hsust", "cross", ("HK", "US")),
-    "13101.00": ("HSUST-TOTAL RETURN", "TRI_Grs", "totalreturn", "cross", ("HK", "US")),
-    "23101.00": ("HSUST-NET TOTAL RETURN", "TRI_Net", "totalreturn", "cross", ("HK", "US")),
-    "03110.00": ("HSUSH", "PI", "hsush", "overseas", ("US",)),
-    "13110.00": ("HSUSH TRI", "TRI_Grs", "totalreturn", "overseas", ("US",)),
-    "23110.00": ("HSUSH NTRI", "TRI_Net", "totalreturn", "overseas", ("US",)),
-}
+log = get_logger(__name__)
 
 
 def _regional_items(data):
     payload = json.loads(data)
-    if str(payload["code"]) != "0":
+    if str(payload["code"]) != "0" or not isinstance(payload["data"], list):
         raise ValueError("hsi_directory_failed")
     items = {}
+    rejected = set()
     for row in payload["data"]:
-        code = row.get("indexCode")
-        if code not in REGIONAL:
+        code = row.get("indexCode") if isinstance(row, dict) else None
+        if not isinstance(code, str) or code not in REGIONAL:
             continue
-        short, version, series, region, markets = REGIONAL[code]
-        name = row.get("indexName")
+        short, version, series, region, markets, family, name = REGIONAL[code]
         if (
             code in items
             or row.get("indexShortName") != short
             or row.get("indexType") != version
             or row.get("indexSeriesCode") != series
             or row.get("regionId") != region
-            or not isinstance(name, str)
-            or not name.strip()
+            or row.get("indexName") != name
         ):
-            raise ValueError("hsi_regional_identity_mismatch")
+            rejected.add(family)
+            continue
         items[code] = {
             "asset": "HSI" + code.replace(".", "V") + ".HSID",
             "asset_type": "index",
@@ -78,9 +69,10 @@ def _regional_items(data):
             "search_markets": list(markets),
             "directory_only": True,
         }
-    if items.keys() != REGIONAL.keys():
-        raise ValueError("incomplete_hsi_regional_directory")
-    return list(items.values())
+    rejected.update(REGIONAL[code].family for code in REGIONAL.keys() - items.keys())
+    if rejected:
+        log.warning("hsi_regional_incomplete", rejected_families=len(rejected))
+    return [item for code, item in items.items() if REGIONAL[code].family not in rejected]
 
 
 def _records(market, data):
@@ -89,7 +81,11 @@ def _records(market, data):
         if str(payload["code"]) != "0":
             raise ValueError("hsi_directory_failed")
         for row in payload["data"]:
-            if row.get("indexCode") not in REGIONAL and row["regionId"] == "hongkong":
+            if (
+                isinstance(row, dict)
+                and row.get("regionId") == "hongkong"
+                and row.get("indexCode") not in REGIONAL
+            ):
                 code = row["indexCode"]
                 if not re.fullmatch(r"[0-9]{5}\.[0-9]{2}", code):
                     raise ValueError("invalid_hsi_code")

@@ -30,15 +30,56 @@
 
 ## 恒生跨市场及海外目录
 
-2026-12-19 复核恒生指数公司[英文目录](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/product-data/pub/indexes/metadata/v2?data=allIndexes&language=eng) 776 条。只纳入下列三个系列，按 `indexCode`、`indexShortName`、`indexType`、`indexSeriesCode`、`regionId` 逐项校验。价格版系列代码依次为 `chinaah`、`hsust`、`hsush`，两种收益版均为 `totalreturn`。出现重复、缺版或身份不符时本组刷新失败，香港组独立校验。
+2026-12-19 复核恒生指数公司[英文目录](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/product-data/pub/indexes/metadata/v2?data=allIndexes&language=eng) 776 条。按 `indexCode`、`indexShortName`、`indexName`、`indexType`、`indexSeriesCode`、`regionId` 逐项校验 42 个系列的 110 个版本。重复、缺版或身份变化会隐藏对应系列，受影响的入口返回 `complete=false` 和 `HS.official:partial`。香港组独立校验。表中链接指向发行方编制细则，HSSSHID 使用月报。破折号表示目录未列该版。
 
 | 系列及编制细则 | 原始地区 | 检索入口 | 价格 PI | 全收益 TRI_Grs | 净全收益 TRI_Net |
 | --- | --- | --- | --- | --- | --- |
-| [AHXAH 沪深港通中国 A+H](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/chinaah/IM_chinaah.pdf) | cross | HK | 01041.00 | 11041.00 | 21041.00 |
-| [HSUST 港美科技](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsust/IM_hsust.pdf) | cross | HK、US | 03101.00 | 13101.00 | 23101.00 |
-| [HSUSH 美国医疗](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsush/IM_hsush.pdf) | overseas | US | 03110.00 | 13110.00 | 23110.00 |
+| [AHXAH](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/chinaah/IM_chinaah.pdf) | cross | HK | 01041.00 | 11041.00 | 21041.00 |
+| [HSAHP](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/ahpremium/IM_ahpremium.pdf) | cross | HK | 01044.00 | — | — |
+| [HSC50](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/china50/IM_china50.pdf) | cross | HK | 01045.00 | 11045.00 | 21045.00 |
+| [HSMHSUS](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/corporatesustainability/IM_corporatesustainability.pdf) | cross | HK | 01047.00 | 11047.00 | 21047.00 |
+| [HSCAHSI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscahsi/IM_hscahsi.pdf) | cross | HK | 02000.00 | 12000.00 | 22000.00 |
+| [SHHKSI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/shhksi/IM_shhksi.pdf) | cross | HK | 02005.00 | 12005.00 | 22005.00 |
+| [HSCESI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscesi/IM_hscesi.pdf) | cross | HK | 02013.00 | 12013.00 | 22013.00 |
+| [HSBBAC](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsbbac/IM_hsbbac.pdf) | cross | HK | 02024.00 | 12024.00 | 22024.00 |
+| [HSSCB50](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsscb50/IM_hsscb50.pdf) | cross | HK | 02073.00 | 12073.00 | 22073.00 |
+| [HSSSHID](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/content/gcs/download?resource=%2Fpublic-website%2Fwebapp%2Ffactsheets%2Fen-hk%2Fhssshid.pdf) | cross | HK | 02081.00 | 12081.00 | 22081.00 |
+| [HSC500](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsc500/IM_hsc500.pdf) | cross | HK | 02086.00 | 12086.00 | 22086.00 |
+| [HSSSHSC](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshsc/IM_hssshsc.pdf) | cross | HK | 02089.00 | 12089.00 | 22089.00 |
+| [HSSSHTS](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshts/IM_hssshts.pdf) | cross | HK | 02094.00 | 12094.00 | 22094.00 |
+| [HSSSHCE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshce/IM_hssshce.pdf) | cross | HK | 02113.00 | 12113.00 | 22113.00 |
+| [HSSSHAE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshae/IM_hssshae.pdf) | cross | HK | 02114.00 | 12114.00 | 22114.00 |
+| [HSC80](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsc80/IM_hsc80.pdf) | cross | HK | 02121.00 | 12121.00 | 22121.00 |
+| [HSSSCHD](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssschd/IM_hssschd.pdf) | cross | HK | 02136.00 | 12136.00 | 22136.00 |
+| [HSSSHGZ](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshgz/IM_hssshgz.pdf) | cross | HK | 02137.00 | 12137.00 | 22137.00 |
+| [SCCEA](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/sccea/IM_sccea.pdf) | cross | HK | 02162.00 | 12162.00 | 22162.00 |
+| [HSHE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hshe/IM_hshe.pdf) | cross | HK | 02165.00 | 12165.00 | 22165.00 |
+| [HSCATI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscati/IM_hscati.pdf) | cross | HK | 02168.00 | — | — |
+| [HSCAAI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscaai/IM_hscaai.pdf) | cross | HK | 02169.00 | — | — |
+| [HSCASEMI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscasemi/IM_hscasemi.pdf) | cross | HK | 02192.00 | — | — |
+| [HSCTT10](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsctt10/IM_hsctt10.pdf) | cross | HK | 02272.00 | 12272.00 | 22272.00 |
+| [SZHKDE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/szhkde/IM_szhkde.pdf) | cross | HK | 02273.00 | 12273.00 | 22273.00 |
+| [SZHKCON](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/szhkcon/IM_szhkcon.pdf) | cross | HK | 02274.00 | 12274.00 | 22274.00 |
+| [HSSSHGI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hssshgi/IM_hssshgi.pdf) | cross | HK | 02282.00 | 12282.00 | 22282.00 |
+| [HSCNE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hscne/IM_hscne.pdf) | cross | HK、US | 03100.00 | 13100.00 | 23100.00 |
+| [HSUST](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsust/IM_hsust.pdf) | cross | HK、US | 03101.00 | 13101.00 | 23101.00 |
+| [HSUSB](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsusb/IM_hsusb.pdf) | cross | HK、US | 03102.00 | 13102.00 | 23102.00 |
+| [HSTUSS](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hstuss/IM_hstuss.pdf) | cross | HK、US | 03103.00 | 13103.00 | 23103.00 |
+| [HSUSRT](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsusrt/IM_hsusrt.pdf) | cross | HK、US | 03104.00 | 13104.00 | 23104.00 |
+| [HSUSMC](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsusmc/IM_hsusmc.pdf) | cross | HK、US | 03105.00 | 13105.00 | 23105.00 |
+| [HSUSLC](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsuslc/IM_hsuslc.pdf) | cross | HK、US | 03106.00 | 13106.00 | 23106.00 |
+| [HSTUSAI](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hstusai/IM_hstusai.pdf) | cross | HK、US | 03107.00 | 13107.00 | 23107.00 |
+| [HSTUSA](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hstusa/IM_hstusa.pdf) | cross | HK、US | 03108.00 | 13108.00 | 23108.00 |
+| [HSASNE](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsasne/IM_hsasne.pdf) | cross | HK、US | 03109.00 | 13109.00 | 23109.00 |
+| [HSUSH](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hsush/IM_hsush.pdf) | overseas | US | 03110.00 | 13110.00 | 23110.00 |
+| [HKKRLC](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hkkrlc/IM_hkkrlc.pdf) | cross | HK | 03400.00 | — | — |
+| [HKKRTS](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hkkrts/IM_hkkrts.pdf) | cross | HK | 03401.00 | — | — |
+| [HKKRT](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hkkrt/IM_hkkrt.pdf) | cross | HK | 03402.00 | — | — |
+| [HKKRBH](https://www.hsi.com.hk/content/dam/wpb/hsil/index/methodologies/en_hk/hkkrbh/IM_hkkrbh.pdf) | cross | HK | 03403.00 | — | — |
 
-`HK` 与 `US` 各六项，共有港美科技三版，`ALL` 排序和分页前只计九项，`CN` 不收录。入口依据成分上市范围，不能推断指数交易所、币种或时区。单独保留 `region_id` 和 `index_type`，不并入恒生香港 560 或 Nasdaq U.S. Classic 437。`.HSID` 是本项目内部目录后缀，例如 `HSI03101V00.HSID` 对应 `03101.00`。只支持身份搜索和个人自选。未确认行情或成分映射，不借用同名、价格版或同地区指数数据。
+`cross` 有 107 项，`overseas` 有 3 项。按版本分为价格 42、全收益 34、净全收益 34。HSCNE 两个收益版的系列字段为 `dummy`，其余收益版为 `totalreturn`，均不作为通用别名。`03105.00` 依[现行月报](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/content/gcs/download?resource=%2Fpublic-website%2Fwebapp%2Ffactsheets%2Fen-hk%2Fhsusmc.pdf)保留 MegaCap，2026-12-29 生效的更名及范围调整须届时复核。四个港韩系列只在 HK 入口列出。
+
+`HK` 有 107 项，`US` 有 33 项，重合 30 项，`ALL` 排序和分页前只计 110 项，`CN` 不收录。入口依据成分上市范围，不能推断指数交易所、币种或时区。单独保留 `region_id` 和 `index_type`，不并入恒生香港 560 或 Nasdaq U.S. Classic 437。`.HSID` 是本项目内部目录后缀，例如 `HSI03101V00.HSID` 对应 `03101.00`。只支持身份搜索和个人自选。未确认行情或成分映射，不借用同名、价格版或同地区指数数据。
 
 ## 工作树目录与行情复核
 
