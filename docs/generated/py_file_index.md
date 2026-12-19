@@ -5123,6 +5123,7 @@ Functions:
 - `resolve_futures_contract`
   - Return (canonical_symbol, gj_code, table, code_col, display_name).
 - `_futures_table_and_col`
+- `is_cn_exchange_bond_code`
 - `normalize_cn_bond_code`
   - Return (canonical_symbol, gj_bond_code), e.g. ('113052.SH', 'sh113052').
 - `_bounded_limit`
@@ -6316,6 +6317,7 @@ Imports:
 - `httpx`
 - `io`
 - `json`
+- `math`
 - `providers`
 - `re`
 - `typing`
@@ -6332,6 +6334,7 @@ Functions:
 - `_parse_csv_rows`
 - `_safe_float`
 - `_parse_sina_daily_jsonp`
+- `_validate_iso_date`
 - `_parse_sina_hf_quote`
 - `_fetch_global_commodity_spot`
 - `_build_request`
