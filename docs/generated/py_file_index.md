@@ -14777,6 +14777,13 @@ Functions:
 - `report_run_recovery_diagnose`
 - `report_run_budget_get`
 - `report_run_usage_record`
+- `report_workflow_quality_policy_get`
+- `report_workflow_quality_policy_save`
+- `report_run_quality_check`
+- `report_run_review_pack`
+- `report_run_quality_issue_resolve`
+- `report_run_annotation_create`
+- `report_run_annotation_update`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15336,6 +15343,69 @@ Functions:
   - Append a step/retry usage item and enforce report & section cost/time budget caps.
 - `control_summary_for_brief`
 - `render_control_brief_lines`
+
+
+## `app/research_web/report_workflows/quality_gates.py`
+
+Module docstring:
+> Phase 3C: 8-dimension automated quality checks, 6-state review machine & inline annotations.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `QualityRuleItem`
+- `QualityPolicyUpdate`
+- `ExpectedMetricCheck`
+- `RunQualityCheckRequest`
+- `ResolveQualityIssueRequest`
+- `CreateAnnotationRequest`
+- `UpdateAnnotationRequest`
+
+Functions:
+- `_atomic_write_json`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_manager`
+- `_data_dir`
+- `_require_workflow`
+- `default_quality_policy`
+- `_policy_for`
+- `get_workflow_quality_policy`
+- `save_workflow_quality_policy`
+- `_ensure_run_gates`
+- `compute_six_states`
+  - Derive independent 6-state machine bound to current artifact versions.
+- `assert_can_finalize`
+  - Enforce item 22/23 finalization gate inside review_run.
+- `_locate_run_file`
+- `_suggest_flipped_text`
+- `run_quality_check`
+  - Execute 8-dimension automated check on run artifacts & update 6-state machine.
+- `resolve_quality_issue`
+  - Apply in-place .docx fix, accept non-blocking gap with note, or mark manually fixed.
+- `_compute_revision_diff`
+- `get_run_review_pack`
+- `create_annotation`
+- `update_annotation`
 
 
 ## `app/research_web/report_workflows/runtime.py`

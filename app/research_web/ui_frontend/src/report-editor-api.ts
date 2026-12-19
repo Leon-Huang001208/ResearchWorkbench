@@ -506,6 +506,117 @@ export interface RunBudgetControlResponse {
   }>;
 }
 
+export type QualityDimensionId =
+  | 'data_accuracy'
+  | 'data_timeliness'
+  | 'content_consistency'
+  | 'research_logic'
+  | 'sources_citations'
+  | 'writing_quality'
+  | 'visual_layout'
+  | 'file_integrity';
+
+export type ReviewModeType =
+  | 'personal'
+  | 'multi_reviewer'
+  | 'multi_stage'
+  | 'independent_agent'
+  | 'auto_finalize_on_pass';
+
+export interface QualityPolicyConfig {
+  workflow_id: string;
+  review_mode: ReviewModeType;
+  agent_auto_check: boolean;
+  rules: Array<{
+    dimension: QualityDimensionId;
+    enabled: boolean;
+    severity: 'blocker' | 'warning' | 'info';
+    auto_fix_rule: 'manual' | 'suggest' | 'auto_fix';
+    block_finalization: boolean;
+  }>;
+  updated_at?: number | null;
+}
+
+export interface WorkflowQualityPolicyResponse {
+  workflow_id: string;
+  policy: QualityPolicyConfig;
+  dimensions: Array<{
+    id: QualityDimensionId;
+    label: string;
+    description: string;
+    default_severity: 'blocker' | 'warning' | 'info';
+    default_block: boolean;
+  }>;
+  review_modes: Array<{ id: ReviewModeType; label: string }>;
+}
+
+export interface QualityIssueItem {
+  id: string;
+  dimension: QualityDimensionId;
+  dimension_label: string;
+  severity: 'blocker' | 'warning' | 'info';
+  block_finalization: boolean;
+  filename: string;
+  object_id: string;
+  location_label: string;
+  title: string;
+  detail: string;
+  original_text: string;
+  suggested_text: string;
+  status: 'open' | 'fixed' | 'accepted_with_note';
+  acceptance_note: string;
+  resolved_at?: number | null;
+}
+
+export interface SixStateSummary {
+  data_check: string;
+  content_quality: string;
+  file_quality: string;
+  human_review: string;
+  finalization: string;
+  delivery: string;
+  bound_revisions: Record<string, string>;
+  can_finalize: boolean;
+  blocking_reasons: string[];
+}
+
+export interface ReviewAnnotationItem {
+  id: string;
+  filename: string;
+  object_id: string;
+  label: string;
+  comment: string;
+  author: string;
+  status: 'open' | 'resolved';
+  before_revision: string;
+  before_text: string;
+  after_revision: string;
+  after_text: string;
+  verification_note: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RunReviewPackResponse {
+  run_id: string;
+  workflow_id: string;
+  last_checked_at?: number | null;
+  six_states: SixStateSummary;
+  issues: QualityIssueItem[];
+  annotations: ReviewAnnotationItem[];
+  diff: {
+    filename: string;
+    from_revision: string | null;
+    to_revision: string | null;
+    changes: Array<{
+      object_id: string;
+      label: string;
+      before: string;
+      after: string;
+    }>;
+  };
+}
+
 export function hasOfficeChangesSince(revisions: Revision[], base: string) {
   const index = revisions.map(v => v.sha).lastIndexOf(base);
   return index < 0 || revisions.slice(index + 1).some(v => v.origin === 'office');
