@@ -1051,6 +1051,7 @@ def _render_stock_7dim_radar_chart(
                 "line": {"style": {"lineWidth": 2}},
                 "point": {"visible": False},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
+                "tooltip": {"visible": False},
                 "axes": [
                     {
                         "orient": "radius",
