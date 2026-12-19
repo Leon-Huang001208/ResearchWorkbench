@@ -1579,41 +1579,128 @@ def _render_sector_dual_columns(
     etf_top: list[dict[str, Any]] | None = None,
     etf_bot: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Render side-by-side gainers vs losers cards (one industry per line, clean alignment)."""
-    top5 = top5 or []
-    bot5 = bot5 or []
-    if not top5 and not bot5:
+    """Render grey 2-column Top 5 / Bottom 5 panel with nested right-aligned numeric columns."""
+    top_items = list((top5 or [])[:5])
+    bot_items = list((bot5 or [])[:5])
+    if not top_items and not bot_items:
         return []
 
-    def _fmt_lines(items: list[dict[str, Any]], header: str) -> str:
-        lines = [header]
-        for idx, x in enumerate(items[:5], 1):
-            if mode == "20d":
-                p_main = _fmt_pct_colored(x.get("ret20_pct"), 1)
-                sub_v = x.get("ret5_pct")
-                sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
-            elif mode == "live":
-                p_main = _fmt_pct_colored(x.get("pct_chg"), 1)
-                sub_v = _f(x.get("ret5_pct"))
-                sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
-            else:
-                p_main = _fmt_pct_colored(x.get("ret1_pct"), 1)
-                sub_v = _f(x.get("ret5_pct"))
-                sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
-            lines.append(f"{idx}. **{x['name']}**  {p_main}{sub}")
-        return "\n".join(lines)
+    if mode == "20d":
+        primary_hdr, primary_key = "20日", "ret20_pct"
+    elif mode == "live":
+        primary_hdr, primary_key = "早盘", "pct_chg"
+    else:
+        primary_hdr, primary_key = "今日", "ret1_pct"
+
+    has_5d = any(_f(x.get("ret5_pct")) is not None for x in (*top_items, *bot_items))
+
+    def _fmt_bold_pct(val: Any) -> str:
+        fv = _f(val)
+        if fv is None:
+            return "<font color='grey'>暂无</font>"
+        color = "red" if fv > 0 else ("green" if fv < 0 else "grey")
+        return f"<font color='{color}'>**{fv:+.1f}%**</font>"
+
+    def _fmt_reg_pct(val: Any) -> str:
+        fv = _f(val)
+        if fv is None:
+            return "<font color='grey'>暂无</font>"
+        color = "red" if fv > 0 else ("green" if fv < 0 else "grey")
+        return f"<font color='{color}'>{fv:+.1f}%</font>"
+
+    def _build_nested_side(items: list[dict[str, Any]], header_md: str) -> dict[str, Any]:
+        names = [header_md] + [f"**{_sanitize_text(str(x.get('name') or '未知'))}**" for x in items]
+        prim = [f"<font color='grey'>{primary_hdr}</font>"] + [
+            _fmt_bold_pct(x.get(primary_key)) for x in items
+        ]
+        if has_5d:
+            sec = ["<font color='grey'>5日</font>"] + [
+                _fmt_reg_pct(x.get("ret5_pct")) for x in items
+            ]
+            cols = [
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 5,
+                    "vertical_align": "top",
+                    "horizontal_align": "left",
+                    "elements": [{"tag": "markdown", "content": _sanitize_text("\n".join(names))}],
+                },
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 3,
+                    "vertical_align": "top",
+                    "horizontal_align": "right",
+                    "elements": [
+                        {
+                            "tag": "markdown",
+                            "text_align": "right",
+                            "content": _sanitize_text("\n".join(prim)),
+                        }
+                    ],
+                },
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 3,
+                    "vertical_align": "top",
+                    "horizontal_align": "right",
+                    "elements": [
+                        {
+                            "tag": "markdown",
+                            "text_align": "right",
+                            "content": _sanitize_text("\n".join(sec)),
+                        }
+                    ],
+                },
+            ]
+        else:
+            cols = [
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 6,
+                    "vertical_align": "top",
+                    "horizontal_align": "left",
+                    "elements": [{"tag": "markdown", "content": _sanitize_text("\n".join(names))}],
+                },
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 4,
+                    "vertical_align": "top",
+                    "horizontal_align": "right",
+                    "elements": [
+                        {
+                            "tag": "markdown",
+                            "text_align": "right",
+                            "content": _sanitize_text("\n".join(prim)),
+                        }
+                    ],
+                },
+            ]
+        return {
+            "tag": "column_set",
+            "flex_mode": "none",
+            "horizontal_spacing": "small",
+            "background_style": "default",
+            "columns": cols,
+        }
 
     lbl_top = "<font color='red'>**▲ 领涨 Top 5**</font>"
     lbl_bot = "<font color='green'>**▼ 领跌 Bottom 5**</font>"
     els: list[dict[str, Any]] = [
-        _column_set(
-            [
-                _col([_md(_fmt_lines(top5, lbl_top))]),
-                _col([_md(_fmt_lines(bot5, lbl_bot))]),
+        {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "background_style": "grey",
+            "horizontal_spacing": "large",
+            "columns": [
+                _col([_build_nested_side(top_items, lbl_top)]),
+                _col([_build_nested_side(bot_items, lbl_bot)]),
             ],
-            background_style="grey",
-            flex_mode="bisect",
-        )
+        }
     ]
 
     if etf_top or etf_bot:
@@ -2259,7 +2346,7 @@ def build_weekly_allocation_card(
 
     # Section 3: 20D/5D SW1 Sectors & Style (NO Friday single-day limit-up table!)
     elements.append(_hr())
-    elements.append(_section_title("三、行业轮动（20日 / 本周5日）与中期风格"))
+    elements.append(_section_title("三、行业轮动与中期风格", "近20日涨跌 · 近5日累计"))
     elements.extend(
         _render_sector_dual_columns(brief.get("sw1_top5"), brief.get("sw1_bottom5"), mode="20d")
     )
@@ -2543,7 +2630,7 @@ def build_daily_post_close_card(
 
     # Section 2: SW1 Intraday Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
     elements.append(_hr())
-    elements.append(_section_title("二、申万行业轮动", "今日涨跌 · 括号为近5日累计"))
+    elements.append(_section_title("二、申万行业轮动", "今日涨跌 · 近5日累计"))
     sw1_top_1d = brief.get("sw1_top5_1d") or []
     sw1_bot_1d = brief.get("sw1_bottom5_1d") or []
     elements.extend(_render_sector_dual_columns(sw1_top_1d, sw1_bot_1d, mode="1d"))
@@ -2954,7 +3041,7 @@ def build_midday_card(
 
     # 3. Morning SW1 Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
     elements.append(_hr())
-    elements.append(_section_title("二、早盘行业强弱分化", "Top 5 领涨 vs Bottom 5 领跌"))
+    elements.append(_section_title("二、早盘行业强弱分化", "早盘实时涨跌"))
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
     elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))

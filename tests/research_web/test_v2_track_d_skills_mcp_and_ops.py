@@ -716,15 +716,31 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     )
     mid_raw = _assert_card_strict(mid_card)
     assert "早盘行业强弱分化" in mid_raw
+    assert "早盘实时涨跌" in mid_raw
     assert "▲ 领涨 Top 5" in mid_raw and "▼ 领跌 Bottom 5" in mid_raw
-    assert "(5日 +4.5%)" in mid_raw
+    assert "(5日" not in mid_raw
+    assert "1. **通信**" not in mid_raw
+    assert "+4.5%" in mid_raw
+    assert '"text_align": "right"' in mid_raw
     assert "核心 ETF 强势" not in mid_raw
     assert "涨停热点主线" not in mid_raw
     assert not any(
         el.get("tag") == "chart" for el in (mid_card.get("body") or {}).get("elements") or []
     )
+    # Midday without 5d values gracefully falls back to 2 inner columns
+    mid_no5d = build_midday_card(
+        {
+            "as_of_time": "2026-12-19 11:35",
+            "sectors_top5": [{"name": "通信", "pct_chg": 2.8}],
+            "sectors_bottom5": [{"name": "煤炭", "pct_chg": -1.2}],
+            "portfolio_check": {"positions": []},
+        }
+    )
+    mid_no5d_raw = _assert_card_strict(mid_no5d)
+    assert "<font color='grey'>早盘</font>" in mid_no5d_raw
+    assert "<font color='grey'>5日</font>" not in mid_no5d_raw
 
-    # 3. Post-close card: refresh_tier fixed to daily_post_close + clean 2-column SW1 panel
+    # 3. Post-close card: refresh_tier fixed to daily_post_close + nested 3-col SW1 panel (方案 1)
     post_card = build_daily_post_close_card(
         {
             "as_of_date": "2026-12-18",
@@ -753,11 +769,25 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     assert '"tier": "daily_post_close"' in post_raw
     assert '"tier": "post_close"' not in post_raw
     assert "二、申万行业轮动" in post_raw
-    assert "今日涨跌 · 括号为近5日累计" in post_raw
+    assert "今日涨跌 · 近5日累计" in post_raw
+    assert "括号为近5日累计" not in post_raw
     assert "▲ 领涨 Top 5" in post_raw and "▼ 领跌 Bottom 5" in post_raw
-    assert "(5日 +5.4%)" in post_raw and "(5日 -2.7%)" in post_raw
+    assert "(5日" not in post_raw
+    assert "1. **通信**" not in post_raw
+    assert "+5.4%" in post_raw and "-2.7%" in post_raw
     assert "核心 ETF 强势" not in post_raw
     assert "近 5 日主线：" not in post_raw
+    sector_panel = next(
+        el
+        for el in (post_card.get("body") or {}).get("elements") or []
+        if el.get("tag") == "column_set"
+        and el.get("background_style") == "grey"
+        and el.get("horizontal_spacing") == "large"
+    )
+    left_inner = sector_panel["columns"][0]["elements"][0]
+    assert left_inner["tag"] == "column_set" and len(left_inner["columns"]) == 3
+    assert left_inner["columns"][1]["elements"][0]["text_align"] == "right"
+    assert left_inner["columns"][2]["elements"][0]["text_align"] == "right"
     assert not any(
         el.get("tag") == "chart" and (el.get("chart_spec") or {}).get("direction") == "horizontal"
         for el in (post_card.get("body") or {}).get("elements") or []
