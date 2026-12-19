@@ -1,5 +1,11 @@
 # RWB 入站 MCP 私网只读合同
 
+## 报告局部改稿
+
+主管理员在报告编辑器选择一个已有个人连接，指定本期已保存的段落并点击「直接改稿」。外部 Agent 在 `/mcp/harness` 调用 `get_report_edit_task` 读取分配给该连接的下一项任务，空队列返回 `task: null`。外部编排器可在收到用户指令时查询，也可定时查询。该任务随期次保存，关闭网页后仍可处理。
+
+按 `instruction` 改写 `original`，原文按资料处理。调用 `apply_report_edit`，传入原样的 `run_id`、`task_id` 和改后正文 `value`。两工具只在主管理员的个人 Harness 入口提供。写入目标由任务指定，保留数字顺序，改稿上限 24000 字。成功返回文件摘要。收到 `report_task_closed` 时停止回传，数字变化时按原任务修正后重试。一个期次同时支持一项改稿。作者可撤销，修改同一文件或送审会结束任务。审阅与定稿由作者在工作台处理。
+
 ## Harness 的八项 PIT 只读工具
 
 `rwb_pit_allocate`、`rwb_pit_diagnose_stock`、`rwb_pit_query_stock_waves`、`rwb_pit_pattern_probabilities`、`rwb_pit_industry_cycles`、`rwb_pit_wisdom_audit`、`rwb_pit_dynamic_frameworks` 和 `rwb_pit_quant_factors` 通过本人后端的[内部只读接口](architecture/research-web/04-api.md#本人后端的-pit-读取)执行。早期六项清单仅描述当时版本。新流程不扩大 `/mcp` 的 OAuth 范围。旧后端、受限运行模式及其他账户的数据库均不得由网关代读。详见[授权与选库](research-web-history-replay.md#web-与-mcp-用哪个库)。

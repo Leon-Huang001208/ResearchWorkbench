@@ -8,6 +8,7 @@ import html
 import json
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -45,6 +46,21 @@ class Changes(BaseModel):
     workbook: str | None = None
     workbook_revision: str | None = None
     origin: Literal["web", "agent"] = "web"
+
+
+class AgentAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    object_id: str = Field(min_length=1, max_length=512)
+    instruction: str = Field(min_length=1, max_length=4000)
+    grant_id: str = Field(pattern=r"^(?:webhook|[a-f0-9-]{36})$")
+
+
+class AgentResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    grant_id: str = Field(pattern=r"^(?:webhook|[a-f0-9-]{36})$")
+    task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    value: str = Field(min_length=1, max_length=24000)
 
 
 def _manager(request):
@@ -161,6 +177,8 @@ def _save(manager, row, name, raw, origin, **details):
     _atomic_write(path / "revisions" / sha, raw)
     prior = copy.deepcopy(row)
     try:
+        if row["editor"].get("assignment", {}).get("filename") == name:
+            row["editor"].pop("assignment")
         versions.append(dict(sha=sha, origin=origin, at=time.time(), **details))
         row.update(status="editing", quality_status="pending", finalization_status="pending")
         manager.harness.ingest_artifact(
@@ -295,6 +313,98 @@ def save_edits(run_id: str, name: str, body: Changes, request: Request):
         return {"run": _summary(row), **stats}
 
 
+def _draft_only(row):
+    _writable(row)
+    if row["status"] not in {"editing", "revision_requested"} or row.get(
+        "finalization_status"
+    ) not in {"pending", "rejected"}:
+        raise WorkflowError("请先退回草稿再改稿", "report_draft_required", 409)
+
+
+def _paragraph(doc, key):
+    item = doc.items.get(key)
+    if not item or item["kind"] != "text" or not item["value"].strip():
+        raise WorkflowError("请选择有正文的段落", "report_text_required")
+    if len(item["value"]) > 24000:
+        raise WorkflowError("段落超过 24000 字，请分段改稿", "report_text_too_long")
+    return item["value"]
+
+
+def assign_agent(run_id: str, name: str, body: AgentAssignment, request: Request):
+    manager = _manager(request)
+    with manager.catalog._exclusive():
+        row = _run(manager, run_id)
+        _draft_only(row)
+        if row["editor"].get("assignment"):
+            raise WorkflowError("本期已有改稿任务，请刷新查看", "report_task_pending", 409)
+        doc = OfficeDocument(name, _current(manager, row, name, body.revision))
+        _paragraph(doc, body.object_id)
+        task = dict(body.model_dump(), task_id=uuid.uuid4().hex, filename=name)
+        row["editor"]["assignment"] = task
+        manager.catalog._save()
+        log.info("report_agent_assigned", run_id=run_id, task_id=task["task_id"])
+        return task
+
+
+def cancel_agent(run_id: str, task_id: str, request: Request):
+    manager = _manager(request)
+    with manager.catalog._exclusive():
+        row = _run(manager, run_id)
+        if row["editor"].get("assignment", {}).get("task_id") != task_id:
+            raise WorkflowError("改稿任务已结束，请查看最新版本", "report_task_closed", 409)
+        del row["editor"]["assignment"]
+        manager.catalog._save()
+        log.info("report_agent_cancelled", run_id=run_id, task_id=task_id)
+        return {"cancelled": True}
+
+
+def next_agent_task(grant_id: str, request: Request):
+    manager = _manager(request)
+    with manager.catalog._exclusive():
+        for row in manager.catalog.data["runs"].values():
+            task = (row.get("editor") or {}).get("assignment")
+            if not task or task["grant_id"] != grant_id:
+                continue
+            _draft_only(row)
+            name = task["filename"]
+            doc = OfficeDocument(name, _current(manager, row, name, task["revision"]))
+            return {
+                "task": {
+                    "run_id": row["id"],
+                    "period": row.get("period_label"),
+                    "workflow": row["workflow_id"],
+                    "original": _paragraph(doc, task["object_id"]),
+                    **{key: value for key, value in task.items() if key != "grant_id"},
+                }
+            }
+        return {"task": None}
+
+
+def apply_agent(run_id: str, body: AgentResult, request: Request):
+    manager = _manager(request)
+    with manager.catalog._exclusive():
+        row = _run(manager, run_id)
+        task = row["editor"].get("assignment")
+        if not task or task["task_id"] != body.task_id or task["grant_id"] != body.grant_id:
+            raise WorkflowError("任务已结束或版本已变化，请核对最新稿", "report_task_closed", 409)
+        _draft_only(row)
+        name, key = task["filename"], task["object_id"]
+        doc = OfficeDocument(name, _current(manager, row, name, task["revision"]))
+        original = _paragraph(doc, key)
+        value = body.value.strip()
+        if not value or value == original:
+            raise WorkflowError("请返回修改后的正文", "report_text_unchanged")
+        numbers = re.compile(r"[+−-]?\d+(?:[,，]\d{3})*(?:\.\d+)?[%％]?")
+        if numbers.findall(original) != numbers.findall(value):
+            raise WorkflowError(
+                "改稿中的数字与原文不一致，请保留数字和顺序", "report_numbers_changed"
+            )
+        doc.change(key, value)
+        _save(manager, row, name, doc.render(), "harness", objects=[key], task_id=body.task_id)
+        log.info("report_agent_applied", run_id=run_id, task_id=body.task_id)
+        return {"task_id": body.task_id, "revision": row["editor"]["versions"][name][-1]["sha"]}
+
+
 def upload_office(
     run_id: str,
     name: str,
@@ -427,6 +537,7 @@ def submit(run_id: str, body: dict[str, str], request: Request):
             )
         if row.get("missing") or row.get("data_status") == "blocked_data":
             raise WorkflowError("请先补齐交付文件和数据缺口", "report_incomplete", 409)
+        row["editor"].pop("assignment", None)
         row.update(status="awaiting_review", updated_at=time.time())
         manager.catalog._save()
         return _summary(row)

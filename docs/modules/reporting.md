@@ -12,6 +12,8 @@ The project-level report workflow lives under `reporting/projects/` and connects
 
 ## Web 期次编辑
 
+局部改稿沿用编辑器的版本记录。每期可指定一个连接处理一段正文。改稿任务绑定文件摘要和对象位置，成功写入、同文件保存、撤销或送审时失效。历史来源 `harness` 可按任务 ID 追溯，原有 `agent` 表示作者手动采纳。
+
 `app/research_web/report_workflows/editor.py` 在项目发布版本下建立可编辑期次，沿用运行目录、权限和审阅接口。当前文件保存在 `outputs/`，历史快照按 SHA-256 存入同一期的 `revisions/`，索引记录来源、底稿版本、修订与审阅决定。外部认领跳过人工编辑稿。
 
 `office_edits.py` 只改动涉及的 OOXML 部件。Excel 公式只读。同步比较本机来源版本、网页当前版本和本机文件，原生图表的位置、数值和文字分别处理。操作说明见[报告工作台和期次编辑](../research-web-ui.md#报告工作台和期次编辑)。

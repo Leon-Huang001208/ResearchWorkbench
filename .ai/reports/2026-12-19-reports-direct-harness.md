@@ -1,0 +1,17 @@
+# 外部 Harness 直接修改报告草稿
+
+2026-12-19，Mac mini，RWB Web 功能开发。作者选中已保存的段落，选择个人 MCP 连接或同步 Webhook，输入要求后直接改稿。报告期次保留原稿、改稿版本和任务 ID。正式审阅、定稿沿用期次流程。
+
+## 实测
+
+- 在独立工作树执行共享 Python 的 `scripts/dev_preview.py build-ui --json` 和 `restart --no-build-ui`。Chrome 加载 18088，读写仅指向独立报告服务，个人连接使用临时账户。首次夹具使用带符号链接的路径被账号库拒绝，改用解析后的真实路径。历史续做先打开 Excel 的问题已修正，重开优先定位待改文件和正文。
+- 取华安 ETF 周报第 6 版及 2026 年 7 月 12 日历史稿副本，定稿后创建下一期。选择 A 股回顾第 2 段，刷新后通过隔离网关的 MCP 两个工具取稿、写回，页面自动显示修改。Webhook 测试替身仅返回接单回执时撤销任务，返回匹配 ID 和正文后保存。再次重开和定稿下载，26,872 个对象仅目标段落改变，15 处数字顺序相同，3 张原生图表仍在，上期文件逐字节一致。三版摘要前缀依次为 `cff424db19e0`、`e69da36f8f25`、`2f8e3554ab71`。
+- `scripts/test_artifact_retention.py run --mode wip` 七项通过，覆盖授权、目标限定、数字、撤销、过期版本、重复写入和审阅。六个报告相关 Node 测试文件 54 项通过，独立工作树缺少本地 node_modules，跳过一项模拟投资源码测试，已执行构建产物测试。Ruff 首次报告 4 处测试字典写法，修正后通过。mypy 跳过导入时无法识别原有数据类，使用 `--follow-imports=silent` 解析依赖后三个源码文件通过。
+- 已核对 Web 依赖清单、锁、安装入口、文档和 Bootstrap。新增四个报告接口，使用现有 Python 与浏览器能力。说明见[报告编辑器](../../docs/research-web-ui.md#报告工作台和期次编辑)和[外部改稿](../../docs/research-web-mcp-facade.md#报告局部改稿)。
+
+外部改写采用受控测试文本。日常 Agent 实例和正式 Webhook 联调、当期 Wind 重算、Windows 与 Linux 原生验证均为 NOT_RUN。18088 模拟账户可使用同步 Webhook，个人 MCP 路径需启用真实多用户网关。代码合并和 CI 以受管交付记录为准。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"复用报告三栏编辑器、现有连接面板和稿件历史展示任务与结果。","diagrams":[]} -->
+<!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"局部任务在既有编辑期次目录锁和修订记录中完成，使用原 Office 对象编辑和归档。","diagrams":[]} -->
+<!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"既有个人 Harness 网关按主管理员身份及已指定的连接限定局部任务，工具调用仍转发到本人后端。","diagrams":[]} -->
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"沿现有报告路由增加指派、撤销、读取和写回操作，使用相同的主管理员边界。","diagrams":[]} -->
