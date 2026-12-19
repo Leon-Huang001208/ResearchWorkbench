@@ -1737,3 +1737,154 @@ def test_restore_snapshot_refreshes_st_dev_across_reboot_only_when_inode_matches
     }
     out_rel = deploy._refresh_snapshot_binding_devices(home, rel_slot, rel_snap)
     assert out_rel["binding"]["project_identity"] == [stale_dev, slot_st.st_ino]
+
+
+def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plistlib
+
+    from app.research_web.multiuser.runtime import RuntimeConfig, RuntimePool
+
+    home = tmp_path / "rwb-home"
+    home.mkdir(mode=0o700)
+    monkeypatch.delenv("RWB_OPENBB_PYTHON", raising=False)
+
+    # 1. Default init writes empty openbb_python (never hardcodes host paths)
+    cfg_default = deploy.load_or_init_service_config(home, persist=True)
+    assert cfg_default["openbb_python"] == ""
+    saved = json.loads((home / "resident" / deploy.SERVICE_CONFIG_FILE).read_text(encoding="utf-8"))
+    assert saved["openbb_python"] == ""
+
+    # 2. Invalid openbb_python fails closed (relative, missing, non-executable, control chars)
+    non_exec = tmp_path / "not-exec"
+    non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec.chmod(0o600)
+    for bad in ("relative/python", str(tmp_path / "missing-py"), str(non_exec), "/bin/sh\n"):
+        with pytest.raises(UpdateBlocked, match="resident_openbb_python_invalid"):
+            deploy.load_or_init_service_config(home, openbb_python=bad, persist=True)
+
+    # 3. Explicit executable persists via --openbb-python and survives subsequent env-free reads
+    fake_openbb = tmp_path / "fake-openbb-python"
+    fake_openbb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_openbb.chmod(0o755)
+    cfg_set = deploy.load_or_init_service_config(home, openbb_python=str(fake_openbb), persist=True)
+    assert cfg_set["openbb_python"] == str(fake_openbb)
+    cfg_reload = deploy.load_or_init_service_config(home, persist=True)
+    assert cfg_reload["openbb_python"] == str(fake_openbb)
+
+    # 4. Env RWB_OPENBB_PYTHON also persists during persist=True deploy
+    fake_openbb_2 = tmp_path / "fake-openbb-python-2"
+    fake_openbb_2.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_openbb_2.chmod(0o755)
+    monkeypatch.setenv("RWB_OPENBB_PYTHON", str(fake_openbb_2))
+    cfg_env = deploy.load_or_init_service_config(home, persist=True)
+    assert cfg_env["openbb_python"] == str(fake_openbb_2)
+    monkeypatch.delenv("RWB_OPENBB_PYTHON", raising=False)
+
+    # 5. _start_web_and_runtime & _start_gateway (both launchd plist and no_launchd) inject RWB_OPENBB_PYTHON
+    slot = home / "releases" / "slot-openbb"
+    (slot / ".venv/bin").mkdir(parents=True)
+    slot_py = slot / ".venv/bin/python"
+    slot_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    slot_py.chmod(0o755)
+    (slot / deploy.RELEASE_META_FILE).write_text(
+        json.dumps({"revision": "a" * 40}), encoding="utf-8"
+    )
+    (home / "current").symlink_to(slot)
+    (home / "research-web").mkdir(mode=0o700)
+    (home / "server").mkdir(mode=0o700)
+    (home / "server" / "accounts.sqlite3").write_bytes(b"")
+    fake_node = tmp_path / "fake-node"
+    fake_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
+
+    captured_web_envs: list[dict[str, str]] = []
+
+    def fake_run(cmd, **kwargs):
+        if kwargs.get("env") and cmd[0] == str(slot_py):
+            captured_web_envs.append(dict(kwargs["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        deploy,
+        "_http_get_json",
+        lambda port, path, **kw: (200, {"status": "ready", "revision": "a" * 40}),
+    )
+    deploy._start_web_and_runtime(home, slot, tmp_path, fake_node, 48088, 43081, "a" * 40)
+    assert captured_web_envs[-1]["RWB_OPENBB_PYTHON"] == str(fake_openbb_2)
+
+    # launchd plist persistence (reads automatically from resident/service.json)
+    fake_user_home = tmp_path / "user-home"
+    fake_user_home.mkdir(mode=0o700)
+    monkeypatch.setattr(deploy.Path, "home", classmethod(lambda cls: fake_user_home))
+    deploy._start_gateway(
+        home,
+        home / "current",
+        fake_node,
+        48089,
+        "http://127.0.0.1:48089",
+        "a" * 40,
+        no_launchd=False,
+    )
+    plist_path = fake_user_home / "Library/LaunchAgents" / f"{deploy.GATEWAY_LABEL}.plist"
+    plist_data = plistlib.loads(plist_path.read_bytes())
+    assert plist_data["EnvironmentVariables"]["RWB_OPENBB_PYTHON"] == str(fake_openbb_2)
+
+    # 6. deploy.status reports openbb_python_configured / openbb_python_ready
+    st = deploy.status(home, web_port=48088, runtime_port=43081, gateway_port=48089)
+    assert st["openbb_python_configured"] is True
+    assert st["openbb_python_ready"] is True
+
+    # 7. WebServiceManager.doctor reports path-free openbb_runtime from resident/service.json
+    mgr = WebServiceManager(
+        project_root=slot,
+        data_root=home / "research-web",
+        python=str(slot_py),
+        node=str(fake_node),
+        web_port=48088,
+        runtime_port=43081,
+    )
+    ob_diag = mgr._openbb_diagnostic()
+    assert ob_diag == {"configured": True, "ready": True, "source": "resident_config"}
+    assert str(fake_openbb_2) not in json.dumps(ob_diag)
+
+    # 8. Clearing with "" removes RWB_OPENBB_PYTHON from service.json & LaunchAgent plist
+    cfg_cleared = deploy.load_or_init_service_config(home, openbb_python="", persist=True)
+    assert cfg_cleared["openbb_python"] == ""
+    deploy._start_gateway(
+        home,
+        home / "current",
+        fake_node,
+        48089,
+        "http://127.0.0.1:48089",
+        "a" * 40,
+        no_launchd=False,
+    )
+    plist_cleared = plistlib.loads(plist_path.read_bytes())
+    assert "RWB_OPENBB_PYTHON" not in plist_cleared["EnvironmentVariables"]
+    assert mgr._openbb_diagnostic() == {"configured": False, "ready": False, "source": "none"}
+
+    # 9. RuntimePool._environment passes RWB_OPENBB_PYTHON ONLY to primary tenant
+    pool = RuntimePool(
+        RuntimeConfig(
+            root=tmp_path / "server",
+            project=slot,
+            python=str(slot_py),
+            node=str(fake_node),
+            source=tmp_path,
+            service_only=False,
+        )
+    )
+    monkeypatch.setenv("RWB_OPENBB_PYTHON", str(fake_openbb_2))
+    env_secondary = pool._environment(tmp_path / "u2", tmp_path / "s2", 49088, 49081)
+    env_primary = pool._environment(tmp_path / "u1", tmp_path / "s1", 49088, 49081, is_primary=True)
+    assert "RWB_OPENBB_PYTHON" not in env_secondary
+    assert env_primary["RWB_OPENBB_PYTHON"] == str(fake_openbb_2)
+
+    # 10. CLI parser accepts --openbb-python
+    parsed = controller._build_parser().parse_args(
+        ["deploy", "--source", str(tmp_path), "--openbb-python", str(fake_openbb_2)]
+    )
+    assert parsed.openbb_python == str(fake_openbb_2)
