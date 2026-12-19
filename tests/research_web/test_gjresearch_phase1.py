@@ -388,10 +388,11 @@ def test_invalid_equity_response_fails_closed(asset, pages, error):
 @pytest.mark.parametrize(
     "dataset", ["income_statement", "balance_sheet", "cash_flow", "indicators"]
 )
-def test_us_financials_explicit_gj_source_preserves_access_checks(dataset):
+@pytest.mark.parametrize(("asset", "period"), [("AAPL.US", "annual"), ("BRK.B.US", "quarter")])
+def test_us_financials_explicit_gj_source_preserves_access_checks(dataset, asset, period):
     _, default = business_query(
         "get_stock_financials",
-        {"request_id": "us-report", "asset": "AAPL.US", "dataset": dataset, "period": "annual"},
+        {"request_id": "us-report", "asset": asset, "dataset": dataset, "period": period},
     )
     assert default.source == "openbb" and default.capability == "external_data"
     query = BusinessQuery.model_validate({**default.model_dump(), "source": SOURCE})
@@ -408,12 +409,37 @@ def test_us_financials_explicit_gj_source_preserves_access_checks(dataset):
     assert result.limitations == ["gjresearch_us_financials_unsupported"]
 
 
-def test_reject_unsupported_requests_and_preserve_empty():
-    unknown = BusinessQuery(
-        capability="external_data", source=SOURCE, parameters={"dataset": "unknown_report"}
+@pytest.mark.parametrize(
+    "changes",
+    [
+        None,
+        {"symbol": "00700.HK"},
+        {"symbol": "600519.SH"},
+        {"provider": "cboe"},
+        {"period": "monthly"},
+        {"limit": True},
+        {"extra": 1},
+        {"symbol": "BRK..B"},
+        {"symbol": "AAPL.US"},
+        {"limit": 21},
+    ],
+)
+def test_gj_external_dataset_name_alone_does_not_identify_us_financials(changes):
+    params = {"symbol": "AAPL", "provider": "nasdaq", "period": "annual", "limit": 4}
+    _, query = business_query(
+        "query_external_dataset",
+        {
+            "request_id": "raw-dataset",
+            "source": SOURCE,
+            "dataset": "equity_income",
+            "arguments_json": {"params": {**params, **changes}} if changes else None,
+        },
     )
     with pytest.raises(ProviderError, match="gjresearch_dataset_unknown"):
-        gj._build_capability_call(unknown)
+        gj._build_capability_call(query)
+
+
+def test_reject_unsupported_requests_and_preserve_empty():
     result, _ = _query("financials", "AAPL.US", [])
     assert "gjresearch_us_financials_unsupported" in result.limitations
     result, _ = _query("market_bars", "00700.HK", [], adjustment="qfq", **DATES)
