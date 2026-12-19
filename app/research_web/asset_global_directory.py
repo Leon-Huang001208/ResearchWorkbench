@@ -9,7 +9,7 @@ from pathlib import Path
 from core.observability import get_logger
 
 from .asset_directory import AssetDirectory, pinyin_abbr, ranked_hits
-from .asset_gj_directory import SOURCE, TABLES, GJDirectory, _revision
+from .asset_gj_directory import SOURCE, SYMBOL, TABLES, GJDirectory, _revision
 from .asset_official_indices import KNOWN, OfficialIndices
 from .datahub.providers import Result
 from .market_indices import public_catalog
@@ -267,6 +267,43 @@ class MarketDirectory(AssetDirectory):
         await asyncio.gather(super().close(), *(part.close() for part in self.partitions.values()))
 
 
+async def _search_snapshots(partitions, text, connections, transport):
+    ticker, _, suffix = text.strip().upper().rpartition(".")
+    us = partitions.get("US.stock")
+    if (
+        us
+        and text.strip().isascii()
+        and suffix == "US"
+        and len(ticker) <= 29
+        and SYMBOL.fullmatch(ticker)
+    ):
+        return {"US.stock": await us.exact_us_snapshot(ticker)}
+    if us and text and not us.snapshot(refresh=False)["items"]:
+        partitions["US.priority"] = GJDirectory(
+            Path(connections.root), "US.stock", connections, transport=transport, priority=True
+        )
+    for key, part in partitions.items():
+        if key != "US.stock" or "US.priority" not in partitions:
+            part.snapshot()
+    await asyncio.gather(*(part.wait() for part in partitions.values()))
+    if us and "US.priority" in partitions:
+        first = partitions["US.priority"].snapshot(refresh=False)
+        other_hits = any(
+            ranked_hits(part.snapshot(refresh=False)["items"], text)
+            for k, part in partitions.items()
+            if k.startswith("HK.")
+        )
+        if not other_hits and not ranked_hits(first["items"], text):
+            us.snapshot()
+            await us.wait()
+            await partitions.pop("US.priority").close()
+    return {
+        k: part.snapshot(refresh=False)
+        for k, part in partitions.items()
+        if k != "US.stock" or "US.priority" not in partitions
+    }
+
+
 async def search_gj_assets(query, *, connections, transport=None):
     """DataHub provider entry. CN stays with the caller's existing CN broker route."""
     result = Result(provider_id=SOURCE)
@@ -326,31 +363,7 @@ async def search_gj_assets(query, *, connections, transport=None):
         for key in keys:
             if key in ("HK.index", "US.index"):
                 partitions[key[:2] + ".official"] = OfficialIndices(Path(connections.root), key[:2])
-        us = partitions.get("US.stock")
-        if us and text and not us.snapshot(refresh=False)["items"]:
-            partitions["US.priority"] = GJDirectory(
-                Path(connections.root), "US.stock", connections, transport=transport, priority=True
-            )
-        for key, part in partitions.items():
-            if key != "US.stock" or "US.priority" not in partitions:
-                part.snapshot()
-        await asyncio.gather(*(part.wait() for part in partitions.values()))
-        if us and "US.priority" in partitions:
-            first = partitions["US.priority"].snapshot(refresh=False)
-            other_hits = any(
-                ranked_hits(part.snapshot(refresh=False)["items"], text)
-                for k, part in partitions.items()
-                if k.startswith("HK.")
-            )
-            if not other_hits and not ranked_hits(first["items"], text):
-                us.snapshot()
-                await us.wait()
-                await partitions.pop("US.priority").close()
-        snapshots = {
-            k: part.snapshot(refresh=False)
-            for k, part in partitions.items()
-            if k != "US.stock" or "US.priority" not in partitions
-        }
+        snapshots = await _search_snapshots(partitions, text, connections, transport)
         if revision != _revision(connections, "search"):
             raise PermissionError("directory_authorization_changed")
         merged = _merge(text, limit, keys, snapshots)
