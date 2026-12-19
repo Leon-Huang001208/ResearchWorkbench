@@ -83,6 +83,9 @@ export function enrichMarketBars(rows = [], {timestamp = false} = {}) {
     if (row.currency) bar.currency = row.currency;
     const reference = read(row, ['sessionReferenceClose'], true);
     if (reference !== null) bar.sessionReferenceClose = reference;
+    for (const field of ['sessionChange', 'sessionChangePct']) {
+      if (finite(row[field]) !== null) bar[field] = finite(row[field]);
+    }
     bar.validOHLC = validOHLC(bar);
     if (dated.has(bar.date)) diagnostics.duplicates++;
     dated.set(bar.date, bar);

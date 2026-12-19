@@ -1123,8 +1123,10 @@ test('strict rejected HK snapshot can only display a verified complete close ser
     missing: ['open', 'high', 'low'], manifest: { pagination_complete: true },
     limitations: ['historical_pit_not_verified', 'index_incomplete_ohlc', 'index_volume_amount_units_unverified'],
     row_count: 1, rows: [row] };
-  async function load(patch) {
-    const hub = createAssetDataHubController({ api: { request: async path => path.includes('get_index_kline') ? { ...raw, ...patch } : { rows: [] } } });
+  const quote = { ...raw, limitations: [...raw.limitations, 'daily_close_not_realtime'],
+    rows: [{ ...row, realtime: false, quote_trade_date: row.date }] };
+  async function load(patch, snapshot = { rows: [] }) {
+    const hub = createAssetDataHubController({ api: { request: async path => path.includes('get_index_kline') ? { ...raw, ...patch } : snapshot } });
     await hub.activate({ asset, assetType: 'index' });
     return hub.state.data;
   }
@@ -1133,12 +1135,41 @@ test('strict rejected HK snapshot can only display a verified complete close ser
   assert.equal(accepted.klineMeta.status, 'partial');
   assert.equal(accepted.klineMeta.quality_accepted, false);
   assert.match(accepted.klineMeta.historyNotice, /收盘线/);
-  for (const patch of [{ row_count: 2 }, { source: 'other' }, { manifest: { pagination_complete: false } },
+  const live = await load({ rows: [] }, quote);
+  assert.equal(live.quote?.price, 12);
+  assert.equal(live.quoteMeta.quality_accepted, false);
+  assert.equal(live.quoteMeta.data_success, false);
+  const fallback = await load({ rows: [{ ...row, pre_close: 13, change: -1, change_pct: -7.69 }] });
+  assert.equal(fallback.quote.change_pct, -7.69);
+  assert.equal(fallback.quote.change, -1);
+  for (const patch of [{ missing: ['open', 'open', 'open'] }, { status: 'failed' }, { row_count: 2 }, { source: 'other' }, { manifest: { pagination_complete: false } },
     { limitations: [] }, { limitations: [...raw.limitations, 'vendor_permission_denied'] }, { missing: ['close'] },
     { rows: [row, row], row_count: 2 }, ...[{ close: null }, { close: -1 }, { date: '2027-01-01' },
       { INDEX_CODE: 'hiHSUSTN' }, { asset: 'HSUSTN.HI' }, { high: 'bad' }].map(bad => ({ rows: [{ ...row, ...bad }] }))]) {
-    const rejected = await load(patch);
+    const rejected = await load(patch, { ...quote, ...patch });
+    assert.equal(rejected.quote?.price, undefined);
     assert.equal(rejected.klineRows.length, 0);
     assert.doesNotMatch(rejected.errors.kline, /historical_pit_not_verified/);
   }
+});
+
+test('HK index daily readout uses published deltas while weeks and months compare period closes', () => {
+  const asset = 'HSUST.HI';
+  const bars = normalizeKlineRows([
+    { asset, date: '2026-11-30', close: 6000 },
+    { asset, date: '2026-12-11', close: 6400 },
+    { asset, date: '2026-12-17', close: 6509.01 },
+    { asset, date: '2026-12-18', close: 6506.12, pre_close: 6393.83, change: 112.29, change_pct: 1.7562 },
+  ], asset);
+  const meta = { frequency: 'daily', chartMode: 'line', assetType: 'index' };
+  const chart = createAssetChartController();
+  for (const [period, label, expected] of [['day', '日涨跌', '+1.76%（+112.29）'],
+    ['week', '周涨跌', '+1.66%（+106.12）'], ['month', '月涨跌', '+8.44%（+506.12）']]) {
+    chart.configure(bars, asset, { ...meta, activePeriod: period });
+    const item = chart.getViewModel().readout.items.find(i => i.label === label);
+    assert.equal(item?.value, expected);
+    const html = renderMarketTerminal(bars, { period }, meta);
+    assert.ok(html.includes(label) && html.includes(expected));
+  }
+  assert.equal(bars[2].close, 6509.01);
 });
