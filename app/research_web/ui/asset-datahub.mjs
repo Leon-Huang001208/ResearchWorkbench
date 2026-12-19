@@ -2260,7 +2260,10 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
       entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
       if (entry.indexMembers.length) delete entry.errors.indexMembers;
-      else entry.errors.indexMembers = '当前来源未提供可核验的成分';
+      else if (members.status === 'rejected' || (!members.value.ok && members.value.status !== 'empty')) {
+        entry.errors.indexMembers = '成分查询失败，请稍后重试';
+        safeLog('asset_index_members_failed', { page: 1, status: 'failed' });
+      } else entry.errors.indexMembers = '当前来源未提供可核验的成分';
       // The provider bounds the complete result at 3,000 constituents.
       const seen = new Set(entry.indexMembers.map(row => row.source_asset));
       const hasMore = result => {

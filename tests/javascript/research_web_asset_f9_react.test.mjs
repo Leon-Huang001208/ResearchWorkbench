@@ -1349,6 +1349,31 @@ test('F5 and F9 stamps separate quote time, daily delay and explicit index retir
   });
 });
 
+test('F9 index materials label unavailable and partial lists before expanding', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'HSCI.HI';
+    const assetType = 'index';
+    const list = [{ asset: '00700.HK', source_asset: 'hk0700', effective_from: '2025-05-01' }];
+    for (const [indexMembers, error, expected] of [
+      [undefined, undefined, undefined],
+      [[], undefined, '当前成分 · 当前来源未提供可核验的成分'],
+      [[], '成分查询失败', '当前成分 · 成分查询失败'],
+      [list, '后续成分页未能核实，以下为部分结果', '当前成分 · 部分结果 · 1 项 · 国金未提供权重'],
+      [list, undefined, '当前成分 · 1 项 · 国金未提供权重'],
+    ]) {
+      const snapshot = { symbol, assetType, indexMembers, errors: { indexMembers: error } };
+      handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode: 'f9', snapshot, activeTab: 'materials' }) });
+      await flush();
+      const summary = [...container.querySelectorAll('summary')].find(node => node.textContent.startsWith('当前成分'));
+      assert.equal(summary?.textContent, expected);
+      if (indexMembers?.length) {
+        assert.equal(summary.parentNode.querySelector('a').textContent, '00700.HK');
+        if (error) assert.equal(summary.parentNode.querySelector('p').textContent, error);
+      }
+    }
+  });
+});
+
 test('F5 and F9 keep mixed-currency index changes blank and separate quote and daily sources', async t => {
   await withDomHarness(t, async ({ shell, handle, container }) => {
     const symbol = 'HSCI.HI';

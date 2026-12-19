@@ -143,6 +143,27 @@ test('watchlist quote preserves index names, currency and original overseas volu
   assert.match(model.watchlistItems[2].volume, /1.23万（单位待核）/);
 });
 
+test('index materials distinguish empty, failed and incomplete constituent requests', async () => {
+  const rows = [{ asset: '00700.HK', source_asset: 'hk0700' }];
+  for (const [first, expected, count] of [
+    [{ status: 'empty', data_success: false, rows: [] }, '当前来源未提供可核验的成分', 0],
+    [{ status: 'snapshot', rows: [] }, '当前来源未提供可核验的成分', 0],
+    [{ status: 'failed', limitation: 'private' }, '成分查询失败，请稍后重试', 0],
+    [null, '成分查询失败，请稍后重试', 0],
+    [{ rows, metadata: { has_more: true } }, '后续成分页未能核实，以下为部分结果', 1],
+    [{ rows }, undefined, 1],
+  ]) {
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (!path.includes('get_index_constituents')) return { rows: [] };
+      if (!first || body.arguments.page > 1) throw new Error('private');
+      return first;
+    } } });
+    await hub.activate({ asset: 'HSCI.HI', assetType: 'index', assetView: 'materials' });
+    assert.equal(hub.state.data.indexMembers.length, count);
+    assert.equal(hub.state.data.errors.indexMembers, expected);
+  }
+});
+
 test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and overlay', async () => {
   const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
   const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');
