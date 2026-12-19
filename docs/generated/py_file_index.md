@@ -14768,6 +14768,12 @@ Functions:
 - `report_run_collaborations_add`
 - `report_run_collaborations_update`
 - `report_run_save_as_workflow`
+- `report_workflow_production_control_get`
+- `report_workflow_production_control_save`
+- `report_workflow_signal_emit`
+- `report_run_recovery_diagnose`
+- `report_run_budget_get`
+- `report_run_usage_record`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15266,6 +15272,67 @@ Imports:
 Functions:
 - `resolve_primary_owner`
   - Never initialize a database, accept a browser role, or reuse cached roles.
+
+
+## `app/research_web/report_workflows/production_control.py`
+
+Module docstring:
+> Phase 3B: Conditional trigger deduplication, auto-diagnosis recovery & budget ledger.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `TriggerConditionItem`
+- `FallbackExecutorItem`
+- `RecoveryPolicyConfig`
+- `ModelPolicyConfig`
+- `SectionBudgetRule`
+- `BudgetPolicyConfig`
+- `ProductionControlPolicyUpdate`
+- `SignalEmitRequest`
+- `RecoveryDiagnoseRequest`
+- `UsageRecordRequest`
+
+Functions:
+- `_atomic_write_json`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_manager`
+- `_data_dir`
+- `_require_workflow`
+- `default_policy`
+- `_policy_for`
+- `get_workflow_production_control`
+- `save_workflow_production_control`
+- `_ensure_run_control`
+- `_summarize_budget`
+- `_find_or_create_period_run`
+  - Reuse an open run for the same workflow+period instead of spawning duplicate periods.
+- `emit_workflow_signal`
+  - Process a conditional trigger signal with strict same-period deduplication.
+- `diagnose_and_recover_run`
+  - Diagnose an interrupted step, preserve human revisions & budget, switch fallback if allowed.
+- `get_run_budget_and_control`
+- `record_run_usage`
+  - Append a step/retry usage item and enforce report & section cost/time budget caps.
+- `control_summary_for_brief`
+- `render_control_brief_lines`
 
 
 ## `app/research_web/report_workflows/runtime.py`

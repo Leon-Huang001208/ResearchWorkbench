@@ -2400,3 +2400,276 @@ def test_phase3a_orchestration_depth_collaboration_and_save_as_workflow(api):
         a["institute_group"] == "strategy" and a["independent_review"] is True
         for a in copied_orch["config"]["section_assignments"]
     )
+
+
+def test_phase3b_conditional_dedup_recovery_and_budget_ledger(api):
+    """Phase 3B: Friday 17:00-17:45 late workbook, duplicate ready dedup, fallback handoff & budget cap."""
+    client, _, _ = api
+
+    wf_id = "huaan-etf-weekly-p3b"
+    created = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安 ETF 周报（3B 调度与预算测试）",
+            "delivery_formats": ["docx", "md"],
+            "steps": [
+                {"id": "refresh_workbook", "title": "刷新底稿", "stage": "data"},
+                {"id": "strategy_analysis", "title": "策略归因分析", "stage": "analysis"},
+            ],
+            "publish": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    # 1. Configure combined trigger conditions (schedule + file_arrived), auto_diagnose_switch & budget cap
+    pol_resp = client.put(
+        f"/api/research/report-workflows/{wf_id}/production-control",
+        json={
+            "combine_mode": "all",
+            "trigger_conditions": [
+                {
+                    "id": "cond_1700",
+                    "kind": "schedule",
+                    "label": "周五 17:00 定时",
+                    "required": True,
+                    "dedup_window_seconds": 3600,
+                },
+                {
+                    "id": "cond_wb",
+                    "kind": "file_arrived",
+                    "label": "周报数据底稿到齐",
+                    "required": True,
+                    "target_ref": "workbooks/周报数据.xlsx",
+                    "dedup_window_seconds": 3600,
+                },
+            ],
+            "recovery_policy": {
+                "mode": "auto_diagnose_switch",
+                "max_retries": 2,
+                "fallback_executors": [
+                    {
+                        "executor": "claude-strategy-fallback",
+                        "model": "claude-sonnet",
+                        "note": "策略分析备选接力",
+                    }
+                ],
+                "require_human_on_scope_change": True,
+            },
+            "model_policy": {
+                "preset": "quality_first",
+                "primary_model": "gpt-5",
+                "fallback_models": ["claude-sonnet"],
+                "auto_route_by_complexity": True,
+            },
+            "budget_policy": {
+                "max_cost_usd": 1.0,
+                "max_duration_seconds": 600,
+                "protect_core_first": True,
+            },
+        },
+    )
+    assert pol_resp.status_code == 200, pol_resp.text
+
+    # 2. 17:00 schedule arrives before workbook -> prepares template, defers workbook-dependent steps
+    sig_1700 = client.post(
+        f"/api/research/report-workflows/{wf_id}/signals",
+        json={
+            "period_label": "2026-W51",
+            "condition_kind": "schedule",
+            "signal_key": "2026-W51-1700",
+            "source_note": "17:00 到达计划时间，底稿尚未更新",
+        },
+    )
+    assert sig_1700.status_code == 200, sig_1700.text
+    s1 = sig_1700.json()
+    run_id = s1["run_id"]
+    assert s1["action"] == "prepared_waiting_data"
+    assert s1["update_count"] == 0
+    assert len(s1["deferred_steps"]) == 1
+
+    # 3. 17:20 workbook ready arrives TWICE -> reuses same run, updates ONCE, deduplicates second
+    sig_1720_a = client.post(
+        f"/api/research/report-workflows/{wf_id}/signals",
+        json={
+            "period_label": "2026-W51",
+            "condition_kind": "file_arrived",
+            "target_ref": "workbooks/周报数据.xlsx",
+            "signal_key": "wb-sha-v1",
+            "source_note": "17:20 底稿首次就绪通知",
+        },
+    )
+    assert sig_1720_a.status_code == 200
+    s2 = sig_1720_a.json()
+    assert s2["run_id"] == run_id
+    assert s2["action"] == "triggered_update"
+    assert s2["update_count"] == 1
+    assert s2["deduplicated"] is False
+
+    sig_1720_b = client.post(
+        f"/api/research/report-workflows/{wf_id}/signals",
+        json={
+            "period_label": "2026-W51",
+            "condition_kind": "file_arrived",
+            "target_ref": "workbooks/周报数据.xlsx",
+            "signal_key": "wb-sha-v1-dup",
+            "source_note": "17:20 重复就绪通知",
+        },
+    )
+    assert sig_1720_b.status_code == 200
+    s3 = sig_1720_b.json()
+    assert s3["run_id"] == run_id
+    assert s3["action"] == "deduplicated_noop"
+    assert s3["deduplicated"] is True
+    assert s3["update_count"] == 1
+    assert s3["dedup_count"] == 1
+
+    # 4. Record initial actual + unknown usage, then simulate 17:35 strategy interruption -> switch fallback
+    u1 = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "refresh_workbook",
+            "section_id": "sec_flows",
+            "executor": "codex-lead",
+            "model": "gpt-5",
+            "tool": "excel_refresh",
+            "input_tokens": 2000,
+            "output_tokens": 500,
+            "cost_usd": 0.45,
+            "cost_basis": "actual",
+            "duration_seconds": 40.0,
+        },
+    )
+    assert u1.status_code == 200 and u1.json()["accepted"] is True
+
+    u_unk = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "external_lookup",
+            "executor": "external-tool",
+            "model": "external",
+            "cost_basis": "unknown",
+            "duration_seconds": 5.0,
+            "coverage_note": "外部执行者未回传费用",
+        },
+    )
+    assert u_unk.status_code == 200 and u_unk.json()["budget"]["unknown_cost_entries"] == 1
+
+    # Scope/required tool change escalates to human without blocking other steps
+    esc = client.post(
+        f"/api/research/report-runs/{run_id}/recovery/diagnose",
+        json={
+            "step_id": "strategy_analysis",
+            "section_id": "sec_flows",
+            "error_code": "required_tool_unavailable",
+            "failed_executor": "codex-strategy",
+            "replaces_required_tool": True,
+        },
+    )
+    assert esc.status_code == 200
+    assert esc.json()["action"] == "needs_human_decision"
+    assert esc.json()["event"]["other_steps_unblocked"] is True
+
+    # Normal interruption switches to fallback executor & preserves cumulative cost
+    rec = client.post(
+        f"/api/research/report-runs/{run_id}/recovery/diagnose",
+        json={
+            "step_id": "strategy_analysis",
+            "section_id": "sec_flows",
+            "error_code": "upstream_timeout",
+            "error_message": "策略分析超时中断",
+            "failed_executor": "codex-strategy",
+        },
+    )
+    assert rec.status_code == 200
+    rec_body = rec.json()
+    assert rec_body["action"] == "switched_and_resumed"
+    assert rec_body["event"]["next_executor"] == "claude-strategy-fallback"
+    assert rec_body["event"]["cumulative_cost_usd"] == 0.45
+
+    # Brief includes recovery handoff and budget status
+    brief = client.get(f"/api/research/report-runs/{run_id}/brief").json()
+    assert "生产调度、恢复策略与预算约束" in brief["clipboard_prompt"]
+    assert "claude-strategy-fallback" in brief["clipboard_prompt"]
+
+    # 5. 17:45 workbook correction queues targeted partial recalc only
+    corr = client.post(
+        f"/api/research/report-workflows/{wf_id}/signals",
+        json={
+            "period_label": "2026-W51",
+            "condition_kind": "file_arrived",
+            "target_ref": "workbooks/周报数据.xlsx",
+            "signal_key": "wb-sha-v2-fix",
+            "is_correction": True,
+            "affected_targets": ["图3_宽基资金流", "第三章_资金流向结论"],
+            "source_note": "17:45 更正宽基净流入一行",
+        },
+    )
+    assert corr.status_code == 200
+    assert corr.json()["action"] == "partial_recalc_queued"
+    assert "图3_宽基资金流" in corr.json()["affected_recalc_targets"]
+
+    # 6. Budget guard: retry cost hits >85% -> defers optional research; hitting $1.00 pauses new paid calls
+    u2 = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "strategy_analysis",
+            "section_id": "sec_flows",
+            "executor": "claude-strategy-fallback",
+            "model": "claude-sonnet",
+            "cost_usd": 0.45,
+            "cost_basis": "estimated",
+            "duration_seconds": 30.0,
+            "is_retry": True,
+        },
+    )
+    assert u2.status_code == 200 and u2.json()["budget"]["total_cost_usd"] == 0.9
+
+    opt_defer = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "optional_deep_dive",
+            "executor": "claude-strategy-fallback",
+            "model": "claude-sonnet",
+            "cost_usd": 0.2,
+            "cost_basis": "estimated",
+            "is_optional_research": True,
+        },
+    )
+    assert opt_defer.status_code == 200
+    assert opt_defer.json()["accepted"] is False
+    assert opt_defer.json()["status"] == "deferred_optional_research"
+
+    u3 = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "core_summary",
+            "executor": "claude-strategy-fallback",
+            "model": "claude-sonnet",
+            "cost_usd": 0.15,
+            "cost_basis": "actual",
+            "duration_seconds": 15.0,
+        },
+    )
+    assert u3.status_code == 200 and u3.json()["budget"]["paid_calls_paused"] is True
+
+    u4_blocked = client.post(
+        f"/api/research/report-runs/{run_id}/usage",
+        json={
+            "step_id": "extra_paid_call",
+            "executor": "claude-strategy-fallback",
+            "model": "claude-sonnet",
+            "cost_usd": 0.1,
+            "cost_basis": "actual",
+            "paid_call": True,
+        },
+    )
+    assert u4_blocked.status_code == 200
+    assert u4_blocked.json()["accepted"] is False
+    assert u4_blocked.json()["status"] == "paused_budget_exceeded"
+    assert u4_blocked.json()["existing_draft_preserved"] is True
+
+    final_budget = client.get(f"/api/research/report-runs/{run_id}/budget").json()
+    assert final_budget["budget"]["retry_cost_usd"] == 0.45
+    assert final_budget["dedup_count"] == 1
+    assert final_budget["update_count"] == 1

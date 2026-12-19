@@ -1064,6 +1064,7 @@ class ExternalHarnessCoordinator:
                 ]
             )
         from . import orchestration as _orchestration
+        from . import production_control as _production_control
 
         orch_summary = _orchestration.orchestration_summary_for_brief(
             Path(self.catalog.root).parent,
@@ -1071,6 +1072,12 @@ class ExternalHarnessCoordinator:
             run_row=run_row,
         )
         lines.extend(_orchestration.render_orchestration_brief_lines(orch_summary))
+        ctrl_summary = _production_control.control_summary_for_brief(
+            Path(self.catalog.root).parent,
+            workflow_id,
+            run_row=run_row,
+        )
+        lines.extend(_production_control.render_control_brief_lines(ctrl_summary))
         lines.extend(
             [
                 "",
@@ -1129,6 +1136,7 @@ class ExternalHarnessCoordinator:
             "recommended_skills": list(manifest.skill_ids),
             "recommended_datahub_tools": list(manifest.datahub_tools),
             "orchestration": orch_summary,
+            "production_control": ctrl_summary,
             "resources": resources_meta,
             "template_excerpts": template_excerpts,
             "revision_notes": resolved_revision,
