@@ -866,3 +866,93 @@ test('currency changes reset price indicator warmup and prevent mixed chip estim
   assert.equal(estimateChips(daily).status, 'unavailable');
   assert.equal(estimateChips(daily.slice(5)).status, 'ready');
 });
+
+const hsiPrices = {
+  '02033': 'HSHYLV', '02053': 'HSMCHYI', '02055': 'HSSCHKY', '02222': 'HSIT',
+  '02223': 'HSITI', '02238': 'HSSEHDE', '02288': 'HSCEISC', '02289': 'HSTECHSC',
+};
+for (const [id, code] of Object.entries(hsiPrices)) {
+  const legacy = `HSI${id}V00.HI`, canonical = `${code}.HI`;
+  test(`HSI ${id} routes prices, materials and previews through one verified identity`, async () => {
+    const { watchlistNavigationSymbol, watchlistEditKey } = await import('../../app/research_web/ui/asset-datahub.mjs');
+    const item = { asset: legacy, asset_type: 'index' };
+    assert.equal(watchlistNavigationSymbol(item), canonical);
+    assert.equal(watchlistEditKey(item), legacy);
+    assert.equal(watchlistNavigationSymbol({ ...item, asset_type: 'stock' }), '');
+    assert.equal(watchlistNavigationSymbol({ symbol: canonical, storedAssetType: 'index', storedSymbol: legacy }), canonical);
+    assert.equal(buildF9ViewModel({ assetType: 'index' }, legacy).symbol, canonical);
+    const calls = [];
+    const bar = { asset: canonical, date: '2026-12-14', open: 100, high: 105, low: 99, close: 101, price: 101 };
+    assert.deepEqual(normalizeKlineRows([
+      { ...bar, asset: legacy, index_id: canonical },
+      { ...bar, asset: legacy, index_id: 'HSI12033V00.HI' },
+      { ...bar, asset: 'HSI22033V00.HI' }, { ...bar, asset_type: 'stock' },
+    ], legacy).map(row => row.asset), [canonical]);
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      const { index } = body.arguments;
+      if (index) calls.push([path, index]);
+      return { data_success: true, rows: index === canonical ? [bar] : [] };
+    } } });
+    await hub.loadPreviewKline(legacy);
+    assert.equal(hub.state.previewBars.length, 1);
+    await hub.loadWatchlistQuotes([legacy, canonical]);
+    assert.equal(hub.state.watchlistQuotes[canonical].price, 101);
+    calls.length = 0;
+    await hub.activate({ asset: legacy, assetType: 'index', assetView: 'materials' });
+    assert.equal(hub.state.symbol, canonical);
+    assert.equal(hub.state.data.klineRows.length, 1);
+    assert.equal(hub.state.data.indexMembers.length, 1);
+    for (const tool of ['get_index_kline', 'get_index_profile', 'get_index_constituents']) {
+      assert.ok(calls.some(([path]) => path.includes(tool)), tool);
+    }
+    assert.ok(calls.every(([, index]) => index === canonical));
+  });
+}
+
+test('HSI F9 checks both directions, preserves edit keys and refuses ambiguous or stale removals', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const legacy = 'HSI02033V00.HI', canonical = 'HSHYLV.HI';
+  const lists = [[legacy], [canonical], [legacy, canonical], []].map((assets, i) => ({
+    id: String(i), items: assets.map(asset => ({ asset, asset_type: 'index' })),
+  }));
+  const requests = [], messages = [];
+  const route = { page: 'assets', asset: canonical, assetType: 'index' };
+  const api = { watchlists: async () => ({ items: structuredClone(lists) }),
+    request: async (path, options) => { if (options.method === 'DELETE') requests.push(path); } };
+  const bridge = createAssetPageBridge({ api, getState: () => ({ route }), root: { querySelector: () => null },
+    render() {}, safeLog() {}, notify: message => messages.push(message) });
+  await bridge.loadPersonal();
+  const { watchlists, onToggleWatchlist } = bridge.getF9Props();
+  assert.deepEqual(watchlists.map(list => list.items.map(item => item.asset)), [[canonical], [canonical], [canonical, canonical], []]);
+  const model = assetWorkspaceModel({ section: 'assets', route, assetState: { watchlistItems: lists[2].items } });
+  assert.deepEqual(model.watchlistItems.map(i => [i.symbol, i.storedSymbol || i.symbol]), [[canonical, legacy], [canonical, canonical]]);
+  const remove = (watchlistId, asset) => onToggleWatchlist({ watchlistId, asset, remove: true });
+  assert.equal(await remove('2', canonical), false);
+  assert.match(messages[0], /板块管理/);
+  assert.equal(await remove('3', legacy), false);
+  assert.equal(await remove('0', canonical), true);
+  assert.equal(await remove('1', legacy), true);
+  const prior = globalThis.__RWB_USER_ID__;
+  try {
+    globalThis.__RWB_USER_ID__ = 'another-account';
+    assert.equal(await remove('0', canonical), false);
+  } finally {
+    if (prior === undefined) delete globalThis.__RWB_USER_ID__;
+    else globalThis.__RWB_USER_ID__ = prior;
+  }
+  assert.deepEqual(requests, [`/watchlists/0/items/${legacy}`, `/watchlists/1/items/${canonical}`]);
+  assert.deepEqual(bridge.state.watchlists, lists);
+});
+
+test('HSI return series and unverified prices keep their directory-only identities', async () => {
+  const calls = [];
+  const hub = createAssetDataHubController({ api: { request: async path => calls.push(path) } });
+  for (const asset of ['HSI12033V00.HI', 'HSI22033V00.HI', 'HSI02290V00.HI']) {
+    await hub.activate({ asset, assetType: 'index', assetView: 'materials' });
+    await hub.loadPreviewKline(asset);
+    await hub.loadWatchlistQuotes([asset]);
+    assert.equal(hub.state.symbol, asset);
+    assert.match(hub.state.data.errors.kline, /仅有指数目录/);
+  }
+  assert.deepEqual(calls, []);
+});

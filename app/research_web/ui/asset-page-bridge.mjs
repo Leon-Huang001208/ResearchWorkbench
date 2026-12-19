@@ -6,7 +6,7 @@
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
 import { indexQuoteSession, quoteBarContext, overseasMarket } from './asset-format.mjs';
-import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, hsiPriceSymbol, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -509,20 +509,24 @@ export function createAssetPageBridge({
     const sym = normalizeAssetSymbol(asset);
     if (!sym) return false;
     const removingHK = remove && watchlistId && /^\d{1,5}\.HK$/.test(sym);
-    const conflictMessage = '该港股在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。';
+    const removingIndex = remove && watchlistId && Boolean(hsiPriceSymbol(sym));
+    const subject = removingIndex ? '指数' : '港股';
+    const conflictMessage = `该${subject}在本组有多条记录，请打开自选列表的「板块管理」，按原代码移除。`;
     try {
       if (remove && watchlistId) {
         let key = sym;
-        if (removingHK) {
+        if (removingHK || removingIndex) {
           const group = personalState.watchlists.find(list => list.id === watchlistId);
-          const matches = group?.items?.filter(item => watchlistSymbol(item) === sym) || [];
+          const matches = group?.items?.filter(item => (removingIndex ? hsiPriceSymbol(item?.asset) : watchlistSymbol(item)) === sym) || [];
           if (matches.length > 1) {
             notify?.(conflictMessage);
             return false;
           }
           const item = matches[0];
-          if (personalAccount !== currentAccount() || item?.asset_type !== 'stock' || !/^(?!0+\.)\d{1,5}\.HK$/i.test(item.asset)) {
-            notify?.('无法确认该港股的自选记录，请刷新后到「板块管理」核对。');
+          const valid = removingIndex ? item?.asset_type === 'index'
+            : item?.asset_type === 'stock' && /^(?!0+\.)\d{1,5}\.HK$/i.test(item.asset);
+          if (personalAccount !== currentAccount() || !valid) {
+            notify?.(`无法确认该${subject}的自选记录，请刷新后到「板块管理」核对。`);
             return false;
           }
           key = item.asset;
@@ -547,7 +551,7 @@ export function createAssetPageBridge({
       return true;
     } catch (err) {
       safeLog?.('asset_pinned_watchlist_toggle_failed', { status: err?.code || 'failed' });
-      if (removingHK && err?.status === 409) notify?.(conflictMessage);
+      if ((removingHK || removingIndex) && err?.status === 409) notify?.(conflictMessage);
       if (!remove && err?.status === 409) notify?.('该组已有相同代码，请到「板块管理」核对证券类型。');
       return false;
     }
@@ -603,9 +607,9 @@ export function createAssetPageBridge({
     return personalState.watchlists.map(list => {
       if (!Array.isArray(list?.items)) return list;
       const items = list.items.map(item => {
-        if (item?.asset_type !== 'stock') return item;
-        const key = String(item.asset || item.symbol || '').trim();
-        if (!/^(?!0+\.)\d{1,5}\.HK$/i.test(key)) return item;
+        const key = String(item?.asset || item?.symbol || '').trim();
+        const hkStock = item?.asset_type === 'stock' && /^(?!0+\.)\d{1,5}\.HK$/i.test(key);
+        if (!hkStock && !(item?.asset_type === 'index' && hsiPriceSymbol(key))) return item;
         const asset = watchlistSymbol(item);
         return asset === item.asset ? item : { ...item, asset };
       });

@@ -207,9 +207,23 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
   }));
 }
 
+// Only verified price indices from overseas_indices.HSI_PRICE_CODES have quote aliases.
+const hsiPriceAliases = new Map([
+  ['HSI02033V00.HI', 'HSHYLV.HI'], ['HSI02053V00.HI', 'HSMCHYI.HI'],
+  ['HSI02055V00.HI', 'HSSCHKY.HI'], ['HSI02222V00.HI', 'HSIT.HI'],
+  ['HSI02223V00.HI', 'HSITI.HI'], ['HSI02238V00.HI', 'HSSEHDE.HI'],
+  ['HSI02288V00.HI', 'HSCEISC.HI'], ['HSI02289V00.HI', 'HSTECHSC.HI'],
+]);
+const hsiPrices = new Set(hsiPriceAliases.values());
+export function hsiPriceSymbol(code) {
+  const key = String(code || '').trim().toUpperCase();
+  return hsiPriceAliases.get(key) || (hsiPrices.has(key) ? key : '');
+}
+
 export function normalizeAssetSymbol(raw) {
   const text = String(raw || '').normalize('NFKC').trim().toUpperCase();
   if (!text) return '';
+  if (hsiPriceAliases.has(text)) return hsiPriceAliases.get(text);
   if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
   if (text === 'US.NDX' || text === 'NDX') return 'NDX.GI';
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
@@ -228,7 +242,7 @@ export function normalizeAssetSymbol(raw) {
 
 export function watchlistSymbol(item) {
   const code = String(item?.asset || item?.symbol || '').trim().toUpperCase();
-  if ((item?.asset_type || item?.assetType) !== 'index' && (code === 'NDX' || code === 'US.NDX')) return code;
+  if ((item?.asset_type || item?.assetType || item?.storedAssetType) !== 'index' && (code === 'NDX' || code === 'US.NDX' || hsiPriceSymbol(code))) return code;
   return normalizeAssetSymbol(code);
 }
 
@@ -242,6 +256,7 @@ export function watchlistEditKey(item) {
 // Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.
 export function watchlistNavigationSymbol(item) {
   const symbol = watchlistSymbol(item);
+  if (hsiPriceSymbol(symbol) && (item?.asset_type || item?.assetType || item?.storedAssetType) !== 'index') return '';
   return symbol === 'NDX' || symbol === 'US.NDX' ? '' : symbol;
 }
 
@@ -417,12 +432,12 @@ function indexQuoteFields(symbol, row) {
 
 const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
 
-// The Composite, Nasdaq-100 and its total-return variant are distinct series.
-const nasdaqSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI']);
+// Never mix the price index with a different index or return series.
+const strictIndexSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI', ...hsiPrices]);
 function indexRowKeys(row) {
   if ([row?.asset_type, row?.assetType].some(type => type && String(type).trim().toLowerCase() !== 'index')) return [];
   const keys = [row?.index_id, row?.asset, row?.code, row?.symbol].map(normalizeAssetSymbol).filter(Boolean);
-  if (keys.some(key => nasdaqSeries.has(key)) && new Set(keys).size > 1) return [];
+  if (keys.some(key => strictIndexSeries.has(key)) && new Set(keys).size > 1) return [];
   return keys;
 }
 
@@ -441,7 +456,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   const indexMarket = detectAssetType(symbol) === 'index' && overseasMarket(symbol);
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
-    if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
+    if (strictIndexSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     // Daily bars already carry the exchange day. Validate without shifting its timezone.
@@ -455,7 +470,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
-      asset: nasdaqSeries.has(symbol) ? symbol : row.asset || symbol,
+      asset: strictIndexSeries.has(symbol) ? symbol : row.asset || symbol,
       date,
       open,
       high,
