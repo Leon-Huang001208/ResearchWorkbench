@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.research_web import asset_gj_directory as gj
 from app.research_web.asset_directory import TTL, AssetDirectory
 from app.research_web.asset_global_directory import MarketDirectory, search_gj_assets
+from app.research_web.asset_hsi_regions import REGIONAL
 from app.research_web.asset_official_indices import OfficialIndices, parse_directory
 from app.research_web.asset_routes import router
 from app.research_web.datahub.contracts import BusinessQuery
@@ -626,6 +627,8 @@ def test_route_market_filter_and_conflict(account):
         url = "/api/research/assets/search"
         assert client.get(url, params={"q": "BABA.US", "market": "HK"}).status_code == 422
         assert client.get(url, params={"market": "XX"}).status_code == 422
+        assert client.get(url, params={"q": "a" * 121}).status_code == 422
+        assert client.get(url, params={"q": "a" * 120, "asset_type": "index"}).status_code == 200
         resp = client.get(url, params={"market": "US", "asset_type": "index", "q": "标普 500"})
         assert resp.json()["items"][0]["asset"] == "SP500"
 
@@ -775,8 +778,54 @@ async def test_gj_rejects_corrupt_delisting_counts_on_disk(account, excluded):
         await asyncio.gather(directory.close(), part.close(), cold.close())
 
 
+REGIONAL_SCOPES = (
+    (("01041.00", "11041.00", "21041.00"), ("HK",)),
+    (("01044.00",), ("HK",)),
+    (("01045.00", "11045.00", "21045.00"), ("HK",)),
+    (("01047.00", "11047.00", "21047.00"), ("HK",)),
+    (("02000.00", "12000.00", "22000.00"), ("HK",)),
+    (("02005.00", "12005.00", "22005.00"), ("HK",)),
+    (("02013.00", "12013.00", "22013.00"), ("HK",)),
+    (("02024.00", "12024.00", "22024.00"), ("HK",)),
+    (("02073.00", "12073.00", "22073.00"), ("HK",)),
+    (("02081.00", "12081.00", "22081.00"), ("HK",)),
+    (("02086.00", "12086.00", "22086.00"), ("HK",)),
+    (("02089.00", "12089.00", "22089.00"), ("HK",)),
+    (("02094.00", "12094.00", "22094.00"), ("HK",)),
+    (("02113.00", "12113.00", "22113.00"), ("HK",)),
+    (("02114.00", "12114.00", "22114.00"), ("HK",)),
+    (("02121.00", "12121.00", "22121.00"), ("HK",)),
+    (("02136.00", "12136.00", "22136.00"), ("HK",)),
+    (("02137.00", "12137.00", "22137.00"), ("HK",)),
+    (("02162.00", "12162.00", "22162.00"), ("HK",)),
+    (("02165.00", "12165.00", "22165.00"), ("HK",)),
+    (("02168.00",), ("HK",)),
+    (("02169.00",), ("HK",)),
+    (("02192.00",), ("HK",)),
+    (("02272.00", "12272.00", "22272.00"), ("HK",)),
+    (("02273.00", "12273.00", "22273.00"), ("HK",)),
+    (("02274.00", "12274.00", "22274.00"), ("HK",)),
+    (("02282.00", "12282.00", "22282.00"), ("HK",)),
+    (("03100.00", "13100.00", "23100.00"), ("HK", "US")),
+    (("03101.00", "13101.00", "23101.00"), ("HK", "US")),
+    (("03102.00", "13102.00", "23102.00"), ("HK", "US")),
+    (("03103.00", "13103.00", "23103.00"), ("HK", "US")),
+    (("03104.00", "13104.00", "23104.00"), ("HK", "US")),
+    (("03105.00", "13105.00", "23105.00"), ("HK", "US")),
+    (("03106.00", "13106.00", "23106.00"), ("HK", "US")),
+    (("03107.00", "13107.00", "23107.00"), ("HK", "US")),
+    (("03108.00", "13108.00", "23108.00"), ("HK", "US")),
+    (("03109.00", "13109.00", "23109.00"), ("HK", "US")),
+    (("03110.00", "13110.00", "23110.00"), ("US",)),
+    (("03400.00",), ("HK",)),
+    (("03401.00",), ("HK",)),
+    (("03402.00",), ("HK",)),
+    (("03403.00",), ("HK",)),
+)
+
+
 def _official_sample(market):
-    if market == "HK":
+    if market in ("HK", "HS"):
         rows = [
             {
                 "indexCode": code,
@@ -787,6 +836,17 @@ def _official_sample(market):
             for code in ("00001.00", "00011.00", "00014.00", "02083.00", "00001.01")
         ]
         rows.append(dict(rows[0], regionId="crossmarket"))
+        rows.extend(
+            {
+                "indexCode": code,
+                "indexName": identity.name,
+                "indexShortName": identity.short,
+                "indexType": identity.version,
+                "indexSeriesCode": identity.series,
+                "regionId": identity.region,
+            }
+            for code, identity in REGIONAL.items()
+        )
         return json.dumps({"code": "0", "data": rows}).encode()
     from openpyxl import Workbook
 
@@ -854,6 +914,238 @@ async def test_business_official_index_search_matches_web(account, monkeypatch):
     result = await search_gj_assets(query, connections=conn)
     assert not result.pagination_complete
     assert any(code.startswith("HK.official:") for code in result.limitations)
+
+
+@pytest.mark.asyncio
+async def test_regional_index_search(account):
+    directory, conn = account
+    directory.search(".HSID", asset_type="index")
+    await directory.wait()
+    scopes = {code: markets for codes, markets in REGIONAL_SCOPES for code in codes}
+    assert set(REGIONAL) == set(scopes) and len(scopes) == 110
+    for market, count in (("ALL", 110), ("HK", 107), ("US", 33)):
+        result = directory.search(".HSID", 1, market=market, asset_type="index")
+        assert result["matched_count"] == count and len(result["items"]) == 1
+        assert result["directories"]["HS.official"]["total_count"] == count
+    for word in ("dummy", "totalreturn"):
+        assert not directory.search(word, asset_type="index")["items"]
+    assert not directory.search("HSUST", asset_type="stock")["items"]
+    assert REGIONAL["11047.00"].short == "HSCMS TRI" and REGIONAL["01047.00"].short == "HSMHSUS"
+    assert REGIONAL["13100.00"].series == REGIONAL["23100.00"].series == "dummy"
+    for codes, markets in REGIONAL_SCOPES:
+        for code, version in zip(codes, ("PI", "TRI_Grs", "TRI_Net"), strict=False):
+            assert REGIONAL[code].family == codes[0] and REGIONAL[code].version == version
+    for code, markets in scopes.items():
+        region = "overseas" if markets == ("US",) else "cross"
+        short, version = REGIONAL[code].short, REGIONAL[code].version
+        asset = "HSI" + code.replace(".", "V") + ".HSID"
+        row = directory.search(asset)["items"][0]
+        assert row["official_code"] == code and row["index_type"] == version
+        assert row["region_id"] == region and row["directory_only"] == (code not in MAPPED)
+        canonical = MAPPED[code][0] + ".HI" if code in MAPPED else asset
+        assert row["asset"] == canonical
+        assert not {"exchange", "provider_code", "currency", "source_symbol"}.intersection(row)
+        for text in (short, code, row["name"]):
+            assert directory.search(text, 1)["items"] == [row]
+        for market in ("HK", "US", "ALL"):
+            allowed = market == "ALL" or market in markets
+            assert row["search_markets"] == list(markets)
+            assert directory.search(asset, market=market)["items"] == ([row] if allowed else [])
+            if code in MAPPED:
+                assert directory.search(canonical, market=market)["items"] == (
+                    [row] if allowed else []
+                )
+        assert not directory.search(code, market="CN", asset_type="index")["items"]
+    params = {"market": "ALL", "query": "HSUST", "asset_type": "index"}
+    query = BusinessQuery(capability="search_assets", source=gj.SOURCE, parameters=params)
+    result = await search_gj_assets(query, connections=conn)
+    assert result.rows == directory.search(**params)["items"]
+    assert result.provider_total == 3 and result.pagination_complete
+    conn.configured = False
+    denied = await search_gj_assets(query, connections=conn)
+    assert not denied.rows and denied.limitations == ["asset_directory_unauthorized"]
+    await directory.close()
+
+
+MAPPED = {
+    "03101.00": ("HSUST", "hiHSUST"),
+    "03102.00": ("HSUSB", "hiHSUSB"),
+    "02094.00": ("HSSSHTS", "hiHSSSHTS"),
+    "02162.00": ("SCCEA", "hiSCCEA"),
+    "03100.00": ("HSCNE", "hiHSCNE"),
+    "01041.00": ("AHXAH", "hiAHXAH"),
+}
+
+
+def test_regional_price_sources():
+    from app.research_web.asset_global_directory import _merge
+    from app.research_web.datahub.overseas_indices import gj_index_code
+    from app.research_web.datahub.providers import ProviderError
+    from app.research_web.datahub.task_contracts import business_query
+
+    official = {
+        "HS.official": {"items": parse_directory("HS", _official_sample("HS")), "status": "ready"}
+    }
+    for code, (symbol, native) in MAPPED.items():
+        canonical = symbol + ".HI"
+        _, query = business_query(
+            "search_assets",
+            {"request_id": "r", "asset_type": "index", "market": "US", "query": canonical},
+        )
+        assert query.source == gj.SOURCE
+        raw = {
+            "SYMBOL_CODE": symbol,
+            "INDEX_CODE": native,
+            "INCOME_PROCESSING_METHOD": 651001001,
+            "PUBLISHER": "恒生指数有限公司",
+            "EXPIRE_DATE": None,
+        }
+        assert gj_index_code(canonical, [raw]) == gj_index_code(native, [raw]) == native
+        for rows in (
+            [],
+            [raw, raw],
+            [dict(raw, SYMBOL_CODE="OTHER")],
+            [dict(raw, INDEX_CODE=native + "N")],
+            [dict(raw, INCOME_PROCESSING_METHOD="651001002")],
+            [dict(raw, EXPIRE_DATE="20261201")],
+            [dict(raw, PUBLISHER="OTHER")],
+        ):
+            with pytest.raises(ProviderError):
+                gj_index_code(canonical, rows)
+        row = {
+            "asset": canonical,
+            "code": symbol,
+            "market": "HK",
+            "asset_type": "index",
+            "provider": gj.SOURCE,
+            "provider_code": native,
+            "publisher": raw["PUBLISHER"],
+            "return_basis_code": "651001001",
+            "aliases": [native],
+            "name": "价格" + symbol,
+            "pinyin_abbr": "",
+            "directory_only": True,
+        }
+        vendor = {"HK.index": {"items": [row], "status": "ready"}}
+        legacy = "HSI" + code.replace(".", "V") + ".HSID"
+        for sources in (vendor, {**official, **vendor}, {**vendor, **official}):
+            for text in (canonical, legacy, code, REGIONAL[code].name, row["name"]):
+                hits = _merge(text, 10, ["HK.index"], sources)["items"]
+                assert [x["asset"] for x in hits].count(canonical) == 1
+                assert hits[0]["provider_code"] == native and not hits[0]["directory_only"]
+                assert hits[0]["index_type"] == "PI" and hits[0]["search_markets"] == list(
+                    REGIONAL[code].markets
+                )
+        row["provider_code"] += "N"
+        hits = _merge(canonical, 10, ["HK.index"], {**vendor, **official})["items"]
+        assert [x["provider"] for x in hits] == ["hang_seng_indexes"]
+
+
+def test_regional_contract_routes_only_search():
+    from app.research_web.datahub.task_contracts import business_query
+
+    asset = "HSI03101V00.HSID"
+    params = {"request_id": "r", "query": asset, "asset_type": "index", "market": "ALL"}
+    for market in ("HK", "US", "ALL"):
+        _, query = business_query("search_assets", dict(params, market=market))
+        assert query.source == gj.SOURCE and query.parameters["query"] == asset
+    for invalid in (
+        {"market": "CN"},
+        {"asset_type": "stock"},
+        {"asset_type": "options"},
+        {"asset_type": "all", "exchange": "ALL"},
+        {"asset_type": "all", "board": "main"},
+    ):
+        with pytest.raises(ValueError):
+            business_query("search_assets", {**params, **invalid})
+    for tool in ("quote", "profile", "kline", "constituents"):
+        for field in ("windcode", "index"):
+            with pytest.raises(ValueError):
+                business_query("get_index_" + tool, {"request_id": "r", field: asset})
+    for batch in (
+        {"assets": ["000300.SH", asset]},
+        {"windcode": "000300.SH", "indexes": [asset.lower()]},
+        {"windcode": "000300.SH", "indexes": asset},
+    ):
+        with pytest.raises(ValueError, match="directory_only_index"):
+            business_query("get_index_quote", {"request_id": "r", **batch})
+
+
+def test_regional_identity_isolated():
+    original = json.loads(_official_sample("HK"))
+    rows = original["data"]
+    original_row = next(row for row in rows if row["indexCode"] == "13105.00")
+    remaining = [row for row in rows if row is not original_row]
+    cases = [remaining, rows + [original_row]]
+    for patch in (
+        {"regionId": "hongkong"},
+        {"indexType": "PI"},
+        {"indexShortName": "HSUST"},
+        {"indexSeriesCode": "hsush"},
+        {"indexName": "Renamed before confirmation"},
+    ):
+        cases.append(remaining + [dict(original_row, **patch)])
+    for case in cases:
+        broken = json.dumps(dict(original, data=case))
+        assert {x["code"] for x in parse_directory("HS", broken)} == set(REGIONAL) - {
+            "03105.00",
+            "13105.00",
+            "23105.00",
+        }
+        assert len(parse_directory("HK", broken)) == 5
+
+
+@pytest.mark.asyncio
+async def test_regional_partial_scoped(account, monkeypatch):
+    directory, conn = account
+    sample = json.loads(_official_sample("HS"))
+    sample["data"] = [r for r in sample["data"] if r["indexCode"] != "03403.00"]
+
+    async def load(part):
+        return {
+            "items": parse_directory(
+                part.market,
+                json.dumps(sample) if part.market == "HS" else _official_sample(part.market),
+            )
+        }
+
+    monkeypatch.setattr(OfficialIndices, "_load", load)
+    asset = "HSI03101V00.HSID"
+    directory.search(asset)
+    await directory.wait()
+    assert directory.search(asset, market="US")["complete"]
+    hk = directory.search(asset, market="HK")
+    assert hk["items"] and not hk["complete"] and hk["limitations"] == ["HS.official:partial"]
+    assert not directory.search("HSI03403V00.HSID")["items"]
+    query = BusinessQuery(
+        capability="search_assets",
+        source=gj.SOURCE,
+        parameters={"query": asset, "market": "HK", "asset_type": "index"},
+    )
+    result = await search_gj_assets(query, connections=conn)
+    assert (
+        result.status == "partial" and not result.pagination_complete and result.rows == hk["items"]
+    )
+    await directory.close()
+
+
+@pytest.mark.asyncio
+async def test_regional_single_request(tmp_path, monkeypatch):
+    requests = []
+
+    async def download(part):
+        requests.append(part.market)
+        return _official_sample("HK")
+
+    monkeypatch.setattr(OfficialIndices, "_download", download)
+    hk = OfficialIndices(tmp_path, "HK")
+    regional = OfficialIndices(tmp_path, "HS", shared=hk)
+    hk.snapshot()
+    regional.snapshot()
+    await asyncio.gather(hk.wait(), regional.wait())
+    assert requests == ["HK"]
+    assert hk.snapshot()["total_count"] == 5 and regional.snapshot()["total_count"] == 110
+    await asyncio.gather(hk.close(), regional.close())
 
 
 def test_official_metadata_requires_exact_identity():

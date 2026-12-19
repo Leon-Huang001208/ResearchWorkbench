@@ -1,5 +1,5 @@
 import { comparableIndexBars, quoteBarContext, formatAssetPrice, overseasMarket, reportedNumber } from './asset-format.mjs';
-import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
+import { detectAssetType, isRegionalIndex, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
   orderedProjects,
@@ -1128,7 +1128,7 @@ function buildTerminalSnapshot({
   }
 
   const symUpper = String(symbol || '').toUpperCase();
-  const marketStamp = symUpper.endsWith('.SH')
+  const marketStamp = profile?.directoryLabel || (symUpper.endsWith('.SH')
     ? 'SSE CNY'
     : symUpper.endsWith('.SZ')
       ? 'SZSE CNY'
@@ -1138,7 +1138,7 @@ function buildTerminalSnapshot({
           ? `HKEX ${quote?.currency || '币种待核'}`
           : symUpper.endsWith('.US')
             ? `US ${quote?.currency || '币种待核'}`
-            : '';
+            : '');
 
   return {
     symbol,
@@ -1705,17 +1705,18 @@ export function assetWorkspaceModel({
       const sym = watchlistSymbol(w);
       const editKey = watchlistEditKey(w);
       const unavailable = sym && !watchlistNavigationSymbol(w);
-      const live = sym && !unavailable ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
+      const regional = isRegionalIndex(sym);
+      const live = sym && !regional && !unavailable ? assetDataHubState?.watchlistQuotes?.[sym] || null : null;
       const overseas = overseasMarket(sym);
       const overseasIndex = overseas && detectAssetType(sym) === 'index';
-      const closeVal = toFiniteNum(live?.close ?? live?.price ?? w?.price);
+      const closeVal = toFiniteNum(live?.close ?? live?.price ?? (regional ? null : w?.price));
       const ycloseVal = toFiniteNum(live?.yclose ?? live?.prev_close);
       const openVal = toFiniteNum(live?.open);
       const highVal = toFiniteNum(live?.high);
       const lowVal = toFiniteNum(live?.low);
       const volVal = toFiniteNum(live?.vol ?? live?.volume);
       const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
-      const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex, w?.change_pct);
+      const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex, regional ? null : w?.change_pct);
       const ampVal =
         highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
           ? ((highVal - lowVal) / ycloseVal) * 100
@@ -1727,7 +1728,7 @@ export function assetWorkspaceModel({
         ...(w?.pinyin_abbr ? { pinyinAbbr: safeText(w.pinyin_abbr) } : {}),
         ...(unavailable ? { navigationUnavailable: '缺少市场代码，请搜索完整代码后重新添加' } : {}),
         name: safeText(live?.['简称'] || (live?.name !== sym && live?.name) || w?.name || sym),
-        quoteInfo: live && overseas
+        quoteInfo: regional ? '仅有指数目录' : live && overseas
           ? [
               overseasIndex ? '点' : null,
               live.currency || (overseasIndex ? null : '币种待核'),
@@ -1737,7 +1738,7 @@ export function assetWorkspaceModel({
             ].filter(Boolean).join(' · ')
           : undefined,
         market: safeText(w?.market),
-        price: closeVal !== null ? formatPrice(closeVal, sym) : w?.price != null ? safeText(w.price) : undefined,
+        price: closeVal !== null ? formatPrice(closeVal, sym) : !regional && w?.price != null ? safeText(w.price) : undefined,
         priceNum: closeVal,
         change: changeVal !== null ? formatSignedPrice(changeVal, sym) : undefined,
         changeNum: changeVal,
@@ -1764,7 +1765,7 @@ export function assetWorkspaceModel({
     }),
     watchlistLoading: Boolean(assetDataHubState?.watchlistLoading),
     watchlistQuotesBySymbol: Object.fromEntries(
-      Object.entries(assetDataHubState?.watchlistQuotes || {}).map(([rawSym, live]) => {
+      Object.entries(assetDataHubState?.watchlistQuotes || {}).filter(([key]) => !isRegionalIndex(normalizeAssetSymbol(key))).map(([rawSym, live]) => {
         const sym = normalizeAssetSymbol(rawSym);
         const closeVal = toFiniteNum(live?.close ?? live?.price);
         const ycloseVal = toFiniteNum(live?.yclose ?? live?.prev_close);

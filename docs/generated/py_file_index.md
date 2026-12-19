@@ -3227,6 +3227,7 @@ Imports:
 - `__future__`
 - `asset_directory`
 - `asset_gj_directory`
+- `asset_hsi_regions`
 - `asset_official_indices`
 - `asyncio`
 - `copy`
@@ -3245,6 +3246,8 @@ Classes:
 Functions:
 - `_public_indices`
 - `_selected`
+- `_official_keys`
+- `_regional_snapshot`
 - `_merge`
 - `_search_snapshots`
 - `search_gj_assets`
@@ -3310,6 +3313,18 @@ Classes:
 
 Functions:
 - `digest`
+
+
+## `app/research_web/asset_hsi_regions.py`
+
+Module docstring:
+> Publisher identities checked against the sources in docs/overseas-indices.md.
+
+Imports:
+- `typing`
+
+Classes:
+- `RegionalIdentity`
 
 
 ## `app/research_web/asset_indicator_preferences.py`
@@ -3401,7 +3416,9 @@ Module docstring:
 Imports:
 - `__future__`
 - `asset_directory`
+- `asset_hsi_regions`
 - `asyncio`
+- `core.observability`
 - `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
@@ -3414,9 +3431,10 @@ Imports:
 Classes:
 - `OfficialIndices`
   - Reuse the account's background refresh, TTL, stale status and redacted load errors.
-  - methods: __init__, _scope, _restore, _persist, validate_items, _load
+  - methods: __init__, _scope, _restore, _persist, validate_items, _download, _load
 
 Functions:
+- `_regional_items`
 - `_records`
 - `parse_directory`
 
@@ -7026,6 +7044,7 @@ Imports:
 - `datetime`
 - `domains`
 - `json`
+- `overseas_index_identity`
 - `pathlib`
 - `providers`
 - `public_data`

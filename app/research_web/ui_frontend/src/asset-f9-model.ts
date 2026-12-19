@@ -1113,11 +1113,12 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
       }
     }
   } else if (assetType === 'index') {
+    if (profile?.directoryLabel) profileRows.push({ label: '恒生目录', value: String(profile.directoryLabel) });
     if (quote?.market) profileRows.push({ label: '所属市场', value: String(quote.market) });
     if (quote?.currency) profileRows.push({ label: '计价币种', value: String(quote.currency) });
     if (quote?.publisher) profileRows.push({ label: '发布机构', value: String(quote.publisher) });
     const indexProvider = overseas ? provider : dh?.klineMeta?.provider;
-    if (indexProvider) profileRows.push({ label: '行情来源', value: indexProvider });
+    if (indexProvider) profileRows.push({ label: '行情来源', value: profile?.directoryDetails && indexProvider === 'ext_gjresearch' ? '国金研究' : indexProvider });
     if (klineRows.length) profileRows.push({ label: '已加载区间', value: `${klineRows[0].date} ~ ${klineRows[klineRows.length - 1].date}（${klineRows.length} 交易日）` });
   } else if (assetType === 'stock') {
     if (/\.(HK|US)$/i.test(symbol)) {
