@@ -11,6 +11,7 @@ import {
   notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
+import { SmartUpdateModal, TemplateBindingsModal } from './ReportBindingUpdateModals';
 import type { ReportProjectSummary } from './workspace-types';
 import {
   reportRequest,
@@ -97,6 +98,10 @@ export function ReportTemplateLibrary({
   const [inspectItem, setInspectItem] = useState<SmartTemplateItem | null>(null);
   const [editSections, setEditSections] = useState<SmartTemplateSection[]>([]);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Phase 2C: binding confirmation & smart update modals
+  const [bindingTarget, setBindingTarget] = useState<SmartTemplateItem | null>(null);
+  const [updateTarget, setUpdateTarget] = useState<SmartTemplateItem | null>(null);
 
   // Compose & apply modal state
   const [applyTarget, setApplyTarget] = useState<SmartTemplateItem | null>(null);
@@ -446,6 +451,12 @@ export function ReportTemplateLibrary({
                   }}
                 >
                   查看与纠正
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setBindingTarget(tpl)}>
+                  绑定确认
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setUpdateTarget(tpl)}>
+                  智能更新
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => void removeTemplate(tpl)}>
                   删除
@@ -929,6 +940,22 @@ export function ReportTemplateLibrary({
           </div>
         ) : null}
       </GlassModal>
+
+      <TemplateBindingsModal
+        base={base}
+        template={bindingTarget}
+        onClose={() => setBindingTarget(null)}
+        onSaved={() => void loadTemplates({ silent: true })}
+      />
+
+      <SmartUpdateModal
+        base={base}
+        template={updateTarget}
+        projects={availableProjects}
+        runs={runs}
+        onClose={() => setUpdateTarget(null)}
+        onCreated={onCreatedDraft}
+      />
     </div>
   );
 }

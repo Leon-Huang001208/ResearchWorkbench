@@ -971,7 +971,19 @@ def assign_agent(run_id: str, name: str, body: AgentAssignment, request: Request
         _paragraph(doc, body.object_id)
         if body.grant_id == "webhook":
             _checked_target(manager, row, body.webhook_id)
+        from . import smart_update as _smart_update
+
+        tpl_id = (row["editor"].get("creation") or {}).get("template_id") or (
+            row["editor"].get("smart_update") or {}
+        ).get("template_id")
+        active_rules = _smart_update.active_rules_for_context(
+            request,
+            workflow_id=row.get("workflow_id"),
+            template_id=str(tpl_id) if tpl_id else None,
+        )
         task = dict(body.model_dump(exclude_none=True), task_id=uuid.uuid4().hex, filename=name)
+        if active_rules:
+            task["style_rules"] = active_rules
         row["editor"]["assignment"] = task
         manager.catalog._save()
         log.info("report_agent_assigned", run_id=run_id, task_id=task["task_id"])

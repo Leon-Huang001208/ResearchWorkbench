@@ -80,8 +80,9 @@ class TemplateSlotItem(BaseModel):
     sample: str = Field(default="", max_length=8000)
     pattern: str = Field(default="", max_length=8000)
     samples: list[str] = Field(default_factory=list, max_length=6)
-    binding_status: Literal["none", "auto_bound", "suggested", "ambiguous"] = "none"
+    binding_status: Literal["none", "auto_bound", "suggested", "ambiguous", "confirmed"] = "none"
     candidates: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
+    confirmed_binding: dict[str, Any] | None = None
 
 
 class TemplateSection(BaseModel):
@@ -493,6 +494,28 @@ def analyze_documents(
             }
         )
 
+    # Identify embedded images (e.g. pasted chart screenshots) so 2C preserves originals unless confirmed
+    image_charts: list[dict[str, Any]] = []
+    media_prefix = "word/media/" if docs[0].suffix == ".docx" else "ppt/media/"
+    image_exts = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tiff", ".emf", ".wmf"}
+    for idx, part_name in enumerate(sorted(docs[0].parts), 1):
+        if not part_name.startswith(media_prefix):
+            continue
+        if Path(part_name).suffix.lower() not in image_exts:
+            continue
+        image_charts.append(
+            {
+                "id": f"img-{idx}",
+                "media_path": part_name,
+                "filename": Path(part_name).name,
+                "bytes": len(docs[0].parts[part_name]),
+                "binding_status": "image_unlinked",
+                "decision": "keep_image",
+                "confirmed_binding": None,
+                "note": "粘贴图片缺少原始数据引用，默认保留原图待关联",
+            }
+        )
+
     rules = {
         "visual": primary_visual,
         "structure": {
@@ -504,6 +527,7 @@ def analyze_documents(
         "data": {
             "workbooks": [wb.name for wb in workbooks],
             "charts": chart_bindings,
+            "image_charts": image_charts,
             "binding_counts": dict(binding_counts),
         },
         "analysis": {

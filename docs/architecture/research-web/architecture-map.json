@@ -6385,6 +6385,55 @@
       "prefix": "/api/research"
     },
     {
+      "method": "PATCH",
+      "path": "/api/research/report-templates/{template_id}/bindings",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/{template_id}/bindings",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-templates/{template_id}/smart-update",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/{template_id}/smart-update",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/smart-update/apply-item",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/smart-update/apply-item",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-style-rules",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-style-rules",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-style-rules",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-style-rules",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/report-style-rules/{rule_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-style-rules/{rule_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/report-style-rules/{rule_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-style-rules/{rule_id}",
+      "prefix": "/api/research"
+    },
+    {
       "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
