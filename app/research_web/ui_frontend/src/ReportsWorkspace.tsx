@@ -24,6 +24,10 @@ import {
   RunKnowledgeIngestSection,
   WorkflowKnowledgePolicySection,
 } from './ReportKnowledgeInsightsPanel';
+import {
+  RunDeliveryExecutionSection,
+  WorkflowDeliveryPlansSection,
+} from './ReportDeliveryPlanPanel';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -3517,6 +3521,8 @@ function ProductionTab({
 
       <RunKnowledgeIngestSection runId={run.id} />
 
+      <RunDeliveryExecutionSection runId={run.id} workflowId={detail.id} />
+
       <details
         className="report-original-evidence"
         onToggle={(e) => {
@@ -4180,6 +4186,8 @@ function ConfigurationTab({
         <WorkflowAccessPolicySection workflowId={detail.id} />
 
         <WorkflowKnowledgePolicySection workflowId={detail.id} />
+
+        <WorkflowDeliveryPlansSection workflowId={detail.id} />
 
         <div className="rwb-rep-subblock">
           <header className="rwb-rep-pane-head">
