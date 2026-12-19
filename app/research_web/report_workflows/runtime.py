@@ -1225,9 +1225,15 @@ class ReportWorkflowRuntime:
     async def cancel(self, run_id: str) -> dict:
         run = self._run(run_id)
         if run.get("execution_mode") == "external_harness":
-            if run.get("status") not in {"dispatched", "running", "revision_requested"}:
-                raise WorkflowError("报告运行已结束", "run_not_active", 409)
-            updated = self._update_run(run_id, status="cancelled", delivery_status="incomplete")
+            with self.catalog._exclusive():
+                run = self._run(run_id)
+                if run.get("status") not in {"dispatched", "running", "revision_requested"}:
+                    raise WorkflowError("报告运行已结束", "run_not_active", 409)
+                updates = {"status": "cancelled", "delivery_status": "incomplete"}
+                if run.get("editor"):
+                    run["editor"].pop("assignment", None)
+                    updates["editor"] = run["editor"]
+                updated = self._update_run(run_id, **updates)
             return self.public_run(updated)
         if run["status"] not in ACTIVE:
             raise WorkflowError("报告运行已结束", "run_not_active", 409)

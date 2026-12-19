@@ -1,5 +1,6 @@
 export interface Revision {
   sha: string;
+  task_id?: string;
   origin: string;
   at: number;
   workbook?: string;
@@ -7,6 +8,16 @@ export interface Revision {
   objects?: string[];
   matched?: number;
   missing?: number;
+}
+
+export interface Assignment {
+  sent?: boolean;
+  task_id: string;
+  filename: string;
+  revision: string;
+  object_id: string;
+  instruction: string;
+  grant_id: string;
 }
 
 export interface Period {
@@ -20,6 +31,7 @@ export interface Period {
   notes: string;
   artifacts: string[];
   editor?: {
+    assignment?: Assignment;
     source?: string;
     versions: Record<string, Revision[]>;
     reviews: Array<{ at: number; decision: string; notes: string }>;
@@ -41,6 +53,7 @@ export interface ReportObject {
 }
 
 export interface DraftFile {
+  webhook?: {host: string; id: string} | null;
   revision: string;
   run: Period;
   items: ReportObject[];
@@ -64,15 +77,16 @@ export async function reportRequest<T>(url: string, options: RequestInit = {}): 
   headers.set('Accept', 'application/json');
   const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
   if (user) headers.set('X-RWB-Page-User', user);
-  if (options.body) {
+  if (options.body || options.method === 'DELETE') {
     headers.set('X-Research-User-Action', '?1');
     if (!(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   }
   const response = await fetch(url, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
   const result = await response.json();
   if (!response.ok) {
-    throw new Error(result.error?.message || result.message || (typeof result.detail === 'string' && result.detail) ||
+    const error = new Error(result.error?.message || result.message || (typeof result.detail === 'string' && result.detail) ||
       (response.status === 409 ? '稿件版本已变化，请重新核对' : '报告请求失败，HTTP ' + response.status));
+    throw Object.assign(error, {code: result.error?.code});
   }
   return result;
 }

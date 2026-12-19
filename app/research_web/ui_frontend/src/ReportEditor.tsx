@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Select, StateView, StatusBanner } from './components';
 import { ReportOfficeSync } from './ReportOfficeSync';
-import { hasOfficeChangesSince, reportRequest, type DraftFile, type Period } from './report-editor-api';
+import { hasOfficeChangesSince, reportRequest, type Assignment, type DraftFile, type Period } from './report-editor-api';
+
+interface Connection {
+  id: string;
+  label: string;
+  revoked: boolean;
+  expires_at: number | null;
+}
 
 interface Change {
   id: string;
@@ -10,7 +17,6 @@ interface Change {
   size?: number;
   after?: number;
   align?: string;
-  agent?: boolean;
 }
 
 function SeriesPreview({ data }: {data: number[]}) {
@@ -41,14 +47,15 @@ function SeriesPreview({ data }: {data: number[]}) {
 
 const pageSize = 60;
 const origins: Record<string, string> = {
-  history: '历史报告', template: '项目模板', office: 'Office 回传', web: '网页编辑', agent: '采纳 Agent 建议',
+  history: '历史报告', template: '项目模板', office: 'Office 回传', web: '网页编辑', agent: '采纳 Agent 建议', harness: '外部 Agent 改稿',
 };
 
 export function ReportEditor({ initial, api, title }: {initial: Period; api: string; title: string}) {
   const [run, setRun] = useState(initial);
   const versions = run.editor!.versions;
   const filenames = Object.keys(versions);
-  const [filename, setFilename] = useState(filenames[0]);
+  const [filename, setFilename] = useState(() => initial.editor?.assignment?.filename
+    || filenames.find(name => /\.(docx|pptx)$/i.test(name)) || filenames[0]);
   const [file, setFile] = useState<DraftFile>();
   const [group, setGroup] = useState('');
   const [search, setSearch] = useState('');
@@ -57,8 +64,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const [changes, setChanges] = useState<Record<string, Change>>({});
   const [book, setBook] = useState('');
   const [instruction, setInstruction] = useState('');
-  const [candidate, setCandidate] = useState('');
-  const [brief, setBrief] = useState<{filename: string; object: string; original: string}>();
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [connectionError, setConnectionError] = useState('');
+  const [grant, setGrant] = useState('');
+  const sending = useRef<AbortController | undefined>(undefined);
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -72,8 +81,12 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const base = api + '/report-runs/' + run.id;
   const url = base + '/editor/' + encodeURIComponent(filename);
   const count = Object.keys(changes).length;
-  const locked = run.final === 'finalized' || run.final === 'invalidated';
-  const frozen = locked || busy || syncing || !!collision;
+  const pendingRevision = count ? file?.revision : undefined;
+  const cancelled = run.status === 'cancelled';
+  const locked = cancelled || run.final === 'finalized' || run.final === 'invalidated';
+  const assignment = run.editor?.assignment;
+  const unsent = assignment?.grant_id === 'webhook' && !assignment.sent && !busy;
+  const frozen = locked || busy || syncing || !!collision || !!assignment;
   const history = versions[filename];
   const books = filenames.filter(name => name.toLowerCase().endsWith('.xlsx') && name !== filename);
   const workbook = book || books.find(name => name.includes('图表')) || books[0];
@@ -92,14 +105,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   }, [file, active, changes]);
   const pageCount = Math.ceil(visible.length / pageSize);
 
-  const read = useCallback(async (reset = false) => {
+  const read = useCallback(async (reset = false, editedRevision?: string) => {
     const ticket = ++loadId.current;
     const latest = await reportRequest<DraftFile>(url);
     if (ticket !== loadId.current) return;
     setRun(latest.run);
+    setError('');
+    // A pending formatting edit also carries the old text. Merge it against its original revision.
+    if (editedRevision && latest.revision !== editedRevision) {
+      setCollision(latest);
+      setResolutions({});
+      return latest;
+    }
     setFile(latest);
     setGroup(prev => !reset && latest.items.some(i => i.group === prev) ? prev : latest.items[0]?.group || '');
-    setError('');
     return latest;
   }, [url]);
 
@@ -136,8 +155,52 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
 
   useEffect(() => {
     setInstruction('');
-    setCandidate('');
   }, [active, filename]);
+
+  useEffect(() => {
+    if (locked) return;
+    const controller = new AbortController();
+    reportRequest<{items: Connection[]; allowed: boolean; dev_preview?: boolean}>(
+      api.replace(/\/research$/, '/server/me/mcp-tokens'), {signal: controller.signal},
+    ).then(result => {
+      if (!result.allowed || result.dev_preview) return;
+      setConnections(result.items.filter(item => !item.revoked && (!item.expires_at || item.expires_at * 1000 > Date.now())));
+    }).catch(() => {
+      if (!controller.signal.aborted) setConnectionError('无法读取个人 MCP 连接');
+    });
+    return () => controller.abort();
+  }, [api, locked]);
+
+  useEffect(() => { setGrant(''); }, [file?.webhook?.id]);
+
+  useEffect(() => {
+    if (!assignment || busy || collision) return;
+    let stopped = false;
+    let timer: number;
+    async function check(task: Assignment) {
+      try {
+        const latest = await reportRequest<Pick<Period, 'editor'>>(base);
+        if (stopped) return;
+        if (latest.editor?.assignment?.task_id !== task.task_id) {
+          const updated = await read(false, pendingRevision);
+          if (!updated || stopped) return;
+          const saved = updated.run.editor?.versions[task.filename]?.some(v => v.task_id === task.task_id);
+          setNotice(saved ? 'Agent 已写入草稿 · ' + task.filename : '任务已结束，请核对最新版');
+          if (saved) setInstruction('');
+          return;
+        }
+        if (latest.editor?.assignment?.sent && !task.sent) {
+          setRun(previous => ({...previous, editor: {...previous.editor!, assignment: {...task, sent: true}}}));
+          return;
+        }
+      } catch (err) {
+        if (!stopped) setError((err as Error).message);
+      }
+      if (!stopped) timer = window.setTimeout(() => check(task), 3000);
+    }
+    void check(assignment);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [assignment, base, busy, collision, pendingRevision, read]);
 
   async function perform(action: () => Promise<unknown>) {
     if (busy || syncing) return;
@@ -164,8 +227,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     try {
       const response = await reportRequest<{run: Period; matched?: number; missing?: number}>(url, {
         method: 'PATCH', body: JSON.stringify({
-          revision: file.revision, edits: edits.map(({agent, ...edit}) => edit),
-          origin: edits.some(edit => edit.agent) ? 'agent' : 'web',
+          revision: file.revision, edits, origin: 'web',
           ...(refresh ? { workbook, workbook_revision: versions[workbook].at(-1)?.sha } : {}),
         }),
       });
@@ -209,20 +271,55 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     setNotice(submit ? '已提交审阅' : decision === 'approve' ? '已定稿，可下载交付文件' : '已退回本期修订');
   }
 
-  function openHarness() {
-    if (!current || !file || selection === undefined) return;
-    const prompt = [
-      title + ' · ' + run.period + ' · ' + filename,
-      current.group + ' · ' + current.label,
-      '版本 ' + file.revision.slice(0, 12) + ' · ' + current.id,
-      '只修改选中段落，保留事实、数字和统计口径。仅返回建议正文，供作者确认。',
-      '修改要求：' + instruction.trim(),
-      '原文：' + selection,
-    ].join('\n');
-    setBrief({filename, object: active, original: selection});
-    window.dispatchEvent(new CustomEvent('rwb:harness-open', {
-      detail: {prompt, groupId: 'strategy', statusMessage: '报告局部改稿'},
-    }));
+  async function cancelTask(task: Assignment) {
+    try {
+      await reportRequest(base + '/agent-tasks/' + task.task_id, {method: 'DELETE'});
+      setNotice('已撤销改稿任务');
+    } finally {
+      await read(false, pendingRevision);
+    }
+  }
+
+  async function rewrite() {
+    if (!file || !current || count || frozen || !grant) return;
+    if (grant === 'webhook' && !file.webhook) return;
+    const ticket = loadId.current;
+    const task = await reportRequest<Assignment>(url + '/agent', {
+      method: 'POST', body: JSON.stringify({
+        revision: file.revision, object_id: current.id, instruction: instruction.trim(), grant_id: grant,
+        webhook_id: grant === 'webhook' ? file.webhook?.id : undefined,
+      }),
+    }).catch(async err => { await read(); throw err; });
+    if (ticket !== loadId.current) return;
+    setRun({...run, editor: {...run.editor!, assignment: task}});
+    if (grant === 'webhook') await sendWebhook(task);
+  }
+
+  async function sendWebhook(task: Assignment) {
+    const controller = new AbortController();
+    sending.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 120000);
+    try {
+      await reportRequest(base + '/agent-result', {
+        method: 'POST', signal: controller.signal, body: JSON.stringify({task_id: task.task_id, grant_id: 'webhook'}),
+      });
+    } catch (err) {
+      if (!controller.signal.aborted && err instanceof Error && 'code' in err && typeof err.code === 'string') {
+        await read(false, pendingRevision);
+        if (err.code === 'report_task_sent') return;
+        throw err;
+      }
+      await cancelTask(task);
+      if (controller.signal.aborted) return;
+      setNotice('');
+      throw err;
+    } finally {
+      window.clearTimeout(timeout);
+      sending.current = undefined;
+    }
+    await read(false, pendingRevision);
+    setInstruction('');
+    setNotice('Agent 已写入草稿 · ' + task.filename);
   }
 
   const selection = current && (changes[active]?.value ?? current.value);
@@ -241,10 +338,18 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   return <div className="rwb-stack-sm">
     <header className="rwb-report-toolbar">
       <div className="rwb-action-row"><h1>{title}</h1><span>{run.period}</span>
-        <Badge tone={locked ? 'success' : 'neutral'}>{locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
+        <Badge tone={run.final === 'finalized' ? 'success' : 'neutral'}>{cancelled ? '已取消' : locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
       </div>
       <div className="rwb-action-row">
-        {count > 0 && <Button size="sm" disabled={busy} onClick={() => { setChanges({}); setCollision(undefined); }}>撤销本轮修改</Button>}
+        {count > 0 && <Button size="sm" disabled={busy} onClick={() => {
+          loadId.current++;
+          setChanges({});
+          if (collision) {
+            setFile(collision);
+            setRun(collision.run);
+            setCollision(undefined);
+          }
+        }}>撤销本轮修改</Button>}
         {!locked && <Button variant="primary" pending={busy} disabled={!count || frozen} onClick={() => perform(() => save())}>
           保存{count ? ' (' + count + ')' : ''}
         </Button>}
@@ -253,6 +358,15 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     </header>
     {error && <StatusBanner tone="danger" actions={!count && <Button onClick={() => perform(() => read())}>重试</Button>}>{error}</StatusBanner>}
     {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
+    {assignment && <StatusBanner tone="info" actions={<>
+      {unsent && <Button size="sm" onClick={() => perform(() => sendWebhook(assignment))}>继续发送</Button>}
+      <Button size="sm" disabled={busy && !sending.current}
+        onClick={() => busy ? sending.current?.abort() : perform(() => cancelTask(assignment))}>撤销任务</Button>
+    </>}>
+      {assignment.filename} · {assignment.grant_id === 'webhook'
+        ? unsent ? '改稿任务待发送至项目 Webhook' : '等待项目 Webhook 返回改稿'
+        : '等待外部 Agent 调用 get_report_edit_task 并写回，可关闭页面'}
+    </StatusBanner>}
     {run.notes && <StatusBanner tone="info">审阅意见 · {run.notes}</StatusBanner>}
     {nativeConflict && <section className="rwb-stack-sm">
       <h3>Office 已回传新版，请重新核对修改位置</h3>
@@ -303,7 +417,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     {file && <div className="rwb-report-editor">
       <aside className="rwb-stack-sm">
         <h3>文件与底稿</h3>
-        {filenames.map(name => <Button key={name} size="sm" aria-pressed={name === filename} disabled={!!count || busy || syncing || officePending}
+        {filenames.map(name => <Button key={name} size="sm" aria-pressed={name === filename} disabled={!!count || busy || syncing || officePending || !!assignment}
           onClick={() => setFilename(name)}>{name}</Button>)}
         {!locked && <>
           <input type="file" hidden accept=".xlsx" ref={upload} onChange={e => {
@@ -371,13 +485,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
               <option value="">{current.after ?? '沿用原稿'}</option>
               {[0,3,6,9,12,18,24].map(n => <option value={n} key={n}>{n}</option>)}
             </Select></label>}
-            <h3>外部 Harness Agent</h3>
-            <textarea rows={3} placeholder="修改要求" aria-label="修改要求" value={instruction} onChange={e => setInstruction(e.target.value)} />
-            <Button size="sm" variant="primary" disabled={frozen || !instruction.trim()} onClick={openHarness}>打开改稿任务单</Button>
-            {brief?.filename === filename && brief.object === active && selection !== brief.original &&
-              <small role="status">生成任务单后原文已改动，请对照当前段落再采纳。</small>}
-            <textarea rows={4} aria-label="Agent 建议" placeholder="粘贴 Agent 返回的建议" value={candidate} onChange={e => setCandidate(e.target.value)} />
-            <Button size="sm" disabled={frozen || !candidate.trim()} onClick={() => { patch(active, candidate, {agent: true}); setCandidate(''); }}>采纳建议</Button>
+            {['editing', 'revision_requested'].includes(run.status) && !assignment && <>
+              <h3>外部 Harness Agent</h3>
+              {connectionError && <small>{connectionError}</small>}
+              <Select aria-label="改稿连接" value={grant} disabled={frozen} onChange={e => setGrant(e.target.value)}>
+                <option value="">选择改稿连接</option>
+                {connections.map(item => <option key={item.id} value={item.id}>MCP · {item.label} · {item.id.slice(-6)}</option>)}
+                {file.webhook && <option value="webhook">Webhook · {file.webhook.host}</option>}
+              </Select>
+              {!file.webhook && !count && <a href={'#/reports/' + run.workflow + '?tab=configuration'}>在规范与日程中配置 Webhook</a>}
+              <textarea rows={3} maxLength={4000} disabled={frozen} placeholder="修改要求" aria-label="修改要求" value={instruction} onChange={e => setInstruction(e.target.value)} />
+              <small>{count ? '请先保存本轮修改' : '发送期次、所选段落和改稿要求，完成后自动保存新版'}</small>
+              <Button size="sm" variant="primary" disabled={frozen || !!count || !grant || !current.value.trim() || !instruction.trim()}
+                onClick={() => perform(rewrite)}>直接改稿</Button>
+            </>}
           </>}
         </section>}
         {!locked && books.length > 0 && file.items.some(i => !!i.source) && <section className="rwb-stack-sm">

@@ -11589,8 +11589,8 @@ Classes:
 - `HarnessDataHubBackend`
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
-  - Stateless Streamable HTTP MCP handler exposing DataHub + Skills via Bearer PAT.
-  - methods: __init__, _check_rate_limit, _authenticate, _call_tool, _dispatch_one, handle
+  - Stateless Streamable HTTP MCP handler for authenticated external agents.
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _report_edit, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
@@ -14705,6 +14705,10 @@ Functions:
 - `report_editor_save_edits`
 - `report_editor_upload_office`
 - `report_editor_submit`
+- `report_editor_assign_agent`
+- `report_editor_cancel_agent`
+- `report_editor_next_task`
+- `report_editor_apply_agent`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14771,6 +14775,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `contextlib`
 - `copy`
 - `core.observability`
 - `external_harness`
@@ -14778,6 +14783,7 @@ Imports:
 - `fastapi.responses`
 - `hashlib`
 - `html`
+- `httpx`
 - `json`
 - `models`
 - `office_edits`
@@ -14786,11 +14792,15 @@ Imports:
 - `re`
 - `time`
 - `typing`
+- `urllib.parse`
+- `uuid`
 
 Classes:
 - `StartDraft`
 - `Edit`
 - `Changes`
+- `AgentAssignment`
+- `AgentResult`
 
 Functions:
 - `_manager`
@@ -14807,6 +14817,20 @@ Functions:
 - `document`
 - `version`
 - `save_edits`
+- `_editable`
+- `_draft_only`
+- `_project_webhook`
+- `_checked_target`
+- `_paragraph`
+- `assign_agent`
+- `cancel_agent`
+- `_require_harness_grant`
+- `next_agent_task`
+- `_assigned_task`
+- `_apply_webhook`
+- `_request_webhook`
+- `apply_agent`
+- `_write_agent_result`
 - `upload_office`
 - `submit`
 
