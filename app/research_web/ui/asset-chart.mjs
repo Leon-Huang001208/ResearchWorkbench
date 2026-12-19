@@ -1229,6 +1229,7 @@ function panelHeaders(state) {
   return layout.panels.map((id, index) => `<div class="asset-panel-header${state.activePanel===id?' is-active':''}${compact?' is-compact':''}" style="top:${layout.top + layout.mainHeight + (compact ? 1 : 3) + index * layout.panelStep}px" data-asset-panel="${id}"><button type="button" class="asset-panel-name kline-btn" data-asset-chart-action="indicator-replace-${id}" aria-label="替换 ${PANEL_NAMES[id]} 副图">${e(indicatorTitle(id,state.indicatorSettings))}</button><span class="asset-panel-readout" tabindex="0" data-asset-panel-readout="${id}"></span><span class="asset-panel-tools"><button type="button" class="kline-btn" data-asset-chart-action="panel-remove-${id}" aria-label="移除 ${PANEL_NAMES[id]}" title="关闭此副图">×</button></span></div>`).join('');
 }
 function historyStatus(state, metadata) {
+  if (metadata.historyNotice) return metadata.historyNotice;
   const job = jobFor(metadata); const status = String(job.status || job.state || ''); const pending = busyHistory(metadata) || state.historyRequestPending;
   const chunks = finite(job.progress?.chunks_total); const completed = finite(job.progress?.chunks_completed);
   const progress = finite(job.progress?.percent ?? job.progress_pct ?? (typeof job.progress === 'number' ? job.progress : chunks > 0 && completed !== null ? completed / chunks * 100 : null));
@@ -1419,7 +1420,7 @@ function controls(state, length, metadata) {
     optionActionPrefix: 'overlay-',
     columns: 1,
   });
-  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status" hidden>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="kline-toolbar-tools">${adjustmentDropdown}${overlayDropdown}${benchPicker}${annotateDropdown}${f9Btn}</div></div>`;
+  return `<div class="asset-chart-toolbar"><div class="kline-period-group" role="group" aria-label="行情周期">${periods}</div><span class="asset-intraday-status" data-asset-intraday-status role="status"${intradayStatusText ? '' : ' hidden'}>${e(intradayStatusText)}</span><span class="asset-history-status" data-asset-history-status role="status"${metadata.historyNotice ? '' : ' hidden'}>${e(historyStatus(state, metadata))}</span>${button('history-cancel', '取消', false, false, pending ? '' : ' hidden')}${button('history-retry', '重试', false, pending || !metadata.canLoadHistory, failed ? '' : ' hidden')}<div class="kline-toolbar-tools">${adjustmentDropdown}${overlayDropdown}${benchPicker}${annotateDropdown}${f9Btn}</div></div>`;
 }
 function safeIndicatorSettings(settings) { try { return normalizeIndicatorSettings(settings || {}); } catch { safeLog('asset_indicator_settings_restore_failed', {status:'invalid'}); return normalizeIndicatorSettings(); } }
 function safeFavorites(favorites) { try { return normalizeFavorites(favorites); } catch { safeLog('asset_indicator_favorites_restore_failed', {status:'invalid'}); return [...DEFAULT_FAVORITES]; } }
@@ -2328,7 +2329,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       showF9Trigger: Boolean(metadata.showF9Trigger),
       intradayStatusText,
       historyStatusText: historyStatus(state, metadata),
-      showHistoryStatus: Boolean(pending || ['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(jobStatus)),
+      showHistoryStatus: Boolean(metadata.historyNotice || pending || ['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(jobStatus)),
       historyPending: pending,
       historyCancelling: jobStatus === 'cancelling',
       historyRetryVisible: retryableHistory(metadata),
@@ -2730,7 +2731,7 @@ export function createAssetChartController({ onChange = () => {}, onPanelsChange
       intradayStatus.hidden = !txt;
     }
     const historySource = find('[data-asset-history-source]'); if (historySource) { historySource.value = state.historySource || metadata.historySource || 'tinysoft'; historySource.disabled = !metadata.canLoadHistory || busyHistory(metadata) || state.historyRequestPending; }
-    const status = find('[data-asset-history-status]'); if (status) { status.textContent = historyStatus(state, metadata); status.hidden = !busyHistory(metadata) && !state.historyRequestPending && !['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(String(jobFor(metadata).status || jobFor(metadata).state || '')); }
+    const status = find('[data-asset-history-status]'); if (status) { status.textContent = historyStatus(state, metadata); status.hidden = !metadata.historyNotice && !busyHistory(metadata) && !state.historyRequestPending && !['failed', 'error', 'interrupted', 'cancelled', 'unknown'].includes(String(jobFor(metadata).status || jobFor(metadata).state || '')); }
     const pending = busyHistory(metadata) || state.historyRequestPending;
     for (const button of slot?.querySelectorAll('[data-asset-chart-action]') || []) {
       if (button.hasAttribute?.('data-kline-dropdown-option')) continue;

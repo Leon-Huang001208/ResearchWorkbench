@@ -24,6 +24,7 @@ from .datahub.contracts import (
     stock_kline_query,
     stock_quote_query,
 )
+from .datahub.overseas_index_identity import HSI_PRICE_ASSETS
 from .datahub.providers import cn_stock_identity
 from .store import StoreError
 from .tenant_policy import enforce_observation_block
@@ -83,22 +84,27 @@ def _watchlist_asset(item: dict) -> str:
     return "NDX.GI" if item.get("asset_type") == "index" and code in {"NDX", "US.NDX"} else code
 
 
+def _watchlist_hk_symbol(asset: str, kind: str | None) -> str | None:
+    if kind == "index":
+        return HSI_PRICE_ASSETS.get(asset)
+    return hk_stock_symbol(asset) if kind == "stock" else None
+
+
 def _watchlist_hk_aliases(items: list[dict]) -> dict[str, list[str]]:
     aliases: dict[str, list[str]] = {}
     for entry in items:
-        if entry.get("asset_type") == "stock":
-            key = _watchlist_asset(entry)
-            if canonical := hk_stock_symbol(key):
-                aliases.setdefault(canonical, []).append(key)
+        key = _watchlist_asset(entry)
+        if canonical := _watchlist_hk_symbol(key, entry.get("asset_type")):
+            aliases.setdefault(canonical, []).append(key)
     return aliases
 
 
 def _watchlist_target(value: str, keys: set[str], aliases: dict[str, list[str]]) -> str:
-    # The order and delete routes carry only a symbol. Exact non-index keys win.
+    # The order and delete routes carry only a symbol. Exact stored HK keys win.
     code = value.strip().upper()
     if code in keys:
         return code
-    if canonical := hk_stock_symbol(code):
+    if canonical := hk_stock_symbol(code) or HSI_PRICE_ASSETS.get(code):
         matches = aliases.get(canonical, [])
         if len(matches) > 1:
             log.warning("asset_watchlist_hk_alias_ambiguous")
@@ -913,7 +919,7 @@ class AssetWorkspace:
         with self.watchlist_lock:
             original = _uuid_record(self.store.data["watchlists"], watchlist_id, "自选列表")
             asset = _watchlist_asset(item)
-            canonical = hk_stock_symbol(asset) if item.get("asset_type") == "stock" else None
+            canonical = _watchlist_hk_symbol(asset, item.get("asset_type"))
             keys = {_watchlist_asset(entry) for entry in original["items"]}
             if asset in keys or (
                 canonical
