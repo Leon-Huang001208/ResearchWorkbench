@@ -16,6 +16,7 @@ import sys
 import types
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
@@ -458,6 +459,83 @@ def data_describe_command(tool_name: str, as_json: bool) -> None:
         _handle_error(exc, as_json=as_json)
 
 
+def _overseas_kline_trace(result: dict[str, Any]) -> dict[str, Any]:
+    """Expose only broker decisions and safe execution codes from the same snapshot."""
+    from app.research_web.datahub.reliability import TRANSIENT_CODES
+
+    trace: dict[str, Any] = {}
+    reasons = {
+        "runtime_source_exhausted",
+        "capability_not_integrated",
+        "not_integrated",
+        "blocked_config",
+        "blocked_dependency",
+        "disabled",
+        "probe_unavailable",
+        "data_not_equivalent",
+        "price_units_unverified",
+    }
+    metadata = result.get("provider_metadata")
+    execution = metadata.get("execution_attempts") if isinstance(metadata, dict) else None
+
+    def collect(
+        key: str,
+        records: Any,
+        *,
+        field: str,
+        codes: set[str] | frozenset[str],
+        statuses: tuple[str, ...],
+    ) -> None:
+        if not isinstance(records, list):
+            return
+        attempts = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            source, status = record.get("source"), record.get("status")
+            if (
+                source not in ("ext_gjresearch", "global_indices", "openbb")
+                or status not in statuses
+            ):
+                continue
+            item = {"source": source, "status": status}
+            code = record.get(field)
+            if isinstance(code, str) and code in codes:
+                item[field] = code
+            attempts.append(item)
+        if attempts:
+            trace[key] = attempts
+
+    collect(
+        "attempted_sources",
+        result.get("attempted_sources"),
+        field="reason",
+        codes=reasons,
+        statuses=("selected", "skipped"),
+    )
+    collect(
+        "execution_attempts",
+        execution,
+        field="failure_code",
+        codes=TRANSIENT_CODES,
+        statuses=("complete", "snapshot", "partial", "empty", "failed"),
+    )
+    span = result.get("actual_range")
+    if isinstance(span, dict):
+        start, end = span.get("start_date"), span.get("end_date")
+        if (
+            isinstance(start, str)
+            and isinstance(end, str)
+            and all(re.fullmatch(r"[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}", d) for d in (start, end))
+        ):
+            try:
+                if date.fromisoformat(start) <= date.fromisoformat(end):
+                    trace["actual_range"] = {"start_date": start, "end_date": end}
+            except ValueError:
+                logger.warning("cli_kline_invalid_actual_range")
+    return trace
+
+
 @data_group.command(name="run")
 @click.argument("tool_name")
 @click.option("--params", "params_json", default=None, help="JSON 对象格式的查询参数")
@@ -571,6 +649,13 @@ def data_run_command(
                 "missing": list(result.get("missing") or []),
                 "rows": rows,
             }
+            trace = {}
+            if tool_name == "get_stock_kline":
+                from app.research_web.datahub.contracts import foreign_equity
+
+                if foreign_equity(arguments.get("asset") or arguments.get("windcode") or ""):
+                    trace = _overseas_kline_trace(result)
+                    payload.update(trace)
         if as_json:
             _emit_json(payload)
             return
@@ -579,6 +664,8 @@ def data_run_command(
             f"rows={payload['returned_count']}/{payload['row_count']} "
             f"cache_hit={payload['cache_hit']}"
         )
+        for key, value in trace.items():
+            click.echo(f"  {key}={json.dumps(value, ensure_ascii=False)}")
         for row in payload["rows"][:10]:
             click.echo(f"  {json.dumps(row, ensure_ascii=False, default=str)}")
     except Exception as exc:  # noqa: BLE001
