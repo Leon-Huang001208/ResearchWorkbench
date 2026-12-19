@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Select, StateView, StatusBanner } from './components';
 import { ReportOfficeSync } from './ReportOfficeSync';
 import { hasOfficeChangesSince, reportRequest, type Assignment, type DraftFile, type Period } from './report-editor-api';
-import { reportEndpoint, requestRevision } from './report-agent';
 
 interface Connection {
   id: string;
@@ -67,7 +66,6 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const [instruction, setInstruction] = useState('');
   const [connections, setConnections] = useState<Connection[]>([]);
   const [connectionError, setConnectionError] = useState('');
-  const [endpoint, setEndpoint] = useState(reportEndpoint);
   const [grant, setGrant] = useState('');
   const sending = useRef<AbortController | undefined>(undefined);
   const [notes, setNotes] = useState('');
@@ -129,7 +127,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   }, [read]);
 
   useEffect(() => {
-    if (!count && !officePending && !(busy && grant === 'webhook')) return;
+    if (!count && !officePending) return;
     function warn(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ''; }
     const navigation = (window as Window & {navigation?: EventTarget}).navigation;
     function leaving(event: Event) {
@@ -144,7 +142,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       navigation?.removeEventListener('navigate', leaving);
       window.removeEventListener('beforeunload', warn);
     };
-  }, [count, officePending, busy, grant]);
+  }, [count, officePending]);
 
   useEffect(() => {
     setInstruction('');
@@ -152,11 +150,6 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
 
   useEffect(() => {
     if (locked) return;
-    const refreshEndpoint = () => {
-      setEndpoint(reportEndpoint());
-      setGrant('');
-    };
-    window.addEventListener('rwb:harness-endpoint', refreshEndpoint);
     const controller = new AbortController();
     reportRequest<{items: Connection[]; allowed: boolean; dev_preview?: boolean}>(
       api.replace(/\/research$/, '/server/me/mcp-tokens'), {signal: controller.signal},
@@ -166,12 +159,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     }).catch(() => {
       if (!controller.signal.aborted) setConnectionError('无法读取个人 MCP 连接');
     });
-    return () => {
-      controller.abort();
-      sending.current?.abort();
-      window.removeEventListener('rwb:harness-endpoint', refreshEndpoint);
-    };
+    return () => controller.abort();
   }, [api, locked]);
+
+  useEffect(() => { setGrant(''); }, [file?.webhook?.id]);
 
   useEffect(() => {
     if (!assignment || busy) return;
@@ -278,32 +269,29 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
 
   async function rewrite() {
     if (!file || !current || count || frozen || !grant) return;
-    if (grant === 'webhook' && (!endpoint || endpoint.href !== reportEndpoint()?.href)) {
-      setEndpoint(reportEndpoint());
-      setGrant('');
-      throw new Error('请重新选择改稿接口');
-    }
+    if (grant === 'webhook' && !file.webhook) return;
     const ticket = loadId.current;
     const task = await reportRequest<Assignment>(url + '/agent', {
       method: 'POST', body: JSON.stringify({
         revision: file.revision, object_id: current.id, instruction: instruction.trim(), grant_id: grant,
+        webhook_id: grant === 'webhook' ? file.webhook?.id : undefined,
       }),
     }).catch(async err => { await read(); throw err; });
     if (ticket !== loadId.current) return;
     setRun({...run, editor: {...run.editor!, assignment: task}});
-    if (grant !== 'webhook' || !endpoint) return;
+    if (grant !== 'webhook') return;
     const controller = new AbortController();
     sending.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), 120000);
     try {
-      const value = await requestRevision(endpoint, task, run, current.value, controller.signal);
       await reportRequest(base + '/agent-result', {
-        method: 'POST', body: JSON.stringify({task_id: task.task_id, grant_id: grant, value}),
+        method: 'POST', signal: controller.signal, body: JSON.stringify({task_id: task.task_id, grant_id: grant}),
       });
     } catch (err) {
       await cancelTask(task);
+      if (controller.signal.aborted) return;
       setNotice('');
-      throw controller.signal.aborted ? new Error('已停止等待改稿') : err;
+      throw err;
     } finally {
       window.clearTimeout(timeout);
       sending.current = undefined;
@@ -342,11 +330,11 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     {error && <StatusBanner tone="danger" actions={!count && <Button onClick={() => perform(() => read())}>重试</Button>}>{error}</StatusBanner>}
     {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
     {assignment && <StatusBanner tone="info" actions={
-      <Button size="sm" disabled={busy && assignment.grant_id !== 'webhook'}
+      <Button size="sm" disabled={busy && !sending.current}
         onClick={() => busy ? sending.current?.abort() : perform(() => cancelTask(assignment))}>撤销任务</Button>
     }>
       {assignment.filename} · {assignment.grant_id === 'webhook'
-        ? (busy ? '正在改稿' : 'Webhook 已中断，请撤销后重新发送')
+        ? '等待项目 Webhook 返回改稿'
         : '等待外部 Agent 调用 get_report_edit_task 并写回，可关闭页面'}
     </StatusBanner>}
     {run.notes && <StatusBanner tone="info">审阅意见 · {run.notes}</StatusBanner>}
@@ -467,17 +455,15 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
               <option value="">{current.after ?? '沿用原稿'}</option>
               {[0,3,6,9,12,18,24].map(n => <option value={n} key={n}>{n}</option>)}
             </Select></label>}
-            {run.status !== 'awaiting_review' && !assignment && <>
+            {['editing', 'revision_requested'].includes(run.status) && !assignment && <>
               <h3>外部 Harness Agent</h3>
               {connectionError && <small>{connectionError}</small>}
               <Select aria-label="改稿连接" value={grant} disabled={frozen} onChange={e => setGrant(e.target.value)}>
                 <option value="">选择改稿连接</option>
                 {connections.map(item => <option key={item.id} value={item.id}>MCP · {item.label} · {item.id.slice(-6)}</option>)}
-                {endpoint && <option value="webhook">Webhook · {endpoint.host}</option>}
+                {file.webhook && <option value="webhook">Webhook · {file.webhook.host}</option>}
               </Select>
-              {!endpoint && <Button size="sm" disabled={frozen} onClick={() => window.dispatchEvent(
-                new CustomEvent('rwb:harness-open', {detail: {showConfig: true, statusMessage: '填写支持报告改稿的 Webhook 地址，返回编辑器选择连接。'}})
-              )}>配置 Webhook</Button>}
+              {!file.webhook && !count && <a href={'#/reports/' + run.workflow + '?tab=configuration'}>在规范与日程中配置 Webhook</a>}
               <textarea rows={3} maxLength={4000} disabled={frozen} placeholder="修改要求" aria-label="修改要求" value={instruction} onChange={e => setInstruction(e.target.value)} />
               <small>{count ? '请先保存本轮修改' : '发送期次、所选段落和改稿要求，完成后自动保存新版'}</small>
               <Button size="sm" variant="primary" disabled={frozen || !!count || !grant || !current.value.trim() || !instruction.trim()}
