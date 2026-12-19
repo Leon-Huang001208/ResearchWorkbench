@@ -1010,7 +1010,8 @@ test('HSI suffix rejects missing prices, mismatches and incomplete replays witho
   const asset = 'HSCEISC.HI', start = '2026-05-18';
   const { row } = hsiHistoryFixture(asset, start);
   for (const second of [{ data_success: false }, { status: 'partial' }, { provider: 'other' }, { row_count: 2 },
-    { rows: [row, row], row_count: 2 }, ...[{ open: null }, { high: 98 }, { asset: 'HSIT.HI' }, { date: '2026-05-15' }].map(p => ({ rows: [{ ...row, ...p }] }))]) {
+    { provider_metadata: { asset, quality_accepted: false } }, { rows: [row, row], row_count: 2 },
+    ...[{ open: null }, { high: 98 }, { asset: 'HSIT.HI' }, { date: '2026-05-15' }].map(p => ({ rows: [{ ...row, ...p }] }))]) {
     const { hub } = hsiHistoryFixture(asset, start, {}, second);
     await hub.activate({ asset, assetType: 'index' });
     assert.equal(hub.state.data.klineRows.length, 0);
@@ -1030,4 +1031,33 @@ test('HSI suffix only narrows a matching Guojin failure inside the requested ran
     assert.equal(calls[1].start_date, calls[0].start_date);
     assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
   }
+});
+
+test('HSI suffix retains the last good history on failed refresh and clears stale notices after recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSCEISC.HI', start = '2026-05-18';
+  const route = { page: 'assets', asset, assetType: 'index' };
+  const response = {};
+  const { hub, calls } = hsiHistoryFixture(asset, start, {}, response);
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  await hub.activate(route);
+  const saved = hub.state.data.klineRows;
+  Object.assign(response, { status: 'failed', data_success: false, rows: [], row_count: 0, limitations: ['missing_required_number'] });
+  await hub.activate(route, { refresh: true });
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].start_date, start);
+  assert.deepEqual(hub.state.data.klineRows, saved);
+  assert.match(hub.state.data.errors.kline, /刷新失败/);
+  bridge.assetDataHub.state.data = hub.state.data;
+  bridge.configureTerminal();
+  assert.match(bridge.assetChart.getViewModel().historyStatusText, /刷新失败.*2026-05-18/);
+  assert.match(buildF9ViewModel(hub.state.data).intro, /刷新失败.*2026-05-18/);
+  for (const key of Object.keys(response)) delete response[key];
+  await hub.activate(route, { refresh: true });
+  assert.equal(hub.state.data.klineMeta.historyNotice, undefined);
+  assert.equal(hub.state.data.errors.kline, undefined);
+  bridge.assetDataHub.state.data = hub.state.data;
+  bridge.configureTerminal();
+  assert.equal(bridge.assetChart.getViewModel().showHistoryStatus, false);
+  assert.doesNotMatch(buildF9ViewModel(hub.state.data).intro, /刷新失败/);
 });

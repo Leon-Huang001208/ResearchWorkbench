@@ -233,7 +233,7 @@ function hsiRetryStart(symbol, res, start, end) {
 function hsiRetryBars(symbol, res, start, end) {
   const { raw, rows } = res;
   if (res.provider !== 'ext_gjresearch' || raw.source !== 'ext_gjresearch' || raw.provider_metadata?.asset !== symbol
-      || raw.status !== 'snapshot' || raw.data_success !== true || raw.quality_accepted === false
+      || raw.status !== 'snapshot' || raw.data_success !== true || raw.quality_accepted === false || raw.provider_metadata.quality_accepted === false
       || !rows.length || rows.length !== raw.row_count) return [];
   // The ordinary chart normalizer permits close-only data. Never infer a candle on this retry.
   for (const row of rows) {
@@ -1545,6 +1545,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     let retryStart = '';
     let fallbackDailyBars = [];
     let fallbackProvider;
+    function markHistoryFailure(message) {
+      entry.klineDegraded = true;
+      entry.errors.kline = message;
+      if (hsiOhlcStarts.has(symbol) && entry.klineRows.length) {
+        const label = entry.klineMeta?.olderUnavailable ? '上次部分日线' : '上次日线';
+        entry.errors.kline = `刷新失败，保留${label}`;
+        entry.klineMeta = { ...entry.klineMeta, degraded: true,
+          historyNotice: `${entry.errors.kline} · ${entry.klineRows[0].date} 起` };
+      }
+    }
     const tasks = [
       (async () => {
         try {
@@ -1586,14 +1596,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             entry.klineMeta = meta;
             delete entry.errors.kline;
           } else {
-            entry.klineDegraded = true;
-            entry.errors.kline = retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
-              ? '指数日线数据不完整，暂无法显示' : res.limitation || '暂无指数日线行情';
+            markHistoryFailure(retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
+              ? '指数日线数据不完整，暂无法显示' : res.limitation || '暂无指数日线行情');
           }
         } catch (err) {
           if (!isCurrent()) return;
-          entry.klineDegraded = true;
-          entry.errors.kline = retryStart ? '指数日线读取失败' : err?.message || '指数日线读取失败';
+          markHistoryFailure(retryStart ? '指数日线读取失败' : err?.message || '指数日线读取失败');
           safeLog('asset_datahub_tool_failed', { tool: 'get_index_kline', status: err?.code || 'failed' });
         }
       })(),
