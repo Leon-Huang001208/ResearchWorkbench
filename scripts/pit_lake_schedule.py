@@ -308,8 +308,9 @@ def run_pre_market(
     dry_run: bool = True,
     skip_non_trading_day: bool = False,
     enable_live_network: bool = True,
+    overseas_sync_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Trading-day 08:30 pre-market overnight briefing & opportunity radar."""
+    """Trading-day 08:30 pre-market overnight overseas sync, briefing & opportunity radar."""
     if skip_non_trading_day and not dry_run and not is_a_share_trading_day(db_path=db_path):
         return {
             "tier": "pre_market",
@@ -317,6 +318,26 @@ def run_pre_market(
             "status": "SKIPPED_NON_TRADING_DAY",
             "executed_at": utc_now_iso(),
         }
+    lake_root = db_path.parent.parent if db_path.parent.name == "lake" else db_path.parent
+    overseas_sync: dict[str, Any] = {"status": "skipped_dry_run" if dry_run else "skipped"}
+    if (not dry_run and enable_live_network) or overseas_sync_fn is not None:
+        sync_fn = overseas_sync_fn
+        if sync_fn is None:
+            from research_engine.ingest.multi_asset_sync import run_pre_market_overseas_incremental
+
+            sync_fn = run_pre_market_overseas_incremental
+        try:
+            overseas_sync = sync_fn(
+                db_path=db_path,
+                lake_root=lake_root,
+                dry_run=dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("pre_market_overseas_sync_failed error=%s", exc)
+            overseas_sync = {
+                "status": "failed_isolated",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
     out_dir = None if dry_run else brief_output_dir
     brief = generate_pre_market_brief(
         db_path=db_path,
@@ -327,6 +348,7 @@ def run_pre_market(
         "tier": "pre_market",
         "dry_run": dry_run,
         "status": "OK",
+        "overseas_sync": overseas_sync,
         "trade_date": brief.get("trade_date"),
         "as_of_date": brief.get("as_of_date"),
         "written_file": brief.get("written_file"),

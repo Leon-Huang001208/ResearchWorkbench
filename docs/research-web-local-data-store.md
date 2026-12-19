@@ -64,3 +64,9 @@
   - `GET /api/research/resident`：`observations.local_data_sync` 报告周期同步活动状态。
 - **CLI 命令组（`rwb local-data`）**：
   - `estimate` / `init` / `sync` / `import-cache` / `backfill` / `gaps` / `status` / `read`（全部支持 `--json` 输出与 `--root` / `--no-require-workdisk` 参数）。
+
+## 2026-12-19 统一收口至 WorkDisk PIT 研究湖
+
+- 闲置的早期 `/Volumes/WorkDisk/Data/RWB/market-data` 目录已移除，不再双库并行；
+- `LocalDataReader` 默认优先只读 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（同时支持 `RWB_PIT_LAKE_ROOT` / `RWB_RESEARCH_LAKE_ROOT`），覆盖 A 股、港美股、ETF/净值、国际商品、16 个国内期货主连、可转债、交易日历与财报；
+- 每日增量由 `scripts/pit_lake_schedule.py` 统一驱动（17:15 `daily_post_close` + 08:30 `pre_market`），`pit-lake-schedule-runner.sh` 通过 `RWB_DATAHUB_HTTP_URL=http://127.0.0.1:8088` 接通商业源。

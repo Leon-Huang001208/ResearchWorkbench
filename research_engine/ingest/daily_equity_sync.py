@@ -904,6 +904,7 @@ def run_daily_equity_and_signal_incremental(
                 "sw31_and_core_etfs",
                 "all_a_shares_sina_snapshot",
                 "lhb_and_margin_incremental",
+                "multi_asset_post_close_sync",
                 "recompute_regime_veto_signals",
             ],
             "executed_at": utc_now_iso(),
@@ -950,6 +951,22 @@ def run_daily_equity_and_signal_incremental(
     except Exception as exc:  # noqa: BLE001
         log.warning("daily_equity_sync_lhb_margin_failed error=%s", exc)
         steps["lhb_and_margin"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    try:
+        from research_engine.ingest.multi_asset_sync import run_post_close_multi_asset_incremental
+
+        steps["multi_asset_post_close"] = run_post_close_multi_asset_incremental(
+            db_path=db_path,
+            lake_root=lake_root,
+            trade_date=target_dt,
+            dry_run=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_multi_asset_failed error=%s", exc)
+        steps["multi_asset_post_close"] = {
             "status": "failed_isolated",
             "error": f"{type(exc).__name__}:{exc}",
         }
