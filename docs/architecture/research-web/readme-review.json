@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "连接器目录视觉收敛仅移除分类和分组装饰图标，根 README 无需更新。",
-  "reason": "本次改动只影响现有 Research Web SkillsWorkspace 的展示层，保留路由、数据接口、安装流程、依赖、账号认证和运行时拓扑，不改变根 README 所描述的产品入口。"
+  "summary": "连接器目录视觉收敛移除分类和分组装饰图标，同时持久化可选的 local_data_read_enabled 配置，根 README 无需更新。",
+  "reason": "本次候选保留既有 Research Web SkillsWorkspace 的路由、数据接口、安装流程、依赖、账号认证和运行时拓扑，并沿用 resident 配置持久化模式，不改变根 README 所描述的产品入口。"
 }

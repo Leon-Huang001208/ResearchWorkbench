@@ -53,6 +53,7 @@ DEPLOY_JOURNAL_FILE = "deploy-journal.json"
 SERVICE_CONFIG_FILE = "service.json"
 ENVIRONMENT_MARKER = ".rwb-web-environment.json"
 OPENBB_PYTHON_ENV = "RWB_OPENBB_PYTHON"
+LOCAL_DATA_READ_ENV = "RWB_LOCAL_DATA_READ_ENABLED"
 CJPY_VERSION = RUNTIME_CONTRACT.cjpy_version
 CJPY_WHEEL = f"cjpy-{CJPY_VERSION}-py3-none-any.whl"
 CJPY_SHA256 = RUNTIME_CONTRACT.cjpy_sha256
@@ -494,6 +495,31 @@ def _configured_openbb_python_from_home(home: Path) -> str:
         return ""
 
 
+def _parse_bool_env(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip().lower()
+    if cleaned in {"1", "true", "yes", "on"}:
+        return True
+    if cleaned in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+def _configured_local_data_read(service_cfg: dict[str, Any]) -> bool:
+    return service_cfg.get("local_data_read_enabled") is True
+
+
+def _configured_local_data_read_from_home(home: Path) -> bool:
+    cfg_path = home / "resident" / SERVICE_CONFIG_FILE
+    if not (cfg_path.is_file() and not cfg_path.is_symlink()):
+        return False
+    try:
+        return _configured_local_data_read(_read_private_json(cfg_path))
+    except UpdateBlocked:
+        return False
+
+
 def load_or_init_service_config(
     home: Path,
     *,
@@ -501,6 +527,7 @@ def load_or_init_service_config(
     runtime_port: int | None = None,
     gateway_port: int | None = None,
     openbb_python: str | None = None,
+    local_data_read_enabled: bool | None = None,
     persist: bool = False,
     adopt_env: bool | None = None,
 ) -> dict[str, Any]:
@@ -516,6 +543,7 @@ def load_or_init_service_config(
             "weknora_origin": "",
             "weknora_oauth_origin": "",
             "openbb_python": "",
+            "local_data_read_enabled": False,
             "mcp_readonly_enabled": True,
             "max_additional_instances": 2,
             "origin": f"http://127.0.0.1:{gateway_port or DEFAULT_GATEWAY_PORT}",
@@ -540,6 +568,16 @@ def load_or_init_service_config(
             cfg["openbb_python"] = ""
     elif "openbb_python" not in cfg or not isinstance(cfg.get("openbb_python"), str):
         cfg["openbb_python"] = ""
+    if local_data_read_enabled is not None:
+        cfg["local_data_read_enabled"] = bool(local_data_read_enabled)
+    elif should_adopt_env:
+        env_local_read = _parse_bool_env(os.environ.get(LOCAL_DATA_READ_ENV))
+        if env_local_read is not None:
+            cfg["local_data_read_enabled"] = env_local_read
+        elif not isinstance(cfg.get("local_data_read_enabled"), bool):
+            cfg["local_data_read_enabled"] = False
+    elif not isinstance(cfg.get("local_data_read_enabled"), bool):
+        cfg["local_data_read_enabled"] = False
     origin = cfg.get("origin")
     if (
         not isinstance(origin, str)
@@ -970,6 +1008,7 @@ def _start_web_and_runtime(
     target_sha: str,
     *,
     openbb_python: str | None = None,
+    local_data_read_enabled: bool | None = None,
 ) -> None:
     slot_resolved = slot.resolve(strict=True)
     py = slot_resolved / ".venv/bin/python"
@@ -998,6 +1037,15 @@ def _start_web_and_runtime(
         env[OPENBB_PYTHON_ENV] = resolved_openbb
     else:
         env.pop(OPENBB_PYTHON_ENV, None)
+    resolved_local_read = (
+        _configured_local_data_read_from_home(home)
+        if local_data_read_enabled is None
+        else bool(local_data_read_enabled)
+    )
+    if resolved_local_read:
+        env[LOCAL_DATA_READ_ENV] = "1"
+    else:
+        env.pop(LOCAL_DATA_READ_ENV, None)
     env.update(_sandbox_credential_env(home))
     completed = subprocess.run(
         [str(py), "-c", script],
@@ -1033,6 +1081,7 @@ def _start_gateway(
     *,
     no_launchd: bool,
     openbb_python: str | None = None,
+    local_data_read_enabled: bool | None = None,
 ) -> None:
     server_root = home / "server"
     if not (server_root / "accounts.sqlite3").is_file():
@@ -1046,6 +1095,11 @@ def _start_gateway(
         _configured_openbb_python_from_home(home)
         if openbb_python is None
         else _normalize_executable_file(openbb_python)
+    )
+    valid_local_read = (
+        _configured_local_data_read_from_home(home)
+        if local_data_read_enabled is None
+        else bool(local_data_read_enabled)
     )
 
     if no_launchd:
@@ -1061,6 +1115,10 @@ def _start_gateway(
             env[OPENBB_PYTHON_ENV] = valid_openbb
         else:
             env.pop(OPENBB_PYTHON_ENV, None)
+        if valid_local_read:
+            env[LOCAL_DATA_READ_ENV] = "1"
+        else:
+            env.pop(LOCAL_DATA_READ_ENV, None)
         env.update(_sandbox_credential_env(home, no_launchd=no_launchd))
         with log_path.open("ab", buffering=0) as stream:
             child = subprocess.Popen(
@@ -1107,6 +1165,7 @@ def _start_gateway(
                 "RESEARCH_DATA_HOME": str(home / "research-web"),
                 "RESEARCH_NODE_BINARY": str(node_bin),
                 **({OPENBB_PYTHON_ENV: valid_openbb} if valid_openbb else {}),
+                **({LOCAL_DATA_READ_ENV: "1"} if valid_local_read else {}),
             },
         }
         tmp_plist = agents_dir / f".{GATEWAY_LABEL}.{uuid4().hex}.plist"
@@ -1387,6 +1446,7 @@ def _slot_status(
             state_json = {}
 
     openbb_cfg, openbb_ready = _configured_openbb_python(service_cfg)
+    local_data_read = _configured_local_data_read(service_cfg)
     return {
         "status": state_json.get("status") or "ready",
         "active_release": active_release,
@@ -1401,6 +1461,7 @@ def _slot_status(
         "gateway_revision": resident_json.get("revision"),
         "openbb_python_configured": bool(openbb_cfg),
         "openbb_python_ready": openbb_ready,
+        "local_data_read_enabled": local_data_read,
     }
 
 
@@ -1651,6 +1712,7 @@ def deploy(
     runtime_port: int | None = None,
     gateway_port: int | None = None,
     openbb_python: str | None = None,
+    local_data_read_enabled: bool | None = None,
     no_launchd: bool = False,
     verify_ci: bool = False,
     allow_unpushed: bool = False,
@@ -1692,25 +1754,31 @@ def deploy(
 
     previous_service_cfg: dict[str, Any] | None = None
     previous_service_openbb = ""
+    previous_local_data_read = False
     service_cfg_path = home / "resident" / SERVICE_CONFIG_FILE
     if service_cfg_path.is_file() and not service_cfg_path.is_symlink():
         try:
             previous_service_cfg = _read_private_json(service_cfg_path)
             previous_service_openbb, _ = _configured_openbb_python(previous_service_cfg)
+            previous_local_data_read = _configured_local_data_read(previous_service_cfg)
         except UpdateBlocked:
             previous_service_cfg = None
             previous_service_openbb = ""
+            previous_local_data_read = False
     service_cfg = load_or_init_service_config(
         home,
         web_port=web_port,
         runtime_port=runtime_port,
         gateway_port=gateway_port,
         openbb_python=openbb_python,
+        local_data_read_enabled=local_data_read_enabled,
         persist=False,
         adopt_env=True,
     )
     configured_openbb, _ = _configured_openbb_python(service_cfg)
     openbb_changed = configured_openbb != previous_service_openbb
+    configured_local_data_read = _configured_local_data_read(service_cfg)
+    local_data_read_changed = configured_local_data_read != previous_local_data_read
     w_port, r_port, g_port = _resolve_ports(
         service_cfg, web_port=web_port, runtime_port=runtime_port, gateway_port=gateway_port
     )
@@ -1718,7 +1786,7 @@ def deploy(
 
     # Short-circuit idempotent same-SHA redeploy if already active & healthy
     current_link = home / "current"
-    if not openbb_changed and current_link.is_symlink():
+    if not openbb_changed and not local_data_read_changed and current_link.is_symlink():
         try:
             active_slot = current_link.resolve(strict=True)
             if _slot_revision(active_slot) == target_sha:
