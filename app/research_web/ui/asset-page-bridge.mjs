@@ -6,7 +6,7 @@
 import { createAssetChartController } from './asset-chart.mjs';
 import { createAssetF9Controller, tabsForAssetType } from './asset-f9-view.mjs';
 import { indexQuoteSession, quoteBarContext, overseasMarket } from './asset-format.mjs';
-import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, hsiPriceSymbol, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
+import { cleanSecurityName, isCnEquitySymbol, createAssetDataHubController, detectAssetType, hsiPriceSymbol, indexAnnualHistory, indexCloseNotice, lookupCatalogAsset, normalizeAssetSymbol, searchMultiAssetCatalog, watchlistNavigationSymbol, watchlistSymbol } from './asset-datahub.mjs';
 import { normalizeChipSettings } from './asset-chips.mjs';
 import { normalizeFavorites, normalizeIndicatorSettings, validIndicatorIds } from './asset-indicator-library.mjs';
 import { ASSET_VIEWS, assetHref } from './asset-navigation.mjs';
@@ -680,6 +680,8 @@ export function createAssetPageBridge({
     const data = activeDataHubSnapshot();
     const snapshot = data?.assetType === 'index' ? {
       ...data,
+      ...(data.quoteMeta?.provider === 'ext_gjresearch' ? { quoteMeta: { ...data.quoteMeta, provider: '国金研究' } } : {}),
+      ...(data.klineMeta?.provider === 'ext_gjresearch' ? { klineMeta: { ...data.klineMeta, provider: '国金研究' } } : {}),
       indexAnnual: indexAnnualHistory(data.klineRows || [],
         indexQuoteSession(sym, data.assetType, data.quote) ?? (data.quote?.['时间'] || data.quote?.date || data.quoteMeta?.asOf || data.klineRows?.at(-1)?.date), data.quote),
     } : data;
@@ -853,11 +855,12 @@ export function createAssetPageBridge({
     const dh = activeDataHubSnapshot();
     const resolvedAsset = normalizeAssetSymbol(route.asset || dh?.symbol || assetDataHub.state.symbol || '');
     const assetType = detectAssetType(resolvedAsset, dh?.assetType || route.assetType || 'stock');
+    const closeNotice = assetType === 'index' ? indexCloseNotice(resolvedAsset, dh?.klineRows || []) : '';
     const chartMode = isTimeshare
       ? 'timeshare'
       : isMinuteK
         ? 'kline'
-        : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
+        : closeNotice ? 'line' : dh?.chartMode || (['fund', 'etf', 'bond', 'commodity'].includes(assetType) ? 'line' : 'kline');
     const overseas = overseasMarket(resolvedAsset);
     const hideChipPanel = !isCnEquitySymbol(resolvedAsset) || assetType !== 'stock' || isTimeshare || isMinuteK;
     const dhQuote = dh?.quote || null;
@@ -962,7 +965,7 @@ export function createAssetPageBridge({
       canonicalVersion,
       assetIdentity: `${assetType}:${resolvedAsset}`,
       historySource: dh?.klineMeta?.provider || 'datahub',
-      historyNotice: isTimeshare || isMinuteK ? '' : dh?.klineMeta?.historyNotice,
+      historyNotice: isTimeshare || isMinuteK ? '' : dh?.klineMeta?.historyNotice || closeNotice,
       canLoadHistory: !isTimeshare && !dh?.klineMeta?.olderUnavailable && Boolean(bars.length || dh?.klineRows?.length),
       historyPaging: isMinuteK || isTimeshare ? 'none' : 'datahub',
       defaultVisibleBars: isMinuteK ? 120 : computeEightMonthVisibleBars(bars),
