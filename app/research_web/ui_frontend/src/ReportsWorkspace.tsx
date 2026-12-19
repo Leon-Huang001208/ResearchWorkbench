@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import './styles/reports.css';
 import { ReportDesk } from './ReportDesk';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
+import { ReportTemplateLibrary } from './ReportTemplateLibrary';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -4272,6 +4273,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [templateCreatePreset, setTemplateCreatePreset] = useState<ReportCreatePreset | null>(null);
+  const [templateSubTab, setTemplateSubTab] = useState<'smart' | 'team'>('smart');
 
   const allItems = props.allItems?.length ? props.allItems : props.items;
   const topSwitcher = (
@@ -4344,26 +4346,52 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   }
 
   if (topView === 'templates') {
+    const activeTplTab = props.allowed ? templateSubTab : 'team';
     return (
       <section
         className="report-workspace rwb-reports-workspace"
         data-rwb-react-reports="true"
         data-report-workspace=""
-        aria-label="团队报告模板"
+        aria-label="报告模板库"
       >
         {topSwitcher}
-        <SharedReportTemplatesSection
-          isAdmin={isAdmin}
-          canCreate={props.allowed}
-          onUseTemplate={(tpl) =>
-            setTemplateCreatePreset({
-              mode: 'template',
-              templateId: tpl.id,
-              templateTitle: tpl.title,
-              templateContent: tpl.content,
-            })
-          }
-        />
+        {props.allowed ? (
+          <SegmentedControl
+            label="模板库分类"
+            hideLegend
+            size="sm"
+            value={activeTplTab}
+            options={[
+              { value: 'smart', label: '智能模板库' },
+              { value: 'team', label: '团队只读模板' },
+            ]}
+            onChange={(next) => setTemplateSubTab(next as 'smart' | 'team')}
+          />
+        ) : null}
+        {activeTplTab === 'smart' && props.allowed ? (
+          <ReportTemplateLibrary
+            base={readReportsBasePath()}
+            projects={allItems}
+            onCreatedDraft={(created: Period) => {
+              props.onRefresh?.();
+              const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
+              window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
+            }}
+          />
+        ) : (
+          <SharedReportTemplatesSection
+            isAdmin={isAdmin}
+            canCreate={props.allowed}
+            onUseTemplate={(tpl) =>
+              setTemplateCreatePreset({
+                mode: 'template',
+                templateId: tpl.id,
+                templateTitle: tpl.title,
+                templateContent: tpl.content,
+              })
+            }
+          />
+        )}
         {props.allowed ? (
           <ReportCreateModal
             open={Boolean(templateCreatePreset)}

@@ -6344,6 +6344,48 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-templates",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-templates/extract",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/extract",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-templates",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/report-templates/{template_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/{template_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/report-templates/{template_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/{template_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-templates/{template_id}/apply",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-templates/{template_id}/apply",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
       "declaredPath": "",
