@@ -877,3 +877,118 @@ export interface AccessCheckResponse {
   }>;
   delivery_audit_count: number;
 }
+
+export interface KnowledgePolicyRecord {
+  workflow_id: string;
+  auto_ingest_on_finalize: boolean;
+  ingest_scopes: string[];
+  include_drafts: boolean;
+  include_annotations: boolean;
+  include_workbook: boolean;
+  extraction_rules: string[];
+  default_symbols: string[];
+  default_sector: string;
+  default_tags: string[];
+  updated_at?: number | null;
+}
+
+export interface WorkflowKnowledgePolicyResponse {
+  workflow_id: string;
+  policy: KnowledgePolicyRecord;
+  scope_catalog: Array<{ id: string; label: string; default: string }>;
+  attribution_catalog: Array<{ id: string; label: string }>;
+}
+
+export interface ReportViewpointRecord {
+  id: string;
+  run_id: string;
+  workflow_id: string;
+  workflow_name: string;
+  period: string;
+  published_at: number;
+  author: string;
+  method_used: string;
+  executor: string;
+  quote: string;
+  latest_quote: string;
+  symbols: string[];
+  sector: string;
+  time_window: string;
+  metric: string;
+  benchmark: string;
+  invalidation_condition: string;
+  classification: 'quantifiable' | 'qualitative_pending';
+  pending_reason: string;
+  evidence_ref: {
+    filename: string;
+    object_id: string;
+    locator: string;
+    revision: string;
+    chart_ref: string;
+  };
+  original_revision: string;
+  latest_revision: string;
+  status: 'open' | 'matured_correct' | 'matured_incorrect' | 'invalidated' | 'superseded';
+  verification: null | {
+    outcome: string;
+    actual_value: string;
+    benchmark_value: string;
+    attribution: string;
+    review_note: string;
+    verified_by: string;
+    verified_at: number;
+  };
+  correction_notes: Array<{
+    at: number;
+    previous_quote: string;
+    updated_quote: string;
+    revision: string;
+    note: string;
+  }>;
+}
+
+export interface ViewpointScorecard {
+  sample_total: number;
+  quantifiable_count: number;
+  qualitative_pending_count: number;
+  matured_count: number;
+  open_quantifiable_count: number;
+  correct_count: number;
+  hit_rate: number | null;
+  attributions: Record<string, number>;
+  pending_reasons: string[];
+}
+
+export interface ReportLibrarySearchResponse {
+  total: number;
+  latest_only: boolean;
+  principal_filtered: boolean;
+  items: Array<{
+    run_id: string;
+    workflow_id: string;
+    workflow_name: string;
+    period: string;
+    space_type: ReportSpaceType;
+    finalization_status: string;
+    status: string;
+    author: string;
+    symbols: string[];
+    sector: string;
+    tags: string[];
+    artifacts: string[];
+    kb_ingested: boolean;
+    kb_revision: string;
+    viewpoint_count: number;
+    correction_count: number;
+    updated_at: number;
+  }>;
+}
+
+export interface ViewpointTraceResponse {
+  query: string;
+  symbol: string;
+  principal_filtered: boolean;
+  earliest_match: ReportViewpointRecord | null;
+  timeline: ReportViewpointRecord[];
+  scorecard: ViewpointScorecard;
+}

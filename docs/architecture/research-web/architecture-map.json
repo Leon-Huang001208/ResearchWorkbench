@@ -6631,6 +6631,62 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-workflows/{workflow_id}/knowledge-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/knowledge-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-workflows/{workflow_id}/knowledge-policy",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-workflows/{workflow_id}/knowledge-policy",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/knowledge-ingest",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/knowledge-ingest",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-library/search",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-library/search",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-viewpoints",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-viewpoints",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-viewpoints/trace",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-viewpoints/trace",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/report-viewpoints/{viewpoint_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-viewpoints/{viewpoint_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-viewpoints/{viewpoint_id}/verify",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-viewpoints/{viewpoint_id}/verify",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
       "declaredPath": "",

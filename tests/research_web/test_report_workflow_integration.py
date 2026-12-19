@@ -3126,3 +3126,238 @@ def test_phase4a_fine_grained_acl_chapter_collab_and_conflict_merge(api) -> None
     ).json()
     assert owner_read["allowed"] is True
     assert any("小幅净流出" in ex["text"] for ex in owner_read["visible_excerpts"])
+
+
+def test_phase4b_unified_library_kb_ingest_viewpoint_verification_and_acl_trace(api) -> None:
+    """Phase 4B: configurable KB ingest, quantifiable vs qualitative viewpoints, earliest trace, and unified 4A ACL."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+    wf_id = "huaan-etf-weekly-p4b"
+    created = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安ETF周报-4B知识库与观点验证",
+            "delivery_formats": ["docx"],
+            "publish": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    # Configure space owner (personal default private) & knowledge policy
+    client.put(
+        f"/api/research/report-workflows/{wf_id}/access-policy",
+        json={
+            "space_type": "personal",
+            "owner_id": "lead_huang",
+            "admin_personal_access": "explicit_only",
+            "default_member_actions": ["read"],
+            "members": [],
+        },
+    )
+    kpol = client.put(
+        f"/api/research/report-workflows/{wf_id}/knowledge-policy",
+        json={
+            "auto_ingest_on_finalize": True,
+            "ingest_scopes": ["formal_report", "sections", "charts_data", "viewpoints", "methods"],
+            "include_drafts": False,
+            "default_symbols": ["510300.SH", "宽基ETF"],
+            "default_sector": "ETF资金流向",
+            "default_tags": ["周报", "资金面"],
+        },
+    )
+    assert kpol.status_code == 200
+
+    # Upload period 1 (2026-W20) with quantifiable & qualitative viewpoints
+    doc1 = Document()
+    doc1.add_paragraph("■ 资金流向展望")
+    doc1.add_paragraph("我们判断未来四周宽基 ETF 周均净流入低于此前四周，整体净流入放缓。")
+    doc1.add_paragraph("近期资金面偏弱，短线情绪偏谨慎。")
+    buf1 = BytesIO()
+    doc1.save(buf1)
+    up1 = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-W20", "workflow_id": wf_id, "title": "华安ETF周报W20"},
+        files={
+            "file": (
+                "report.docx",
+                buf1.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up1.status_code == 201, up1.text
+    run1_id = up1.json()["id"]
+
+    # Draft ingest blocked by default unless include_drafts or manual_override
+    blocked_draft = client.post(
+        f"/api/research/report-runs/{run1_id}/knowledge-ingest",
+        json={"filename": "report.docx", "manual_override": False},
+    )
+    assert blocked_draft.status_code == 409
+
+    # Finalize period 1 and ingest cleanly
+    rev1 = {n: v[-1]["sha"] for n, v in up1.json()["editor"]["versions"].items()}
+    sub1 = client.post(f"/api/research/report-runs/{run1_id}/editor/submit", json=rev1)
+    assert sub1.status_code == 200
+    app1 = client.post(
+        f"/api/research/report-runs/{run1_id}/review",
+        json={
+            "decision": "approve",
+            "notes": "W20定稿",
+            "expected_updated_at": sub1.json()["updated"],
+        },
+    )
+    assert app1.status_code == 200
+
+    ing1 = client.post(
+        f"/api/research/report-runs/{run1_id}/knowledge-ingest",
+        json={
+            "filename": "report.docx",
+            "author": "主笔黄工",
+            "chart_ref": "图3 宽基ETF周度净流入",
+            "method_used": "ETF资金面四因子框架",
+        },
+    )
+    assert ing1.status_code == 200, ing1.text
+    vps1 = ing1.json()["viewpoints"]
+    quant_vp = next(v for v in vps1 if "未来四周" in v["quote"])
+    qual_vp = next(v for v in vps1 if "近期资金面偏弱" in v["quote"])
+    assert quant_vp["classification"] == "quantifiable"
+    assert qual_vp["classification"] == "qualitative_pending"
+
+    # Upload & finalize period 2 (2026-W24) repeating slowdown theme
+    doc2 = Document()
+    doc2.add_paragraph("■ 资金流向复盘")
+    doc2.add_paragraph(
+        "延续此前判断，未来四周宽基 ETF 周均净流入仍低于此前四周，净流入放缓趋势确认。"
+    )
+    buf2 = BytesIO()
+    doc2.save(buf2)
+    up2 = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-W24", "workflow_id": wf_id, "title": "华安ETF周报W24"},
+        files={
+            "file": (
+                "report.docx",
+                buf2.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up2.status_code == 201
+    run2_id = up2.json()["id"]
+    rev2 = {n: v[-1]["sha"] for n, v in up2.json()["editor"]["versions"].items()}
+    sub2 = client.post(f"/api/research/report-runs/{run2_id}/editor/submit", json=rev2)
+    app2 = client.post(
+        f"/api/research/report-runs/{run2_id}/review",
+        json={
+            "decision": "approve",
+            "notes": "W24定稿",
+            "expected_updated_at": sub2.json()["updated"],
+        },
+    )
+    assert app2.status_code == 200
+    assert (
+        client.post(
+            f"/api/research/report-runs/{run2_id}/knowledge-ingest",
+            json={"filename": "report.docx", "author": "主笔黄工"},
+        ).status_code
+        == 200
+    )
+
+    # Verify earliest quantifiable viewpoint + attach post-publication correction note
+    ver = client.post(
+        f"/api/research/report-viewpoints/{quant_vp['id']}/verify",
+        json={
+            "outcome": "matured_correct",
+            "actual_value": "周均净流入 +12.4 亿元",
+            "benchmark_value": "此前四周周均 +31.8 亿元",
+            "attribution": "correct_call",
+            "review_note": "到期核算与原口径完全一致",
+            "correction_note": "W20 后附口径勘误：剔除某单只货币ETF申赎干扰后结论不变",
+        },
+    )
+    assert ver.status_code == 200
+    assert ver.json()["viewpoint"]["status"] == "matured_correct"
+    assert len(ver.json()["viewpoint"]["correction_notes"]) == 1
+
+    # Earliest-origin trace for owner returns W20 first with verification & correction notes
+    trace_owner = client.get(
+        "/api/research/report-viewpoints/trace",
+        params={"query": "净流入放缓", "symbol": "宽基ETF", "principal_id": "lead_huang"},
+    )
+    assert trace_owner.status_code == 200
+    tb = trace_owner.json()
+    assert tb["earliest_match"]["period"] == "2026-W20"
+    assert tb["earliest_match"]["verification"]["outcome"] == "matured_correct"
+    assert len(tb["earliest_match"]["correction_notes"]) == 1
+    assert tb["scorecard"]["hit_rate"] == 1.0
+
+    # Unified ACL (Item 30): share run1 with group:etf_readers -> visible in both library & trace; revoke -> gone in both
+    sh = client.post(
+        f"/api/research/report-runs/{run1_id}/shares",
+        json={
+            "principal_type": "group",
+            "principal_id": "group:etf_readers",
+            "role_preset": "group_reader",
+            "actions": ["read", "agent_cite"],
+            "resource_scope": "customer_pdf",
+        },
+    )
+    assert sh.status_code == 201
+    gid = sh.json()["grant"]["id"]
+
+    lib_before = client.get(
+        "/api/research/report-library/search",
+        params={
+            "query": "宽基",
+            "symbol": "510300.SH",
+            "principal_id": "reader_wang",
+            "principal_groups": "group:etf_readers",
+        },
+    ).json()
+    assert lib_before["total"] == 1
+    assert lib_before["items"][0]["run_id"] == run1_id
+
+    trace_before = client.get(
+        "/api/research/report-viewpoints/trace",
+        params={
+            "query": "净流入放缓",
+            "principal_id": "reader_wang",
+            "principal_groups": "group:etf_readers",
+        },
+    ).json()
+    assert trace_before["earliest_match"]["run_id"] == run1_id
+
+    # Revoke share -> both report library & viewpoint trace immediately return empty!
+    assert (
+        client.post(
+            f"/api/research/report-runs/{run1_id}/shares/{gid}/revoke",
+            json={"reason": "4B统一权限撤权验收"},
+        ).status_code
+        == 200
+    )
+    lib_after = client.get(
+        "/api/research/report-library/search",
+        params={
+            "query": "宽基",
+            "symbol": "510300.SH",
+            "principal_id": "reader_wang",
+            "principal_groups": "group:etf_readers",
+        },
+    ).json()
+    assert lib_after["total"] == 0
+    trace_after = client.get(
+        "/api/research/report-viewpoints/trace",
+        params={
+            "query": "净流入放缓",
+            "principal_id": "reader_wang",
+            "principal_groups": "group:etf_readers",
+        },
+    ).json()
+    assert trace_after["earliest_match"] is None
+    assert trace_after["timeline"] == []
