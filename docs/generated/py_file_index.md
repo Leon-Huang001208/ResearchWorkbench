@@ -14705,6 +14705,9 @@ Functions:
 - `download_report_run_artifact`
 - `review_report_run`
 - `report_editor_periods`
+- `report_editor_sources`
+- `report_editor_create`
+- `report_editor_upload`
 - `report_editor_begin`
 - `report_editor_document`
 - `report_editor_version`
@@ -14784,18 +14787,22 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `docx`
 - `external_harness`
 - `fastapi`
 - `fastapi.responses`
 - `hashlib`
 - `html`
 - `httpx`
+- `io`
 - `json`
 - `models`
 - `office_edits`
 - `pathlib`
 - `pydantic`
 - `re`
+- `store`
+- `strategy_validation.storage`
 - `time`
 - `typing`
 - `urllib.parse`
@@ -14803,6 +14810,8 @@ Imports:
 
 Classes:
 - `StartDraft`
+- `ResearchSourceRef`
+- `CreateDraft`
 - `Edit`
 - `Changes`
 - `AgentAssignment`
@@ -14810,6 +14819,15 @@ Classes:
 
 Functions:
 - `_manager`
+- `_collect_research_sources`
+- `sources`
+- `_slugify_project_id`
+- `_ensure_project`
+- `_build_docx_bytes`
+- `_inspect_office_summary`
+- `_create_editor_run`
+- `create_draft`
+- `upload_draft`
 - `_digest`
 - `_checked`
 - `_source_files`
