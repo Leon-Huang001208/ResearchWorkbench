@@ -1512,6 +1512,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             entry.profile = {
               SECURITY_NAME_ABBR: match.name, official_code: match.official_code,
               region_id: match.region_id, index_type: match.index_type,
+              directoryDetails: { 官方代码: match.official_code, 指数区域: region, 指数版本: version },
               directoryLabel: `${region} · ${version} · ${match.official_code}`,
             };
           }

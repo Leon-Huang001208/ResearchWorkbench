@@ -337,6 +337,11 @@ test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and o
     const f9 = buildF9ViewModel(hub.state.data);
     assert.ok(f9.profileRows.some(row => row.value === `${label} · ${code}`));
     assert.match(f9.intro, /仅有指数目录/);
+    const materials = renderF9SubTabMarkup('materials', hub.state.data);
+    assert.doesNotMatch(materials, /region_id|index_type|directoryLabel|directoryDetails/);
+    for (const text of ['官方代码', code, '指数区域', '指数版本', ...label.split(' · ')]) {
+      assert.equal(materials.split(`>${text}<`).length, 2, text);
+    }
   }
   assert.deepEqual(calls, []);
 });

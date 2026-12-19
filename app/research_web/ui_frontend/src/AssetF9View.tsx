@@ -2223,7 +2223,9 @@ export function AssetF9View({
 
       if (type !== 'stock') {
         const q = dh.quote || {};
-        const b = dh.bondInfo || dh.profile || {};
+        const b = type === 'index' && dh.symbol?.endsWith('.HSID')
+          ? dh.profile?.directoryDetails || {}
+          : dh.bondInfo || dh.profile || {};
         const klineRows = Array.isArray(dh.klineRows) ? dh.klineRows : [];
         const rows = [
           { label: '标的代码', value: dh.symbol || '--' },

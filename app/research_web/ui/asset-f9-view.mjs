@@ -1702,7 +1702,9 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     }
     if (assetType !== 'stock') {
       const q = dh?.quote || {};
-      const b = dh?.bondInfo || dh?.profile || {};
+      const b = assetType === 'index' && dh?.symbol?.endsWith('.HSID')
+        ? dh.profile?.directoryDetails || {}
+        : dh?.bondInfo || dh?.profile || {};
       const rows = [
         { label: '标的代码', value: dh?.symbol || '--' },
         { label: '资产类别', value: ASSET_TYPE_BADGES[assetType] || assetType },
