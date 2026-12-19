@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .report_workflows import editor
+from .report_workflows import editor, smart_templates
 from .report_workflows.models import (
     ReportWorkflowManifest,
     WorkflowError,
@@ -608,3 +608,62 @@ def report_editor_next_task(
 @router.post("/report-runs/{run_id}/agent-result")
 def report_editor_apply_agent(run_id: str, body: editor.AgentResult, request: Request):
     return editor.apply_agent(run_id, body, request)
+
+
+SmartTemplateId = Annotated[str, Path(description="智能模板 ID")]
+
+
+@router.get("/report-templates")
+def report_smart_templates_list(
+    request: Request,
+    scope: str | None = Query(default=None, description="模板粒度筛选：full / section / block"),
+    dimension: str | None = Query(default=None, description="复用维度筛选"),
+    q: str = Query(default="", description="关键词搜索"),
+):
+    return smart_templates.list_templates(request, scope=scope, dimension=dimension, q=q)
+
+
+@router.post("/report-templates/extract")
+def report_smart_templates_extract(
+    request: Request,
+    files: list[UploadFile] | None = None,
+    workbooks: list[UploadFile] | None = None,
+    workflow_id: str = Form(""),
+    run_ids: str = Form(""),
+):
+    parsed_runs = [item.strip() for item in run_ids.split(",") if item.strip()]
+    return smart_templates.extract_from_request(
+        request,
+        files=files,
+        workbooks=workbooks,
+        workflow_id=workflow_id,
+        run_ids=parsed_runs,
+    )
+
+
+@router.post("/report-templates", status_code=201)
+def report_smart_templates_save(body: smart_templates.SaveSmartTemplateRequest, request: Request):
+    return smart_templates.save_template(body, request)
+
+
+@router.patch("/report-templates/{template_id}")
+def report_smart_templates_update(
+    template_id: SmartTemplateId,
+    body: smart_templates.UpdateSmartTemplateRequest,
+    request: Request,
+):
+    return smart_templates.update_template(template_id, body, request)
+
+
+@router.delete("/report-templates/{template_id}")
+def report_smart_templates_delete(template_id: SmartTemplateId, request: Request):
+    return smart_templates.delete_template(template_id, request)
+
+
+@router.post("/report-templates/{template_id}/apply", status_code=201)
+def report_smart_templates_apply(
+    template_id: SmartTemplateId,
+    body: smart_templates.ApplySmartTemplateRequest,
+    request: Request,
+):
+    return smart_templates.apply_template(template_id, body, request)

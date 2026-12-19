@@ -1819,3 +1819,168 @@ def test_editor_unified_create_five_modes_and_source_validation(api, tmp_path):
     assert creation["detected"]["workbook"] == "weekly_data.xlsx"
     assert creation["detected"]["text_count"] >= 2
     assert set(upload_run["artifacts"]) == {"weekly_old.docx", "weekly_data.xlsx"}
+
+
+def test_smart_templates_extract_crud_and_cross_project_apply(api, tmp_path):
+    from io import BytesIO
+
+    from docx import Document
+    from openpyxl import Workbook
+
+    client, _, _ = api
+
+    def _make_weekly_docx(period_label: str, ret_pct: str, commentary: str) -> bytes:
+        doc = Document()
+        doc.add_paragraph("■ A股市场回顾")
+        doc.add_paragraph("市场复盘遵循固定机构口径，数据来源为 Wind。")
+        doc.add_paragraph(f"{period_label}沪深300指数涨幅为 {ret_pct}，核心宽基成交额温和放大。")
+        doc.add_paragraph("※※ 行业点评")
+        doc.add_paragraph(commentary)
+        buf = BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    doc1 = _make_weekly_docx(
+        "2026年07月05日",
+        "2.35%",
+        "本周电子与半导体领涨，算力产业链景气度持续验证。",
+    )
+    doc2 = _make_weekly_docx(
+        "2026年07月12日",
+        "1.80%",
+        "本周医药生物与消费反弹，红利资产走势相对稳健。",
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "周报核心指标"
+    ws.append(["指标", "涨跌幅"])
+    ws.append(["沪深300", 2.35])
+    ws.append(["上证指数", 1.80])
+    wb_buf = BytesIO()
+    wb.save(wb_buf)
+
+    # 1. Extract from multi-period docs + workbook
+    extract_resp = client.post(
+        "/api/research/report-templates/extract",
+        files=[
+            ("files", ("weekly_20260705.docx", doc1)),
+            ("files", ("weekly_20260712.docx", doc2)),
+            ("workbooks", ("weekly_data.xlsx", wb_buf.getvalue())),
+        ],
+    )
+    assert extract_resp.status_code == 200, extract_resp.text
+    extracted = extract_resp.json()
+    assert extracted["multi_period"] is True
+    assert extracted["summary"]["sections"] >= 2
+    assert extracted["summary"]["fixed"] >= 1
+    assert extracted["summary"]["dynamic_numeric"] >= 1
+    assert extracted["summary"]["dynamic_narrative"] >= 1
+    assert extracted["summary"]["suggested"] + extracted["summary"]["ambiguous"] >= 1
+    titles = [sec["title"] for sec in extracted["sections"]]
+    assert any("A股市场回顾" in t for t in titles)
+    assert any("行业点评" in t for t in titles)
+
+    # Reject empty extract request
+    empty_extract = client.post("/api/research/report-templates/extract")
+    assert empty_extract.status_code == 422
+
+    # 2. Save primary smart template & a secondary section template for composition
+    save_primary = client.post(
+        "/api/research/report-templates",
+        json={
+            "name": "华安ETF周报智能模板",
+            "scope": "full",
+            "summary": "多期提取的周报结构与口径模板",
+            "source_files": extracted["source_files"],
+            "dimensions": ["visual", "structure", "data", "analysis", "writing", "production"],
+            "sections": extracted["sections"],
+            "rules": extracted["rules"],
+        },
+    )
+    assert save_primary.status_code == 201, save_primary.text
+    primary_tpl = save_primary.json()
+    assert primary_tpl["id"].startswith("tpl-")
+    assert primary_tpl["scope"] == "full"
+
+    save_extra = client.post(
+        "/api/research/report-templates",
+        json={
+            "name": "海外与商品补充章节",
+            "scope": "section",
+            "summary": "跨项目复用的大宗商品章节模板",
+            "dimensions": ["structure", "writing"],
+            "sections": [
+                {
+                    "id": "sec-commodity",
+                    "title": "大宗商品观察",
+                    "level": 1,
+                    "role": "dynamic_narrative",
+                    "depth": "L3",
+                    "items": [
+                        {
+                            "id": "slot-gold",
+                            "section": "大宗商品观察",
+                            "label": "黄金走势",
+                            "role": "dynamic_narrative",
+                            "depth": "L3",
+                            "sample": "COMEX黄金受降息预期驱动维持强势。",
+                            "pattern": "",
+                            "samples": [],
+                            "binding_status": "none",
+                            "candidates": [],
+                        }
+                    ],
+                }
+            ],
+            "rules": {},
+        },
+    )
+    assert save_extra.status_code == 201, save_extra.text
+    extra_tpl = save_extra.json()
+
+    # 3. List with scope/dimension/query filters & PATCH update
+    listed = client.get("/api/research/report-templates", params={"scope": "section", "q": "商品"})
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["items"]] == [extra_tpl["id"]]
+
+    patched = client.patch(
+        f"/api/research/report-templates/{primary_tpl['id']}",
+        json={"summary": "已校准角色与维度的周报模板"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["summary"] == "已校准角色与维度的周报模板"
+
+    # 4. Cross-project compose & apply -> creates editable .docx run with provenance
+    applied = client.post(
+        f"/api/research/report-templates/{primary_tpl['id']}/apply",
+        json={
+            "title": "2026W29 ETF周报组合初稿",
+            "period": "2026-07-19",
+            "extra_template_ids": [extra_tpl["id"]],
+            "inherit_dimensions": ["structure", "writing", "data"],
+            "prompt": "结合最新资金流数据补充点评",
+        },
+    )
+    assert applied.status_code == 201, applied.text
+    run = applied.json()
+    provenance = run["editor"]["creation"]["smart_template"]
+    assert provenance["primary_id"] == primary_tpl["id"]
+    assert provenance["extra_ids"] == [extra_tpl["id"]]
+    doc = client.get(f"/api/research/report-runs/{run['id']}/editor/report.docx").json()
+    texts = [item["value"] for item in doc["items"] if item["kind"] == "text"]
+    assert any("A股市场回顾" in t for t in texts)
+    assert any("大宗商品观察" in t for t in texts)
+
+    # 5. Extract from an existing history run in a workflow
+    hist_extract = client.post(
+        "/api/research/report-templates/extract",
+        data={"workflow_id": run["workflow"], "run_ids": run["id"]},
+    )
+    assert hist_extract.status_code == 200, hist_extract.text
+    assert hist_extract.json()["summary"]["sections"] >= 2
+
+    # 6. Delete template and verify 404 thereafter
+    deleted = client.delete(f"/api/research/report-templates/{extra_tpl['id']}")
+    assert deleted.status_code == 200 and deleted.json()["deleted"] is True
+    assert client.delete(f"/api/research/report-templates/{extra_tpl['id']}").status_code == 404
