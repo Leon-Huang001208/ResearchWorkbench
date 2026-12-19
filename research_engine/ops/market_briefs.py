@@ -2290,8 +2290,8 @@ def fetch_overnight_markets_via_datahub(
             },
             {"key": "hxc", "tool_name": "get_index_quote", "arguments": {"index": "HXC"}},
             {"key": "a50", "tool_name": "get_index_quote", "arguments": {"index": "FTSE_A50"}},
-            {"key": "gold", "tool_name": "get_commodity_spot", "arguments": {"symbol": "COMEXGC"}},
-            {"key": "cnh", "tool_name": "get_commodity_spot", "arguments": {"symbol": "USDCNH"}},
+            {"key": "gold", "tool_name": "get_commodity_spot", "arguments": {"asset": "COMEXGC"}},
+            {"key": "cnh", "tool_name": "get_index_quote", "arguments": {"index": "USDCNH"}},
         ]
         try:
             res_map = client.execute_many_sync(calls)

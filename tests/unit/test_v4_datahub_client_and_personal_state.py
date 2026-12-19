@@ -906,3 +906,105 @@ async def test_china_calendar_lpr_merge_noise_strip_summit_ipo_and_midday():
     assert turn["matched_indices"] == 2
     assert turn["morning_turnover_yi"] == 8000.0
     assert turn["estimated_full_day_turnover_yi"] == 16000.0
+
+
+@pytest.mark.asyncio
+async def test_task_contracts_and_providers_extended_hooks():
+    """Verify wired DataHub contracts for global-extended-v1, china_calendar, and FTSE_A50/USDCNH."""
+    from app.research_web.datahub.providers import fetch as providers_fetch
+    from app.research_web.datahub.task_contracts import business_query
+
+    _, q_ext = business_query(
+        "get_index_quote", {"request_id": "r-ext", "index_set": "global-extended-v1"}
+    )
+    assert q_ext.source == "global_indices"
+    assert q_ext.parameters["index_set"] == "global-extended-v1"
+
+    _, q_star = business_query("get_index_quote", {"request_id": "r-star", "index": "STAR_ALL"})
+    assert q_star.source == "global_indices"
+    assert q_star.parameters["index"] == "STAR_ALL"
+    assert q_star.parameters["index_set"] == "global-extended-v1"
+
+    _, q_hxc = business_query("get_index_quote", {"request_id": "r-hxc", "index": "HXC"})
+    assert q_hxc.source == "global_indices"
+    assert q_hxc.parameters["index"] == "HXC"
+
+    _, q_a50 = business_query("get_index_quote", {"request_id": "r-a50", "index": "FTSE_A50"})
+    _, q_cnh = business_query("get_index_quote", {"request_id": "r-cnh", "index": "USDCNH"})
+    assert q_a50.source == "global_indices"
+    assert q_cnh.source == "global_indices"
+
+    sina_body = (
+        'var hq_str_hf_CHA50CFD="13250.0,0,13240,13260,13300,13200,10:00:00,13100.0,13150,0,0,0,2026-12-19,富时A50";\n'
+        'var hq_str_fx_susdcnh="10:00:00,7.2850,0,7.2700,0,7.2900,7.2600,0,0,0,0.21,0,0,0,0,0,0,2026-12-19";\n'
+    ).encode("gbk")
+
+    async def sina_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sina_body)
+
+    res_a50 = await providers_fetch(q_a50, transport=httpx.MockTransport(sina_handler))
+    assert res_a50.status == "complete"
+    assert len(res_a50.rows) == 1
+    assert res_a50.rows[0]["index_id"] == "FTSE_A50"
+    assert res_a50.rows[0]["price"] == 13250.0
+
+    res_cnh = await providers_fetch(q_cnh, transport=httpx.MockTransport(sina_handler))
+    assert res_cnh.status == "complete"
+    assert len(res_cnh.rows) == 1
+    assert res_cnh.rows[0]["index_id"] == "USDCNH"
+    assert res_cnh.rows[0]["price"] == 7.285
+
+    _, q_cal = business_query(
+        "get_economic_calendar",
+        {
+            "request_id": "r-cn-cal",
+            "scope": "china_calendar",
+            "source_id": "cn_macro_lpr",
+            "start_date": "2026-12-19",
+            "end_date": "2026-12-26",
+        },
+    )
+    assert q_cal.source == "ext_official_schedule"
+    assert q_cal.parameters["dataset"] == "cn_macro_lpr"
+    assert "2026-12-19" in q_cal.parameters["arguments_json"]
+
+    _, q_cal_all = business_query(
+        "get_economic_calendar",
+        {
+            "request_id": "r-cn-cal-all",
+            "scope": "china_calendar",
+            "start_date": "2026-12-19",
+            "end_date": "2026-12-26",
+        },
+    )
+    assert q_cal_all.source == "ext_official_schedule"
+    assert q_cal_all.parameters["dataset"] == "china_calendar"
+
+    baidu_payload = {
+        "Result": [
+            {
+                "date": "2026-12-20",
+                "list": [
+                    {"title": "中国一年期贷款市场报价利率(LPR)", "formerVal": "3.10", "star": 5},
+                    {"title": "中国五年期贷款市场报价利率(LPR)", "formerVal": "3.60", "star": 5},
+                ],
+            }
+        ]
+    }
+
+    async def cal_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=baidu_payload)
+
+    res_cal = await providers_fetch(q_cal, transport=httpx.MockTransport(cal_handler))
+    assert res_cal.status == "complete"
+    assert len(res_cal.rows) == 1
+    assert "LPR" in res_cal.rows[0]["title"]
+    assert res_cal.rows[0]["source_id"] == "cn_macro_lpr"
+
+    # Regression guard: mysql commodity spot routing still resolves to mysql
+    _, q_xau_mysql = business_query(
+        "get_commodity_spot",
+        {"request_id": "r-xau-mysql", "asset": "XAUUSD", "source": "mysql"},
+    )
+    assert q_xau_mysql.capability == "derivatives_data"
+    assert q_xau_mysql.source == "mysql"

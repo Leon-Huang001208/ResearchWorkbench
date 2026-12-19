@@ -578,7 +578,7 @@ def resolve(
             index_set = query.parameters.get("index_set")
             dataset = query.parameters.get("dataset")
             if (
-                (index_set == "global-v1" and source_id != "global_indices")
+                (index_set in {"global-v1", "global-extended-v1"} and source_id != "global_indices")
                 or (index_set in {"core-v1", "terminal-v2"} and source_id != "eastmoney_market")
                 or (
                     dataset
@@ -591,7 +591,10 @@ def resolve(
                     and dataset == "basicinfo"
                     and not query.parameters.get("kind")
                 )
-                or (source_id == "global_indices" and index_set != "global-v1")
+                or (
+                    source_id == "global_indices"
+                    and index_set not in {"global-v1", "global-extended-v1"}
+                )
             ):
                 reason = "data_not_equivalent"
         if (

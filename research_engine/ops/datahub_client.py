@@ -1007,7 +1007,7 @@ class DataHubToolClient:
     ) -> dict[str, Any]:
         args: dict[str, Any] = {}
         if symbol:
-            args["symbol"] = symbol
+            args["asset"] = symbol
         return await self.execute_tool(
             "get_commodity_spot",
             args,
