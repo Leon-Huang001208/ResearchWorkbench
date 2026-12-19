@@ -631,6 +631,9 @@ test('index terminal and F9 require independent YTD, 52-week and annual drawdown
     const values = cells => Object.fromEntries(cells.map(c => [c.label, c.value]));
     return [values([...terminalSnapshot.quoteCells, ...terminalSnapshot.returns]), values(buildF9ViewModel(dh).keyStats)];
   }
+  const mixed = metrics(bars.map((b, i) => i === 20 ? { ...b, high: null, low: null } : b));
+  for (const values of mixed) assert.doesNotMatch(Object.keys(values).join(), /52周/);
+  assert.ok(mixed[1]['近1年最大回撤']);
   const short = metrics(bars.slice(-99));
   assert.equal(short[0]['60日'], '+10.00%');
   for (const values of short) assert.doesNotMatch(Object.keys(values).join(), /近一年|今年|52周|近1年最大回撤/);
@@ -810,10 +813,15 @@ test('independent overseas index quotes select compatible same-day fields and st
       assert.ok(model.keyStats.some(x => x.label === '历史点位'));
       assert.ok(!model.keyStats.some(x => x.label === '最新点位'));
     }
-    assert.equal(model.keyStats.find(x => x.label === '今开')?.value, open?.toFixed(2));
+    assert.equal(model.keyStats.find(x => x.label === (fields.discontinued ? '当日开盘' : '今开'))?.value, open?.toFixed(2));
     const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data: dh } });
     assert.equal(terminalSnapshot.changePct, pct);
-    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '昨收')?.value, previous?.toFixed(2));
+    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === (fields.discontinued ? '前收' : '昨收'))?.value, previous?.toFixed(2));
+    if (fields.discontinued) {
+      assert.equal(terminalSnapshot.quoteDate, '末值 2026-12-17');
+      assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '当日开盘')?.value, '9.00');
+      assert.ok(!terminalSnapshot.returns.some(x => ['今年来', '近一年'].includes(x.label)));
+    }
   }
 });
 
@@ -1297,4 +1305,185 @@ test('HSI suffix retains the last good history on failed refresh and clears stal
   bridge.configureTerminal();
   assert.equal(bridge.assetChart.getViewModel().showHistoryStatus, false);
   assert.doesNotMatch(buildF9ViewModel(hub.state.data).intro, /刷新失败/);
+});
+
+test('incomplete HK index prices preserve real fields and switch mixed periods to close lines', () => {
+  const asset = 'HSHYLV.HI';
+  const rows = normalizeKlineRows([
+    { asset, date: '2026-12-14', open: 10, high: 14, low: 9, close: 12 },
+    { asset, date: '2026-12-15', open: null, high: 15, low: 9, close: 13 },
+    { asset, date: '2026-12-16', open: null, high: null, low: null, close: 17, currency: 'HKD' },
+  ], asset);
+  assert.deepEqual(rows.map(b => [b.open, b.high, b.low, b.close]), [[10,14,9,12], [null,15,9,13], [null,null,null,17]]);
+  assert.equal(rows.at(-1).currency, 'HKD');
+  const route = { page: 'assets', asset, assetType: 'index' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  const state = bridge.assetDataHub.state;
+  state.data = { symbol: asset, assetType: 'index', klineRows: rows.slice(0, 1), loadedCore: true };
+  bridge.configureTerminal();
+  assert.equal(bridge.assetChart.getViewModel().isLineMode, false);
+  state.data = { ...state.data, klineRows: rows };
+  bridge.configureTerminal();
+  for (const period of ['day', 'week', 'month']) {
+    bridge.assetChart.actions.setPeriod(period);
+    const vm = bridge.assetChart.getViewModel();
+    assert.equal(vm.isLineMode, true);
+    assert.match(vm.historyStatusText, /收盘线/);
+    const bars = aggregateMarketBars(enrichMarketBars(rows), period);
+    assert.equal(bars.at(-1).date, '2026-12-16');
+    const opt = buildMarketChartOption(bars, {}, { chartMode: 'line' });
+    assert.ok(opt.yAxis[0].min < 17 && opt.yAxis[0].max > 17);
+    assert.equal(opt.series.find(s => s.id === 'asset-kline-price').data.at(-1)[1], 17);
+  }
+});
+
+
+test('published biotech index keeps pre-launch closes with a retrospective notice and no suffix retry', async () => {
+  const asset = 'HSBIO2L.HI';
+  const rows = [{ asset, date: '2026-04-29', close: 19875.71, currency: 'HKD' }];
+  const { calls, hub } = hsiHistoryFixture(asset, '2026-04-30', {
+    status: 'partial', data_success: true, row_count: 1, rows, limitations: ['index_incomplete_ohlc'],
+  });
+  await hub.activate({ asset, assetType: 'index' });
+  assert.equal(calls.length, 1);
+  assert.equal(hub.state.data.klineRows[0].close, 19875.71);
+  assert.match(hub.state.data.klineMeta.historyNotice, /2026-04-30 发布前为回溯数据/);
+});
+
+test('strict rejected HK snapshot can only display a verified complete close series', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const asset = 'HSUST.HI';
+  const row = { asset, INDEX_CODE: 'hiHSUST', date: '2026-12-17', trade_date: '2026-12-17',
+    close: 12, price: 12, currency: 'HKD', CURRENCY_CODE: 'HKD', high: null, low: null, open: null };
+  const raw = { provider: 'ext_gjresearch', source: 'ext_gjresearch', data_success: false, status: 'partial',
+    provider_metadata: { asset, source_symbol: row.INDEX_CODE, quality_accepted: false },
+    missing: ['open', 'high', 'low'], manifest: { pagination_complete: true },
+    limitations: ['historical_pit_not_verified', 'index_incomplete_ohlc', 'index_volume_amount_units_unverified'],
+    row_count: 1, rows: [row] };
+  const quote = { ...raw, limitations: [...raw.limitations, 'daily_close_not_realtime'],
+    rows: [{ ...row, realtime: false, quote_trade_date: row.date }] };
+  async function load(patch, snapshot = { rows: [] }) {
+    const hub = createAssetDataHubController({ api: { request: async path => path.includes('get_index_kline') ? { ...raw, ...patch } : snapshot } });
+    await hub.activate({ asset, assetType: 'index' });
+    return hub.state.data;
+  }
+  const accepted = await load({});
+  assert.equal(accepted.klineRows.length, 1);
+  assert.equal(accepted.klineMeta.status, 'partial');
+  assert.equal(accepted.klineMeta.quality_accepted, false);
+  assert.match(accepted.klineMeta.historyNotice, /收盘线/);
+  const live = await load({ rows: [] }, quote);
+  assert.equal(live.quote?.price, 12);
+  assert.equal(live.quoteMeta.quality_accepted, false);
+  assert.equal(live.quoteMeta.data_success, false);
+  const fallback = await load({ rows: [{ ...row, pre_close: 13, change: -1, change_pct: -7.69 }] });
+  assert.equal(fallback.quote.change_pct, -7.69);
+  assert.equal(fallback.quote.change, -1);
+  for (const patch of [{ missing: ['open', 'open', 'open'] }, { status: 'failed' }, { row_count: 2 }, { source: 'other' }, { manifest: { pagination_complete: false } },
+    { limitations: [] }, { limitations: [...raw.limitations, 'vendor_permission_denied'] }, { missing: ['close'] },
+    { rows: [row, row], row_count: 2 }, ...[{ close: null }, { close: -1 }, { date: '2027-01-01' },
+      { INDEX_CODE: 'hiHSUSTN' }, { asset: 'HSUSTN.HI' }, { high: 'bad' }].map(bad => ({ rows: [{ ...row, ...bad }] }))]) {
+    const rejected = await load(patch, { ...quote, ...patch });
+    assert.equal(rejected.quote?.price, undefined);
+    assert.equal(rejected.klineRows.length, 0);
+    assert.doesNotMatch(rejected.errors.kline, /historical_pit_not_verified/);
+  }
+});
+
+test('HK index daily readout uses published deltas while weeks and months compare period closes', () => {
+  const asset = 'HSUST.HI';
+  const bars = normalizeKlineRows([
+    { asset, date: '2026-11-30', close: 6000 },
+    { asset, date: '2026-12-11', close: 6400 },
+    { asset, date: '2026-12-17', close: 6509.01 },
+    { asset, date: '2026-12-18', close: 6506.12, pre_close: 6393.83, change: 112.29, change_pct: 1.7562 },
+  ], asset);
+  const meta = { frequency: 'daily', chartMode: 'line', assetType: 'index' };
+  const chart = createAssetChartController();
+  for (const [period, label, expected] of [['day', '日涨跌', '+1.76%（+112.29）'],
+    ['week', '周涨跌', '+1.66%（+106.12）'], ['month', '月涨跌', '+8.44%（+506.12）']]) {
+    chart.configure(bars, asset, { ...meta, activePeriod: period });
+    const item = chart.getViewModel().readout.items.find(i => i.label === label);
+    assert.equal(item?.value, expected);
+    const html = renderMarketTerminal(bars, { period }, meta);
+    assert.ok(html.includes(label) && html.includes(expected));
+  }
+  assert.equal(bars[2].close, 6509.01);
+});
+
+test('expired Guojin index requires a verified past date and keeps its last trading day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+  for (const [code, price] of [['HSSCYCI', 4456.98], ['HSSCVCI', 4606.38]]) {
+    const asset = `${code}.HI`;
+    const provider = 'ext_gjresearch';
+    const item = { asset, name: '国金指数样本', code, market: 'HK', asset_type: 'index', provider, provider_code: `hi${code}`,
+      listed_date: '20210920', expire_date: '20260814', directory_only: true };
+    const profile = { asset, INDEX_CODE: `hi${code}`, SYMBOL_CODE: code, EXPIRE_DATE: '20260814' };
+    let directory = item;
+    let basic = profile;
+    const hub = createAssetDataHubController({ api: {
+      searchAssets: async () => ({ items: [directory] }),
+      request: async path => ({ provider, rows: path.includes('get_index_kline')
+        ? [{ asset, date: '2026-08-14', open: price, high: price, low: price, close: price, currency: 'CNY' }]
+        : path.includes('get_index_profile') ? [basic] : [] }),
+    } });
+    async function load(assetView = 'overview') {
+      await hub.activate({ asset, assetType: 'index', assetView }, { refresh: true });
+      return overseasQuoteInfo(hub.state.data);
+    }
+    assert.equal((await load()).status, '已停编 2026-08-14');
+    assert.equal(hub.state.data.quote.price, price);
+    assert.equal(hub.state.data.quote.date, '2026-08-14');
+    assert.doesNotMatch(JSON.stringify(buildF9ViewModel(hub.state.data, asset).keyStats), /今开|昨收|最新点位/);
+    for (const patch of [{ expire_date: '' }, { expire_date: '20260229' }, { expire_date: '20261220' },
+      { expire_date: '20201231' }, { provider: 'other' }, { provider_code: 'hiOTHER' }]) {
+      directory = { ...item, ...patch };
+      assert.equal((await load()).retired, false, JSON.stringify(patch));
+    }
+    directory = { ...item, expire_date: '' };
+    assert.equal((await load('materials')).status, '已停编 2026-08-14');
+    basic = { ...profile, INDEX_CODE: 'hiOTHER' };
+    assert.equal((await load('materials')).retired, false);
+  }
+});
+
+test('HK retirement refresh merges only current matching evidence in either response order', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T04:00:00Z') });
+  const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+  const asset = 'HSSCYCI.HI';
+  const provider = 'ext_gjresearch';
+  const item = { asset, name: '国金指数样本', asset_type: 'index', provider, provider_code: 'hiHSSCYCI', code: 'HSSCYCI', expire_date: '' };
+  const profile = { asset, INDEX_CODE: 'hiHSSCYCI', SYMBOL_CODE: 'HSSCYCI', EXPIRE_DATE: '20260814', COMP_NAME: '正确' };
+  for (const directoryLast of [false, true]) {
+    let items = [item];
+    let basic = profile;
+    const hub = createAssetDataHubController({ api: {
+      searchAssets: async () => {
+        if (directoryLast) await new Promise(resolve => setImmediate(resolve));
+        return { items };
+      },
+      request: async path => ({ provider, rows: path.includes('get_index_kline')
+        ? [{ asset, date: '2026-08-13', open: 10, high: 10, low: 10, close: 10, currency: 'CNY' }]
+        : path.includes('get_index_profile') ? [basic] : [] }),
+    } });
+    async function load() {
+      await hub.activate({ asset, assetType: 'index', assetView: 'materials' }, { refresh: true });
+      return overseasQuoteInfo(hub.state.data);
+    }
+    assert.equal((await load()).status, '已停编 2026-08-14');
+    items = [];
+    basic = { ...profile, EXPIRE_DATE: '' };
+    assert.equal((await load()).retired, false);
+    for (const patch of [{ INDEX_CODE: 'hiOTHER' }, { SYMBOL_CODE: 'OTHER' }, { asset: 'OTHER.HI' }]) {
+      basic = { ...profile, ...patch, COMP_NAME: 'WRONG' };
+      assert.equal((await load()).retired, false);
+      assert.equal(hub.state.data.profile?.COMP_NAME, undefined);
+    }
+    items = [{ ...item, expire_date: '20260813' }];
+    basic = profile;
+    assert.equal((await load()).status, '已停编 日期待核');
+    basic = { ...profile, EXPIRE_DATE: '' };
+    assert.equal((await load()).status, '已停编 2026-08-13');
+  }
 });
