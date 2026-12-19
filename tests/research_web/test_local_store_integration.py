@@ -2083,3 +2083,91 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_nav_past is None
+
+    # Multi-month history queries MUST miss to upstream when lake only has a 1-day closing snapshot
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={
+                    "asset": "00700.HK",
+                    "asset_type": "stock",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={
+                    "asset": "AAPL.US",
+                    "asset_type": "stock",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    # Unbounded K-line query with only 1 local bar must also miss to upstream
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={"asset": "00700.HK", "asset_type": "stock"},
+            )
+        )
+        is None
+    )
+    # Leading-gap guard also covers convertible bonds, futures, global commodities, and dated fund NAV
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="bond_data",
+                source="auto",
+                parameters={
+                    "asset": "113052.SH",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="auto",
+                parameters={
+                    "asset": "COMEXGC",
+                    "dataset": "commodity_spot",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="fund_data",
+                source="auto",
+                parameters={
+                    "code": "510300",
+                    "dataset": "fund_nav",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
