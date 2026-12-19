@@ -815,6 +815,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_deploy.add_argument("--wait", action="store_true")
     p_deploy.add_argument("--wait-timeout", type=float, default=None)
     p_deploy.add_argument("--keep-releases", type=int, default=DEFAULT_KEEP_RELEASES)
+    p_deploy.add_argument(
+        "--openbb-python",
+        default=None,
+        help="Optional absolute path to external OpenBB Python interpreter (empty string clears)",
+    )
 
     p_rollback = sub.add_parser("rollback", help="Roll back to the previous release slot")
     add_common(p_rollback)
@@ -941,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
                     web_port=args.web_port,
                     runtime_port=args.runtime_port,
                     gateway_port=args.gateway_port,
+                    openbb_python=args.openbb_python,
                     no_launchd=args.no_launchd,
                     verify_ci=args.verify_ci,
                     allow_unpushed=args.allow_unpushed,
