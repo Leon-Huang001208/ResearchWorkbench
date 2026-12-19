@@ -3,6 +3,7 @@ import './styles/reports.css';
 import { ReportDesk } from './ReportDesk';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportTemplateLibrary } from './ReportTemplateLibrary';
+import { ReportStyleRulesPanel } from './ReportStyleRulesPanel';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -4273,7 +4274,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [templateCreatePreset, setTemplateCreatePreset] = useState<ReportCreatePreset | null>(null);
-  const [templateSubTab, setTemplateSubTab] = useState<'smart' | 'team'>('smart');
+  const [templateSubTab, setTemplateSubTab] = useState<'smart' | 'rules' | 'team'>('smart');
 
   const allItems = props.allItems?.length ? props.allItems : props.items;
   const topSwitcher = (
@@ -4363,9 +4364,10 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
             value={activeTplTab}
             options={[
               { value: 'smart', label: '智能模板库' },
+              { value: 'rules', label: '风格与长期规则' },
               { value: 'team', label: '团队只读模板' },
             ]}
-            onChange={(next) => setTemplateSubTab(next as 'smart' | 'team')}
+            onChange={(next) => setTemplateSubTab(next as 'smart' | 'rules' | 'team')}
           />
         ) : null}
         {activeTplTab === 'smart' && props.allowed ? (
@@ -4378,6 +4380,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
               window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
             }}
           />
+        ) : activeTplTab === 'rules' && props.allowed ? (
+          <ReportStyleRulesPanel base={readReportsBasePath()} />
         ) : (
           <SharedReportTemplatesSection
             isAdmin={isAdmin}

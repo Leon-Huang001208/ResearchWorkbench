@@ -14755,6 +14755,13 @@ Functions:
 - `report_smart_templates_update`
 - `report_smart_templates_delete`
 - `report_smart_templates_apply`
+- `report_smart_templates_confirm_bindings`
+- `report_smart_templates_smart_update`
+- `report_run_smart_update_apply_item`
+- `report_style_rules_list`
+- `report_style_rules_create`
+- `report_style_rules_update`
+- `report_style_rules_delete`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15275,6 +15282,58 @@ Functions:
 - `update_template`
 - `delete_template`
 - `apply_template`
+
+
+## `app/research_web/report_workflows/smart_update.py`
+
+Module docstring:
+> Phase 2C: Confirmed data bindings, cross-period intelligent update, and writing style rules.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `external_harness`
+- `fastapi`
+- `json`
+- `math`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `BindingDecision`
+- `ConfirmBindingsRequest`
+- `ApplyUpdateItemRequest`
+- `StyleRuleCreateRequest`
+- `StyleRuleUpdateRequest`
+
+Functions:
+- `_style_rules_file`
+- `_load_style_index`
+- `_save_style_index`
+- `_parse_float`
+- `_format_like_token`
+- `_flip_direction_terms`
+- `_recompute_binding_counts`
+- `confirm_bindings`
+- `_lookup_workbook_cell`
+- `_match_paragraph_for_slot`
+- `_replace_number_in_sentence`
+- `_extract_anchor_keywords`
+- `_propose_rules_from_diff`
+- `list_style_rules`
+- `active_rules_for_context`
+- `create_style_rule`
+- `update_style_rule`
+- `delete_style_rule`
+- `run_smart_update`
+- `apply_update_item`
 
 
 ## `app/research_web/report_workflows/tooling.py`
