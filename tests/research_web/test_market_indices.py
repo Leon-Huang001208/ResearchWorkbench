@@ -2,6 +2,9 @@
 
 import asyncio
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -383,3 +386,17 @@ def test_hsi_unverified_variants_are_separate():
     ):
         with pytest.raises(ProviderError, match="unknown"):
             oi.gj_index_code(f"HSI{code}.HI")
+
+
+def test_public_index_identities_do_not_load_gj_provider():
+    snippet = (
+        "import sys; "
+        "from app.research_web import asset_workspace, asset_official_indices; "
+        "assert 'app.research_web.datahub.providers_gjresearch' not in sys.modules"
+    )
+    subprocess.run(
+        [sys.executable, "-c", snippet],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        timeout=30,
+    )

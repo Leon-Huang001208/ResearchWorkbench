@@ -24,7 +24,7 @@ from .datahub.contracts import (
     stock_kline_query,
     stock_quote_query,
 )
-from .datahub.overseas_indices import HSI_PRICE_ASSETS
+from .datahub.overseas_index_identity import HSI_PRICE_ASSETS
 from .datahub.providers import cn_stock_identity
 from .store import StoreError
 from .tenant_policy import enforce_observation_block

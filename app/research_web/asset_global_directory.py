@@ -11,7 +11,7 @@ from core.observability import get_logger
 from .asset_directory import AssetDirectory, pinyin_abbr, ranked_hits
 from .asset_gj_directory import SOURCE, SYMBOL, TABLES, GJDirectory, _revision
 from .asset_official_indices import KNOWN, OfficialIndices
-from .datahub.overseas_indices import HSI_PRICE_CODES
+from .datahub.overseas_index_identity import HSI_PRICE_CODES
 from .datahub.providers import Result
 from .market_indices import public_catalog
 from .tenant_policy import local_data_bridge_required

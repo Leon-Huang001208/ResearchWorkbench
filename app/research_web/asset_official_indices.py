@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import httpx
 
 from .asset_directory import AssetDirectory
-from .datahub.overseas_indices import HSI_PRICE_CODES, nasdaq_classic_rows
+from .datahub.overseas_index_identity import HSI_PRICE_CODES, nasdaq_classic_rows
 from .tenant_policy import local_data_bridge_required
 
 URLS = {
