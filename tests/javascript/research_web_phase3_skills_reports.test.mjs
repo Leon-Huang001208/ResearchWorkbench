@@ -395,6 +395,16 @@ test('reportsWorkspaceModel filters directory, separates historical vs formal ru
   assert.equal(forbidden.allowed, false);
 });
 
+test('connector categories and group headings keep labels and counts without decorative icons', () => {
+  const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const inventory = src.split('key="skills-connector-inventory"')[1].split('key="skills-catalog"')[0];
+  assert.doesNotMatch(inventory, /rwb-skills-(rail|group)-icon/);
+  assert.match(inventory, /setSelectedConnectorSection\(dom.id\)[\s\S]*?{dom.name}[\s\S]*?{count}/);
+  assert.match(inventory, /<h2>{dom.name}<\/h2>[\s\S]*?{items.length}/);
+  assert.match(inventory, /MCP 连接器[\s\S]*?{installedMcp.length}/);
+  assert.match(inventory, /<h2>外部 MCP 工具<\/h2>[\s\S]*?{filteredExternalMcpTools.length}/);
+});
+
 test('connector search header has no MCP creation link while the market remains available', () => {
   const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const header = src.match(/搜索数据接口或连接器[\s\S]*?<\/header>/)?.[0];

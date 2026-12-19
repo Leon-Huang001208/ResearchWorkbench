@@ -341,20 +341,19 @@ interface DataDomainMeta {
   id: string;
   name: string;
   division: 'assets' | 'research';
-  icon: string;
 }
 
 const DATAHUB_DOMAINS_CATALOG: DataDomainMeta[] = [
-  { id: 'stock_data', name: '股票数据', division: 'assets', icon: 'candles' },
-  { id: 'fund_data', name: '基金数据', division: 'assets', icon: 'chart' },
-  { id: 'index_data', name: '指数与板块', division: 'assets', icon: 'activity' },
-  { id: 'bond_data', name: '债券数据', division: 'assets', icon: 'book' },
-  { id: 'financial_docs', name: '公告、资讯与研报', division: 'research', icon: 'newspaper' },
-  { id: 'economic_data', name: '宏观与配置数据', division: 'research', icon: 'globe' },
-  { id: 'analytics_data', name: '通用结构化取数', division: 'research', icon: 'database' },
-  { id: 'derivatives_data', name: '衍生品与大宗商品', division: 'assets', icon: 'layers' },
-  { id: 'industry_alt_data', name: '产业链与另类数据', division: 'research', icon: 'radar' },
-  { id: 'quant_factor_data', name: '量化因子与风险模型', division: 'research', icon: 'database' },
+  { id: 'stock_data', name: '股票数据', division: 'assets' },
+  { id: 'fund_data', name: '基金数据', division: 'assets' },
+  { id: 'index_data', name: '指数与板块', division: 'assets' },
+  { id: 'bond_data', name: '债券数据', division: 'assets' },
+  { id: 'financial_docs', name: '公告、资讯与研报', division: 'research' },
+  { id: 'economic_data', name: '宏观与配置数据', division: 'research' },
+  { id: 'analytics_data', name: '通用结构化取数', division: 'research' },
+  { id: 'derivatives_data', name: '衍生品与大宗商品', division: 'assets' },
+  { id: 'industry_alt_data', name: '产业链与另类数据', division: 'research' },
+  { id: 'quant_factor_data', name: '量化因子与风险模型', division: 'research' },
 ];
 
 const DATAHUB_DOMAIN_BY_ID = new Map(DATAHUB_DOMAINS_CATALOG.map((d) => [d.id, d]));
@@ -4885,9 +4884,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="grid" />
-                        </span>
                         <span className="rwb-skills-rail-label">全部数据接口</span>
                       </span>
                       <span className="rwb-skills-rail-count">{queryMatchedDataTools.length}</span>
@@ -4903,9 +4899,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="slidersHorizontal" />
-                        </span>
                         <span className="rwb-skills-rail-label">待配置接口</span>
                       </span>
                       <span className="rwb-skills-rail-count">{pendingDataToolCount}</span>
@@ -4934,9 +4927,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               }}
                             >
                               <span className="rwb-skills-rail-item-main">
-                                <span className="rwb-skills-rail-icon" aria-hidden="true">
-                                  <ShellIcon name={dom.icon} />
-                                </span>
                                 <span className="rwb-skills-rail-label">{dom.name}</span>
                               </span>
                               <span className="rwb-skills-rail-count">{count}</span>
@@ -4961,9 +4951,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="plug" />
-                        </span>
                         <span className="rwb-skills-rail-label">MCP 连接器</span>
                       </span>
                       <span className="rwb-skills-rail-count">{installedMcp.length}</span>
@@ -5130,9 +5117,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               <section key={dom.id} className="rwb-skills-group-block">
                                 <header className="rwb-skills-group-head">
                                   <div className="rwb-skills-group-title">
-                                    <span className="rwb-skills-group-icon" aria-hidden="true">
-                                      <ShellIcon name={dom.icon} />
-                                    </span>
                                     <h2>{dom.name}</h2>
                                   </div>
                                   <span className="rwb-skills-group-count">{items.length}</span>
@@ -5147,9 +5131,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             <section className="rwb-skills-group-block">
                               <header className="rwb-skills-group-head">
                                 <div className="rwb-skills-group-title">
-                                  <span className="rwb-skills-group-icon" aria-hidden="true">
-                                    <ShellIcon name="plug" />
-                                  </span>
                                   <h2>外部 MCP 工具</h2>
                                 </div>
                                 <span className="rwb-skills-group-count">{filteredExternalMcpTools.length}</span>
