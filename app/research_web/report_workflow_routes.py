@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .report_workflows import (
     collaboration_acl,
     editor,
+    knowledge_views,
     orchestration,
     production_control,
     quality_gates,
@@ -1043,3 +1044,135 @@ def report_run_conflict_merge(
     request: Request,
 ):
     return collaboration_acl.merge_conflict(run_id, conflict_id, body, request)
+
+
+ViewpointPathId = Annotated[str, Path(description="研究观点记录 ID")]
+
+
+@router.get("/report-workflows/{workflow_id}/knowledge-policy")
+def report_workflow_knowledge_policy_get(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return knowledge_views.get_workflow_knowledge_policy(workflow_id, request)
+
+
+@router.put("/report-workflows/{workflow_id}/knowledge-policy")
+def report_workflow_knowledge_policy_save(
+    workflow_id: WorkflowPathId,
+    body: knowledge_views.KnowledgePolicyUpdate,
+    request: Request,
+):
+    return knowledge_views.save_workflow_knowledge_policy(workflow_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/knowledge-ingest")
+def report_run_knowledge_ingest(
+    run_id: RunPathId,
+    body: knowledge_views.IngestRunRequest,
+    request: Request,
+):
+    return knowledge_views.ingest_run_to_knowledge(run_id, body, request)
+
+
+@router.get("/report-library/search")
+def report_library_search(
+    request: Request,
+    query: str = Query(default="", max_length=200, description="全文或自然语言检索关键词"),
+    space: str = Query(
+        default="all", max_length=32, description="空间筛选（all/personal/team/project）"
+    ),
+    symbol: str = Query(default="", max_length=40, description="按资产标的或指数关键词筛选"),
+    sector: str = Query(default="", max_length=80, description="按行业或主题筛选"),
+    tag: str = Query(default="", max_length=60, description="按自定义标签筛选"),
+    author: str = Query(default="", max_length=80, description="按作者筛选"),
+    workflow_id: str = Query(default="", max_length=80, description="按固定报告项目 ID 筛选"),
+    period: str = Query(default="", max_length=60, description="按报告期筛选"),
+    latest_only: bool = Query(default=True, description="是否仅返回每期最新正式版本"),
+    principal_id: str = Query(
+        default="", max_length=80, description="权限校验主体 ID（空为当前账号）"
+    ),
+    principal_groups: str = Query(
+        default="", max_length=240, description="权限校验用户组（逗号分隔）"
+    ),
+    is_admin: bool = Query(default=False, description="是否以管理员身份检索"),
+):
+    return knowledge_views.search_report_library(
+        request,
+        query=query,
+        space=space,
+        symbol=symbol,
+        sector=sector,
+        tag=tag,
+        author=author,
+        workflow_id=workflow_id,
+        period=period,
+        latest_only=latest_only,
+        principal_id=principal_id,
+        principal_groups=principal_groups,
+        is_admin=is_admin,
+    )
+
+
+@router.get("/report-viewpoints")
+def report_viewpoints_list(
+    request: Request,
+    workflow_id: str = Query(default="", max_length=80, description="按报告项目 ID 筛选观点"),
+    symbol: str = Query(default="", max_length=40, description="按标的代码或关键词筛选观点"),
+    status: str = Query(default="", max_length=40, description="按观点验证状态筛选"),
+    query: str = Query(default="", max_length=200, description="按原句或指标关键词筛选观点"),
+    principal_id: str = Query(default="", max_length=80, description="权限校验主体 ID"),
+    principal_groups: str = Query(
+        default="", max_length=240, description="权限校验用户组（逗号分隔）"
+    ),
+    is_admin: bool = Query(default=False, description="是否以管理员身份查询"),
+):
+    return knowledge_views.list_viewpoints(
+        request,
+        workflow_id=workflow_id,
+        symbol=symbol,
+        status=status,
+        query=query,
+        principal_id=principal_id,
+        principal_groups=principal_groups,
+        is_admin=is_admin,
+    )
+
+
+@router.get("/report-viewpoints/trace")
+def report_viewpoints_trace(
+    request: Request,
+    query: str = Query(..., min_length=1, max_length=200, description="要溯源的历史观点关键词"),
+    symbol: str = Query(default="", max_length=40, description="限定资产标的或指数关键词"),
+    principal_id: str = Query(default="", max_length=80, description="权限校验主体 ID"),
+    principal_groups: str = Query(
+        default="", max_length=240, description="权限校验用户组（逗号分隔）"
+    ),
+    is_admin: bool = Query(default=False, description="是否以管理员身份溯源"),
+):
+    return knowledge_views.trace_earliest_viewpoint(
+        request,
+        query=query,
+        symbol=symbol,
+        principal_id=principal_id,
+        principal_groups=principal_groups,
+        is_admin=is_admin,
+    )
+
+
+@router.patch("/report-viewpoints/{viewpoint_id}")
+def report_viewpoint_update(
+    viewpoint_id: ViewpointPathId,
+    body: knowledge_views.UpdateViewpointRequest,
+    request: Request,
+):
+    return knowledge_views.update_viewpoint(viewpoint_id, body, request)
+
+
+@router.post("/report-viewpoints/{viewpoint_id}/verify")
+def report_viewpoint_verify(
+    viewpoint_id: ViewpointPathId,
+    body: knowledge_views.VerifyViewpointRequest,
+    request: Request,
+):
+    return knowledge_views.verify_viewpoint(viewpoint_id, body, request)
