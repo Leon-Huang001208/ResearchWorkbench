@@ -17,6 +17,7 @@ import {
   type ReportCreateMode,
   type ResearchSourceItem,
   type ResearchSourcesResponse,
+  type SmartTemplateItem,
 } from './report-editor-api';
 
 export interface ReportCreatePreset {
@@ -24,6 +25,7 @@ export interface ReportCreatePreset {
   workflowId?: string;
   sourceRunId?: string;
   templateId?: string;
+  smartTemplateId?: string;
   templateTitle?: string;
   templateContent?: string;
 }
@@ -93,11 +95,13 @@ export function ReportCreateModal({
   const workbookFileRef = useRef<HTMLInputElement>(null);
 
   // Template state
-  const [templateKind, setTemplateKind] = useState<'project' | 'shared'>('project');
+  const [templateKind, setTemplateKind] = useState<'project' | 'smart' | 'shared'>('project');
   const [sharedTemplates, setSharedTemplates] = useState<SharedTemplateItem[]>([]);
+  const [smartTemplates, setSmartTemplates] = useState<SmartTemplateItem[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templatesError, setTemplatesError] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [selectedSmartTemplateId, setSelectedSmartTemplateId] = useState('');
   const [presetTemplate, setPresetTemplate] = useState<{
     id: string;
     title: string;
@@ -131,9 +135,18 @@ export function ReportCreateModal({
     setSourceKindFilter('all');
     setSourceQuery('');
 
-    if (preset?.templateContent) {
+    if (preset?.smartTemplateId) {
+      setPresetTemplate(null);
+      setTemplateKind('smart');
+      setSelectedSmartTemplateId(preset.smartTemplateId);
+      setSelectedTemplateId('');
+      setTitle(preset.templateTitle || '');
+      setWorkflowId(preset.workflowId || '');
+      setSourceRunId('');
+    } else if (preset?.templateContent) {
       setTemplateKind('shared');
       setSelectedTemplateId(preset.templateId || '__preset__');
+      setSelectedSmartTemplateId('');
       setPresetTemplate({
         id: preset.templateId || '__preset__',
         title: preset.templateTitle || '团队模板',
@@ -144,8 +157,9 @@ export function ReportCreateModal({
       setSourceRunId('');
     } else {
       setPresetTemplate(null);
-      setTemplateKind(available.length ? 'project' : 'shared');
+      setTemplateKind(available.length ? 'project' : 'smart');
       setSelectedTemplateId('');
+      setSelectedSmartTemplateId('');
       const initialWorkflow =
         preset?.workflowId ||
         (nextMode === 'history' || nextMode === 'template' ? available[0]?.id || '' : '');
@@ -155,42 +169,53 @@ export function ReportCreateModal({
     }
   }, [open, preset, available]);
 
-  // Load shared templates when entering template mode
+  // Load smart & shared templates when entering template mode
   useEffect(() => {
     if (!open || mode !== 'template') return;
     const controller = new AbortController();
     setTemplatesLoading(true);
     setTemplatesError('');
-    fetch(base + '/api/server/shared-templates?kind=report_template', {
+    const sharedReq = fetch(base + '/api/server/shared-templates?kind=report_template', {
       credentials: 'same-origin',
       cache: 'no-store',
       signal: controller.signal,
-    })
-      .then(async (res) => {
-        const data = (await res.json().catch(() => null)) as {
-          items?: SharedTemplateItem[];
-          error?: { message?: string };
-        } | null;
-        if (!res.ok || !Array.isArray(data?.items)) {
-          throw new Error(data?.error?.message || '无法读取团队模板');
+    }).then(async (res) => {
+      const data = (await res.json().catch(() => null)) as {
+        items?: SharedTemplateItem[];
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !Array.isArray(data?.items)) {
+        throw new Error(data?.error?.message || '无法读取团队模板');
+      }
+      return data.items;
+    });
+    const smartReq = reportRequest<{ items: SmartTemplateItem[] }>(api + '/report-templates', {
+      signal: controller.signal,
+    }).then((data) => data.items || []);
+
+    Promise.allSettled([sharedReq, smartReq])
+      .then(([sharedRes, smartRes]) => {
+        if (controller.signal.aborted) return;
+        const errors: string[] = [];
+        if (sharedRes.status === 'fulfilled') {
+          setSharedTemplates(sharedRes.value);
+          setSelectedTemplateId((prev) => prev || sharedRes.value[0]?.id || '');
+        } else if ((sharedRes.reason as Error)?.name !== 'AbortError') {
+          errors.push((sharedRes.reason as Error)?.message || '无法读取团队模板');
         }
-        if (!controller.signal.aborted) {
-          setSharedTemplates(data.items);
-          if (!selectedTemplateId && data.items.length && templateKind === 'shared') {
-            setSelectedTemplateId(data.items[0].id);
-          }
+        if (smartRes.status === 'fulfilled') {
+          setSmartTemplates(smartRes.value);
+          setSelectedSmartTemplateId((prev) => prev || smartRes.value[0]?.id || '');
+        } else if ((smartRes.reason as Error)?.name !== 'AbortError') {
+          errors.push((smartRes.reason as Error)?.message || '无法读取智能模板');
         }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted && (err as Error).name !== 'AbortError') {
-          setTemplatesError((err as Error).message || '无法读取团队模板');
-        }
+        if (errors.length) setTemplatesError(errors.join('；'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setTemplatesLoading(false);
       });
     return () => controller.abort();
-  }, [open, mode, base, templateKind, selectedTemplateId]);
+  }, [open, mode, base, api]);
 
   // Load research sources when entering research mode
   useEffect(() => {
@@ -251,6 +276,11 @@ export function ReportCreateModal({
     return found ? { id: found.id, title: found.title, content: found.content } : null;
   }, [presetTemplate, sharedTemplates, selectedTemplateId]);
 
+  const activeSmartTemplate = useMemo(
+    () => smartTemplates.find((t) => t.id === selectedSmartTemplateId) || null,
+    [smartTemplates, selectedSmartTemplateId],
+  );
+
   function toggleSource(item: ResearchSourceItem) {
     const key = `${item.kind}:${item.id}`;
     setSelectedKeys((prev) =>
@@ -263,7 +293,9 @@ export function ReportCreateModal({
     if (mode === 'scratch') return Boolean(title.trim() || workflowId);
     if (mode === 'upload') return Boolean(mainFile);
     if (mode === 'template') {
-      return templateKind === 'project' ? Boolean(workflowId) : Boolean(activeSharedTemplate?.content);
+      if (templateKind === 'project') return Boolean(workflowId);
+      if (templateKind === 'smart') return Boolean(activeSmartTemplate);
+      return Boolean(activeSharedTemplate?.content);
     }
     if (mode === 'research') return selectedKeys.length > 0;
     if (mode === 'history') return Boolean(workflowId && sourceRunId);
@@ -276,6 +308,7 @@ export function ReportCreateModal({
     workflowId,
     mainFile,
     templateKind,
+    activeSmartTemplate,
     activeSharedTemplate,
     selectedKeys,
     sourceRunId,
@@ -306,6 +339,21 @@ export function ReportCreateModal({
             { tone: 'success' },
           );
         }
+      } else if (mode === 'template' && templateKind === 'smart' && activeSmartTemplate) {
+        created = await reportRequest<Period>(
+          `${api}/report-templates/${encodeURIComponent(activeSmartTemplate.id)}/apply`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              workflow_id: workflowId || null,
+              title: title.trim() || activeSmartTemplate.name,
+              period: period.trim(),
+              prompt: prompt.trim(),
+              audience: audience.trim(),
+              inherit_dimensions: activeSmartTemplate.dimensions,
+            }),
+          },
+        );
       } else {
         const sections = sectionsText
           .split(/\n|；|;/)
@@ -566,9 +614,10 @@ export function ReportCreateModal({
               value={templateKind}
               options={[
                 { value: 'project', label: `项目模板 (${available.length})` },
+                { value: 'smart', label: `智能模板 (${smartTemplates.length})` },
                 { value: 'shared', label: `团队模板 (${sharedTemplates.length})` },
               ]}
-              onChange={(next) => setTemplateKind(next as 'project' | 'shared')}
+              onChange={(next) => setTemplateKind(next as 'project' | 'smart' | 'shared')}
             />
 
             {templateKind === 'project' ? (
@@ -591,6 +640,58 @@ export function ReportCreateModal({
                       ))}
                     </Select>
                   </label>
+                )}
+              </>
+            ) : templateKind === 'smart' ? (
+              <>
+                {templatesError && <StatusBanner tone="warning">{templatesError}</StatusBanner>}
+                {templatesLoading && !smartTemplates.length ? (
+                  <StateView variant="loading" layout="feed" title="正在读取智能模板" />
+                ) : !smartTemplates.length ? (
+                  <StateView
+                    variant="empty"
+                    title="暂无已保存的智能模板"
+                    action={<a href="#/reports?view=templates">前往模板库提取</a>}
+                  >
+                    <p className="rwb-muted-sm">
+                      可在模板库上传单期或多期历史报告，一键提取结构、数据绑定与写作规范。
+                    </p>
+                  </StateView>
+                ) : (
+                  <>
+                    <label>
+                      选择智能模板
+                      <Select
+                        value={selectedSmartTemplateId}
+                        onChange={(e) => {
+                          setSelectedSmartTemplateId(e.target.value);
+                          const picked = smartTemplates.find((t) => t.id === e.target.value);
+                          if (picked && !title.trim()) setTitle(picked.name);
+                        }}
+                      >
+                        {smartTemplates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}（{t.scope_label} · {t.sections.length} 节）
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    {activeSmartTemplate && (
+                      <div className="rwb-muted-sm">
+                        {activeSmartTemplate.summary} · 可复用维度 {activeSmartTemplate.dimensions.length} 项
+                      </div>
+                    )}
+                    <label>
+                      报告标题
+                      <input
+                        className="rwb-input"
+                        placeholder="默认沿用模板名称"
+                        maxLength={160}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                      />
+                    </label>
+                  </>
                 )}
               </>
             ) : (

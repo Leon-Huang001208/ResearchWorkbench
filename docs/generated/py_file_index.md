@@ -14715,6 +14715,12 @@ Functions:
 - `report_editor_cancel_agent`
 - `report_editor_next_task`
 - `report_editor_apply_agent`
+- `report_smart_templates_list`
+- `report_smart_templates_extract`
+- `report_smart_templates_save`
+- `report_smart_templates_update`
+- `report_smart_templates_delete`
+- `report_smart_templates_apply`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15186,6 +15192,55 @@ Classes:
 Functions:
 - `_public_metadata`
   - Recursively redact host paths if an internal adapter returns one unexpectedly.
+
+
+## `app/research_web/report_workflows/smart_templates.py`
+
+Module docstring:
+> Smart report template extraction, six-dimension rule storage, and cross-project composition.
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `difflib`
+- `external_harness`
+- `fastapi`
+- `json`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `TemplateSlotItem`
+- `TemplateSection`
+- `SaveSmartTemplateRequest`
+- `UpdateSmartTemplateRequest`
+- `ApplySmartTemplateRequest`
+
+Functions:
+- `_templates_file`
+- `_load_index`
+- `_save_index`
+- `_mask_dynamic_tokens`
+- `_detect_heading`
+- `_parse_document_sections`
+- `_index_workbook_values`
+- `_match_text_numbers_to_workbooks`
+- `analyze_documents`
+  - Extract fixed/dynamic structure, six-dimension rules, and workbook binding candidates.
+- `list_templates`
+- `extract_from_request`
+- `save_template`
+- `update_template`
+- `delete_template`
+- `apply_template`
 
 
 ## `app/research_web/report_workflows/tooling.py`
