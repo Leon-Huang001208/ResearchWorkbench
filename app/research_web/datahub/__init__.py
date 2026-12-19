@@ -10,6 +10,7 @@ import re
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from threading import RLock
 from typing import Any
 from uuid import uuid4
 
@@ -156,6 +157,8 @@ class DataHub:
         self.authorization_checks: dict[str, dict] = {}
         self.runtime_health = CircuitBreaker(clock=monotonic_clock)
         self._execution_health: dict[tuple[str, str, str], dict] = {}
+        # Sync catalog readers run in worker threads alongside the event loop.
+        self._probe_lock = RLock()
         self.probe_tasks: dict[str, asyncio.Task] = {}
         self.directory_tasks: set[asyncio.Task] = set()
         self.probes: dict[str, dict] = {}
@@ -190,11 +193,12 @@ class DataHub:
         )
 
     def _latest_probes(self):
-        self._prune_probes()
+        with self._probe_lock:
+            self._prune_probes_locked()
+            completed = [p.copy() for p in self.probes.values() if p.get("status") == "completed"]
+        # Configuration checks can perform I/O and must not block probe writers.
         latest: dict[str, dict] = {}
-        for probe in self.probes.values():
-            if probe.get("status") != "completed":
-                continue
+        for probe in completed:
             if probe.get("configuration_digest") != self.source_configuration_digest(
                 probe["source_id"]
             ):
@@ -443,38 +447,45 @@ class DataHub:
         )
 
     def start_probe(self, source_id, idempotency_key):
-        self._prune_probes()
+        return self._start_probe(source_id, idempotency_key, wait=False)
+
+    def _start_probe(self, source_id, idempotency_key, *, wait):
         if not re.fullmatch(r"[a-z0-9_]{1,64}", source_id):
             raise StoreError("数据来源标识非法")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{8,128}", idempotency_key):
             raise StoreError("Idempotency-Key 格式非法")
         if self.catalog_source(source_id) is None:
             raise StoreError("数据来源不存在")
-        existing = self.probe_keys.get((source_id, idempotency_key))
-        if existing:
-            return self.probes[existing]
-        probe_id = str(uuid4())
-        record = {
-            "id": probe_id,
-            "source_id": source_id,
-            "configuration_digest": self.source_configuration_digest(source_id),
-            "status": "checking",
-            "health": "checking",
-            "failure_code": None,
-            "duration_ms": None,
-            "last_checked_at": None,
-            "completed_at": None,
-            "retained_until": None,
-        }
-        self.probes[probe_id] = record
-        self.probe_keys[(source_id, idempotency_key)] = probe_id
-        self.probe_tasks[probe_id] = asyncio.create_task(
-            self._probe(probe_id), name=f"datahub-probe-{source_id}"
-        )
-        return record
+        digest = self.source_configuration_digest(source_id)
+        key = (source_id, idempotency_key)
+        with self._probe_lock:
+            self._prune_probes_locked()
+            probe_id = self.probe_keys.get(key)
+            if probe_id is None:
+                probe_id = str(uuid4())
+                self.probes[probe_id] = {
+                    "id": probe_id,
+                    "source_id": source_id,
+                    "configuration_digest": digest,
+                    "status": "checking",
+                    "health": "checking",
+                    "failure_code": None,
+                    "duration_ms": None,
+                    "last_checked_at": None,
+                    "completed_at": None,
+                    "retained_until": None,
+                }
+                self.probe_keys[key] = probe_id
+                self.probe_tasks[probe_id] = asyncio.create_task(
+                    self._probe(probe_id), name=f"datahub-probe-{source_id}"
+                )
+            if wait:
+                self._probe_waiters[probe_id] = self._probe_waiters.get(probe_id, 0) + 1
+            return self.probes[probe_id].copy()
 
     async def _probe(self, probe_id):
-        record = self.probes[probe_id]
+        with self._probe_lock:
+            record = self.probes[probe_id].copy()
         source_id = record["source_id"]
         started = time.monotonic()
         try:
@@ -550,22 +561,26 @@ class DataHub:
             )
             log.warning("datahub_probe_failed", source=source_id, error_type=type(exc).__name__)
         finally:
-            if record.get("status") in {"completed", "cancelled", "failed"}:
-                self._mark_probe_terminal(probe_id)
+            with self._probe_lock:
+                self.probes[probe_id] = record
+                if record.get("status") in {"completed", "cancelled", "failed"}:
+                    self._mark_probe_terminal(probe_id)
+                self.probe_tasks.pop(probe_id, None)
+                self._prune_probes_locked()
             if record.get("status") == "completed":
                 self._notify_probe_listeners(source_id, record)
-            self.probe_tasks.pop(probe_id, None)
-            self._prune_probes()
 
     def add_probe_listener(self, listener) -> None:
-        if callable(listener) and listener not in self._probe_listeners:
-            self._probe_listeners.append(listener)
+        with self._probe_lock:
+            if callable(listener) and listener not in self._probe_listeners:
+                self._probe_listeners.append(listener)
 
     def _notify_probe_listeners(self, source_id: str, record: dict) -> None:
-        snapshot = dict(record)
-        for listener in list(self._probe_listeners):
+        with self._probe_lock:
+            listeners = tuple(self._probe_listeners)
+        for listener in listeners:
             try:
-                listener(source_id, snapshot)
+                listener(source_id, record.copy())
             except Exception as exc:  # noqa: BLE001 - listener faults must not break probes.
                 log.warning(
                     "datahub_probe_listener_failed",
@@ -577,7 +592,7 @@ class DataHub:
         self._probe_completion_counter += 1
         self._probe_completion_order[probe_id] = self._probe_completion_counter
 
-    def _prune_probes(self) -> None:
+    def _prune_probes_locked(self) -> None:
         now = self._monotonic()
         protected_ids = {probe_id for probe_id, count in self._probe_waiters.items() if count > 0}
         terminal_ids = sorted(
@@ -612,30 +627,30 @@ class DataHub:
                 self.probe_keys.pop(key, None)
 
     def probe(self, probe_id):
-        self._prune_probes()
-        try:
-            return self.probes[probe_id]
-        except KeyError as exc:
-            raise StoreError("检测记录不存在") from exc
+        with self._probe_lock:
+            self._prune_probes_locked()
+            try:
+                return self.probes[probe_id].copy()
+            except KeyError as exc:
+                raise StoreError("检测记录不存在") from exc
 
     async def run_probe(self, source_id: str, idempotency_key: str) -> dict:
         """Start and await one legacy-compatible probe for coordinator callers."""
 
-        record = self.start_probe(source_id, idempotency_key)
+        record = self._start_probe(source_id, idempotency_key, wait=True)
         probe_id = record["id"]
-        self._probe_waiters[probe_id] = self._probe_waiters.get(probe_id, 0) + 1
         try:
-            task = self.probe_tasks.get(probe_id)
+            with self._probe_lock:
+                task = self.probe_tasks.get(probe_id)
             if task is not None:
                 await asyncio.shield(task)
             return self.probe(probe_id)
         finally:
-            remaining = self._probe_waiters.get(probe_id, 1) - 1
-            if remaining > 0:
-                self._probe_waiters[probe_id] = remaining
-            else:
-                self._probe_waiters.pop(probe_id, None)
-            self._prune_probes()
+            with self._probe_lock:
+                self._probe_waiters[probe_id] -= 1
+                if not self._probe_waiters[probe_id]:
+                    del self._probe_waiters[probe_id]
+                self._prune_probes_locked()
 
     def restore_probe_statuses(self, probes: dict[str, dict]) -> None:
         """Hydrate safe persisted evidence without reusing credentials or payload data."""
@@ -644,7 +659,7 @@ class DataHub:
             if self.catalog_source(source_id) is None or value.get("status") != "completed":
                 continue
             probe_id = f"restored:{source_id}"
-            self.probes[probe_id] = {
+            record = {
                 "id": probe_id,
                 "source_id": source_id,
                 "status": "completed",
@@ -655,8 +670,11 @@ class DataHub:
                 "completed_at": value.get("completed_at") or value.get("last_checked_at"),
                 "retained_until": self._monotonic() + self.probe_ttl_seconds,
             }
-            self._mark_probe_terminal(probe_id)
-        self._prune_probes()
+            with self._probe_lock:
+                self.probes[probe_id] = record
+                self._mark_probe_terminal(probe_id)
+        with self._probe_lock:
+            self._prune_probes_locked()
 
     def detail(self, sid, did):
         return {
@@ -2943,7 +2961,8 @@ class DataHub:
 
         if self.directory_tasks:
             await finish_owned(asyncio.gather(*self.directory_tasks, return_exceptions=True))
-        tasks = [*self.tasks.values(), *self.probe_tasks.values()]
+        with self._probe_lock:
+            tasks = [*self.tasks.values(), *self.probe_tasks.values()]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -2957,6 +2976,7 @@ class DataHub:
         if self.storage_runner is not None:
             await finish_owned(self.storage_runner.close())
         self.tasks.clear()
-        self.probe_tasks.clear()
+        with self._probe_lock:
+            self.probe_tasks.clear()
         if failures:
             raise failures[0]

@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import json
 import os
+import threading
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,6 +78,91 @@ def test_configuration_digest_changes_without_exposing_safe_input(hub_module, tm
     assert len(before) == 64 and len(after) == 64
     assert before != after
     assert "database.internal" not in before + after
+
+
+@pytest.mark.asyncio
+async def test_catalog_handles_probe_insert_during_digest_check(hub_module, tmp_path):
+    hub = hub_module.DataHub(Store(tmp_path))
+    digest = hub.source_configuration_digest
+    entered = threading.Event()
+    resume = threading.Event()
+
+    def pause_first_digest(source_id):
+        if not entered.is_set():
+            entered.set()
+            assert resume.wait(5), "catalog blocked concurrent probe registration"
+        return digest(source_id)
+
+    try:
+        await hub.run_probe("cnstock_news", "initial-probe")
+        hub.source_configuration_digest = pause_first_digest
+        reader = asyncio.create_task(asyncio.to_thread(hub.catalog))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            pending = hub.start_probe("cnstock_news", "concurrent-probe")
+        finally:
+            resume.set()
+        assert (await reader)["sources"]
+        result = await hub.run_probe("cnstock_news", "concurrent-probe")
+        assert result["id"] == pending["id"]
+        assert result["status"] == "completed"
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_probe_reads_are_detached_from_retained_state(hub_module, tmp_path):
+    hub = hub_module.DataHub(Store(tmp_path))
+    try:
+        observed = []
+        hub.add_probe_listener(lambda _source, snapshot: snapshot.clear())
+        hub.add_probe_listener(lambda _source, snapshot: observed.append(snapshot))
+        record = await hub.run_probe("cnstock_news", "snapshot-probe")
+        original = record.copy()
+        assert observed == [original]
+        record["status"] = "cancelled"
+        hub.probe(record["id"])["health"] = "corrupt"
+        hub.start_probe("cnstock_news", "snapshot-probe")["failure_code"] = "corrupt"
+        latest = hub._latest_probes()["cnstock_news"]
+        assert latest == original
+        latest.clear()
+        assert hub.probe(original["id"]) == original
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_probe_waiter_releases_retention_guard(hub_module, tmp_path):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def probe_runner(*_args):
+        started.set()
+        await release.wait()
+        return {"health": "healthy"}
+
+    hub = hub_module.DataHub(Store(tmp_path), probe_runner=probe_runner)
+    hub.connections.source_configuration = lambda _: SimpleNamespace(
+        model_dump=lambda: {"preferred_adapter": "auto"}
+    )
+    hub.connections.statuses = lambda: {}
+    try:
+        waiter = asyncio.create_task(hub.run_probe("wind", "cancel-waiter"))
+        await asyncio.wait_for(started.wait(), 5)
+        pending = hub.start_probe("wind", "cancel-waiter")
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert not hub._probe_waiters
+        release.set()
+        result = await hub.run_probe("wind", "cancel-waiter")
+        assert result["id"] == pending["id"]
+        assert result["health"] == "healthy"
+        assert pending["status"] == "checking"
+        assert not hub._probe_waiters
+    finally:
+        release.set()
+        await hub.close()
 
 
 @pytest.mark.asyncio
