@@ -11,13 +11,18 @@ from typing import Any
 
 from core.observability import get_logger
 
+from . import overseas_index_identity as identity
 from . import providers_gjresearch as gj
 from .contracts import BusinessQuery
 from .providers import MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
 Row = dict[str, Any]
-# Explicit observations, including identifiers absent from the description table.
+
+# Preserve the provider module's original exports for existing callers.
+HSI_PRICE_CODES = identity.HSI_PRICE_CODES
+HSI_PRICE_ASSETS = identity.HSI_PRICE_ASSETS
+nasdaq_classic_rows = identity.nasdaq_classic_rows
 _GJ_CODES = {
     "HSI": "hiHSI",
     "HSCEI": "hiHSCEI",
@@ -26,20 +31,11 @@ _GJ_CODES = {
     "HKEXAI": "hkHKEXAI",
     "HKEXSEMI": "hkHKEXSEMI",
     "HSTECHT": "hiHSTECHT",
-    "HSTECHSC": "hiHSTECHSC",
+    **dict(HSI_PRICE_CODES.values()),
 }
 _DESCRIPTION = "hk_eq_idx_description"
 _DAILY = "hk_eq_idx_daily_price"
 _MEMBERS = "hk_eq_idx_index_constituent"
-
-
-def nasdaq_classic_rows(rows: Iterable[Row]) -> list[Row]:
-    """Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure."""
-    return [
-        row
-        for row in rows
-        if row["Asset Type"] == "EQ" and row["Entitlement"] == "U.S. Classic (NASDAQ / PHLX)"
-    ]
 
 
 def index_coverage(
@@ -75,13 +71,14 @@ def gj_index_code(symbol: str, catalog: Iterable[Row] = ()) -> str:
     ):
         raise ProviderError("gjresearch_index_invalid")
     key = symbol.upper().removesuffix(".HI")
-    matches = {v for k, v in _GJ_CODES.items() if key == k or symbol == v}
+    canonical = identity.HSI_LEGACY.get(key, key)
+    matches = {v for k, v in _GJ_CODES.items() if canonical == k or symbol == v}
     for row in catalog:
         code = row.get("INDEX_CODE")
         if (
             isinstance(code, str)
             and code
-            and (symbol == code or key == str(row.get("SYMBOL_CODE") or "").upper())
+            and (symbol == code or str(row.get("SYMBOL_CODE") or "").upper() in (key, canonical))
         ):
             matches.add(code)
     if len(matches) != 1:
@@ -363,6 +360,13 @@ def hsi_catalog_comparison(
         "00014.00": "hiHSCEI",
         "00011.00": "hiHSCI",
         "02083.00": "hiHSTECH",
+        **{
+            row["indexCode"]: HSI_PRICE_CODES[row["indexCode"]][1]
+            for row in baseline
+            if row["indexCode"] in HSI_PRICE_CODES
+            and row["indexType"] == "PI"
+            and row.get("indexShortName") == HSI_PRICE_CODES[row["indexCode"]][0]
+        },
     }
     candidates: dict[str, set[str]] = {}
     for row in descriptions:

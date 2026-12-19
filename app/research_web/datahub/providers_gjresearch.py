@@ -613,6 +613,13 @@ def _request_failure(exc: BaseException) -> str:
         codes = {_request_failure(child) for child in exc.exceptions}
         if len(codes) == 1:
             return codes.pop()
+    # TaskGroup wraps quote failures. Only expose exact, non-sensitive identity codes.
+    if isinstance(exc, ProviderError) and (code := str(exc)) in (
+        "gjresearch_security_inactive_or_unsupported",
+        "gjresearch_security_ambiguous",
+        "gjresearch_identity_mismatch",
+    ):
+        return code
     if isinstance(exc, httpx.HTTPStatusError) and exc.request.url == httpx.URL(ENDPOINT):
         if exc.response.status_code == 401:
             return "gjresearch_credential_missing"

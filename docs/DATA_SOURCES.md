@@ -1,5 +1,9 @@
 # 数据源清单
 
+2026-12-19 增核[十三项恒生价格指数](overseas-indices.md#恒生价格指数别名)。官方香港组 560 项中共 17 项身份与国金明确对应。行情、成分、权重分别计证。
+
+七项早期仅有收盘价，已核对[完整日线起点和行数](overseas-indices.md#恒生价格指数别名)。
+
 2026-12-13（Wave 3 · Track D / M5 + M6）：WorkDisk A 股 PIT 研究湖完成日周频多因子评测、六步论文复现、22 套跨流派框架挖掘与顶层 Meta-Regime 调度实盘落盘（APFS UUID `2BC466D2-FD62-4395-86AC-45CFF653BC51` + `lake_write_lock` + ZSTD Parquet/DuckDB 原子刷新）：`quant_factor_catalog` 写入 12 项经典与行为量化因子评测（5 项通过 SW1/市值/风格中性化与 `quant_audit` R1–R10 门禁正式上架，7 项未达标/反面对照落盘 WorkDisk `06-methodology/quant-papers/` 避坑库），`quant_factor_values` 写入最新截面 60,648 行，`framework_backtest_ledgers` 写入 22 套跨流派回测账本（入选 9 套带强制空仓 Kill-Switch 精品常胜框架），`macro_allocation_signals` 写入最新 Meta-Regime 动态框架调度信号，`knowledge.sqlite3` 扩充至 22 本经典投研著作 PIT 验真；华源 MySQL `quant_paper`（4,190 篇）商业全量拉取在缺已授权凭据时保持 `MANUAL_REQUIRED`，严禁伪报未拉取论文，详见 [Track D 验收报告](../.ai/reports/2026-12-13-v2-track-d-m5-m6.md)。
 
 2026-12-13（Track A-P2 / M3）：WorkDisk A 股 PIT 研究湖完成全市场四维数据补全与排雷门上线（并通过 Gate 2 独立审查修复闭环）：`financial_records_pit` 扩展至 **5,584 / 5,584 股（100.0%，含北交 358 股，548,913 行，0 PIT 违规）**、`holders_events_pit` 覆盖 **5,570 / 5,584 股（99.75%，337,417 行，含 2020–2026 十大流通股东国家队/社保/北向/公募/私募/险资 7 类打标）**、`macro_series_pit` 由 12 条扩充至 **112 条（194,378 行，两融 T+1 与月度官方滞后全库过 `DQ5_MACRO_LAG` 0 违规）**并同步充实 `commodity_spot_fundamentals_pit`（20 序列 / 58,192 行）与 `industry_alt_series_pit`（19 序列 / 45,877 行，含 IPO 抽血账本、港股南向、FRED 半导体 PPI 与 SEC EDGAR 北美四大云厂官方季度 CapEx）、`industry_membership_pit` 同步 31 申万一级 5,222 股、`event_timeline_pit` 落库 117,662 条重大事件、`veto_flags_daily` 覆盖全市场 5,584 股（1,312,477 行，截至 2026-12-11 硬否决 298 股）、`waves_dual_level` 511,802 段完成四维联合归因 2.0 并产出 1,136 组严格无前视同赛道业绩上修分化事件（`sector_divergence_events`）与 NaN 感知 PIT 判别树（含 2023+ 时间序列 OOS 检验）；商业数据源（Wind/天软/国盛/华源/国金/知丘）受管入湖适配器严格不绕过 OS Keychain，无用户只读 PAT 时诚实标为 `MANUAL_REQUIRED`、早年缺口标 `证据缺失`，详见 [M3 验收报告](../.ai/reports/2026-12-13-v2-track-a-m3.md)。
@@ -142,7 +146,7 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 `search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 目录分组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
 
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
-- `us_secu_main` 按 `SecuCode` 解析 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
+- `us_secu_main` 含多个国家的同码证券。按 `SecuCode` 查询后，先核对[美股市场和在市身份](overseas-source-audit.md#国金美股同码证券)，再用 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
 - 腾讯 `global_indices` 的个股路径使用同一公开 `kline/kline` 端点的 `day`。2026-12-10 至 16 日工作树适配器对 09988.HK、00700.HK、AAPL.US、BABA.US、NVDA.US、BRK.B.US 各返回 5 行。美股先从报价解析交易所后缀，再指定区间。报价标记延迟，成交量单位未知，仅作个人参考。`us.NDX` 的报价身份与请求不符，`hkHSCI` 近端末条为 2011-01-21，不能用于当前行情。
 - 港交所披露易按证券代码核实 `stockId`，再按交易日期查交易所停复牌通知。已核对新世界发展 2024-09-26 停牌、次日复牌及国金日线，见[停复牌样本与原件](overseas-source-audit.md#不复权日线与前收)。
 - 国金 `get_stock_kline` 不复权日线的 `pre_close` 在腾讯与苹果拆股日口径不同，见[日线样本和使用边界](overseas-source-audit.md#不复权日线与前收)。
