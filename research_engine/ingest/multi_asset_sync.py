@@ -1333,6 +1333,38 @@ def sync_all_etfs_and_fund_nav_incremental(
     }
 
 
+def _fetch_sina_cb_rows_paginated(max_pages: int = 12) -> list[dict[str, Any]]:
+    """Fetch active A-share convertible bonds via Sina Market_Center with per-page retries."""
+    out: list[dict[str, Any]] = []
+    for page in range(1, max_pages + 1):
+        url = (
+            "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+            f"Market_Center.getHQNodeData?page={page}&num=80&sort=symbol&asc=1&node=hskzz_z"
+        )
+        arr: list[dict[str, Any]] | None = None
+        for attempt in range(3):
+            try:
+                raw = _no_proxy_get(
+                    url,
+                    timeout=10.0,
+                    headers={"Referer": "https://vip.stock.finance.sina.com.cn/mkt/"},
+                ).decode("gbk", errors="replace")
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    arr = parsed
+                    break
+            except Exception as exc:  # noqa: BLE001
+                log.debug("sina_cb_page_retry page=%d attempt=%d error=%s", page, attempt + 1, exc)
+                time.sleep(0.4 * (attempt + 1))
+        if not arr:
+            break
+        out.extend(item for item in arr if isinstance(item, dict))
+        if len(arr) < 80:
+            break
+        time.sleep(0.05)
+    return out
+
+
 def sync_convertible_bonds_incremental(
     *,
     db_path: Path = DB_PATH,
@@ -1352,85 +1384,92 @@ def sync_convertible_bonds_incremental(
     bond_rows: list[tuple[Any, ...]] = []
     errors: list[str] = []
 
+    rows_iter: list[dict[str, Any]] = []
     try:
         if cb_spot_fetcher is not None:
             df_cb = cb_spot_fetcher()
+            if df_cb is not None and not getattr(df_cb, "empty", True):
+                rows_iter = [dict(r) for _, r in df_cb.iterrows()]
         else:
-            import akshare as ak
+            rows_iter = _fetch_sina_cb_rows_paginated()
+            if not rows_iter:
+                import akshare as ak
 
-            cb_fn = getattr(ak, "bond_cb_realtime_sina", None) or getattr(
-                ak, "bond_zh_hs_cov_spot", None
-            )
-            df_cb = cb_fn() if callable(cb_fn) else None
-        if df_cb is not None and not getattr(df_cb, "empty", True):
-            for _, r in df_cb.iterrows():
-                parsed = _normalize_cn_prefixed_symbol(r.get("symbol") or r.get("代码") or "")
-                if parsed is None:
-                    continue
-                sym, code, exch = parsed
-                name = str(r.get("name") or r.get("名称") or sym).strip()
-                trade = _f(r.get("trade") if "trade" in r else r.get("最新价"))
-                settle = _f(r.get("settlement") if "settlement" in r else r.get("昨收"))
-                close = trade if (trade is not None and trade > 0) else settle
-                if close is None or close <= 0:
-                    continue
-                open_px = _f(r.get("open") if "open" in r else r.get("今开"))
-                high_px = _f(r.get("high") if "high" in r else r.get("最高"))
-                low_px = _f(r.get("low") if "low" in r else r.get("最低"))
-                vol = _f(r.get("volume") if "volume" in r else r.get("成交量"))
-                amt = _f(r.get("amount") if "amount" in r else r.get("成交额"))
-                if open_px is None or open_px <= 0:
-                    open_px = close
-                if high_px is None or high_px <= 0:
-                    high_px = close
-                if low_px is None or low_px <= 0:
-                    low_px = close
-                dim_rows.append(
-                    (
-                        sym,
-                        code,
-                        name,
-                        "bond",
-                        exch,
-                        "NA",
-                        None,
-                        None,
-                        None,
-                        None,
-                        0,
-                        0,
-                        "convertible_bond",
-                        eff_date,
-                        "akshare_bond_cb_sina",
-                        None,
-                    )
+                cb_fn = getattr(ak, "bond_cb_realtime_sina", None) or getattr(
+                    ak, "bond_zh_hs_cov_spot", None
                 )
-                if (vol is None or vol <= 0) and (amt is None or amt <= 0):
-                    continue
-                bond_rows.append(
-                    (
-                        sym,
-                        eff_date,
-                        "convertible",
-                        open_px,
-                        max(high_px, open_px, close),
-                        min(low_px, open_px, close),
-                        close,
-                        close,
-                        close,
-                        None,
-                        vol,
-                        amt,
-                        _f(r.get("conv_premium_pct")),
-                        eff_date,
-                        "exchange_close",
-                        "akshare_bond_cb_sina",
-                        json.dumps({"name": name, "settlement": settle}, ensure_ascii=False),
-                    )
-                )
+                df_cb = cb_fn() if callable(cb_fn) else None
+                if df_cb is not None and not getattr(df_cb, "empty", True):
+                    rows_iter = [dict(r) for _, r in df_cb.iterrows()]
     except Exception as exc:  # noqa: BLE001
         log.warning("convertible_bonds_sync_failed error=%s", exc)
         errors.append(f"cb_spot:{type(exc).__name__}")
+
+    for r in rows_iter:
+        parsed = _normalize_cn_prefixed_symbol(r.get("symbol") or r.get("代码") or "")
+        if parsed is None:
+            continue
+        sym, code, exch = parsed
+        name = str(r.get("name") or r.get("名称") or sym).strip()
+        trade = _f(r.get("trade") if "trade" in r else r.get("最新价"))
+        settle = _f(r.get("settlement") if "settlement" in r else r.get("昨收"))
+        close = trade if (trade is not None and trade > 0) else settle
+        if close is None or close <= 0:
+            continue
+        open_px = _f(r.get("open") if "open" in r else r.get("今开"))
+        high_px = _f(r.get("high") if "high" in r else r.get("最高"))
+        low_px = _f(r.get("low") if "low" in r else r.get("最低"))
+        vol = _f(r.get("volume") if "volume" in r else r.get("成交量"))
+        amt = _f(r.get("amount") if "amount" in r else r.get("成交额"))
+        if open_px is None or open_px <= 0:
+            open_px = close
+        if high_px is None or high_px <= 0:
+            high_px = close
+        if low_px is None or low_px <= 0:
+            low_px = close
+        dim_rows.append(
+            (
+                sym,
+                code,
+                name,
+                "bond",
+                exch,
+                "NA",
+                None,
+                None,
+                None,
+                None,
+                0,
+                0,
+                "convertible_bond",
+                eff_date,
+                "akshare_bond_cb_sina",
+                None,
+            )
+        )
+        if (vol is None or vol <= 0) and (amt is None or amt <= 0):
+            continue
+        bond_rows.append(
+            (
+                sym,
+                eff_date,
+                "convertible",
+                open_px,
+                max(high_px, open_px, close),
+                min(low_px, open_px, close),
+                close,
+                close,
+                close,
+                None,
+                vol,
+                amt,
+                _f(r.get("conv_premium_pct")),
+                eff_date,
+                "exchange_close",
+                "akshare_bond_cb_sina",
+                json.dumps({"name": name, "settlement": settle}, ensure_ascii=False),
+            )
+        )
 
     written = 0
     with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
