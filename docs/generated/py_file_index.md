@@ -11588,8 +11588,8 @@ Classes:
 - `HarnessDataHubBackend`
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
-  - Stateless Streamable HTTP MCP handler exposing DataHub + Skills via Bearer PAT.
-  - methods: __init__, _check_rate_limit, _authenticate, _call_tool, _dispatch_one, handle
+  - Stateless Streamable HTTP MCP handler for authenticated external agents.
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _report_edit, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
@@ -14704,6 +14704,10 @@ Functions:
 - `report_editor_save_edits`
 - `report_editor_upload_office`
 - `report_editor_submit`
+- `report_editor_assign_agent`
+- `report_editor_cancel_agent`
+- `report_editor_next_task`
+- `report_editor_apply_agent`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14785,11 +14789,14 @@ Imports:
 - `re`
 - `time`
 - `typing`
+- `uuid`
 
 Classes:
 - `StartDraft`
 - `Edit`
 - `Changes`
+- `AgentAssignment`
+- `AgentResult`
 
 Functions:
 - `_manager`
@@ -14806,6 +14813,12 @@ Functions:
 - `document`
 - `version`
 - `save_edits`
+- `_draft_only`
+- `_paragraph`
+- `assign_agent`
+- `cancel_agent`
+- `next_agent_task`
+- `apply_agent`
 - `upload_office`
 - `submit`
 
