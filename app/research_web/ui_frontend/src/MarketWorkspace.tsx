@@ -171,10 +171,9 @@ function normalizeSymbol(row: AnyRow): string {
   return `${c6}.${mkt}`;
 }
 
-function assetHref(symbol: string, type: 'stock' | 'index' | 'etf' = 'stock', view?: string): string {
-  const sym = String(symbol || '').trim();
-  const base = `#/assets/${encodeURIComponent(sym)}?type=${encodeURIComponent(type)}`;
-  return view ? `${base}&view=${encodeURIComponent(view)}` : base;
+function assetHref(symbol: string, type: 'stock' | 'index' | 'etf'): string {
+  const params = new URLSearchParams({ view: 'overview', asset: symbol.trim().toUpperCase(), asset_type: type });
+  return `#/assets?${params}`;
 }
 
 function indexTargetHref(item: AnyRow): string {
@@ -3104,6 +3103,7 @@ const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
   onChangeTab,
   onStep,
   onClose,
+  onOpenDetail,
   onToggleWatchlist,
 }: {
   symbol: string;
@@ -3119,6 +3119,7 @@ const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
   onChangeTab: (tab: 'timeshare' | 'kline') => void;
   onStep: (delta: number) => void;
   onClose: () => void;
+  onOpenDetail?: MarketHubProps['onOpenDetail'];
   onToggleWatchlist: (symbol: string, name: string) => void;
 }) {
   if (!symbol) return null;
@@ -3318,7 +3319,16 @@ const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
         <a className="rwb-mkt-drawer-cta is-primary" href={assetHref(symbol, 'stock')} data-tooltip="打开完整 K 线与分时终端（Enter）">
           F5 看盘 ↗
         </a>
-        <a className="rwb-mkt-drawer-cta" href={assetHref(symbol, 'stock', 'f9')} data-tooltip="打开财务、主营与一致预期深度资料">
+        <a
+          className="rwb-mkt-drawer-cta"
+          href={assetHref(symbol, 'stock')}
+          data-tooltip="打开财务、主营与一致预期深度资料"
+          onClick={event => {
+            if (!onOpenDetail || event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onOpenDetail(symbol);
+          }}
+        >
           F9 资料 ↗
         </a>
       </footer>
@@ -3396,6 +3406,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     onCockpitDeleteJournal = NOOP,
     onOpenRecap = NOOP,
     onToggleWatchlist = NOOP,
+    onOpenDetail,
     onOpenPreview = NOOP,
     onPreviewTab = NOOP,
     onStepPreview = NOOP,
@@ -3425,7 +3436,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
       } else if ((ev.key === 's' || ev.key === 'S') && !ev.metaKey && !ev.ctrlKey) {
         ev.preventDefault();
         onToggleWatchlist(previewSymbol, previewName || previewSymbol);
-      } else if (ev.key === 'Enter' && !ev.metaKey && !ev.ctrlKey) {
+      } else if (ev.key === 'Enter' && tag !== 'a' && !ev.metaKey && !ev.ctrlKey) {
         ev.preventDefault();
         if (globalThis.location) globalThis.location.hash = assetHref(previewSymbol, 'stock');
       }
@@ -3622,6 +3633,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
         onChangeTab={onPreviewTab}
         onStep={onStepPreview}
         onClose={onClosePreview}
+        onOpenDetail={onOpenDetail}
         onToggleWatchlist={onToggleWatchlist}
       />
     </div>

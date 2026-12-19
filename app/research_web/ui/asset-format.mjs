@@ -95,10 +95,12 @@ export function overseasMarket(symbol) {
 
 export function exchangeDay(market, value) {
   const raw = String(value || '').trim();
-  const timestamp = /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
-  return market && Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(timestamp)
-    : raw.slice(0, 10);
+  if (!market) return raw.slice(0, 10);
+  const day = raw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) || !new Date(day).toISOString().startsWith(day)) return '';
+  if (raw === day) return day;
+  if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) || !Number.isFinite(Date.parse(raw))) return '';
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: market === 'HK' ? 'Asia/Hong_Kong' : 'America/New_York' }).format(Date.parse(raw));
 }
 
 export function reportedNumber(...fields) {
@@ -113,9 +115,7 @@ export function reportedNumber(...fields) {
 export function indexQuoteSession(symbol, assetType, quote) {
   const market = assetType === 'index' && overseasMarket(symbol);
   if (!market || (quote?.price ?? quote?.close ?? quote?.['最新价']) == null) return undefined;
-  const day = exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
-  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
-    && new Date(day).toISOString().startsWith(day) ? day : '';
+  return exchangeDay(market, quote.quote_trade_date || quote.trade_date || quote.date || quote['时间'] || quote.as_of);
 }
 
 // Normalized daily rows are sorted ascending. An independent quote need not

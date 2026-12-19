@@ -495,6 +495,10 @@ const marketHub = createMarketHubAdapter({
   render: () => render(),
   getToastController: () => toastController,
   safeLog,
+  onOpenDetail: (sym) => {
+    assetBridge.requestOpenF9(sym, 'overview');
+    location.hash = assetHref(sym, 'stock', 'overview');
+  },
   dispatchHarnessOpen,
 });
 const assetBridge = createAssetPageBridge({

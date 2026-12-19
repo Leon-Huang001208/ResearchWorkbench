@@ -541,7 +541,7 @@ function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean)
   let session = validDay(raw);
   let date = session;
   // Only a row timestamp belongs to this instrument. The envelope can cover multiple sessions.
-  const time = quote?.as_of || raw;
+  const time = raw && !session ? raw : quote?.as_of || raw;
   if (!daily && typeof time === 'string' && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(time) && validDay(time.slice(0, 10)) && Number.isFinite(Date.parse(time))) {
     const hk = market.startsWith('HK');
     const local = new Intl.DateTimeFormat('sv-SE', {

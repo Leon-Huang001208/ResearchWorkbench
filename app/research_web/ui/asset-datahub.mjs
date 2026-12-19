@@ -380,10 +380,8 @@ function indexRetirement(row) {
 }
 
 // Partial sessions belong to the quote only, never to the closed history.
-function indexSessionFields(symbol, row) {
-  const market = overseasMarket(symbol);
-  if (!market) return {};
-  const date = exchangeDay(market, row.quote_trade_date || row.trade_date || row.as_of);
+function indexSessionFields(symbol, row, date) {
+  if (!overseasMarket(symbol)) return {};
   if (!date) return {};
   const partial = row.partial_daily_bar;
   const bar = partial?.date === date && matchesIndexBar(symbol, partial) && !hasMixedCurrencies([row, partial]) ? partial : null;
@@ -402,17 +400,18 @@ function indexSessionFields(symbol, row) {
 
 function indexQuoteFields(symbol, row) {
   const market = overseasMarket(symbol);
+  const date = exchangeDay(market, row.quote_trade_date || row.trade_date || (market && (row.date || row['时间'])) || row.as_of);
   const change = market ? reportedNumber(row.change) : row.change;
   const previous = market ? reportedNumber(row.previous_close) : row.previous_close;
   const price = toNum(row.price);
   return {
-    ...indexSessionFields(symbol, row),
+    ...indexSessionFields(symbol, row, date),
     price: row.price,
     close: row.price,
     yclose: previous ?? (price !== null && toNum(change) !== null ? price - toNum(change) : null),
     change,
     change_pct: market ? reportedNumber(row.change_pct, row.pct_chg) : row.change_pct ?? row.pct_chg,
-    date: exchangeDay(market, row.quote_trade_date || row.trade_date || row.as_of),
+    date,
   };
 }
 
@@ -1569,11 +1568,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               entry.quote = {
                 name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
                 ...indexQuoteFields(symbol, match),
-                ...(overseas ? { as_of: match.as_of, delay_minutes: match.delay_minutes } : {}),
+                ...(overseas ? { delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',
                 currency: match.currency || (overseas ? null : 'CNY'),
                 publisher: match.publisher || '',
               };
+              // Keep an invalid explicit day from becoming an absent day with a valid fallback timestamp.
+              if (overseas && entry.quote.date) entry.quote.as_of = match.as_of;
               const daily = match.frequency === 'daily' || res.raw?.metadata?.frequency === 'daily'
                 || (provider === 'ext_gjresearch' && match.realtime === false);
               entry.quoteMeta = {

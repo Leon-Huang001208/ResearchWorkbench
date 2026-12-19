@@ -178,7 +178,9 @@ test('createMarketHubController loads all views and handles React callback actio
 });
 
 test('createMarketHubAdapter builds complete React model with callbacks and retires legacy calendar view', () => {
+  const opened = [];
   const adapter = createMarketHubAdapter({
+    onOpenDetail: symbol => opened.push(symbol),
     api: { request: async () => ({ data_success: true, rows: [] }) },
     getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
     render: () => {},
@@ -191,6 +193,8 @@ test('createMarketHubAdapter builds complete React model with callbacks and reti
   assert.equal('calendarHtml' in model, false);
   assert.equal(typeof model.onOpenPreview, 'function');
   assert.equal(typeof model.onClosePreview, 'function');
+  model.onOpenDetail('600519.SH');
+  assert.deepEqual(opened, ['600519.SH']);
   const retiredCalendarModel = adapter.buildModel({ marketView: 'calendar' });
   assert.equal(retiredCalendarModel.activeView, 'dashboard');
   const legacyModel = adapter.buildModel({ marketView: 'quotes' });
