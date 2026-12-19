@@ -735,3 +735,145 @@ export async function writeOfficeCopy(handle: OfficeHandle, url: string, expecte
     throw error;
   }
 }
+
+export type ReportSpaceType = 'personal' | 'team' | 'project';
+export type ReportShareScope =
+  | 'customer_pdf'
+  | 'report_body'
+  | 'section'
+  | 'evidence'
+  | 'workbook'
+  | 'annotations';
+export type ReportRolePreset =
+  | 'group_reader'
+  | 'strategy_reviewer'
+  | 'data_verifier'
+  | 'co_author'
+  | 'custom';
+
+export interface ReportSpaceMember {
+  principal_id: string;
+  principal_type: 'user' | 'group';
+  label: string;
+  role: 'lead_author' | 'member' | 'reviewer' | 'reader';
+}
+
+export interface WorkflowAccessPolicy {
+  workflow_id: string;
+  space_type: ReportSpaceType;
+  owner_id: string;
+  admin_personal_access: 'explicit_only' | 'audit_metadata' | 'full';
+  default_member_actions: string[];
+  members: ReportSpaceMember[];
+  updated_at?: number | null;
+}
+
+export interface ShareGrantRecord {
+  id: string;
+  principal_type: 'user' | 'group' | 'project';
+  principal_id: string;
+  principal_label: string;
+  role_preset: ReportRolePreset;
+  actions: string[];
+  resource_scope: ReportShareScope;
+  section_ref: string;
+  filename: string;
+  version_mode: 'pinned_version' | 'subscribe_future';
+  pinned_revision: string;
+  visible_summary: string;
+  granted_by: string;
+  note: string;
+  status: 'active' | 'revoked';
+  created_at: number;
+  revoked_at?: number | null;
+  revoke_reason?: string;
+}
+
+export interface ChapterAssignmentRecord {
+  section_id: string;
+  title: string;
+  owner: string;
+  collaborators: string[];
+  assigned_agent: string;
+  reviewer: string;
+  due_at: string;
+  progress_pct: number;
+  status: 'todo' | 'in_progress' | 'in_review' | 'merged';
+  granted_actions: string[];
+  notes: string;
+  updated_at: number;
+}
+
+export interface ConflictRecord {
+  id: string;
+  filename: string;
+  object_id: string;
+  section_label: string;
+  base_text: string;
+  candidates: Array<{
+    id: string;
+    author: string;
+    author_kind: 'human' | 'agent';
+    text: string;
+    created_at: number;
+  }>;
+  status: 'open' | 'merged';
+  merged_text: string;
+  merged_by: string;
+  merged_revision: string;
+  created_at: number;
+  merged_at?: number | null;
+}
+
+export interface WorkflowAccessPolicyResponse {
+  workflow_id: string;
+  policy: WorkflowAccessPolicy;
+  space_types: Array<{ id: ReportSpaceType; label: string; description: string }>;
+  permissions: Array<{ id: string; label: string; group: string }>;
+  resource_scopes: Array<{ id: ReportShareScope; label: string; sensitive: string }>;
+  role_presets: Array<{
+    id: ReportRolePreset;
+    label: string;
+    description: string;
+    default_scope: ReportShareScope;
+    actions: string[];
+  }>;
+}
+
+export interface RunCollaborationResponse extends WorkflowAccessPolicyResponse {
+  run_id: string;
+  period: string;
+  grants: ShareGrantRecord[];
+  chapters: ChapterAssignmentRecord[];
+  conflicts: ConflictRecord[];
+  delivery_audit_records: Array<{
+    id: string;
+    principal_id: string;
+    channel: string;
+    filename: string;
+    revision: string;
+    note: string;
+    recorded_at: number;
+  }>;
+}
+
+export interface AccessCheckResponse {
+  run_id: string;
+  principal_id: string;
+  action: string;
+  resource_scope: ReportShareScope;
+  allowed: boolean;
+  basis: string;
+  matched_grant_id: string | null;
+  reason: string;
+  effective_actions: string[];
+  visible_excerpts: Array<{
+    filename: string;
+    object_id: string;
+    locator: string;
+    kind: string;
+    text: string;
+    revision: string;
+  }>;
+  delivery_audit_count: number;
+}

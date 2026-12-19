@@ -2871,3 +2871,258 @@ def test_phase3c_eight_dim_quality_gates_six_states_and_inline_annotations(api):
     assert final_pack["six_states"]["human_review"] == "approved"
     assert final_pack["six_states"]["finalization"] == "finalized"
     assert final_pack["six_states"]["data_check"] == "warning_accepted"
+
+
+def test_phase4a_fine_grained_acl_chapter_collab_and_conflict_merge(api) -> None:
+    """Phase 4A: personal private default, 15-action ACL, group/verifier boundary, revocation, chapters & merge."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+    wf_id = "huaan-etf-weekly-p4a"
+    created = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安ETF周报-4A协作权限测试",
+            "delivery_formats": ["docx"],
+            "publish": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    # 1. Default space policy is personal/private
+    pol_get = client.get(f"/api/research/report-workflows/{wf_id}/access-policy")
+    assert pol_get.status_code == 200
+    assert pol_get.json()["policy"]["space_type"] == "personal"
+    assert len(pol_get.json()["permissions"]) == 15
+
+    pol_put = client.put(
+        f"/api/research/report-workflows/{wf_id}/access-policy",
+        json={
+            "space_type": "personal",
+            "owner_id": "lead_huang",
+            "admin_personal_access": "explicit_only",
+            "default_member_actions": ["read"],
+            "members": [],
+        },
+    )
+    assert pol_put.status_code == 200
+
+    # 2. Upload real .docx with Chapter 3 content
+    doc = Document()
+    doc.add_paragraph("■ 第三章 宽基 ETF 资金流向")
+    doc.add_paragraph("第三章结论：宽基 ETF 资金净流入持续放缓，结构分化显著。")
+    buf = BytesIO()
+    doc.save(buf)
+
+    uploaded = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-W52", "workflow_id": wf_id, "title": "华安ETF周报4A测试"},
+        files={
+            "file": (
+                "report.docx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    run_id = uploaded.json()["id"]
+
+    # Unshared reader on personal report is strictly denied
+    denied_private = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "reader_wang",
+            "principal_groups": ["group:etf_readers"],
+            "action": "read",
+            "resource_scope": "customer_pdf",
+        },
+    )
+    assert denied_private.status_code == 200
+    assert denied_private.json()["allowed"] is False
+
+    # 3. Share customer_pdf with group_reader (default read + explicit agent_cite)
+    share_group = client.post(
+        f"/api/research/report-runs/{run_id}/shares",
+        json={
+            "principal_type": "group",
+            "principal_id": "group:etf_readers",
+            "principal_label": "全组读者",
+            "role_preset": "group_reader",
+            "actions": ["read", "agent_cite"],
+            "resource_scope": "customer_pdf",
+            "filename": "report.docx",
+            "version_mode": "pinned_version",
+        },
+    )
+    assert share_group.status_code == 201, share_group.text
+    group_grant_id = share_group.json()["grant"]["id"]
+
+    # Default share without actions only grants read
+    share_default_only = client.post(
+        f"/api/research/report-runs/{run_id}/shares",
+        json={
+            "principal_type": "user",
+            "principal_id": "guest_chen",
+            "role_preset": "group_reader",
+            "actions": [],
+            "resource_scope": "customer_pdf",
+        },
+    )
+    assert share_default_only.status_code == 201
+    assert share_default_only.json()["grant"]["actions"] == ["read"]
+
+    # Group reader can cite customer_pdf Chapter 3 text, but is denied workbook formulas
+    cite_ok = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "reader_wang",
+            "principal_groups": ["group:etf_readers"],
+            "action": "agent_cite",
+            "resource_scope": "customer_pdf",
+            "query": "净流入持续放缓",
+        },
+    )
+    assert cite_ok.status_code == 200
+    assert cite_ok.json()["allowed"] is True
+    assert len(cite_ok.json()["visible_excerpts"]) >= 1
+    assert "净流入持续放缓" in cite_ok.json()["visible_excerpts"][0]["text"]
+
+    workbook_denied = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "reader_wang",
+            "principal_groups": ["group:etf_readers"],
+            "action": "workbook_use",
+            "resource_scope": "workbook",
+        },
+    )
+    assert workbook_denied.status_code == 200
+    assert workbook_denied.json()["allowed"] is False
+
+    # 4. Data verifier granted workbook_use on workbook -> allowed
+    share_verifier = client.post(
+        f"/api/research/report-runs/{run_id}/shares",
+        json={
+            "principal_type": "user",
+            "principal_id": "verifier_zhao",
+            "principal_label": "数据复核人赵工",
+            "role_preset": "data_verifier",
+            "actions": [],
+            "resource_scope": "workbook",
+        },
+    )
+    assert share_verifier.status_code == 201
+    verifier_ok = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "verifier_zhao",
+            "action": "workbook_use",
+            "resource_scope": "workbook",
+        },
+    )
+    assert verifier_ok.status_code == 200
+    assert verifier_ok.json()["allowed"] is True
+
+    # 5. Revoke group_reader -> subsequent agent_cite immediately blocked & excerpts empty
+    revoked = client.post(
+        f"/api/research/report-runs/{run_id}/shares/{group_grant_id}/revoke",
+        json={"reason": "撤回测试"},
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["grant"]["status"] == "revoked"
+
+    after_revoke = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "reader_wang",
+            "principal_groups": ["group:etf_readers"],
+            "action": "agent_cite",
+            "resource_scope": "customer_pdf",
+            "query": "净流入持续放缓",
+        },
+    )
+    assert after_revoke.status_code == 200
+    assert after_revoke.json()["allowed"] is False
+    assert after_revoke.json()["visible_excerpts"] == []
+
+    # 6. Lead author chapter assignment auto-grants scoped section edit permission
+    ch_resp = client.post(
+        f"/api/research/report-runs/{run_id}/chapters",
+        json={
+            "title": "第三章 宽基 ETF 资金流向",
+            "owner": "strategy_lin",
+            "collaborators": ["assistant_wu"],
+            "assigned_agent": "strategy-agent",
+            "reviewer": "lead_huang",
+            "due_at": "2026-12-19T17:30:00+08:00",
+            "progress_pct": 60,
+            "status": "in_progress",
+            "granted_actions": ["read", "edit", "annotate"],
+        },
+    )
+    assert ch_resp.status_code == 201
+    ch_check = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "strategy_lin",
+            "action": "edit",
+            "resource_scope": "section",
+            "section_ref": "第三章 宽基 ETF 资金流向",
+        },
+    )
+    assert ch_check.status_code == 200
+    assert ch_check.json()["allowed"] is True
+
+    # 7. Concurrent edit conflict -> merge writes back cleanly into real .docx
+    target_oid = cite_ok.json()["visible_excerpts"][0]["object_id"]
+    conf_resp = client.post(
+        f"/api/research/report-runs/{run_id}/conflicts",
+        json={
+            "filename": "report.docx",
+            "object_id": target_oid,
+            "section_label": "第三章结论",
+            "candidates": [
+                {
+                    "author": "strategy_lin",
+                    "author_kind": "human",
+                    "text": "第三章结论（人工稿）：宽基 ETF 资金转为小幅净流出，行业主题承接明显。",
+                },
+                {
+                    "author": "strategy-agent",
+                    "author_kind": "agent",
+                    "text": "第三章结论（Agent稿）：宽基 ETF 资金净流入放缓至低位。",
+                },
+            ],
+        },
+    )
+    assert conf_resp.status_code == 201
+    conf_id = conf_resp.json()["conflict"]["id"]
+    cand_id = conf_resp.json()["conflict"]["candidates"][0]["id"]
+
+    merge_resp = client.post(
+        f"/api/research/report-runs/{run_id}/conflicts/{conf_id}/merge",
+        json={
+            "selected_candidate_id": cand_id,
+            "merged_by": "lead_huang",
+            "apply_to_document": True,
+        },
+    )
+    assert merge_resp.status_code == 200, merge_resp.text
+    assert merge_resp.json()["conflict"]["status"] == "merged"
+    assert merge_resp.json()["conflict"]["merged_revision"]
+    # Verify real .docx updated by owner reading back
+    owner_read = client.post(
+        f"/api/research/report-runs/{run_id}/access-check",
+        json={
+            "principal_id": "lead_huang",
+            "action": "read",
+            "resource_scope": "report_body",
+            "query": "小幅净流出",
+        },
+    ).json()
+    assert owner_read["allowed"] is True
+    assert any("小幅净流出" in ex["text"] for ex in owner_read["visible_excerpts"])
