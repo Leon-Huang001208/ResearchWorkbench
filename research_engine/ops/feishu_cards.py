@@ -2578,21 +2578,38 @@ def build_daily_post_close_card(
             )
         )
 
-    # Section 2: Sector Rotation & Core ETFs + Diverging Bar Chart
+    # Section 2: SW1 Intraday Sector Rotation (Diverging Bar Chart primary + 1-line 5D summary)
     elements.append(_hr())
-    elements.append(_section_title("二、申万行业轮动与核心 ETF", "今日涨跌 · 括号为近5日累计"))
-    elements.extend(
-        _render_sector_dual_columns(
-            brief.get("sw1_top5_1d"),
-            brief.get("sw1_bottom5_1d"),
-            mode="1d",
-            etf_top=brief.get("etf_top3_1d"),
-            etf_bot=brief.get("etf_bottom3_1d"),
-        )
-    )
-    elements.extend(
-        _render_sector_diverging_bar_chart(brief.get("sw1_top5_1d"), brief.get("sw1_bottom5_1d"))
-    )
+    elements.append(_section_title("二、申万行业日内轮动", "Top 5 领涨 vs Bottom 5 领跌"))
+    sw1_top_1d = brief.get("sw1_top5_1d") or []
+    sw1_bot_1d = brief.get("sw1_bottom5_1d") or []
+    sector_chart = _render_sector_diverging_bar_chart(sw1_top_1d, sw1_bot_1d)
+    if sector_chart:
+        elements.extend(sector_chart)
+    else:
+        elements.extend(_render_sector_dual_columns(sw1_top_1d, sw1_bot_1d, mode="1d"))
+    # Compact 1-line 5D cumulative momentum summary directly below the chart
+    seen_5d: dict[str, tuple[str, float]] = {}
+    for item in [*sw1_top_1d, *sw1_bot_1d]:
+        nm = str(item.get("name") or "").strip()
+        r5 = item.get("ret5_pct")
+        if nm and r5 is not None:
+            try:
+                seen_5d[nm] = (nm, float(r5))
+            except (TypeError, ValueError):
+                pass
+    if seen_5d:
+        ranked_5d = sorted(seen_5d.values(), key=lambda x: x[1], reverse=True)
+        strong_5d = [f"**{nm}** {_fmt_pct_colored(val, 1)}" for nm, val in ranked_5d[:3]]
+        weak_pool = [pair for pair in reversed(ranked_5d) if pair not in ranked_5d[:3]]
+        weak_5d = [f"**{nm}** {_fmt_pct_colored(val, 1)}" for nm, val in weak_pool[:2]]
+        summary_parts = [f"领涨 {' · '.join(strong_5d)}"] if strong_5d else []
+        if weak_5d:
+            summary_parts.append(f"走弱 {' · '.join(weak_5d)}")
+        if summary_parts:
+            elements.append(
+                _md(f"<font color='grey'>近 5 日主线：</font>{'  ｜  '.join(summary_parts)}")
+            )
 
     # Section 3: Hot Limit-Up Themes Table (Table 2/4)
     elements.append(_hr())
@@ -2998,17 +3015,18 @@ def build_midday_card(
     else:
         elements.append(_md("<font color='grey'>早盘宽基实时行情暂未返回。</font>"))
 
-    # 3. Morning Sector Diverging Bar Chart + Compact Dual Column (100% Morning Live)
+    # 3. Morning Sector Diverging Bar Chart (fallback to dual columns only if chart empty)
     elements.append(_hr())
     elements.append(_section_title("二、早盘行业强弱分化", "Top 5 领涨 vs Bottom 5 领跌"))
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
-    elements.extend(
-        _render_sector_diverging_bar_chart(
-            top_sec, bot_sec, title="早盘行业强弱分化 (%)", value_key="pct_chg"
-        )
+    morning_chart = _render_sector_diverging_bar_chart(
+        top_sec, bot_sec, title="早盘行业强弱分化 (%)", value_key="pct_chg"
     )
-    elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))
+    if morning_chart:
+        elements.extend(morning_chart)
+    else:
+        elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))
 
     # 4. Afternoon Execution Discipline (1-2 deterministic lines)
     elements.append(_hr())

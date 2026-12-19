@@ -698,8 +698,9 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     assert "#EF4444" in mid_raw and "#10B981" in mid_raw
     assert '"lineWidth": 0' in mid_raw
     assert "涨停热点主线" not in mid_raw
+    assert "▲ 领涨 Top 5" not in mid_raw
 
-    # 3. Post-close card: refresh_tier fixed to daily_post_close
+    # 3. Post-close card: refresh_tier fixed to daily_post_close + deduplicated SW1 section
     post_raw = _assert_card_strict(
         build_daily_post_close_card(
             {
@@ -709,6 +710,15 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
                     "trend_score": 56.0,
                     "fan_rotation_speed": 60.0,
                 },
+                "sw1_top5_1d": [
+                    {"name": "通信", "ret1_pct": 2.9, "ret5_pct": 5.4},
+                    {"name": "电子", "ret1_pct": 2.1, "ret5_pct": 3.8},
+                ],
+                "sw1_bottom5_1d": [
+                    {"name": "煤炭", "ret1_pct": -1.6, "ret5_pct": -2.7},
+                    {"name": "银行", "ret1_pct": -0.9, "ret5_pct": -1.2},
+                ],
+                "etf_top3_1d": [{"name": "芯片ETF", "ret1_pct": 2.4}],
                 "dual_profiles": {
                     "aggressive": {"equity_pct": 65.0},
                     "balanced": {"equity_pct": 45.0},
@@ -719,6 +729,10 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     )
     assert '"tier": "daily_post_close"' in post_raw
     assert '"tier": "post_close"' not in post_raw
+    assert "二、申万行业日内轮动" in post_raw
+    assert "核心 ETF 强势" not in post_raw
+    assert "▲ 领涨 Top 5" not in post_raw
+    assert "近 5 日主线：" in post_raw
 
     # 4. Weekly card with 7-Mandate Switchboard + 2x2 pinned buttons (< 20 KB)
     wk_card = build_weekly_allocation_card(
