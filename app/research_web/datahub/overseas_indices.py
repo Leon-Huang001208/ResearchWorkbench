@@ -29,6 +29,9 @@ HSI_PRICE_CODES = {
     "02289.00": ("HSTECHSC", "hiHSTECHSC"),
 }
 _HSI_LEGACY = {"HSI" + k.replace(".", "V"): v[0] for k, v in HSI_PRICE_CODES.items()}
+HSI_PRICE_ASSETS = {
+    alias + ".HI": symbol + ".HI" for old, symbol in _HSI_LEGACY.items() for alias in (old, symbol)
+}
 _GJ_CODES = {
     "HSI": "hiHSI",
     "HSCEI": "hiHSCEI",

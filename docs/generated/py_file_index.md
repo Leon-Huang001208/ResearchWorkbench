@@ -3558,6 +3558,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datahub.contracts`
+- `datahub.overseas_indices`
 - `datahub.providers`
 - `datetime`
 - `hashlib`
@@ -3582,6 +3583,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_hk_symbol`
 - `_watchlist_hk_aliases`
 - `_watchlist_target`
 - `_uuid_record`

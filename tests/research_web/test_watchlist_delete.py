@@ -260,3 +260,43 @@ def test_personal_hk_watchlist_aliases(watchlist_client, initial, action, values
     for row in before["items"]:
         if row["asset"] in expected:
             assert row in after["items"]
+
+
+@pytest.mark.parametrize(
+    "old,current",
+    [("HSI02033V00.HI", "HSHYLV.HI"), ("HSI02289V00.HI", "HSTECHSC.HI")],
+)
+def test_hsi_watchlist_identity(watchlist_client, old, current):
+    client, service = watchlist_client
+    base = "/api/research/watchlists"
+    wid = client.post(base, json={"name": "恒生"}).json()["id"]
+    path = f"{base}/{wid}/items"
+    item = {"asset_type": "index", "name": "价格指数"}
+    assert client.post(path, json={**item, "asset": old.lower()}).json()["asset"] == current
+    assert client.post(path, json={**item, "asset": old}).status_code == 409
+    service.store.data["watchlists"][wid]["items"][0]["asset"] = old
+    assert client.post(path, json={**item, "asset": current}).status_code == 409
+    ordered = client.put(f"{path}/order", json={"assets": [current]})
+    assert ordered.json()["assets"] == [old]
+    assert client.delete(f"{path}/{current}").json()["asset"] == old
+    assert client.post(path, json={**item, "asset": current}).status_code == 201
+    assert client.delete(f"{path}/{old}").json()["asset"] == current
+
+
+def test_hsi_watchlist_distinct_saved_keys(watchlist_client):
+    client, service = watchlist_client
+    base = "/api/research/watchlists"
+    wid = client.post(base, json={"name": "版本"}).json()["id"]
+    path = f"{base}/{wid}/items"
+    old, current = "HSI02033V00.HI", "HSHYLV.HI"
+    returns = ["HSI12033V00.HI", "HSI22033V00.HI"]
+    for asset in [current, *returns]:
+        item = {"asset_type": "index", "asset": asset, "name": asset}
+        assert client.post(path, json=item).status_code == 201
+    items = service.store.data["watchlists"][wid]["items"]
+    items.append({**items[0], "asset": old, "id": "older"})
+    ordered = [old, *returns, current]
+    assert client.put(f"{path}/order", json={"assets": ordered}).json()["assets"] == ordered
+    assert client.delete(f"{path}/{current}").status_code == 200
+    rows = client.get(base).json()["items"][0]["items"]
+    assert [r["asset"] for r in rows] == [old, *returns]
