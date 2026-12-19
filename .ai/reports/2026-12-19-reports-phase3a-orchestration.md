@@ -19,3 +19,4 @@
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在现有固定报告配置/生产页与编辑器右栏挂载 ReportOrchestrationPanel.tsx（研究深度、研究所分工、能力四档约束、动态协作卡片与保存为生产流程弹窗），完全沿用既有壳层组件与样式 Token。","diagrams":[]} -->
 <!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"orchestration.py 复用既有 ReportWorkflowCatalog 锁与 runs 存储、capabilities/institute.py 13 组目录及 external_harness.py 任务单/建流能力，仅在账号存储根下新增 report-orchestration/workflows.json，不引入外部服务或新依赖。","diagrams":[]} -->
 <!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"在既有 /api/research 前缀下新增 6 个编排配置、期次协作与保存为生产流程端点，沿用同一报告工作流账号权限、OpenAPI 参数文档与 CSRF 边界。","diagrams":[]} -->
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"向 scripts/ci_scope.py 补齐主线已存在的 research_engine/ops/ 直接测试导入登记（test_v3_feishu_ws_and_p0_queue.py）以恢复 test_ci_scope.py 门禁通过，不修改任何 GitHub workflow、job、runner 或依赖。","diagrams":[]} -->
