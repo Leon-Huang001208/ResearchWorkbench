@@ -204,6 +204,102 @@ test('index materials read Web page boundaries and stop at a degraded sample', a
   }
 });
 
+test('cold identity-only index routes resolve their exact directory name without navigation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  for (const asset of ['HSI03101V00.HSID', 'HSI99999V00.HI', 'XNDX.GI']) {
+    let calls = 0;
+    const item = { asset, asset_type: 'index', name: 'Exact name', official_code: '03101.00',
+      region_id: 'cross', index_type: 'PI', directory_only: true, provider: 'hang_seng_indexes' };
+    const hub = createAssetDataHubController({ api: { searchAssets: async () => {
+      calls++;
+      if (calls === 1) return { status: 'loading', items: [] };
+      if (calls === 2) return { status: 'stale', items: [{ ...item, asset: 'HSUST.HI', name: 'Other source' }] };
+      return { status: 'ready', items: [item] };
+    } } });
+    const route = { asset, assetType: 'index', assetView: 'materials' };
+    const pending = hub.activate(route);
+    await new Promise(setImmediate);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(500);
+    await new Promise(setImmediate);
+    assert.equal(calls, 2);
+    t.mock.timers.tick(500);
+    await pending;
+    assert.equal(calls, 3);
+    assert.equal(hub.state.data.quote.name, item.name);
+    assert.equal(hub.state.data.profile.SECURITY_NAME_ABBR, item.name);
+    assert.equal(hub.state.loading, false);
+    assert.deepEqual(hub.state.data.klineRows, []);
+  }
+});
+
+test('a Guojin .HI selection keeps its own provider path while the directory warms up', async () => {
+  const asset = 'HSUST.HI';
+  const lookups = [];
+  const requested = [];
+  const hub = createAssetDataHubController({ api: {
+    searchAssets: async symbol => {
+      lookups.push(symbol);
+      return { status: 'loading', items: [{ asset: 'HSI03101V00.HSID', asset_type: 'index', name: 'Other source' }] };
+    },
+    request: async (_, { body }) => {
+      requested.push(body.arguments.index);
+      return { rows: [] };
+    },
+  } });
+  await hub.activate({ asset, assetType: 'index', assetView: 'materials' });
+  assert.deepEqual(lookups, [asset]);
+  assert.ok(requested.length && requested.every(index => index === asset));
+  assert.notEqual(hub.state.data.profile?.SECURITY_NAME_ABBR, 'Other source');
+});
+
+test('directory retry stops on timeout or error and accepts a later refresh', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const asset = 'XNDX.GI';
+  const route = { asset, assetType: 'index' };
+  let calls = 0;
+  const hub = createAssetDataHubController({ api: { searchAssets: async () => {
+    calls++;
+    if (calls === 1) return { status: 'loading', items: [] };
+    if (calls === 2) throw new Error('private');
+    return { status: 'ready', items: [{ asset, asset_type: 'index', name: 'Recovered' }] };
+  } } });
+  const pending = hub.activate(route);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(60001);
+  await pending;
+  assert.equal(calls, 1);
+  assert.match(hub.state.data.errors.kline, /重试/);
+  await hub.activate(route);
+  assert.match(hub.state.data.errors.kline, /重试/);
+  await hub.activate(route, { refresh: true });
+  assert.equal(hub.state.data.quote.name, 'Recovered');
+  assert.doesNotMatch(hub.state.data.errors.kline, /重试/);
+});
+
+test('switching indices cancels directory delay and ignores a late lookup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const calls = [];
+  let release;
+  const hub = createAssetDataHubController({ api: { searchAssets: async asset => {
+    calls.push(asset);
+    if (asset === 'FIRST.GI') return { status: 'loading', items: [] };
+    if (asset === 'SECOND.GI') await new Promise(resolve => { release = resolve; });
+    return { status: 'ready', items: [{ asset, asset_type: 'index', name: `Name ${asset}` }] };
+  } } });
+  const open = asset => hub.activate({ asset, assetType: 'index' });
+  const first = open('FIRST.GI');
+  await new Promise(setImmediate);
+  const second = open('SECOND.GI');
+  await first;
+  await open('THIRD.GI');
+  release();
+  await second;
+  t.mock.timers.tick(60001);
+  assert.deepEqual(calls, ['FIRST.GI', 'SECOND.GI', 'THIRD.GI']);
+  assert.equal(hub.state.data.quote.name, 'Name THIRD.GI');
+});
+
 test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and overlay', async () => {
   const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
   const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');

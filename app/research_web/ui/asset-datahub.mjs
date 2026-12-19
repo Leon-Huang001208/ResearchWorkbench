@@ -1479,6 +1479,22 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     return map;
   }
 
+  async function lookupIndexIdentity(symbol, { identityOnly, signal, ticket }) {
+    // Match the search panel warm-up window without delaying chart-capable indices.
+    const deadline = Date.now() + 60000;
+    do {
+      const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
+      if (ticket !== generation || signal?.aborted) return null;
+      const match = directory?.items?.find(item => item.asset_type === 'index'
+        && normalizeAssetSymbol(item.asset) === symbol && item.name?.trim());
+      if (match || !identityOnly || !['loading', 'stale'].includes(directory?.status)) return match;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleepWithSignal(Math.min(500, remaining), signal);
+    } while (ticket === generation && !signal?.aborted && Date.now() < deadline);
+    return null;
+  }
+
   async function loadIndexCore(entry, { refresh = false, signal, ticket }) {
     const symbol = entry.symbol;
     const today = daysAgoYmd(0);
@@ -1486,9 +1502,8 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (isRegionalIndex(symbol)) entry.profile = null;
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
-        const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
+        const match = await lookupIndexIdentity(symbol, { identityOnly, signal, ticket });
         if (ticket !== generation || signal?.aborted) return;
-        const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
         if (match && isRegionalIndex(symbol)) {
           const region = { cross: '跨市场', overseas: '海外' }[match.region_id];
           const version = { PI: '价格', TRI_Grs: '全收益', TRI_Net: '净全收益' }[match.index_type];
@@ -1507,8 +1522,11 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       }
       if (identityOnly) {
         entry.quote = { name: entry.profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol };
-        entry.errors.kline = entry.errors.quote = '仅有指数目录，暂无已核验的行情';
-        entry.loadedCore = true;
+        const resolved = Boolean(entry.profile?.SECURITY_NAME_ABBR);
+        entry.errors.kline = entry.errors.quote = resolved
+          ? '仅有指数目录，暂无已核验的行情'
+          : '仅有指数目录，暂无已核验的行情。未获取指数名称，请稍后刷新重试。';
+        entry.loadedCore = resolved;
         entry.klineDegraded = true;
         syncSnapshot(entry);
         return;
