@@ -1790,6 +1790,13 @@ body.rwb-asset-pinned-on #app .app-shell #main .asset-observation-page .asset-co
   border-bottom: 0;
 }
 
+.rwb-wr-fin-note {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  line-height: 1.35;
+  margin-top: var(--space-1);
+}
+
 .rwb-wr-bars-wrap {
   padding-top: 0.3125rem;
 }

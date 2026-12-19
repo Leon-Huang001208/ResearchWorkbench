@@ -17,6 +17,7 @@ import {
   buildF9FinancialsChartOption,
   buildF9MarginChartOption,
   buildF9ViewModel,
+  buildStatementFreshnessNotice,
   computeSevenDimensionResonance,
   filterFinancialRows,
   fmtAmount,
@@ -1789,12 +1790,24 @@ export function AssetF9View({
                 {Object.entries({ income_statement: '利润表', balance_sheet: '资产负债表', cash_flow: '现金流量表', indicators: '财务指标' }).map(([dataset, title]) => {
                   const topic = `statement:${dataset}:${period}`;
                   const statement = dh.statements?.[topic];
+                  const annualStatement = dh.statements?.[`statement:${dataset}:annual`];
+                  const freshnessNotice = statement
+                    ? buildStatementFreshnessNotice({
+                        period,
+                        datasetTitle: title,
+                        statement,
+                        annualStatement,
+                        annualFinancials: Array.isArray(dh.financials) ? dh.financials : null,
+                        financialsProvider: dh.financialsMeta?.provider || null,
+                      })
+                    : '';
                   return <details key={topic} onToggle={event => {
                     if (event.currentTarget.open && !statement) safeLoadTopic(topic, { refresh: Boolean(errors[topic]) });
                   }}>
                     <summary>{label} · {title}</summary>
                     {errors[topic] ? <StatusBanner tone="warning">{errors[topic]}，收起再展开可重试</StatusBanner> : !statement ? <p role="status">正在读取报表…</p> : <>
                       <p>{statement.provider} · {statement.rows.length} 条记录</p>
+                      {freshnessNotice ? <StatusBanner tone="warning">{freshnessNotice}</StatusBanner> : null}
                       {statement.rows.map((row, i) => <details key={i}>
                         <summary>{String(row.report_period || row.period_ending || row.date || '报告期待核')} · {String(row.currency || '币种待核')} · {String(row.announcement_date || row.fiscal_period || `记录 ${i + 1}`)}</summary>
                         <div className="rwb-f9-kv-grid is-materials">
