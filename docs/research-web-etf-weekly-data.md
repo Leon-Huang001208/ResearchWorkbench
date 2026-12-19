@@ -426,3 +426,5 @@ FinGPT 隔离验收使用冻结快照或已完成回执。ETF 周报的取数与
 > **2026-12-04（ext_gjresearch 实盘校准）：providers_gjresearch.py 新增 capability_describe 动态 capability_version 缓存与重刷、data.table_detail 公开字段自动解析缓存、payload.result 解包及 321 表真实期货/宏观表名对齐，已于 macOS 本机实测验证。**
 
 <!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->
+
+- 2026-12-19：核心及全市场 ETF 日线与 `fund_records_pit` 净值统一写入 PIT 研究湖，`LocalDataReader` 支持直接只读命中 `fund_data`。

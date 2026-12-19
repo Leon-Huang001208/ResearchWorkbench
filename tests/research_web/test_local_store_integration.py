@@ -1746,3 +1746,340 @@ def test_local_reader_bridges_market_intraday_and_suffixed_fund_code(tmp_path):
     assert fund_hit is not None
     assert fund_hit.provider_id == "eastmoney_fund"
     assert fund_hit.rows[0]["unit_nav"] == 4.123
+
+
+def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> None:
+    """P2: LocalDataReader reads HK/US stocks, global commodities, futures, bonds & fund NAV directly from PIT lake."""
+    import sqlite3
+    from datetime import UTC, datetime
+
+    from app.research_web.datahub.contracts import BusinessQuery
+    from app.research_web.local_store.reader import LocalDataReader
+
+    lake_root = tmp_path / "unified_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+            CREATE TABLE trading_calendar (
+                market TEXT NOT NULL, trade_date TEXT NOT NULL, is_trading_day INTEGER NOT NULL,
+                PRIMARY KEY (market, trade_date)
+            );
+            CREATE TABLE sync_gaps (
+                gap_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dataset_key TEXT NOT NULL, symbol TEXT NOT NULL, missing_date TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'open'
+            );
+            CREATE TABLE adjustment_factors (
+                symbol TEXT NOT NULL, trade_date TEXT NOT NULL, adj_factor REAL NOT NULL,
+                cum_factor REAL NOT NULL, available_at TEXT NOT NULL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE TABLE bars_daily_raw (
+                symbol TEXT NOT NULL, trade_date TEXT NOT NULL, asset_type TEXT NOT NULL,
+                open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                preclose REAL, volume REAL, amount REAL, turnover_rate_pct REAL, pct_chg REAL,
+                pe_ttm REAL, pb_mrq REAL, ps_ttm REAL, is_st INTEGER NOT NULL DEFAULT 0,
+                available_at TEXT NOT NULL, pit_basis TEXT NOT NULL, source TEXT NOT NULL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE TABLE derivatives_daily_raw (
+                symbol TEXT NOT NULL, trade_date TEXT NOT NULL, contract_type TEXT NOT NULL,
+                open REAL, high REAL, low REAL, close REAL NOT NULL, settle REAL,
+                volume REAL, open_interest REAL, amount REAL, pct_chg REAL,
+                available_at TEXT NOT NULL, pit_basis TEXT NOT NULL, source TEXT NOT NULL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE TABLE bond_daily_raw (
+                symbol TEXT NOT NULL, trade_date TEXT NOT NULL, bond_type TEXT NOT NULL,
+                open REAL, high REAL, low REAL, close REAL NOT NULL, clean_price REAL,
+                dirty_price REAL, ytm REAL, volume REAL, amount REAL, conv_premium_pct REAL,
+                available_at TEXT NOT NULL, pit_basis TEXT NOT NULL, source TEXT NOT NULL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+            CREATE TABLE fund_records_pit (
+                symbol TEXT NOT NULL, business_date TEXT NOT NULL, available_at TEXT NOT NULL,
+                pit_basis TEXT NOT NULL, record_type TEXT NOT NULL, item_key TEXT NOT NULL,
+                unit_nav REAL, acc_nav REAL, shares REAL, payload_json TEXT, source TEXT NOT NULL,
+                PRIMARY KEY (symbol, business_date, record_type, item_key)
+            );
+            """)
+        conn.execute(
+            "INSERT INTO trading_calendar VALUES ('HK','2026-12-18',1), ('US','2026-12-18',1), ('CN','2026-12-18',1)"
+        )
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw (
+                symbol, trade_date, asset_type, open, high, low, close, volume, amount,
+                available_at, pit_basis, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    "00700.HK",
+                    "2026-12-18",
+                    "hk_stock",
+                    418.0,
+                    422.0,
+                    417.0,
+                    420.0,
+                    1.5e7,
+                    6.3e9,
+                    "2026-12-18",
+                    "exchange_close",
+                    "sina_hk_market_center",
+                ),
+                (
+                    "AAPL.US",
+                    "2026-12-18",
+                    "us_stock",
+                    331.7,
+                    339.0,
+                    330.1,
+                    337.76,
+                    4.2e7,
+                    None,
+                    "2026-12-18",
+                    "exchange_close",
+                    "sina_us_category",
+                ),
+                (
+                    "XAUUSD",
+                    "2026-12-18",
+                    "commodity",
+                    3697.0,
+                    3712.0,
+                    3628.0,
+                    3658.02,
+                    0.0,
+                    None,
+                    "2026-12-18",
+                    "exchange_close",
+                    "sina_global_futures",
+                ),
+                (
+                    "GC.CMX",
+                    "2026-12-18",
+                    "commodity",
+                    4620.0,
+                    4655.0,
+                    4601.0,
+                    4638.5,
+                    12000.0,
+                    None,
+                    "2026-12-18",
+                    "exchange_close",
+                    "sina_global_futures",
+                ),
+            ],
+        )
+        conn.execute("""
+            INSERT INTO derivatives_daily_raw (
+                symbol, trade_date, contract_type, open, high, low, close, settle,
+                volume, open_interest, amount, pct_chg, available_at, pit_basis, source
+            ) VALUES ('TL0.FUT', '2026-12-18', 'futures', 119.6, 119.61, 119.03, 119.14, NULL, 128505, 206458, NULL, -0.3, '2026-12-18', 'exchange_close', 'akshare_futures_main_sina')
+            """)
+        conn.execute("""
+            INSERT INTO bond_daily_raw (
+                symbol, trade_date, bond_type, open, high, low, close, clean_price, dirty_price,
+                ytm, volume, amount, conv_premium_pct, available_at, pit_basis, source
+            ) VALUES ('113052.SH', '2026-12-18', 'convertible', 116.3, 117.1, 116.0, 116.8, 116.8, 116.8, NULL, 80000, 9.3e6, 12.5, '2026-12-18', 'exchange_close', 'akshare_bond_cb_sina')
+            """)
+        conn.execute("""
+            INSERT INTO fund_records_pit (
+                symbol, business_date, available_at, pit_basis, record_type, item_key,
+                unit_nav, acc_nav, shares, payload_json, source
+            ) VALUES ('510300.SH', '2026-12-18', '2026-12-18', 'official_release', 'nav', 'default', 4.118, 4.52, NULL, '{}', 'akshare_fund_exchange_nav_em')
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+    reader = LocalDataReader(
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
+    )
+
+    p_hk = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "00700.HK",
+                "asset_type": "stock",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_hk is not None and p_hk.status == "complete"
+    assert p_hk.local_result.provider_id == "global_indices"
+    assert p_hk.local_result.fields["close"]["currency"] == "HKD"
+    assert p_hk.local_result.rows[0]["close"] == 420.0
+
+    # HK/US must never satisfy cn_stock_daily_cny_share_v1 and refresh=True bypasses local lake
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                refresh=True,
+                parameters={
+                    "asset": "00700.HK",
+                    "asset_type": "stock",
+                    "start_date": "2026-12-18",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    hk_cny_query = BusinessQuery.model_construct(
+        capability="market_bars",
+        source="auto",
+        allow_fallback=True,
+        refresh=False,
+        purpose="analysis",
+        quality="strict",
+        as_of=None,
+        required_semantics="cn_stock_daily_cny_share_v1",
+        parameters={
+            "asset": "00700.HK",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2026-12-18",
+            "end_date": "2026-12-18",
+        },
+    )
+    assert reader.plan_read_through(hk_cny_query) is None
+
+    p_us = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "AAPL.US",
+                "asset_type": "stock",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_us is not None and p_us.status == "complete"
+    assert p_us.local_result.provider_id == "global_indices"
+    assert p_us.local_result.fields["close"]["currency"] == "USD"
+
+    p_xau = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "XAUUSD",
+                "asset_type": "commodity",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_xau is not None and p_xau.status == "complete"
+    assert p_xau.local_result.provider_id == "ext_global_commodity"
+    assert p_xau.local_result.fields["close"] == {"unit": "currency", "currency": "USD"}
+    assert p_xau.local_result.rows[0]["close"] == 3658.02
+
+    # COMEXGC <-> GC.CMX alias works on both market_bars and derivatives_data (commodity_spot)
+    p_comex_bar = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "COMEXGC",
+                "asset_type": "commodity",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_comex_bar is not None and p_comex_bar.status == "complete"
+    assert p_comex_bar.local_result.rows[0]["asset"] == "COMEXGC"
+    assert p_comex_bar.local_result.rows[0]["close"] == 4638.5
+
+    p_comex_spot = reader.plan_read_through(
+        BusinessQuery(
+            capability="derivatives_data",
+            source="auto",
+            parameters={
+                "asset": "COMEXGC",
+                "dataset": "commodity_spot",
+                "start_date": "2026-12-18",
+                "end_date": "2026-12-18",
+            },
+        )
+    )
+    assert p_comex_spot is not None and p_comex_spot.status == "complete"
+    assert p_comex_spot.local_result.provider_id == "ext_global_commodity"
+    assert p_comex_spot.local_result.rows[0]["asset"] == "COMEXGC"
+    assert p_comex_spot.local_result.rows[0]["close"] == 4638.5
+
+    # Explicit source='mysql' on derivatives_data bypasses lake cleanly (preserves PR #549)
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="mysql",
+                allow_fallback=False,
+                parameters={
+                    "asset": "XAUUSD",
+                    "dataset": "commodity_spot",
+                    "start_date": "2026-12-18",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+
+    p_fut = reader.plan_read_through(
+        BusinessQuery(
+            capability="derivatives_data",
+            source="auto",
+            parameters={"asset": "TL0", "start_date": "2026-12-18", "end_date": "2026-12-18"},
+        )
+    )
+    assert p_fut is not None and p_fut.status == "complete"
+    assert p_fut.local_result.provider_id == "ext_global_commodity"
+    assert p_fut.local_result.rows[0]["asset"] == "TL0.FUT"
+
+    p_cb = reader.plan_read_through(
+        BusinessQuery(
+            capability="bond_data",
+            source="auto",
+            parameters={"asset": "113052.SH", "start_date": "2026-12-18", "end_date": "2026-12-18"},
+        )
+    )
+    assert p_cb is not None and p_cb.status == "complete"
+    assert p_cb.local_result.rows[0]["close"] == 116.8
+
+    p_nav = reader.plan_read_through(
+        BusinessQuery(
+            capability="fund_data",
+            source="auto",
+            parameters={"code": "510300", "dataset": "fund_nav"},
+        )
+    )
+    assert p_nav is not None and p_nav.status == "complete"
+    assert p_nav.local_result.rows[0]["unit_nav"] == 4.118
+
+    # PIT future isolation
+    p_nav_past = reader.plan_read_through(
+        BusinessQuery(
+            capability="fund_data",
+            source="auto",
+            parameters={"code": "510300", "dataset": "fund_nav"},
+            as_of=datetime(2026, 12, 17, 15, 0, tzinfo=UTC),
+        )
+    )
+    assert p_nav_past is None
