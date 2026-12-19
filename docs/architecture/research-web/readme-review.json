@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Extend LocalDataReader unified WorkDisk PIT lake read-through to HK/US stocks, global commodities, domestic futures, convertible bonds, and ETF NAVs alongside P0/P1 multi-asset sync; root README unchanged.",
-  "reason": "All changes operate strictly within existing DataHub LocalDataReader, research_engine ingest, and pit_lake_schedule boundaries without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
+  "summary": "Persist optional local_data_read_enabled (RWB_LOCAL_DATA_READ_ENABLED) in resident/service.json, LaunchAgent plist, and primary-tenant multiuser runtime env; root README unchanged.",
+  "reason": "Mirrors existing optional openbb_python resident persistence without altering installation commands, locked dependencies, auth boundaries, or top-level runtime topology."
 }
