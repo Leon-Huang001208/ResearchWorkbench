@@ -907,4 +907,4 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 
 ## 统一 PIT 研究湖多资产优先直读（2026-12-19）
 
-`app/research_web/local_store/reader.py` 的 `LocalDataReader` 已扩展对 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（兼容 `RWB_PIT_LAKE_ROOT` 与 `RWB_RESEARCH_LAKE_ROOT`）的多资产只读直读：除 A 股/ETF/指数/交易日历/财报外，新增港股（`hk_stock`）、美股（`us_stock`）、国际商品（`XAUUSD`/`XAGUSD`/`BRENT`/`LMECU`/`WTI`/`GC.CMX`/`COMEXSI`）、国内期货主连（`derivatives_data`）、可转债与债券（`bond_data`）以及场内 ETF 净值（`fund_data`），全部遵循既有 `_authorize_query` 与 `as_of` PIT 门禁。
+`app/research_web/local_store/reader.py` 的 `LocalDataReader` 已扩展对 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（兼容 `RWB_PIT_LAKE_ROOT` 与 `RWB_RESEARCH_LAKE_ROOT`）的多资产只读直读：除 A 股/ETF/指数/交易日历/财报外，新增港股（`hk_stock`）、美股（`us_stock`）、国际商品（`XAUUSD`/`XAGUSD`/`BRENT`/`LMECU`/`WTI`/`COMEXGC`↔`GC.CMX`/`COMEXSI`/`COMEXHG`）、国内期货主连（`derivatives_data`）、可转债与债券（`bond_data`）以及场内 ETF 净值（`fund_data`），全部遵循既有 `_authorize_query` 与 `as_of` PIT 门禁；2026-12-20 补齐基于 `dim_assets.list_date` 与请求起止窗口的覆盖守卫，防止新入湖单日快照截断长区间 K 线与净值历史。
