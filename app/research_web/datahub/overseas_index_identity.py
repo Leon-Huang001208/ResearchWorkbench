@@ -27,6 +27,21 @@ HSI_PRICE_ASSETS = {
 }
 
 
+# These price versions require a current description row. Never seed static GJ codes.
+REGIONAL_PRICES = {
+    "03101.00": ("HSUST", "hiHSUST"),
+    "03102.00": ("HSUSB", "hiHSUSB"),
+    "02162.00": ("SCCEA", "hiSCCEA"),
+    "02094.00": ("HSSSHTS", "hiHSSSHTS"),
+    "03100.00": ("HSCNE", "hiHSCNE"),
+    "01041.00": ("AHXAH", "hiAHXAH"),
+}
+REGIONAL_ASSETS = {symbol + ".HI": code for code, (symbol, _) in REGIONAL_PRICES.items()}
+for asset, code in REGIONAL_ASSETS.items():
+    HSI_PRICE_ASSETS[asset] = asset
+    HSI_PRICE_ASSETS["HSI" + code.replace(".", "V") + ".HSID"] = asset
+
+
 def nasdaq_classic_rows(rows: Iterable[Row]) -> list[Row]:
     """Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure."""
     return [

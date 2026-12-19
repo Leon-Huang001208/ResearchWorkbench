@@ -72,6 +72,27 @@ def gj_index_code(symbol: str, catalog: Iterable[Row] = ()) -> str:
         raise ProviderError("gjresearch_index_invalid")
     key = symbol.upper().removesuffix(".HI")
     canonical = identity.HSI_LEGACY.get(key, key)
+    for public, native in identity.REGIONAL_PRICES.values():
+        if key != public and symbol != native:
+            continue
+        candidates = [
+            row
+            for row in catalog
+            if row.get("INDEX_CODE") == native or str(row.get("SYMBOL_CODE")).upper() == public
+        ]
+        if not candidates:
+            raise ProviderError("gjresearch_index_unknown")
+        row = candidates[0]
+        if (
+            len(candidates) != 1
+            or row.get("INDEX_CODE") != native
+            or row.get("SYMBOL_CODE") != public
+            or row.get("PUBLISHER") != "恒生指数有限公司"
+            or str(row.get("INCOME_PROCESSING_METHOD")) != "651001001"
+            or row.get("EXPIRE_DATE") not in (None, "")
+        ):
+            raise ProviderError("gjresearch_index_ambiguous")
+        return native
     matches = {v for k, v in _GJ_CODES.items() if canonical == k or symbol == v}
     for row in catalog:
         code = row.get("INDEX_CODE")

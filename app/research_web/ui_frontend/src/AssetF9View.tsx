@@ -2223,7 +2223,9 @@ export function AssetF9View({
 
       if (type !== 'stock') {
         const q = dh.quote || {};
-        const b = dh.bondInfo || dh.profile || {};
+        const b = type === 'index' && (dh.profile?.directoryDetails || dh.symbol?.endsWith('.HSID'))
+          ? dh.profile?.directoryDetails || {}
+          : dh.bondInfo || dh.profile || {};
         const klineRows = Array.isArray(dh.klineRows) ? dh.klineRows : [];
         const rows = [
           { label: '标的代码', value: dh.symbol || '--' },
@@ -2257,8 +2259,14 @@ export function AssetF9View({
             {type === 'index' && errors.kline && <p>{errors.kline}</p>}
             {dh.indexMembers && type === 'index' && (
               <details>
-                <summary>当前成分 · {dh.indexMembers.length} 项 · 国金未提供权重</summary>
-                {errors.indexMembers && <p>{errors.indexMembers}</p>}
+                <summary>
+                  当前成分 · {dh.indexMembers.length
+                    ? `${errors.indexMembers ? '部分结果 · ' : ''}${dh.indexMembers.length} 项 · 国金未提供权重`
+                    : errors.indexMembers || '当前来源未提供可核验的成分'}
+                </summary>
+                {dh.indexMembers.length === 0 ? (
+                  <p>当前无法核实成分数量和权重。</p>
+                ) : errors.indexMembers && <p>{errors.indexMembers}</p>}
                 {dh.indexMembers.map((member) => (
                   <div className="rwb-f9-kv-row" key={member.source_asset}>
                     {member.asset ? <a href={`#/assets?view=overview&asset=${encodeURIComponent(member.asset)}&asset_type=stock`}>{member.asset}</a> : <span>{member.source_asset}</span>}

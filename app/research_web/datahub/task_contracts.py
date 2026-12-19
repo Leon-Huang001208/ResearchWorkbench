@@ -32,6 +32,7 @@ from .domains import (
     domain_of,
     validate_domains,
 )
+from .overseas_index_identity import REGIONAL_ASSETS
 from .providers import ProviderError, cn_stock_identity
 from .public_data import public_data_query
 
@@ -195,6 +196,14 @@ class SearchAssets(TaskArguments):
     @model_validator(mode="after")
     def require_search_target(self):
         is_deriv = self.asset_type in {"futures", "options"} or self.underlying is not None
+        if (self.query or "").strip().upper().endswith(".HSID") and (
+            self.market == "CN"
+            or self.asset_type not in {"index", "all"}
+            or is_deriv
+            or self.exchange is not None
+            or self.board is not None
+        ):
+            raise ValueError("asset_search_identity_conflict")
         if is_deriv:
             if self.market not in {"CN", "ALL"} or self.asset_type == "index":
                 raise ValueError("invalid_derivatives_market")
@@ -203,7 +212,10 @@ class SearchAssets(TaskArguments):
         has_pool = self.exchange is not None or self.board is not None
         if has_pool and (self.market not in {"CN", "ALL"} or self.asset_type == "index"):
             raise ValueError("invalid_stock_pool")
-        market = _asset_market((self.query or "").strip().upper())
+        symbol = (self.query or "").strip().upper()
+        market = (
+            "US" if self.market == "US" and symbol in REGIONAL_ASSETS else _asset_market(symbol)
+        )
         if market and (self.market not in {market, "ALL"} or (has_pool and market != "CN")):
             raise ValueError("asset_market_mismatch")
         if not has_q and not has_pool:
@@ -2320,6 +2332,14 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
     end = values.get("end_date") or values.get("endDate")
     if start and end and start > end:
         raise ValueError("invalid_date_range")
+
+    # Regional publisher IDs are for directory lookup only, including in mixed batches.
+    if name.startswith("get_index_"):
+        for field in ("index", "windcode", "assets", "indexes"):
+            target = values.get(field, [])
+            targets = target if isinstance(target, list) else [target]
+            if any(".HSID" in item.upper() for item in targets):
+                raise ValueError("directory_only_index")
 
     # Reject ambiguous identities before selecting a market-specific route.
     if name in {

@@ -750,7 +750,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       if (profile?.industry) profileRows.push({ label: '行业', value: profile.industry });
       if (dh?.financialsMeta?.provider) profileRows.push({ label: '财报来源', value: dh.financialsMeta.provider });
     }
-    if (market.provider) profileRows.push({ label: '行情来源', value: market.provider });
+    if (market.provider) profileRows.push({ label: '行情来源', value: profile?.directoryDetails && market.provider === 'ext_gjresearch' ? '国金研究' : market.provider });
     if (market.date) profileRows.push({ label: '行情日期', value: `${market.date} · ${market.zone}` });
   }
   if (isFundLike) {
@@ -765,6 +765,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       }
     }
   } else if (assetType === 'index') {
+    if (profile?.directoryLabel) profileRows.push({ label: '恒生目录', value: String(profile.directoryLabel) });
     if (quote?.market) profileRows.push({ label: '所属市场', value: String(quote.market) });
     if (quote?.currency) profileRows.push({ label: '计价币种', value: String(quote.currency) });
     if (quote?.publisher) profileRows.push({ label: '发布机构', value: String(quote.publisher) });
@@ -1702,7 +1703,9 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     }
     if (assetType !== 'stock') {
       const q = dh?.quote || {};
-      const b = dh?.bondInfo || dh?.profile || {};
+      const b = assetType === 'index' && (dh?.profile?.directoryDetails || dh?.symbol?.endsWith('.HSID'))
+        ? dh.profile?.directoryDetails || {}
+        : dh?.bondInfo || dh?.profile || {};
       const rows = [
         { label: '标的代码', value: dh?.symbol || '--' },
         { label: '资产类别', value: ASSET_TYPE_BADGES[assetType] || assetType },
