@@ -1085,8 +1085,7 @@ def test_refresh_cancellation_waits_for_bounded_worker_cleanup(api, monkeypatch)
     asyncio.run(scenario())
 
 
-def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
-    """Web edits must survive Office uploads and stale reviews must never lock another draft."""
+def _open_editor_copy(api, tmp_path):
     from io import BytesIO
 
     from docx import Document
@@ -1120,6 +1119,142 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     route = "/api/research/report-runs/" + run["id"]
     url = route + "/editor/report.docx"
     opened = client.get(url).json()
+    return client, project, run, route, url, opened, raw, doc, book
+
+
+@pytest.fixture
+def report_mcp(api):
+    origin = "http://127.0.0.1:8088"
+    client = TestClient(
+        api[0].app,
+        client=("127.0.0.1", 40000),
+        base_url=origin,
+        headers={"Origin": origin, "X-RWB-Report-Grant": "12345678-1234-1234-1234-123456789012"},
+    )
+    yield client
+    client.close()
+
+
+def test_editor_agent_targets_one_version_and_rejects_late_results(api, tmp_path, report_mcp):
+    client, _, _, route, url, opened, *_ = _open_editor_copy(api, tmp_path)
+    first, second = opened["items"]
+    change = {"revision": opened["revision"], "edits": [{"id": second["id"], "value": "涨幅 2%"}]}
+    assert client.patch(url, json=change).is_success
+    version = client.get(url).json()["revision"]
+    grant = "12345678-1234-1234-1234-123456789012"
+    body = {
+        "revision": version,
+        "object_id": second["id"],
+        "instruction": "精简",
+        "grant_id": grant,
+    }
+    task = client.post(url + "/agent", json=body).json()
+    assert client.post(url + "/agent", json=body).status_code == 409
+    queue = "/api/research/report-runs/editor/agent-tasks"
+    assert client.get(queue, params={"grant_id": grant}).status_code == 403
+    assert report_mcp.get(queue, params={"grant_id": "webhook"}).status_code == 403
+    assigned = report_mcp.get(queue, params={"grant_id": grant}).json()["task"]
+    assert assigned["original"] == "涨幅 2%" and assigned["task_id"] == task["task_id"]
+    assert first["value"] not in json.dumps(assigned, ensure_ascii=False)
+    result = {"task_id": task["task_id"], "grant_id": grant, "value": "上涨 2%"}
+    target = route + "/agent-result"
+    assert client.post(target, json={**result, "grant_id": "webhook"}).status_code == 409
+    assert client.post(target, json=result).status_code == 403
+    assert (
+        report_mcp.post(target, json=result, headers={"Sec-Fetch-Mode": "cors"}).status_code == 403
+    )
+    assert (
+        report_mcp.post(target, json=result, headers={"X-RWB-Report-Grant": ""}).status_code == 403
+    )
+    assert (
+        report_mcp.post(target, json=result, headers={"X-RWB-Report-Grant": "a" * 36}).status_code
+        == 403
+    )
+    assert report_mcp.post(target, json={**result, "value": "上涨 3%"}).status_code == 422
+    assert report_mcp.post(target, json={**result, "object_id": first["id"]}).status_code == 422
+    assert report_mcp.post(target, json=result).is_success
+    assert report_mcp.post(target, json=result).status_code == 409
+    revised = client.get(url).json()
+    assert [item["value"] for item in revised["items"]] == ["原稿", "上涨 2%"]
+    history = revised["run"]["editor"]["versions"]["report.docx"]
+    assert len(history) == 3 and history[-1]["origin"] == "harness"
+    assert client.post(url + "/agent", json=body).status_code == 409
+    body["revision"] = revised["revision"]
+    task_id = client.post(url + "/agent", json=body).json()["task_id"]
+    assert client.delete(route + "/agent-tasks/" + task_id).is_success
+    assert report_mcp.post(target, json={**result, "task_id": task_id}).status_code == 409
+    task_id = client.post(url + "/agent", json=body).json()["task_id"]
+    assert client.patch(url, json={**change, "revision": revised["revision"]}).is_success
+    assert report_mcp.post(target, json={**result, "task_id": task_id}).status_code == 409
+    assert client.get(url).json()["items"][1]["value"] == "涨幅 2%"
+
+    negative = {"id": second["id"], "value": "本周收益率为－2.5%"}
+    revision = client.get(url).json()["revision"]
+    assert client.patch(url, json={"revision": revision, "edits": [negative]}).is_success
+    body["revision"] = client.get(url).json()["revision"]
+    task_id = client.post(url + "/agent", json=body).json()["task_id"]
+    unsigned = {**result, "task_id": task_id, "value": "本周收益率 2.5%"}
+    assert (
+        report_mcp.post(target, json=unsigned).json()["error"]["code"] == "report_numbers_changed"
+    )
+    assert report_mcp.post(target, json={**unsigned, "value": "本周收益率－2.5%"}).is_success
+
+
+def test_editor_webhook_cancel_while_waiting(api, tmp_path, monkeypatch):
+    import httpx
+
+    client, project, _, route, url, opened, *_ = _open_editor_copy(api, tmp_path)
+    target = "https://agent.example.test/edit"
+    schedule = {
+        "kind": "manual",
+        "enabled": False,
+        "dispatch_mode": "webhook",
+        "webhook_url": target,
+    }
+    assert client.put(project + "/schedule", json=schedule).is_success
+    hook = client.get(url).json()["webhook"]
+    assignment = {
+        "revision": opened["revision"],
+        "object_id": opened["items"][0]["id"],
+        "grant_id": "webhook",
+        "instruction": "缩写",
+        "webhook_id": hook["id"],
+    }
+    assert (
+        client.post(url + "/agent", json={**assignment, "webhook_id": "a" * 64}).status_code == 409
+    )
+    task_id = client.post(url + "/agent", json=assignment).json()["task_id"]
+
+    def delayed(transport, request):
+        assert str(request.url) == target
+        payload = json.loads(request.content)["report_edit"]
+        assert payload["original"] == "原稿" and payload["task_id"] == task_id
+        assert client.delete(route + "/agent-tasks/" + task_id).is_success
+        return httpx.Response(200, json={"task_id": task_id, "value": "迟到"})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", delayed)
+    result = client.post(route + "/agent-result", json={"grant_id": "webhook", "task_id": task_id})
+    assert result.status_code == 409
+    assert client.get(url).json()["revision"] == opened["revision"]
+
+    def timeout(transport, request):
+        raise httpx.ReadTimeout("timeout")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", timeout)
+    task_id = client.post(url + "/agent", json=assignment).json()["task_id"]
+    result = client.post(route + "/agent-result", json={"grant_id": "webhook", "task_id": task_id})
+    assert result.status_code == 502
+    assert "assignment" not in client.get(url).json()["run"]["editor"]
+    assert client.get(url).json()["revision"] == opened["revision"]
+
+
+def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path, report_mcp):
+    """Web edits must survive Office uploads and stale reviews must never lock another draft."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, project, run, route, url, opened, raw, doc, book = _open_editor_copy(api, tmp_path)
     base = opened["revision"]
     change = {
         "revision": base,
@@ -1156,7 +1291,22 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     versions = {
         name: edits[-1]["sha"] for name, edits in merged["run"]["editor"]["versions"].items()
     }
+    assignment = {
+        "revision": merged["revision"],
+        "object_id": merged["items"][0]["id"],
+        "grant_id": "12345678-1234-1234-1234-123456789012",
+        "instruction": "缩写",
+    }
+    task_id = client.post(url + "/agent", json=assignment).json()["task_id"]
     first = client.post(route + "/editor/submit", json=versions).json()
+    assert client.post(url + "/agent", json=assignment).status_code == 409
+    assert (
+        report_mcp.post(
+            route + "/agent-result",
+            json={"grant_id": assignment["grant_id"], "task_id": task_id, "value": "迟到"},
+        ).status_code
+        == 409
+    )
     assert client.post(
         route + "/review",
         json={"decision": "reject", "notes": "检查数据", "expected_updated_at": first["updated"]},
@@ -1166,6 +1316,7 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     assert client.post(route + "/review", json=approval).status_code == 409
     approval["expected_updated_at"] = second["updated"]
     assert client.post(route + "/review", json=approval).is_success
+    assert client.post(url + "/agent", json=assignment).status_code == 409
     assert client.patch(url, json=change).status_code == 409
     next_run = client.post(
         project + "/editor", json={"period": "第二期", "source": run["id"]}
@@ -1213,6 +1364,38 @@ def test_editor_roundtrip_review_and_period_inheritance(api, tmp_path):
     }
     blocked = client.post(next_route + "/editor/submit", json=latest_versions)
     assert blocked.status_code == 409 and "legend.xlsx 还有 2 处" in blocked.text
+
+
+def test_editor_cancelled_run_does_not_block_next_assignment(api, tmp_path, report_mcp):
+    client, project, run, route, url, opened, *_ = _open_editor_copy(api, tmp_path)
+    versions = {k: v[-1]["sha"] for k, v in run["editor"]["versions"].items()}
+    first = client.post(route + "/editor/submit", json=versions).json()
+    assert client.post(
+        route + "/review",
+        json={"decision": "reject", "notes": "修订", "expected_updated_at": first["updated"]},
+    ).is_success
+    grant = "12345678-1234-1234-1234-123456789012"
+    body = {
+        "grant_id": grant,
+        "instruction": "修改",
+        "revision": opened["revision"],
+        "object_id": opened["items"][0]["id"],
+    }
+    assert client.post(url + "/agent", json=body).is_success
+    cancelled = client.post(route + "/cancel")
+    assert cancelled.is_success and "assignment" not in cancelled.json()["editor"]
+    edit = {"id": body["object_id"], "value": "迟到的网页修改"}
+    assert (
+        client.patch(url, json={"revision": opened["revision"], "edits": [edit]}).status_code == 409
+    )
+    assert client.post(route + "/editor/submit", json=versions).status_code == 409
+    later = client.post(project + "/editor", json={"period": "另一期"}).json()
+    later_url = "/api/research/report-runs/" + later["id"] + "/editor/report.docx/agent"
+    assert client.post(later_url, json=body).is_success
+    task = report_mcp.get(
+        "/api/research/report-runs/editor/agent-tasks", params={"grant_id": grant}
+    )
+    assert task.json()["task"]["run_id"] == later["id"]
 
 
 def test_editor_rejects_moved_positions_in_native_copies():

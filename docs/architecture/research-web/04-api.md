@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+报告编辑器按期次创建和撤销局部改稿任务。作者指定文件摘要、正文对象和连接。Harness 仅能读取分配给当前连接的任务，返回任务 ID 和新正文。写入时服务端在同一把目录锁下核对任务和版本，保存文件并结束任务。操作见[改稿连接](../../research-web-mcp-facade.md#报告局部改稿)。
+
 读取个人自选列表时，条目附带 `pinyin_abbr` 供本地筛选。旧响应缺少该字段时，客户端仍可按名称、代码和别名匹配。
 
 国金 `search_assets` 对带 `.US` 的完整股票代码精确匹配。缺少新鲜全量目录时，`metadata.directories["US.stock"].coverage.scope` 为 `exact`，最多核对 500 行、4 页。超限、错码或分页中断均返回加载失败，合法零行返回 `empty`。
@@ -848,6 +850,10 @@ MCP staging、安装 payload、清单与确认令牌目录的 Windows mode 修�
 | PATCH | `/api/research/report-runs/{run_id}/editor/{name}` | `app/research_web/report_workflow_routes.py` |
 | POST | `/api/research/report-runs/{run_id}/editor/{name}/office` | `app/research_web/report_workflow_routes.py` |
 | POST | `/api/research/report-runs/{run_id}/editor/submit` | `app/research_web/report_workflow_routes.py` |
+| POST | `/api/research/report-runs/{run_id}/editor/{name}/agent` | `app/research_web/report_workflow_routes.py` |
+| DELETE | `/api/research/report-runs/{run_id}/agent-tasks/{task_id}` | `app/research_web/report_workflow_routes.py` |
+| GET | `/api/research/report-runs/editor/agent-tasks` | `app/research_web/report_workflow_routes.py` |
+| POST | `/api/research/report-runs/{run_id}/agent-result` | `app/research_web/report_workflow_routes.py` |
 | GET | `/api/research/report-workflows` | `app/research_web/report_workflow_routes.py` |
 | POST | `/api/research/report-workflows` | `app/research_web/report_workflow_routes.py` |
 | GET | `/api/research/report-workflows/providers` | `app/research_web/report_workflow_routes.py` |
