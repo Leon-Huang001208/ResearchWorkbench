@@ -85,6 +85,7 @@ Purpose:
 - `rwb data tools [--domain DOMAIN] [--status STATUS] [--json]` — 按业务域或四态可用性（`available|credential_required|qa_only|planned`）离线筛选 48 个工具（零网络探测）。
 - `rwb data describe <tool_name> [--json]` — 输出指定工具的域归属、能力绑定、已实现/公开/凭据来源、`supports_qa` 与完整参数 Schema（未知工具 fail-closed 返回 `unknown_business_tool`）。
 - `rwb data run <tool_name> [--params JSON] [--param key=value ...] [--source SOURCE] [--refresh] [--limit N] [--data-home PATH] [--json]` — 进程内通过 `DataHub.query_system("cli", ...)` 执行查询并从 `datahub_system/cli/` 快照读取有界行（`--param` 依据 Pydantic 字段类型保留 `"000001"` / `"000001.SH"` 等前导零字符串；未配置/规划中工具 fail-closed 报错且不泄露凭据或本机路径）。
+- 港美股 `get_stock_kline` 的文本和 JSON 结果分开展示 `attempted_sources`（候选、选中或跳过原因）与 `execution_attempts`（实际调用顺序、状态和已知失败码）。例如国金失败后腾讯成功，前者可见 `runtime_source_exhausted`，后者可见 `vendor_unreachable`。`actual_range` 来自整份快照的有效起止日期，不受 `--limit` 影响，和 `as_of` 含义不同。缺失记录或未知原因码省略。命令正常返回时仍需检查 `status` 与 `data_success` 判断取数结果。
 - `rwb data catalog [--data-home PATH] [--json]` — 只读输出 `DataHub.catalog()` 与 48 工具可用性统计摘要（不触发上游探测、不输出秘密）。
 
 Related:
