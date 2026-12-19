@@ -3595,11 +3595,11 @@ class WebServiceManager:
 
     def _openbb_diagnostic(self) -> dict[str, Any]:
         """Path-free optional external OpenBB interpreter readiness check."""
-        env_raw = os.environ.get("RWB_OPENBB_PYTHON", "").strip()
+        raw_env = os.environ.get("RWB_OPENBB_PYTHON", "")
         source = "none"
         raw = ""
-        if env_raw:
-            raw = env_raw
+        if raw_env and raw_env.strip():
+            raw = raw_env
             source = "env"
         else:
             fact = read_private_json(
@@ -3607,17 +3607,21 @@ class WebServiceManager:
                 trusted_root=self.data_root.parent,
                 max_bytes=STATE_LIMIT_BYTES,
             )
-            if fact.state == "valid" and isinstance(fact.value, dict):
+            if (
+                fact.state == "valid"
+                and isinstance(fact.value, dict)
+                and fact.value.get("schema_version") == 1
+            ):
                 candidate = fact.value.get("openbb_python")
                 if isinstance(candidate, str) and candidate.strip():
-                    raw = candidate.strip()
+                    raw = candidate
                     source = "resident_config"
         ready = False
-        if raw:
+        if raw and not any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
             try:
-                path = Path(raw).expanduser()
+                path = Path(raw.strip()).expanduser()
                 ready = path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
-            except OSError:
+            except (OSError, RuntimeError, ValueError):
                 ready = False
         return {
             "configured": bool(raw),

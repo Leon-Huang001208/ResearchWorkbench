@@ -1756,13 +1756,21 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     saved = json.loads((home / "resident" / deploy.SERVICE_CONFIG_FILE).read_text(encoding="utf-8"))
     assert saved["openbb_python"] == ""
 
-    # 2. Invalid openbb_python fails closed (relative, missing, non-executable, control chars)
+    # 2. Invalid openbb_python fails closed (relative, missing, non-executable, control chars, DEL, non-str, ~unknownuser)
     non_exec = tmp_path / "not-exec"
     non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
     non_exec.chmod(0o600)
-    for bad in ("relative/python", str(tmp_path / "missing-py"), str(non_exec), "/bin/sh\n"):
+    for bad in (
+        "relative/python",
+        str(tmp_path / "missing-py"),
+        str(non_exec),
+        "/bin/sh\n",
+        "/bin/sh\x7f",
+        "~rwb_no_such_user_xyz_99999/python",
+        123,
+    ):
         with pytest.raises(UpdateBlocked, match="resident_openbb_python_invalid"):
-            deploy.load_or_init_service_config(home, openbb_python=bad, persist=True)
+            deploy.load_or_init_service_config(home, openbb_python=bad, persist=True)  # type: ignore[arg-type]
 
     # 3. Explicit executable persists via --openbb-python and survives subsequent env-free reads
     fake_openbb = tmp_path / "fake-openbb-python"
@@ -1800,13 +1808,19 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     fake_node.chmod(0o755)
 
     captured_web_envs: list[dict[str, str]] = []
+    captured_popen_envs: list[dict[str, str]] = []
 
     def fake_run(cmd, **kwargs):
         if kwargs.get("env") and cmd[0] == str(slot_py):
             captured_web_envs.append(dict(kwargs["env"]))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    def fake_popen(cmd, **kwargs):
+        captured_popen_envs.append(dict(kwargs.get("env") or {}))
+        return SimpleNamespace(pid=99999)
+
     monkeypatch.setattr(deploy.subprocess, "run", fake_run)
+    monkeypatch.setattr(deploy.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(
         deploy,
         "_http_get_json",
@@ -1814,6 +1828,18 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     )
     deploy._start_web_and_runtime(home, slot, tmp_path, fake_node, 48088, 43081, "a" * 40)
     assert captured_web_envs[-1]["RWB_OPENBB_PYTHON"] == str(fake_openbb_2)
+
+    # no_launchd gateway injection from resident/service.json
+    deploy._start_gateway(
+        home,
+        home / "current",
+        fake_node,
+        48089,
+        "http://127.0.0.1:48089",
+        "a" * 40,
+        no_launchd=True,
+    )
+    assert captured_popen_envs[-1]["RWB_OPENBB_PYTHON"] == str(fake_openbb_2)
 
     # launchd plist persistence (reads automatically from resident/service.json)
     fake_user_home = tmp_path / "user-home"
@@ -1837,7 +1863,7 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     assert st["openbb_python_configured"] is True
     assert st["openbb_python_ready"] is True
 
-    # 7. WebServiceManager.doctor reports path-free openbb_runtime from resident/service.json
+    # 7. WebServiceManager.doctor reports path-free openbb_runtime from resident/service.json, env, and safe on bad/symlink inputs
     mgr = WebServiceManager(
         project_root=slot,
         data_root=home / "research-web",
@@ -1850,9 +1876,27 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     assert ob_diag == {"configured": True, "ready": True, "source": "resident_config"}
     assert str(fake_openbb_2) not in json.dumps(ob_diag)
 
-    # 8. Clearing with "" removes RWB_OPENBB_PYTHON from service.json & LaunchAgent plist
+    monkeypatch.setenv("RWB_OPENBB_PYTHON", "~rwb_no_such_user_xyz_99999/python")
+    assert mgr._openbb_diagnostic() == {"configured": True, "ready": False, "source": "env"}
+    monkeypatch.setenv("RWB_OPENBB_PYTHON", f"{fake_openbb_2}\n")
+    assert mgr._openbb_diagnostic() == {"configured": True, "ready": False, "source": "env"}
+    monkeypatch.setenv("RWB_OPENBB_PYTHON", str(fake_openbb))
+    assert mgr._openbb_diagnostic() == {"configured": True, "ready": True, "source": "env"}
+
+    # 8. Explicit clear with "" takes precedence even while RWB_OPENBB_PYTHON is in os.environ,
+    #    and strips RWB_OPENBB_PYTHON from no_launchd env AND LaunchAgent plist
     cfg_cleared = deploy.load_or_init_service_config(home, openbb_python="", persist=True)
     assert cfg_cleared["openbb_python"] == ""
+    deploy._start_gateway(
+        home,
+        home / "current",
+        fake_node,
+        48089,
+        "http://127.0.0.1:48089",
+        "a" * 40,
+        no_launchd=True,
+    )
+    assert "RWB_OPENBB_PYTHON" not in captured_popen_envs[-1]
     deploy._start_gateway(
         home,
         home / "current",
@@ -1864,7 +1908,27 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
     )
     plist_cleared = plistlib.loads(plist_path.read_bytes())
     assert "RWB_OPENBB_PYTHON" not in plist_cleared["EnvironmentVariables"]
+    monkeypatch.delenv("RWB_OPENBB_PYTHON", raising=False)
     assert mgr._openbb_diagnostic() == {"configured": False, "ready": False, "source": "none"}
+
+    # Symlinked resident/service.json is rejected by read_private_json -> none/not ready
+    sym_home = tmp_path / "sym-openbb-home"
+    (sym_home / "resident").mkdir(parents=True, mode=0o700)
+    (sym_home / "research-web").mkdir(mode=0o700)
+    outside_cfg = tmp_path / "outside-service.json"
+    outside_cfg.write_text(
+        json.dumps({"schema_version": 1, "openbb_python": str(fake_openbb)}), encoding="utf-8"
+    )
+    (sym_home / "resident" / deploy.SERVICE_CONFIG_FILE).symlink_to(outside_cfg)
+    sym_mgr = WebServiceManager(
+        project_root=slot,
+        data_root=sym_home / "research-web",
+        python=str(slot_py),
+        node=str(fake_node),
+        web_port=48088,
+        runtime_port=43081,
+    )
+    assert sym_mgr._openbb_diagnostic() == {"configured": False, "ready": False, "source": "none"}
 
     # 9. RuntimePool._environment passes RWB_OPENBB_PYTHON ONLY to primary tenant
     pool = RuntimePool(
@@ -1888,3 +1952,107 @@ def test_openbb_python_persistence_launchagent_status_doctor_and_tenant_isolatio
         ["deploy", "--source", str(tmp_path), "--openbb-python", str(fake_openbb_2)]
     )
     assert parsed.openbb_python == str(fake_openbb_2)
+
+
+def test_deploy_openbb_deferred_retry_and_auto_rollback_preserve_service_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, sha_a, _sha_b, _ = _init_source_repo(tmp_path)
+    _mock_staging_toolchain(monkeypatch, tmp_path)
+    monkeypatch.delenv("RWB_OPENBB_PYTHON", raising=False)
+    home = tmp_path / "deploy-home"
+
+    openbb_v1 = tmp_path / "openbb-v1"
+    openbb_v1.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    openbb_v1.chmod(0o755)
+    openbb_v2 = tmp_path / "openbb-v2"
+    openbb_v2.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    openbb_v2.chmod(0o755)
+
+    # Initial deploy without openbb_python
+    res0, code0 = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code0 == 0 and res0["ok"] is True
+    cfg_path = home / "resident" / deploy.SERVICE_CONFIG_FILE
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"] == ""
+
+    # Deferred same-SHA deploy with openbb_v1 MUST NOT mutate service.json before cutover
+    monkeypatch.setattr(
+        deploy, "_http_get_json", lambda port, path, **kw: (200, {"revision": sha_a})
+    )
+    monkeypatch.setattr(deploy, "_is_resident_busy_detail", lambda *_a, **_k: (True, False))
+    res_def, code_def = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        openbb_python=str(openbb_v1),
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code_def == 0 and res_def["status"] == "deferred"
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"] == ""
+
+    # Retry once idle: MUST NOT short-circuit unchanged=True; MUST persist openbb_v1
+    monkeypatch.setattr(deploy, "_is_resident_busy_detail", lambda *_a, **_k: (False, False))
+    res_retry, code_retry = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        openbb_python=str(openbb_v1),
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code_retry == 0 and res_retry["ok"] is True and not res_retry.get("unchanged")
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"] == str(openbb_v1)
+
+    # Subsequent same-SHA deploy with unchanged openbb_v1 short-circuits cleanly
+    res_same, code_same = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code_same == 0 and res_same.get("unchanged") is True
+
+    # Phase 2 cutover failure when changing to openbb_v2 -> auto-rollback restores openbb_v1 in service.json
+    start_calls: list[str] = []
+
+    def fail_first_start(*args, **kwargs):
+        current_saved = json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"]
+        start_calls.append(current_saved)
+        if len(start_calls) == 1:
+            raise UpdateBlocked("resident_web_health_failed")
+
+    monkeypatch.setattr(deploy, "_start_web_and_runtime", fail_first_start)
+    with pytest.raises(UpdateBlocked, match="resident_web_health_failed"):
+        deploy.deploy(
+            home,
+            source=repo,
+            ref=sha_a,
+            web_port=48088,
+            runtime_port=43081,
+            gateway_port=48089,
+            openbb_python=str(openbb_v2),
+            no_launchd=True,
+            allow_unpushed=True,
+        )
+    assert start_calls == [str(openbb_v2), str(openbb_v1)]
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"] == str(openbb_v1)

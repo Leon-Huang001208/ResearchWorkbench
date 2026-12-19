@@ -431,14 +431,27 @@ def _resolve_ports(
     return resolved_web, resolved_runtime, resolved_gateway
 
 
-def _is_executable_file(raw: str) -> bool:
-    if not raw:
-        return False
+def _has_control_chars(raw: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in raw)
+
+
+def _normalize_executable_file(raw: str) -> str:
+    if not raw or _has_control_chars(raw):
+        return ""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
     try:
-        path = Path(raw).expanduser()
-        return path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
-    except OSError:
-        return False
+        path = Path(cleaned).expanduser()
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    return ""
+
+
+def _is_executable_file(raw: str) -> bool:
+    return bool(_normalize_executable_file(raw))
 
 
 def _validate_openbb_python(raw: Any) -> str:
@@ -446,25 +459,28 @@ def _validate_openbb_python(raw: Any) -> str:
         return ""
     if not isinstance(raw, str):
         raise UpdateBlocked("resident_openbb_python_invalid")
-    if any(ord(ch) < 32 for ch in raw):
+    if _has_control_chars(raw):
         raise UpdateBlocked("resident_openbb_python_invalid")
     cleaned = raw.strip()
     if not cleaned:
         return ""
-    path = Path(cleaned).expanduser()
-    if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+    normalized = _normalize_executable_file(cleaned)
+    if not normalized:
         raise UpdateBlocked("resident_openbb_python_invalid")
-    return str(path)
+    return normalized
 
 
 def _configured_openbb_python(service_cfg: dict[str, Any]) -> tuple[str, bool]:
     raw = service_cfg.get("openbb_python")
     if not isinstance(raw, str):
         return "", False
+    if _has_control_chars(raw):
+        return raw, False
     cleaned = raw.strip()
     if not cleaned:
         return "", False
-    return cleaned, _is_executable_file(cleaned)
+    normalized = _normalize_executable_file(cleaned)
+    return (normalized or cleaned), bool(normalized)
 
 
 def _configured_openbb_python_from_home(home: Path) -> str:
@@ -486,6 +502,7 @@ def load_or_init_service_config(
     gateway_port: int | None = None,
     openbb_python: str | None = None,
     persist: bool = False,
+    adopt_env: bool | None = None,
 ) -> dict[str, Any]:
     path = home / "resident" / SERVICE_CONFIG_FILE
     if path.exists() or path.is_symlink():
@@ -512,9 +529,10 @@ def load_or_init_service_config(
         cfg, web_port=web_port, runtime_port=runtime_port, gateway_port=gateway_port
     )
     cfg["ports"] = {"web": w_port, "runtime": r_port, "gateway": g_port}
+    should_adopt_env = persist if adopt_env is None else adopt_env
     if openbb_python is not None:
         cfg["openbb_python"] = _validate_openbb_python(openbb_python)
-    elif persist:
+    elif should_adopt_env:
         env_openbb = os.environ.get(OPENBB_PYTHON_ENV)
         if env_openbb is not None and env_openbb.strip():
             cfg["openbb_python"] = _validate_openbb_python(env_openbb)
@@ -974,7 +992,7 @@ def _start_web_and_runtime(
     resolved_openbb = (
         _configured_openbb_python_from_home(home)
         if openbb_python is None
-        else (openbb_python if _is_executable_file(openbb_python) else "")
+        else _normalize_executable_file(openbb_python)
     )
     if resolved_openbb:
         env[OPENBB_PYTHON_ENV] = resolved_openbb
@@ -1027,7 +1045,7 @@ def _start_gateway(
     valid_openbb = (
         _configured_openbb_python_from_home(home)
         if openbb_python is None
-        else (openbb_python if _is_executable_file(openbb_python) else "")
+        else _normalize_executable_file(openbb_python)
     )
 
     if no_launchd:
@@ -1672,14 +1690,15 @@ def deploy(
     if verify_ci:
         _verify_ci_for_revision(source, target_sha)
 
+    previous_service_cfg: dict[str, Any] | None = None
     previous_service_openbb = ""
     service_cfg_path = home / "resident" / SERVICE_CONFIG_FILE
     if service_cfg_path.is_file() and not service_cfg_path.is_symlink():
         try:
-            previous_service_openbb, _ = _configured_openbb_python(
-                _read_private_json(service_cfg_path)
-            )
+            previous_service_cfg = _read_private_json(service_cfg_path)
+            previous_service_openbb, _ = _configured_openbb_python(previous_service_cfg)
         except UpdateBlocked:
+            previous_service_cfg = None
             previous_service_openbb = ""
     service_cfg = load_or_init_service_config(
         home,
@@ -1687,7 +1706,8 @@ def deploy(
         runtime_port=runtime_port,
         gateway_port=gateway_port,
         openbb_python=openbb_python,
-        persist=True,
+        persist=False,
+        adopt_env=True,
     )
     configured_openbb, _ = _configured_openbb_python(service_cfg)
     openbb_changed = configured_openbb != previous_service_openbb
@@ -2080,6 +2100,7 @@ def deploy(
             "manifest_snapshot": manifest_snap,
             "resident_snapshot": resident_snap,
             "endpoints_snapshot": endpoints_snap,
+            "service_config_snapshot": previous_service_cfg,
             "started_at": datetime.now(UTC).isoformat(),
         }
 
@@ -2102,6 +2123,7 @@ def deploy(
                 if old_slot is not None and old_slot != slot_resolved:
                     _atomic_symlink(old_slot, prev_link)
                 _atomic_symlink(slot_resolved, current_link)
+                _atomic_json(service_cfg_path, service_cfg)
                 _sync_runtime_configs(
                     home,
                     slot_resolved,
@@ -2144,12 +2166,14 @@ def deploy(
                             _atomic_symlink(old_previous_target, prev_link)
                         elif prev_link.is_symlink():
                             prev_link.unlink(missing_ok=True)
+                        if previous_service_cfg is not None:
+                            _atomic_json(service_cfg_path, previous_service_cfg)
                         restored_dsh, restored_node = _restore_snapshot_or_reconstruct(
                             home,
                             old_slot,
                             old_revision,
                             journal,
-                            service_cfg,
+                            previous_service_cfg or service_cfg,
                             w_port,
                             r_port,
                             g_port,
@@ -2191,6 +2215,10 @@ def deploy(
                         _stop_web_and_runtime(home, [slot_resolved], w_port, r_port, node_bin)
                     except Exception:
                         log.warning("resident_initial_deploy_cleanup_failed", exc_info=True)
+                    if previous_service_cfg is not None:
+                        _atomic_json(service_cfg_path, previous_service_cfg)
+                    elif service_cfg_path.is_file() and not service_cfg_path.is_symlink():
+                        service_cfg_path.unlink(missing_ok=True)
                     if current_link.is_symlink() and current_link.resolve() == slot_resolved:
                         current_link.unlink(missing_ok=True)
                     shutil.rmtree(slot_resolved, ignore_errors=True)
@@ -2513,6 +2541,10 @@ def recover(
             except OSError:
                 prev_link.unlink(missing_ok=True)
 
+        svc_snap = journal.get("service_config_snapshot")
+        if isinstance(svc_snap, dict) and svc_snap.get("schema_version") == 1:
+            _atomic_json(resident_root / SERVICE_CONFIG_FILE, svc_snap)
+            service_cfg = svc_snap
         dsh_source, node_bin = _restore_snapshot_or_reconstruct(
             home, prev_slot, prev_rev, journal, service_cfg, w_port, r_port, g_port
         )
