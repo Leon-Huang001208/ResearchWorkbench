@@ -63,6 +63,12 @@ function fmtAmount(val, { signed = false } = {}) {
   return `${sign}${abs.toFixed(0)}`;
 }
 
+function fmtOverseasAmount(val) {
+  const n = toNum(val);
+  if (n === null) return '--';
+  return n.toLocaleString('zh-CN', { maximumSignificantDigits: 15 });
+}
+
 function fmtVolumeLots(rawVol, { compact = false } = {}) {
   const n = toNum(rawVol);
   if (n === null) return '--';
@@ -453,11 +459,18 @@ export function buildWindRailViewModel({
   );
   const hasRevYoy = revYoys.some((v) => v !== null);
   const hasNpYoy = npYoys.some((v) => v !== null);
+  const formatFinCell = (rawValue) => {
+    if (!market) return { text: fmtAmount(rawValue), tone: 'flat' };
+    const text = fmtOverseasAmount(rawValue);
+    return text === '--'
+      ? { text, tone: 'flat' }
+      : { text, tone: 'flat', tooltip: `来源原值 ${text}（金额单位待核）` };
+  };
   const financialRows = [
     {
       label: '营业收入',
       labelShort: '营收',
-      values: recentThree.map((r) => ({ text: fmtAmount(r?.TOTAL_OPERATE_INCOME ?? r?.revenue), tone: 'flat' })),
+      values: recentThree.map((r) => formatFinCell(r?.TOTAL_OPERATE_INCOME ?? r?.revenue)),
     },
   ];
   if (hasRevYoy) {
@@ -470,7 +483,7 @@ export function buildWindRailViewModel({
   financialRows.push({
     label: market ? '净利润' : '归母净利',
     labelShort: market ? '净利润' : '归母净利',
-    values: recentThree.map((r) => ({ text: fmtAmount(r?.PARENT_NETPROFIT ?? r?.net_profit), tone: 'flat' })),
+    values: recentThree.map((r) => formatFinCell(r?.PARENT_NETPROFIT ?? r?.net_profit)),
   });
   if (hasNpYoy) {
     financialRows.push({
@@ -505,15 +518,25 @@ export function buildWindRailViewModel({
     return (compact ? date.slice(2) : date) || '--';
   };
   if (market) {
-    financialRows.unshift({ label: '财报币种', labelShort: '币种', values: recentThree.map(r => ({
-      text: reportCurrency(r, dh.financialsMeta) || '--', tone: 'flat',
-    })) });
+    financialRows.unshift({
+      label: '财报币种',
+      labelShort: '币种',
+      values: recentThree.map((r) => {
+        const cur = reportCurrency(r, dh.financialsMeta);
+        return {
+          text: cur || '--',
+          tone: 'flat',
+          tooltip: cur ? `财报币种 ${cur}` : '来源未声明财报币种（待核）',
+        };
+      }),
+    });
   }
   const financialMatrix = recentThree.length
     ? {
         periodsCompact: recentThree.map((r) => periodLabel(r, true)),
         periodsFull: recentThree.map((r) => periodLabel(r, false)),
         rows: financialRows,
+        unitNotice: market ? '来源原值，金额单位待核' : '',
       }
     : null;
 
@@ -533,8 +556,8 @@ export function buildWindRailViewModel({
           const np = toNum(r?.PARENT_NETPROFIT ?? r?.net_profit) ?? 0;
           return {
             label: periodLabel(r, true),
-            revText: fmtAmount(rev),
-            npText: fmtAmount(np),
+            revText: market ? fmtOverseasAmount(rev) : fmtAmount(rev),
+            npText: market ? fmtOverseasAmount(np) : fmtAmount(np),
             revPct: Math.max(6, Math.round((Math.abs(rev) / maxFin) * 100)),
             npPct: Math.max(4, Math.round((Math.abs(np) / maxFin) * 100)),
             npNeg: np < 0,
@@ -821,6 +844,7 @@ function renderFinancialsHtml(vm, isDual) {
   }
   const periods = isDual ? vm.financialMatrix.periodsCompact : vm.financialMatrix.periodsFull;
   const thead = `<thead><tr><th>指标</th>${periods.map((p) => `<th>${escapeHtml(p)}</th>`).join('')}</tr></thead>`;
+  const overseas = Boolean(overseasMarket(vm.symbol));
   const tbody = `<tbody>${vm.financialMatrix.rows
     .map(
       (r) =>
@@ -828,17 +852,18 @@ function renderFinancialsHtml(vm, isDual) {
           .map((cell) => {
             const txt = typeof cell === 'object' ? cell.text : cell;
             const toneCls = typeof cell === 'object' && cell.tone && cell.tone !== 'flat' ? ` class="tone-${cell.tone}"` : '';
-            return `<td${toneCls}>${escapeHtml(txt)}</td>`;
+            const tipAttr = typeof cell === 'object' && cell.tooltip ? ` data-tooltip="${escapeHtml(cell.tooltip)}"` : '';
+            return `<td${toneCls}${tipAttr}>${escapeHtml(txt)}</td>`;
           })
           .join('')}</tr>`,
     )
     .join('')}</tbody>`;
 
   const barsHtml = vm.miniBars.length
-    ? `<div class="rwb-wr-bars-wrap"><div class="rwb-wr-bars-legend"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>${overseasMarket(vm.symbol) ? '净利润' : '归母净利润'}</span></div><div class="rwb-wr-bars" role="img" aria-label="近六期营收与净利润趋势">${vm.miniBars
+    ? `<div class="rwb-wr-bars-wrap"><div class="rwb-wr-bars-legend"><span><i class="is-rev"></i>营业总收入</span><span><i class="is-np"></i>${overseas ? '净利润' : '归母净利润'}</span></div><div class="rwb-wr-bars" role="img" aria-label="近六期营收与净利润趋势">${vm.miniBars
         .map(
           (b) =>
-            `<div class="rwb-wr-bar-col" data-tooltip="${escapeHtml(`${b.label}｜营收 ${b.revText}｜归母净利 ${b.npText}`)}"><div class="rwb-wr-bar-pair"><span class="is-rev" style="height:${b.revPct}%"></span><span class="is-np${b.npNeg ? ' is-neg' : ''}" style="height:${b.npPct}%"></span></div><span class="rwb-wr-bar-lbl">${escapeHtml(b.label)}</span></div>`,
+            `<div class="rwb-wr-bar-col" data-tooltip="${escapeHtml(`${b.label}｜营收 ${b.revText}｜${overseas ? '净利' : '归母净利'} ${b.npText}${overseas ? '（金额单位待核）' : ''}`)}"><div class="rwb-wr-bar-pair"><span class="is-rev" style="height:${b.revPct}%"></span><span class="is-np${b.npNeg ? ' is-neg' : ''}" style="height:${b.npPct}%"></span></div><span class="rwb-wr-bar-lbl">${escapeHtml(b.label)}</span></div>`,
         )
         .join('')}</div></div>`
     : '';
@@ -848,8 +873,11 @@ function renderFinancialsHtml(vm, isDual) {
     : vm.latestReportTitle
       ? `财务摘要 · ${vm.latestReportTitle}`
       : '财务摘要';
+  const unitNoteHtml = vm.financialMatrix.unitNotice
+    ? `<div class="rwb-wr-fin-note" role="note">${escapeHtml(vm.financialMatrix.unitNotice)}</div>`
+    : '';
 
-  return `<div class="rwb-wr-fin"><div class="rwb-wr-sec-head"><span>${escapeHtml(secTitle)}</span><button type="button" class="rwb-wr-link" data-rwb-rail-f9-tab="financials">F9 ↗</button></div><table class="rwb-wr-fin-tbl">${thead}${tbody}</table>${barsHtml}</div>`;
+  return `<div class="rwb-wr-fin"><div class="rwb-wr-sec-head"><span>${escapeHtml(secTitle)}</span><button type="button" class="rwb-wr-link" data-rwb-rail-f9-tab="financials">F9 ↗</button></div><table class="rwb-wr-fin-tbl">${thead}${tbody}</table>${unitNoteHtml}${barsHtml}</div>`;
 }
 
 function renderProfileHtml(rows = [], isDual = true, profileDesc = '') {

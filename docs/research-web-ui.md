@@ -1212,3 +1212,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-18-bridge-timeout-ux: `LocalBridgeStatusBar.tsx`、`SettingsWorkbench.tsx` 与 `settings-panel.css` 优化「本机连接」交互与信息架构：顶栏刷新按钮精简为 `刷新`（保留 `aria-label`），错误码统一中文映射且自更新 `504`/超时改为温和提示并自动刷新；「管理本机连接」弹窗移除「本地缓存上限」、「重新读取」与重复的「环境诊断（排障用）」并将「本地研报目录」移至「知识库与数据仓」顶部独立分组（单行等高 `[输入框][选择][保存]`），弹窗内仅保留「我的电脑」设备管理；同步移除 Wind 展开面板内重复的「本机终端与数据桥 / 接入指引」旧行并统一提示文案为「本机连接」。 -->
 
 <!-- sync-note 2026-12-18-tushare-tavily-bocha: `SettingsWorkbench.tsx` 新增 `bocha`（博查搜索，`app/research_web/ui/icons/sources/bocha.svg` 图标，经 `/static/icons/sources/bocha.svg` 提供）凭据与元信息，将 `tavily` / `bocha` 明确标注为「联网搜索」，并在前端隐藏已停服的 `bing` 与重复占位的旧 `ifind`（保留已配置历史凭据清理入口），清零「规划中数据源」。 -->
+
+<!-- sync-note 2026-12-19-overseas-f5-f9-unit-freshness: 海外标的（`.HK`/`.US`）在 F5 右栏（`asset-wind-rail.mjs`、`AssetWindRail.tsx`、`shell-bridge.mjs`、`AssetWorkspace.tsx`）与 F9 回退视图（`asset-f9-view.mjs`）统一展示来源原值（千分位）并附带「来源原值，金额单位待核」提示及 `data-tooltip`，不再按基础货币「亿/万」换算；F9 季度明细（`asset-f9-model.ts`、`AssetF9View.tsx`）新增同来源年/季截止日对比提示，季报最新日期早于同源年报时通过 `StatusBanner` 明确提示来源范围差异而不推定发行人未披露。 -->

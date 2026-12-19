@@ -1666,3 +1666,104 @@ test('expired Guojin index shows a dated historical close and historical constit
     }
   });
 });
+
+test('overseas F9 quarterly statement warns when same-provider latest date lags annual report', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'BABA.US';
+    const snapshot = {
+      symbol,
+      assetType: 'stock',
+      financialsMeta: { provider: 'openbb' },
+      financials: [
+        { report_date: '2026-03-31', revenue: 148182000, net_profit: 15330000, overseasAnnual: true },
+      ],
+      statements: {
+        'statement:income_statement:annual': {
+          provider: 'openbb',
+          rows: [{ period_ending: '2026-03-31', total_revenue: 148182000 }],
+        },
+        'statement:income_statement:quarter': {
+          provider: 'openbb',
+          rows: [
+            { period_ending: '2014-06-30', total_revenue: 15771000 },
+            { period_ending: '2014-03-31', total_revenue: 12031000 },
+          ],
+        },
+        'statement:balance_sheet:quarter': {
+          provider: 'ext_gjresearch',
+          rows: [{ period_ending: '2014-06-30', total_assets: 1000 }],
+        },
+      },
+    };
+    handle.render({
+      children: h(shell.AssetF9View, {
+        symbol,
+        assetType: 'stock',
+        mode: 'f9',
+        snapshot,
+        activeTab: 'financials',
+      }),
+    });
+    await flush();
+    const text = container.textContent;
+    assert.match(text, /该来源（openbb）季度利润表最新截止日为 2014-06-30，早于同来源年报最新期（2026-03-31）/);
+    assert.match(text, /不能推定发行人未披露最新季报/);
+    assert.doesNotMatch(text, /该来源（ext_gjresearch）季度资产负债表/);
+    assert.match(text, /148,182,000/);
+    assert.doesNotMatch(text, /1\.48亿/);
+  });
+});
+
+test('overseas F5 wind rail keeps raw financial amounts with unit-unverified notice and tooltips', async t => {
+  const { buildWindRailViewModel } = await import('../../app/research_web/ui/asset-wind-rail.mjs');
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const dh = {
+    symbol: 'BABA.US',
+    assetType: 'stock',
+    quote: { close: 83.58, date: '2026-12-17' },
+    financialsMeta: { provider: 'openbb' },
+    financials: [
+      { report_date: '2026-03-31', revenue: 148182000, net_profit: 15330000 },
+      { report_date: '2025-03-31', revenue: 138000000, net_profit: 14000000 },
+    ],
+  };
+  const vm = buildWindRailViewModel({ dh });
+  assert.equal(vm.financialMatrix.unitNotice, '来源原值，金额单位待核');
+  const revRow = vm.financialMatrix.rows.find((row) => row.label === '营业收入');
+  const npRow = vm.financialMatrix.rows.find((row) => row.label === '净利润');
+  assert.equal(revRow.values[0].text, '148,182,000');
+  assert.match(revRow.values[0].tooltip, /来源原值 148,182,000（金额单位待核）/);
+  assert.equal(npRow.values[0].text, '15,330,000');
+  assert.doesNotMatch(JSON.stringify(vm.financialMatrix), /1\.48亿|1533\.0万/);
+
+  const wsModel = assetWorkspaceModel({
+    route: { page: 'assets', asset: 'BABA.US', assetType: 'stock' },
+    assetDataHubState: { data: dh },
+  });
+  const snap = wsModel.terminalSnapshot;
+  assert.equal(snap.financialMatrix.overseas, true);
+  assert.equal(snap.financialMatrix.unitNotice, '来源原值，金额单位待核');
+  assert.equal(snap.financialMatrix.rows[0].values[0], '148,182,000');
+  assert.equal(snap.financialMatrix.rows[1].label, '净利润');
+  assert.equal(snap.financialMatrix.rows[1].values[0], '15,330,000');
+
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    handle.render({
+      children: h(shell.AssetWindRail, {
+        vm,
+        layoutPref: 'single',
+        isDual: false,
+        wideViewport: false,
+        activeTab: 'basic',
+        loadingTab: '',
+        orderBookUnit: 'amount',
+      }),
+    });
+    await flush();
+    assert.match(container.textContent, /148,182,000/);
+    assert.match(container.textContent, /来源原值，金额单位待核/);
+    assert.doesNotMatch(container.textContent, /1\.48亿|1533\.0万/);
+    const tooltipCells = [...container.querySelectorAll('td[data-tooltip]')].map((el) => el.getAttribute('data-tooltip'));
+    assert.ok(tooltipCells.some((tip) => tip.includes('148,182,000') && tip.includes('金额单位待核')));
+  });
+});
