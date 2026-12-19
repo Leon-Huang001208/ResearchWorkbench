@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "连接器目录视觉收敛移除分类和分组装饰图标，同时持久化可选的 local_data_read_enabled 配置，并修复 LocalDataReader 对新入湖 1 日快照窗口边界的截断，根 README 无需更新。",
-  "reason": "本次候选保留既有 Research Web SkillsWorkspace、LocalDataReader 与 resident 配置持久化的路由、数据接口、安装流程、依赖、账号认证和运行时拓扑，不改变根 README 所描述的产品入口。"
+  "summary": "Avoid false holiday-gap misses for HK/US multi-year bars in LocalDataReader when trading_calendar only holds CN dates; root README unchanged.",
+  "reason": "Localized read-through fix in app/research_web/local_store/reader.py without altering public APIs, dependencies, installation contracts, or runtime topology."
 }

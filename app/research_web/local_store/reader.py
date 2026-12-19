@@ -1508,6 +1508,17 @@ class LocalDataReader:
             return None
 
     @staticmethod
+    def _lake_has_market_calendar(conn: sqlite3.Connection, market: str) -> bool:
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM trading_calendar WHERE market = ? AND is_trading_day = 1 LIMIT 1",
+                (market,),
+            ).fetchone()
+            return row is not None
+        except sqlite3.Error:
+            return False
+
+    @staticmethod
     def _lake_calendar_dates(
         conn: sqlite3.Connection,
         start_str: str,
@@ -1708,18 +1719,28 @@ class LocalDataReader:
         if expected_dates is not None and len(expected_dates) > 0:
             exp_dates = sorted({normalize_date_str(d) for d in expected_dates})
         elif start_d is not None and end_d is not None:
-            exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market=market_code)
-            # Only trim days strictly before a verified official listing date (never MIN(trade_date))
-            if list_date is not None:
-                exp_dates = [d for d in exp_dates if d >= list_date]
-            # If the lake has a leading gap and covers less than half the requested range, miss cleanly
-            # to upstream instead of stitching a tiny local tail onto a large upstream backfill.
-            if (
-                exp_dates
-                and min(present_dates) > exp_dates[0]
-                and len(present_dates) * 2 < len(exp_dates)
-            ):
-                return None
+            if self._lake_has_market_calendar(conn, market_code):
+                exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market=market_code)
+                # Only trim days strictly before a verified official listing date (never MIN(trade_date))
+                if list_date is not None:
+                    exp_dates = [d for d in exp_dates if d >= list_date]
+                # If the lake has a leading gap and covers less than half the requested range, miss cleanly
+                # to upstream instead of stitching a tiny local tail onto a large upstream backfill.
+                if (
+                    exp_dates
+                    and min(present_dates) > exp_dates[0]
+                    and len(present_dates) * 2 < len(exp_dates)
+                ):
+                    return None
+            else:
+                # Markets without a verified trading_calendar in the lake (e.g. HK/US):
+                # avoid treating public holidays as missing gaps; leading/trailing coverage is
+                # already verified by `_lake_window_has_coverage_gap`, so guard only against sparse history.
+                weekdays = _weekday_dates(start_d, end_d)
+                if list_date is not None:
+                    weekdays = [d for d in weekdays if d >= list_date]
+                if len(weekdays) >= 10 and len(present_dates) * 2 < len(weekdays):
+                    return None
         elif (
             end_d is None
             and query.as_of is None
