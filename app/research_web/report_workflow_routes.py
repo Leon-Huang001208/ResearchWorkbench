@@ -9,7 +9,13 @@ from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .report_workflows import editor, orchestration, smart_templates, smart_update
+from .report_workflows import (
+    editor,
+    orchestration,
+    production_control,
+    smart_templates,
+    smart_update,
+)
 from .report_workflows.models import (
     ReportWorkflowManifest,
     WorkflowError,
@@ -830,3 +836,55 @@ def report_run_save_as_workflow(
     request: Request,
 ):
     return orchestration.save_run_as_workflow(run_id, body, request)
+
+
+@router.get("/report-workflows/{workflow_id}/production-control")
+def report_workflow_production_control_get(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return production_control.get_workflow_production_control(workflow_id, request)
+
+
+@router.put("/report-workflows/{workflow_id}/production-control")
+def report_workflow_production_control_save(
+    workflow_id: WorkflowPathId,
+    body: production_control.ProductionControlPolicyUpdate,
+    request: Request,
+):
+    return production_control.save_workflow_production_control(workflow_id, body, request)
+
+
+@router.post("/report-workflows/{workflow_id}/signals")
+def report_workflow_signal_emit(
+    workflow_id: WorkflowPathId,
+    body: production_control.SignalEmitRequest,
+    request: Request,
+):
+    return production_control.emit_workflow_signal(workflow_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/recovery/diagnose")
+def report_run_recovery_diagnose(
+    run_id: RunPathId,
+    body: production_control.RecoveryDiagnoseRequest,
+    request: Request,
+):
+    return production_control.diagnose_and_recover_run(run_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/budget")
+def report_run_budget_get(
+    run_id: RunPathId,
+    request: Request,
+):
+    return production_control.get_run_budget_and_control(run_id, request)
+
+
+@router.post("/report-runs/{run_id}/usage")
+def report_run_usage_record(
+    run_id: RunPathId,
+    body: production_control.UsageRecordRequest,
+    request: Request,
+):
+    return production_control.record_run_usage(run_id, body, request)

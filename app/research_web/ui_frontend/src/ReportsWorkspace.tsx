@@ -8,6 +8,10 @@ import {
   RunCollaborationSection,
   WorkflowOrchestrationSection,
 } from './ReportOrchestrationPanel';
+import {
+  RunProductionControlSection,
+  WorkflowProductionControlSection,
+} from './ReportProductionControlPanel';
 import type { Period } from './report-editor-api';
 import {
   Badge,
@@ -3493,6 +3497,8 @@ function ProductionTab({
         locked={isFinalized}
       />
 
+      <RunProductionControlSection runId={run.id} />
+
       <details
         className="report-original-evidence"
         onToggle={(e) => {
@@ -4148,6 +4154,8 @@ function ConfigurationTab({
           workflowId={detail.id}
           blocks={detail.blocks.map((b, i) => ({ id: b.id || `sec_${i + 1}`, title: b.title }))}
         />
+
+        <WorkflowProductionControlSection workflowId={detail.id} />
 
         <div className="rwb-rep-subblock">
           <header className="rwb-rep-pane-head">
