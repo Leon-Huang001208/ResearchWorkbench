@@ -992,3 +992,103 @@ export interface ViewpointTraceResponse {
   timeline: ReportViewpointRecord[];
   scorecard: ViewpointScorecard;
 }
+
+export type DeliveryChannelType =
+  | 'download_bundle'
+  | 'personal_library'
+  | 'local_directory'
+  | 'team_library'
+  | 'knowledge_base'
+  | 'feishu'
+  | 'wecom'
+  | 'email';
+
+export type DeliveryContentProfileType =
+  | 'full_with_workbook'
+  | 'executive_summary'
+  | 'customer_final_pdf'
+  | 'report_only';
+
+export interface DeliveryTargetRecord {
+  id: string;
+  label: string;
+  recipient: string;
+  channel: DeliveryChannelType;
+  content_profile: DeliveryContentProfileType;
+  formats: string[];
+  destination: string;
+  require_finalized: boolean;
+  version_mode: 'pinned_version' | 'latest_finalized';
+}
+
+export interface DeliveryPlanRecord {
+  id: string;
+  workflow_id: string;
+  name: string;
+  description: string;
+  schedule_hint: string;
+  require_finalized: boolean;
+  targets: DeliveryTargetRecord[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface DeliveryExecutionTargetResult {
+  target_id: string;
+  label: string;
+  recipient: string;
+  channel: DeliveryChannelType;
+  content_profile: DeliveryContentProfileType;
+  formats: string[];
+  status: 'delivered' | 'failed' | 'blocked_acl' | 'blocked_not_finalized';
+  attempt_count: number;
+  delivered_files: Array<{ name: string; sha256: string }>;
+  message: string;
+  last_attempt_at: number;
+  delivered_at: number | null;
+}
+
+export interface DeliveryExecutionRecord {
+  id: string;
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  plan_id: string;
+  plan_name: string;
+  status: 'complete' | 'partial' | 'failed';
+  counts: { total: number; delivered: number; failed: number; blocked: number };
+  results: DeliveryExecutionTargetResult[];
+  retry_count: number;
+  note: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WorkflowDeliveryPlansResponse {
+  workflow_id: string;
+  plans: DeliveryPlanRecord[];
+  channels: Array<{ id: DeliveryChannelType; label: string; default_action: string }>;
+  content_profiles: Array<{
+    id: DeliveryContentProfileType;
+    label: string;
+    default_formats: string[];
+    default_scope: string;
+    require_finalized: boolean;
+  }>;
+  formats: string[];
+}
+
+export interface RunDeliveriesResponse {
+  run_id: string;
+  workflow_id: string;
+  executions: DeliveryExecutionRecord[];
+  channels: Array<{ id: DeliveryChannelType; label: string; default_action: string }>;
+  content_profiles: Array<{
+    id: DeliveryContentProfileType;
+    label: string;
+    default_formats: string[];
+    default_scope: string;
+    require_finalized: boolean;
+  }>;
+  formats: string[];
+}

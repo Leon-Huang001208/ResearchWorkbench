@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .report_workflows import (
     collaboration_acl,
+    delivery_plans,
     editor,
     knowledge_views,
     orchestration,
@@ -1176,3 +1177,60 @@ def report_viewpoint_verify(
     request: Request,
 ):
     return knowledge_views.verify_viewpoint(viewpoint_id, body, request)
+
+
+DeliveryPlanPathId = Annotated[str, Path(description="可复用交付方案 ID")]
+DeliveryExecPathId = Annotated[str, Path(description="交付执行记录 ID")]
+
+
+@router.get("/report-workflows/{workflow_id}/delivery-plans")
+def report_workflow_delivery_plans_list(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return delivery_plans.list_workflow_delivery_plans(workflow_id, request)
+
+
+@router.post("/report-workflows/{workflow_id}/delivery-plans", status_code=201)
+def report_workflow_delivery_plans_save(
+    workflow_id: WorkflowPathId,
+    body: delivery_plans.SaveDeliveryPlanRequest,
+    request: Request,
+):
+    return delivery_plans.save_workflow_delivery_plan(workflow_id, body, request)
+
+
+@router.delete("/report-workflows/{workflow_id}/delivery-plans/{plan_id}")
+def report_workflow_delivery_plans_delete(
+    workflow_id: WorkflowPathId,
+    plan_id: DeliveryPlanPathId,
+    request: Request,
+):
+    return delivery_plans.delete_workflow_delivery_plan(workflow_id, plan_id, request)
+
+
+@router.get("/report-runs/{run_id}/deliveries")
+def report_run_deliveries_list(
+    run_id: RunPathId,
+    request: Request,
+):
+    return delivery_plans.list_run_deliveries(run_id, request)
+
+
+@router.post("/report-runs/{run_id}/deliveries/execute", status_code=201)
+def report_run_deliveries_execute(
+    run_id: RunPathId,
+    body: delivery_plans.ExecuteDeliveryRequest,
+    request: Request,
+):
+    return delivery_plans.execute_run_delivery(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/deliveries/{delivery_id}/retry-failed")
+def report_run_deliveries_retry_failed(
+    run_id: RunPathId,
+    delivery_id: DeliveryExecPathId,
+    body: delivery_plans.RetryDeliveryRequest,
+    request: Request,
+):
+    return delivery_plans.retry_failed_delivery_targets(run_id, delivery_id, body, request)

@@ -3361,3 +3361,167 @@ def test_phase4b_unified_library_kb_ingest_viewpoint_verification_and_acl_trace(
     ).json()
     assert trace_after["earliest_match"] is None
     assert trace_after["timeline"] == []
+
+
+def test_phase4c_reusable_delivery_plans_acl_check_and_selective_retry(api) -> None:
+    """Phase 4C: reusable multi-target delivery plan, finalization & 4A ACL enforcement, and selective retry."""
+    from io import BytesIO
+
+    from docx import Document
+
+    client, _, _ = api
+    wf_id = "huaan-etf-weekly-p4c"
+    created = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安ETF周报-4C多目标交付测试",
+            "delivery_formats": ["docx"],
+            "publish": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    # Configure space owner for 4A ACL
+    client.put(
+        f"/api/research/report-workflows/{wf_id}/access-policy",
+        json={
+            "space_type": "personal",
+            "owner_id": "lead_huang",
+            "admin_personal_access": "explicit_only",
+            "default_member_actions": ["read"],
+            "members": [],
+        },
+    )
+
+    # 1. Save reusable 3-target delivery plan (Item 24 example)
+    plan_resp = client.post(
+        f"/api/research/report-workflows/{wf_id}/delivery-plans",
+        json={
+            "name": "周五周报三目标交付方案",
+            "description": "个人完整报告与底稿、管理层一页摘要、客户已定稿 PDF",
+            "targets": [
+                {
+                    "id": "tgt_personal_full",
+                    "label": "个人完整报告+底稿",
+                    "recipient": "lead_huang",
+                    "channel": "personal_library",
+                    "content_profile": "full_with_workbook",
+                    "formats": ["docx", "xlsx"],
+                },
+                {
+                    "id": "tgt_exec_summary",
+                    "label": "管理层飞书摘要",
+                    "recipient": "exec_group",
+                    "channel": "feishu",
+                    "content_profile": "executive_summary",
+                    "formats": ["md", "html"],
+                },
+                {
+                    "id": "tgt_client_pdf",
+                    "label": "客户已定稿 PDF",
+                    "recipient": "client_list",
+                    "channel": "email",
+                    "content_profile": "customer_final_pdf",
+                    "formats": ["pdf"],
+                    "require_finalized": True,
+                },
+            ],
+        },
+    )
+    assert plan_resp.status_code == 201, plan_resp.text
+    plan_id = plan_resp.json()["plan"]["id"]
+
+    # 2. Upload draft period (not yet finalized)
+    doc = Document()
+    doc.add_paragraph("■ 华安 ETF 周报核心摘要")
+    doc.add_paragraph("本周宽基 ETF 资金保持稳健配置节奏。")
+    buf = BytesIO()
+    doc.save(buf)
+    up = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-W53", "workflow_id": wf_id, "title": "华安ETF周报4C"},
+        files={
+            "file": (
+                "report.docx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up.status_code == 201, up.text
+    run_id = up.json()["id"]
+
+    # 3. Executing on unfinalized draft blocks customer_final_pdf; unprivileged reader is blocked by 4A ACL
+    draft_exec = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/execute",
+        json={"plan_id": plan_id, "principal_id": "lead_huang"},
+    )
+    assert draft_exec.status_code == 201
+    draft_by_id = {r["target_id"]: r for r in draft_exec.json()["execution"]["results"]}
+    assert draft_by_id["tgt_client_pdf"]["status"] == "blocked_not_finalized"
+    assert draft_by_id["tgt_personal_full"]["status"] == "delivered"
+
+    acl_exec = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/execute",
+        json={"plan_id": plan_id, "principal_id": "unshared_guest"},
+    )
+    assert acl_exec.status_code == 201
+    acl_by_id = {r["target_id"]: r for r in acl_exec.json()["execution"]["results"]}
+    assert acl_by_id["tgt_exec_summary"]["status"] == "blocked_acl"
+
+    # 4. Finalize run -> execute with simulated email failure on tgt_client_pdf -> partial delivery
+    revs = {n: v[-1]["sha"] for n, v in up.json()["editor"]["versions"].items()}
+    sub = client.post(f"/api/research/report-runs/{run_id}/editor/submit", json=revs)
+    assert sub.status_code == 200
+    app = client.post(
+        f"/api/research/report-runs/{run_id}/review",
+        json={
+            "decision": "approve",
+            "notes": "4C定稿",
+            "expected_updated_at": sub.json()["updated"],
+        },
+    )
+    assert app.status_code == 200
+
+    partial_exec = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/execute",
+        json={
+            "plan_id": plan_id,
+            "principal_id": "lead_huang",
+            "fail_target_ids": ["tgt_client_pdf"],
+        },
+    )
+    assert partial_exec.status_code == 201
+    pex = partial_exec.json()["execution"]
+    delivery_id = pex["id"]
+    assert pex["status"] == "partial"
+    assert pex["counts"] == {"total": 3, "delivered": 2, "failed": 1, "blocked": 0}
+    review_partial = client.get(f"/api/research/report-runs/{run_id}/review-pack").json()
+    assert review_partial["six_states"]["delivery"] == "partial"
+
+    # 5. Selective retry: ONLY tgt_client_pdf retried (attempt 2); succeeded targets untouched (attempt 1)
+    retry_resp = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/{delivery_id}/retry-failed",
+        json={"principal_id": "lead_huang"},
+    )
+    assert retry_resp.status_code == 200, retry_resp.text
+    rb = retry_resp.json()
+    assert rb["retried_target_ids"] == ["tgt_client_pdf"]
+    assert set(rb["skipped_delivered_ids"]) == {"tgt_personal_full", "tgt_exec_summary"}
+    assert rb["execution"]["status"] == "complete"
+    by_id = {r["target_id"]: r for r in rb["execution"]["results"]}
+    assert by_id["tgt_personal_full"]["attempt_count"] == 1
+    assert by_id["tgt_exec_summary"]["attempt_count"] == 1
+    assert by_id["tgt_client_pdf"]["attempt_count"] == 2
+    assert by_id["tgt_client_pdf"]["status"] == "delivered"
+
+    # 3C 6-state machine now shows delivery=delivered & 4A preserves immutable delivery audit records
+    review_done = client.get(f"/api/research/report-runs/{run_id}/review-pack").json()
+    assert review_done["six_states"]["delivery"] == "delivered"
+    collab = client.get(f"/api/research/report-runs/{run_id}/collaboration").json()
+    assert len(collab["delivery_audit_records"]) >= 3
+
+    # Delete plan works cleanly
+    del_resp = client.delete(f"/api/research/report-workflows/{wf_id}/delivery-plans/{plan_id}")
+    assert del_resp.status_code == 200
