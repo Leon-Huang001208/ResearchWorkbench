@@ -75,7 +75,7 @@ export function rankCandidates(query: string, candidates: AssetSearchItem[], lim
     const key = `${asset_type}:${asset}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const item = { ...row, asset, asset_type, name: row.name.slice(0, 120), exchange: row.exchange || asset.split('.').at(-1) };
+    const item = { ...row, asset, asset_type, name: row.name.slice(0, 120), exchange: isRegionalIndex(asset) ? '' : row.exchange || asset.split('.').at(-1) };
     const score = asset === exact ? 3 : asset.replace(/\.(US|HK|SH|SZ|BJ|OF|IB)$/, '') === q ? 2 : item.name.toUpperCase() === q ? 1 : 0;
     ranked.push({ item, score });
   }

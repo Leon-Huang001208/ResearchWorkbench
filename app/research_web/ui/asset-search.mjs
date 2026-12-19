@@ -1,7 +1,7 @@
 import { nextListIndex } from './list-keynav.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { safeLog } from './core.mjs';
-import { searchMultiAssetCatalog } from './asset-datahub.mjs';
+import { isRegionalIndex, searchMultiAssetCatalog } from './asset-datahub.mjs';
 import {
   marketTagForSymbol,
   readRecentHistory,
@@ -122,7 +122,7 @@ export function createAssetSearchController({ api, onChange = () => {}, onSelect
       const remoteItems = data.items.filter(validItem).slice(0, 20).map(item => ({
         ...item,
         name: item.name.slice(0, 120),
-        exchange: item.exchange || item.asset.split('.')[1] || '',
+        exchange: isRegionalIndex(item.asset) ? '' : item.exchange || item.asset.split('.')[1] || '',
         tag: item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type),
       }));
       if (multiAsset && localHits.length) {
