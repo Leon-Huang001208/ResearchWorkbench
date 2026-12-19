@@ -511,6 +511,37 @@ def report_editor_periods(request: Request):
     return editor.periods(request)
 
 
+@router.get("/report-runs/editor/sources")
+def report_editor_sources(request: Request):
+    return editor.sources(request)
+
+
+@router.post("/report-runs/editor/create", status_code=201)
+def report_editor_create(body: editor.CreateDraft, request: Request):
+    return editor.create_draft(body, request)
+
+
+@router.post("/report-runs/editor/upload", status_code=201)
+def report_editor_upload(
+    request: Request,
+    file: UploadFile,
+    period: str = Form(),
+    workflow_id: str = Form(""),
+    title: str = Form(""),
+    prompt: str = Form(""),
+    workbook: UploadFile | None = None,
+):
+    return editor.upload_draft(
+        request,
+        file=file,
+        period=period,
+        workflow_id=workflow_id,
+        title=title,
+        prompt=prompt,
+        workbook=workbook,
+    )
+
+
 @router.post("/report-workflows/{workflow_id}/editor", status_code=201)
 def report_editor_begin(workflow_id: str, body: editor.StartDraft, request: Request):
     return editor.begin(workflow_id, body, request)

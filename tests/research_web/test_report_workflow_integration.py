@@ -1641,3 +1641,181 @@ def test_editor_refresh_respects_external_workbooks_and_named_ranges():
     ):
         assert after.parts[part] == original[part]
     assert all("private/path" not in item["source"] for item in after.items.values())
+
+
+def test_editor_unified_create_five_modes_and_source_validation(api, tmp_path):
+    """Unified creation must support scratch, upload, template, research, and history safely."""
+    from io import BytesIO
+
+    from docx import Document
+    from openpyxl import Workbook
+
+    client = api[0]
+
+    # 1. Scratch mode: auto-creates a published project and structured editable .docx
+    scratch_resp = client.post(
+        "/api/research/report-runs/editor/create",
+        json={
+            "mode": "scratch",
+            "title": "AI 算力产业链深度跟踪",
+            "period": "2026-12-19",
+            "prompt": "梳理四季度光模块与液冷资本开支节奏",
+            "audience": "投委会",
+            "delivery_note": "控制在三节核心结论以内",
+            "sections": ["核心结论", "资本开支拆解", "风险提示"],
+        },
+    )
+    assert scratch_resp.status_code == 201, scratch_resp.text
+    scratch_run = scratch_resp.json()
+    assert scratch_run["editor"]["creation"]["mode"] == "scratch"
+    assert scratch_run["artifacts"] == ["report.docx"]
+
+    doc_resp = client.get(f"/api/research/report-runs/{scratch_run['id']}/editor/report.docx")
+    assert doc_resp.status_code == 200
+    doc_payload = doc_resp.json()
+    texts = [item["value"] for item in doc_payload["items"] if item["kind"] == "text"]
+    assert any("AI 算力产业链深度跟踪" in text for text in texts)
+    assert any("光模块与液冷" in text for text in texts)
+
+    # Finalize the scratch run so history mode can inherit from it
+    submit_resp = client.post(
+        f"/api/research/report-runs/{scratch_run['id']}/editor/submit",
+        json={"report.docx": doc_payload["revision"]},
+    )
+    assert submit_resp.status_code == 200, submit_resp.text
+    submitted = submit_resp.json()
+    approve_resp = client.post(
+        f"/api/research/report-runs/{scratch_run['id']}/review",
+        json={"decision": "approve", "notes": "通过", "expected_updated_at": submitted["updated"]},
+    )
+    assert approve_resp.status_code == 200, approve_resp.text
+
+    # 2. History mode: inherits finalized run files and records source_run_id
+    history_resp = client.post(
+        "/api/research/report-runs/editor/create",
+        json={
+            "mode": "history",
+            "workflow_id": scratch_run["workflow"],
+            "source": scratch_run["id"],
+            "period": "2026-12-26",
+            "prompt": "延续上期框架更新最新订单数据",
+        },
+    )
+    assert history_resp.status_code == 201, history_resp.text
+    history_run = history_resp.json()
+    assert history_run["editor"]["source"] == scratch_run["id"]
+    assert history_run["editor"]["creation"]["mode"] == "history"
+    assert history_run["editor"]["creation"]["source_run_id"] == scratch_run["id"]
+
+    # 3. Template mode (shared Markdown template -> structured editable .docx)
+    tpl_resp = client.post(
+        "/api/research/report-runs/editor/create",
+        json={
+            "mode": "template",
+            "title": "基金季报点评",
+            "period": "2026-Q4",
+            "template_id": "tpl-fund-q4",
+            "template_title": "标准基金点评模板",
+            "template_content": "# 业绩归因\n聚焦超额收益来源。\n## 持仓变化\n比较前十大重仓调整。",
+        },
+    )
+    assert tpl_resp.status_code == 201, tpl_resp.text
+    tpl_run = tpl_resp.json()
+    assert tpl_run["editor"]["creation"]["mode"] == "template"
+    assert tpl_run["editor"]["creation"]["template_title"] == "标准基金点评模板"
+    tpl_doc = client.get(f"/api/research/report-runs/{tpl_run['id']}/editor/report.docx").json()
+    tpl_texts = [item["value"] for item in tpl_doc["items"] if item["kind"] == "text"]
+    assert any("业绩归因" in text for text in tpl_texts)
+    assert any("前十大重仓调整" in text for text in tpl_texts)
+
+    # 4. Research mode: lists account sources, rejects unknown IDs, embeds real dossier
+    dossier_resp = client.post(
+        "/api/research/dossiers",
+        json={
+            "title": "宽基 ETF 资金流观察档案",
+            "subject": {
+                "kind": "theme",
+                "key": "broad-etf-flow",
+                "label": "宽基 ETF 资金流",
+            },
+            "idempotency_key": "phase2a-dossier-seed-0001",
+        },
+    )
+    assert dossier_resp.status_code == 201, dossier_resp.text
+    dossier = dossier_resp.json()
+
+    sources_resp = client.get("/api/research/report-runs/editor/sources")
+    assert sources_resp.status_code == 200, sources_resp.text
+    sources_payload = sources_resp.json()
+    assert any(
+        item["kind"] == "dossier" and item["id"] == dossier["id"]
+        for item in sources_payload["items"]
+    )
+
+    bogus_resp = client.post(
+        "/api/research/report-runs/editor/create",
+        json={
+            "mode": "research",
+            "period": "2026-12-19",
+            "research_sources": [{"kind": "dossier", "id": "nonexistent-id"}],
+        },
+    )
+    assert bogus_resp.status_code == 404
+
+    research_resp = client.post(
+        "/api/research/report-runs/editor/create",
+        json={
+            "mode": "research",
+            "title": "ETF 资金流专题研究",
+            "period": "2026-12-19",
+            "research_sources": [{"kind": "dossier", "id": dossier["id"]}],
+        },
+    )
+    assert research_resp.status_code == 201, research_resp.text
+    research_run = research_resp.json()
+    assert research_run["editor"]["creation"]["mode"] == "research"
+    assert research_run["editor"]["creation"]["research_sources"][0]["id"] == dossier["id"]
+    res_doc = client.get(
+        f"/api/research/report-runs/{research_run['id']}/editor/report.docx"
+    ).json()
+    res_texts = [item["value"] for item in res_doc["items"] if item["kind"] == "text"]
+    assert any("宽基 ETF 资金流观察档案" in text for text in res_texts)
+
+    # 5. Upload mode: parses uploaded .docx + optional .xlsx workbook, rejects bad file types
+    sample_doc = Document()
+    sample_doc.add_heading("上传旧稿标题", level=1)
+    sample_doc.add_paragraph("旧稿正文保留原有段落结构。")
+    doc_bytes = BytesIO()
+    sample_doc.save(doc_bytes)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "数据底稿"
+    ws.append(["指标", "数值"])
+    ws.append(["净流入", 12.5])
+    wb_bytes = BytesIO()
+    wb.save(wb_bytes)
+
+    bad_upload = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-12-19"},
+        files={"file": ("notes.pdf", b"%PDF-1.4")},
+    )
+    assert bad_upload.status_code == 422
+
+    upload_resp = client.post(
+        "/api/research/report-runs/editor/upload",
+        data={"period": "2026-12-19", "title": "导入旧周报", "prompt": "替换本周数据"},
+        files=[
+            ("file", ("weekly_old.docx", doc_bytes.getvalue())),
+            ("workbook", ("weekly_data.xlsx", wb_bytes.getvalue())),
+        ],
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    upload_run = upload_resp.json()
+    creation = upload_run["editor"]["creation"]
+    assert creation["mode"] == "upload"
+    assert creation["detected"]["filename"] == "weekly_old.docx"
+    assert creation["detected"]["workbook"] == "weekly_data.xlsx"
+    assert creation["detected"]["text_count"] >= 2
+    assert set(upload_run["artifacts"]) == {"weekly_old.docx", "weekly_data.xlsx"}
