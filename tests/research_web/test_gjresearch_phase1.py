@@ -286,9 +286,7 @@ def test_us_rejects_foreign_ticker_before_join(cap, params):
     foreign = dict(US, SecuCode="FB", SecuCategory=74, SecuMarket=280, InnerCode=7122940)
     result, calls = _query(cap, "FB.US", [[foreign], []], **params)
     assert result.status == "failed" and not result.rows
-    # Batch quotes wrap the provider error in a TaskGroup exception.
-    if cap != "market_snapshot":
-        assert "gjresearch_security_inactive_or_unsupported" in result.limitations
+    assert "gjresearch_security_inactive_or_unsupported" in result.limitations
     assert [c["table"] for c in calls] == ["us_secu_main"]
 
 
@@ -478,6 +476,33 @@ def test_snapshot_reports_close_and_missing_fields():
     assert result.rows[0]["price"] == 22 and result.rows[0]["trade_date"] == stamp
     assert result.rows[0]["change_pct"] == pytest.approx(10)
     assert result.metadata["realtime"] is False
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "gjresearch_security_inactive_or_unsupported",
+        "gjresearch_security_ambiguous",
+        "gjresearch_identity_mismatch",
+    ],
+)
+def test_gj_batch_retains_only_uniform_identity_failures(code):
+    nested = ExceptionGroup("nested", [ProviderError(code)])
+    assert gj._request_failure(ExceptionGroup("batch", [nested, ProviderError(code)])) == code
+    for other in (
+        RuntimeError(code),
+        ProviderError(code + " private detail"),
+        ProviderError("gjresearch_data_access_denied"),
+        TimeoutError(),
+    ):
+        assert gj._request_failure(ExceptionGroup("batch", [other])) == "gjresearch_request_failed"
+        mixed = ExceptionGroup("batch", [nested, other])
+        assert gj._request_failure(mixed) == "gjresearch_request_failed"
+    distinct = [
+        ProviderError("gjresearch_security_ambiguous"),
+        ProviderError("gjresearch_identity_mismatch"),
+    ]
+    assert gj._request_failure(ExceptionGroup("mixed", distinct)) == "gjresearch_request_failed"
 
 
 def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
