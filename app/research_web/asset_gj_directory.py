@@ -43,16 +43,6 @@ TABLES = {
         {},
     ),
 }
-EXCHANGES = {
-    "76": "AMEX",
-    "77": "NASDAQ",
-    "78": "NYSE",
-    "360": "NYSE Arca",
-    "370": "BATS",
-    "460": "OTC",
-    "480": "IEX",
-    "500": "Cboe BZX",
-}
 SYMBOL = re.compile(r"[A-Z0-9]+(?:[.\-][A-Z0-9]+)*")
 
 
@@ -250,7 +240,7 @@ def _normalize(key, row, excluded, *, today=None):
         }
     elif key == "US.stock":
         category = str(row.get("SecuCategory"))
-        exchange = EXCHANGES.get(str(row.get("SecuMarket")))
+        exchange = gjresearch_equities.US_EXCHANGES.get(str(row.get("SecuMarket")))
         if str(row.get("ListedState")) != "1" or category not in ("74", "75") or not exchange:
             excluded["inactive_or_other_type"] += 1
             return None

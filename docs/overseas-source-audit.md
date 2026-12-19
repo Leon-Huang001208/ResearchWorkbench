@@ -124,6 +124,12 @@ Apple 10-Q 单季收入 `RevenueFromContractWithCustomerExcludingAssessedTax` �
 
 港美股票历史日线的 `auto` 在符合条件的来源中先选国金，再选腾讯。执行器接受 `empty`、`snapshot` 和 `complete` 后即结束，不会拼接另一来源补齐末日。可重试失败时，自动选源可转向另一已授权候选。通用执行器对未被接受的 `partial` 也可继续尝试。`attempted_sources` 记录候选解析，实际执行顺序和各次结果见 `provider_metadata.execution_attempts`。显式选源不回退。刷新也遵循同一规则。空结果不足以判断休市或停牌，有行也不能证明已更新至请求截止日。详见[选源顺序](../app/research_web/datahub/broker.py)和[执行结果判断](../app/research_web/datahub/reliability.py)。
 
+## 国金美股同码证券
+
+2026-12-19 在 macOS 用已安装的 `rwb data run` 复核。`search_assets` 查 `FB.US` 为空，修复前 `get_stock_profile` 却返回 SAN MIGUEL FOOD（`InnerCode=7122940`）。`us_secu_main` 表说明将 `SecuMarket=280` 标为菲律宾。`META.US` 命中 `SecuMarket=77`、`InnerCode=7004348`。当前记录不能证明历史代码的生效区间，不将 `FB.US` 自动替换为 `META.US`。
+
+国金美股目录和直接查询共用市场代码 76、77、78、360、370、460、480、500。交易市场不代表发行人注册地。按 `SecuCategory` 分别抽取 101（GDR）与 201（其他存托凭证）各 100 行，均发现 460 在市记录，201 另有 76 在市记录。直接查询保留这两类，搜索仍限 74（普通股）和 75（ADR）。抽样不能证明全市场覆盖。
+
 ## 退市生效日与指数目录分组
 
 国金股票目录和资料查询先核对证券状态和类型。对仍符合上市条件的证券，将港股 `DELIST_DATE`、美股 `DelistingDate` 按香港、纽约当地退市生效日处理。生效日前保留，从当地当日零点起排除。目录读取内存或磁盘快照时也检查该边界。空值、空串、`00000000` 和 `0000-00-00` 表示未提供日期，其他无效日期拒绝使用。`20990101` 按普通日期处理。该边界是产品约定，尚未从供应商确认字段与最后交易日的关系，不能据此认定实际可交易时段。
