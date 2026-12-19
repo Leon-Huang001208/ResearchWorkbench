@@ -1,8 +1,14 @@
 """Multi-frequency market briefs (Pre-Market, Midday, Post-Close) & shared PIT context.
 
-Pure-stdlib network fetches (with explicit no-proxy opener & strict timeouts) combined
-with read-only PIT research lake queries so `research_engine` keeps zero coupling to
-`app/research_web/`.
+Topic 0 architecture compliance:
+- ZERO raw external `urllib` crawlers (Sina/Tencent/WSCN/CLS/Baidu/Eastmoney).
+- All live external market, news, calendar, and quote fetches go through
+  `research_engine.ops.datahub_client.DataHubToolClient` (local Research Web
+  DataHub HTTP/MCP tool endpoint), strictly obeying `layer-boundaries.json`
+  (zero imports of `app.research_web`).
+- When DataHub is unreachable, callers fall back strictly to the latest local
+  PIT lake snapshot with an explicit `data_degraded=True` flag so cards render
+  the red degraded warning banner instead of silently crawling external sites.
 """
 
 from __future__ import annotations
@@ -13,12 +19,11 @@ import math
 import os
 import re
 import sqlite3
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from research_engine import DB_PATH
 from research_engine.ingest.lake_store import (
@@ -29,6 +34,7 @@ from research_engine.ingest.lake_store import (
 from research_engine.ops.feishu_cards import (
     DEFAULT_COCKPIT_URL,
     build_daily_post_close_card,
+    build_journal_list_card,
     build_midday_card,
     build_pre_market_card,
     regime_zh,
@@ -49,38 +55,78 @@ CROSS_ASSET_SPECS: tuple[tuple[str, str, str], ...] = (
     ("CN_BOND_10Y", "10Y国债收益率", "yield"),
 )
 
-OVERNIGHT_TENCENT_SPECS: tuple[tuple[str, str], ...] = (
-    ("usIXIC", "纳斯达克"),
-    ("usINX", "标普500"),
-    ("usDJI", "道琼斯"),
-    ("usHXC", "纳斯达克金龙"),
-    ("hkHSI", "恒生指数"),
-    ("hkHSTECH", "恒生科技"),
+OVERNIGHT_INDEX_ORDER: tuple[tuple[str, str, bool, bool], ...] = (
+    ("FTSE_A50", "富时A50期指", False, False),
+    ("NASDAQ", "纳斯达克", False, False),
+    ("SP500", "标普500", False, False),
+    ("DJI", "道琼斯", False, False),
+    ("HXC", "纳斯达克金龙", False, False),
+    ("HSI", "恒生指数", False, False),
+    ("HSTECH", "恒生科技", False, False),
+    ("COMEXGC", "COMEX黄金", False, False),
+    ("USDCNH", "离岸人民币", False, True),
 )
 
-MIDDAY_TENCENT_SPECS: tuple[tuple[str, str], ...] = (
-    ("sh000001", "上证指数"),
-    ("sz399006", "创业板指"),
-    ("sh000680", "科创综指"),
-    ("hkHSI", "恒生指数"),
-    ("hkHSTECH", "恒生科技"),
+MIDDAY_INDEX_ORDER: tuple[tuple[str, str], ...] = (
+    ("SSE", "上证指数"),
+    ("CHINEXT", "创业板指"),
+    ("STAR_ALL", "科创综指"),
+    ("HSI", "恒生指数"),
+    ("HSTECH", "恒生科技"),
 )
+
+_INDEX_ALIAS_TO_CANONICAL: dict[str, str] = {
+    "000001.SH": "SSE",
+    "SH000001": "SSE",
+    "SSE": "SSE",
+    "399006.SZ": "CHINEXT",
+    "SZ399006": "CHINEXT",
+    "CHINEXT": "CHINEXT",
+    "000680.SH": "STAR_ALL",
+    "SH000680": "STAR_ALL",
+    "STAR_ALL": "STAR_ALL",
+    "HSI.HK": "HSI",
+    "HKHSI": "HSI",
+    "HSI": "HSI",
+    "HSTECH.HK": "HSTECH",
+    "HKHSTECH": "HSTECH",
+    "HSTECH": "HSTECH",
+    "IXIC.US": "NASDAQ",
+    "USIXIC": "NASDAQ",
+    "NASDAQ": "NASDAQ",
+    "SPX.US": "SP500",
+    "USINX": "SP500",
+    "SP500": "SP500",
+    "DJI.US": "DJI",
+    "USDJI": "DJI",
+    "DJI": "DJI",
+    "HXC.US": "HXC",
+    "USHXC": "HXC",
+    "HXC": "HXC",
+    "CHA50.SGX": "FTSE_A50",
+    "FTSE_A50": "FTSE_A50",
+    "GC.CMX": "COMEXGC",
+    "COMEXGC": "COMEXGC",
+    "XAUUSD": "COMEXGC",
+    "USDCNH": "USDCNH",
+}
 
 
 def _beijing_now() -> datetime:
     return datetime.now(UTC) + BEIJING_TZ_OFFSET
 
 
-def _no_proxy_open(
-    url: str, *, timeout: float = 8.0, headers: dict[str, str] | None = None
-) -> bytes:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    hdrs = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
-    if headers:
-        hdrs.update(headers)
-    req = urllib.request.Request(url, headers=hdrs)
-    with opener.open(req, timeout=timeout) as resp:
-        return resp.read()
+def _resolve_datahub_client(datahub_client: Any = None) -> Any:
+    """Return injected DataHubToolClient or construct the official default client lazily."""
+    if datahub_client is not None:
+        return datahub_client
+    try:
+        from research_engine.ops.datahub_client import DataHubToolClient
+
+        return DataHubToolClient()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("datahub_client_unavailable error=%s", exc)
+        return None
 
 
 def _f(val: Any) -> float | None:
@@ -131,8 +177,13 @@ def is_a_share_trading_day(
     target_date: str | date | None = None,
     *,
     db_path: Path = DB_PATH,
+    datahub_client: Any = None,
 ) -> bool:
-    """Return True if `target_date` (default Beijing today) is an A-share trading day."""
+    """Return True if `target_date` (default Beijing today) is an A-share trading day.
+
+    Checks DataHub `get_trading_calendar` when a client is supplied, then local PIT
+    `trading_calendar`, and always returns False on weekends.
+    """
     if isinstance(target_date, date):
         dt = target_date
     elif isinstance(target_date, str) and len(target_date) >= 10:
@@ -142,6 +193,30 @@ def is_a_share_trading_day(
     if dt.weekday() >= 5:
         return False
     iso = dt.isoformat()
+
+    if datahub_client is not None:
+        try:
+            env = datahub_client.execute_tool_sync(
+                "get_trading_calendar",
+                {"market": "CN", "start_date": iso, "end_date": iso},
+            )
+            if isinstance(env, dict) and env.get("ok"):
+                rows = env.get("rows") or []
+                for r in rows:
+                    r_dt = str(r.get("trade_date") or r.get("date") or "")[:10]
+                    if r_dt == iso:
+                        flag = r.get("is_trading_day")
+                        if flag is None:
+                            flag = r.get("is_open")
+                        if flag is not None:
+                            return (
+                                bool(int(flag))
+                                if isinstance(flag, (int, float, str))
+                                else bool(flag)
+                            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("datahub_trading_calendar_check_failed date=%s error=%s", iso, exc)
+
     if db_path.is_file():
         try:
             with connect_research(db_path=db_path, readonly=True) as conn:
@@ -1309,18 +1384,17 @@ def synthesize_cio_verdict(
         ensure_ascii=False,
     ).encode("utf-8")
     try:
-        req = urllib.request.Request(
-            api_url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-            },
-            method="POST",
-        )
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=6.0) as resp:
-            parsed = json.loads(resp.read().decode("utf-8", errors="replace"))
+        with httpx.Client(trust_env=False, timeout=6.0) as client:
+            resp = client.post(
+                api_url,
+                content=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+            )
+            resp.raise_for_status()
+            parsed = resp.json()
         content = parsed["choices"][0]["message"]["content"]
         llm_out = json.loads(content)
         if all(
@@ -2024,63 +2098,268 @@ def collect_shared_brief_context(
             }
         )
         ctx["anomaly_radar"] = _compute_anomaly_radar(ctx, conn)
+
+    # Attach user's default mandate anchor & weighted-average-cost portfolio state when available
+    default_mandate_id = "equity_mixed"
+    default_mandate_name = ""
+    default_mandate_equity_cap: float | None = None
+    try:
+        from research_engine.ops.personal_state import (
+            aggregate_journal_positions,
+            get_default_mandate,
+        )
+
+        default_mandate_id = get_default_mandate(db_path=db_path)
+        agg_pos = aggregate_journal_positions(
+            db_path=db_path, live_quotes=live_quotes, include_closed=True
+        )
+        if isinstance(agg_pos, dict) and isinstance(agg_pos.get("open_positions"), list):
+            # Merge enriched personal_state positions while keeping legacy veto counts & fields
+            veto_by_sym = {
+                str(p["symbol"]): bool(p.get("is_vetoed"))
+                for p in (ctx["portfolio_check"].get("positions") or [])
+            }
+            for op in agg_pos["open_positions"]:
+                op["is_vetoed"] = veto_by_sym.get(str(op.get("symbol") or ""), False)
+            agg_pos["veto_total_count"] = ctx["portfolio_check"].get("veto_total_count", 0)
+            agg_pos["positions"] = agg_pos["open_positions"]
+            if isinstance(agg_pos.get("summary"), dict):
+                agg_pos["summary"].setdefault(
+                    "avg_excess_hs300_pct",
+                    (ctx["portfolio_check"].get("summary") or {}).get("avg_excess_hs300_pct"),
+                )
+            ctx["portfolio_check"] = agg_pos
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("personal_state_context_enrich_failed error=%s", exc)
+
+    try:
+        from research_engine.ops.portfolio_mandates import evaluate_mandate
+
+        m_eval = evaluate_mandate(
+            default_mandate_id,
+            db_path=db_path,
+            holdings=(
+                ctx["portfolio_check"].get("open_positions")
+                or ctx["portfolio_check"].get("positions")
+            ),
+        )
+        if m_eval.get("available"):
+            default_mandate_name = str(m_eval.get("short_name") or m_eval.get("name") or "")
+            default_mandate_equity_cap = _f(m_eval.get("equity_cap_pct"))
+            if (
+                isinstance(ctx["portfolio_check"].get("summary"), dict)
+                and default_mandate_equity_cap is not None
+            ):
+                ctx["portfolio_check"]["summary"]["target_equity_pct"] = default_mandate_equity_cap
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("default_mandate_context_eval_failed error=%s", exc)
+
+    ctx["default_mandate_id"] = default_mandate_id
+    ctx["default_mandate_name"] = default_mandate_name
+    ctx["default_mandate_equity_cap"] = default_mandate_equity_cap
     ctx["narrative"] = synthesize_market_narrative(ctx)
     ctx["cio_verdict"] = synthesize_cio_verdict(ctx)
     return ctx
 
 
 # ---------------------------------------------------------------------------
-# Live public fetchers for Pre-Market (08:30) and Midday (11:35)
+# DataHub-Unified Live Fetchers for Pre-Market (08:30), Midday (11:35) & 14:30
+# (Topic 0: ZERO raw external urllib crawlers; explicit degraded fallback to local lake)
 # ---------------------------------------------------------------------------
 
 
-def fetch_tencent_quotes(
-    code_name_pairs: tuple[tuple[str, str], ...],
+def _normalize_datahub_index_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Index DataHub `get_index_quote` / `get_commodity_spot` rows by canonical ID."""
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_id = str(
+            row.get("index_id") or row.get("index") or row.get("symbol") or row.get("code") or ""
+        ).strip()
+        if not raw_id:
+            continue
+        canon = _INDEX_ALIAS_TO_CANONICAL.get(raw_id.upper(), raw_id.upper())
+        price = _f(row.get("price") if row.get("price") is not None else row.get("close"))
+        if price is None:
+            price = _f(row.get("last") if row.get("last") is not None else row.get("latest_price"))
+        pct = _f(
+            row.get("pct_chg")
+            if row.get("pct_chg") is not None
+            else (
+                row.get("change_pct")
+                if row.get("change_pct") is not None
+                else row.get("pct_change")
+            )
+        )
+        as_of = str(
+            row.get("as_of")
+            or row.get("trade_date")
+            or row.get("date")
+            or row.get("timestamp")
+            or ""
+        )[:10]
+        by_id[canon] = {
+            "symbol": str(row.get("symbol") or canon),
+            "canonical_id": canon,
+            "name": str(row.get("name") or canon),
+            "price": price,
+            "pct_chg": round(pct, 2) if pct is not None else None,
+            "as_of": as_of,
+            "amount": _f(row.get("amount") or row.get("turnover")),
+            "market_closed": bool(row.get("market_closed")),
+        }
+    return by_id
+
+
+def fetch_stock_quotes_via_datahub(
+    symbols: list[str],
     *,
-    timeout: float = 8.0,
-) -> list[dict[str, Any]]:
-    """Fetch live/latest quotes from Tencent public quote endpoint (zero API key)."""
-    if not code_name_pairs:
-        return []
-    codes = ",".join(c for c, _ in code_name_pairs)
-    name_map = dict(code_name_pairs)
-    url = f"https://qt.gtimg.cn/q={codes}"
+    db_path: Path = DB_PATH,
+    datahub_client: Any = None,
+) -> tuple[dict[str, dict[str, Any]], bool, str]:
+    """Fetch live quotes for A-share holdings/watchlist via DataHub `get_stock_quote`.
+
+    Returns ``(quotes_by_symbol, degraded, degraded_reason)``. Never crawls external URLs.
+    """
+    uniq = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+    if not uniq:
+        return {}, False, ""
+    client = _resolve_datahub_client(datahub_client)
+    if client is None:
+        return {}, True, "DataHub 客户端未就绪，已回退研究湖最近快照"
+
     try:
-        raw = _no_proxy_open(url, timeout=timeout).decode("gbk", errors="replace")
+        env = client.execute_tool_sync("get_stock_quote", {"assets": uniq})
     except Exception as exc:  # noqa: BLE001
-        log.warning("tencent_quote_fetch_failed error=%s", exc)
-        return []
+        log.warning("datahub_stock_quote_failed error=%s", exc)
+        return {}, True, f"DataHub 行情接口异常（{type(exc).__name__}），已回退研究湖快照"
+
+    if not isinstance(env, dict) or not env.get("ok") or env.get("degraded"):
+        err = (env or {}).get("error") if isinstance(env, dict) else "unreachable"
+        return {}, True, f"DataHub 实时行情暂不可达（{err or 'degraded'}），已回退研究湖快照"
+
+    quotes: dict[str, dict[str, Any]] = {}
+    for row in env.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or row.get("asset") or row.get("code") or "").strip()
+        if not sym:
+            continue
+        px = _f(row.get("price") if row.get("price") is not None else row.get("close"))
+        if px is None:
+            px = _f(row.get("last") if row.get("last") is not None else row.get("latest_price"))
+        pct = _f(row.get("pct_chg") if row.get("pct_chg") is not None else row.get("change_pct"))
+        quotes[sym] = {
+            "symbol": sym,
+            "price": px,
+            "pct_chg": round(pct, 2) if pct is not None else None,
+            "change_pct": round(pct, 2) if pct is not None else None,
+            "as_of": str(row.get("as_of") or row.get("trade_date") or env.get("as_of") or "")[:10],
+            "source": "datahub_live",
+        }
+    if not quotes:
+        return {}, True, "DataHub 返回空行情列表，已回退研究湖快照"
+    return quotes, False, ""
+
+
+def fetch_overnight_markets_via_datahub(
+    *,
+    db_path: Path = DB_PATH,
+    datahub_client: Any = None,
+) -> tuple[list[dict[str, Any]], bool, str]:
+    """Fetch overnight global indices & macro benchmarks strictly via DataHub tools."""
+    client = _resolve_datahub_client(datahub_client)
+    degraded = False
+    reasons: list[str] = []
+    by_id: dict[str, dict[str, Any]] = {}
+
+    if client is None:
+        degraded = True
+        reasons.append("DataHub 客户端未就绪")
+    else:
+        calls = [
+            {
+                "key": "global_v1",
+                "tool_name": "get_index_quote",
+                "arguments": {"index_set": "global-v1"},
+            },
+            {"key": "hxc", "tool_name": "get_index_quote", "arguments": {"index": "HXC"}},
+            {"key": "a50", "tool_name": "get_index_quote", "arguments": {"index": "FTSE_A50"}},
+            {"key": "gold", "tool_name": "get_commodity_spot", "arguments": {"symbol": "COMEXGC"}},
+            {"key": "cnh", "tool_name": "get_commodity_spot", "arguments": {"symbol": "USDCNH"}},
+        ]
+        try:
+            res_map = client.execute_many_sync(calls)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("datahub_overnight_fetch_failed error=%s", exc)
+            res_map = {}
+            degraded = True
+            reasons.append(f"DataHub 隔夜接口异常（{type(exc).__name__}）")
+
+        core_ok = False
+        for key, env in (res_map or {}).items():
+            if isinstance(env, dict) and env.get("ok") and not env.get("degraded"):
+                rows = env.get("rows") or []
+                if rows:
+                    by_id.update(_normalize_datahub_index_rows(rows))
+                    if key == "global_v1":
+                        core_ok = True
+            elif key == "global_v1":
+                degraded = True
+                err = (env or {}).get("error") if isinstance(env, dict) else "unreachable"
+                reasons.append(f"DataHub 全球指数暂不可达（{err or 'degraded'}）")
+        if not core_ok and not by_id:
+            degraded = True
 
     out: list[dict[str, Any]] = []
-    for line in raw.splitlines():
-        if '="' not in line:
-            continue
-        lhs, rhs = line.split('="', 1)
-        code = lhs.replace("v_", "").strip()
-        parts = rhs.rstrip('";').split("~")
-        if len(parts) < 35:
-            continue
-        price = _f(parts[3])
-        prev_close = _f(parts[4])
-        pct = _f(parts[32])
-        if pct is None and price and prev_close and prev_close > 0:
-            pct = round((price / prev_close - 1.0) * 100.0, 2)
-        as_of_raw = str(parts[30] or "").strip().replace("/", "-")
-        as_of = (
-            f"{as_of_raw[:4]}-{as_of_raw[4:6]}-{as_of_raw[6:8]}"
-            if len(as_of_raw) >= 8 and as_of_raw[:8].isdigit()
-            else as_of_raw[:10]
-        )
-        out.append(
-            {
-                "symbol": code,
-                "name": name_map.get(code) or str(parts[1] or code),
-                "price": price,
-                "pct_chg": pct,
-                "as_of": as_of,
-            }
-        )
-    return out
+    for canon_id, zh_name, is_y, is_fx in OVERNIGHT_INDEX_ORDER:
+        item = by_id.get(canon_id)
+        if item and item.get("price") is not None:
+            sym_out = {
+                "FTSE_A50": "CHA50.SGX",
+                "COMEXGC": "GC.CMX",
+                "USDCNH": "USDCNH",
+            }.get(canon_id, item["symbol"])
+            out.append(
+                {
+                    "symbol": sym_out,
+                    "name": zh_name,
+                    "price": round(float(item["price"]), 4 if is_fx else 2),
+                    "pct_chg": item.get("pct_chg"),
+                    "as_of": item.get("as_of") or "",
+                    "is_yield": is_y,
+                    "is_fx": is_fx,
+                    "market_closed": bool(item.get("market_closed")),
+                }
+            )
+
+    # Local PIT lake fallback when DataHub returned nothing (never raw external urllib!)
+    if not out and db_path.is_file():
+        with connect_research(db_path=db_path, readonly=True) as conn:
+            for item in _query_cross_asset_perf(conn):
+                if item.get("is_yield"):
+                    continue
+                out.append(
+                    {
+                        "symbol": item["symbol"],
+                        "name": item["name"],
+                        "price": item["close"],
+                        "pct_chg": item["pct_chg"],
+                        "as_of": item["as_of"],
+                        "is_yield": False,
+                        "is_fx": False,
+                    }
+                )
+        if out and not degraded:
+            degraded = True
+            reasons.append("已回退本地研究湖最近收盘快照")
+
+    return out, degraded, "；".join(dict.fromkeys(reasons))
 
 
 def _classify_news_topic(text: str) -> str:
@@ -2192,15 +2471,27 @@ def _extract_news_speaker(text: str) -> str | None:
     return None
 
 
-def fetch_overnight_news(*, limit: int = 5, timeout: float = 8.0) -> list[dict[str, Any]]:
-    """Fetch, rank, deduplicate & topic-tag high-signal financial flashes from WallstreetCN."""
-    url = f"https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit={max(30, limit * 5)}"
+def fetch_overnight_news(
+    *,
+    limit: int = 5,
+    timeout: float = 5.0,
+    datahub_client: Any = None,
+) -> list[dict[str, Any]]:
+    """Fetch, rank, deduplicate & topic-tag high-signal financial flashes via DataHub `get_financial_news`."""
+    client = _resolve_datahub_client(datahub_client)
+    if client is None:
+        return []
     try:
-        raw = _no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace")
-        payload = json.loads(raw)
-        items = ((payload.get("data") or {}).get("items")) or []
+        env = client.execute_tool_sync(
+            "get_financial_news",
+            {"limit": max(20, limit * 5)},
+            timeout=timeout,
+        )
+        if not isinstance(env, dict) or not env.get("ok"):
+            return []
+        items = env.get("rows") or []
     except Exception as exc:  # noqa: BLE001
-        log.warning("wscn_news_fetch_failed error=%s", exc)
+        log.warning("datahub_news_fetch_failed error=%s", exc)
         return []
 
     fluff_kws = ("带队赴", "赴山东调研", "赴调研", "座谈会", "出席并致辞", "拜会", "考察调研")
@@ -2233,27 +2524,34 @@ def fetch_overnight_news(*, limit: int = 5, timeout: float = 8.0) -> list[dict[s
 
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for idx, it in enumerate(items):
-        text = str(it.get("title") or it.get("content_text") or "").strip().replace("\n", " ")
+        if not isinstance(it, dict):
+            continue
+        text = (
+            str(
+                it.get("title")
+                or it.get("headline")
+                or it.get("content_text")
+                or it.get("summary")
+                or ""
+            )
+            .strip()
+            .replace("\n", " ")
+        )
         text = re.sub(r"\s+", " ", text)
         if len(text) < 12:
             continue
         if any(k in text for k in fluff_kws):
             continue
-        wscn_score = int(_f(it.get("score")) or 1)
+        base_score = int(_f(it.get("score") or it.get("importance")) or 1)
         sig_hits = sum(1 for k in high_signal_kws if k in text)
-        priority = wscn_score * 10 + min(sig_hits, 3) * 4
-        ts = it.get("display_time")
-        t_str = ""
-        if isinstance(ts, (int, float)) and ts > 0:
-            t_str = (datetime.fromtimestamp(ts, tz=UTC) + BEIJING_TZ_OFFSET).strftime(
-                "%Y-%m-%d %H:%M"
-            )
+        priority = base_score * 10 + min(sig_hits, 3) * 4
+        t_str = str(it.get("published_at") or it.get("time") or it.get("display_time") or "")[:16]
         scored.append(
             (
                 priority,
                 -idx,
                 {
-                    "source": "华尔街见闻",
+                    "source": str(it.get("source") or "DataHub快讯"),
                     "time": t_str,
                     "tag": _classify_news_topic(text),
                     "title": text[:92],
@@ -2299,9 +2597,11 @@ def fetch_today_calendar_summary(
     trade_date: str,
     *,
     horizon_days: int = 7,
-    timeout: float = 8.0,
+    timeout: float = 5.0,
+    datahub_client: Any = None,
+    db_path: Path = DB_PATH,
 ) -> dict[str, list[str]]:
-    """Fetch noise-filtered upcoming industry themes (CLS), key macro events & IPOs over next N days."""
+    """Fetch upcoming industry summits, macro events & IPOs strictly via DataHub `get_economic_calendar`."""
     macro: list[str] = []
     themes: list[str] = []
     corporate: list[str] = []
@@ -2313,213 +2613,223 @@ def fetch_today_calendar_summary(
     start_iso = start_d.isoformat()
     end_iso = end_d.isoformat()
 
-    # 1. CLS investment calendar (policy conferences, industry summits & recurring themes)
-    try:
-        cls_url = "https://www.cls.cn/api/calendar/web/list?app=CailianpressWeb&flag=0&os=web&sv=7.7.5&type=0"
-        cls_data = json.loads(
-            _no_proxy_open(cls_url, timeout=timeout).decode("utf-8", errors="replace")
-        )
-        seen_t: set[str] = set()
-        for day_blk in cls_data.get("data") or []:
-            day_iso = str(day_blk.get("calendar_day") or "")[:10]
-            if not day_iso or day_iso < start_iso or day_iso > end_iso:
-                continue
-            for it in day_blk.get("items") or []:
-                ev = it.get("event") if isinstance(it.get("event"), dict) else {}
-                raw_title = str(ev.get("title") or it.get("title") or "").strip()
-                star = int(_f(ev.get("star") or it.get("star")) or 0)
-                clean_title = _clean_calendar_theme_title(raw_title)
-                if not clean_title or clean_title[:16] in seen_t:
-                    continue
-                if star >= 4 or it.get("type") == 2:
-                    seen_t.add(clean_title[:16])
-                    themes.append(f"{day_iso[5:]}  {clean_title}")
-                if len(themes) >= 5:
-                    break
-            if len(themes) >= 5:
-                break
-    except Exception as exc:  # noqa: BLE001
-        log.warning("upcoming_cls_calendar_failed error=%s", exc)
-
-    # 2. Baidu finance calendar (noise-filtered key macro data + same-day LPR merge)
-    macro_noise_kws = (
-        "钻井总数",
-        "汽油库存",
-        "精炼油",
-        "天然气库存",
-        "抵押贷款",
-        "红皮书",
-        "API原油",
-        "EIA原油",
-        "库欣",
-        "商业原油",
-    )
-    macro_focus_kws = (
-        "LPR",
-        "贷款市场报价利率",
-        "PMI",
-        "CPI",
-        "PPI",
-        "GDP",
-        "社融",
-        "M2",
-        "美联储",
-        "利率决议",
-        "非农",
-        "PCE",
-        "零售销售",
-        "贸易帐",
-        "工业增加值",
-        "央行",
-        "失业率",
-        "初请失业金",
-        "耐用品订单",
-        "消费者信心",
-    )
-    try:
-        url = "https://finance.pae.baidu.com/api/financecalendar?" + urllib.parse.urlencode(
+    client = _resolve_datahub_client(datahub_client)
+    rows: list[dict[str, Any]] = []
+    if client is not None:
+        calls = [
             {
-                "start_date": start_iso,
-                "end_date": end_iso,
-                "market": "",
-                "cate": "economic_data",
-            }
-        )
-        data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
-        result = data.get("Result") or []
-        seen_m: set[str] = set()
-        lpr_by_day: dict[str, dict[str, str]] = {}
-        raw_macro: list[tuple[str, str]] = []
-        if isinstance(result, list):
-            for day_blk in result:
-                d_iso = str(day_blk.get("date") or "")[:10]
-                mmdd = d_iso[5:]
-                for ev in day_blk.get("list") or []:
-                    star = int(_f(ev.get("star") or ev.get("importance")) or 0)
-                    title = str(ev.get("title") or "").strip()
-                    if not title or any(nk in title for nk in macro_noise_kws):
-                        continue
-                    fv = str(ev.get("formerVal") or "").strip()
-                    iv = str(ev.get("indicateVal") or "").strip()
-                    # Merge same-day 1Y & 5Y China LPR into one clean line
-                    if "LPR" in title and "中国" in title:
-                        slot = lpr_by_day.setdefault(mmdd, {})
-                        if "一年期" in title:
-                            slot["1y"] = fv
-                        elif "五年期" in title:
-                            slot["5y"] = fv
-                        continue
-                    is_key_country = any(
-                        k in title for k in ("中国", "美国", "美联储", "欧元区", "日本")
-                    )
-                    is_focus = any(fk in title for fk in macro_focus_kws)
-                    if not is_key_country or not (is_focus or star >= 4):
-                        continue
-                    key = f"{mmdd}:{title[:16]}"
-                    if key in seen_m:
-                        continue
-                    seen_m.add(key)
-                    short_t = re.sub(r"\(%?\)|\(亿元\)|\(亿美元\)|\(口\)", "", title).strip()
-                    extra = f"（预{iv}/前{fv}）" if iv else (f"（前{fv}）" if fv else "")
-                    raw_macro.append((mmdd, f"{mmdd}  {short_t[:26]}{extra}"))
-
-        for mmdd, slot in sorted(lpr_by_day.items()):
-            parts_lpr: list[str] = []
-            if slot.get("1y"):
-                parts_lpr.append(f"1Y前{slot['1y']}%")
-            if slot.get("5y"):
-                parts_lpr.append(f"5Y前{slot['5y']}%")
-            suffix = f"（{' / '.join(parts_lpr)}）" if parts_lpr else ""
-            raw_macro.append((mmdd, f"{mmdd}  中国 LPR 报价{suffix}"))
-
-        raw_macro.sort(key=lambda x: x[0])
-        macro = [line for _, line in raw_macro[:4]]
-    except Exception as exc:  # noqa: BLE001
-        log.warning("upcoming_baidu_calendar_failed error=%s", exc)
-
-    # 3. Eastmoney upcoming IPOs within window (compact)
-    try:
-        url = "https://datacenter-web.eastmoney.com/api/data/v1/get?" + urllib.parse.urlencode(
+                "key": "official",
+                "tool_name": "get_economic_calendar",
+                "arguments": {
+                    "scope": "official_schedule",
+                    "start_date": start_iso,
+                    "end_date": end_iso,
+                },
+                "timeout": timeout,
+            },
             {
-                "reportName": "RPTA_APP_IPOAPPLY",
-                "columns": "SECURITY_NAME,APPLY_DATE",
-                "filter": f"(APPLY_DATE>='{start_iso}')(APPLY_DATE<='{end_iso}')",
-                "pageSize": "6",
-            }
-        )
-        data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
-        ipo_items: list[str] = []
-        for row in ((data.get("result") or {}).get("data") or [])[:4]:
-            nm = str(row.get("SECURITY_NAME") or "").strip()
-            ad = str(row.get("APPLY_DATE") or "")[:10]
-            if nm:
-                ipo_items.append(f"{nm}({ad[5:]})")
-        if ipo_items:
-            corporate.append("新股申购：" + "、".join(ipo_items))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("upcoming_em_ipo_failed error=%s", exc)
+                "key": "china",
+                "tool_name": "get_economic_calendar",
+                "arguments": {
+                    "scope": "china_calendar",
+                    "start_date": start_iso,
+                    "end_date": end_iso,
+                },
+                "timeout": timeout,
+            },
+        ]
+        try:
+            res_map = client.execute_many_sync(calls)
+            for env in (res_map or {}).values():
+                if isinstance(env, dict) and env.get("ok"):
+                    rows.extend(env.get("rows") or [])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("datahub_calendar_fetch_failed error=%s", exc)
+
+    if not rows:
+        try:
+            from research_engine.ops.datahub_client import load_lake_calendar_fallback
+
+            fb = load_lake_calendar_fallback(
+                start_date=start_iso, end_date=end_iso, db_path=db_path
+            )
+            if isinstance(fb, dict):
+                rows.extend(fb.get("rows") or [])
+        except Exception as exc:  # noqa: BLE001
+            log.debug("lake_calendar_fallback_skipped error=%s", exc)
+
+    seen_t: set[str] = set()
+    seen_m: set[str] = set()
+    ipo_items: list[str] = []
+    for ev in rows:
+        if not isinstance(ev, dict):
+            continue
+        ev_dt = str(ev.get("event_date") or ev.get("date") or ev.get("release_date") or "")[:10]
+        if ev_dt and (ev_dt < start_iso or ev_dt > end_iso):
+            continue
+        mmdd = ev_dt[5:] if len(ev_dt) >= 10 else ""
+        title = str(ev.get("title") or ev.get("event_name") or ev.get("name") or "").strip()
+        if not title:
+            continue
+        cat = str(ev.get("category") or ev.get("source_id") or ev.get("event_type") or "").lower()
+        if "ipo" in cat or "新股" in title:
+            lbl = f"{title}({mmdd})" if mmdd else title
+            if lbl not in ipo_items:
+                ipo_items.append(lbl)
+        elif "summit" in cat or "theme" in cat or "峰会" in title or "大会" in title:
+            clean_t = _clean_calendar_theme_title(title)
+            if clean_t and clean_t[:16] not in seen_t:
+                seen_t.add(clean_t[:16])
+                themes.append(f"{mmdd}  {clean_t}".strip())
+        else:
+            key = f"{mmdd}:{title[:16]}"
+            if key not in seen_m:
+                seen_m.add(key)
+                macro.append(f"{mmdd}  {title[:30]}".strip())
+
+    if ipo_items:
+        corporate.append("新股申购：" + "、".join(ipo_items[:4]))
 
     return {"macro": macro[:4], "themes": themes[:5], "corporate": corporate[:2]}
 
 
-def fetch_midday_pulse(
-    *, timeout: float = 8.0
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch midday A-share breadth, volume estimate & top/bottom sectors from Sina public endpoints."""
+def fetch_midday_pulse_via_datahub(
+    *,
+    db_path: Path = DB_PATH,
+    datahub_client: Any = None,
+) -> tuple[
+    list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], bool, str
+]:
+    """Fetch midday 5 broad indices, breadth/turnover pulse & live sectors strictly via DataHub.
+
+    Returns ``(indices, pulse, top_sectors, bottom_sectors, degraded, degraded_reason)``.
+    Falls back strictly to latest local PIT lake snapshot with ``degraded=True`` on failure.
+    """
+    client = _resolve_datahub_client(datahub_client)
+    indices: list[dict[str, Any]] = []
     pulse: dict[str, Any] = {}
     top_sec: list[dict[str, Any]] = []
     bot_sec: list[dict[str, Any]] = []
+    degraded = False
+    reasons: list[str] = []
 
-    # 1. Sector heat via Sina industry summary
-    try:
-        raw = _no_proxy_open(
-            "https://vip.stock.finance.sina.com.cn/q/view/newSinaHy.php",
-            timeout=timeout,
-            headers={"Referer": "https://finance.sina.com.cn"},
-        ).decode("gbk", errors="replace")
-        if "{" in raw and "}" in raw:
-            json_blob = raw[raw.index("{") : raw.rindex("}") + 1]
-            parsed = json.loads(json_blob)
+    by_id: dict[str, dict[str, Any]] = {}
+    if client is None:
+        degraded = True
+        reasons.append("DataHub 客户端未就绪")
+    else:
+        calls = [
+            {
+                "key": "global_v1",
+                "tool_name": "get_index_quote",
+                "arguments": {"index_set": "global-v1"},
+            },
+            {"key": "star_all", "tool_name": "get_index_quote", "arguments": {"index": "STAR_ALL"}},
+            {
+                "key": "midday_board",
+                "tool_name": "get_stock_board",
+                "arguments": {"board_type": "industry", "limit": 40},
+            },
+        ]
+        try:
+            res_map = client.execute_many_sync(calls)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("datahub_midday_fetch_failed error=%s", exc)
+            res_map = {}
+            degraded = True
+            reasons.append(f"DataHub 午盘接口异常（{type(exc).__name__}）")
+
+        for key in ("global_v1", "star_all"):
+            env = (res_map or {}).get(key)
+            if isinstance(env, dict) and env.get("ok") and not env.get("degraded"):
+                by_id.update(_normalize_datahub_index_rows(env.get("rows") or []))
+            elif key == "global_v1":
+                degraded = True
+                err = (env or {}).get("error") if isinstance(env, dict) else "unreachable"
+                reasons.append(f"DataHub 实时指数暂不可达（{err or 'degraded'}）")
+
+        board_env = (res_map or {}).get("midday_board")
+        if isinstance(board_env, dict) and board_env.get("ok") and not board_env.get("degraded"):
             sec_list: list[dict[str, Any]] = []
-            for val in parsed.values():
-                parts = str(val).split(",")
-                if len(parts) >= 6:
-                    pct = _f(parts[5])
-                    if pct is not None:
-                        sec_list.append({"name": parts[1], "pct_chg": round(pct, 2)})
-            sec_list.sort(key=lambda x: x["pct_chg"], reverse=True)
-            top_sec = sec_list[:5]
-            bot_sec = list(reversed(sec_list[-5:]))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("midday_sina_sector_failed error=%s", exc)
+            for r in board_env.get("rows") or []:
+                if not isinstance(r, dict):
+                    continue
+                nm = str(r.get("name") or r.get("board_name") or r.get("sector") or "").strip()
+                pct = _f(r.get("pct_chg") if r.get("pct_chg") is not None else r.get("change_pct"))
+                if nm and pct is not None:
+                    sec_list.append({"name": nm, "pct_chg": round(pct, 2)})
+            if sec_list:
+                sec_list.sort(key=lambda x: x["pct_chg"], reverse=True)
+                top_sec = sec_list[:5]
+                bot_sec = list(reversed(sec_list[-5:]))
+            b_data = board_env.get("data") if isinstance(board_env.get("data"), dict) else {}
+            for k in (
+                "up_count",
+                "down_count",
+                "limit_up_count",
+                "limit_down_count",
+                "amount_bn",
+                "estimated_full_day_bn",
+                "volume_vs_yesterday_pct",
+            ):
+                if b_data.get(k) is not None:
+                    pulse[k] = b_data[k]
 
-    # 2. Shanghai + Shenzhen turnover from Tencent index quotes
-    try:
-        raw = _no_proxy_open("https://qt.gtimg.cn/q=sh000001,sz399001", timeout=timeout).decode(
-            "gbk", errors="replace"
-        )
-        total_amt_wan = 0.0
-        for line in raw.splitlines():
-            if '="' not in line:
-                continue
-            parts = line.split('="', 1)[1].rstrip('";').split("~")
-            if len(parts) > 37:
-                amt = _f(parts[37])
-                if amt is not None:
-                    total_amt_wan += amt
-        if total_amt_wan > 0:
-            amt_bn = round(total_amt_wan / 1e4, 1)
-            bj = _beijing_now()
-            is_morning_session = bj.weekday() < 5 and (9 <= bj.hour < 13)
-            pulse["amount_bn"] = amt_bn
-            pulse["is_full_day_actual"] = not is_morning_session
-            pulse["estimated_full_day_bn"] = (
-                round(amt_bn * 1.75, 1) if is_morning_session else amt_bn
+    for canon_id, zh_name in MIDDAY_INDEX_ORDER:
+        item = by_id.get(canon_id)
+        if item and item.get("price") is not None:
+            indices.append(
+                {
+                    "symbol": item["symbol"],
+                    "name": zh_name,
+                    "price": round(float(item["price"]), 2),
+                    "pct_chg": item.get("pct_chg"),
+                    "as_of": item.get("as_of") or "",
+                }
             )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("midday_volume_fetch_failed error=%s", exc)
 
-    return pulse, top_sec, bot_sec
+    # Estimate turnover from SSE + SZSE index quote rows if returned by DataHub
+    if pulse.get("amount_bn") is None:
+        amt_sum = sum(
+            float(by_id[k]["amount"])
+            for k in ("SSE", "CSI300", "CHINEXT")
+            if k in by_id and by_id[k].get("amount")
+        )
+        if amt_sum > 0:
+            amt_bn = round(amt_sum / 1e8, 1) if amt_sum > 1e7 else round(amt_sum, 1)
+            bj = _beijing_now()
+            is_morning = bj.weekday() < 5 and (9 <= bj.hour < 13)
+            pulse["amount_bn"] = amt_bn
+            pulse["is_full_day_actual"] = not is_morning
+            pulse["estimated_full_day_bn"] = round(amt_bn * 1.75, 1) if is_morning else amt_bn
+
+    # Fallback strictly to local PIT lake snapshot (NEVER raw external urllib!)
+    if not indices and db_path.is_file():
+        with connect_research(db_path=db_path, readonly=True) as conn:
+            cross_by_sym = {x["symbol"]: x for x in _query_cross_asset_perf(conn)}
+            for sym_code, zh_name in (
+                ("000001.SH", "上证指数"),
+                ("399006.SZ", "创业板指"),
+                ("000680.SH", "科创综指"),
+                ("HSI.HK", "恒生指数"),
+                ("HSTECH.HK", "恒生科技"),
+            ):
+                c_item = cross_by_sym.get(sym_code)
+                if c_item:
+                    indices.append(
+                        {
+                            "symbol": sym_code,
+                            "name": zh_name,
+                            "price": c_item["close"],
+                            "pct_chg": c_item["pct_chg"],
+                            "as_of": c_item["as_of"],
+                        }
+                    )
+        degraded = True
+        if not reasons:
+            reasons.append("已回退本地研究湖最近收盘快照")
+
+    return indices, pulse, top_sec, bot_sec, degraded, "；".join(dict.fromkeys(reasons))
 
 
 # ---------------------------------------------------------------------------
@@ -2618,85 +2928,6 @@ def generate_daily_post_close_brief(
     return brief
 
 
-def fetch_sina_global_macros(*, timeout: float = 8.0) -> list[dict[str, Any]]:
-    """Fetch native FTSE China A50, COMEX Gold, and Offshore USD/CNH from Sina public endpoint."""
-    out: list[dict[str, Any]] = []
-    try:
-        raw = _no_proxy_open(
-            "https://hq.sinajs.cn/list=hf_CHA50CFD,hf_GC,fx_susdcnh",
-            timeout=timeout,
-            headers={"Referer": "https://finance.sina.com.cn"},
-        ).decode("gbk", errors="replace")
-    except Exception as exc:  # noqa: BLE001
-        log.warning("sina_global_macros_failed error=%s", exc)
-        return out
-
-    for line in raw.splitlines():
-        if '="' not in line:
-            continue
-        lhs, rhs = line.split('="', 1)
-        parts = rhs.split('"', 1)[0].split(",")
-        if "hf_CHA50CFD" in lhs and len(parts) >= 13:
-            px, prev = _f(parts[0]), _f(parts[7])
-            if px and px > 0:
-                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
-                out.append(
-                    {
-                        "symbol": "CHA50.SGX",
-                        "name": "富时A50期指",
-                        "price": round(px, 2),
-                        "pct_chg": pct,
-                        "as_of": str(parts[12] or "")[:10],
-                        "is_yield": False,
-                    }
-                )
-        elif "hf_GC" in lhs and len(parts) >= 13:
-            px, prev = _f(parts[0]), _f(parts[7])
-            if px and px > 0:
-                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
-                out.append(
-                    {
-                        "symbol": "GC.CMX",
-                        "name": "COMEX黄金",
-                        "price": round(px, 2),
-                        "pct_chg": pct,
-                        "as_of": str(parts[12] or "")[:10],
-                        "is_yield": False,
-                    }
-                )
-        elif "fx_susdcnh" in lhs and len(parts) >= 12:
-            px, prev = _f(parts[1]), _f(parts[3])
-            if px and px > 0:
-                pct = _f(parts[10])
-                if pct is None and prev and prev > 0:
-                    pct = round((px / prev - 1.0) * 100.0, 2)
-                dt = (
-                    str(parts[17] or "")[:10]
-                    if len(parts) > 17
-                    else _beijing_now().date().isoformat()
-                )
-                out.append(
-                    {
-                        "symbol": "USDCNH",
-                        "name": "离岸人民币",
-                        "price": round(px, 4),
-                        "pct_chg": round(pct, 2) if pct is not None else None,
-                        "as_of": dt,
-                        "is_yield": False,
-                        "is_fx": True,
-                    }
-                )
-    return out
-
-
-def fetch_sina_gold_quote(*, timeout: float = 8.0) -> dict[str, Any] | None:
-    """Backward-compatible wrapper returning COMEX Gold quote."""
-    for item in fetch_sina_global_macros(timeout=timeout):
-        if item.get("symbol") == "GC.CMX":
-            return item
-    return None
-
-
 def _query_overnight_yields(db_path: Path) -> list[dict[str, Any]]:
     if not db_path.is_file():
         return []
@@ -2735,26 +2966,31 @@ def generate_pre_market_brief(
     output_dir: Path | None = None,
     trade_date: str | None = None,
     enable_live_network: bool = True,
+    datahub_client: Any = None,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Generate structured + Feishu Card 2.0 pre-market overnight briefing."""
+    """Generate structured + Feishu Card 2.0 pre-market overnight briefing via DataHub."""
     now = utc_now_iso()
     td = trade_date or _beijing_now().date().isoformat()
     ctx = collect_shared_brief_context(db_path=db_path, ref_date=td)
     ms = ctx["market_state"]
 
-    overnight_markets = fetch_tencent_quotes(OVERNIGHT_TENCENT_SPECS) if enable_live_network else []
+    data_degraded = False
+    degraded_reason = ""
     if enable_live_network:
-        # Put A50 first after US/HK China proxies, then Gold & CNH
-        sina_macros = fetch_sina_global_macros()
-        a50_items = [x for x in sina_macros if x.get("symbol") == "CHA50.SGX"]
-        other_macros = [x for x in sina_macros if x.get("symbol") != "CHA50.SGX"]
-        overnight_markets = a50_items + overnight_markets + other_macros
+        overnight_markets, data_degraded, degraded_reason = fetch_overnight_markets_via_datahub(
+            db_path=db_path, datahub_client=datahub_client
+        )
+        overnight_news = fetch_overnight_news(limit=5, datahub_client=datahub_client)
+        today_calendar = fetch_today_calendar_summary(
+            td, datahub_client=datahub_client, db_path=db_path
+        )
+    else:
+        overnight_markets = []
+        overnight_news = []
+        today_calendar = {"macro": [], "themes": [], "corporate": []}
+
     overnight_markets.extend(_query_overnight_yields(db_path))
-    overnight_news = fetch_overnight_news(limit=5) if enable_live_network else []
-    today_calendar = (
-        fetch_today_calendar_summary(td) if enable_live_network else {"macro": [], "corporate": []}
-    )
 
     opening_discipline = compose_action_discipline(
         ms,
@@ -2795,6 +3031,8 @@ def generate_pre_market_brief(
         "trade_date": td,
         "as_of_date": str(ms.get("as_of_date") or td),
         "generated_at": now,
+        "data_degraded": data_degraded,
+        "degraded_reason": degraded_reason,
         "opening_discipline": opening_discipline,
         "overnight_markets": overnight_markets,
         "overnight_news": overnight_news,
@@ -2818,33 +3056,42 @@ def generate_pre_market_brief(
 def generate_midday_brief(
     *,
     db_path: Path = DB_PATH,
+    output_dir: Path | None = None,
     enable_live_network: bool = True,
+    datahub_client: Any = None,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Generate structured + Feishu Card 2.0 midday pulse & live stop-loss check."""
+    """Generate structured + Feishu Card 2.0 midday pulse & live stop-loss check via DataHub."""
     now = utc_now_iso()
     bj_now = _beijing_now().strftime("%Y-%m-%d %H:%M")
 
-    # Fetch live quotes for broad indices and open positions
-    indices = fetch_tencent_quotes(MIDDAY_TENCENT_SPECS) if enable_live_network else []
-    pulse, top_sec, bot_sec = fetch_midday_pulse() if enable_live_network else ({}, [], [])
+    data_degraded = False
+    degraded_reasons: list[str] = []
+    if enable_live_network:
+        indices, pulse, top_sec, bot_sec, mid_deg, mid_reason = fetch_midday_pulse_via_datahub(
+            db_path=db_path, datahub_client=datahub_client
+        )
+        if mid_deg:
+            data_degraded = True
+            if mid_reason:
+                degraded_reasons.append(mid_reason)
+    else:
+        indices, pulse, top_sec, bot_sec = [], {}, [], []
 
     live_pos_quotes: dict[str, dict[str, Any]] = {}
     if enable_live_network and db_path.is_file():
         with connect_research(db_path=db_path, readonly=True) as conn:
             port_raw = _query_portfolio_check(conn)
-        pos_codes: list[tuple[str, str]] = []
-        sym_lookup: dict[str, str] = {}
-        for p in port_raw.get("positions") or []:
-            sym = str(p["symbol"])
-            code, _, exch = sym.partition(".")
-            tc = f"{exch.lower()}{code}" if exch else sym.lower()
-            pos_codes.append((tc, str(p.get("name") or sym)))
-            sym_lookup[tc] = sym
-        for q in fetch_tencent_quotes(tuple(pos_codes)):
-            orig = sym_lookup.get(q["symbol"])
-            if orig:
-                live_pos_quotes[orig] = q
+        pos_syms = [str(p["symbol"]) for p in (port_raw.get("positions") or []) if p.get("symbol")]
+        if pos_syms:
+            q_map, q_deg, q_reason = fetch_stock_quotes_via_datahub(
+                pos_syms, db_path=db_path, datahub_client=datahub_client
+            )
+            live_pos_quotes.update(q_map)
+            if q_deg:
+                data_degraded = True
+                if q_reason:
+                    degraded_reasons.append(q_reason)
 
     ctx = collect_shared_brief_context(db_path=db_path, live_quotes=live_pos_quotes)
     ms = ctx["market_state"]
@@ -2857,7 +3104,9 @@ def generate_midday_brief(
                     row = conn.execute("""
                         SELECT
                             SUM(CASE WHEN pct_chg > 0 THEN 1 ELSE 0 END) AS up_c,
-                            SUM(CASE WHEN pct_chg < 0 THEN 1 ELSE 0 END) AS dn_c
+                            SUM(CASE WHEN pct_chg < 0 THEN 1 ELSE 0 END) AS dn_c,
+                            SUM(CASE WHEN pct_chg >= 9.5 THEN 1 ELSE 0 END) AS lu_c,
+                            SUM(CASE WHEN pct_chg <= -9.5 THEN 1 ELSE 0 END) AS ld_c
                         FROM bars_daily_raw
                         WHERE asset_type = 'stock'
                           AND trade_date = (SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = 'stock')
@@ -2865,6 +3114,8 @@ def generate_midday_brief(
                     if row and row[0] is not None:
                         pulse["up_count"] = int(row[0])
                         pulse["down_count"] = int(row[1] or 0)
+                        pulse.setdefault("limit_up_count", int(row[2] or 0))
+                        pulse.setdefault("limit_down_count", int(row[3] or 0))
         except sqlite3.Error as exc:
             log.debug("midday_breadth_fallback_failed error=%s", exc)
     afternoon_discipline = compose_action_discipline(ms)
@@ -2882,15 +3133,14 @@ def generate_midday_brief(
     if mid_idx_parts:
         nar_mid["live_lead"] = " / ".join(mid_idx_parts)
 
-    # Dedicated midday structure purely from live session data (never leak yesterday's sector text)
     mid_struct_parts: list[str] = []
     if top_sec or bot_sec:
         up_s = "、".join(x["name"] for x in top_sec[:3])
         dn_s = "、".join(x["name"] for x in bot_sec[:2])
         if up_s and dn_s:
-            mid_struct_parts.append(f"实时领涨集中在{up_s}，{dn_s}承压走弱")
+            mid_struct_parts.append(f"早盘领涨集中在{up_s}，{dn_s}承压走弱")
         elif up_s:
-            mid_struct_parts.append(f"实时领涨集中在{up_s}")
+            mid_struct_parts.append(f"早盘领涨集中在{up_s}")
     up_c = pulse.get("up_count")
     dn_c = pulse.get("down_count")
     if up_c is not None and dn_c is not None:
@@ -2910,17 +3160,119 @@ def generate_midday_brief(
         "brief_type": "midday",
         "as_of_time": bj_now,
         "generated_at": now,
+        "data_degraded": data_degraded,
+        "degraded_reason": "；".join(dict.fromkeys(degraded_reasons)),
         "indices": indices,
         "market_pulse": pulse,
         "sectors_top5": top_sec,
         "sectors_bottom5": bot_sec,
-        "hot_themes": ctx["hot_themes"],
-        "style_rotation_top5": ctx["style_rotation_top5"],
         "dual_profiles": ctx["dual_profiles"],
+        "default_mandate_id": ctx.get("default_mandate_id"),
+        "default_mandate_name": ctx.get("default_mandate_name"),
+        "default_mandate_equity_cap": ctx.get("default_mandate_equity_cap"),
         "afternoon_discipline": afternoon_discipline,
         "portfolio_check": ctx["portfolio_check"],
         "market_state": ms,
         "narrative": nar_mid,
     }
+    if output_dir is not None:
+        verify_workdisk_identity(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        out_path = output_dir / f"midday-brief-{bj_now[:10]}.json"
+        out_path.write_text(json.dumps(brief, ensure_ascii=False, indent=2), encoding="utf-8")
+        brief["written_file"] = str(out_path)
     brief["feishu_card"] = build_midday_card(brief, cockpit_url=cockpit_url)
     return brief
+
+
+def generate_live_portfolio_brief(
+    *,
+    db_path: Path = DB_PATH,
+    enable_live_network: bool = True,
+    datahub_client: Any = None,
+    cockpit_url: str = DEFAULT_COCKPIT_URL,
+) -> dict[str, Any]:
+    """Generate Topic 2 Live Portfolio P&L & Stop-Loss Safety Cushion payload & Feishu Card.
+
+    Used by both trading-day `14:30` automated push (silent skip when 0 open positions)
+    and `/rwb positions` / `positions` button callback.
+    """
+    now = utc_now_iso()
+    bj_now = _beijing_now().strftime("%Y-%m-%d %H:%M")
+    if not db_path.is_file():
+        card = build_journal_list_card(
+            [],
+            degraded=False,
+            as_of_time=bj_now,
+            cockpit_url=cockpit_url,
+        )
+        return {
+            "available": False,
+            "open_count": 0,
+            "portfolio": {"open_positions": [], "closed_trades": [], "summary": {"open_count": 0}},
+            "feishu_card": card,
+            "as_of_time": bj_now,
+            "generated_at": now,
+        }
+
+    # First pass to identify open symbols
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        raw_port = _query_portfolio_check(conn)
+        open_syms = [str(p["symbol"]) for p in (raw_port.get("positions") or []) if p.get("symbol")]
+
+    live_quotes: dict[str, dict[str, Any]] = {}
+    degraded = False
+    degraded_reason = ""
+    if enable_live_network and open_syms:
+        live_quotes, degraded, degraded_reason = fetch_stock_quotes_via_datahub(
+            open_syms, db_path=db_path, datahub_client=datahub_client
+        )
+
+    ctx = collect_shared_brief_context(db_path=db_path, live_quotes=live_quotes)
+    port = ctx.get("portfolio_check") or {}
+    open_positions = port.get("open_positions") or port.get("positions") or []
+    closed_trades = port.get("closed_trades") or []
+
+    mandate_reconcile: dict[str, Any] | None = None
+    default_mandate_id = str(ctx.get("default_mandate_id") or "equity_mixed")
+    default_mandate_name = str(ctx.get("default_mandate_name") or "")
+    target_eq = _f(ctx.get("default_mandate_equity_cap"))
+    try:
+        from research_engine.ops.portfolio_mandates import evaluate_mandate
+
+        m_eval = evaluate_mandate(default_mandate_id, db_path=db_path, holdings=open_positions)
+        if m_eval.get("available"):
+            default_mandate_name = str(m_eval.get("short_name") or m_eval.get("name") or "")
+            target_eq = _f(m_eval.get("equity_cap_pct"))
+            mandate_reconcile = m_eval.get("holdings_deviation")
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("live_portfolio_mandate_reconcile_failed error=%s", exc)
+
+    card = build_journal_list_card(
+        portfolio=port,
+        closed_trades=closed_trades,
+        risk_events=ctx.get("personal_risk_events"),
+        mandate_reconcile=mandate_reconcile,
+        default_mandate_name=default_mandate_name,
+        target_equity_cap=target_eq,
+        degraded=degraded,
+        degraded_reason=degraded_reason,
+        as_of_time=bj_now,
+        cockpit_url=cockpit_url,
+    )
+    return {
+        "available": True,
+        "open_count": len(open_positions),
+        "closed_count": len(closed_trades),
+        "data_degraded": degraded,
+        "degraded_reason": degraded_reason,
+        "portfolio": port,
+        "mandate_reconcile": mandate_reconcile,
+        "default_mandate_id": default_mandate_id,
+        "default_mandate_name": default_mandate_name,
+        "as_of_time": bj_now,
+        "generated_at": now,
+        "feishu_card": card,
+    }

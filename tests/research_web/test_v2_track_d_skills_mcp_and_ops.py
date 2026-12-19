@@ -444,16 +444,18 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert wk["status"] == "OK"
     assert validate_feishu_card_payload(wk["feishu_card"])["valid"] is True
 
-    # 5. Extended launchd templates include pre-market (08:30), midday (11:35), post-close (17:15), weekly (Sun 19:30)
+    # 5. Extended launchd templates include pre-market (08:30), midday (11:35), portfolio-1430 (14:30), post-close (17:15), weekly (Sun 19:30)
     ext_dir = tmp_path / "launchd_ext"
     ext_res = render_launchd_plist_templates(ext_dir, include_extended_briefs=True)
-    assert len(ext_res["templates_written"]) == 6
+    assert len(ext_res["templates_written"]) == 7
     by_label = {
         plistlib.loads(Path(p).read_bytes())["Label"]: plistlib.loads(Path(p).read_bytes())
         for p in ext_res["templates_written"]
     }
     assert by_label["com.rwb.pit-lake.pre-market"]["StartCalendarInterval"][0]["Hour"] == 8
     assert by_label["com.rwb.pit-lake.midday-brief"]["StartCalendarInterval"][0]["Minute"] == 35
+    assert by_label["com.rwb.pit-lake.portfolio-1430"]["StartCalendarInterval"][0]["Hour"] == 14
+    assert by_label["com.rwb.pit-lake.portfolio-1430"]["StartCalendarInterval"][0]["Minute"] == 30
     assert by_label["com.rwb.pit-lake.daily-post-close"]["StartCalendarInterval"][0]["Hour"] == 17
     assert by_label["com.rwb.pit-lake.daily-post-close"]["StartCalendarInterval"][0]["Minute"] == 15
     assert by_label["com.rwb.pit-lake.weekly-brief"]["StartCalendarInterval"] == {
@@ -564,3 +566,548 @@ def test_stock_diagnosis_card_renders_pit_schema_and_radar() -> None:
     weak_raw = json.dumps(weak_card, ensure_ascii=False)
     assert "弱势回避 · 观望为主" in weak_raw
     assert "#64748B" in weak_raw
+
+
+def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_guard(
+    tmp_path: Path,
+) -> None:
+    from research_engine.ops.feishu_cards import (
+        CARD_THEME,
+        MAX_CARD_UTF8_BYTES,
+        build_command_hub_card,
+        build_daily_post_close_card,
+        build_index_diagnosis_card,
+        build_intraday_alert_card,
+        build_journal_list_card,
+        build_mandate_allocation_card,
+        build_midday_card,
+        build_pre_market_card,
+        build_research_intake_card,
+        build_sector_diagnosis_card,
+        build_trade_receipt_card,
+        build_watchlist_radar_card,
+        build_weekly_allocation_card,
+        validate_feishu_card_payload,
+    )
+    from research_engine.ops.market_briefs import (
+        generate_midday_brief,
+        generate_pre_market_brief,
+    )
+    from scripts.pit_lake_schedule import run_portfolio_1430
+
+    assert MAX_CARD_UTF8_BYTES == 26_000
+    assert CARD_THEME["semantic"]["strong_red"]["hex"] == "#EF4444"
+    assert CARD_THEME["semantic"]["warn_amber"]["hex"] == "#F59E0B"
+    assert CARD_THEME["semantic"]["neutral_cyan"]["hex"] == "#38BDF8"
+    assert CARD_THEME["semantic"]["weak_slate"]["hex"] == "#64748B"
+    assert CARD_THEME["semantic"]["veto_crimson"]["hex"] == "#DC2626"
+    assert CARD_THEME["chart"]["label_line_width"] == 0
+
+    def _assert_card_strict(card: dict) -> str:
+        res = validate_feishu_card_payload(card)
+        assert res["valid"] is True, res
+        assert res["utf8_bytes"] <= 26_000
+        assert res["table_count"] <= 5
+        assert res["max_buttons_in_row"] <= 3
+        raw = json.dumps(card, ensure_ascii=False)
+        assert "range_chop" not in raw
+        assert "bull_main_wave" not in raw
+        return raw
+
+    # 1. Pre-market card: slimmed (no LHB / hot-themes), closed-market badge & degraded banner
+    pre_raw = _assert_card_strict(
+        build_pre_market_card(
+            {
+                "trade_date": "2026-12-19",
+                "data_degraded": True,
+                "degraded_reason": "DataHub 8088 维护中",
+                "market_state": {
+                    "regime": "range_chop",
+                    "as_of_date": "2026-12-18",
+                    "trend_score": 48.0,
+                },
+                "overnight_markets": [
+                    {
+                        "symbol": "CHA50.SGX",
+                        "name": "富时A50期指",
+                        "price": 13500.0,
+                        "pct_chg": 0.65,
+                        "as_of": "2026-12-19",
+                    },
+                    {
+                        "symbol": "IXIC.US",
+                        "name": "纳斯达克",
+                        "price": 19500.0,
+                        "pct_chg": 0.42,
+                        "as_of": "2026-12-18",
+                    },
+                ],
+                "overnight_news": [{"tag": "科技AI", "title": "海外算力需求持续超预期"}],
+                "today_calendar": {
+                    "themes": ["12-20  人工智能峰会"],
+                    "macro": ["12-20  中国 LPR 报价"],
+                },
+                "capital_flow": {
+                    "margin": {
+                        "available": True,
+                        "as_of_date": "2026-12-18",
+                        "balance_bn": 18500.0,
+                        "change_bn": 32.5,
+                    }
+                },
+                "portfolio_check": {"positions": []},
+            }
+        )
+    )
+    assert "数据降级" in pre_raw
+    assert "休市·12-18" in pre_raw
+    assert "全量龙虎榜" not in pre_raw
+
+    # 2. Midday card: 100% live morning data + diverging bar chart
+    mid_raw = _assert_card_strict(
+        build_midday_card(
+            {
+                "as_of_time": "2026-12-19 11:35",
+                "market_pulse": {
+                    "up_count": 3200,
+                    "down_count": 1800,
+                    "amount_bn": 8200.0,
+                    "estimated_full_day_bn": 14350.0,
+                    "limit_up_count": 52,
+                    "limit_down_count": 4,
+                },
+                "indices": [
+                    {"symbol": "000001.SH", "name": "上证指数", "price": 3420.5, "pct_chg": 0.48},
+                    {"symbol": "000680.SH", "name": "科创综指", "price": 1150.2, "pct_chg": 1.35},
+                ],
+                "sectors_top5": [
+                    {"name": "通信", "pct_chg": 2.8},
+                    {"name": "电子", "pct_chg": 1.9},
+                    {"name": "计算机", "pct_chg": 1.4},
+                ],
+                "sectors_bottom5": [
+                    {"name": "煤炭", "pct_chg": -1.2},
+                    {"name": "银行", "pct_chg": -0.8},
+                ],
+                "afternoon_discipline": "早盘温和放量，沿均线低吸不追高。",
+                "portfolio_check": {"positions": []},
+            }
+        )
+    )
+    assert "早盘行业强弱分化" in mid_raw
+    assert "#EF4444" in mid_raw and "#10B981" in mid_raw
+    assert '"lineWidth": 0' in mid_raw
+    assert "涨停热点主线" not in mid_raw
+
+    # 3. Post-close card: refresh_tier fixed to daily_post_close
+    post_raw = _assert_card_strict(
+        build_daily_post_close_card(
+            {
+                "as_of_date": "2026-12-18",
+                "market_state": {
+                    "regime": "rebound_rotation",
+                    "trend_score": 56.0,
+                    "fan_rotation_speed": 60.0,
+                },
+                "dual_profiles": {
+                    "aggressive": {"equity_pct": 65.0},
+                    "balanced": {"equity_pct": 45.0},
+                },
+                "portfolio_check": {"positions": []},
+            }
+        )
+    )
+    assert '"tier": "daily_post_close"' in post_raw
+    assert '"tier": "post_close"' not in post_raw
+
+    # 4. Weekly card with 7-Mandate Switchboard + 2x2 pinned buttons (< 20 KB)
+    wk_card = build_weekly_allocation_card(
+        {
+            "as_of_date": "2026-12-18",
+            "market_state": {"regime": "range_chop", "trend_score": 52.0},
+            "dual_profiles": {
+                "aggressive": {
+                    "equity_pct": 55.0,
+                    "bond_pct": 25.0,
+                    "gold_pct": 10.0,
+                    "cash_pct": 10.0,
+                    "risk_multiplier": 1.0,
+                    "cash_and_shield_weight": 0.45,
+                },
+                "balanced": {
+                    "equity_pct": 38.0,
+                    "bond_pct": 37.0,
+                    "gold_pct": 15.0,
+                    "cash_pct": 10.0,
+                    "risk_multiplier": 0.7,
+                    "cash_and_shield_weight": 0.62,
+                },
+            },
+            "seven_mandates": {
+                "default_mandate_id": "equity_mixed",
+                "matrix_rows": [
+                    {
+                        "mandate_id": "macro_tactical",
+                        "short_name": "大类战术",
+                        "group_zh": "跨资产",
+                        "allocation_summary": "股45/债30/金15/现10",
+                        "rebalance_direction": "加仓权益 +5%",
+                        "wind_light": {"label": "顺风", "text_color": "red"},
+                    },
+                    {
+                        "mandate_id": "all_weather",
+                        "short_name": "全天候",
+                        "group_zh": "跨资产",
+                        "allocation_summary": "股25/债45/金20/现10",
+                        "rebalance_direction": "维持",
+                        "wind_light": {"label": "中性", "text_color": "blue"},
+                    },
+                ],
+                "pinned_mandates": [
+                    {"mandate_id": "macro_tactical", "short_name": "大类战术"},
+                    {"mandate_id": "global_multi_asset", "short_name": "全球配置"},
+                    {"mandate_id": "all_weather", "short_name": "全天候"},
+                    {"mandate_id": "sector_rotation", "short_name": "行业轮动"},
+                ],
+            },
+            "decay_meta_consistency": {"verified": True},
+            "portfolio_check": {"positions": []},
+        }
+    )
+    wk_raw = _assert_card_strict(wk_card)
+    assert "CIO 7 大标准模型组合总控台" in wk_raw
+    assert '"rwb_action": "mandate"' in wk_raw
+    assert len(wk_raw.encode("utf-8")) < 20_000
+
+    # 5. Live Portfolio Card (empty + active)
+    empty_port_raw = _assert_card_strict(build_journal_list_card([]))
+    assert "当前空仓（安全 100%）" in empty_port_raw
+    active_port_raw = _assert_card_strict(
+        build_journal_list_card(
+            portfolio={
+                "open_positions": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "avg_cost": 120.0,
+                        "current_price": 128.4,
+                        "day_change_pct": 1.8,
+                        "unrealized_pnl_pct": 7.0,
+                        "stop_loss_price": 112.0,
+                        "stop_cushion_pct": 14.64,
+                        "risk_light": "green",
+                        "sizing_label": "实盘股数",
+                    }
+                ],
+                "closed_trades": [
+                    {
+                        "symbol": "600519.SH",
+                        "name": "贵州茅台",
+                        "avg_cost": 1480.0,
+                        "sell_price": 1560.0,
+                        "realized_pnl_pct": 5.41,
+                        "close_date": "2026-12-10",
+                    }
+                ],
+                "summary": {
+                    "open_count": 1,
+                    "closed_count": 1,
+                    "equal_weight_mode": False,
+                    "portfolio_pnl_pct": 7.0,
+                    "today_pnl_pct": 1.8,
+                    "min_stop_cushion_pct": 14.64,
+                    "worst_risk_light": "green",
+                    "concentration_warnings": [],
+                },
+            }
+        )
+    )
+    assert "中际旭创" in active_port_raw and "历史已平仓记录" in active_port_raw
+
+    # 6. Intraday Alert Card (2-tier: hard red & near orange)
+    hard_alert_raw = _assert_card_strict(
+        build_intraday_alert_card(
+            {
+                "checked_positions": 2,
+                "executed_at": "2026-12-19T10:30:00Z",
+                "alerts": [
+                    {
+                        "type": "STOP_LOSS_BREACHED",
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "close": 106.5,
+                        "avg_cost": 120.0,
+                        "stop_loss_price": 108.0,
+                    }
+                ],
+            }
+        )
+    )
+    assert '"template": "red"' in hard_alert_raw and "严禁向下摊平" in hard_alert_raw
+    near_alert_raw = _assert_card_strict(
+        build_intraday_alert_card(
+            {
+                "checked_positions": 2,
+                "executed_at": "2026-12-19T10:30:00Z",
+                "alerts": [
+                    {
+                        "type": "STOP_LOSS_NEAR",
+                        "symbol": "600519.SH",
+                        "name": "贵州茅台",
+                        "close": 1470.0,
+                        "stop_loss_price": 1450.0,
+                        "cushion_pct": 1.38,
+                    }
+                ],
+            }
+        )
+    )
+    assert '"template": "orange"' in near_alert_raw
+
+    # 7. Native Index, SW1 Sector, Mixed Watchlist (empty + populated), Mandate Diff, Intake, Hub & Receipt
+    idx_raw = _assert_card_strict(
+        build_index_diagnosis_card(
+            {
+                "available": True,
+                "symbol": "000680.SH",
+                "name": "科创综指",
+                "asset_type": "index",
+                "as_of_date": "2026-12-18",
+                "close": 1152.3,
+                "pct_chg_1d": 1.25,
+                "ret_20d_pct": 6.4,
+                "ret_60d_pct": 14.2,
+                "rating": "偏多跟踪 · 回踩低吸",
+                "short_tag": "回踩低吸",
+                "price_ladder": {
+                    "boll_upper": 1210.0,
+                    "ma20": 1120.0,
+                    "boll_lower": 1055.0,
+                    "ma60": 1030.0,
+                },
+                "series_60d": [
+                    {"date": f"2026-11-{i+1:02d}", "close": 1080.0 + i * 3} for i in range(12)
+                ],
+                "top_constituents": [
+                    {
+                        "symbol": "688981.SH",
+                        "name": "中芯国际",
+                        "weight_pct": 4.2,
+                        "pct_chg_1d": 2.1,
+                    }
+                ],
+                "tracking_footnote": "科创综指 ETF（高流动性场内跟踪工具）",
+            }
+        )
+    )
+    assert "科创综指" in idx_raw and "场内参考工具" in idx_raw
+
+    sec_raw = _assert_card_strict(
+        build_sector_diagnosis_card(
+            {
+                "available": True,
+                "index_code": "801770.SI",
+                "sector_name": "通信",
+                "as_of_date": "2026-12-18",
+                "ret_20d_pct": 8.2,
+                "ret_60d_pct": 19.5,
+                "crowding_label": "拥挤中性",
+                "cycle_stage": "景气上行期",
+                "top_leaders": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "close": 134.0,
+                        "ret_20d_pct": 12.1,
+                        "resonance_score": 78,
+                        "ref_stop_loss": 118.0,
+                    }
+                ],
+            }
+        )
+    )
+    assert "申万通信" in sec_raw and "中际旭创" in sec_raw
+
+    wl_empty_raw = _assert_card_strict(build_watchlist_radar_card({"is_empty": True, "items": []}))
+    assert (
+        "一键加入 科创综指" in wl_empty_raw
+        and "一键加入 恒生科技" in wl_empty_raw
+        and "一键加入 纳斯达克" in wl_empty_raw
+    )
+    wl_full_raw = _assert_card_strict(
+        build_watchlist_radar_card(
+            {
+                "is_empty": False,
+                "total_count": 2,
+                "buy_zone_count": 1,
+                "alert_count": 0,
+                "items": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "asset_type": "stock",
+                        "price": 122.0,
+                        "pct_chg_1d": -1.2,
+                        "score": 76,
+                        "short_tag": "逢低可买",
+                        "buy_zone_triggered": True,
+                        "buy_zone_reason": "回踩MA20",
+                    },
+                    {
+                        "symbol": "000680.SH",
+                        "name": "科创综指",
+                        "asset_type": "index",
+                        "price": 1152.3,
+                        "pct_chg_1d": 1.25,
+                        "score": 68,
+                        "short_tag": "偏多跟踪",
+                        "dist_to_ma20_pct": 2.9,
+                    },
+                ],
+            }
+        )
+    )
+    assert "可买区" in wl_full_raw
+
+    mandate_raw = _assert_card_strict(
+        build_mandate_allocation_card(
+            {
+                "available": True,
+                "mandate_id": "all_weather",
+                "name": "全天候风险平价组合",
+                "short_name": "全天候",
+                "group_zh": "跨资产大类",
+                "as_of_date": "2026-12-18",
+                "regime_zh": "箱体震荡",
+                "asset_class_weights": {"equity": 25.0, "bond": 45.0, "gold": 20.0, "cash": 10.0},
+                "weights": [
+                    {"symbol": "CN_BOND_10Y", "name": "10Y国债", "weight_pct": 45.0},
+                    {"symbol": "000300.SH", "name": "沪深300", "weight_pct": 25.0},
+                    {"symbol": "GC.CMX", "name": "COMEX黄金", "weight_pct": 20.0},
+                    {"symbol": "CASH_CNY", "name": "现金", "weight_pct": 10.0},
+                ],
+                "rebalance_diff": {
+                    "summary_direction": "结构换仓",
+                    "one_way_turnover_pct": 4.0,
+                    "items": [
+                        {
+                            "symbol": "GC.CMX",
+                            "name": "COMEX黄金",
+                            "prev_weight_pct": 16.0,
+                            "curr_weight_pct": 20.0,
+                            "delta_pct": 4.0,
+                            "action": "加仓",
+                        }
+                    ],
+                },
+                "kill_switch": {
+                    "triggered": False,
+                    "rule": "股债金同步回撤>8%切现金",
+                    "reason": "常态运行",
+                },
+                "diagnosable_underlyings": [
+                    {"symbol": "000300.SH", "name": "沪深300", "asset_type": "index"}
+                ],
+            },
+            is_default=True,
+        )
+    )
+    assert "全天候风险平价组合" in mandate_raw and "加仓 +4.0%" in mandate_raw
+
+    intake_raw = _assert_card_strict(
+        build_research_intake_card(
+            {
+                "intake_kind": "pdf",
+                "filename": "optical_800g.pdf",
+                "report": {
+                    "scanned_files": 1,
+                    "ingested_files": 1,
+                    "total_atoms": 6,
+                    "touched_nodes": ["ind_sw1_communications"],
+                },
+                "key_points": ["北美云厂商资本开支持续上修", "800G/1.6T 光模块放量"],
+                "linked_symbols": [{"symbol": "300308.SZ", "name": "中际旭创"}],
+            }
+        )
+    )
+    assert "optical_800g.pdf" in intake_raw and "中际旭创" in intake_raw
+
+    hub_raw = _assert_card_strict(
+        build_command_hub_card(
+            default_mandate_name="全天候", open_positions_count=2, watchlist_count=5
+        )
+    )
+    assert "盘前早参" in hub_raw and "自选雷达" in hub_raw
+
+    for act in ("buy", "stop", "sell"):
+        _assert_card_strict(
+            build_trade_receipt_card(
+                {
+                    "action": act,
+                    "symbol": "300308.SZ",
+                    "name": "中际旭创",
+                    "price": 128.0,
+                    "shares": 100,
+                    "stop_loss_price": 115.0,
+                    "old_stop_loss_price": 108.0,
+                    "avg_cost": 120.0,
+                    "realized_pnl_pct": 6.67,
+                    "entry_id": "tdj_test",
+                }
+            )
+        )
+
+    # 8. Trading-day 14:30 scheduler: pushes when open positions exist, silently skips when 0 open positions
+    lake = _create_mini_pit_lake(tmp_path)
+    db_path = lake / "lake" / "research.sqlite3"
+    p1430_active = run_portfolio_1430(db_path=db_path, dry_run=True)
+    assert p1430_active["status"] == "OK" and p1430_active["should_push"] is True
+    assert validate_feishu_card_payload(p1430_active["feishu_card"])["valid"] is True
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM trade_decision_journal")
+        conn.commit()
+    p1430_empty = run_portfolio_1430(db_path=db_path, dry_run=True)
+    assert p1430_empty["status"] == "SKIPPED_NO_OPEN_POSITIONS"
+    assert p1430_empty["should_push"] is False
+    assert p1430_empty["feishu_card"] is None
+
+    # 9. Degraded DataHub failure test (NEVER falls back to raw external urllib)
+    class _FailingDataHubClient:
+        def execute_tool_sync(self, tool_name, arguments=None, **kwargs):
+            return {
+                "ok": False,
+                "degraded": True,
+                "source_tool": tool_name,
+                "rows": [],
+                "error": "connection_refused",
+            }
+
+        def execute_many_sync(self, calls, **kwargs):
+            return {
+                c.get("key", c["tool_name"]): {
+                    "ok": False,
+                    "degraded": True,
+                    "source_tool": c["tool_name"],
+                    "rows": [],
+                    "error": "connection_refused",
+                }
+                for c in calls
+            }
+
+    deg_pre = generate_pre_market_brief(
+        db_path=db_path,
+        trade_date="2026-12-19",
+        enable_live_network=True,
+        datahub_client=_FailingDataHubClient(),
+    )
+    assert deg_pre["data_degraded"] is True
+    assert "数据降级" in json.dumps(deg_pre["feishu_card"], ensure_ascii=False)
+
+    deg_mid = generate_midday_brief(
+        db_path=db_path,
+        enable_live_network=True,
+        datahub_client=_FailingDataHubClient(),
+    )
+    assert deg_mid["data_degraded"] is True
+    assert "数据降级" in json.dumps(deg_mid["feishu_card"], ensure_ascii=False)

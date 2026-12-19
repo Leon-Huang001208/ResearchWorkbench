@@ -43,6 +43,7 @@ from research_engine.ops.decay_monitor import (
 from research_engine.ops.feishu_cards import build_intraday_alert_card
 from research_engine.ops.market_briefs import (
     generate_daily_post_close_brief,
+    generate_live_portfolio_brief,
     generate_midday_brief,
     generate_pre_market_brief,
     is_a_share_trading_day,
@@ -107,6 +108,15 @@ def run_intraday_l0(
             checked_positions += 1
             sym = str(row["symbol"])
             stop_px = row["stop_loss_price"]
+            name = sym
+            try:
+                nrow = conn.execute(
+                    "SELECT name FROM dim_assets WHERE symbol = ? LIMIT 1", (sym,)
+                ).fetchone()
+                if nrow and nrow[0]:
+                    name = str(nrow[0])
+            except sqlite3.Error:
+                pass
             bar = conn.execute(
                 """
                 SELECT trade_date, close, low
@@ -136,8 +146,10 @@ def run_intraday_l0(
                 alerts.append(
                     {
                         "severity": "CRITICAL",
+                        "alert_level": "hard_stop",
                         "type": "VETO_TRIGGERED",
                         "symbol": sym,
+                        "name": name,
                         "trade_date": str(veto["trade_date"]),
                         "detail": veto["veto_reasons_json"],
                     }
@@ -145,31 +157,61 @@ def run_intraday_l0(
             if bar is not None and stop_px is not None:
                 close_px = float(bar["close"])
                 stop_val = float(stop_px)
+                cush_pct = round((close_px / stop_val - 1.0) * 100.0, 2) if stop_val > 0 else None
                 if close_px <= stop_val:
                     alerts.append(
                         {
                             "severity": "HIGH",
+                            "alert_level": "hard_stop",
                             "type": "STOP_LOSS_BREACHED",
                             "symbol": sym,
+                            "name": name,
                             "trade_date": str(bar["trade_date"]),
                             "close": close_px,
                             "stop_loss_price": stop_val,
+                            "cushion_pct": cush_pct,
+                            "drawdown_pct": cush_pct,
                         }
                     )
-                elif stop_val > 0 and ((close_px / stop_val - 1.0) * 100.0) < 2.0:
+                elif cush_pct is not None and cush_pct < 3.0:
                     alerts.append(
                         {
                             "severity": "MEDIUM",
+                            "alert_level": "near_stop",
                             "type": "STOP_LOSS_NEAR",
                             "symbol": sym,
+                            "name": name,
                             "trade_date": str(bar["trade_date"]),
                             "close": close_px,
                             "stop_loss_price": stop_val,
-                            "cushion_pct": round((close_px / stop_val - 1.0) * 100.0, 2),
+                            "cushion_pct": cush_pct,
+                            "drawdown_pct": cush_pct,
                         }
                     )
     finally:
         conn.close()
+
+    # Apply 60-minute anti-spam cooldown when personal_state is available
+    suppressed_alerts: list[dict[str, Any]] = []
+    emitted_alerts = alerts
+    if alerts:
+        try:
+            from research_engine.ops.personal_state import filter_intraday_alerts_with_cooldown
+
+            cd_res = filter_intraday_alerts_with_cooldown(
+                alerts,
+                db_path=db_path,
+                cooldown_minutes=60,
+                drawdown_bypass_pct=2.0,
+                record_sent=not dry_run,
+            )
+            if isinstance(cd_res, dict) and isinstance(cd_res.get("emit"), list):
+                emitted_alerts = cd_res["emit"]
+                suppressed_alerts = list(cd_res.get("suppressed") or [])
+        except ImportError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            log.warning("intraday_cooldown_filter_failed error=%s", exc)
 
     res: dict[str, Any] = {
         "tier": "intraday_l0",
@@ -177,13 +219,85 @@ def run_intraday_l0(
         "dry_run": dry_run,
         "status": "OK",
         "checked_positions": checked_positions,
-        "alert_count": len(alerts),
-        "alerts": alerts,
+        "alert_count": len(emitted_alerts),
+        "suppressed_count": len(suppressed_alerts),
+        "alerts": emitted_alerts,
         "executed_at": utc_now_iso(),
     }
-    if alerts:
+    if emitted_alerts:
         res["feishu_card"] = build_intraday_alert_card(res)
     return res
+
+
+def run_portfolio_1430(
+    *,
+    db_path: Path,
+    dry_run: bool = True,
+    skip_non_trading_day: bool = False,
+    enable_live_network: bool = True,
+    datahub_client: Any = None,
+) -> dict[str, Any]:
+    """Trading-day 14:30 tail-session Live Portfolio P&L & Safety Cushion push (silent skip when empty)."""
+    if (
+        skip_non_trading_day
+        and not dry_run
+        and not is_a_share_trading_day(db_path=db_path, datahub_client=datahub_client)
+    ):
+        return {
+            "tier": "portfolio_1430",
+            "dry_run": dry_run,
+            "status": "SKIPPED_NON_TRADING_DAY",
+            "should_push": False,
+            "open_count": 0,
+            "executed_at": utc_now_iso(),
+        }
+
+    try:
+        from research_engine.ops.personal_state import is_1430_push_enabled
+
+        if not is_1430_push_enabled(db_path=db_path):
+            return {
+                "tier": "portfolio_1430",
+                "dry_run": dry_run,
+                "status": "SKIPPED_DISABLED",
+                "should_push": False,
+                "open_count": 0,
+                "executed_at": utc_now_iso(),
+            }
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("portfolio_1430_pref_check_failed error=%s", exc)
+
+    brief = generate_live_portfolio_brief(
+        db_path=db_path,
+        enable_live_network=enable_live_network and not dry_run,
+        datahub_client=datahub_client,
+    )
+    open_count = int(brief.get("open_count") or 0)
+    if open_count <= 0:
+        return {
+            "tier": "portfolio_1430",
+            "dry_run": dry_run,
+            "status": "SKIPPED_NO_OPEN_POSITIONS",
+            "should_push": False,
+            "open_count": 0,
+            "feishu_card": None,
+            "as_of_time": brief.get("as_of_time"),
+            "executed_at": utc_now_iso(),
+        }
+
+    return {
+        "tier": "portfolio_1430",
+        "dry_run": dry_run,
+        "status": "OK",
+        "should_push": True,
+        "open_count": open_count,
+        "data_degraded": bool(brief.get("data_degraded")),
+        "as_of_time": brief.get("as_of_time"),
+        "feishu_card": brief.get("feishu_card"),
+        "executed_at": utc_now_iso(),
+    }
 
 
 def run_pre_market(
@@ -653,6 +767,27 @@ def render_launchd_plist_templates(
                     },
                 ),
                 (
+                    "com.rwb.pit-lake.portfolio-1430.plist",
+                    {
+                        "Label": "com.rwb.pit-lake.portfolio-1430",
+                        "ProgramArguments": [
+                            python_executable,
+                            script_path,
+                            "--tier",
+                            "portfolio_1430",
+                            "--trading-day-only",
+                        ],
+                        "WorkingDirectory": str(repo_root),
+                        "StartCalendarInterval": [
+                            {"Weekday": wd, "Hour": 14, "Minute": 30} for wd in (1, 2, 3, 4, 5)
+                        ],
+                        "StandardOutPath": f"{logs_dir}/portfolio_1430.out.log",
+                        "StandardErrorPath": f"{logs_dir}/portfolio_1430.err.log",
+                        "RunAtLoad": False,
+                        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+                    },
+                ),
+                (
                     "com.rwb.pit-lake.weekly-brief.plist",
                     {
                         "Label": "com.rwb.pit-lake.weekly-brief",
@@ -705,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "pre_market",
             "midday_brief",
+            "portfolio_1430",
             "intraday_l0",
             "daily_post_close",
             "weekend_dag",
@@ -750,6 +886,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.tier == "midday_brief":
         report["tiers"]["midday_brief"] = run_midday_brief(
+            db_path=db_path,
+            dry_run=effective_dry,
+            skip_non_trading_day=args.trading_day_only,
+        )
+    if args.tier == "portfolio_1430":
+        report["tiers"]["portfolio_1430"] = run_portfolio_1430(
             db_path=db_path,
             dry_run=effective_dry,
             skip_non_trading_day=args.trading_day_only,
