@@ -2207,3 +2207,196 @@ def test_phase2c_bindings_sign_flip_smart_update_and_style_rules(api, tmp_path):
     # Cleanup style rule delete
     del_rule = client.delete(f"/api/research/report-style-rules/{proposed_rule['id']}")
     assert del_rule.status_code == 200 and del_rule.json()["deleted"] is True
+
+
+def test_phase3a_orchestration_depth_collaboration_and_save_as_workflow(api):
+    """Phase 3A: L0-L5 depths, 4-tier capability constraints, mid-run section collaboration & workflow reuse."""
+    client, _, _ = api
+
+    # 1. Create a base fixed report workflow
+    wf_id = "etf-weekly-p3a"
+    created_wf = client.post(
+        "/api/research/report-workflows/quick-create",
+        json={
+            "workflow_id": wf_id,
+            "name": "华安 ETF 周报（3A 编排测试）",
+            "description": "验证研究深度、研究所分工与动态追加协作",
+            "institute_group": "quant",
+            "skill_ids": ["etf-fund-flows"],
+            "datahub_tools": ["get_fund_nav"],
+            "delivery_formats": ["docx", "md"],
+            "publish": True,
+        },
+    )
+    assert created_wf.status_code == 201, created_wf.text
+
+    # 2. Fetch default orchestration config -> 6 depth tiers + 13 institute groups
+    default_orch = client.get(f"/api/research/report-workflows/{wf_id}/orchestration")
+    assert default_orch.status_code == 200
+    body = default_orch.json()
+    assert body["config"]["default_depth"] == "L3"
+    assert body["config"]["gap_policy"] == "fill_gaps_on_demand"
+    assert body["config"]["collaboration_mode"] == "lead_decides"
+    assert len(body["depth_tiers"]) == 6
+    assert len(body["institute_groups"]) == 13
+
+    # 3. Conflict validation: same capability required + disabled in same scope -> 422
+    conflict_resp = client.put(
+        f"/api/research/report-workflows/{wf_id}/orchestration",
+        json={
+            "default_depth": "L3",
+            "gap_policy": "fill_gaps_on_demand",
+            "collaboration_mode": "lead_decides",
+            "capability_constraints": [
+                {"id": "web-search", "kind": "tool", "tier": "required", "scope": "report"},
+                {"id": "web-search", "kind": "tool", "tier": "disabled", "scope": "report"},
+            ],
+        },
+    )
+    assert conflict_resp.status_code == 422
+
+    # 4. Save valid L0-L5 section depths, institute division & 4-tier capability constraints
+    saved_orch = client.put(
+        f"/api/research/report-workflows/{wf_id}/orchestration",
+        json={
+            "default_depth": "L3",
+            "gap_policy": "fill_gaps_on_demand",
+            "section_depths": [
+                {"section_id": "disclaimer", "section_title": "免责声明", "depth": "L0"},
+                {"section_id": "chapter_3", "section_title": "第三章 资金流向分析", "depth": "L3"},
+            ],
+            "collaboration_mode": "fixed_division",
+            "lead_agent": {"name": "codex-lead", "institute_group": "quant"},
+            "section_assignments": [
+                {
+                    "section_id": "chapter_3",
+                    "section_title": "第三章 资金流向分析",
+                    "institute_group": "quant",
+                    "executor": "codex-quant",
+                    "role": "author",
+                }
+            ],
+            "capability_constraints": [
+                {
+                    "id": "excel-contribution-audit",
+                    "kind": "tool",
+                    "tier": "required",
+                    "scope": "report",
+                },
+                {
+                    "id": "etf-fund-flows",
+                    "kind": "skill",
+                    "tier": "recommended",
+                    "scope": "report",
+                },
+                {
+                    "id": "external-web-search",
+                    "kind": "tool",
+                    "tier": "disabled",
+                    "scope": "section",
+                    "section_id": "disclaimer",
+                },
+            ],
+        },
+    )
+    assert saved_orch.status_code == 200, saved_orch.text
+
+    # 5. Dispatch a run & verify brief includes orchestration directives
+    dispatched = client.post(
+        f"/api/research/report-workflows/{wf_id}/dispatch",
+        json={"period_label": "2026-W51", "agent_name": "codex-lead"},
+    )
+    assert dispatched.status_code == 201, dispatched.text
+    run_id = dispatched.json()["run"]["id"]
+
+    brief_resp = client.get(f"/api/research/report-runs/{run_id}/brief")
+    assert brief_resp.status_code == 200
+    brief = brief_resp.json()
+    assert "研究深度、研究所分工与能力约束" in brief["clipboard_prompt"]
+    assert "excel-contribution-audit" in brief["clipboard_prompt"]
+    assert "external-web-search" in brief["clipboard_prompt"]
+    assert brief["orchestration"]["config"]["lead_agent"]["name"] == "codex-lead"
+
+    # 6. Item 18 acceptance scenario: mid-run ad-hoc ask strategy group to review Chapter 3
+    add_collab = client.post(
+        f"/api/research/report-runs/{run_id}/collaborations",
+        json={
+            "section_id": "chapter_3",
+            "section_title": "第三章 资金流向分析",
+            "institute_group": "strategy",
+            "executor": "claude-strategy",
+            "role": "independent_review",
+            "depth": "L5",
+            "instruction": "复核第三章“风险偏好下降”归因，补充反证并说明分歧",
+            "elevate_section_depth": True,
+        },
+    )
+    assert add_collab.status_code == 201, add_collab.text
+    collab_data = add_collab.json()
+    collab_id = collab_data["collaboration"]["id"]
+    assert collab_data["elevated_depths"]["chapter_3"] == "L5"
+    assert len(collab_data["items"]) == 1
+
+    # 7. Record execution evidence, unresolved divergence & partial workbook unavailability
+    upd_collab = client.patch(
+        f"/api/research/report-runs/{run_id}/collaborations/{collab_id}",
+        json={
+            "status": "completed",
+            "actual_executor": "claude-strategy-sonnet",
+            "skills_used": ["flows-positioning-analysis", "expectation-gap-analysis"],
+            "data_sources": ["周报数据.xlsx", "DataHub:get_fund_nav"],
+            "evidence_summary": "宽基净流入+12亿，行业主题净流出-4亿",
+            "conclusion": "行业主题转净流出为主因，不能简单归因于全面风险偏好下降",
+            "divergences": [
+                {
+                    "topic": "宽基与行业主题资金是否发生直接切换",
+                    "viewpoint_a": "金工组认为主要受指数权重股被动申购驱动",
+                    "viewpoint_b": "策略组认为存在主动资金从高估值主题切换至宽基",
+                    "resolved": False,
+                }
+            ],
+            "missing_sources": ["周报补充估值底稿.xlsx"],
+            "affected_objects": [
+                {
+                    "object_id": "word/document.xml:p18",
+                    "label": "行业估值分位对比",
+                    "reason": "底稿暂不可读，已标注受影响数值并保留其余章节进度",
+                }
+            ],
+        },
+    )
+    assert upd_collab.status_code == 200, upd_collab.text
+    upd_body = upd_collab.json()
+    assert upd_body["summary"]["unresolved_divergences"] == 1
+    assert upd_body["summary"]["affected_objects"] == 1
+    assert upd_body["collaboration"]["preserved_other_sections"] is True
+    assert upd_body["collaboration"]["actual_executor"] == "claude-strategy-sonnet"
+
+    # 8. Item 19: Save this run as a reusable production workflow
+    saved_flow = client.post(
+        f"/api/research/report-runs/{run_id}/save-as-workflow",
+        json={
+            "mode": "create_workflow",
+            "workflow_id": "etf-weekly-reusable-v1",
+            "name": "ETF 周报复核复用流程",
+            "publish": True,
+            "include_orchestration": True,
+            "include_steps": True,
+        },
+    )
+    assert saved_flow.status_code == 201, saved_flow.text
+    flow_body = saved_flow.json()
+    assert flow_body["target_workflow_id"] == "etf-weekly-reusable-v1"
+    assert "flows-positioning-analysis" in flow_body["extracted_skills"]
+    # Verify copied orchestration carries elevated L5 depth and strategy independent reviewer
+    copied_orch = client.get(
+        "/api/research/report-workflows/etf-weekly-reusable-v1/orchestration"
+    ).json()
+    assert any(
+        s["section_id"] == "chapter_3" and s["depth"] == "L5"
+        for s in copied_orch["config"]["section_depths"]
+    )
+    assert any(
+        a["institute_group"] == "strategy" and a["independent_review"] is True
+        for a in copied_orch["config"]["section_assignments"]
+    )

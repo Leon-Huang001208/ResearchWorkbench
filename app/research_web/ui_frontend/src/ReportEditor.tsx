@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, SegmentedControl, Select, StateView, StatusBanner } from './components';
 import { ShellIcon } from './icons';
 import { ReportOfficeSync } from './ReportOfficeSync';
+import { RunCollaborationSection } from './ReportOrchestrationPanel';
 import {
   editorScenarioKey,
   editorScenarioLabel,
@@ -756,6 +757,12 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         </section>}
         {!locked && <ReportOfficeSync key={filename} url={url} filename={filename} revisions={history}
           disabled={frozen || !!count} onBusy={setSyncing} onPending={setOfficePending} saved={async updated => { setRun(updated); await read(); setNotice('本机修改已同步'); }} />}
+        <RunCollaborationSection
+          runId={run.id}
+          defaultSectionTitle={current?.group || ''}
+          locked={locked}
+          compact
+        />
         <section className="rwb-stack-sm">
           <h3>审阅与交付</h3>
           {!locked && (run.status === 'awaiting_review' ? <>

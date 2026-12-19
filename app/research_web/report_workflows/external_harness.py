@@ -1063,6 +1063,14 @@ class ExternalHarnessCoordinator:
                     f"通过 RWB MCP 调用以下现役工具获取真实数据并保留口径与时间戳：{', '.join(f'`{t}`' for t in manifest.datahub_tools)}",
                 ]
             )
+        from . import orchestration as _orchestration
+
+        orch_summary = _orchestration.orchestration_summary_for_brief(
+            Path(self.catalog.root).parent,
+            workflow_id,
+            run_row=run_row,
+        )
+        lines.extend(_orchestration.render_orchestration_brief_lines(orch_summary))
         lines.extend(
             [
                 "",
@@ -1120,6 +1128,7 @@ class ExternalHarnessCoordinator:
             },
             "recommended_skills": list(manifest.skill_ids),
             "recommended_datahub_tools": list(manifest.datahub_tools),
+            "orchestration": orch_summary,
             "resources": resources_meta,
             "template_excerpts": template_excerpts,
             "revision_notes": resolved_revision,
