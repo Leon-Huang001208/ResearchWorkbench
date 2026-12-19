@@ -517,6 +517,14 @@ class RuntimePool:
                 if is_primary and os.environ.get("RWB_OPENBB_PYTHON", "").strip()
                 else {}
             ),
+            # Optional operator-owned WorkDisk PIT research lake read-through; primary tenant only.
+            **(
+                {"RWB_LOCAL_DATA_READ_ENABLED": "1"}
+                if is_primary
+                and os.environ.get("RWB_LOCAL_DATA_READ_ENABLED", "").strip().lower()
+                in {"1", "true", "yes", "on"}
+                else {}
+            ),
         }
 
     def _has_enabled_discovery(self, user_id: str) -> bool:
