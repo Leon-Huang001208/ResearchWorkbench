@@ -507,3 +507,61 @@ def test_review_fixes_pit_aliases_dates_bond_ib_and_tool_sources() -> None:
     )
     assert res_fred.status == "snapshot"
     assert [r["observation_date"] for r in res_fred.rows] == ["2026-12-14", "2026-12-15"]
+
+
+def test_providers_fetch_routes_mysql_commodity_spot_to_quant_mysql(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.research_web.datahub import providers, providers_gjresearch, providers_quant_mysql
+
+    called: list[str] = []
+
+    async def fake_gjresearch_fetch(query, *, transport=None, connections=None):
+        called.append(f"gj:{query.source}:{query.parameters.get('asset')}")
+        return Result(provider_id="ext_gjresearch", status="snapshot", rows=[{"asset": "AU9999"}])
+
+    async def fake_quant_mysql_fetch(query, configuration, password):
+        called.append(f"mysql:{query.parameters.get('asset')}:{configuration}:{password}")
+        return Result(
+            provider_id="mysql",
+            status="snapshot",
+            source_url="mysql://goldtiming/gold",
+            rows=[{"date": "2026-12-18", "asset": "XAUUSD", "close": 3657.095}],
+        )
+
+    class FakeConnections:
+        def credentials(self):
+            return ("cfg-obj", "pw-token")
+
+    monkeypatch.setattr(providers_gjresearch, "fetch", fake_gjresearch_fetch)
+    monkeypatch.setattr(providers_quant_mysql, "fetch", fake_quant_mysql_fetch)
+
+    mysql_res = asyncio.run(
+        providers.fetch(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="mysql",
+                allow_fallback=False,
+                parameters={"dataset": "commodity_spot", "asset": "XAUUSD", "limit": 5},
+            ),
+            connections=FakeConnections(),
+        )
+    )
+    assert mysql_res.status == "snapshot"
+    assert mysql_res.provider_id == "mysql"
+    assert mysql_res.source_url == "mysql://goldtiming/gold"
+    assert mysql_res.rows[0]["close"] == pytest.approx(3657.095)
+
+    auto_res = asyncio.run(
+        providers.fetch(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="auto",
+                allow_fallback=False,
+                parameters={"dataset": "commodity_spot", "asset": "AU9999"},
+            ),
+            connections=FakeConnections(),
+        )
+    )
+    assert auto_res.provider_id == "ext_gjresearch"
+    assert called == ["mysql:XAUUSD:cfg-obj:pw-token", "gj:auto:AU9999"]
