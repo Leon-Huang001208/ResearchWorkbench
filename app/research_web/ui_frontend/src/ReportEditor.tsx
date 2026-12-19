@@ -4,6 +4,7 @@ import { ShellIcon } from './icons';
 import { ReportOfficeSync } from './ReportOfficeSync';
 import { RunCollaborationSection } from './ReportOrchestrationPanel';
 import { RunQualityReviewSection } from './ReportQualityReviewPanel';
+import { RunAccessCollabSection } from './ReportAccessCollabPanel';
 import {
   editorScenarioKey,
   editorScenarioLabel,
@@ -774,6 +775,15 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
             const target = file.items.find((item) => item.id === objectId);
             if (target) setActive(target.id);
           }}
+          onMutated={async () => {
+            await read();
+          }}
+        />
+        <RunAccessCollabSection
+          runId={run.id}
+          activeFilename={filename}
+          activeObjectId={active}
+          locked={locked}
           onMutated={async () => {
             await read();
           }}
