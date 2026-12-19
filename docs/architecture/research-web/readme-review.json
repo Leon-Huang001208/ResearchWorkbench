@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Persist optional local_data_read_enabled (RWB_LOCAL_DATA_READ_ENABLED) in resident/service.json, LaunchAgent plist, and primary-tenant multiuser runtime env; root README unchanged.",
-  "reason": "Mirrors existing optional openbb_python resident persistence without altering installation commands, locked dependencies, auth boundaries, or top-level runtime topology."
+  "summary": "Guard LocalDataReader unified lake read-through against leading/trailing window truncation on newly-ingested 1-day snapshots (HK/US equities, ETFs, convertible bonds, commodities, fund NAVs); root README unchanged.",
+  "reason": "Localized bug fix inside app/research_web/local_store/reader.py without altering public interfaces, installation contracts, dependencies, or runtime topology."
 }

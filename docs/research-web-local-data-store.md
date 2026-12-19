@@ -69,4 +69,5 @@
 
 - 闲置的早期 `/Volumes/WorkDisk/Data/RWB/market-data` 目录已移除，不再双库并行；
 - `LocalDataReader` 默认优先只读 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（同时支持 `RWB_PIT_LAKE_ROOT` / `RWB_RESEARCH_LAKE_ROOT`），覆盖 A 股、港美股、ETF/净值、国际商品、16 个国内期货主连、可转债、交易日历与财报；
+- 历史窗口覆盖守卫（2026-12-20）：`LocalDataReader` 仅依据 `dim_assets.list_date`（不再误把 `MIN(trade_date)` 当上市日）核验请求起止窗口；对新入湖单日快照（港美股、新 ETF、可转债、商品与带区间基金净值）在长区间查询下自动 miss 穿透上游完整历史，避免 K 线被截断。
 - 每日增量由 `scripts/pit_lake_schedule.py` 统一驱动（17:15 `daily_post_close` + 08:30 `pre_market`），`pit-lake-schedule-runner.sh` 通过 `RWB_DATAHUB_HTTP_URL=http://127.0.0.1:8088` 接通商业源。
