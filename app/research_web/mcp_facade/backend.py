@@ -187,8 +187,10 @@ class DataHubBackend(FrozenBackend):
             log.warning("mcp_datahub_runtime_unavailable", code=code)
             raise ReadError(code) from None
 
-    async def _request(self, backend, method, path, *, body=None, key=None):
+    async def _request(self, backend, method, path, *, body=None, key=None, report_grant=None):
         headers = {"Origin": backend.url}
+        if report_grant:
+            headers["X-RWB-Report-Grant"] = canonical_id(report_grant)
         if backend.key:
             headers["X-RWB-Tenant-Gateway-Key"] = backend.key
         if key:

@@ -11,6 +11,7 @@ export interface Revision {
 }
 
 export interface Assignment {
+  sent?: boolean;
   task_id: string;
   filename: string;
   revision: string;
@@ -83,8 +84,9 @@ export async function reportRequest<T>(url: string, options: RequestInit = {}): 
   const response = await fetch(url, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
   const result = await response.json();
   if (!response.ok) {
-    throw new Error(result.error?.message || result.message || (typeof result.detail === 'string' && result.detail) ||
+    const error = new Error(result.error?.message || result.message || (typeof result.detail === 'string' && result.detail) ||
       (response.status === 409 ? '稿件版本已变化，请重新核对' : '报告请求失败，HTTP ' + response.status));
+    throw Object.assign(error, {code: result.error?.code});
   }
   return result;
 }

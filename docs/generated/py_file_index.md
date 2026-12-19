@@ -14823,6 +14823,7 @@ Functions:
 - `_paragraph`
 - `assign_agent`
 - `cancel_agent`
+- `_require_harness_grant`
 - `next_agent_task`
 - `_assigned_task`
 - `_request_webhook`

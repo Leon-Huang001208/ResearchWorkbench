@@ -82,8 +82,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const url = base + '/editor/' + encodeURIComponent(filename);
   const count = Object.keys(changes).length;
   const pendingRevision = count ? file?.revision : undefined;
-  const locked = run.final === 'finalized' || run.final === 'invalidated';
+  const cancelled = run.status === 'cancelled';
+  const locked = cancelled || run.final === 'finalized' || run.final === 'invalidated';
   const assignment = run.editor?.assignment;
+  const unsent = assignment?.grant_id === 'webhook' && !assignment.sent && !busy;
   const frozen = locked || busy || syncing || !!collision || !!assignment;
   const history = versions[filename];
   const books = filenames.filter(name => name.toLowerCase().endsWith('.xlsx') && name !== filename);
@@ -187,6 +189,10 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
           if (saved) setInstruction('');
           return;
         }
+        if (latest.editor?.assignment?.sent && !task.sent) {
+          setRun(previous => ({...previous, editor: {...previous.editor!, assignment: {...task, sent: true}}}));
+          return;
+        }
       } catch (err) {
         if (!stopped) setError((err as Error).message);
       }
@@ -286,15 +292,22 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     }).catch(async err => { await read(); throw err; });
     if (ticket !== loadId.current) return;
     setRun({...run, editor: {...run.editor!, assignment: task}});
-    if (grant !== 'webhook') return;
+    if (grant === 'webhook') await sendWebhook(task);
+  }
+
+  async function sendWebhook(task: Assignment) {
     const controller = new AbortController();
     sending.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), 120000);
     try {
       await reportRequest(base + '/agent-result', {
-        method: 'POST', signal: controller.signal, body: JSON.stringify({task_id: task.task_id, grant_id: grant}),
+        method: 'POST', signal: controller.signal, body: JSON.stringify({task_id: task.task_id, grant_id: 'webhook'}),
       });
     } catch (err) {
+      if (err instanceof Error && 'code' in err && err.code === 'report_task_sent') {
+        await read(false, pendingRevision);
+        return;
+      }
       await cancelTask(task);
       if (controller.signal.aborted) return;
       setNotice('');
@@ -303,9 +316,9 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       window.clearTimeout(timeout);
       sending.current = undefined;
     }
-    await read();
+    await read(false, pendingRevision);
     setInstruction('');
-    setNotice('Agent 已写入草稿 · ' + current.label);
+    setNotice('Agent 已写入草稿 · ' + task.filename);
   }
 
   const selection = current && (changes[active]?.value ?? current.value);
@@ -324,7 +337,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   return <div className="rwb-stack-sm">
     <header className="rwb-report-toolbar">
       <div className="rwb-action-row"><h1>{title}</h1><span>{run.period}</span>
-        <Badge tone={locked ? 'success' : 'neutral'}>{locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
+        <Badge tone={run.final === 'finalized' ? 'success' : 'neutral'}>{cancelled ? '已取消' : locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
       </div>
       <div className="rwb-action-row">
         {count > 0 && <Button size="sm" disabled={busy} onClick={() => {
@@ -344,12 +357,13 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     </header>
     {error && <StatusBanner tone="danger" actions={!count && <Button onClick={() => perform(() => read())}>重试</Button>}>{error}</StatusBanner>}
     {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
-    {assignment && <StatusBanner tone="info" actions={
+    {assignment && <StatusBanner tone="info" actions={<>
+      {unsent && <Button size="sm" onClick={() => perform(() => sendWebhook(assignment))}>继续发送</Button>}
       <Button size="sm" disabled={busy && !sending.current}
         onClick={() => busy ? sending.current?.abort() : perform(() => cancelTask(assignment))}>撤销任务</Button>
-    }>
+    </>}>
       {assignment.filename} · {assignment.grant_id === 'webhook'
-        ? '等待项目 Webhook 返回改稿'
+        ? unsent ? '改稿任务待发送至项目 Webhook' : '等待项目 Webhook 返回改稿'
         : '等待外部 Agent 调用 get_report_edit_task 并写回，可关闭页面'}
     </StatusBanner>}
     {run.notes && <StatusBanner tone="info">审阅意见 · {run.notes}</StatusBanner>}

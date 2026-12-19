@@ -148,6 +148,8 @@ def _run(manager, run_id):
 
 
 def _writable(row):
+    if row["status"] == "cancelled":
+        raise WorkflowError("本期已取消，请另建期次", "report_run_cancelled", 409)
     if row.get("finalization_status") == "finalized":
         raise WorkflowError("已定稿，请从此版本创建新一期", "run_already_finalized", 409)
 
@@ -397,7 +399,24 @@ def cancel_agent(run_id: str, task_id: str, request: Request):
         return {"cancelled": True}
 
 
+def _require_harness_grant(request: Request, grant_id: str):
+    # Only the authenticated MCP adapter sets this header on the attached loopback
+    # backend. The web gateway's request header allowlist excludes it.
+    if (
+        grant_id == "webhook"
+        or not request.client
+        or request.client.host != "127.0.0.1"
+        or request.url.hostname != "127.0.0.1"
+        or "sec-fetch-mode" in request.headers
+        or request.headers.get("origin") != f"http://127.0.0.1:{request.url.port}"
+        or request.headers.getlist("X-RWB-Report-Grant") != [grant_id]
+    ):
+        log.warning("report_agent_grant_denied")
+        raise WorkflowError("请由指定的 Harness 连接取稿和写回", "report_grant_denied", 403)
+
+
 def next_agent_task(grant_id: str, request: Request):
+    _require_harness_grant(request, grant_id)
     manager = _manager(request)
     with manager.catalog._exclusive():
         for row in manager.catalog.data["runs"].values():
@@ -481,6 +500,8 @@ def _request_webhook(manager, run_id, body):
 
 def apply_agent(run_id: str, body: AgentResult, request: Request):
     manager = _manager(request)
+    if body.grant_id != "webhook":
+        _require_harness_grant(request, body.grant_id)
     value = _request_webhook(manager, run_id, body) if body.grant_id == "webhook" else body.value
     with manager.catalog._exclusive():
         row = _run(manager, run_id)

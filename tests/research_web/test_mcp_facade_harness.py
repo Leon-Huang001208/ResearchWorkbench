@@ -352,11 +352,13 @@ def test_report_edit_tools_use_only_primary_admin_and_authenticated_grant(tmp_pa
         assert not pool.readonly_calls
         assert call(owner, "get_report_edit_task", {})["result"]["isError"] is False
         assert sent[0].url.params["grant_id"] == grant.id
+        assert sent[0].headers["X-RWB-Report-Grant"] == grant.id
         assert call(owner, "apply_report_edit", {**args, "grant_id": "webhook"})["result"][
             "isError"
         ]
         assert call(owner, "apply_report_edit", args)["result"]["isError"] is False
         assert len(sent) == 2 and sent[1].url.host == "primary.local"
+        assert sent[1].headers["X-RWB-Report-Grant"] == grant.id
         assert sent[1].url.path == "/api/research/report-runs/" + args["run_id"] + "/agent-result"
         assert json.loads(sent[1].content) == {
             "grant_id": grant.id,

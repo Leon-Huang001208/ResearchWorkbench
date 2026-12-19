@@ -772,7 +772,10 @@ class HarnessMCP:
             if args:
                 raise ValueError("invalid_tool_arguments")
             return await self.datahub._request(
-                backend, "GET", prefix + "editor/agent-tasks?grant_id=" + record.grant_id
+                backend,
+                "GET",
+                prefix + "editor/agent-tasks?grant_id=" + record.grant_id,
+                report_grant=record.grant_id,
             )
         if (
             set(args) != {"run_id", "task_id", "value"}
@@ -786,6 +789,7 @@ class HarnessMCP:
             backend,
             "POST",
             prefix + args["run_id"] + "/agent-result",
+            report_grant=record.grant_id,
             body={"grant_id": record.grant_id, "task_id": args["task_id"], "value": args["value"]},
         )
 
