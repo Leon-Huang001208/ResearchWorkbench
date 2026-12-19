@@ -14845,6 +14845,12 @@ Functions:
 - `report_viewpoints_trace`
 - `report_viewpoint_update`
 - `report_viewpoint_verify`
+- `report_workflow_delivery_plans_list`
+- `report_workflow_delivery_plans_save`
+- `report_workflow_delivery_plans_delete`
+- `report_run_deliveries_list`
+- `report_run_deliveries_execute`
+- `report_run_deliveries_retry_failed`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14967,6 +14973,53 @@ Functions:
 - `upsert_chapter_assignment`
 - `create_conflict`
 - `merge_conflict`
+
+
+## `app/research_web/report_workflows/delivery_plans.py`
+
+Module docstring:
+> Phase 4C: Reusable multi-target delivery plans, per-target ACL/version checks, and selective failure retry.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `DeliveryTargetSpec`
+- `SaveDeliveryPlanRequest`
+- `ExecuteDeliveryRequest`
+- `RetryDeliveryRequest`
+
+Functions:
+- `_manager`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_normalize_target`
+- `_catalog_payload`
+- `list_workflow_delivery_plans`
+- `save_workflow_delivery_plan`
+- `delete_workflow_delivery_plan`
+- `_match_run_artifacts`
+- `_dispatch_single_target`
+- `_summarize_execution`
+- `list_run_deliveries`
+- `execute_run_delivery`
+- `retry_failed_delivery_targets`
+  - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
 
 
 ## `app/research_web/report_workflows/editor.py`

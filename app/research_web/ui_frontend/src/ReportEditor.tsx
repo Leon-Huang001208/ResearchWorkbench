@@ -6,6 +6,7 @@ import { RunCollaborationSection } from './ReportOrchestrationPanel';
 import { RunQualityReviewSection } from './ReportQualityReviewPanel';
 import { RunAccessCollabSection } from './ReportAccessCollabPanel';
 import { RunKnowledgeIngestSection } from './ReportKnowledgeInsightsPanel';
+import { RunDeliveryExecutionSection } from './ReportDeliveryPlanPanel';
 import {
   editorScenarioKey,
   editorScenarioLabel,
@@ -790,6 +791,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
           }}
         />
         <RunKnowledgeIngestSection runId={run.id} activeFilename={filename} />
+        <RunDeliveryExecutionSection runId={run.id} workflowId={run.workflow} />
         <section className="rwb-stack-sm">
           <h3>审阅与交付</h3>
           {!locked && (run.status === 'awaiting_review' ? <>
