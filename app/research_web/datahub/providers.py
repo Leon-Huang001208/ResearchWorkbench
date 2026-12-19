@@ -588,7 +588,7 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
 
     if query.source in PHASE2_PUBLIC_SOURCES or query.capability == "industry_alt_data":
         return await phase2_public_fetch(query, transport=transport)
-    if query.capability == "derivatives_data":
+    if query.capability == "derivatives_data" and query.source != "mysql":
         from .providers_gjresearch import fetch as gjresearch_fetch
 
         return await gjresearch_fetch(query, transport=transport, connections=connections)
