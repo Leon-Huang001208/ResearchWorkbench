@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
+import re
 import sqlite3
 import urllib.error
 import urllib.parse
@@ -38,34 +40,28 @@ BEIJING_TZ_OFFSET = timedelta(hours=8)
 
 CROSS_ASSET_SPECS: tuple[tuple[str, str, str], ...] = (
     ("000001.SH", "上证指数", "bars"),
-    ("000300.SH", "沪深300", "bars"),
-    ("000905.SH", "中证500", "bars"),
-    ("000852.SH", "中证1000", "bars"),
     ("399006.SZ", "创业板指", "bars"),
-    ("511260.SH", "十年国债ETF", "bond"),
-    ("518880.SH", "黄金ETF", "bond"),
-    ("JSL_CB_EQ.IDX", "可转债等权", "bond"),
+    ("000680.SH", "科创综指", "bars"),
     ("HSI.HK", "恒生指数", "bars"),
+    ("HSTECH.HK", "恒生科技", "bars"),
     ("IXIC.US", "纳斯达克", "bars"),
+    ("GC.CMX", "COMEX黄金", "bars"),
+    ("CN_BOND_10Y", "10Y国债收益率", "yield"),
 )
 
 OVERNIGHT_TENCENT_SPECS: tuple[tuple[str, str], ...] = (
     ("usIXIC", "纳斯达克"),
     ("usINX", "标普500"),
     ("usDJI", "道琼斯"),
+    ("usHXC", "纳斯达克金龙"),
     ("hkHSI", "恒生指数"),
     ("hkHSTECH", "恒生科技"),
-    ("sh518880", "黄金ETF"),
-    ("sh511260", "十年国债ETF"),
 )
 
 MIDDAY_TENCENT_SPECS: tuple[tuple[str, str], ...] = (
     ("sh000001", "上证指数"),
-    ("sh000300", "沪深300"),
-    ("sh000905", "中证500"),
-    ("sh000852", "中证1000"),
     ("sz399006", "创业板指"),
-    ("sh000688", "科创50"),
+    ("sh000680", "科创综指"),
     ("hkHSI", "恒生指数"),
     ("hkHSTECH", "恒生科技"),
 )
@@ -260,13 +256,14 @@ def _query_regime_and_deltas(
         "large_vs_small_20d": _f(cur.get("large_vs_small_20d")),
     }
 
-    # Backfill live breadth / limit-up-down / MA20-MA60 from bars_daily_raw if missing in regime table
+    # Backfill live breadth / limit-up-down / MA20-MA60 / ERP / Dividend-vs-Micro from local bars
     as_of_dt = ms["as_of_date"]
     need_breadth = ms["breadth_up_ratio"] is None or (
         (ms.get("limit_up_count") or 0) == 0 and (ms.get("limit_down_count") or 0) == 0
     )
     need_ma = ms["pct_above_ma20"] is None or ms["pct_above_ma60"] is None
-    if (need_breadth or need_ma) and _table_exists(conn, "bars_daily_raw"):
+    need_erp = ms["erp_spread"] is None
+    if _table_exists(conn, "bars_daily_raw"):
         bar_cols = _table_columns(conn, "bars_daily_raw")
         if need_breadth and "pct_chg" in bar_cols:
             brow = conn.execute(
@@ -334,6 +331,89 @@ def _query_regime_and_deltas(
                         ms["pct_above_ma60"] = round(
                             float(ma_row["a60"] or 0) / float(ma_row["n60"]), 4
                         )
+
+        # Backfill ERP = (100 / median_pe) - CN_BOND_10Y (matches market_regime_and_fan.py)
+        if need_erp and "pe_ttm" in bar_cols:
+            pe_row = conn.execute(
+                """
+                WITH vals AS (
+                    SELECT pe_ttm FROM bars_daily_raw
+                    WHERE asset_type = 'stock' AND trade_date = ? AND pe_ttm > 0 AND pe_ttm < 200
+                    ORDER BY pe_ttm
+                )
+                SELECT (SELECT pe_ttm FROM vals LIMIT 1 OFFSET (SELECT COUNT(*) / 2 FROM vals)) AS med_pe
+                """,
+                (as_of_dt,),
+            ).fetchone()
+            med_pe = _f(pe_row["med_pe"]) if pe_row else None
+            bond10 = None
+            if _table_exists(conn, "macro_series_pit"):
+                br = conn.execute(
+                    """
+                    SELECT value FROM macro_series_pit
+                    WHERE series_id = 'CN_BOND_10Y' AND business_date <= ? AND value IS NOT NULL
+                    ORDER BY business_date DESC LIMIT 1
+                    """,
+                    (as_of_dt,),
+                ).fetchone()
+                bond10 = _f(br["value"]) if br else None
+            if med_pe and med_pe > 0 and bond10 is not None:
+                ms["erp_spread"] = round((100.0 / med_pe) - bond10, 2)
+
+        # Always compute local free daily 20D Dividend vs Micro-Cap style seesaw
+        div_rows = conn.execute(
+            """
+            SELECT trade_date, close FROM bars_daily_raw
+            WHERE symbol = '510880.SH' AND trade_date <= ? AND close > 0
+            ORDER BY trade_date DESC LIMIT 21
+            """,
+            (as_of_dt,),
+        ).fetchall()
+        if len(div_rows) >= 21:
+            div_ret20 = (float(div_rows[0]["close"]) / float(div_rows[20]["close"]) - 1.0) * 100.0
+            d20_start = str(div_rows[20]["trade_date"])
+            micro_ret20: float | None = None
+            if "amount" in bar_cols and "turnover_rate_pct" in bar_cols:
+                st_cond = "AND COALESCE(is_st, 0) = 0" if "is_st" in bar_cols else ""
+                m_rows = conn.execute(
+                    f"""
+                    WITH small400 AS (
+                        SELECT symbol, close AS c_now
+                        FROM bars_daily_raw
+                        WHERE asset_type = 'stock' AND trade_date = ?
+                          AND close > 0 AND amount > 0 AND turnover_rate_pct > 0.05
+                          {st_cond}
+                        ORDER BY (amount / turnover_rate_pct) ASC
+                        LIMIT 400
+                    ),
+                    prev_px AS (
+                        SELECT symbol, close AS c_prev
+                        FROM bars_daily_raw
+                        WHERE asset_type = 'stock' AND trade_date = ? AND close > 0
+                    )
+                    SELECT AVG((s.c_now / p.c_prev - 1.0) * 100.0) AS avg_ret, COUNT(*) AS cnt
+                    FROM small400 s JOIN prev_px p ON p.symbol = s.symbol
+                    WHERE (s.c_now / p.c_prev - 1.0) BETWEEN -0.6 AND 2.0
+                    """,
+                    (as_of_dt, d20_start),
+                ).fetchone()
+                if m_rows and (m_rows["cnt"] or 0) >= 30 and _f(m_rows["avg_ret"]) is not None:
+                    micro_ret20 = float(m_rows["avg_ret"])
+            if micro_ret20 is None:
+                z_rows = conn.execute(
+                    """
+                    SELECT close FROM bars_daily_raw
+                    WHERE symbol = '000852.SH' AND trade_date <= ? AND close > 0
+                    ORDER BY trade_date DESC LIMIT 21
+                    """,
+                    (as_of_dt,),
+                ).fetchall()
+                if len(z_rows) >= 21:
+                    micro_ret20 = (
+                        float(z_rows[0]["close"]) / float(z_rows[20]["close"]) - 1.0
+                    ) * 100.0
+            if micro_ret20 is not None:
+                ms["dividend_vs_micro_20d"] = round(div_ret20 - micro_ret20, 2)
 
     streak = 1
     for r in rows[1:]:
@@ -428,8 +508,39 @@ def _query_dual_profiles_with_delta(
 def _query_cross_asset_perf(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     has_bars = _table_exists(conn, "bars_daily_raw")
     has_bond = _table_exists(conn, "bond_daily_raw")
+    has_macro = _table_exists(conn, "macro_series_pit")
     out: list[dict[str, Any]] = []
     for sym, name, src_kind in CROSS_ASSET_SPECS:
+        if src_kind == "yield":
+            if not has_macro:
+                continue
+            yrows = conn.execute(
+                """
+                SELECT business_date, value FROM macro_series_pit
+                WHERE series_id = ? AND value IS NOT NULL
+                ORDER BY business_date DESC LIMIT 10
+                """,
+                (sym,),
+            ).fetchall()
+            vals = [float(r["value"]) for r in yrows if _f(r["value"]) is not None]
+            if not vals:
+                continue
+            bp1 = round((vals[0] - vals[1]) * 100.0, 1) if len(vals) >= 2 else None
+            bp5 = round((vals[0] - vals[5]) * 100.0, 1) if len(vals) >= 6 else None
+            out.append(
+                {
+                    "symbol": sym,
+                    "name": name,
+                    "as_of": str(yrows[0]["business_date"]),
+                    "close": round(vals[0], 2),
+                    "pct_chg": bp1,
+                    "ret5_pct": bp5,
+                    "ret20_pct": None,
+                    "is_yield": True,
+                }
+            )
+            continue
+
         rows: list[Any] = []
         if src_kind == "bond" and has_bond:
             rows = conn.execute(
@@ -469,6 +580,7 @@ def _query_cross_asset_perf(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "pct_chg": ret1,
                 "ret5_pct": ret5,
                 "ret20_pct": ret20,
+                "is_yield": False,
             }
         )
     return out
@@ -606,7 +718,7 @@ def _query_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
                 """
                 SELECT business_date, value FROM macro_series_pit
                 WHERE series_id = ? AND value IS NOT NULL
-                ORDER BY business_date DESC LIMIT 2
+                ORDER BY business_date DESC LIMIT 12
                 """,
                 (sid,),
             ).fetchall()
@@ -614,6 +726,19 @@ def _query_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
                 v0 = _f(mrows[0]["value"])
                 v1 = _f(mrows[1]["value"]) if len(mrows) > 1 else None
                 if v0 is not None:
+                    asc = list(reversed(mrows))
+                    trend_10d: list[dict[str, Any]] = []
+                    for idx_m in range(1, len(asc)):
+                        cur_v = _f(asc[idx_m]["value"])
+                        prv_v = _f(asc[idx_m - 1]["value"])
+                        if cur_v is not None and prv_v is not None:
+                            dt_m = str(asc[idx_m]["business_date"])
+                            trend_10d.append(
+                                {
+                                    "date": dt_m[5:] if len(dt_m) >= 10 else dt_m,
+                                    "chg": round(cur_v - prv_v, 1),
+                                }
+                            )
                     margin_info = {
                         "available": True,
                         "series_id": sid,
@@ -621,6 +746,7 @@ def _query_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
                         "balance_bn": round(v0, 2),
                         "change_bn": round(v0 - v1, 2) if v1 is not None else None,
                         "source_note": note,
+                        "trend_10d": trend_10d[-10:],
                     }
                     break
 
@@ -700,7 +826,516 @@ def _query_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
                     ],
                 }
 
-    return {"margin": margin_info, "lhb": lhb_info}
+    etf_flow = _query_etf_capital_flow(conn)
+    return {"margin": margin_info, "lhb": lhb_info, "etf_flow": etf_flow}
+
+
+def _query_etf_capital_flow(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Estimate institutional ETF volume surge & directional flow from local 20D ETF bars."""
+    if not _table_exists(conn, "bars_daily_raw"):
+        return {"available": False, "top_inflow": [], "top_outflow": []}
+    bar_cols = _table_columns(conn, "bars_daily_raw")
+    if "amount" not in bar_cols:
+        return {"available": False, "top_inflow": [], "top_outflow": []}
+    name_map: dict[str, str] = {}
+    if _table_exists(conn, "dim_assets"):
+        for r in conn.execute("SELECT symbol, name FROM dim_assets WHERE asset_type = 'etf'"):
+            name_map[str(r["symbol"])] = str(r["name"] or r["symbol"])
+    rows = conn.execute("""
+        SELECT symbol, trade_date, close, amount
+        FROM bars_daily_raw
+        WHERE asset_type = 'etf' AND close > 0 AND amount IS NOT NULL
+        ORDER BY symbol, trade_date DESC
+        """).fetchall()
+    by_s: dict[str, list[Any]] = {}
+    for r in rows:
+        lst = by_s.setdefault(str(r["symbol"]), [])
+        if len(lst) < 22:
+            lst.append(r)
+    inflows: list[dict[str, Any]] = []
+    outflows: list[dict[str, Any]] = []
+    latest_dt = ""
+    for sym, lst in by_s.items():
+        if len(lst) < 5:
+            continue
+        c0 = _f(lst[0]["close"])
+        c1 = _f(lst[1]["close"])
+        a0 = _f(lst[0]["amount"])
+        if not c0 or not c1 or c1 <= 0 or a0 is None or a0 <= 0:
+            continue
+        dt0 = str(lst[0]["trade_date"])
+        latest_dt = max(latest_dt, dt0)
+        hist_amts = [_f(x["amount"]) for x in lst[1:21] if (_f(x["amount"]) or 0) > 0]
+        avg_a = sum(float(x) for x in hist_amts) / len(hist_amts) if hist_amts else a0
+        ratio = round(a0 / avg_a, 2) if avg_a > 0 else 1.0
+        pct = round((c0 / c1 - 1.0) * 100.0, 2)
+        amt_yi = round(a0 / 1e8, 1)
+        ent = {
+            "symbol": sym,
+            "name": name_map.get(sym, sym),
+            "pct_chg": pct,
+            "amount_yi": amt_yi,
+            "vol_ratio": ratio,
+            "score": amt_yi * ratio,
+        }
+        if pct >= 0:
+            inflows.append(ent)
+        else:
+            outflows.append(ent)
+    inflows.sort(key=lambda x: (x["vol_ratio"] >= 1.15, x["score"]), reverse=True)
+    outflows.sort(key=lambda x: (x["vol_ratio"] >= 1.15, x["score"]), reverse=True)
+    return {
+        "available": bool(inflows or outflows),
+        "as_of_date": latest_dt,
+        "top_inflow": inflows[:3],
+        "top_outflow": outflows[:3],
+    }
+
+
+def _query_sentiment_cycle(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Compute short-term A-share sentiment cycle: streak height, promotion, broken board & premium."""
+    empty = {"available": False}
+    if not _table_exists(conn, "bars_daily_raw"):
+        return empty
+    bar_cols = _table_columns(conn, "bars_daily_raw")
+    if "pct_chg" not in bar_cols:
+        return empty
+    dt_rows = conn.execute("""
+        SELECT DISTINCT trade_date FROM bars_daily_raw
+        WHERE asset_type = 'stock'
+        ORDER BY trade_date DESC LIMIT 8
+        """).fetchall()
+    if len(dt_rows) < 2:
+        return empty
+    dates_desc = [str(r[0]) for r in dt_rows]
+    d0, d1 = dates_desc[0], dates_desc[1]
+    d_oldest = dates_desc[-1]
+
+    name_map: dict[str, str] = {}
+    if _table_exists(conn, "dim_assets"):
+        for r in conn.execute("SELECT symbol, name FROM dim_assets WHERE asset_type = 'stock'"):
+            name_map[str(r["symbol"])] = str(r["name"] or r["symbol"])
+
+    high_sel = "high" if "high" in bar_cols else "NULL AS high"
+    pre_sel = "preclose" if "preclose" in bar_cols else "NULL AS preclose"
+    st_cond = "AND COALESCE(is_st, 0) = 0" if "is_st" in bar_cols else ""
+    rows = conn.execute(
+        f"""
+        SELECT symbol, trade_date, close, {high_sel}, {pre_sel}, pct_chg
+        FROM bars_daily_raw
+        WHERE asset_type = 'stock' AND trade_date >= ? AND trade_date <= ?
+          AND pct_chg IS NOT NULL {st_cond}
+        """,
+        (d_oldest, d0),
+    ).fetchall()
+    if not rows:
+        return empty
+
+    lu_by_date: dict[str, set[str]] = {d: set() for d in dates_desc}
+    today_pct: dict[str, float] = {}
+    touched_lu_today = 0
+    sealed_lu_today = 0
+
+    for r in rows:
+        sym = str(r["symbol"])
+        nm = name_map.get(sym, sym)
+        if "ST" in nm.upper() or "退" in nm:
+            continue
+        dt = str(r["trade_date"])
+        pct = _f(r["pct_chg"])
+        if pct is None:
+            continue
+        is_20pct = sym.startswith(("300", "301", "688", "689"))
+        lu_thresh = 19.5 if is_20pct else 9.5
+        if pct >= lu_thresh and dt in lu_by_date:
+            lu_by_date[dt].add(sym)
+        if dt == d0:
+            today_pct[sym] = pct
+            hi = _f(r["high"])
+            pre = _f(r["preclose"])
+            touched = pct >= lu_thresh or (
+                hi is not None
+                and pre is not None
+                and pre > 0
+                and (hi / pre - 1.0) * 100.0 >= lu_thresh
+            )
+            if touched:
+                touched_lu_today += 1
+                if pct >= lu_thresh:
+                    sealed_lu_today += 1
+
+    # Max consecutive limit-up streak ending today
+    today_lu = lu_by_date.get(d0, set())
+    prev_lu = lu_by_date.get(d1, set())
+    streaks: list[tuple[int, str]] = []
+    for sym in today_lu:
+        s_len = 0
+        for d in dates_desc:
+            if sym in lu_by_date[d]:
+                s_len += 1
+            else:
+                break
+        streaks.append((s_len, name_map.get(sym, sym)))
+    streaks.sort(key=lambda t: t[0], reverse=True)
+    max_streak = streaks[0][0] if streaks else 0
+    streak_leaders = [nm for ln, nm in streaks if ln == max_streak][:2] if max_streak >= 2 else []
+
+    # Yesterday limit-up promotion rate & today's average premium
+    promoted = len(today_lu & prev_lu)
+    promo_rate = round((promoted / len(prev_lu)) * 100.0, 1) if prev_lu else None
+    prev_lu_rets = [today_pct[s] for s in prev_lu if s in today_pct]
+    prev_lu_prem = round(sum(prev_lu_rets) / len(prev_lu_rets), 2) if prev_lu_rets else None
+    broken_rate = (
+        round(((touched_lu_today - sealed_lu_today) / touched_lu_today) * 100.0, 1)
+        if touched_lu_today > 0
+        else None
+    )
+
+    # Synthesize short-term cycle phase
+    if max_streak >= 5 and (prev_lu_prem or 0) >= 2.0 and (broken_rate or 0) < 30:
+        phase = "高潮"
+    elif (broken_rate or 0) >= 40 or (prev_lu_prem is not None and prev_lu_prem <= -1.0):
+        phase = "退潮"
+    elif (broken_rate or 0) >= 30 and (prev_lu_prem or 0) < 1.0:
+        phase = "分歧"
+    elif len(today_lu) < 25 and max_streak <= 2:
+        phase = "冰点"
+    elif (prev_lu_prem or 0) >= 1.0 and max_streak >= 3:
+        phase = "发酵"
+    else:
+        phase = "启动"
+
+    return {
+        "available": True,
+        "as_of_date": d0,
+        "limit_up_non_st": len(today_lu),
+        "max_streak": max_streak,
+        "streak_leaders": streak_leaders,
+        "promotion_rate_pct": promo_rate,
+        "broken_board_rate_pct": broken_rate,
+        "prev_lu_premium_pct": prev_lu_prem,
+        "cycle_phase": phase,
+    }
+
+
+def _query_soil_trend_20d(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Fetch last 20 trading days of market soil score for native Feishu VChart."""
+    if not _table_exists(conn, "market_regime_daily"):
+        return []
+    rows = conn.execute("""
+        SELECT trade_date, trend_score, fan_rotation_speed
+        FROM market_regime_daily
+        WHERE trend_score IS NOT NULL
+        ORDER BY trade_date DESC LIMIT 20
+        """).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in reversed(rows):
+        dt = str(r["trade_date"])
+        sc = _f(r["trend_score"])
+        if sc is None:
+            continue
+        out.append(
+            {
+                "date": dt[5:] if len(dt) >= 10 else dt,
+                "score": round(sc, 1),
+                "fan": round(_f(r["fan_rotation_speed"]) or 0.0, 1),
+            }
+        )
+    return out
+
+
+def _query_personal_risk_events(
+    conn: sqlite3.Connection,
+    symbols: list[str],
+    *,
+    as_of_date: str | None = None,
+) -> list[dict[str, Any]]:
+    """Query recent/upcoming risk & catalyst events bound to personal holdings + watchlist."""
+    if not symbols or not _table_exists(conn, "event_timeline_pit"):
+        return []
+    uniq = list(dict.fromkeys(s for s in symbols if s))[:15]
+    placeholders = ",".join("?" for _ in uniq)
+    name_map: dict[str, str] = {}
+    if _table_exists(conn, "dim_assets"):
+        for r in conn.execute(
+            f"SELECT symbol, name FROM dim_assets WHERE symbol IN ({placeholders})", uniq
+        ):
+            name_map[str(r["symbol"])] = str(r["name"] or r["symbol"])
+
+    # Look back 45 days / forward 14 days around as_of_date
+    ref_d = (
+        date.fromisoformat(as_of_date[:10])
+        if as_of_date and len(as_of_date) >= 10
+        else _beijing_now().date()
+    )
+    d_min = (ref_d - timedelta(days=45)).isoformat()
+    d_max = (ref_d + timedelta(days=14)).isoformat()
+
+    event_zh_map = {
+        "unlock": "限售解禁",
+        "high_pledge": "高比例质押",
+        "earnings_shock_down": "业绩下修/预警",
+        "earnings_shock_up": "业绩预增催化",
+        "high_dividend": "高股息分红",
+        "social_security_buy": "社保新进/增持",
+        "national_team_buy": "汇金/国家队持仓",
+    }
+    rows = conn.execute(
+        f"""
+        SELECT symbol, event_type, business_date, title, severity
+        FROM event_timeline_pit
+        WHERE symbol IN ({placeholders})
+          AND business_date >= ? AND business_date <= ?
+        ORDER BY
+            CASE WHEN event_type IN ('unlock', 'high_pledge', 'earnings_shock_down') THEN 0 ELSE 1 END,
+            business_date DESC
+        LIMIT 8
+        """,
+        (*uniq, d_min, d_max),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for r in rows:
+        sym = str(r["symbol"])
+        etype = str(r["event_type"] or "")
+        if (sym, etype) in seen:
+            continue
+        seen.add((sym, etype))
+        is_risk = etype in {"unlock", "high_pledge", "earnings_shock_down"}
+        out.append(
+            {
+                "symbol": sym,
+                "name": name_map.get(sym, sym),
+                "event_type": etype,
+                "event_zh": event_zh_map.get(etype, etype),
+                "date": str(r["business_date"] or "")[:10],
+                "is_risk": is_risk,
+                "title": str(r["title"] or "")[:36],
+            }
+        )
+    return out[:6]
+
+
+def _compute_anomaly_radar(ctx: dict[str, Any], conn: sqlite3.Connection) -> list[str]:
+    """Diff-first anomaly detector highlighting only genuine shifts vs yesterday / last week."""
+    alerts: list[str] = []
+    ms = ctx.get("market_state") or {}
+    dod = ctx.get("market_delta_dod") or {}
+    wow = ctx.get("market_delta_wow") or {}
+    cap = ctx.get("capital_flow") or {}
+    sent = ctx.get("sentiment_cycle") or {}
+    port = ctx.get("portfolio_check") or {}
+
+    cur_reg = str(ms.get("regime") or "")
+    prev_d_reg = str(dod.get("prev_regime") or "")
+    prev_w_reg = str(wow.get("prev_regime") or "")
+    if prev_d_reg and cur_reg and prev_d_reg != cur_reg:
+        alerts.append(f"市场土壤今日由「{regime_zh(prev_d_reg)}」新切至「{regime_zh(cur_reg)}」")
+    elif prev_w_reg and cur_reg and prev_w_reg != cur_reg:
+        alerts.append(f"市场土壤本周由「{regime_zh(prev_w_reg)}」切至「{regime_zh(cur_reg)}」")
+
+    d_soil = _f(dod.get("trend_score"))
+    if d_soil is not None and abs(d_soil) >= 3.0:
+        alerts.append(f"土壤分单日异动 {d_soil:+.1f}（当前 {_f(ms.get('trend_score')) or 0:.1f}）")
+
+    # SW1 5D rank jump detector
+    if _table_exists(conn, "bars_daily_raw"):
+        try:
+            name_map: dict[str, str] = {}
+            if _table_exists(conn, "dim_assets"):
+                for r in conn.execute("SELECT symbol, name FROM dim_assets WHERE asset_type='sw1'"):
+                    name_map[str(r["symbol"])] = str(r["name"] or r["symbol"])
+            sw_rows = conn.execute("""
+                SELECT symbol, trade_date, close FROM bars_daily_raw
+                WHERE asset_type = 'sw1' AND close > 0
+                ORDER BY symbol, trade_date DESC
+                """).fetchall()
+            by_sw: dict[str, list[float]] = {}
+            for r in sw_rows:
+                lst = by_sw.setdefault(str(r["symbol"]), [])
+                if len(lst) < 12:
+                    lst.append(float(r["close"]))
+            cur5 = {s: (v[0] / v[5] - 1.0) for s, v in by_sw.items() if len(v) >= 11 and v[5] > 0}
+            prv5 = {s: (v[5] / v[10] - 1.0) for s, v in by_sw.items() if len(v) >= 11 and v[10] > 0}
+            if len(cur5) >= 15 and len(prv5) >= 15:
+                r_cur = {
+                    s: i
+                    for i, (s, _) in enumerate(
+                        sorted(cur5.items(), key=lambda x: x[1], reverse=True), 1
+                    )
+                }
+                r_prv = {
+                    s: i
+                    for i, (s, _) in enumerate(
+                        sorted(prv5.items(), key=lambda x: x[1], reverse=True), 1
+                    )
+                }
+                jumps = [(r_prv[s] - r_cur[s], s) for s in cur5 if s in r_prv]
+                jumps.sort(reverse=True)
+                if jumps and jumps[0][0] >= 10:
+                    j_val, j_sym = jumps[0]
+                    alerts.append(
+                        f"申万行业异动：{name_map.get(j_sym, j_sym)} 5日动量排名跃升 {j_val} 位（至第 {r_cur[j_sym]}）"
+                    )
+        except sqlite3.Error:
+            pass
+
+    margin = cap.get("margin") or {}
+    m_chg = _f(margin.get("change_bn"))
+    if m_chg is not None and abs(m_chg) >= 100.0:
+        alerts.append(f"两融余额单日大幅变动 {m_chg:+.1f} 亿元")
+    lhb = cap.get("lhb") or {}
+    l_net = _f(lhb.get("net_buy_total_mn"))
+    if l_net is not None and abs(l_net) >= 80_000.0:
+        alerts.append(f"龙虎榜席位净买合计达 {l_net / 10_000.0:+.2f} 亿元")
+
+    if sent.get("available"):
+        br = _f(sent.get("broken_board_rate_pct"))
+        pm = _f(sent.get("prev_lu_premium_pct"))
+        if br is not None and br >= 40.0:
+            alerts.append(f"短线炸板率升至 {br:.0f}%，接力情绪承压")
+        elif pm is not None and pm <= -1.0:
+            alerts.append(f"昨涨停今日平均溢价 {pm:+.2f}%，短线亏钱效应显现")
+
+    for p in port.get("positions") or []:
+        if p.get("is_vetoed"):
+            alerts.append(f"持仓 {p.get('name')} 触发排雷一票否决")
+        elif p.get("stop_breached"):
+            alerts.append(f"持仓 {p.get('name')} 已跌破止损位 {p.get('stop_loss_price')}")
+
+    return alerts[:3]
+
+
+def synthesize_cio_verdict(
+    ctx: dict[str, Any],
+    *,
+    live_lead: str = "",
+) -> dict[str, str]:
+    """Generate 3-part CIO Strategist synthesis (deterministic + optional JSON-grounded LLM)."""
+    ms = ctx.get("market_state") or {}
+    nar = ctx.get("narrative") or {}
+    sent = ctx.get("sentiment_cycle") or {}
+    hot = ctx.get("hot_themes") or []
+    sw_top = ctx.get("sw1_top5_1d") or []
+    sw_bot = ctx.get("sw1_bottom5_1d") or []
+    dual = ctx.get("dual_profiles") or {}
+    agg = dual.get("aggressive") or {}
+    cap = ctx.get("capital_flow") or {}
+    lhb = cap.get("lhb") or {}
+
+    # 1. Deterministic 3-sentence CIO synthesis (always available, zero hallucination)
+    hot_s = "、".join(x["theme"] for x in hot[:2]) if hot else "防御主线"
+    top_s = "、".join(x["name"] for x in sw_top[:2]) if sw_top else "低波防御"
+    bot_s = "、".join(x["name"] for x in sw_bot[:2]) if sw_bot else "高位成长"
+    lhb_net = _f(lhb.get("net_buy_total_mn"))
+    lhb_hint = (
+        f"龙虎榜净买 {lhb_net / 10_000.0:+.2f} 亿"
+        if lhb_net is not None and abs(lhb_net) >= 10_000
+        else "游资以结构博弈为主"
+    )
+    mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}（{lhb_hint}）"
+    if live_lead:
+        mainline = f"{live_lead}；A股{mainline}"
+
+    up_r = _f(ms.get("breadth_up_ratio"))
+    up_txt = f"涨家数仅 {up_r * 100:.0f}%" if up_r is not None else "个股分化"
+    sent_txt = (
+        f"短线处于「{sent['cycle_phase']}」期（最高 {sent.get('max_streak', 0)} 板 / 炸板率 {sent.get('broken_board_rate_pct', '--')}%）"
+        if sent.get("available")
+        else ""
+    )
+    tension = f"{up_txt}且前期强势的{bot_s}回吐" + (f"，{sent_txt}" if sent_txt else "")
+
+    eq_agg = _f(agg.get("equity_pct"))
+    pos_s = f"进攻权益压至 {eq_agg:.0f}%" if eq_agg is not None else "严控权益敞口"
+    risk_action = f"{pos_s}、债金盾压舱，拒绝追高昨日领涨，仅逢回踩低吸高共振标的并严守止损"
+
+    det = {
+        "mainline": mainline,
+        "core_tension": tension,
+        "risk_and_action": risk_action,
+        "source": "deterministic",
+    }
+
+    # 2. Optional JSON-grounded LLM upgrade (strictly opt-in via RWB_ENABLE_CIO_LLM=1)
+    if os.environ.get("RWB_ENABLE_CIO_LLM", "").strip() != "1":
+        return det
+    api_url = (
+        os.environ.get("RWB_CIO_LLM_URL", "").strip()
+        or "https://api.openai.com/v1/chat/completions"
+    )
+    api_key = (
+        os.environ.get("RWB_CIO_LLM_API_KEY", "").strip()
+        or os.environ.get("OPENAI_API_KEY", "").strip()
+        or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    )
+    model = os.environ.get("RWB_CIO_LLM_MODEL", "").strip() or "gpt-4o-mini"
+    if not api_key:
+        return det
+
+    facts = {
+        "as_of": ms.get("as_of_date"),
+        "regime": regime_zh(ms.get("regime")),
+        "soil": ms.get("trend_score"),
+        "fan": ms.get("fan_rotation_speed"),
+        "erp": ms.get("erp_spread"),
+        "breadth_up_pct": round((up_r or 0) * 100, 1) if up_r is not None else None,
+        "sentiment_cycle": sent if sent.get("available") else None,
+        "top_sectors": [x["name"] for x in sw_top[:3]],
+        "bot_sectors": [x["name"] for x in sw_bot[:3]],
+        "hot_themes": [x["theme"] for x in hot[:3]],
+        "agg_equity_pct": eq_agg,
+        "anomalies": ctx.get("anomaly_radar") or [],
+        "live_lead": live_lead,
+        "narrative_tone": nar.get("market_tone"),
+    }
+    body = json.dumps(
+        {
+            "model": model,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是顶级买方机构首席策略师(CIO)。严格仅基于给定 JSON 事实，禁止编造任何数字，"
+                        "输出 JSON 对象含 3 个中文短句键（每句<=36字）：mainline(今日唯一主线)、"
+                        "core_tension(核心矛盾)、risk_and_action(最大风险与应对)。"
+                    ),
+                },
+                {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
+            ],
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            api_url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=6.0) as resp:
+            parsed = json.loads(resp.read().decode("utf-8", errors="replace"))
+        content = parsed["choices"][0]["message"]["content"]
+        llm_out = json.loads(content)
+        if all(
+            isinstance(llm_out.get(k), str) and llm_out[k].strip()
+            for k in ("mainline", "core_tension", "risk_and_action")
+        ):
+            return {
+                "mainline": llm_out["mainline"].strip()[:60],
+                "core_tension": llm_out["core_tension"].strip()[:60],
+                "risk_and_action": llm_out["risk_and_action"].strip()[:60],
+                "source": "llm",
+            }
+    except Exception as exc:  # noqa: BLE001
+        log.warning("cio_llm_synthesis_fallback error=%s", exc)
+    return det
 
 
 def _query_portfolio_check(
@@ -719,7 +1354,7 @@ def _query_portfolio_check(
         return {"veto_total_count": veto_total, "positions": []}
 
     open_buys = conn.execute("""
-        SELECT j.entry_id, j.symbol, j.trade_date, j.framework_id, j.stop_loss_price
+        SELECT j.entry_id, j.symbol, j.trade_date, j.framework_id, j.stop_loss_price, j.snapshot_7d_json
         FROM trade_decision_journal j
         INNER JOIN (
             SELECT symbol, MAX(entry_id) AS latest_id
@@ -732,17 +1367,45 @@ def _query_portfolio_check(
         LIMIT 30
         """).fetchall()
 
+    # Load latest HS300 close for excess-return benchmark
+    hs300_latest: float | None = None
+    if _table_exists(conn, "bars_daily_raw"):
+        hrow = conn.execute(
+            "SELECT close FROM bars_daily_raw WHERE symbol = '000300.SH' AND close > 0 ORDER BY trade_date DESC LIMIT 1"
+        ).fetchone()
+        hs300_latest = _f(hrow["close"]) if hrow else None
+
     positions: list[dict[str, Any]] = []
+    sector_counts: dict[str, int] = {}
+    pnl_list: list[float] = []
+    excess_list: list[float] = []
+    dim_cols = _table_columns(conn, "dim_assets") if _table_exists(conn, "dim_assets") else set()
     for row in open_buys:
         sym = str(row["symbol"])
+        entry_dt = str(row["trade_date"] or "")
         stop_px = _f(row["stop_loss_price"])
         name = sym
-        if _table_exists(conn, "dim_assets"):
+        sector = ""
+        if dim_cols:
+            sec_q = "name, sector_sw1" if "sector_sw1" in dim_cols else "name, '' AS sector_sw1"
             drow = conn.execute(
-                "SELECT name FROM dim_assets WHERE symbol = ? LIMIT 1", (sym,)
+                f"SELECT {sec_q} FROM dim_assets WHERE symbol = ? LIMIT 1", (sym,)
             ).fetchone()
-            if drow and drow["name"]:
-                name = str(drow["name"])
+            if drow:
+                if drow["name"]:
+                    name = str(drow["name"])
+                sector = str(drow["sector_sw1"] or "")
+        if sector:
+            sector_counts[sector] = sector_counts.get(sector, 0) + 1
+
+        cost_px = None
+        snap_raw = dict(row).get("snapshot_7d_json")
+        if snap_raw:
+            try:
+                snap = json.loads(snap_raw)
+                cost_px = _f(snap.get("fill_price") or snap.get("planned_price"))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                cost_px = None
 
         latest_close = None
         pct_chg = None
@@ -768,6 +1431,21 @@ def _query_portfolio_check(
                     if latest_close and c1 and c1 > 0:
                         pct_chg = round((latest_close / c1 - 1.0) * 100.0, 2)
 
+        pnl_pct = None
+        excess_pct = None
+        if latest_close and cost_px and cost_px > 0:
+            pnl_pct = round((latest_close / cost_px - 1.0) * 100.0, 2)
+            pnl_list.append(pnl_pct)
+            if hs300_latest and entry_dt and _table_exists(conn, "bars_daily_raw"):
+                h0 = conn.execute(
+                    "SELECT close FROM bars_daily_raw WHERE symbol = '000300.SH' AND trade_date <= ? AND close > 0 ORDER BY trade_date DESC LIMIT 1",
+                    (entry_dt,),
+                ).fetchone()
+                if h0 and _f(h0["close"]):
+                    hs_ret = (hs300_latest / float(h0["close"]) - 1.0) * 100.0
+                    excess_pct = round(pnl_pct - hs_ret, 2)
+                    excess_list.append(excess_pct)
+
         is_vetoed = False
         veto_reasons = ""
         if _table_exists(conn, "veto_flags_daily"):
@@ -791,7 +1469,11 @@ def _query_portfolio_check(
             {
                 "symbol": sym,
                 "name": name,
-                "entry_date": str(row["trade_date"]),
+                "sector": sector,
+                "entry_date": entry_dt,
+                "cost_price": cost_px,
+                "pnl_pct": pnl_pct,
+                "excess_hs300_pct": excess_pct,
                 "price_date": price_date,
                 "latest_close": latest_close,
                 "pct_chg": pct_chg,
@@ -803,7 +1485,24 @@ def _query_portfolio_check(
                 "veto_reasons": veto_reasons,
             }
         )
-    return {"veto_total_count": veto_total, "positions": positions}
+
+    top_sec, top_sec_pct = ("", 0.0)
+    if sector_counts and positions:
+        top_sec, top_cnt = max(sector_counts.items(), key=lambda kv: kv[1])
+        top_sec_pct = round((top_cnt / len(positions)) * 100.0, 0)
+    return {
+        "veto_total_count": veto_total,
+        "positions": positions,
+        "summary": {
+            "avg_pnl_pct": round(sum(pnl_list) / len(pnl_list), 2) if pnl_list else None,
+            "avg_excess_hs300_pct": (
+                round(sum(excess_list) / len(excess_list), 2) if excess_list else None
+            ),
+            "top_sector": top_sec,
+            "top_sector_pct": top_sec_pct,
+            "concentration_warning": len(positions) >= 2 and top_sec_pct >= 50.0,
+        },
+    }
 
 
 def select_strategy_candidates(
@@ -915,11 +1614,32 @@ def select_strategy_candidates(
         rets = [(c_list[i] / c_list[i - 1] - 1.0) for i in range(1, len(c_list))]
         mean_r = sum(rets) / len(rets)
         vol20 = math.sqrt(sum((x - mean_r) ** 2 for x in rets) / max(1, len(rets))) * 100.0
+        ma20 = sum(c_list[-20:]) / len(c_list[-20:])
+        high20 = max(c_list)
         low_vals = [float(v) for v in lows if v is not None and v > 0]
         low20 = min(low_vals) if low_vals else c0 * 0.92
+        stop_px = round(min(low20, c0 * 0.92), 2)
+        risk_dist = max(c0 - stop_px, c0 * 0.03)
+        upside_target = max(high20 * 1.12, c0 * 1.18)
+        rr_ratio = round((upside_target - c0) / risk_dist, 1)
         pe = _f(lst[-1]["pe_ttm"])
         pb = _f(lst[-1]["pb_mrq"])
         nm, sector = meta[sym]
+
+        # 7-dim composite resonance heuristic (0..100, aligned with PIT cockpit dimensions)
+        s_val = (
+            82
+            if (pe is not None and 0 < pe <= 15)
+            else (70 if (pe is not None and pe <= 28) else 55)
+        )
+        s_mom = min(92, max(35, int(60 + ret20 * 1.1)))
+        s_trend = 80 if c0 >= ma20 * 1.01 else (62 if c0 >= ma20 * 0.98 else 45)
+        s_vol = 82 if vol20 <= 2.2 else (68 if vol20 <= 3.5 else 52)
+        s_liq = 80 if avg_amt >= 3e8 else (70 if avg_amt >= 1e8 else 58)
+        s_rr = 85 if rr_ratio >= 3.0 else (72 if rr_ratio >= 2.0 else 56)
+        s_veto = 80  # Already passed Hard Veto + non-ST gate
+        res_score = round((s_val + s_mom + s_trend + s_vol + s_liq + s_rr + s_veto) / 7.0)
+
         stats.append(
             {
                 "symbol": sym,
@@ -931,7 +1651,9 @@ def select_strategy_candidates(
                 "avg_amt_mn": round(avg_amt / 1e6, 1),
                 "pe_ttm": pe,
                 "pb_mrq": pb,
-                "ref_stop_loss": round(min(low20, c0 * 0.92), 2),
+                "ref_stop_loss": stop_px,
+                "rr_ratio": rr_ratio,
+                "resonance_score": res_score,
             }
         )
 
@@ -953,32 +1675,41 @@ def select_strategy_candidates(
             and s["ret20_pct"] >= -3.0
             and (s["pe_ttm"] is None or (0 < s["pe_ttm"] <= 18.0))
         ]
-        val_pool.sort(key=lambda x: (x["vol20_pct"] - 0.12 * x["ret20_pct"]))
+        val_pool.sort(key=lambda x: (x["resonance_score"], -x["vol20_pct"]), reverse=True)
         for s in val_pool[:3]:
             if s["symbol"] not in seen:
                 seen.add(s["symbol"])
-                pe_txt = f"PE {s['pe_ttm']:.1f}" if s["pe_ttm"] else "低波稳健"
+                sec = (s["sector"] or "价值")[:4]
+                pe_txt = f"PE {s['pe_ttm']:.0f}" if s["pe_ttm"] else f"盈亏{s['rr_ratio']:.1f}:1"
                 selected.append(
                     {
                         **s,
                         "strategy_tag": "低波价值红利",
-                        "highlight": f"{s['sector'] or '价值'} · {pe_txt} · 日波 {s['vol20_pct']:.1f}%",
+                        "highlight": f"{sec}·共振{s['resonance_score']}·{pe_txt}",
                     }
                 )
 
     if want_right or len(selected) < top_n:
-        mom_pool = [s for s in stats if 3.0 <= s["ret20_pct"] <= 35.0 and s["vol20_pct"] <= 5.5]
-        mom_pool.sort(key=lambda x: (x["ret20_pct"] / max(x["vol20_pct"], 0.8)), reverse=True)
+        mom_pool = [
+            s
+            for s in stats
+            if 3.0 <= s["ret20_pct"] <= 35.0 and s["vol20_pct"] <= 5.5 and s["rr_ratio"] >= 1.5
+        ]
+        mom_pool.sort(
+            key=lambda x: (x["resonance_score"], x["ret20_pct"] / max(x["vol20_pct"], 0.8)),
+            reverse=True,
+        )
         for s in mom_pool:
             if len(selected) >= top_n:
                 break
             if s["symbol"] not in seen:
                 seen.add(s["symbol"])
+                sec = (s["sector"] or "成长")[:4]
                 selected.append(
                     {
                         **s,
                         "strategy_tag": "右侧高弹性" if want_right else "动量精选",
-                        "highlight": f"{s['sector'] or '成长'} · 动量/波动比优 · 日均额 {s['avg_amt_mn']:.0f}M",
+                        "highlight": f"{sec}·共振{s['resonance_score']}·盈亏{s['rr_ratio']:.1f}:1",
                     }
                 )
 
@@ -1224,7 +1955,16 @@ def collect_shared_brief_context(
         "etf_bottom3_1d": [],
         "hot_themes": [],
         "style_rotation_top5": [],
-        "capital_flow": {"margin": {"available": False}, "lhb": {"available": False}},
+        "capital_flow": {
+            "margin": {"available": False},
+            "lhb": {"available": False},
+            "etf_flow": {"available": False},
+        },
+        "sentiment_cycle": {"available": False},
+        "soil_trend_20d": [],
+        "personal_risk_events": [],
+        "anomaly_radar": [],
+        "cio_verdict": {},
         "portfolio_check": {"veto_total_count": 0, "positions": []},
         "strategy_candidates": [],
         "data_freshness": evaluate_data_freshness(None, ref_date=ref_date),
@@ -1240,6 +1980,8 @@ def collect_shared_brief_context(
         themes = _query_hot_themes(conn)
         styles = _query_style_rotation(conn)
         cap = _query_capital_flow(conn)
+        sent_cycle = _query_sentiment_cycle(conn)
+        soil_20d = _query_soil_trend_20d(conn)
         port = _query_portfolio_check(conn, live_quotes=live_quotes)
 
         fids = active_framework_ids
@@ -1250,25 +1992,40 @@ def collect_shared_brief_context(
                 if fw.get("framework_id")
             ]
         cands = select_strategy_candidates(conn, active_framework_ids=fids, top_n=5)
+        watched_syms = [p["symbol"] for p in (port.get("positions") or [])] + [
+            c["symbol"] for c in cands
+        ]
+        risk_events = _query_personal_risk_events(
+            conn, watched_syms, as_of_date=ms.get("as_of_date")
+        )
+        # Reconcile target equity weight into portfolio summary
+        agg_eq = _f((dual.get("aggressive") or {}).get("equity_pct"))
+        if isinstance(port.get("summary"), dict):
+            port["summary"]["target_equity_pct"] = agg_eq
 
-    ctx.update(
-        {
-            "market_state": ms,
-            "market_delta_dod": dod,
-            "market_delta_wow": wow,
-            "meta_schedule": meta_sched,
-            "dual_profiles": dual,
-            "cross_asset_perf": cross,
-            "hot_themes": themes,
-            "style_rotation_top5": styles,
-            "capital_flow": cap,
-            "portfolio_check": port,
-            "strategy_candidates": cands,
-            "data_freshness": evaluate_data_freshness(ms.get("as_of_date"), ref_date=ref_date),
-            **sectors,
-        }
-    )
+        ctx.update(
+            {
+                "market_state": ms,
+                "market_delta_dod": dod,
+                "market_delta_wow": wow,
+                "meta_schedule": meta_sched,
+                "dual_profiles": dual,
+                "cross_asset_perf": cross,
+                "hot_themes": themes,
+                "style_rotation_top5": styles,
+                "capital_flow": cap,
+                "sentiment_cycle": sent_cycle,
+                "soil_trend_20d": soil_20d,
+                "personal_risk_events": risk_events,
+                "portfolio_check": port,
+                "strategy_candidates": cands,
+                "data_freshness": evaluate_data_freshness(ms.get("as_of_date"), ref_date=ref_date),
+                **sectors,
+            }
+        )
+        ctx["anomaly_radar"] = _compute_anomaly_radar(ctx, conn)
     ctx["narrative"] = synthesize_market_narrative(ctx)
+    ctx["cio_verdict"] = synthesize_cio_verdict(ctx)
     return ctx
 
 
@@ -1326,9 +2083,118 @@ def fetch_tencent_quotes(
     return out
 
 
-def fetch_overnight_news(*, limit: int = 6, timeout: float = 8.0) -> list[dict[str, Any]]:
-    """Fetch recent global financial flashes from WallstreetCN public live channel."""
-    url = f"https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit={max(10, limit * 2)}"
+def _classify_news_topic(text: str) -> str:
+    """Assign a concise Chinese investment topic tag to a financial flash."""
+    rules: tuple[tuple[str, tuple[str, ...]], ...] = (
+        (
+            "央行",
+            ("美联储", "央行", "降息", "加息", "LPR", "流动性", "国债", "利率", "鲍威尔", "缩表"),
+        ),
+        (
+            "科技AI",
+            (
+                "AI",
+                "人工智能",
+                "GPU",
+                "算力",
+                "芯片",
+                "半导体",
+                "大模型",
+                "机器人",
+                "具身智能",
+                "英伟达",
+                "OpenAI",
+            ),
+        ),
+        (
+            "政策",
+            (
+                "国务院",
+                "财政部",
+                "发改委",
+                "证监会",
+                "金融监管",
+                "工信部",
+                "商务部",
+                "反倾销",
+                "关税",
+                "政策",
+                "补贴",
+                "法案",
+            ),
+        ),
+        (
+            "宏观",
+            (
+                "GDP",
+                "CPI",
+                "PPI",
+                "PMI",
+                "通胀",
+                "非农",
+                "失业率",
+                "社融",
+                "用电量",
+                "能源局",
+                "统计局",
+                "美国经济",
+                "衰退",
+                "出口",
+            ),
+        ),
+        (
+            "海外",
+            (
+                "美股",
+                "纳斯达克",
+                "道指",
+                "标普",
+                "欧股",
+                "日经",
+                "港股",
+                "美元",
+                "人民币",
+                "原油",
+                "黄金",
+            ),
+        ),
+        ("消费", ("茅台", "白酒", "消费", "汽车", "新能源车", "医药", "医疗", "零售", "旅游")),
+        (
+            "产业",
+            (
+                "光伏",
+                "锂电",
+                "电力",
+                "储能",
+                "通信",
+                "军工",
+                "航运",
+                "房地产",
+                "楼市",
+                "并购",
+                "业绩",
+            ),
+        ),
+    )
+    for tag, kws in rules:
+        if any(kw in text for kw in kws):
+            return tag
+    return "市场"
+
+
+def _extract_news_speaker(text: str) -> str | None:
+    """Detect speaker/entity prefix before colon to prevent single-speaker flooding."""
+    for sep in ("：", ":"):
+        if sep in text[:20]:
+            head = text.split(sep, 1)[0].strip()
+            if 1 < len(head) <= 18:
+                return head
+    return None
+
+
+def fetch_overnight_news(*, limit: int = 5, timeout: float = 8.0) -> list[dict[str, Any]]:
+    """Fetch, rank, deduplicate & topic-tag high-signal financial flashes from WallstreetCN."""
+    url = f"https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit={max(30, limit * 5)}"
     try:
         raw = _no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace")
         payload = json.loads(raw)
@@ -1337,26 +2203,96 @@ def fetch_overnight_news(*, limit: int = 6, timeout: float = 8.0) -> list[dict[s
         log.warning("wscn_news_fetch_failed error=%s", exc)
         return []
 
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for it in items:
+    fluff_kws = ("带队赴", "赴山东调研", "赴调研", "座谈会", "出席并致辞", "拜会", "考察调研")
+    high_signal_kws = (
+        "美联储",
+        "央行",
+        "LPR",
+        "降息",
+        "关税",
+        "证监会",
+        "财政",
+        "发改委",
+        "AI",
+        "芯片",
+        "半导体",
+        "算力",
+        "英伟达",
+        "机器人",
+        "国债",
+        "黄金",
+        "原油",
+        "GDP",
+        "CPI",
+        "非农",
+        "并购",
+        "回购",
+        "业绩",
+        "茅台",
+    )
+
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for idx, it in enumerate(items):
         text = str(it.get("title") or it.get("content_text") or "").strip().replace("\n", " ")
+        text = re.sub(r"\s+", " ", text)
         if len(text) < 12:
             continue
-        key = text[:28]
-        if key in seen:
+        if any(k in text for k in fluff_kws):
             continue
-        seen.add(key)
+        wscn_score = int(_f(it.get("score")) or 1)
+        sig_hits = sum(1 for k in high_signal_kws if k in text)
+        priority = wscn_score * 10 + min(sig_hits, 3) * 4
         ts = it.get("display_time")
         t_str = ""
         if isinstance(ts, (int, float)) and ts > 0:
             t_str = (datetime.fromtimestamp(ts, tz=UTC) + BEIJING_TZ_OFFSET).strftime(
                 "%Y-%m-%d %H:%M"
             )
-        out.append({"source": "华尔街见闻", "time": t_str, "title": text[:110]})
+        scored.append(
+            (
+                priority,
+                -idx,
+                {
+                    "source": "华尔街见闻",
+                    "time": t_str,
+                    "tag": _classify_news_topic(text),
+                    "title": text[:92],
+                },
+            )
+        )
+
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    out: list[dict[str, Any]] = []
+    seen_prefix: set[str] = set()
+    seen_speakers: set[str] = set()
+    for _, _, item in scored:
+        title = item["title"]
+        key = title[:24]
+        if key in seen_prefix:
+            continue
+        speaker = _extract_news_speaker(title)
+        if speaker and speaker in seen_speakers:
+            continue
+        seen_prefix.add(key)
+        if speaker:
+            seen_speakers.add(speaker)
+        out.append(item)
         if len(out) >= limit:
             break
     return out
+
+
+def _clean_calendar_theme_title(raw: str) -> str:
+    """Strip redundant trailing date/location boilerplate from CLS event titles."""
+    txt = str(raw or "").strip()
+    txt = re.sub(
+        r"(将于|拟于|定于)\s*\d{1,2}月\d{1,2}日.*?(举行|召开|举办|开幕|启动|发布|上线).*$",
+        "",
+        txt,
+    )
+    txt = re.sub(r"^(202\d年?)\s*", "", txt)
+    txt = re.sub(r"\s+", " ", txt).strip(" ，,。；;")
+    return txt[:30]
 
 
 def fetch_today_calendar_summary(
@@ -1365,7 +2301,7 @@ def fetch_today_calendar_summary(
     horizon_days: int = 7,
     timeout: float = 8.0,
 ) -> dict[str, list[str]]:
-    """Fetch upcoming macro, policy/industry theme events (CLS) & corporate IPOs over next N days."""
+    """Fetch noise-filtered upcoming industry themes (CLS), key macro events & IPOs over next N days."""
     macro: list[str] = []
     themes: list[str] = []
     corporate: list[str] = []
@@ -1390,21 +2326,56 @@ def fetch_today_calendar_summary(
                 continue
             for it in day_blk.get("items") or []:
                 ev = it.get("event") if isinstance(it.get("event"), dict) else {}
-                title = str(ev.get("title") or it.get("title") or "").strip()
+                raw_title = str(ev.get("title") or it.get("title") or "").strip()
                 star = int(_f(ev.get("star") or it.get("star")) or 0)
-                if not title or title[:24] in seen_t:
+                clean_title = _clean_calendar_theme_title(raw_title)
+                if not clean_title or clean_title[:16] in seen_t:
                     continue
                 if star >= 4 or it.get("type") == 2:
-                    seen_t.add(title[:24])
-                    themes.append(f"[{day_iso[5:]}] {title[:44]}")
-                if len(themes) >= 6:
+                    seen_t.add(clean_title[:16])
+                    themes.append(f"{day_iso[5:]}  {clean_title}")
+                if len(themes) >= 5:
                     break
-            if len(themes) >= 6:
+            if len(themes) >= 5:
                 break
     except Exception as exc:  # noqa: BLE001
         log.warning("upcoming_cls_calendar_failed error=%s", exc)
 
-    # 2. Baidu finance calendar (macro economic_data)
+    # 2. Baidu finance calendar (noise-filtered key macro data + same-day LPR merge)
+    macro_noise_kws = (
+        "钻井总数",
+        "汽油库存",
+        "精炼油",
+        "天然气库存",
+        "抵押贷款",
+        "红皮书",
+        "API原油",
+        "EIA原油",
+        "库欣",
+        "商业原油",
+    )
+    macro_focus_kws = (
+        "LPR",
+        "贷款市场报价利率",
+        "PMI",
+        "CPI",
+        "PPI",
+        "GDP",
+        "社融",
+        "M2",
+        "美联储",
+        "利率决议",
+        "非农",
+        "PCE",
+        "零售销售",
+        "贸易帐",
+        "工业增加值",
+        "央行",
+        "失业率",
+        "初请失业金",
+        "耐用品订单",
+        "消费者信心",
+    )
     try:
         url = "https://finance.pae.baidu.com/api/financecalendar?" + urllib.parse.urlencode(
             {
@@ -1417,31 +2388,56 @@ def fetch_today_calendar_summary(
         data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
         result = data.get("Result") or []
         seen_m: set[str] = set()
+        lpr_by_day: dict[str, dict[str, str]] = {}
+        raw_macro: list[tuple[str, str]] = []
         if isinstance(result, list):
             for day_blk in result:
                 d_iso = str(day_blk.get("date") or "")[:10]
+                mmdd = d_iso[5:]
                 for ev in day_blk.get("list") or []:
                     star = int(_f(ev.get("star") or ev.get("importance")) or 0)
                     title = str(ev.get("title") or "").strip()
-                    if not title or title[:20] in seen_m:
+                    if not title or any(nk in title for nk in macro_noise_kws):
+                        continue
+                    fv = str(ev.get("formerVal") or "").strip()
+                    iv = str(ev.get("indicateVal") or "").strip()
+                    # Merge same-day 1Y & 5Y China LPR into one clean line
+                    if "LPR" in title and "中国" in title:
+                        slot = lpr_by_day.setdefault(mmdd, {})
+                        if "一年期" in title:
+                            slot["1y"] = fv
+                        elif "五年期" in title:
+                            slot["5y"] = fv
                         continue
                     is_key_country = any(
                         k in title for k in ("中国", "美国", "美联储", "欧元区", "日本")
                     )
-                    if star >= 3 or (star >= 2 and is_key_country):
-                        seen_m.add(title[:20])
-                        fv = str(ev.get("formerVal") or "").strip()
-                        iv = str(ev.get("indicateVal") or "").strip()
-                        extra = f"(预期{iv}/前值{fv})" if iv else (f"(前值{fv})" if fv else "")
-                        macro.append(f"[{d_iso[5:]}] {title}{extra}")
-                    if len(macro) >= 5:
-                        break
-                if len(macro) >= 5:
-                    break
+                    is_focus = any(fk in title for fk in macro_focus_kws)
+                    if not is_key_country or not (is_focus or star >= 4):
+                        continue
+                    key = f"{mmdd}:{title[:16]}"
+                    if key in seen_m:
+                        continue
+                    seen_m.add(key)
+                    short_t = re.sub(r"\(%?\)|\(亿元\)|\(亿美元\)|\(口\)", "", title).strip()
+                    extra = f"（预{iv}/前{fv}）" if iv else (f"（前{fv}）" if fv else "")
+                    raw_macro.append((mmdd, f"{mmdd}  {short_t[:26]}{extra}"))
+
+        for mmdd, slot in sorted(lpr_by_day.items()):
+            parts_lpr: list[str] = []
+            if slot.get("1y"):
+                parts_lpr.append(f"1Y前{slot['1y']}%")
+            if slot.get("5y"):
+                parts_lpr.append(f"5Y前{slot['5y']}%")
+            suffix = f"（{' / '.join(parts_lpr)}）" if parts_lpr else ""
+            raw_macro.append((mmdd, f"{mmdd}  中国 LPR 报价{suffix}"))
+
+        raw_macro.sort(key=lambda x: x[0])
+        macro = [line for _, line in raw_macro[:4]]
     except Exception as exc:  # noqa: BLE001
         log.warning("upcoming_baidu_calendar_failed error=%s", exc)
 
-    # 3. Eastmoney upcoming IPOs within window
+    # 3. Eastmoney upcoming IPOs within window (compact)
     try:
         url = "https://datacenter-web.eastmoney.com/api/data/v1/get?" + urllib.parse.urlencode(
             {
@@ -1452,15 +2448,18 @@ def fetch_today_calendar_summary(
             }
         )
         data = json.loads(_no_proxy_open(url, timeout=timeout).decode("utf-8", errors="replace"))
-        for row in ((data.get("result") or {}).get("data") or [])[:5]:
+        ipo_items: list[str] = []
+        for row in ((data.get("result") or {}).get("data") or [])[:4]:
             nm = str(row.get("SECURITY_NAME") or "").strip()
             ad = str(row.get("APPLY_DATE") or "")[:10]
             if nm:
-                corporate.append(f"[{ad[5:]}] 新股申购：{nm}")
+                ipo_items.append(f"{nm}({ad[5:]})")
+        if ipo_items:
+            corporate.append("新股申购：" + "、".join(ipo_items))
     except Exception as exc:  # noqa: BLE001
         log.warning("upcoming_em_ipo_failed error=%s", exc)
 
-    return {"macro": macro[:5], "themes": themes[:6], "corporate": corporate[:5]}
+    return {"macro": macro[:4], "themes": themes[:5], "corporate": corporate[:2]}
 
 
 def fetch_midday_pulse(
@@ -1619,6 +2618,117 @@ def generate_daily_post_close_brief(
     return brief
 
 
+def fetch_sina_global_macros(*, timeout: float = 8.0) -> list[dict[str, Any]]:
+    """Fetch native FTSE China A50, COMEX Gold, and Offshore USD/CNH from Sina public endpoint."""
+    out: list[dict[str, Any]] = []
+    try:
+        raw = _no_proxy_open(
+            "https://hq.sinajs.cn/list=hf_CHA50CFD,hf_GC,fx_susdcnh",
+            timeout=timeout,
+            headers={"Referer": "https://finance.sina.com.cn"},
+        ).decode("gbk", errors="replace")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("sina_global_macros_failed error=%s", exc)
+        return out
+
+    for line in raw.splitlines():
+        if '="' not in line:
+            continue
+        lhs, rhs = line.split('="', 1)
+        parts = rhs.split('"', 1)[0].split(",")
+        if "hf_CHA50CFD" in lhs and len(parts) >= 13:
+            px, prev = _f(parts[0]), _f(parts[7])
+            if px and px > 0:
+                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
+                out.append(
+                    {
+                        "symbol": "CHA50.SGX",
+                        "name": "富时A50期指",
+                        "price": round(px, 2),
+                        "pct_chg": pct,
+                        "as_of": str(parts[12] or "")[:10],
+                        "is_yield": False,
+                    }
+                )
+        elif "hf_GC" in lhs and len(parts) >= 13:
+            px, prev = _f(parts[0]), _f(parts[7])
+            if px and px > 0:
+                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
+                out.append(
+                    {
+                        "symbol": "GC.CMX",
+                        "name": "COMEX黄金",
+                        "price": round(px, 2),
+                        "pct_chg": pct,
+                        "as_of": str(parts[12] or "")[:10],
+                        "is_yield": False,
+                    }
+                )
+        elif "fx_susdcnh" in lhs and len(parts) >= 12:
+            px, prev = _f(parts[1]), _f(parts[3])
+            if px and px > 0:
+                pct = _f(parts[10])
+                if pct is None and prev and prev > 0:
+                    pct = round((px / prev - 1.0) * 100.0, 2)
+                dt = (
+                    str(parts[17] or "")[:10]
+                    if len(parts) > 17
+                    else _beijing_now().date().isoformat()
+                )
+                out.append(
+                    {
+                        "symbol": "USDCNH",
+                        "name": "离岸人民币",
+                        "price": round(px, 4),
+                        "pct_chg": round(pct, 2) if pct is not None else None,
+                        "as_of": dt,
+                        "is_yield": False,
+                        "is_fx": True,
+                    }
+                )
+    return out
+
+
+def fetch_sina_gold_quote(*, timeout: float = 8.0) -> dict[str, Any] | None:
+    """Backward-compatible wrapper returning COMEX Gold quote."""
+    for item in fetch_sina_global_macros(timeout=timeout):
+        if item.get("symbol") == "GC.CMX":
+            return item
+    return None
+
+
+def _query_overnight_yields(db_path: Path) -> list[dict[str, Any]]:
+    if not db_path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        if not _table_exists(conn, "macro_series_pit"):
+            return []
+        for sid, label in (("US_BOND_10Y", "10Y美债收益率"), ("CN_BOND_10Y", "10Y国债收益率")):
+            rows = conn.execute(
+                "SELECT business_date, value FROM macro_series_pit WHERE series_id = ? AND value IS NOT NULL ORDER BY business_date DESC LIMIT 2",
+                (sid,),
+            ).fetchall()
+            if not rows:
+                continue
+            v0 = _f(rows[0]["value"])
+            v1 = _f(rows[1]["value"]) if len(rows) > 1 else None
+            if v0 is None:
+                continue
+            bp = round((v0 - v1) * 100.0, 1) if v1 is not None else None
+            out.append(
+                {
+                    "symbol": sid,
+                    "name": label,
+                    "price": round(v0, 2),
+                    "pct_chg": bp,
+                    "as_of": str(rows[0]["business_date"]),
+                    "is_yield": True,
+                }
+            )
+    return out
+
+
 def generate_pre_market_brief(
     *,
     db_path: Path = DB_PATH,
@@ -1634,7 +2744,14 @@ def generate_pre_market_brief(
     ms = ctx["market_state"]
 
     overnight_markets = fetch_tencent_quotes(OVERNIGHT_TENCENT_SPECS) if enable_live_network else []
-    overnight_news = fetch_overnight_news(limit=6) if enable_live_network else []
+    if enable_live_network:
+        # Put A50 first after US/HK China proxies, then Gold & CNH
+        sina_macros = fetch_sina_global_macros()
+        a50_items = [x for x in sina_macros if x.get("symbol") == "CHA50.SGX"]
+        other_macros = [x for x in sina_macros if x.get("symbol") != "CHA50.SGX"]
+        overnight_markets = a50_items + overnight_markets + other_macros
+    overnight_markets.extend(_query_overnight_yields(db_path))
+    overnight_news = fetch_overnight_news(limit=5) if enable_live_network else []
     today_calendar = (
         fetch_today_calendar_summary(td) if enable_live_network else {"macro": [], "corporate": []}
     )
@@ -1645,11 +2762,22 @@ def generate_pre_market_brief(
     )
     nar = dict(ctx.get("narrative") or {})
     if overnight_markets:
+        a50 = next((x for x in overnight_markets if x.get("symbol") == "CHA50.SGX"), None)
+        hxc = next((x for x in overnight_markets if x.get("name") == "纳斯达克金龙"), None)
+        cnh = next((x for x in overnight_markets if x.get("symbol") == "USDCNH"), None)
         us_items = [
             x for x in overnight_markets if x.get("name") in ("纳斯达克", "道琼斯", "标普500")
         ]
-        hk_items = [x for x in overnight_markets if x.get("name") in ("恒生指数", "恒生科技")]
         parts_ov: list[str] = []
+        cn_parts: list[str] = []
+        if a50 and _f(a50.get("pct_chg")) is not None:
+            cn_parts.append(f"A50 {_f(a50.get('pct_chg')):+.2f}%")
+        if hxc and _f(hxc.get("pct_chg")) is not None:
+            cn_parts.append(f"金龙 {_f(hxc.get('pct_chg')):+.2f}%")
+        if cnh and _f(cnh.get("price")) is not None:
+            cn_parts.append(f"CNH {_f(cnh.get('price')):.4f}")
+        if cn_parts:
+            parts_ov.append("中国资产风向（" + " / ".join(cn_parts) + "）")
         if us_items:
             us_avg = sum(_f(x.get("pct_chg")) or 0.0 for x in us_items) / len(us_items)
             mood = "偏暖" if us_avg >= 0.4 else ("承压" if us_avg <= -0.4 else "震荡")
@@ -1657,14 +2785,10 @@ def generate_pre_market_brief(
                 f"{x['name']} {_f(x.get('pct_chg')) or 0.0:+.2f}%" for x in us_items[:2]
             )
             parts_ov.append(f"美股{mood}（{us_txt}）")
-        if hk_items:
-            hk_txt = " / ".join(
-                f"{x['name']} {_f(x.get('pct_chg')) or 0.0:+.2f}%" for x in hk_items[:2]
-            )
-            parts_ov.append(f"港股 {hk_txt}")
         if parts_ov:
             nar["live_lead"] = "；".join(parts_ov)
 
+    cio = synthesize_cio_verdict(ctx, live_lead=str(nar.get("live_lead") or ""))
     brief: dict[str, Any] = {
         "available": True,
         "brief_type": "pre_market",
@@ -1677,6 +2801,7 @@ def generate_pre_market_brief(
         "today_calendar": today_calendar,
         **ctx,
         "narrative": nar,
+        "cio_verdict": cio,
     }
     written_file: str | None = None
     if output_dir is not None:
@@ -1744,20 +2869,41 @@ def generate_midday_brief(
             log.debug("midday_breadth_fallback_failed error=%s", exc)
     afternoon_discipline = compose_action_discipline(ms)
     nar_mid = dict(ctx.get("narrative") or {})
-    mid_parts: list[str] = []
+    mid_idx_parts: list[str] = []
     if indices:
         sh = next((x for x in indices if x.get("name") == "上证指数"), indices[0])
         cyb = next((x for x in indices if x.get("name") == "创业板指"), None)
-        idx_s = f"{sh['name']} {_f(sh.get('pct_chg')) or 0.0:+.2f}%"
+        kc = next((x for x in indices if x.get("name") == "科创综指"), None)
+        mid_idx_parts.append(f"{sh['name']} {_f(sh.get('pct_chg')) or 0.0:+.2f}%")
         if cyb:
-            idx_s += f" / 创业板 {_f(cyb.get('pct_chg')) or 0.0:+.2f}%"
-        mid_parts.append(idx_s)
-    if top_sec:
-        mid_parts.append("领涨：" + "、".join(x["name"] for x in top_sec[:3]))
-    if bot_sec:
-        mid_parts.append("走弱：" + "、".join(x["name"] for x in bot_sec[:2]))
-    if mid_parts:
-        nar_mid["live_lead"] = "；".join(mid_parts)
+            mid_idx_parts.append(f"创业板 {_f(cyb.get('pct_chg')) or 0.0:+.2f}%")
+        if kc:
+            mid_idx_parts.append(f"科创综指 {_f(kc.get('pct_chg')) or 0.0:+.2f}%")
+    if mid_idx_parts:
+        nar_mid["live_lead"] = " / ".join(mid_idx_parts)
+
+    # Dedicated midday structure purely from live session data (never leak yesterday's sector text)
+    mid_struct_parts: list[str] = []
+    if top_sec or bot_sec:
+        up_s = "、".join(x["name"] for x in top_sec[:3])
+        dn_s = "、".join(x["name"] for x in bot_sec[:2])
+        if up_s and dn_s:
+            mid_struct_parts.append(f"实时领涨集中在{up_s}，{dn_s}承压走弱")
+        elif up_s:
+            mid_struct_parts.append(f"实时领涨集中在{up_s}")
+    up_c = pulse.get("up_count")
+    dn_c = pulse.get("down_count")
+    if up_c is not None and dn_c is not None:
+        ratio_txt = (
+            "普涨回暖" if up_c > dn_c * 1.4 else ("偏弱分化" if dn_c > up_c * 1.4 else "涨跌均衡")
+        )
+        mid_struct_parts.append(f"涨跌比 {up_c} / {dn_c}（{ratio_txt}）")
+    est_bn = _f(pulse.get("estimated_full_day_bn") or pulse.get("amount_bn"))
+    if est_bn is not None:
+        vol_txt = "万亿活跃" if est_bn >= 10_000 else "温和缩量"
+        mid_struct_parts.append(f"量能维持{vol_txt}")
+    if mid_struct_parts:
+        nar_mid["structure_insight"] = "；".join(mid_struct_parts) + "。"
 
     brief: dict[str, Any] = {
         "available": True,

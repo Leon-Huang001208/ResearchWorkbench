@@ -1177,3 +1177,74 @@ def test_personal_bot_emits_feishu_cards_for_brief_stock_and_journal(tmp_path: P
         list_res = bot.handle_owner_message(text="/rwb list", ctx=ctx, event_id="card_l1")
         assert isinstance(list_res.get("reply_card"), dict)
         assert validate_feishu_card_payload(list_res["reply_card"])["valid"] is True
+
+        # Interactive Card 2.0 callback (`card.action.trigger`) honors strict owner-only gate
+        cfg = bot.FeishuBotConfig(
+            app_id="cli_test",
+            app_secret="sec_test",
+            receive_id="ou_owner_card",
+            receive_id_type="open_id",
+            bound_open_id="ou_owner_card",
+            config_path=tmp_path / "feishu_test.json",
+            file_mode=0o600,
+        )
+        ws_bot = bot.FeishuPersonalWsBot(cfg, ctx)
+        owner_cb = {
+            "header": {"event_id": "cb_1", "event_type": "card.action.trigger"},
+            "event": {
+                "operator": {"open_id": "ou_owner_card"},
+                "action": {"value": {"rwb_action": "stock", "symbol": "600519.SH"}},
+            },
+        }
+        cb_res = asyncio.run(ws_bot.process_event_payload(owner_cb, send_reply=False))
+        assert cb_res["status"] == "ok" and cb_res["card_action"] == "stock"
+        assert isinstance(cb_res.get("reply_card"), dict)
+
+        stranger_cb = {
+            "header": {"event_id": "cb_2", "event_type": "card.action.trigger"},
+            "event": {
+                "operator": {"open_id": "ou_stranger"},
+                "action": {"value": {"rwb_action": "positions"}},
+            },
+        }
+        rej = asyncio.run(ws_bot.process_event_payload(stranger_cb, send_reply=False))
+        assert rej["status"] == "rejected_unauthorized_sender" and rej["handled"] is False
+
+        # Verify pbbp2 WS ACK frame envelope (`code=200` + base64 `data` toast)
+        import base64
+
+        sent_frames: list[bytes] = []
+
+        class _FakeWs:
+            async def send(self, payload: bytes) -> None:
+                sent_frames.append(payload)
+
+        ctx.dry_run = True
+        raw_cb_frame = bot.Pbbp2Frame(
+            seq_id=7,
+            log_id=7,
+            service=1,
+            method=1,
+            headers=[
+                bot.Pbbp2Header(key="type", value="event"),
+                bot.Pbbp2Header(key="message_id", value="cb_ws_1"),
+            ],
+            payload=json.dumps(
+                {
+                    "header": {"event_id": "cb_ws_1", "event_type": "card.action.trigger"},
+                    "event": {
+                        "operator": {"open_id": "ou_owner_card"},
+                        "action": {"value": {"rwb_action": "positions"}},
+                    },
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+        ).encode()
+        ws_res = asyncio.run(ws_bot.handle_ws_frame(raw_cb_frame, _FakeWs()))
+        assert ws_res["status"] == "ok" and ws_res["card_action"] == "positions"
+        assert len(sent_frames) == 1
+        ack_frame = bot.Pbbp2Frame.decode(sent_frames[0])
+        ack_env = json.loads(ack_frame.payload.decode("utf-8"))
+        assert ack_env["code"] == 200
+        toast_body = json.loads(base64.b64decode(ack_env["data"]).decode("utf-8"))
+        assert toast_body["toast"]["type"] == "info"

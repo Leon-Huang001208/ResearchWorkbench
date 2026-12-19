@@ -396,9 +396,21 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert validate_feishu_card_payload(mbrief["feishu_card"])["valid"] is True
     assert "`" not in extract_card_fallback_text(mbrief["feishu_card"])
 
-    # 3b. V3 executive formatting & cleaning helpers
-    from research_engine.ops.feishu_cards import _crowd_badge, _fmt_wan_smart, _fmt_yi_smart
-    from research_engine.ops.market_briefs import _clean_theme_name, _short_lhb_tag
+    # 3b. V3/V4 executive formatting, news tagging & calendar cleaning helpers
+    from research_engine.ops.feishu_cards import (
+        _crowd_badge,
+        _fmt_wan_smart,
+        _fmt_yi_smart,
+        _format_calendar_line,
+        _humanize_sleep_reason,
+    )
+    from research_engine.ops.market_briefs import (
+        _classify_news_topic,
+        _clean_calendar_theme_title,
+        _clean_theme_name,
+        _extract_news_speaker,
+        _short_lhb_tag,
+    )
 
     assert _clean_theme_name("IT服务II") == "IT服务"
     assert _clean_theme_name("通用设备III") == "通用设备"
@@ -408,6 +420,22 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert _fmt_yi_smart(22255.0) == "2.23 万亿"
     assert "极低拥挤" in _crowd_badge(-1.43)
     assert _short_lhb_tag("机构买入2.1亿元", "") == "机构净买"
+    assert _classify_news_topic("美联储宣布维持利率不变") == "央行"
+    assert _classify_news_topic("英伟达发布新一代AI算力芯片") == "科技AI"
+    assert _extract_news_speaker("付鹏：美国经济放缓") == "付鹏"
+    assert _clean_calendar_theme_title("2026人工智能大会将于12月21日在北京举行") == "人工智能大会"
+    assert "12-21" in _format_calendar_line("12-21  中国 LPR 报价")
+    hr = _humanize_sleep_reason(
+        "红灯休眠：当前土壤 range_chop 不满足顺风环境 ['bull_main_wave', 'rebound_rotation', 'bull']"
+    )
+    assert (
+        "箱体震荡" in hr and "右侧主升浪" in hr and "range_chop" not in hr and "红灯休眠" not in hr
+    )
+    assert wbrief["cio_verdict"]["mainline"] and wbrief["cio_verdict"]["risk_and_action"]
+    assert isinstance(wbrief["anomaly_radar"], list)
+    assert isinstance(wbrief["personal_risk_events"], list)
+    assert isinstance(dbrief["sentiment_cycle"], dict)
+    assert isinstance(dbrief["soil_trend_20d"], list)
 
     # 4. Scheduler tiers dry-run
     assert run_pre_market(db_path=db_path, wiki_root=wiki_root, dry_run=True)["status"] == "OK"
@@ -433,3 +461,106 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
         "Hour": 19,
         "Minute": 30,
     }
+
+
+def test_stock_diagnosis_card_renders_pit_schema_and_radar() -> None:
+    import json
+
+    from research_engine.ops.feishu_cards import (
+        build_stock_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    payload = {
+        "available": True,
+        "symbol": "600519.SH",
+        "name": "贵州茅台",
+        "sector": "食品饮料",
+        "as_of_date": "2026-12-18",
+        "close": 1516.44,
+        "headline_status": "超买过热/筹码拥挤（警惕卖点或移动止盈）",
+        "headline_tone": "warning",
+        "veto_gate": {"is_vetoed": False, "reasons": [], "position_rule": "通过五大排雷硬红线"},
+        "three_horizon_verdict": {
+            "short_term_1_15d": "短期站上布林中轨偏强运行",
+            "medium_term_1_6m": "中期站稳 MA60 且上方套牢压力轻",
+            "long_term_6m_2y": "长期基本面与估值有锚",
+        },
+        "key_pit_metrics": {
+            "pe_ttm": 23.09,
+            "pb_mrq": 6.99,
+            "latest_pit_roe_pct": 24.5,
+            "latest_pit_yoy_ni_pct": -0.2,
+            "chip_profit_pct": 97.6,
+            "chip_overhead_pressure_pct": 0.2,
+            "chip_conc90_pct": 8.7,
+            "ma20": 1486.49,
+            "ma60": 1384.4,
+            "boll": {"lower": 1427.39, "mid": 1486.49, "upper": 1545.58},
+        },
+        "seven_dim_resonance": {
+            "composite_score": 68,
+            "scored_count": 7,
+            "dimensions": {
+                "fundamental": {"score": 69, "evidence": "ROE 24.5%"},
+                "prosperity": {"score": 73, "evidence": "行业偏强"},
+                "capital": {"score": 72, "evidence": "获利盘 97.6%"},
+                "policy": {"score": 60, "evidence": "财报窗口"},
+                "sentiment": {"score": 55, "evidence": "中性"},
+                "technical": {"score": 68, "evidence": "多头排列"},
+                "macro_risk": {"score": 80, "evidence": "稳健"},
+            },
+        },
+        "recent_patterns": [
+            {
+                "trade_date": "2026-12-08",
+                "name": "KDJ超买区(>80)高位死叉预警",
+                "direction": "warning",
+                "hist_60d_win_pct": 53.0,
+            }
+        ],
+        "valuation_history": [
+            {"pe_ttm": 20.0},
+            {"pe_ttm": 21.5},
+            {"pe_ttm": 22.8},
+            {"pe_ttm": 23.5},
+            {"pe_ttm": 24.2},
+        ],
+        "holder_history": [{"holder_chg_pct": -6.09}],
+    }
+    card = build_stock_diagnosis_card(payload, source="pit_lake")
+    v = validate_feishu_card_payload(card)
+    assert v["valid"] is True
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "--" not in raw
+    assert "1516.44" in raw
+    assert "持有 / 止盈 · 勿追高" in raw
+    assert "2年分位" in raw
+    assert "股东 -6.1%集中" in raw
+    assert "现价盈亏比" in raw
+    assert "+1.9%" in raw
+    assert "-5.9%" in raw
+    assert "#F59E0B" in raw
+    assert "刷新诊断" in raw
+    assert '"type": "radar"' in raw
+    assert "KDJ超买区" in raw
+
+    # Dynamic theme switches to high-prosperity buyable red when strong & non-overbought
+    bull_payload = dict(payload)
+    bull_payload["headline_tone"] = "bullish"
+    bull_payload["key_pit_metrics"] = dict(payload["key_pit_metrics"], chip_profit_pct=65.0)
+    bull_payload["seven_dim_resonance"] = dict(payload["seven_dim_resonance"], composite_score=76)
+    bull_card = build_stock_diagnosis_card(bull_payload, source="pit_lake")
+    bull_raw = json.dumps(bull_card, ensure_ascii=False)
+    assert "强烈关注 · 逢低可买" in bull_raw
+    assert "#EF4444" in bull_raw
+
+    # Dynamic theme switches to defensive cool slate when weak
+    weak_payload = dict(payload)
+    weak_payload["headline_tone"] = "bearish"
+    weak_payload["key_pit_metrics"] = dict(payload["key_pit_metrics"], chip_profit_pct=20.0)
+    weak_payload["seven_dim_resonance"] = dict(payload["seven_dim_resonance"], composite_score=42)
+    weak_card = build_stock_diagnosis_card(weak_payload, source="pit_lake")
+    weak_raw = json.dumps(weak_card, ensure_ascii=False)
+    assert "弱势回避 · 观望为主" in weak_raw
+    assert "#64748B" in weak_raw
