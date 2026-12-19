@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Form, Header, Path, Request, UploadFile
+from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -551,3 +551,29 @@ def report_editor_upload_office(
 @router.post("/report-runs/{run_id}/editor/submit")
 def report_editor_submit(run_id: str, body: dict[str, str], request: Request):
     return editor.submit(run_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/editor/{name}/agent", status_code=201)
+def report_editor_assign_agent(
+    run_id: str, name: EditorFilename, body: editor.AgentAssignment, request: Request
+):
+    return editor.assign_agent(run_id, name, body, request)
+
+
+@router.delete("/report-runs/{run_id}/agent-tasks/{task_id}")
+def report_editor_cancel_agent(
+    run_id: str, task_id: Annotated[str, Path(description="本期局部改稿任务 ID")], request: Request
+):
+    return editor.cancel_agent(run_id, task_id, request)
+
+
+@router.get("/report-runs/editor/agent-tasks")
+def report_editor_next_task(
+    grant_id: Annotated[str, Query(description="作者指定的改稿连接 ID")], request: Request
+):
+    return editor.next_agent_task(grant_id, request)
+
+
+@router.post("/report-runs/{run_id}/agent-result")
+def report_editor_apply_agent(run_id: str, body: editor.AgentResult, request: Request):
+    return editor.apply_agent(run_id, body, request)

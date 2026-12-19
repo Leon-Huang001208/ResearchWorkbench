@@ -319,6 +319,53 @@ def test_harness_mcp_supports_all_protocols_and_exposes_only_datahub_and_skills(
         assert after_revoke.status_code == 401
 
 
+def test_report_edit_tools_use_only_primary_admin_and_authenticated_grant(tmp_path):
+    client, store, pool, admin, alice = _build_server(tmp_path)
+    tokens = HarnessTokenStore(store)
+    owner, grant = tokens.create_token(admin.id)
+    other, _ = tokens.create_token(alice.id)
+    sent = []
+
+    def handler(request):
+        sent.append(request)
+        return httpx.Response(200, json={"task": None})
+
+    def call(token, name, args):
+        response = client.post(
+            "/mcp/harness",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        return response.json()
+
+    with client:
+        upstream = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        client.app.state.mcp_facade.harness.datahub.client = upstream
+        assert call(other, "get_report_edit_task", {})["error"]["code"] == -32601
+        args = {"run_id": "a" * 32, "task_id": "b" * 32, "value": "新稿"}
+        assert call(other, "apply_report_edit", args)["error"]["code"] == -32601
+        assert not pool.readonly_calls
+        assert call(owner, "get_report_edit_task", {})["result"]["isError"] is False
+        assert sent[0].url.params["grant_id"] == grant.id
+        assert call(owner, "apply_report_edit", {**args, "grant_id": "webhook"})["result"][
+            "isError"
+        ]
+        assert call(owner, "apply_report_edit", args)["result"]["isError"] is False
+        assert len(sent) == 2 and sent[1].url.host == "primary.local"
+        assert sent[1].url.path == "/api/research/report-runs/" + args["run_id"] + "/agent-result"
+        assert json.loads(sent[1].content) == {
+            "grant_id": grant.id,
+            "task_id": args["task_id"],
+            "value": "新稿",
+        }
+        client.portal.call(upstream.aclose)
+
+
 def test_harness_mcp_strategy_b_never_falls_back_to_primary_backend(tmp_path):
     client, _, pool, admin, alice = _build_server(tmp_path, alice_running=False)
     with client:

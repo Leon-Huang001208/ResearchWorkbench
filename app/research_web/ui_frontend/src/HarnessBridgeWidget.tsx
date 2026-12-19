@@ -270,7 +270,7 @@ export function formatClipboardTaskBrief(payload: ReturnType<typeof buildHarness
   return lines.join('\n');
 }
 
-function readStoredEndpoint(): string {
+export function readStoredEndpoint(): string {
   try {
     return window.localStorage.getItem(ENDPOINT_STORAGE_KEY) || '';
   } catch {
@@ -341,6 +341,7 @@ export function HarnessBridgeWidget() {
     const onHarnessOpen = (e: Event) => {
       const detail = (e as CustomEvent<{
         groupId?: string;
+        showConfig?: boolean;
         prompt?: string;
         statusMessage?: string;
         attachSkill?: HarnessAttachedSkill;
@@ -377,6 +378,7 @@ export function HarnessBridgeWidget() {
         });
       }
       setStatusMessage(detail.statusMessage || '');
+      if (detail.showConfig) setShowConfig(true);
       setRoleMenuOpen(false);
       setPerspectiveMenuOpen(false);
       setOpen(true);
@@ -577,6 +579,7 @@ export function HarnessBridgeWidget() {
     setEndpoint(nextValue);
     try {
       window.localStorage.setItem(ENDPOINT_STORAGE_KEY, nextValue.trim());
+      window.dispatchEvent(new Event('rwb:harness-endpoint'));
     } catch {
       /* ignore storage errors */
     }
