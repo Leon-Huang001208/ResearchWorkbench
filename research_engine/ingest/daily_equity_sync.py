@@ -76,8 +76,13 @@ BENCHMARK_TENCENT_MAP: tuple[tuple[str, str, str, str], ...] = (
     ("000905.SH", "sh000905", "benchmark", "中证500"),
     ("000852.SH", "sh000852", "benchmark", "中证1000"),
     ("399006.SZ", "sz399006", "benchmark", "创业板指"),
+    ("000680.SH", "sh000680", "benchmark", "科创综指"),
+    ("000922.CSI", "sh000922", "benchmark", "中证红利"),
     ("HSI.HK", "hkHSI", "global_index", "恒生指数"),
-    ("IXIC.US", "usIXIC", "global_index", "纳斯达克综合"),
+    ("HSTECH.HK", "hkHSTECH", "global_index", "恒生科技"),
+    ("IXIC.US", "us.IXIC", "global_index", "纳斯达克"),
+    ("SPX.US", "us.INX", "global_index", "标普500"),
+    ("DJI.US", "us.DJI", "global_index", "道琼斯"),
 )
 
 
@@ -160,6 +165,58 @@ def sync_benchmarks_and_global_incremental(
         except Exception as exc:  # noqa: BLE001
             log.warning("daily_sync_benchmark_failed symbol=%s error=%s", sym, exc)
             errors.append(f"{sym}:{type(exc).__name__}")
+
+    # COMEX Gold native futures daily kline via Sina (replaces ETF proxy)
+    try:
+        gc_raw = _no_proxy_get(
+            "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20x=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=GC",
+            timeout=10.0,
+            headers={"Referer": "https://finance.sina.com.cn"},
+        ).decode("utf-8", errors="replace")
+        if "[" in gc_raw and "]" in gc_raw:
+            gc_arr = json.loads(gc_raw[gc_raw.index("[") : gc_raw.rindex("]") + 1])
+            prev_c_gc: float | None = None
+            for item in gc_arr[-max(lookback_days, 25) :]:
+                dt = str(item.get("date") or "")[:10]
+                o = _f(item.get("open"))
+                h = _f(item.get("high"))
+                lo = _f(item.get("low"))
+                c = _f(item.get("close"))
+                if not dt or c is None or c <= 0:
+                    continue
+                pct = (
+                    round((c / prev_c_gc - 1.0) * 100.0, 4)
+                    if (prev_c_gc and prev_c_gc > 0)
+                    else None
+                )
+                rows_to_write.append(
+                    (
+                        "GC.CMX",
+                        dt,
+                        "commodity",
+                        o,
+                        h,
+                        lo,
+                        c,
+                        prev_c_gc,
+                        None,
+                        None,
+                        None,
+                        pct,
+                        None,
+                        None,
+                        None,
+                        0,
+                        dt,
+                        "exchange_close",
+                        "sina_futures_kline",
+                        None,
+                    )
+                )
+                prev_c_gc = c
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_sync_comex_gold_failed error=%s", exc)
+        errors.append(f"GC.CMX:{type(exc).__name__}")
 
     written = 0
     if rows_to_write:
