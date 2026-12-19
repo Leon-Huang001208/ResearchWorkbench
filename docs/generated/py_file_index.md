@@ -3231,6 +3231,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `market_indices`
 - `pathlib`
@@ -3401,7 +3402,7 @@ Imports:
 - `__future__`
 - `asset_directory`
 - `asyncio`
-- `datahub.overseas_indices`
+- `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
 - `io`
@@ -3558,6 +3559,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datahub.contracts`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `datetime`
 - `hashlib`
@@ -3582,6 +3584,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_hk_symbol`
 - `_watchlist_hk_aliases`
 - `_watchlist_target`
 - `_uuid_record`
@@ -5157,6 +5160,20 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/overseas_index_identity.py`
+
+Module docstring:
+> Public index identity rules shared by the asset workspace and quote adapters.
+
+Imports:
+- `collections.abc`
+- `typing`
+
+Functions:
+- `nasdaq_classic_rows`
+  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
+
+
 ## `app/research_web/datahub/overseas_indices.py`
 
 Module docstring:
@@ -5175,8 +5192,6 @@ Imports:
 - `typing`
 
 Functions:
-- `nasdaq_classic_rows`
-  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
 - `index_coverage`
   - One publisher/series at a time. Capability sets contain local IDs with evidence.
 - `gj_index_code`
