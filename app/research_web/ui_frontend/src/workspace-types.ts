@@ -584,6 +584,7 @@ export interface MarketHubProps {
   onCockpitDeleteJournal?: (entryId: string) => Promise<any> | void;
   onOpenRecap?: () => void;
   onToggleWatchlist?: (symbol: string, name: string) => void;
+  onOpenDetail?: (symbol: string) => void;
   onOpenPreview?: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
   onPreviewTab?: (tab: 'timeshare' | 'kline') => void;
   onStepPreview?: (delta: number) => void;

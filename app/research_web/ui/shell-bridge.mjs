@@ -1,4 +1,4 @@
-import { comparablePreviousClose, formatAssetPrice, overseasMarket } from './asset-format.mjs';
+import { comparableIndexBars, quoteBarContext, formatAssetPrice, overseasMarket, reportedNumber } from './asset-format.mjs';
 import { detectAssetType, indexAnnualHistory, lookupCatalogAsset, normalizeAssetSymbol, watchlistNavigationSymbol, watchlistEditKey, watchlistSymbol } from './asset-datahub.mjs';
 import {
   completionStamp,
@@ -939,6 +939,17 @@ function computeReturnPct(currentClose, baseClose) {
   return ((currentClose - baseClose) / baseClose) * 100;
 }
 
+function watchlistChanges(live, close, previous, overseasIndex, storedPct) {
+  const supplied = overseasIndex ? reportedNumber(live?.change) : toFiniteNum(live?.change);
+  const pct = overseasIndex ? reportedNumber(live?.change_pct, live?.pct_chg) : toFiniteNum(live?.change_pct ?? storedPct);
+  const delta = close !== null && previous !== null ? close - previous : null;
+  const computed = delta !== null && previous !== 0 ? (delta / previous) * 100 : null;
+  return {
+    changeVal: overseasIndex ? supplied ?? delta : delta ?? supplied,
+    changePctVal: overseasIndex ? pct ?? computed ?? reportedNumber(storedPct) : computed ?? pct,
+  };
+}
+
 function buildTerminalSnapshot({
   symbol,
   assetType,
@@ -1019,26 +1030,24 @@ function buildTerminalSnapshot({
 
   const returns = [];
   if (refPrice !== null && klineRows.length >= 2) {
-    const n = klineRows.length;
-    const latestBarDate = formatDateText(klineRows[n - 1]?.date);
+    const overseasIndex = assetType === 'index' && overseasMarket(symbol);
+    const bars = overseasIndex ? comparableIndexBars(klineRows, quoteDate, quote) : klineRows;
+    const latestBarDate = formatDateText(bars.at(-1)?.date);
     const sameLatestDate = latestBarDate !== '--' && quoteDate === latestBarDate;
-    const baseAtSessionsBack = (sessions) => {
-      const idx = Math.max(0, n - 1 - (sameLatestDate ? sessions : Math.max(0, sessions - 1)));
-      return toFiniteNum(klineRows[idx]?.close);
-    };
+    const earlierCount = bars.length - (sameLatestDate ? 1 : 0);
     const windows = [
       { label: '5日', sessions: 5 },
       { label: '20日', sessions: 20 },
       { label: '60日', sessions: 60 },
     ];
     for (const w of windows) {
-      if (n > w.sessions) {
-        const pct = computeReturnPct(refPrice, baseAtSessionsBack(w.sessions));
+      if (overseasIndex ? earlierCount >= w.sessions : bars.length > w.sessions) {
+        const pct = computeReturnPct(refPrice, toFiniteNum(bars[earlierCount - w.sessions]?.close));
         if (pct !== null) returns.push({ label: w.label, value: formatPct(pct), tone: toneFromNumber(pct) });
       }
     }
     const currentYear = (quoteDate !== '--' ? quoteDate : latestBarDate).slice(0, 4);
-    const prevYearBar = [...klineRows].reverse().find((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
+    const prevYearBar = bars.findLast((b) => formatDateText(b?.date).slice(0, 4) < currentYear);
     const ytdBase = annual ? toFiniteNum(annual.previousClose) : toFiniteNum((prevYearBar || klineRows[0])?.close);
     const ytdLabel = prevYearBar ? '今年来' : '近一年';
     const ytdPct = computeReturnPct(refPrice, ytdBase);
@@ -1205,10 +1214,7 @@ export function assetWorkspaceModel({
   const quote = dh?.quote || null;
   const profile = dh?.profile || null;
   const klineRows = asArray(dh?.klineRows);
-  const indexQuote = assetType === 'index' && overseasMarket(symbol) && quote;
-  const sessionDate = indexQuote && String(quote.date || '').slice(0, 10);
-  const latestBar = indexQuote ? klineRows.findLast(bar => bar.date === sessionDate) : klineRows.at(-1);
-  const prevBar = indexQuote ? klineRows.findLast(bar => bar.date < sessionDate) : klineRows.at(-2);
+  const { latestBar, priorClose, sessionDate, reportedChange, reportedPct } = quoteBarContext(symbol, assetType, quote, klineRows);
   const financials = asArray(dh?.financials);
   const latestFin = financials[0] || null;
   const marginRows = asArray(dh?.margin);
@@ -1220,17 +1226,17 @@ export function assetWorkspaceModel({
   const researchRows = asArray(dh?.research);
 
   const closeNum = toFiniteNum(quote?.close ?? quote?.price ?? quote?.['收盘']) ?? toFiniteNum(latestBar?.close);
-  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.['昨收']) ?? toFiniteNum(comparablePreviousClose(latestBar, prevBar));
+  const ycloseNum = toFiniteNum(quote?.yclose ?? quote?.prev_close ?? quote?.previous_close ?? quote?.['昨收']) ?? toFiniteNum(priorClose);
   const openNum = toFiniteNum(quote?.open ?? quote?.['开盘']) ?? toFiniteNum(latestBar?.open);
   const highNum = toFiniteNum(quote?.high ?? quote?.['最高']) ?? toFiniteNum(latestBar?.high);
   const lowNum = toFiniteNum(quote?.low ?? quote?.['最低']) ?? toFiniteNum(latestBar?.low);
   const volNum = toFiniteNum(quote?.vol ?? quote?.volume ?? quote?.['成交量']) ?? toFiniteNum(latestBar?.volume);
   const amountNum = toFiniteNum(quote?.amount ?? quote?.turnover ?? quote?.['成交额']) ?? toFiniteNum(latestBar?.amount);
-  const changeNum = closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : toFiniteNum(quote?.change);
-  const changePctNum =
+  const changeNum = reportedChange ?? (closeNum !== null && ycloseNum !== null ? closeNum - ycloseNum : sessionDate != null ? null : toFiniteNum(quote?.change));
+  const changePctNum = reportedPct ?? (
     closeNum !== null && ycloseNum !== null && ycloseNum !== 0
       ? ((closeNum - ycloseNum) / ycloseNum) * 100
-      : toFiniteNum(quote?.change_pct ?? quote?.pct_chg);
+      : sessionDate != null ? null : toFiniteNum(quote?.change_pct ?? quote?.pct_chg));
 
   const assetName = safeText(
     quote?.['简称'] || quote?.name || profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol || '资产工作台',
@@ -1308,7 +1314,7 @@ export function assetWorkspaceModel({
   if (latestFin && toFiniteNum(latestFin.WEIGHTAVG_ROE) !== null) {
     windMetrics.push({ label: '加权 ROE', value: formatRatioPct(latestFin.WEIGHTAVG_ROE) });
   }
-  const quoteDate = formatDateText(quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date);
+  const quoteDate = formatDateText(sessionDate ?? (quote?.['时间'] || quote?.date || dh?.quoteMeta?.asOf || latestBar?.date));
   if (quoteDate !== '--') windMetrics.push({ label: '行情日期', value: quoteDate });
 
   const terminalSnapshot = buildTerminalSnapshot({
@@ -1709,12 +1715,7 @@ export function assetWorkspaceModel({
       const lowVal = toFiniteNum(live?.low);
       const volVal = toFiniteNum(live?.vol ?? live?.volume);
       const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
-      const changeVal =
-        closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
-      const changePctVal =
-        closeVal !== null && ycloseVal !== null && ycloseVal !== 0
-          ? ((closeVal - ycloseVal) / ycloseVal) * 100
-          : toFiniteNum(live?.change_pct ?? w?.change_pct);
+      const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex, w?.change_pct);
       const ampVal =
         highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
           ? ((highVal - lowVal) / ycloseVal) * 100
@@ -1772,12 +1773,8 @@ export function assetWorkspaceModel({
         const lowVal = toFiniteNum(live?.low);
         const volVal = toFiniteNum(live?.vol ?? live?.volume);
         const amountVal = toFiniteNum(live?.amount ?? live?.turnover);
-        const changeVal =
-          closeVal !== null && ycloseVal !== null ? closeVal - ycloseVal : toFiniteNum(live?.change);
-        const changePctVal =
-          closeVal !== null && ycloseVal !== null && ycloseVal !== 0
-            ? ((closeVal - ycloseVal) / ycloseVal) * 100
-            : toFiniteNum(live?.change_pct);
+        const overseasIndex = overseasMarket(sym) && detectAssetType(sym) === 'index';
+        const { changeVal, changePctVal } = watchlistChanges(live, closeVal, ycloseVal, overseasIndex);
         const ampVal =
           highVal !== null && lowVal !== null && ycloseVal !== null && ycloseVal > 0
             ? ((highVal - lowVal) / ycloseVal) * 100

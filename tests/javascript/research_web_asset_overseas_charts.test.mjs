@@ -451,6 +451,314 @@ test('index terminal and F9 require independent YTD, 52-week and annual drawdown
   assert.equal(metrics(bars)[1]['近1年最大回撤'], '0.00%');
 });
 
+test('overseas index snapshot retains per-row time, feed and delay without envelope timestamps', async () => {
+  for (const source of ['tencent', 'yahoo', 'https://example.invalid/feed']) {
+    const row = { index_id: 'SP500', price: 100, delay_minutes: 15, source: { provider: source } };
+    if (source === 'tencent') Object.assign(row, { quote_trade_date: '2026-12-17', as_of: '2026-12-17T15:55:00-05:00' });
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', as_of: '2026-12-18',
+      rows: path.includes('get_index_quote') ? [row] : [],
+    }) } });
+    await hub.activate({ asset: 'SP500', assetType: 'index' });
+    const { quote, quoteMeta } = hub.state.data;
+    assert.equal(quoteMeta.provider, source.startsWith('https') ? 'global_indices' : source);
+    assert.equal(quote.delay_minutes, 15);
+    assert.equal(quote.date, row.quote_trade_date || '');
+    assert.equal(quote.as_of, row.as_of);
+    assert.notEqual(quoteMeta.asOf, '2026-12-18');
+    assert.ok(!quote.currency);
+  }
+});
+
+test('overseas index timestamps without trading days use the exchange calendar date', async () => {
+  for (const [asset, as_of, expected] of [
+    ['SP500', '2026-12-18T00:20:00Z', '2026-12-17'],
+    ['HSI', '2026-12-17T22:04:00Z', '2026-12-18'],
+  ]) {
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete',
+      rows: path.includes('get_index_quote') ? [{ asset, as_of, price: 99 }] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.quote.date, expected);
+  }
+});
+
+test('impossible overseas index days cannot supply a previous close or complete a return window', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  for (const [symbol, currency] of [['NASDAQ', 'USD'], ['HSI', 'HKD']]) {
+    const rows = [24, 25, 26, 27, 29].map(day => ({ date: `2026-02-${day}`, close: day === 29 ? 10 : 8, currency }));
+    const klineRows = normalizeKlineRows(rows, symbol);
+    const data = { symbol, assetType: 'index', klineRows, quote: { date: '2026-03-02', price: 12, currency } };
+    const { terminalSnapshot } = assetWorkspaceModel({ route: { asset: symbol, assetType: 'index' }, assetDataHubState: { data } });
+    assert.equal(buildF9ViewModel(data).changePct, '+50.00%');
+    assert.equal(terminalSnapshot.changePct, '+50.00%');
+    assert.ok(!terminalSnapshot.returns.some(item => item.label === '5日'));
+    assert.equal(klineRows.length, 4);
+    assert.equal(normalizeKlineRows([{ date: '2024-02-29', close: 10 }], symbol)[0]?.date, '2024-02-29');
+  }
+});
+
+test('an invalid explicit index day blocks timestamp fallback and session calculations', async () => {
+  const { overseasQuoteInfo, indexQuoteSession } = await import('../../app/research_web/ui/asset-format.mjs');
+  const asset = 'SP500';
+  const as_of = '2026-03-03T18:00:00Z';
+  const bars = [{ asset, date: '2026-03-02', close: 10, currency: 'USD' }];
+  for (const fields of [{ date: '2026-02-29' }, { quote_trade_date: '2026-02-29', trade_date: '2026-03-03' },
+    { trade_date: '2026-02-29' }, { as_of: '2026-02-29T18:00:00Z' }, {}]) {
+    const row = { asset, price: 12, currency: 'USD', as_of, ...fields,
+      partial_daily_bar: { asset, date: '2026-03-03', open: 11, currency: 'USD' } };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : bars,
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    const data = hub.state.data;
+    const valid = !Object.keys(fields).length;
+    const expected = valid ? '2026-03-03' : '';
+    for (const quote of [row, data.quote]) {
+      assert.equal(overseasQuoteInfo({ ...data, quote }).date, expected);
+      assert.equal(indexQuoteSession(asset, 'index', quote), expected);
+      assert.equal(buildF9ViewModel({ ...data, quote }).changePct, valid ? '+20.00%' : '');
+    }
+    assert.equal(data.quote.date, expected);
+    assert.equal(data.quote.open, valid ? 11 : undefined);
+    await hub.loadWatchlistQuotes([asset]);
+    assert.equal(hub.state.watchlistQuotes[asset].date, expected);
+  }
+});
+
+test('index directory carries explicit discontinuation through identity-only and legacy views', async () => {
+  for (const end_date of ['2026-02-28', '2026-02-29', undefined]) {
+    const asset = 'NDX.GI';
+    const hub = createAssetDataHubController({ api: { searchAssets: async () => ({
+      items: [{ asset, asset_type: 'index', name: '示例', status: 'discontinued', end_date }],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+    const info = overseasQuoteInfo({ ...hub.state.data, quote: { date: '2026-02-26' } });
+    assert.equal(info.status, end_date === '2026-02-28' ? '已停编 2026-02-28' : '已停编 日期待核');
+  }
+});
+
+test('index daily fallback keeps last currency and suppresses cross-currency terminal changes', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const asset = 'HSCI.HI';
+  for (const currency of ['CNY', 'HKD']) {
+    const bars = [{ asset, date: '2026-12-16', close: 8, currency: 'HKD' }, { asset, date: '2026-12-17', close: 12, currency }];
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'ext_gjresearch', status: 'complete', rows: path.includes('get_index_quote') ? [] : bars,
+    }) } });
+    const route = { asset, assetType: 'index' };
+    await hub.activate(route);
+    const { quote, quoteMeta } = hub.state.data;
+    assert.equal(quoteMeta.frequency, 'daily');
+    assert.equal(quote.currency, currency);
+    assert.deepEqual([quote.yclose, quote.change, quote.change_pct], currency === 'HKD' ? [8, 4, 50] : [null, null, null]);
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: hub.state });
+    assert.equal(terminalSnapshot.quoteCells.find(c => c.label === '昨收')?.value, currency === 'HKD' ? '8.00' : undefined);
+    assert.equal(terminalSnapshot.change, currency === 'HKD' ? '+4.00' : '');
+  }
+});
+
+test('independent overseas index quotes select compatible same-day fields and strictly earlier reference prices', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = 'HSCI.HI';
+  const route = { page: 'assets', asset: symbol, assetType: 'index' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  let current;
+  const configure = bridge.assetChart.configure;
+  bridge.assetChart.configure = (rows, key, metadata, prefs) => {
+    current = metadata.currentQuote;
+    return configure(rows, key, metadata, prefs);
+  };
+  const bars = [{ date: '2026-12-16', close: 8, currency: 'HKD', open: 7 },
+    { date: '2026-12-17', close: 10, currency: 'HKD', open: 9, high: 11, low: 8, volume: 100, amount: 900 }];
+  for (const [fields, previous, pct, open, overrides] of [
+    [{ currency: 'CNY' }, null, '', null], [{}, 10, '+20.00%', null],
+    [{ date: '2026-12-17' }, 8, '+50.00%', 9], [{ date: '2026-12-16' }, null, '', 7],
+    [{ date: '' }, null, '', null], [{ date: '2026-02-29' }, null, '', null],
+    [{ date: '2026-12-17', currency: 'CNY' }, null, '', null],
+    [{ date: '2026-12-17' }, null, '', 9, { currencyBreak: true }],
+    [{ date: '2026-12-17' }, null, '', null, { mixedCurrency: true }],
+    [{ currency: 'CNY', yclose: 6, open: 5 }, 6, '+100.00%', 5],
+    [{ change: 3, change_pct: 33.33 }, null, '+33.33%', null],
+    [{ pct_chg: 5 }, null, '+5.00%', null],
+    [{ previous_close: 10, change: 1.99, change_pct: 19.98 }, 10, '+19.98%', null],
+    [{ previous_close: 10, change: 0, pct_chg: 0 }, 10, '0.00%', null],
+    [{ previous_close: 10, change: 1.99 }, 10, '+20.00%', null],
+    [{ change_pct: 'invalid' }, 10, '+20.00%', null],
+    [{ currency: 'CNY', change_pct: '   ', change: false }, null, '', null],
+    [{ date: '2026-12-17', discontinued: true, end_date: '2026-12-19' }, 8, '+50.00%', 9],
+  ]) {
+    const quote = { price: 12, date: '2026-12-18', currency: 'HKD', ...fields };
+    const dh = { symbol, assetType: 'index', quote, klineRows: overrides ? [bars[0], { ...bars[1], ...overrides }] : bars };
+    bridge.assetDataHub.state.data = dh;
+    bridge.configureTerminal();
+    assert.deepEqual([current.yclose, current.open], [previous, open], JSON.stringify(fields));
+    assert.deepEqual([current.high, current.low, current.volume, current.amount], open === 9 ? [11, 8, 100, 900] : [null, null, null, null]);
+    const model = buildF9ViewModel(bridge.getF9Props().snapshot);
+    assert.equal(model.changePct, pct);
+    if (fields.previous_close) {
+      assert.equal(current.change, fields.change);
+      assert.equal(current.change_pct, Number.parseFloat(pct));
+      assert.equal(model.change, fields.change ? '+1.99' : '0.00');
+    }
+    if (fields.discontinued) {
+      assert.ok(model.keyStats.some(x => x.label === '历史点位'));
+      assert.ok(!model.keyStats.some(x => x.label === '最新点位'));
+    }
+    assert.equal(model.keyStats.find(x => x.label === '今开')?.value, open?.toFixed(2));
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data: dh } });
+    assert.equal(terminalSnapshot.changePct, pct);
+    assert.equal(terminalSnapshot.quoteCells.find(x => x.label === '昨收')?.value, previous?.toFixed(2));
+  }
+});
+
+test('mainland stock quotes retain the existing final-bar fallback', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = '600519.SH';
+  const dh = { symbol, assetType: 'stock', quote: { price: 12, date: '2026-12-18', currency: 'CNY' },
+    klineRows: [{ date: '2026-12-16', close: 8 }, { date: '2026-12-17', close: 10, open: 9 }] };
+  const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route: { asset: symbol, assetType: 'stock' }, assetDataHubState: { data: dh } });
+  assert.equal(terminalSnapshot.changePct, '+50.00%');
+  assert.equal(buildF9ViewModel(dh).changePct, '+50.00%');
+});
+
+test('accepted partial currency constrains index comparisons without relabelling the snapshot', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const asset = 'HSCI.HI';
+  const route = { asset, assetType: 'index' };
+  for (const [currency, date, expected] of [
+    ['CNY', '2026-12-18', ''], ['HKD', '2026-12-18', '+20.00%'], ['CNY', '2026-12-17', '+20.00%'],
+  ]) {
+    const row = { asset, price: 12, quote_trade_date: '2026-12-18', partial_daily_bar: { asset, date, currency: 'HKD', open: 9 } };
+    const bars = Array.from({ length: 6 }, (_, i) => ({ asset, date: `2026-12-${12 + i}`, currency, close: 10 }));
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : bars,
+    }) } });
+    await hub.activate(route);
+    const { quote } = hub.state.data;
+    assert.equal(quote.currency, null);
+    assert.equal(quote.open, date === row.quote_trade_date ? 9 : undefined);
+    assert.equal(buildF9ViewModel(hub.state.data).changePct, expected);
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: hub.state });
+    assert.equal(terminalSnapshot.changePct, expected);
+    assert.equal(terminalSnapshot.returns.find(x => x.label === '5日')?.value, expected || undefined);
+  }
+});
+
+test('index returns count earlier sessions and stop at intervening currency breaks', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = 'HSCI.HI';
+  const route = { asset: symbol, assetType: 'index' };
+  const bars = Array.from({ length: 5 }, (_, i) => ({ date: `2026-01-0${i + 1}`, currency: 'HKD', close: i ? 11 : 10 }));
+  const earlier = { date: '2025-12-31', currency: 'CNY', close: 8 };
+  const future = { date: '2026-01-07', currency: 'CNY', close: 13 };
+  const returns = (klineRows, fields = {}) => {
+    const data = { symbol, assetType: 'index', klineRows, quote: { date: '2026-01-06', price: 12, currency: 'HKD', ...fields } };
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data } });
+    return Object.fromEntries(terminalSnapshot.returns.map(row => [row.label, row.value]));
+  };
+  const valid = { '5日': '+20.00%' };
+  assert.deepEqual(returns(bars), valid);
+  assert.deepEqual(returns([...bars, future]), valid);
+  assert.deepEqual(returns([...bars, { ...future, date: '2026-01-06', currency: 'HKD' }, future]), valid);
+  assert.deepEqual(returns([earlier, { ...bars[0], currencyBreak: true }, ...bars.slice(1)]), valid);
+  assert.deepEqual(returns([earlier, ...bars], { date: '' }), {});
+  assert.deepEqual(returns([earlier, ...bars], { currency: 'CNY' }), {});
+  assert.deepEqual(returns([earlier, ...bars], { currencyBreak: true }), {});
+  for (const change of [{ currency: 'CNY' }, { currencyBreak: true }, { mixedCurrency: true }]) {
+    assert.deepEqual(returns([earlier, ...bars.map((bar, i) => i === 2 ? { ...bar, ...change } : bar)]), {});
+  }
+});
+
+test('index YTD, 52-week and annual windows use the contiguous currency segment at the quote date', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const symbol = 'HSCI.HI';
+  const route = { page: 'assets', asset: symbol, assetType: 'index' };
+  const bridge = createAssetPageBridge({ api: {}, root: { querySelector: () => null }, getState: () => ({ route }), render() {}, safeLog() {} });
+  const bars = Array.from({ length: 370 }, (_, i) => ({ date: new Date(Date.UTC(2026, 8, 10 - 370 + i)).toISOString().slice(0, 10),
+    currency: 'HKD', close: 10, high: 11, low: 9 }));
+  for (const [currency, interrupted, valid, date = '2026-09-10'] of [['HKD', false, false, ''], ['CNY', false, false], ['HKD', true, false], ['HKD', false, true]]) {
+    const klineRows = interrupted ? bars.map((bar, i) => i === 368 ? { ...bar, currency: 'CNY' } : bar) : bars;
+    const data = { symbol, assetType: 'index', klineRows, quoteMeta: { asOf: '2026-09-10' }, quote: { date, price: 12, currency } };
+    bridge.assetDataHub.state.data = data;
+    const { indexAnnual } = bridge.getF9Props().snapshot;
+    assert.equal(indexAnnual.previousClose, valid ? 10 : null);
+    assert.equal(Boolean(indexAnnual.weeks52.length), valid);
+    assert.equal(Boolean(indexAnnual.year.length), valid);
+    assert.equal(buildF9ViewModel(data).keyStats.find(x => x.label === '今年以来')?.value, valid ? '+20.00%' : undefined);
+    const { terminalSnapshot } = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: { data } });
+    assert.deepEqual(terminalSnapshot.returns.map(x => x.value), valid ? Array(4).fill('+20.00%') : []);
+  }
+});
+
+test('overseas index feeds preserve reported deltas independently of rounded prices', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const asset = 'NASDAQ';
+  for (const [change, change_pct, pct_chg, expected] of [
+    [2, 19.98, null, '+19.98%'], [2, 0, null, '0.00%'], [0, ' ', 0, '0.00%'], [false, ' ', null, '+20.00%'],
+  ]) {
+    const row = { asset, price: 12, previous_close: 10, change, change_pct, pct_chg, quote_trade_date: '2026-12-18' };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    assert.equal(hub.state.data.quote.change, change === false ? null : change);
+    assert.equal(buildF9ViewModel(hub.state.data).changePct, expected);
+    await hub.loadWatchlistQuotes([asset]);
+    const { watchlistItems, watchlistQuotesBySymbol } = assetWorkspaceModel({
+      assetState: { watchlistItems: [{ symbol: asset }] }, assetDataHubState: hub.state,
+    });
+    for (const item of [watchlistItems[0], watchlistQuotesBySymbol[asset]]) {
+      assert.equal(item.changePct, expected);
+      assert.equal(item.changeNum, change === false ? 2 : change);
+    }
+  }
+});
+
+test('an index intraday bar cannot overwrite a quote in a different currency', async () => {
+  const asset = 'HSCI.HI';
+  for (const currency of ['HKD', 'CNY']) {
+    const row = { asset, price: 12, currency: 'CNY', quote_trade_date: '2026-12-18', previous_close: 6, amount: 1350,
+      partial_daily_bar: { asset, date: '2026-12-18', currency, open: 9, high: 11, low: 8, volume: 100 } };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : [],
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    const { quote } = hub.state.data;
+    assert.equal(quote.yclose, 6);
+    assert.equal(quote.amount, 1350);
+    assert.deepEqual([quote.open, quote.high, quote.low, quote.volume], currency === 'CNY' ? [9, 11, 8, 100] : Array(4).fill(undefined));
+  }
+});
+
+test('global index daily fallback identifies its own provider and trade date', async () => {
+  const hub = createAssetDataHubController({ api: { request: async path => ({
+    provider: 'global_indices', status: 'complete', as_of: '2026-12-18',
+    metadata: { source: { provider: 'tencent' } },
+    rows: path.includes('get_index_quote') ? [] : [{ date: '2026-12-16', close: 8 }],
+  }) } });
+  await hub.activate({ asset: 'SP500', assetType: 'index' });
+  const { quoteMeta } = hub.state.data;
+  assert.equal(quoteMeta.provider, 'tencent');
+  assert.equal(quoteMeta.asOf, '2026-12-16');
+});
+
+test('a priced quote never borrows a different daily feed or envelope date', async () => {
+  const { overseasQuoteInfo } = await import('../../app/research_web/ui/asset-format.mjs');
+  const hub = createAssetDataHubController({ api: { request: async path => path.includes('get_index_quote')
+    ? { status: 'complete', as_of: '2026-12-19', rows: [{ asset: 'HSCI.HI', price: 99, frequency: 'daily',
+      quote_trade_date: '2026-12-17', trade_date: '2026-12-16', as_of: '2026-12-18T15:00:00+08:00' }] }
+    : { provider: 'other', status: 'complete', rows: [{ date: '2026-12-16', close: 8 }] },
+  } });
+  await hub.activate({ asset: 'HSCI.HI', assetType: 'index' });
+  const data = hub.state.data;
+  assert.equal(data.quote.date, '2026-12-17');
+  assert.equal(overseasQuoteInfo(data).provider, '');
+  assert.equal(data.quoteMeta.frequency, 'daily');
+});
+
 test('NASDAQ rejects mixed index/stock identities but accepts unlabelled embedded daily bars', async () => {
   const bar = { date: '2026-12-17', close: 110, high: 115, low: 99, volume: 1234 };
   const conflicts = [{ asset: 'NDX.US' }, { index_id: 'NASDAQ', symbol: 'NDX.US' }, { asset_type: 'stock' }, { asset: 'IXIC', assetType: 'etf' }];

@@ -3,6 +3,31 @@
   "asOf": "2026-12-19",
   "features": [
     {
+      "id": "overseas-quote-stamps",
+      "module": "资产研究",
+      "title": "港美股与指数的报价时间和来源",
+      "summary": "按交易所当地时间查看报价，区分日线、延迟报价和已停编指数，保留指数全名。",
+      "scope": "港美股及相关指数的行情与资料页。",
+      "next": "核验报价来源、交易日、币种切换及停编状态在页面中的展示。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
+      "updated": "2026-12-19",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": false,
+      "activation": "disabled",
+      "limitations": "报价时间、延迟和停编日期取决于来源披露，缺失时无法确认。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "资产行情展示说明",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md"
+        }
+      ]
+    },
+    {
       "id": "report-period-editor",
       "module": "报告",
       "title": "按期次续写、审阅和下载报告",

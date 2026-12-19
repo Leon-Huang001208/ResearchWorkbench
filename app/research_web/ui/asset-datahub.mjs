@@ -5,7 +5,7 @@
  * `/api/research/data/tools/{tool}/execute` via `datahub-client.mjs`.
  */
 
-import { comparablePreviousClose, overseasMarket } from './asset-format.mjs';
+import { barCurrency, comparableIndexBars, comparablePreviousClose, exchangeDay, reportedNumber, hasMixedCurrencies, overseasMarket } from './asset-format.mjs';
 import { finite } from './asset-indicators.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 import { safeLog } from './core.mjs';
@@ -52,7 +52,7 @@ export function indexAnnualHistory(rows, asOf, quote = null) {
   const priorYear = Number(date.slice(0, 4)) - 1;
   const yearStart = `${priorYear}${date.endsWith('-02-29') ? '-02-28' : date.slice(4)}`;
   const weekStart = shiftYmd(date, -52 * 7);
-  const bars = rows.filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
+  const bars = comparableIndexBars(rows, date, quote).filter(bar => /^\d{4}-\d{2}-\d{2}$/.test(bar?.date) && bar.date <= date && toNum(bar.close) > 0);
   const windowAfter = start => {
     if (!bars.length || bars[0].date > start) return [];
     const window = bars.filter(bar => bar.date > start);
@@ -370,13 +370,49 @@ function toNum(value) {
   return Number.isFinite(num) ? num : null;
 }
 
+function indexProvider(provider, source) {
+  return ['tencent', 'yahoo'].includes(source?.provider) ? source.provider : provider;
+}
+
+function indexRetirement(row) {
+  if (row.discontinued !== true && row.status !== 'discontinued') return {};
+  return { discontinued: true, ...(row.end_date ? { end_date: row.end_date } : {}) };
+}
+
 // Partial sessions belong to the quote only, never to the closed history.
-function indexSessionFields(symbol, row) {
-  const date = String(row.quote_trade_date || row.as_of || '').slice(0, 10);
-  if (!overseasMarket(symbol) || !date) return {};
-  const bar = row.partial_daily_bar?.date === date ? row.partial_daily_bar : row;
-  if (bar.date !== date || !matchesIndexBar(symbol, bar)) return {};
-  return { open: toNum(bar.open), high: toNum(bar.high), low: toNum(bar.low), volume: toNum(bar.volume) };
+function indexSessionFields(symbol, row, date) {
+  if (!overseasMarket(symbol)) return {};
+  if (!date) return {};
+  const partial = row.partial_daily_bar;
+  const bar = partial?.date === date && matchesIndexBar(symbol, partial) && !hasMixedCurrencies([row, partial]) ? partial : null;
+  const own = (!row.date || row.date === date) && !row.mixedCurrency ? row : null;
+  const fields = {};
+  for (const key of ['open', 'high', 'low', 'volume', 'amount']) {
+    const value = toNum(own?.[key]) ?? toNum(bar?.[key]);
+    if (value !== null) fields[key] = value;
+  }
+  // A verified intraday bar constrains comparisons without declaring the quote's currency.
+  if (!barCurrency(row) && barCurrency(bar)) fields.sessionCurrency = barCurrency(bar);
+  if (row.currencyBreak || bar?.currencyBreak) fields.currencyBreak = true;
+  if (row.mixedCurrency) fields.mixedCurrency = true;
+  return fields;
+}
+
+function indexQuoteFields(symbol, row) {
+  const market = overseasMarket(symbol);
+  const date = exchangeDay(market, row.quote_trade_date || row.trade_date || (market && (row.date || row['时间'])) || row.as_of);
+  const change = market ? reportedNumber(row.change) : row.change;
+  const previous = market ? reportedNumber(row.previous_close) : row.previous_close;
+  const price = toNum(row.price);
+  return {
+    ...indexSessionFields(symbol, row, date),
+    price: row.price,
+    close: row.price,
+    yclose: previous ?? (price !== null && toNum(change) !== null ? price - toNum(change) : null),
+    change,
+    change_pct: market ? reportedNumber(row.change_pct, row.pct_chg) : row.change_pct ?? row.pct_chg,
+    date,
+  };
 }
 
 const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
@@ -402,19 +438,20 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   symbol = normalizeAssetSymbol(symbol);
   const guojinHK = provider === 'ext_gjresearch' && symbol.endsWith('.HK');
   const out = [];
-  const preserveMissingVolume = overseasMarket(symbol) && detectAssetType(symbol) === 'index';
+  const indexMarket = detectAssetType(symbol) === 'index' && overseasMarket(symbol);
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
     if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
-    const date = String(rawDate).slice(0, 10);
+    // Daily bars already carry the exchange day. Validate without shifting its timezone.
+    const date = exchangeDay(indexMarket, String(rawDate).slice(0, 10));
     const close = toNum(row.close ?? row['收盘']);
     if (!date || close === null) continue;
     const open = toNum(row.open ?? row['开盘']) ?? close;
     const high = toNum(row.high ?? row['最高']) ?? Math.max(open, close);
     const low = toNum(row.low ?? row['最低']) ?? Math.min(open, close);
-    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (preserveMissingVolume ? null : 0);
+    const volume = toNum(row.volume ?? row.vol ?? row['成交量']) ?? (indexMarket ? null : 0);
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
@@ -427,6 +464,8 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
       volume,
       ...(reference > 0 ? { sessionReferenceClose: reference } : {}),
       ...(row.currency ? { currency: row.currency } : {}),
+      ...(row.currencyBreak ? { currencyBreak: true } : {}),
+      ...(row.mixedCurrency ? { mixedCurrency: true } : {}),
       ...(amount !== null ? { amount, turnover: amount } : {}),
       ...(row.turnover_rate_pct != null ? { turnover_rate_pct: toNum(row.turnover_rate_pct) } : {}),
     });
@@ -1436,7 +1475,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
         if (ticket !== generation || signal?.aborted) return;
         const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
-        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code };
+        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -1458,6 +1497,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     entry.klineAdjustment = 'none';
 
     let fallbackDailyBars = [];
+    let fallbackProvider;
     const tasks = [
       (async () => {
         try {
@@ -1482,7 +1522,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: cleanSecurityName(firstBar['简称']) };
             }
             const meta = {
-              provider: res.provider,
+              provider: overseasMarket(symbol) ? indexProvider(res.provider, res.raw?.metadata?.source) : res.provider,
               asOf: res.asOf || bars.at(-1)?.date || today,
               status: res.status,
               rowCount: bars.length,
@@ -1517,24 +1557,31 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (!isCurrent()) return;
           const match = (res.rows || []).find((r) => indexRowKeys(r).includes(symbol));
           if (match) {
+            const overseas = overseasMarket(symbol);
+            const retirement = indexRetirement(match);
+            if (overseas && retirement.discontinued) entry.profile = { ...entry.profile, ...retirement };
+            const provider = overseas ? indexProvider(res.provider, match.source) : res.provider;
             if (Array.isArray(match.daily_bars) && match.daily_bars.length) {
               fallbackDailyBars = normalizeKlineRows(match.daily_bars, symbol);
+              fallbackProvider = provider;
             }
             if (toNum(match.price) !== null) {
               entry.quote = {
                 name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || match.name || symbol,
-                ...indexSessionFields(symbol, match),
-                close: match.price,
-                price: match.price,
-                yclose: match.previous_close ?? (toNum(match.price) !== null && toNum(match.change) !== null ? toNum(match.price) - toNum(match.change) : null),
-                change: match.change,
-                change_pct: match.change_pct,
-                date: String(match.quote_trade_date || match.as_of || '').slice(0, 10),
+                ...indexQuoteFields(symbol, match),
+                ...(overseas ? { delay_minutes: match.delay_minutes } : {}),
                 market: match.market || catalogHit?.exchange || '',
-                currency: match.currency || (isDirectoryIndex(symbol) ? null : catalogHit?.exchange === 'US' ? 'USD' : catalogHit?.exchange === 'HK' ? 'HKD' : 'CNY'),
+                currency: match.currency || (overseas ? null : 'CNY'),
                 publisher: match.publisher || '',
               };
-              entry.quoteMeta = { provider: res.provider, asOf: match.as_of || res.asOf, status: res.status };
+              // Keep an invalid explicit day from becoming an absent day with a valid fallback timestamp.
+              if (overseas && entry.quote.date) entry.quote.as_of = match.as_of;
+              const daily = match.frequency === 'daily' || res.raw?.metadata?.frequency === 'daily'
+                || (provider === 'ext_gjresearch' && match.realtime === false);
+              entry.quoteMeta = {
+                provider, asOf: match.as_of || (overseas ? entry.quote.date : res.asOf), status: res.status,
+                ...(overseas && daily ? { frequency: 'daily' } : {}),
+              };
               delete entry.errors.quote;
             }
           }
@@ -1551,7 +1598,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       entry.klineRows = fallbackDailyBars;
       entry.klineDegraded = false;
       entry.klineMeta = {
-        provider: entry.quoteMeta?.provider || 'global_indices',
+        provider: fallbackProvider || 'global_indices',
         asOf: fallbackDailyBars.at(-1)?.date || today,
         status: 'complete',
         rowCount: fallbackDailyBars.length,
@@ -1566,8 +1613,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (!entry.quote && entry.klineRows.length) {
       const last = entry.klineRows.at(-1);
       const prev = entry.klineRows.length > 1 ? entry.klineRows.at(-2) : null;
-      const change = prev ? last.close - prev.close : null;
-      const changePct = prev && prev.close ? ((last.close - prev.close) / prev.close) * 100 : null;
+      const previousClose = comparablePreviousClose(last, prev) ?? null;
+      const change = previousClose === null ? null : last.close - previousClose;
+      const changePct = previousClose ? (change / previousClose) * 100 : null;
       entry.quote = {
         name: entry.profile?.SECURITY_NAME_ABBR || catalogHit?.name || symbol,
         close: last.close,
@@ -1575,14 +1623,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         open: last.open,
         high: last.high,
         low: last.low,
-        yclose: prev?.close ?? null,
+        yclose: previousClose,
         volume: last.volume,
         amount: last.amount ?? null,
         change,
         change_pct: changePct,
         date: last.date,
+        ...(last.currency ? { currency: last.currency } : {}),
       };
-      entry.quoteMeta = entry.klineMeta;
+      entry.quoteMeta = { ...entry.klineMeta, frequency: 'daily', asOf: last.date };
       delete entry.errors.quote;
     } else if (!entry.quote && catalogHit) {
       entry.quote = { name: catalogHit.name, date: '' };
@@ -3222,13 +3271,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               const row = {
                 name: lookupCatalogAsset(sym)?.name || (r.name !== sym ? r.name : null),
                 currency: r.currency || null,
-                ...indexSessionFields(sym, r),
-                close: r.price,
-                price: r.price,
-                yclose: r.previous_close ?? (toNum(r.price) !== null && toNum(r.change) !== null ? toNum(r.price) - toNum(r.change) : null),
-                change: r.change,
-                change_pct: r.change_pct,
-                date: String(r.quote_trade_date || r.as_of || '').slice(0, 10),
+                ...indexQuoteFields(sym, r),
                 _provider: hit.provider,
               };
               watchlistQuoteCache.set(sym, { row, provider: hit.provider, ts: Date.now() });
