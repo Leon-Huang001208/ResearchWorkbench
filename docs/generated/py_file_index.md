@@ -5876,6 +5876,8 @@ Functions:
   - Extract and validate JSON payload from a GJ-Research MCP tool call.
 - `_extract_rows`
   - Normalize heterogeneous GJ-Research capability responses into row lists.
+- `_is_us_statement`
+  - A source override retains the compiled Nasdaq request, but not the tool name.
 - `_build_capability_call`
   - Map a DataHub BusinessQuery onto a GJ-Research MCP meta-tool call.
 - `_is_version_mismatch`

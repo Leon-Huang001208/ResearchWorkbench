@@ -167,6 +167,33 @@ def _extract_rows(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int | 
     return [{"value": data}], 1, True
 
 
+def _is_us_statement(params: dict, arguments: dict) -> bool:
+    """A source override retains the compiled Nasdaq request, but not the tool name."""
+    from .contracts import us_stock_symbol
+    from .providers_openbb import FUNDAMENTAL_DATASETS
+
+    if (
+        set(params) != {"dataset", "arguments_json"}
+        or params["dataset"] not in FUNDAMENTAL_DATASETS
+    ):
+        return False
+    fields = arguments.get("params")
+    if set(arguments) != {"params"} or not isinstance(fields, dict):
+        return False
+    if set(fields) != {"symbol", "provider", "period", "limit"}:
+        return False
+    symbol = fields["symbol"]
+    return (
+        fields["provider"] == "nasdaq"
+        and fields["period"] in ("annual", "quarter")
+        and type(fields["limit"]) is int
+        and 1 <= fields["limit"] <= 20
+        and isinstance(symbol, str)
+        and not symbol.endswith((".US", ".HK", ".SH", ".SZ", ".BJ"))
+        and us_stock_symbol(f"{symbol}.US") == symbol
+    )
+
+
 def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Map a DataHub BusinessQuery onto a GJ-Research MCP meta-tool call."""
     params = dict(query.parameters or {})
@@ -205,6 +232,8 @@ def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, A
                 },
                 {"upstream_tool": "capability_execute", "upstream_capability": "data.query"},
             )
+        if _is_us_statement(params, arguments):
+            raise ProviderError("gjresearch_us_financials_unsupported")
         raise ProviderError("gjresearch_dataset_unknown")
 
     if cap == "market_bars":
