@@ -221,7 +221,7 @@ API Atlas 静态清单保留关闭时6项通用catchall，新增启用时12项re
 
 新增POST /api/research/watchlists/{watchlist_id}/imports/preview 与 /imports/{import_id}/confirm；严格JSON、不接受owner/root，确认要求Idempotency-Key与冻结digest，目录/目标/TTL变化409零新增；旧端点保持。API Atlas同步源码声明，完整请求/响应及预算见[自选导入](../../research-web-watchlist-import.md)。
 
-报告工作台通过 report-runs/editor/periods 读取期次，从 report-workflows/{workflow_id}/editor 建稿。文件修订带 revision，Office 回传另带来源 base，送审核对全部文件摘要，审阅核对 expected_updated_at。读取、历史验收、发布、探测、取消、受理核对和日程继续用原 report-workflows/report-runs API；后台准入和权限仍为权威。
+报告工作台通过 report-runs/editor/periods 读取期次，从 report-workflows/{workflow_id}/editor 建稿；另提供 `GET /api/research/report-runs/editor/sources` 汇总当前账号已有研究成果（资产观察、研究档案、策略验证、研究框架），`POST /api/research/report-runs/editor/create` 支持从零创建、模板、研究成果与历史更新四种建稿，`POST /api/research/report-runs/editor/upload` 支持上传 `.docx`/`.pptx`/`.xlsx` 原稿及可选配套 `.xlsx` 底稿并自动解析结构摘要。文件修订带 revision，Office 回传另带来源 base，送审核对全部文件摘要，审阅核对 expected_updated_at。读取、历史验收、发布、探测、取消、受理核对和日程继续用原 report-workflows/report-runs API；后台准入和权限仍为权威。
 
 ## 研究场景首批（2026-10-27）
 

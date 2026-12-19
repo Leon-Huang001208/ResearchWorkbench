@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, GlassModal, RefreshButton, SegmentedControl, Select, StateView, StatusBanner } from './components';
+import { Badge, Button, RefreshButton, SegmentedControl, StateView, StatusBanner } from './components';
 import { ShellIcon } from './icons';
 import type { ReportProjectSummary } from './workspace-types';
 import { reportRequest, type Period } from './report-editor-api';
+import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportEditor } from './ReportEditor';
 import './styles/report-editor.css';
 
@@ -17,6 +18,14 @@ const statuses: Record<string, string> = {
   running: '执行中', completed: '已完成', blocked_data: '缺数据', delivery_incomplete: '交付不完整',
   quality_incomplete: '待复核', failed: '执行失败', cancelled: '已取消', queued: '排队中',
   preparing_data: '准备数据', validating: '检查中', blocked_approval: '待审批',
+};
+
+const creationLabels: Record<string, string> = {
+  scratch: '从零创建',
+  upload: '上传旧稿',
+  template: '模板创建',
+  research: '研究成果',
+  history: '历史更新',
 };
 
 function bucket(run: Period) {
@@ -40,11 +49,7 @@ export function ReportDesk({ projects, library, editorId, projectId, base, refre
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
-  const [source, setSource] = useState('');
-  const [workflow, setWorkflow] = useState('');
-  const [period, setPeriod] = useState('');
-  const [pending, setPending] = useState(false);
-  const [createError, setCreateError] = useState('');
+  const [createPreset, setCreatePreset] = useState<ReportCreatePreset | undefined>(undefined);
   const available = projects.filter(p => p.currentVersion && p.status !== 'disabled');
   const names = new Map(projects.map(item => [item.id, item.name]));
   const api = base + '/api/research';
@@ -61,27 +66,19 @@ export function ReportDesk({ projects, library, editorId, projectId, base, refre
   }, [api, generation, editorId]);
 
   function start(run?: Period) {
-    setCreateError('');
-    setSource(run?.id || '');
-    setWorkflow(run?.workflow || available[0]?.id || '');
-    setPeriod(new Date().toLocaleDateString('sv-SE'));
+    if (run) {
+      setCreatePreset({ mode: 'history', workflowId: run.workflow, sourceRunId: run.id });
+    } else {
+      setCreatePreset(undefined);
+    }
     setCreating(true);
   }
 
-  async function create() {
-    setPending(true);
-    setCreateError('');
-    try {
-      const result = await reportRequest<Period>(api + '/report-workflows/' + encodeURIComponent(workflow) + '/editor', {
-        method: 'POST', body: JSON.stringify({ period, source: source || null }),
-      });
-      setCreating(false);
-      window.location.hash = periodHref(result);
-    } catch (err) {
-      setCreateError((err as Error).message);
-    } finally {
-      setPending(false);
-    }
+  function handleCreated(result: Period) {
+    setCreating(false);
+    reload(generation + 1);
+    refresh?.();
+    window.location.hash = periodHref(result);
   }
 
   function canReuse(run: Period) {
@@ -111,48 +108,44 @@ export function ReportDesk({ projects, library, editorId, projectId, base, refre
       <div className="rwb-action-row">
         <input type="search" aria-label="搜索报告和期次" placeholder="搜索报告和期次" value={query} onChange={e => setQuery(e.target.value)} />
         <RefreshButton loading={loading} onClick={() => { reload(generation + 1); refresh?.(); }} />
-        <Button variant="primary" onClick={() => start()}><ShellIcon name="plus" />新建</Button>
+        <Button variant="primary" data-report-unified-create="" onClick={() => start()}><ShellIcon name="plus" />新建</Button>
       </div>
     </div>
     {error && <StatusBanner tone="danger">{error}</StatusBanner>}
     {loading && !runs.length ? <StateView variant="loading" layout="table" title="正在获取报告期次" /> :
       !error && !visible.length && <StateView variant="empty" title={query || filter !== 'all' ? '没有匹配的期次' : '暂无报告期次'}
-        action={<a href="#/reports?view=workflows">查看固定报告</a>} />}
+        action={<Button variant="secondary" onClick={() => start()}>新建报告</Button>} />}
     {sections.map(([id, label]) => {
       const rows = visible.filter(run => library || bucket(run) === id);
       if (!rows.length) return null;
       return <section key={id} className="rwb-report-periods">
         <h2>{label} <span>{rows.length}</span></h2>
-        {rows.map(run => <div key={run.id} className="rwb-report-period">
-          <a href={periodHref(run)}>
-            <strong>{names.get(run.workflow) || run.workflow}</strong>
-            <span>{run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN')}</span>
-            <Badge tone={run.final === 'finalized' ? 'success' : run.status === 'awaiting_review' ? 'info' : 'neutral'}>
-              {run.final === 'finalized' ? '已定稿' : statuses[run.status] || run.status}
-            </Badge>
-            <small data-tooltip={run.notes || run.missing.join(' · ')}>{run.notes || run.missing.join(' · ') || run.artifacts.join(' · ')}</small>
-          </a>
-          {canReuse(run) && available.some(p => p.id === run.workflow) &&
-            <Button size="sm" onClick={() => start(run)}>新一期</Button>}
-        </div>)}
+        {rows.map(run => {
+          const modeLabel = run.editor?.creation?.mode ? creationLabels[run.editor.creation.mode] : '';
+          const noteSummary = run.notes || run.missing.join(' · ') || [modeLabel, ...run.artifacts].filter(Boolean).join(' · ');
+          return <div key={run.id} className="rwb-report-period">
+            <a href={periodHref(run)}>
+              <strong>{names.get(run.workflow) || run.workflow}</strong>
+              <span>{run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN')}</span>
+              <Badge tone={run.final === 'finalized' ? 'success' : run.status === 'awaiting_review' ? 'info' : 'neutral'}>
+                {run.final === 'finalized' ? '已定稿' : statuses[run.status] || run.status}
+              </Badge>
+              <small data-tooltip={noteSummary}>{noteSummary}</small>
+            </a>
+            {canReuse(run) && available.some(p => p.id === run.workflow) &&
+              <Button size="sm" onClick={() => start(run)}>新一期</Button>}
+          </div>;
+        })}
       </section>;
     })}
-    <GlassModal title="新建报告期次" open={creating} onClose={() => { if (!pending) setCreating(false); }}
-      footer={<><Button disabled={pending} onClick={() => setCreating(false)}>取消</Button>
-        <Button variant="primary" disabled={!workflow || !period.trim()} pending={pending} onClick={create}>创建</Button></>}>
-      <div className="rwb-stack-md rwb-report-form">
-        {createError && <StatusBanner tone="danger">{createError}</StatusBanner>}
-        {!available.length && <a href="#/reports?view=workflows">先创建并发布固定报告项目</a>}
-        <label>报告项目<Select value={workflow} onChange={e => { setWorkflow(e.target.value); setSource(''); }}>
-          {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select></label>
-        <label>来源<Select value={source} onChange={e => setSource(e.target.value)}>
-          <option value="">当前发布的模板和底稿</option>
-          {runs.filter(r => r.workflow === workflow && canReuse(r)).map(r =>
-            <option key={r.id} value={r.id}>{r.period || new Date(r.updated * 1000).toLocaleString('zh-CN')} · {r.final === 'finalized' ? '已定稿' : statuses[r.status] || r.status}</option>)}
-        </Select></label>
-        <label>报告期<input className="rwb-input" value={period} maxLength={80} onChange={e => setPeriod(e.target.value)} /></label>
-      </div>
-    </GlassModal>
+    <ReportCreateModal
+      open={creating}
+      base={base}
+      projects={projects}
+      runs={runs}
+      preset={createPreset}
+      onClose={() => setCreating(false)}
+      onCreated={handleCreated}
+    />
   </div>;
 }

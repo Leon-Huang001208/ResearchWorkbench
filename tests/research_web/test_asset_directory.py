@@ -1292,3 +1292,64 @@ async def test_us_exact_cross_midnight(account, monkeypatch, replacement):
     assert view["total_count"] == view["coverage"]["included"] == int(replacement)
     assert view["coverage"]["excluded"] == {"delist_date": 1}
     assert not view["coverage"]["ambiguous"]
+
+
+def test_hsi_exact_alias_merge():
+    from app.research_web.asset_global_directory import _merge
+
+    payload = json.loads(_official_sample("HK"))
+    payload["data"].extend(
+        {
+            "indexCode": code,
+            "indexName": "Sample " + code,
+            "indexType": kind,
+            "regionId": "hongkong",
+            "indexShortName": short,
+        }
+        for code, kind, short in [
+            ("02287.00", "PI", "HSB2LT"),
+            ("02033.00", "PI", "HSHYLV"),
+            ("12033.00", "TRI_Grs", "HSHYLV TRI"),
+            ("22033.00", "TRI_Net", "HSHYLV NTRI"),
+        ]
+    )
+    items = parse_directory("HK", json.dumps(payload).encode())
+    assert [r["asset"] for r in items[-3:]] == ["HSHYLV.HI", "HSI12033V00.HI", "HSI22033V00.HI"]
+    native = {
+        "asset": "HSHYLV.HI",
+        "code": "HSHYLV",
+        "market": "HK",
+        "asset_type": "index",
+        "provider": "ext_gjresearch",
+        "provider_code": "hiHSHYLV",
+        "return_basis_code": "651001001",
+        "publisher": "恒生指数有限公司",
+        "name": "恒生港股通高股息低波动指数",
+        "aliases": ["hiHSHYLV"],
+        "pinyin_abbr": "",
+        "directory_only": True,
+    }
+    published = {"HK.official": {"items": items, "status": "ready"}}
+    for text in ("HSI02287V00.HI", "02287.00", "HSB2LT.HI"):
+        result = _merge(text, 10, ["HK.index"], published)
+        assert [r["asset"] for r in result["items"]] == ["HSB2LT.HI"]
+    vendor = {"HK.index": {"items": [native], "status": "ready"}}
+    for sources in [published, vendor, {**published, **vendor}, {**vendor, **published}]:
+        for text in ("HSHYLV.HI", "HSI02033V00.HI", "02033.00"):
+            result = _merge(text, 10, ["HK.index"], sources)
+            assert [r["asset"] for r in result["items"]] == ["HSHYLV.HI"]
+            assert result["items"][0]["official_code"] == "02033.00"
+    assert native["directory_only"] and "official_code" not in native
+    for conflict in [
+        {"provider_code": "hiHSHYLVDV"},
+        {"return_basis_code": "651001002"},
+        {"expire_date": "20261215"},
+    ]:
+        stale = {"HK.index": {"items": [dict(native, **conflict)], "status": "ready"}}
+        result = _merge("HSHYLV.HI", 10, ["HK.index"], {**published, **stale})
+        assert [r["provider"] for r in result["items"]] == ["hang_seng_indexes"]
+    for conflict in [{"indexType": "TRI_Net"}, {"indexShortName": "HSHYLVN"}]:
+        altered = json.loads(json.dumps(payload))
+        altered["data"][-3].update(conflict)
+        with pytest.raises(ValueError, match="hsi_price_identity_mismatch"):
+            parse_directory("HK", json.dumps(altered).encode())

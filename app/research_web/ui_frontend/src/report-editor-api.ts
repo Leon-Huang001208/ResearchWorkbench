@@ -20,6 +20,60 @@ export interface Assignment {
   grant_id: string;
 }
 
+export type ReportCreateMode = 'scratch' | 'upload' | 'template' | 'research' | 'history';
+
+export type EditorLayoutMode = 'three_pane' | 'focus' | 'split_agent';
+
+export interface EditorLayoutPrefs {
+  layout: EditorLayoutMode;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+}
+
+export interface ResearchSourceItem {
+  kind: 'observation' | 'dossier' | 'strategy_run' | 'framework';
+  kind_label: string;
+  id: string;
+  title: string;
+  summary: string;
+  updated_at?: number;
+}
+
+export interface ResearchSourcesResponse {
+  items: ResearchSourceItem[];
+  counts: Record<string, number>;
+}
+
+export interface DetectedOfficeSummary {
+  filename: string;
+  format: string;
+  groups: string[];
+  group_count: number;
+  text_count: number;
+  table_count: number;
+  chart_count: number;
+  has_formulas: boolean;
+  workbook?: string | null;
+}
+
+export interface CreationMetadata {
+  mode: ReportCreateMode;
+  prompt?: string;
+  audience?: string;
+  delivery_note?: string;
+  source_run_id?: string | null;
+  template_id?: string | null;
+  template_title?: string;
+  uploaded_files?: string[];
+  detected?: DetectedOfficeSummary;
+  research_sources?: Array<{
+    kind: string;
+    kind_label: string;
+    id: string;
+    title: string;
+  }>;
+}
+
 export interface Period {
   id: string;
   workflow: string;
@@ -33,6 +87,7 @@ export interface Period {
   editor?: {
     assignment?: Assignment;
     source?: string;
+    creation?: CreationMetadata;
     versions: Record<string, Revision[]>;
     reviews: Array<{ at: number; decision: string; notes: string }>;
   };
@@ -70,6 +125,69 @@ export interface OfficeConflict {
 export function hasOfficeChangesSince(revisions: Revision[], base: string) {
   const index = revisions.map(v => v.sha).lastIndexOf(base);
   return index < 0 || revisions.slice(index + 1).some(v => v.origin === 'office');
+}
+
+const LAYOUT_STORAGE_PREFIX = 'rwb.reportEditor.layout.v1';
+
+export function editorScenarioKey(filename: string, status: string, finalStatus: string): string {
+  if (status === 'awaiting_review' || finalStatus === 'finalized') return 'review';
+  const lower = (filename || '').toLowerCase();
+  if (lower.endsWith('.pptx')) return 'pptx:edit';
+  if (lower.endsWith('.xlsx')) return 'xlsx:edit';
+  return 'docx:edit';
+}
+
+export function editorScenarioLabel(scenario: string): string {
+  if (scenario === 'review') return '审阅视图';
+  if (scenario === 'pptx:edit') return 'PPT 编辑';
+  if (scenario === 'xlsx:edit') return 'Excel 底稿';
+  return 'Word 编辑';
+}
+
+export function defaultLayoutPrefs(scenario: string): EditorLayoutPrefs {
+  if (scenario === 'xlsx:edit') {
+    return { layout: 'three_pane', leftCollapsed: false, rightCollapsed: true };
+  }
+  return { layout: 'three_pane', leftCollapsed: false, rightCollapsed: false };
+}
+
+function layoutStorageKey(): string {
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ || 'local';
+  return `${LAYOUT_STORAGE_PREFIX}.${user}`;
+}
+
+export function readLayoutPrefs(scenario: string): EditorLayoutPrefs {
+  const fallback = defaultLayoutPrefs(scenario);
+  try {
+    const raw = globalThis.localStorage?.getItem(layoutStorageKey());
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Record<string, Partial<EditorLayoutPrefs>>;
+    const entry = parsed?.[scenario];
+    if (!entry || typeof entry !== 'object') return fallback;
+    const layout: EditorLayoutMode =
+      entry.layout === 'focus' || entry.layout === 'split_agent' || entry.layout === 'three_pane'
+        ? entry.layout
+        : fallback.layout;
+    return {
+      layout,
+      leftCollapsed: typeof entry.leftCollapsed === 'boolean' ? entry.leftCollapsed : fallback.leftCollapsed,
+      rightCollapsed: typeof entry.rightCollapsed === 'boolean' ? entry.rightCollapsed : fallback.rightCollapsed,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeLayoutPrefs(scenario: string, prefs: EditorLayoutPrefs): void {
+  try {
+    const key = layoutStorageKey();
+    const raw = globalThis.localStorage?.getItem(key);
+    const map = raw ? (JSON.parse(raw) as Record<string, EditorLayoutPrefs>) : {};
+    map[scenario] = prefs;
+    globalThis.localStorage?.setItem(key, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
 }
 
 export async function reportRequest<T>(url: string, options: RequestInit = {}): Promise<T> {

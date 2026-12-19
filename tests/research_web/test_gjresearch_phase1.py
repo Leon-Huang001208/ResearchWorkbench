@@ -219,7 +219,7 @@ DATES = {"start_date": "2026-12-10", "end_date": "2026-12-16"}
 
 def _query(cap, asset, pages, **params):
     if cap != "market_snapshot":
-        params["asset"] = asset
+        params["index" if cap == "index_data" else "asset"] = asset
     query = BusinessQuery(capability=cap, source=gj.SOURCE, parameters=params)
     calls = []
     connections = Mock()
@@ -615,3 +615,42 @@ def test_gj_denial_requires_exact_endpoint_or_structured_code(monkeypatch):
     ):
         with pytest.raises(ProviderError, match="gjresearch_tool_failed"):
             extract_mcp_payload({"isError": True, "content": messages})
+
+
+@pytest.mark.parametrize(
+    "legacy,symbol",
+    [
+        ("HSI02033V00", "HSHYLV"),
+        ("HSI02096V00", "HSTECH2L"),
+        ("HSI02287V00", "HSB2LT"),
+    ],
+)
+@pytest.mark.parametrize("use_legacy", [True, False])
+def test_verified_hsi_data_paths(legacy, symbol, use_legacy):
+    from datetime import date, timedelta
+
+    asset = (legacy if use_legacy else symbol) + ".HI"
+    expected = "hi" + symbol
+    native = {
+        "INDEX_CODE": expected,
+        "SYMBOL_CODE": symbol,
+        "SYMBOL_NAME": symbol,
+    }
+    row = {
+        "INDEX_CODE": expected,
+        "TRADE_DATE": "20261216",
+        "OPEN": 10,
+        "HIGH": 15,
+        "LOW": 8,
+        "CLOSE": 12,
+        "CURRENCY_CODE": "HKD",
+    }
+    profile, _ = _query("index_data", asset, [[native]], dataset="basicinfo")
+    assert profile.status == "snapshot" and profile.rows[0]["INDEX_CODE"] == expected
+    day = (date.today() - timedelta(days=3)).isoformat()
+    result, calls = _query("index_data", asset, [[dict(row, TRADE_DATE=day)]], dataset="quotes")
+    assert result.status == "snapshot" and result.rows[0]["close"] == 12
+    assert result.rows[0]["asset"] == asset and result.rows[0]["currency"] == "HKD"
+    assert calls[0]["filters"][0]["value"] == expected
+    bars, _ = _query("market_bars", asset, [[row]], asset_type="index", **DATES)
+    assert bars.rows[0]["close"] == 12

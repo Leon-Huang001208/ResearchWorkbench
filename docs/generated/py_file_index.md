@@ -3231,6 +3231,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `market_indices`
 - `pathlib`
@@ -3401,7 +3402,7 @@ Imports:
 - `__future__`
 - `asset_directory`
 - `asyncio`
-- `datahub.overseas_indices`
+- `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
 - `io`
@@ -3558,6 +3559,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datahub.contracts`
+- `datahub.overseas_index_identity`
 - `datahub.providers`
 - `datetime`
 - `hashlib`
@@ -3582,6 +3584,7 @@ Classes:
 Functions:
 - `_recent_range`
 - `_watchlist_asset`
+- `_watchlist_hk_symbol`
 - `_watchlist_hk_aliases`
 - `_watchlist_target`
 - `_uuid_record`
@@ -4723,11 +4726,11 @@ Imports:
 - `snapshots`
 - `storage_activity`
 - `store`
-- ... 3 more
+- ... 4 more
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _record_execution_health, _latest_execution_health, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -5157,6 +5160,20 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/overseas_index_identity.py`
+
+Module docstring:
+> Public index identity rules shared by the asset workspace and quote adapters.
+
+Imports:
+- `collections.abc`
+- `typing`
+
+Functions:
+- `nasdaq_classic_rows`
+  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
+
+
 ## `app/research_web/datahub/overseas_indices.py`
 
 Module docstring:
@@ -5175,8 +5192,6 @@ Imports:
 - `typing`
 
 Functions:
-- `nasdaq_classic_rows`
-  - Filter GIW ExportDirectory records. Entitlement does not imply US-only exposure.
 - `index_coverage`
   - One publisher/series at a time. Capability sets contain local IDs with evidence.
 - `gj_index_code`
@@ -14702,6 +14717,9 @@ Functions:
 - `download_report_run_artifact`
 - `review_report_run`
 - `report_editor_periods`
+- `report_editor_sources`
+- `report_editor_create`
+- `report_editor_upload`
 - `report_editor_begin`
 - `report_editor_document`
 - `report_editor_version`
@@ -14781,18 +14799,22 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `docx`
 - `external_harness`
 - `fastapi`
 - `fastapi.responses`
 - `hashlib`
 - `html`
 - `httpx`
+- `io`
 - `json`
 - `models`
 - `office_edits`
 - `pathlib`
 - `pydantic`
 - `re`
+- `store`
+- `strategy_validation.storage`
 - `time`
 - `typing`
 - `urllib.parse`
@@ -14800,6 +14822,8 @@ Imports:
 
 Classes:
 - `StartDraft`
+- `ResearchSourceRef`
+- `CreateDraft`
 - `Edit`
 - `Changes`
 - `AgentAssignment`
@@ -14807,6 +14831,15 @@ Classes:
 
 Functions:
 - `_manager`
+- `_collect_research_sources`
+- `sources`
+- `_slugify_project_id`
+- `_ensure_project`
+- `_build_docx_bytes`
+- `_inspect_office_summary`
+- `_create_editor_run`
+- `create_draft`
+- `upload_draft`
 - `_digest`
 - `_checked`
 - `_source_files`

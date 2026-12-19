@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import './styles/reports.css';
 import { ReportDesk } from './ReportDesk';
+import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
+import type { Period } from './report-editor-api';
 import {
   Badge,
   Button,
@@ -185,7 +187,15 @@ function formatSharedTemplateTime(ts?: number | null): string {
   return `${Math.floor(diffSec / 86400)}d 前`;
 }
 
-function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
+function SharedReportTemplatesSection({
+  isAdmin,
+  canCreate,
+  onUseTemplate,
+}: {
+  isAdmin: boolean;
+  canCreate?: boolean;
+  onUseTemplate?: (tpl: SharedTemplateItem) => void;
+}) {
   const [items, setItems] = useState<SharedTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -455,6 +465,11 @@ function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
                   </div>
                 </div>
                 <div className="rwb-action-row">
+                  {canCreate && onUseTemplate ? (
+                    <Button size="sm" variant="primary" onClick={() => onUseTemplate(tpl)}>
+                      以此创建
+                    </Button>
+                  ) : null}
                   <Button size="sm" variant="secondary" onClick={() => setPreviewItem(tpl)}>
                     查看模板
                   </Button>
@@ -500,9 +515,23 @@ function SharedReportTemplatesSection({ isAdmin }: { isAdmin: boolean }) {
         footer={
           previewItem ? (
             <div className="rwb-action-row">
+              {canCreate && onUseTemplate ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    const target = previewItem;
+                    setPreviewItem(null);
+                    onUseTemplate(target);
+                  }}
+                >
+                  <ShellIcon name="plus" />
+                  <span>以此创建</span>
+                </Button>
+              ) : null}
               <Button
                 size="sm"
-                variant="primary"
+                variant={canCreate && onUseTemplate ? 'secondary' : 'primary'}
                 onClick={() => void copyText(previewItem.content, '报告模板')}
               >
                 <ShellIcon name="copy" />
@@ -4242,6 +4271,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [deleteTarget, setDeleteTarget] = useState<ReportProjectSummary | null>(null);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const [templateCreatePreset, setTemplateCreatePreset] = useState<ReportCreatePreset | null>(null);
 
   const allItems = props.allItems?.length ? props.allItems : props.items;
   const topSwitcher = (
@@ -4322,7 +4352,34 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         aria-label="团队报告模板"
       >
         {topSwitcher}
-        <SharedReportTemplatesSection isAdmin={isAdmin} />
+        <SharedReportTemplatesSection
+          isAdmin={isAdmin}
+          canCreate={props.allowed}
+          onUseTemplate={(tpl) =>
+            setTemplateCreatePreset({
+              mode: 'template',
+              templateId: tpl.id,
+              templateTitle: tpl.title,
+              templateContent: tpl.content,
+            })
+          }
+        />
+        {props.allowed ? (
+          <ReportCreateModal
+            open={Boolean(templateCreatePreset)}
+            base={readReportsBasePath()}
+            projects={allItems}
+            runs={[]}
+            preset={templateCreatePreset || undefined}
+            onClose={() => setTemplateCreatePreset(null)}
+            onCreated={(created: Period) => {
+              setTemplateCreatePreset(null);
+              props.onRefresh?.();
+              const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
+              window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
+            }}
+          />
+        ) : null}
       </section>
     );
   }

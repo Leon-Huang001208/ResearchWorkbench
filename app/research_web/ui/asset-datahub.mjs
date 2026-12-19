@@ -207,9 +207,59 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
   }));
 }
 
+// Only verified price indices from overseas_indices.HSI_PRICE_CODES have quote aliases.
+const hsiPriceAliases = new Map([
+  ['HSI02033V00.HI', 'HSHYLV.HI'], ['HSI02053V00.HI', 'HSMCHYI.HI'],
+  ['HSI02055V00.HI', 'HSSCHKY.HI'], ['HSI02222V00.HI', 'HSIT.HI'],
+  ['HSI02223V00.HI', 'HSITI.HI'], ['HSI02238V00.HI', 'HSSEHDE.HI'],
+  ['HSI02096V00.HI', 'HSTECH2L.HI'],
+  ['HSI02284V00.HI', 'HSBIO2L.HI'], ['HSI02285V00.HI', 'HSBIOS.HI'],
+  ['HSI02286V00.HI', 'HSB2SI.HI'], ['HSI02287V00.HI', 'HSB2LT.HI'],
+  ['HSI02288V00.HI', 'HSCEISC.HI'], ['HSI02289V00.HI', 'HSTECHSC.HI'],
+]);
+const hsiPrices = new Set(hsiPriceAliases.values());
+// Verified first complete Guojin candles after the close-only period (docs/overseas-indices.md).
+const hsiOhlcStarts = new Map([
+  ['HSBIO2L.HI', '2026-04-30'], ['HSBIOS.HI', '2026-04-30'],
+  ['HSB2SI.HI', '2026-04-30'], ['HSB2LT.HI', '2026-04-30'],
+  ['HSSEHDE.HI', '2024-01-30'], ['HSCEISC.HI', '2026-05-18'], ['HSTECHSC.HI', '2026-05-15'],
+]);
+
+function hsiRetryStart(symbol, res, start, end) {
+  const day = hsiOhlcStarts.get(symbol);
+  const { raw } = res;
+  if (!day || start >= day || day > end || res.provider !== 'ext_gjresearch'
+      || raw.source !== 'ext_gjresearch' || raw.provider_metadata?.asset !== symbol
+      || raw.status !== 'failed' || raw.data_success !== false || raw.row_count !== 0 || res.rows.length
+      || res.limitation !== 'missing_required_number') return '';
+  return day;
+}
+
+function hsiRetryBars(symbol, res, start, end) {
+  const { raw, rows } = res;
+  if (res.provider !== 'ext_gjresearch' || raw.source !== 'ext_gjresearch' || raw.provider_metadata?.asset !== symbol
+      || raw.status !== 'snapshot' || raw.data_success !== true || raw.quality_accepted === false || raw.provider_metadata.quality_accepted === false
+      || !rows.length || rows.length !== raw.row_count) return [];
+  // The ordinary chart normalizer permits close-only data. Never infer a candle on this retry.
+  for (const row of rows) {
+    if (row?.asset !== symbol || ![row.open, row.high, row.low, row.close].every(n => Number.isFinite(n) && n > 0)
+        || row.high < Math.max(row.open, row.close) || row.low > Math.min(row.open, row.close)) return [];
+  }
+  const bars = normalizeKlineRows(rows, symbol);
+  if (bars.length !== rows.length || bars[0].date < start || bars.at(-1).date > end
+      || bars.some((bar, i) => i && bar.date === bars[i - 1].date)) return [];
+  return bars;
+}
+
+export function hsiPriceSymbol(code) {
+  const key = String(code || '').trim().toUpperCase();
+  return hsiPriceAliases.get(key) || (hsiPrices.has(key) ? key : '');
+}
+
 export function normalizeAssetSymbol(raw) {
   const text = String(raw || '').normalize('NFKC').trim().toUpperCase();
   if (!text) return '';
+  if (hsiPriceAliases.has(text)) return hsiPriceAliases.get(text);
   if (text === 'IXIC' || text === 'US.IXIC') return 'NASDAQ';
   if (text === 'US.NDX' || text === 'NDX') return 'NDX.GI';
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
@@ -228,7 +278,7 @@ export function normalizeAssetSymbol(raw) {
 
 export function watchlistSymbol(item) {
   const code = String(item?.asset || item?.symbol || '').trim().toUpperCase();
-  if ((item?.asset_type || item?.assetType) !== 'index' && (code === 'NDX' || code === 'US.NDX')) return code;
+  if ((item?.asset_type || item?.assetType || item?.storedAssetType) !== 'index' && (code === 'NDX' || code === 'US.NDX' || hsiPriceSymbol(code))) return code;
   return normalizeAssetSymbol(code);
 }
 
@@ -242,6 +292,7 @@ export function watchlistEditKey(item) {
 // Projected index rows already carry NDX.GI. Bare non-index keys lack a verified market.
 export function watchlistNavigationSymbol(item) {
   const symbol = watchlistSymbol(item);
+  if (hsiPriceSymbol(symbol) && (item?.asset_type || item?.assetType || item?.storedAssetType) !== 'index') return '';
   return symbol === 'NDX' || symbol === 'US.NDX' ? '' : symbol;
 }
 
@@ -417,12 +468,12 @@ function indexQuoteFields(symbol, row) {
 
 const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
 
-// The Composite, Nasdaq-100 and its total-return variant are distinct series.
-const nasdaqSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI']);
+// Never mix the price index with a different index or return series.
+const strictIndexSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI', ...hsiPrices]);
 function indexRowKeys(row) {
   if ([row?.asset_type, row?.assetType].some(type => type && String(type).trim().toLowerCase() !== 'index')) return [];
   const keys = [row?.index_id, row?.asset, row?.code, row?.symbol].map(normalizeAssetSymbol).filter(Boolean);
-  if (keys.some(key => nasdaqSeries.has(key)) && new Set(keys).size > 1) return [];
+  if (keys.some(key => strictIndexSeries.has(key)) && new Set(keys).size > 1) return [];
   return keys;
 }
 
@@ -441,7 +492,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
   const indexMarket = detectAssetType(symbol) === 'index' && overseasMarket(symbol);
   for (const row of Array.isArray(rawRows) ? rawRows : []) {
     if (!row || typeof row !== 'object') continue;
-    if (nasdaqSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
+    if (strictIndexSeries.has(symbol) && !matchesIndexBar(symbol, row)) continue;
     if (guojinHK && row.asset && row.asset !== symbol) continue;
     const rawDate = row.date || row.day || row['时间'] || row['日期'] || '';
     // Daily bars already carry the exchange day. Validate without shifting its timezone.
@@ -455,7 +506,7 @@ export function normalizeKlineRows(rawRows = [], symbol = '', provider = null) {
     const reference = guojinHK ? finite(row.pre_close) : null;
     const amount = toNum(row.amount ?? row.turnover ?? row['成交额']) ?? null;
     out.push({
-      asset: nasdaqSeries.has(symbol) ? symbol : row.asset || symbol,
+      asset: strictIndexSeries.has(symbol) ? symbol : row.asset || symbol,
       date,
       open,
       high,
@@ -1496,8 +1547,19 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     entry.chartMode = 'kline';
     entry.klineAdjustment = 'none';
 
+    let retryStart = '';
     let fallbackDailyBars = [];
     let fallbackProvider;
+    function markHistoryFailure(message) {
+      entry.klineDegraded = true;
+      entry.errors.kline = message;
+      if (hsiOhlcStarts.has(symbol) && entry.klineRows.length) {
+        const label = entry.klineMeta?.olderUnavailable ? '上次部分日线' : '上次日线';
+        entry.errors.kline = `刷新失败，保留${label}`;
+        entry.klineMeta = { ...entry.klineMeta, degraded: true,
+          historyNotice: `${entry.errors.kline} · ${entry.klineRows[0].date} 起` };
+      }
+    }
     const tasks = [
       (async () => {
         try {
@@ -1508,12 +1570,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           );
           let bars = res.ok ? normalizeKlineRows(res.rows, symbol) : [];
           if (!bars.length && isCurrent()) {
+            retryStart = hsiRetryStart(symbol, res, startHistory, today);
             res = await callTool(
               'get_index_kline',
-              { index: symbol, start_date: startHistory, end_date: today },
+              { index: symbol, start_date: retryStart || startHistory, end_date: today },
               { scope: 'market', refresh: true, signal },
             );
-            bars = res.ok ? normalizeKlineRows(res.rows, symbol) : [];
+            bars = retryStart ? hsiRetryBars(symbol, res, retryStart, today) : res.ok ? normalizeKlineRows(res.rows, symbol) : [];
           }
           if (!isCurrent()) return;
           if (bars.length) {
@@ -1524,11 +1587,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             const meta = {
               provider: overseasMarket(symbol) ? indexProvider(res.provider, res.raw?.metadata?.source) : res.provider,
               asOf: res.asOf || bars.at(-1)?.date || today,
-              status: res.status,
+              status: retryStart ? 'partial' : res.status,
+              ...(retryStart ? { historyNotice: `部分日线 · ${bars[0].date} 起`, olderUnavailable: true } : {}),
               rowCount: bars.length,
               degraded: false,
               adjustment: 'none',
-              loadedStartDate: isGlobal ? bars[0].date : startHistory,
+              loadedStartDate: isGlobal || retryStart ? bars[0].date : startHistory,
               fullHistory: isGlobal,
               olderLoading: false,
             };
@@ -1537,13 +1601,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             entry.klineMeta = meta;
             delete entry.errors.kline;
           } else {
-            entry.klineDegraded = true;
-            entry.errors.kline = res.limitation || '暂无指数日线行情';
+            markHistoryFailure(retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
+              ? '指数日线数据不完整，暂无法显示' : res.limitation || '暂无指数日线行情');
           }
         } catch (err) {
           if (!isCurrent()) return;
-          entry.klineDegraded = true;
-          entry.errors.kline = err?.message || '指数日线读取失败';
+          markHistoryFailure(retryStart ? '指数日线读取失败' : err?.message || '指数日线读取失败');
           safeLog('asset_datahub_tool_failed', { tool: 'get_index_kline', status: err?.code || 'failed' });
         }
       })(),
@@ -1594,7 +1657,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
 
     await Promise.allSettled(tasks);
     if (!isCurrent()) return;
-    if (!entry.klineRows.length && fallbackDailyBars.length) {
+    if (!retryStart && !entry.klineRows.length && fallbackDailyBars.length) {
       entry.klineRows = fallbackDailyBars;
       entry.klineDegraded = false;
       entry.klineMeta = {
@@ -3924,7 +3987,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const resolvedType = detectAssetType(sym, assetType);
     const entry = cache.get(`${resolvedType}:${sym}`);
     if (!entry || !entry.klineRows.length) return false;
-    if (entry.klineMeta?.olderLoading || entry.klineMeta?.fullHistory) return false;
+    if (entry.klineMeta?.olderUnavailable || entry.klineMeta?.olderLoading || entry.klineMeta?.fullHistory) return false;
     const anchor = entry.klineMeta?.loadedStartDate || entry.klineRows[0]?.date || daysAgoYmd(HISTORY_CHUNK_DAYS);
     if (anchor <= EARLIEST_MARKET_DATE) {
       entry.klineMeta = { ...(entry.klineMeta || {}), fullHistory: true, olderLoading: false };
