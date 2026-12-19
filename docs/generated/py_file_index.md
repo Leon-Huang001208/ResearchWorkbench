@@ -30783,7 +30783,7 @@ Classes:
   - methods: db_path, hot_folder
 - `FeishuOpenApiClient`
   - Minimal async Feishu HTTP client (token cache + reply + file download).
-  - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, download_message_file
+  - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, reply_card, download_message_file
 - `FeishuPersonalWsBot`
   - Async Feishu WebSocket client processing owner-only `im.message.receive_v1` events.
   - methods: __init__, _assemble_payload, process_event_payload, handle_ws_frame, _ping_loop, run_forever
@@ -31101,8 +31101,11 @@ Imports:
 - `plistlib`
 - `research_engine`
 - `research_engine.ingest.backfill_commercial_full_market`
+- `research_engine.ingest.daily_equity_sync`
 - `research_engine.ingest.lake_store`
 - `research_engine.ops.decay_monitor`
+- `research_engine.ops.feishu_cards`
+- `research_engine.ops.market_briefs`
 - `sqlite3`
 - `sys`
 - `typing`
@@ -31111,10 +31114,16 @@ Functions:
 - `resolve_wiki_root`
 - `run_intraday_l0`
   - Tier 1 (0 Token): Check open trade_decision_journal positions against latest stop-loss & veto flags.
+- `run_pre_market`
+  - Trading-day 08:30 pre-market overnight briefing & opportunity radar.
+- `run_midday_brief`
+  - Trading-day 11:35 midday live pulse & stop-loss safety check.
 - `run_daily_post_close`
-  - Tier 2 (1x/day after market close): L0 sync/DQ/screen -> L1 hard-budgeted 1-Hop -> L2 capped selection.
+  - Tier 2 (1x/day after market close at 17:15): L0 equity+bond+commercial sync -> L1/L2 -> Daily Brief Card.
 - `run_weekend_dag`
   - Tier 3 (1x/week): One-way DAG audit, wiki_index.sqlite integrity, live charts check, Decay & Brief.
+- `run_weekly_brief`
+  - Sunday 19:30 weekly asset allocation & dynamic framework switch brief card.
 - `render_launchd_plist_templates`
   - Render standard macOS launchd plist templates into `output_dir` (NEVER installs to ~/Library/LaunchAgents).
 - `main`
