@@ -719,6 +719,7 @@
         "app/research_web/asset_gj_directory.py",
         "app/research_web/asset_global_directory.py",
         "app/research_web/asset_official_indices.py",
+        "app/research_web/asset_hsi_regions.py",
         "app/research_web/ui/asset-search.mjs",
         "app/research_web/asset_chip_inputs.py",
         "app/research_web/asset_indicator_preferences.py",

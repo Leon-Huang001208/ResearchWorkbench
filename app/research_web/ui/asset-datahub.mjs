@@ -207,8 +207,13 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
   }));
 }
 
-// Only verified price indices from overseas_indices.HSI_PRICE_CODES have quote aliases.
+// Mirrors REGIONAL_PRICES. Only these regional price versions have GJ quote aliases.
+const regionalPrices = new Map([
+  ['HSUST.HI', '03101.00'], ['HSUSB.HI', '03102.00'], ['SCCEA.HI', '02162.00'],
+  ['HSSSHTS.HI', '02094.00'], ['HSCNE.HI', '03100.00'], ['AHXAH.HI', '01041.00'],
+]);
 const hsiPriceAliases = new Map([
+  ...[...regionalPrices].map(([asset, code]) => [`HSI${code.replace('.', 'V')}.HSID`, asset]),
   ['HSI02033V00.HI', 'HSHYLV.HI'], ['HSI02053V00.HI', 'HSMCHYI.HI'],
   ['HSI02055V00.HI', 'HSSCHKY.HI'], ['HSI02222V00.HI', 'HSIT.HI'],
   ['HSI02223V00.HI', 'HSITI.HI'], ['HSI02238V00.HI', 'HSSEHDE.HI'],
@@ -327,7 +332,8 @@ function normalizeQuoteRecord(row) {
 }
 
 /** Detect canonical asset type from symbol & optional explicit hint. */
-const isDirectoryIndex = (symbol) => /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
+export const isRegionalIndex = (symbol) => /^HSI\d{5}V\d{2}\.HSID$/.test(symbol);
+const isDirectoryIndex = (symbol) => isRegionalIndex(symbol) || /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
 
 export function detectAssetType(symbol, explicitType = '') {
   const upper = String(symbol || '').trim().toUpperCase();
@@ -382,6 +388,30 @@ function extractRows(result) {
   if (Array.isArray(result.sample_rows)) return result.sample_rows;
   if (Array.isArray(result.items)) return result.items;
   return [];
+}
+
+function indexMemberPage(result) {
+  const raw = result?.raw?.result ?? result?.raw;
+  // Web may return only manifest.sample when the full page file is unavailable.
+  const rows = (result?.rows ?? []).filter(row => row && !row.truncated);
+  const count = raw?.row_count ?? raw?.manifest?.row_count ?? result?.rows.length;
+  const incomplete = count != null && count !== rows.length;
+  const complete = raw?.manifest?.pagination_complete ?? raw?.pagination_complete;
+  const more = raw?.provider_metadata?.has_more ?? raw?.metadata?.has_more
+    ?? (complete == null ? rows.length === 500 : !complete);
+  return { rows, incomplete, more: !incomplete && more };
+}
+
+function regionalHistoryMessage(res) {
+  const flags = new Set(Array.isArray(res.raw?.limitations) ? res.raw.limitations : []);
+  flags.add(res.limitation);
+  if (flags.has('missing_required_number')) return '指数日线数据不完整，暂无法显示';
+  if (flags.has('gjresearch_index_unknown') || flags.has('gjresearch_index_ambiguous')) {
+    return '无法核实指数身份，暂无法显示日线';
+  }
+  if (res.status === 'empty' || res.ok) return '暂无指数日线行情';
+  const message = overseasReportMessage(res, '暂无指数日线行情');
+  return message === '数据请求失败，请稍后重试' ? '指数日线读取失败，请稍后重试' : message;
 }
 
 function overseasReportMessage(res, emptyText) {
@@ -466,7 +496,7 @@ function indexQuoteFields(symbol, row) {
   };
 }
 
-const isIdentityOnlyIndex = (symbol) => symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
+const isIdentityOnlyIndex = (symbol) => isRegionalIndex(symbol) || symbol.endsWith('.GI') || /^HSI\d{5}V\d{2}\.HI$/.test(symbol);
 
 // Never mix the price index with a different index or return series.
 const strictIndexSeries = new Set(['NASDAQ', 'NDX.GI', 'XNDX.GI', ...hsiPrices]);
@@ -1517,24 +1547,63 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     return map;
   }
 
+  async function lookupIndexIdentity(symbol, { identityOnly, signal, ticket }) {
+    // Match the search panel warm-up window without delaying chart-capable indices.
+    const deadline = Date.now() + 60000;
+    do {
+      const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
+      if (ticket !== generation || signal?.aborted) return null;
+      const match = directory?.items?.find(item => item.asset_type === 'index'
+        && normalizeAssetSymbol(item.asset) === symbol && item.name?.trim());
+      if (match || !identityOnly || !['loading', 'stale'].includes(directory?.status)) return match;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleepWithSignal(Math.min(500, remaining), signal);
+    } while (ticket === generation && !signal?.aborted && Date.now() < deadline);
+    return null;
+  }
+
   async function loadIndexCore(entry, { refresh = false, signal, ticket }) {
     const symbol = entry.symbol;
     const today = daysAgoYmd(0);
     const identityOnly = isIdentityOnlyIndex(symbol);
+    if (isRegionalIndex(symbol)) entry.profile = null;
+    const regionalCode = regionalPrices.get(symbol);
+    if (regionalCode) {
+      entry.profile = { ...entry.profile, official_code: regionalCode, region_id: 'cross', index_type: 'PI',
+        directoryDetails: { 官方代码: regionalCode, 指数区域: '跨市场', 指数版本: '价格' },
+        directoryLabel: `跨市场 · 价格 · ${regionalCode}` };
+    }
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
-        const directory = await api?.searchAssets?.(symbol, { limit: 8, signal });
+        const match = await lookupIndexIdentity(symbol, { identityOnly, signal, ticket });
         if (ticket !== generation || signal?.aborted) return;
-        const match = directory?.items?.find((item) => normalizeAssetSymbol(item.asset) === symbol && item.asset_type === 'index');
-        if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
+        if (match && isRegionalIndex(symbol)) {
+          const region = { cross: '跨市场', overseas: '海外' }[match.region_id];
+          const version = { PI: '价格', TRI_Grs: '全收益', TRI_Net: '净全收益' }[match.index_type];
+          const matchesCode = `HSI${String(match.official_code).replace('.', 'V')}.HSID` === symbol;
+          if (matchesCode && region && version && match.provider === 'hang_seng_indexes' && match.directory_only) {
+            entry.profile = {
+              SECURITY_NAME_ABBR: match.name, official_code: match.official_code,
+              region_id: match.region_id, index_type: match.index_type,
+              directoryDetails: { 官方代码: match.official_code, 指数区域: region, 指数版本: version },
+              directoryLabel: `${region} · ${version} · ${match.official_code}`,
+            };
+          }
+        } else if (match && (!regionalCode || (match.asset === symbol && match.official_code === regionalCode
+          && match.region_id === 'cross' && match.index_type === 'PI'
+          && ['hang_seng_indexes', 'ext_gjresearch'].includes(match.provider)))) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
       }
       if (identityOnly) {
         entry.quote = { name: entry.profile?.SECURITY_NAME_ABBR || lookupCatalogAsset(symbol)?.name || symbol };
-        entry.errors.kline = entry.errors.quote = '仅有指数目录，暂无已核验的行情';
-        entry.loadedCore = true;
+        const resolved = Boolean(entry.profile?.SECURITY_NAME_ABBR);
+        entry.errors.kline = entry.errors.quote = resolved
+          ? '仅有指数目录，暂无已核验的行情'
+          : '仅有指数目录，暂无已核验的行情。未获取指数名称，请稍后刷新重试。';
+        entry.loadedCore = resolved;
         entry.klineDegraded = true;
         syncSnapshot(entry);
         return;
@@ -1601,12 +1670,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             entry.klineMeta = meta;
             delete entry.errors.kline;
           } else {
-            markHistoryFailure(retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
+            markHistoryFailure(regionalCode ? regionalHistoryMessage(res)
+              : retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
               ? '指数日线数据不完整，暂无法显示' : res.limitation || '暂无指数日线行情');
           }
         } catch (err) {
           if (!isCurrent()) return;
-          markHistoryFailure(retryStart ? '指数日线读取失败' : err?.message || '指数日线读取失败');
+          markHistoryFailure(retryStart || regionalCode ? '指数日线读取失败' : err?.message || '指数日线读取失败');
           safeLog('asset_datahub_tool_failed', { tool: 'get_index_kline', status: err?.code || 'failed' });
         }
       })(),
@@ -2308,29 +2378,34 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       ]);
       if (!isCurrent()) return;
       if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
-      entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
-      if (entry.indexMembers.length) delete entry.errors.indexMembers;
-      else entry.errors.indexMembers = '当前来源未提供可核验的成分';
+      const first = members.status === 'fulfilled' ? members.value : null;
+      const firstPage = indexMemberPage(first);
+      entry.indexMembers = first?.ok ? firstPage.rows : [];
+      const incomplete = '成分数据不完整，以下为部分结果';
+      if (entry.indexMembers.length) {
+        if (firstPage.incomplete) entry.errors.indexMembers = incomplete;
+        else delete entry.errors.indexMembers;
+      } else if (firstPage.incomplete || firstPage.more || (!first?.ok && first?.status !== 'empty')) {
+        entry.errors.indexMembers = '成分查询失败，请稍后重试';
+        safeLog('asset_index_members_failed', { page: 1, status: 'failed' });
+      } else entry.errors.indexMembers = '当前来源未提供可核验的成分';
       // The provider bounds the complete result at 3,000 constituents.
       const seen = new Set(entry.indexMembers.map(row => row.source_asset));
-      const hasMore = result => {
-        const raw = result.raw?.result ?? result.raw;
-        return raw?.metadata?.has_more ?? (raw?.pagination_complete === undefined
-          ? result.rows.length === 500 : !raw.pagination_complete);
-      };
-      let more = members.status === 'fulfilled' && members.value.ok && hasMore(members.value);
+      let more = entry.indexMembers.length > 0 && firstPage.more;
       for (let page = 2; page <= 6 && more; page++) {
         try {
           const next = await callTool('get_index_constituents', { index: symbol, page, page_size: 500 }, options);
           if (!isCurrent()) return;
-          if (!next.ok || !next.rows.length) throw new Error('index_page_inconsistent');
-          for (const row of next.rows) {
+          const result = indexMemberPage(next);
+          if (!next.ok || !result.rows.length) throw new Error('index_page_inconsistent');
+          for (const row of result.rows) {
             if (seen.has(row.source_asset)) throw new Error('index_page_inconsistent');
             seen.add(row.source_asset);
           }
-          more = hasMore(next);
+          more = result.more;
+          if (result.incomplete) entry.errors.indexMembers = incomplete;
           if (page === 6 && more) entry.errors.indexMembers = '成分超过查询上限，以下为部分结果';
-          entry.indexMembers = entry.indexMembers.concat(next.rows);
+          entry.indexMembers = entry.indexMembers.concat(result.rows);
         } catch (err) {
           if (!isCurrent()) return;
           entry.errors.indexMembers = '后续成分页未能核实，以下为部分结果';
@@ -3772,6 +3847,16 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     }
     const liveQuoteFor = (targetSym) =>
       state.watchlistQuotes[targetSym] || marketSnapshotMap?.get(targetSym) || null;
+    if (isIdentityOnlyIndex(sym)) {
+      ++previewGen;
+      previewInflightSym = '';
+      previewInflightPromise = null;
+      const changed = state.previewSymbol !== sym || state.previewBars.length;
+      state.previewSymbol = sym;
+      state.previewBars = [];
+      if (changed) onChange();
+      return;
+    }
     const cachedPreview = previewKlineCache.get(sym);
     if (cachedPreview?.length) {
       const mergedCached = type === 'stock' && isCnEquitySymbol(sym) ? appendLivePreviewBar(cachedPreview, liveQuoteFor(sym), sym) : cachedPreview;
@@ -3806,12 +3891,6 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     previewAttemptTs.set(sym, Date.now());
     state.previewSymbol = sym;
     state.previewBars = [];
-    if (isIdentityOnlyIndex(sym)) {
-      previewInflightSym = '';
-      previewInflightPromise = null;
-      if (prevSym !== sym || hadBars) onChange();
-      return;
-    }
     const today = daysAgoYmd(0);
     const yesterday = daysAgoYmd(1);
     const startPreview = daysAgoYmd(400);
@@ -4714,6 +4793,15 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const start = /^\d{4}-\d{2}-\d{2}$/.test(activeEarliest) && activeEarliest < defaultStart
       ? activeEarliest
       : defaultStart;
+    if (isIdentityOnlyIndex(sym)) {
+      state.benchmarkSymbol = sym;
+      state.benchmarkName = label;
+      state.benchmarkBars = [];
+      state.benchmarkLoading = false;
+      state.benchmarkError = '仅有指数目录，暂无已核验的行情';
+      onChange();
+      return false;
+    }
     const cached = benchmarkKlineCache.get(sym);
     if (cached?.bars?.length && Date.now() - cached.ts <= 300000 && (!cached.startDate || cached.startDate <= start)) {
       state.benchmarkSymbol = sym;

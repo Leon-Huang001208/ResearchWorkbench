@@ -1,4 +1,4 @@
-import { canonicalSymbol, isStockCode, marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
+import { canonicalSymbol, isRegionalIndex, isStockCode, marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './components';
 import type {
@@ -14,12 +14,13 @@ const RECENT_DISPLAY_LIMIT = 8;
 const MAX_RECENT_STORED = 50;
 
 export function normalizeAssetSearch(value: unknown): string {
-  return String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 80);
+  return String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 120);
 }
 
 function detectAssetTypeFallback(symbol: string): string {
   const upper = canonicalSymbol(symbol);
   if (!upper) return 'stock';
+  if (isRegionalIndex(upper)) return 'index';
   if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'NDX.GI', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
     return 'index';
   }
@@ -32,6 +33,7 @@ function detectAssetTypeFallback(symbol: string): string {
 
 export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): string {
   const upper = canonicalSymbol(symbol);
+  if (isRegionalIndex(upper)) return '恒生目录';
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetTypeFallback(upper) : '');
   if (type === 'index') {
     if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
@@ -109,7 +111,7 @@ function readRecentHistory(
         asset: sym,
         name,
         asset_type: assetType,
-        exchange: sym.split('.').at(-1),
+        exchange: isRegionalIndex(sym) ? '' : sym.split('.').at(-1),
         tag: marketTagForSymbol(sym, '', assetType),
       });
       if (out.length >= limit) break;
@@ -678,7 +680,7 @@ export function AssetSearchBox({
           ref={inputRef}
           id={inputId}
           type="search"
-          maxLength={80}
+          maxLength={120}
           role="combobox"
           aria-autocomplete="list"
           aria-controls={listId}

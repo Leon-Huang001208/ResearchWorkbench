@@ -250,7 +250,7 @@ async def create_observation(
 @router.get("/assets/search")
 async def search_assets(
     request: Request,
-    q: str = Query(default="", max_length=80),
+    q: str = Query(default="", max_length=120),
     limit: int = Query(default=20, ge=1, le=50),
     market: Literal["ALL", "CN", "HK", "US"] = "ALL",
     asset_type: Literal["all", "stock", "index"] = "all",

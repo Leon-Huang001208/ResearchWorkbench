@@ -143,6 +143,209 @@ test('watchlist quote preserves index names, currency and original overseas volu
   assert.match(model.watchlistItems[2].volume, /1.23万（单位待核）/);
 });
 
+test('index materials distinguish empty, failed and incomplete constituent requests', async () => {
+  const rows = [{ asset: '00700.HK', source_asset: 'hk0700' }];
+  for (const [first, expected, count] of [
+    [{ status: 'empty', data_success: false, rows: [] }, '当前来源未提供可核验的成分', 0],
+    [{ status: 'snapshot', rows: [] }, '当前来源未提供可核验的成分', 0],
+    [{ status: 'failed', limitation: 'private' }, '成分查询失败，请稍后重试', 0],
+    [null, '成分查询失败，请稍后重试', 0],
+    [{ rows, metadata: { has_more: true } }, '后续成分页未能核实，以下为部分结果', 1],
+    [{ rows }, undefined, 1],
+  ]) {
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (!path.includes('get_index_constituents')) return { rows: [] };
+      if (!first || body.arguments.page > 1) throw new Error('private');
+      return first;
+    } } });
+    await hub.activate({ asset: 'HSCI.HI', assetType: 'index', assetView: 'materials' });
+    assert.equal(hub.state.data.indexMembers.length, count);
+    assert.equal(hub.state.data.errors.indexMembers, expected);
+  }
+});
+
+test('index materials read Web page boundaries and stop at a degraded sample', async () => {
+  function page(start, size, more, returned = size) {
+    const rows = Array.from({ length: returned }, (_, i) => ({ source_asset: `member${start + i}` }));
+    return {
+      data_success: true, status: size ? 'snapshot' : 'empty', row_count: size, rows,
+      provider_metadata: { has_more: more },
+      manifest: { pagination_complete: !more, sample: rows.slice(0, 3), row_count: size },
+    };
+  }
+  const full = page(0, 500, true);
+  const last = page(500, 500, false);
+  const partial = '成分数据不完整，以下为部分结果';
+  for (const [pages, count, error] of [
+    [[page(0, 500, false)], 500, undefined],
+    [[full, last], 1000, undefined],
+    [Array.from({ length: 6 }, (_, i) => page(i * 500, 500, i !== 5)), 3000, undefined],
+    [Array.from({ length: 6 }, (_, i) => page(i * 500, 500, true)), 3000, '成分超过查询上限，以下为部分结果'],
+    [[{ ...page(0, 1, false), rows: [{ truncated: true }] }], 0, '成分查询失败，请稍后重试'],
+    [[full, { ...last, provider_metadata: {} }], 1000, undefined],
+    [[page(0, 500, true, 3)], 3, partial],
+    [[full, page(500, 12, false, 3)], 503, partial],
+    [[full, page(500, 0, false)], 500, '后续成分页未能核实，以下为部分结果'],
+    [[full, { status: 'failed', data_success: false, rows: [] }], 500, '后续成分页未能核实，以下为部分结果'],
+    [[page(0, 0, false)], 0, '当前来源未提供可核验的成分'],
+    [[page(0, 500, true, 0)], 0, '成分查询失败，请稍后重试'],
+  ]) {
+    const calls = [];
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (!path.includes('get_index_constituents')) return { rows: [] };
+      const { page, page_size } = body.arguments;
+      calls.push([page, page_size]);
+      return pages[page - 1];
+    } } });
+    await hub.activate({ asset: 'HSCI.HI', assetType: 'index', assetView: 'materials' });
+    assert.deepEqual(calls, pages.map((_, i) => [i + 1, 500]));
+    assert.equal(hub.state.data.indexMembers.length, count);
+    assert.equal(hub.state.data.errors.indexMembers, error);
+  }
+});
+
+test('cold identity-only index routes resolve their exact directory name without navigation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  for (const asset of ['HSI01045V00.HSID', 'HSI99999V00.HI', 'XNDX.GI']) {
+    let calls = 0;
+    const item = { asset, asset_type: 'index', name: 'Exact name', official_code: '01045.00',
+      region_id: 'cross', index_type: 'PI', directory_only: true, provider: 'hang_seng_indexes' };
+    const hub = createAssetDataHubController({ api: { searchAssets: async () => {
+      calls++;
+      if (calls === 1) return { status: 'loading', items: [] };
+      if (calls === 2) return { status: 'stale', items: [{ ...item, asset: 'HSUST.HI', name: 'Other source' }] };
+      return { status: 'ready', items: [item] };
+    } } });
+    const route = { asset, assetType: 'index', assetView: 'materials' };
+    const pending = hub.activate(route);
+    await new Promise(setImmediate);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(500);
+    await new Promise(setImmediate);
+    assert.equal(calls, 2);
+    t.mock.timers.tick(500);
+    await pending;
+    assert.equal(calls, 3);
+    assert.equal(hub.state.data.quote.name, item.name);
+    assert.equal(hub.state.data.profile.SECURITY_NAME_ABBR, item.name);
+    assert.equal(hub.state.loading, false);
+    assert.deepEqual(hub.state.data.klineRows, []);
+  }
+});
+
+test('a Guojin .HI selection keeps its own provider path while the directory warms up', async () => {
+  const asset = 'HSUST.HI';
+  const lookups = [];
+  const requested = [];
+  const hub = createAssetDataHubController({ api: {
+    searchAssets: async symbol => {
+      lookups.push(symbol);
+      return { status: 'loading', items: [{ asset: 'HSI03101V00.HSID', asset_type: 'index', name: 'Other source' }] };
+    },
+    request: async (_, { body }) => {
+      requested.push(body.arguments.index);
+      return { rows: [] };
+    },
+  } });
+  await hub.activate({ asset, assetType: 'index', assetView: 'materials' });
+  assert.deepEqual(lookups, [asset]);
+  assert.ok(requested.length && requested.every(index => index === asset));
+  assert.notEqual(hub.state.data.profile?.SECURITY_NAME_ABBR, 'Other source');
+});
+
+test('directory retry stops on timeout or error and accepts a later refresh', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const asset = 'XNDX.GI';
+  const route = { asset, assetType: 'index' };
+  let calls = 0;
+  const hub = createAssetDataHubController({ api: { searchAssets: async () => {
+    calls++;
+    if (calls === 1) return { status: 'loading', items: [] };
+    if (calls === 2) throw new Error('private');
+    return { status: 'ready', items: [{ asset, asset_type: 'index', name: 'Recovered' }] };
+  } } });
+  const pending = hub.activate(route);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(60001);
+  await pending;
+  assert.equal(calls, 1);
+  assert.match(hub.state.data.errors.kline, /重试/);
+  await hub.activate(route);
+  assert.match(hub.state.data.errors.kline, /重试/);
+  await hub.activate(route, { refresh: true });
+  assert.equal(hub.state.data.quote.name, 'Recovered');
+  assert.doesNotMatch(hub.state.data.errors.kline, /重试/);
+});
+
+test('switching indices cancels directory delay and ignores a late lookup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const calls = [];
+  let release;
+  const hub = createAssetDataHubController({ api: { searchAssets: async asset => {
+    calls.push(asset);
+    if (asset === 'FIRST.GI') return { status: 'loading', items: [] };
+    if (asset === 'SECOND.GI') await new Promise(resolve => { release = resolve; });
+    return { status: 'ready', items: [{ asset, asset_type: 'index', name: `Name ${asset}` }] };
+  } } });
+  const open = asset => hub.activate({ asset, assetType: 'index' });
+  const first = open('FIRST.GI');
+  await new Promise(setImmediate);
+  const second = open('SECOND.GI');
+  await first;
+  await open('THIRD.GI');
+  release();
+  await second;
+  t.mock.timers.tick(60001);
+  assert.deepEqual(calls, ['FIRST.GI', 'SECOND.GI', 'THIRD.GI']);
+  assert.equal(hub.state.data.quote.name, 'Name THIRD.GI');
+});
+
+test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and overlay', async () => {
+  const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');
+  const calls = [];
+  for (const [code, region, version, label] of [
+    ['01045.00', 'cross', 'PI', '跨市场 · 价格'],
+    ['13101.00', 'cross', 'TRI_Grs', '跨市场 · 全收益'],
+    ['23110.00', 'overseas', 'TRI_Net', '海外 · 净全收益'],
+  ]) {
+    const asset = `HSI${code.replace('.', 'V')}.HSID`;
+    const route = { page: 'assets', asset, assetType: 'index', assetView: 'materials' };
+    const item = { asset, asset_type: 'index', name: 'Regional test', official_code: code,
+      region_id: region, index_type: version, directory_only: true, provider: 'hang_seng_indexes' };
+    const hub = createAssetDataHubController({ api: {
+      request: async path => { calls.push(path); return {}; },
+      searchAssets: async symbol => ({ items: symbol === asset ? [item] : [] }),
+    } });
+    assert.equal(marketTagForSymbol(asset), '恒生目录');
+    hub.state.watchlistQuotes[asset] = { price: 42, volume: 111 };
+    hub.state.previewBars = [{ close: 43 }];
+    hub.state.benchmarkBars = [{ close: 44 }];
+    await hub.activate(route);
+    await hub.loadWatchlistQuotes([asset]);
+    await hub.loadPreviewKline(asset);
+    assert.equal(await hub.setBenchmarkOverlay(asset), false);
+    assert.deepEqual(hub.state.benchmarkBars, []);
+    assert.deepEqual(hub.state.previewBars, []);
+    assert.deepEqual(hub.state.data.klineRows, []);
+    const view = assetWorkspaceModel({ section: 'assets', route, assetDataHubState: hub.state,
+      assetState: { watchlistItems: [{ ...item, price: 45, change_pct: 2 }] } });
+    assert.equal(view.terminalSnapshot.marketStamp, `${label} · ${code}`);
+    assert.equal(view.watchlistItems[0].priceNum, null);
+    assert.equal(view.watchlistItems[0].changePctNum, null);
+    assert.ok(!(asset in view.watchlistQuotesBySymbol));
+    const f9 = buildF9ViewModel(hub.state.data);
+    assert.ok(f9.profileRows.some(row => row.value === `${label} · ${code}`));
+    assert.match(f9.intro, /仅有指数目录/);
+    const materials = renderF9SubTabMarkup('materials', hub.state.data);
+    assert.doesNotMatch(materials, /region_id|index_type|directoryLabel|directoryDetails/);
+    for (const text of ['官方代码', code, '指数区域', '指数版本', ...label.split(' · ')]) {
+      assert.equal(materials.split(`>${text}<`).length, 2, text);
+    }
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('directory-only indices show the coverage gap on the F9 overview', () => {
   const gap = '仅有指数目录，暂无已核验的行情';
   const model = buildF9ViewModel({ symbol: 'NDX', assetType: 'index', errors: { kline: gap } });
@@ -872,8 +1075,12 @@ const hsiPrices = {
   '02096': 'HSTECH2L', '02284': 'HSBIO2L', '02285': 'HSBIOS', '02286': 'HSB2SI', '02287': 'HSB2LT',
   '02223': 'HSITI', '02238': 'HSSEHDE', '02288': 'HSCEISC', '02289': 'HSTECHSC',
 };
-for (const [id, code] of Object.entries(hsiPrices)) {
-  const legacy = `HSI${id}V00.HI`, canonical = `${code}.HI`;
+const regionalPrices = {
+  '03101': 'HSUST', '03102': 'HSUSB', '02162': 'SCCEA',
+  '02094': 'HSSSHTS', '03100': 'HSCNE', '01041': 'AHXAH',
+};
+for (const [id, code] of Object.entries({ ...hsiPrices, ...regionalPrices })) {
+  const legacy = `HSI${id}V00.${id in regionalPrices ? 'HSID' : 'HI'}`, canonical = `${code}.HI`;
   test(`HSI ${id} routes prices, materials and previews through one verified identity`, async () => {
     const { watchlistNavigationSymbol, watchlistEditKey } = await import('../../app/research_web/ui/asset-datahub.mjs');
     const item = { asset: legacy, asset_type: 'index' };
@@ -903,12 +1110,37 @@ for (const [id, code] of Object.entries(hsiPrices)) {
     assert.equal(hub.state.symbol, canonical);
     assert.equal(hub.state.data.klineRows.length, 1);
     assert.equal(hub.state.data.indexMembers.length, 1);
+    if (id in regionalPrices) {
+      assert.equal(hub.state.data.profile.directoryLabel, `跨市场 · 价格 · ${id}.00`);
+      assert.equal(hub.state.data.profile.directoryDetails.指数版本, '价格');
+      assert.equal(watchlistNavigationSymbol({ ...item, asset: `HSI${id}V00.HI` }), `HSI${id}V00.HI`);
+    }
     for (const tool of ['get_index_kline', 'get_index_profile', 'get_index_constituents']) {
       assert.ok(calls.some(([path]) => path.includes(tool)), tool);
     }
     assert.ok(calls.every(([, index]) => index === canonical));
   });
 }
+
+test('regional 1095-day history reports incomplete data without exposing upstream errors', async () => {
+  for (const [reason, message] of [
+    ['missing_required_number', '指数日线数据不完整，暂无法显示'],
+    ['gjresearch_index_ambiguous', '无法核实指数身份，暂无法显示日线'],
+    ['upstream_internal_detail', '指数日线读取失败，请稍后重试'],
+  ]) {
+    const requests = [];
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (path.includes('get_index_quote')) return { data_success: true, rows: [{ asset: 'HSUST.HI', price: 6506.12 }] };
+      if (path.includes('get_index_kline')) requests.push(body.arguments);
+      return { status: 'failed', data_success: false, limitations: [reason], rows: [] };
+    } } });
+    await hub.activate({ asset: 'HSI03101V00.HSID', assetType: 'index' });
+    assert.equal(Date.parse(requests[0].end_date) - Date.parse(requests[0].start_date), 1095 * 86400000);
+    assert.equal(hub.state.data.errors.kline, message);
+    assert.equal(hub.state.data.quote.price, 6506.12);
+    assert.deepEqual(hub.state.data.klineRows, []);
+  }
+});
 
 test('HSI F9 checks both directions, preserves edit keys and refuses ambiguous or stale removals', async () => {
   const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');

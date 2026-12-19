@@ -10,7 +10,7 @@ test('asset search normalizes full-width text without losing leading zeroes', ()
   assert.equal(normalizeAssetSearch(' ０００００１ '), '000001');
   assert.equal(normalizeAssetSearch(' ZYCX '), 'zycx');
   assert.equal(normalizeAssetSearch('兆易创新'), '兆易创新');
-  assert.equal(normalizeAssetSearch('x'.repeat(100)).length, 80);
+  assert.equal(normalizeAssetSearch('x'.repeat(121)).length, 120);
 });
 
 test('asset search renders one accessible search input and escaped candidates', () => {
@@ -115,4 +115,35 @@ test('multi-asset search shows 最近浏览 when opened empty, records selection
   assert.equal(c.state.open, true);
   assert.match(renderAssetSearch(c.state), /暂无最近浏览记录/);
   c.dispose();
+});
+
+test('regional index selection and recent history keep the directory suffix out of exchange', async () => {
+  const item = { asset: 'HSI01045V00.HSID', asset_type: 'index', name: 'HSC50' };
+  const selected = [];
+  const store = new Map();
+  const c = createAssetSearchController({
+    api: { searchAssets: async () => ({ status: 'ready', items: [item] }) },
+    account: () => 'regional',
+    storage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) },
+    multiAsset: true,
+    onSelect: candidate => selected.push(candidate),
+  });
+  await c.search('HSC50');
+  c.key('Enter');
+  await c.search('');
+  assert.equal(c.openRecent(), true);
+  c.select(0);
+  const expected = { ...item, exchange: '', tag: '恒生目录' };
+  assert.deepEqual(selected, [expected, expected]);
+  c.dispose();
+});
+
+test('React candidates preserve the listing exchange only on listed assets', async () => {
+  const { marketLabel, rankCandidates } = await import('../../app/research_web/ui_frontend/src/asset-candidates.ts');
+  const item = { asset: 'HSI01045V00.HSID', asset_type: 'index', name: 'HSC50' };
+  const stock = { asset: '00700.HK', asset_type: 'stock', name: '腾讯控股' };
+  const [index, listed] = rankCandidates('HSC50', [stock, item], 2);
+  assert.equal(index.exchange, '');
+  assert.equal(marketLabel(index), '恒生目录');
+  assert.equal(listed.exchange, 'HK');
 });
