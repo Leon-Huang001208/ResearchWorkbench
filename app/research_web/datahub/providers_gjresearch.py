@@ -688,6 +688,21 @@ async def fetch(
         if query.capability == "market_snapshot":
             return await fetch_closing_quotes(query, result, read_table, normalize_hk_code)
 
+        if query.capability == "derivatives_data" and query.parameters.get(
+            "dataset", "futures_kline"
+        ) in {"commodity_spot", "futures_kline"}:
+            from .gjresearch_derivatives import fetch_derivatives
+
+            return await fetch_derivatives(query, result, read_table)
+        if (query.capability == "market_bars" and query.parameters.get("asset_type") == "bond") or (
+            query.capability == "bond_data"
+            and query.parameters.get("dataset", "bond_market_data")
+            in {"bond_market_data", "bond_basicinfo", "convertible_bond"}
+        ):
+            from .gjresearch_derivatives import fetch_bond
+
+            return await fetch_bond(query, result, read_table)
+
         asset = str(query.parameters.get("asset", "")).strip().upper()
         hk = asset.endswith(".HK") or bool(
             _HK_CODE_PATTERN.fullmatch(asset) and asset.startswith("HK")

@@ -146,12 +146,43 @@ export const MULTI_ASSET_CATALOG = Object.freeze([
   { asset: '005827.OF', name: '易方达蓝筹精选混合', asset_type: 'fund', exchange: 'OF', tag: '基金', aliases: 'yfdlcjx 蓝筹精选' },
   { asset: '161725.OF', name: '招商中证白酒指数', asset_type: 'fund', exchange: 'OF', tag: '基金', aliases: 'zsbj 白酒基金' },
   { asset: '000001.OF', name: '华夏成长混合', asset_type: 'fund', exchange: 'OF', tag: '基金', aliases: 'hxcz 华夏成长' },
-  // Representative convertible bonds, futures & spot commodities
-  { asset: '113050.SH', name: '南银转债', asset_type: 'bond', exchange: 'SH', tag: '债券', aliases: 'nyzz 可转债' },
+  // Representative active convertible bonds
+  { asset: '113052.SH', name: '兴业转债', asset_type: 'bond', exchange: 'SH', tag: '债券', aliases: 'xyzz 可转债' },
+  { asset: '113042.SH', name: '上银转债', asset_type: 'bond', exchange: 'SH', tag: '债券', aliases: 'syzz 可转债' },
   { asset: '127045.SZ', name: '牧原转债', asset_type: 'bond', exchange: 'SZ', tag: '债券', aliases: 'myzz 可转债' },
-  { asset: 'AU9999', name: '黄金现货 AU9999', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'hjxh gold 黄金 现货黄金' },
-  { asset: 'AU2506', name: '沪金主力 AU2506', asset_type: 'futures', exchange: 'SHFE', tag: '期货', aliases: 'hj 黄金期货 沪金' },
-  { asset: 'IF2506', name: '沪深300期指 IF2506', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'gzqh 股指期货 沪深300期货' },
+  { asset: '118034.SH', name: '晶科转债', asset_type: 'bond', exchange: 'SH', tag: '债券', aliases: 'jkzz 可转债' },
+  // Global spot precious metals & commodities
+  { asset: 'XAUUSD', name: '伦敦金现 (XAU/USD)', asset_type: 'commodity', exchange: 'LBMA', tag: '商品', aliases: 'xau xau/usd gold spotgold ldj 伦敦金 伦敦金现 现货黄金 国际金价 黄金现货' },
+  { asset: 'XAGUSD', name: '伦敦银现 (XAG/USD)', asset_type: 'commodity', exchange: 'LBMA', tag: '商品', aliases: 'xag xag/usd silver spotsilver ldy 伦敦银 伦敦银现 现货白银 国际银价' },
+  { asset: 'WTI', name: 'WTI 纽约原油', asset_type: 'commodity', exchange: 'NYMEX', tag: '商品', aliases: 'cl usoil crude 纽约原油 美原油 原油' },
+  { asset: 'BRENT', name: '布伦特原油', asset_type: 'commodity', exchange: 'ICE', tag: '商品', aliases: 'oil ukoil 布伦特 布伦特原油 原油' },
+  { asset: 'LMECU', name: 'LME 伦铜', asset_type: 'commodity', exchange: 'LME', tag: '商品', aliases: 'cad copper 伦铜 lme铜 国际铜' },
+  { asset: 'COMEXGC', name: 'COMEX 黄金', asset_type: 'commodity', exchange: 'COMEX', tag: '商品', aliases: 'gc 纽约黄金 comex金' },
+  { asset: 'COMEXSI', name: 'COMEX 白银', asset_type: 'commodity', exchange: 'COMEX', tag: '商品', aliases: 'si 纽约白银 comex银' },
+  { asset: 'COMEXHG', name: 'COMEX 美铜', asset_type: 'commodity', exchange: 'COMEX', tag: '商品', aliases: 'hg 美铜 comex铜' },
+  // SGE domestic precious-metal spots
+  { asset: 'AU9999', name: '黄金现货 AU9999', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'hjxh sgeau9999 上金所黄金 黄金 现货黄金' },
+  { asset: 'AUTD', name: '黄金延期 Au(T+D)', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'au(t+d) sgeau(t+d) 黄金td 黄金延期' },
+  { asset: 'SHAU', name: '上海金 SHAU', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'sgeshau 上海金 基准金价' },
+  { asset: 'PT9995', name: '铂金现货 PT9995', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'sgept9995 铂金 现货铂金' },
+  { asset: 'IAU9999', name: '国际板黄金 iAu9999', asset_type: 'commodity', exchange: 'SGE', tag: '商品', aliases: 'sgeiau9999 国际板黄金' },
+  // Domestic continuous main futures
+  { asset: 'AU0', name: '沪金主连 AU0', asset_type: 'futures', exchange: 'SHFE', tag: '期货', aliases: 'hj shfau 黄金期货 沪金 沪金主力' },
+  { asset: 'AG0', name: '沪银主连 AG0', asset_type: 'futures', exchange: 'SHFE', tag: '期货', aliases: 'hy shfag 白银期货 沪银 沪银主力' },
+  { asset: 'CU0', name: '沪铜主连 CU0', asset_type: 'futures', exchange: 'SHFE', tag: '期货', aliases: 'ht shfcu 铜期货 沪铜 沪铜主力' },
+  { asset: 'SC0', name: '原油主连 SC0', asset_type: 'futures', exchange: 'INE', tag: '期货', aliases: 'yy inesc 上海原油 原油期货 原油主力' },
+  { asset: 'RB0', name: '螺纹钢主连 RB0', asset_type: 'futures', exchange: 'SHFE', tag: '期货', aliases: 'lwg shfrb 螺纹钢 螺纹主力' },
+  { asset: 'I0', name: '铁矿石主连 I0', asset_type: 'futures', exchange: 'DCE', tag: '期货', aliases: 'tks dcei 铁矿石 铁矿主力' },
+  { asset: 'M0', name: '豆粕主连 M0', asset_type: 'futures', exchange: 'DCE', tag: '期货', aliases: 'dp dcem 豆粕 豆粕主力' },
+  { asset: 'LC0', name: '碳酸锂主连 LC0', asset_type: 'futures', exchange: 'GFEX', tag: '期货', aliases: 'tsl gfelc 碳酸锂 碳酸锂主力' },
+  { asset: 'IF0', name: '沪深300期指主连 IF0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'gzqh cfeif 股指期货 沪深300期货' },
+  { asset: 'IH0', name: '上证50期指主连 IH0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfeih 上证50期货' },
+  { asset: 'IC0', name: '中证500期指主连 IC0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfeic 中证500期货' },
+  { asset: 'IM0', name: '中证1000期指主连 IM0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfeim 中证1000期货' },
+  { asset: 'TL0', name: '30年期国债主连 TL0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfetl 国债期货 30年国债期货' },
+  { asset: 'T0', name: '10年期国债主连 T0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfet 10年国债期货' },
+  { asset: 'TF0', name: '5年期国债主连 TF0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfetf 5年国债期货' },
+  { asset: 'TS0', name: '2年期国债主连 TS0', asset_type: 'futures', exchange: 'CFFEX', tag: '期货', aliases: 'cfets 2年国债期货' },
 ]);
 
 const CATALOG_BY_ASSET = new Map(MULTI_ASSET_CATALOG.map((item) => [item.asset, item]));
@@ -378,6 +409,12 @@ function normalizeQuoteRecord(row) {
 export const isRegionalIndex = (symbol) => /^HSI\d{5}V\d{2}\.HSID$/.test(symbol);
 const isDirectoryIndex = (symbol) => isRegionalIndex(symbol) || /^[A-Z0-9_-]{1,48}\.(HI|GI)$/.test(symbol);
 
+const COMMODITY_SPOT_SYMBOLS = new Set([
+  'XAUUSD', 'XAGUSD', 'WTI', 'BRENT', 'LMECU', 'COMEXGC', 'COMEXSI', 'COMEXHG',
+  'AU9999', 'AUTD', 'AGTD', 'MAUTD', 'SHAU', 'PT9995', 'IAU9999', 'AU9995',
+]);
+const CONTINUOUS_FUTURES_RE = /^(?:AU|AG|CU|AL|ZN|NI|SN|RB|HC|FU|BU|RU|SC|EC|I|J|JM|M|Y|P|C|LH|PP|V|EG|EB|TA|MA|FG|SA|SR|CF|LC|SI|PS|IF|IH|IC|IM|TL|T|TF|TS)0$/;
+
 export function detectAssetType(symbol, explicitType = '') {
   const upper = String(symbol || '').trim().toUpperCase();
   const explicit = String(explicitType || '').trim().toLowerCase();
@@ -389,8 +426,8 @@ export function detectAssetType(symbol, explicitType = '') {
   if (/^(000\d{3}\.SH|399\d{3}\.SZ|899\d{3}\.BJ)$/.test(upper)) return 'index';
   if (/^(5[168]\d{4}\.SH|159\d{3}\.SZ)$/.test(upper)) return 'etf';
   if (/^(11\d{4}\.SH|12\d{4}\.SZ|[0-9]{6}\.IB)$/.test(upper)) return 'bond';
-  if (/^(AU|AG)\d{4}$/.test(upper) && upper.endsWith('9999')) return 'commodity';
-  if (/^[A-Z]{1,3}\d{3,4}(?:\.[A-Z]{2,5})?$/.test(upper)) return 'futures';
+  if (COMMODITY_SPOT_SYMBOLS.has(upper) || (/^(AU|AG|PT)\d{4}$/.test(upper) && (upper.endsWith('9999') || upper.endsWith('9995')))) return 'commodity';
+  if (CONTINUOUS_FUTURES_RE.test(upper) || /^[A-Z]{1,3}\d{3,4}(?:\.[A-Z]{2,5})?$/.test(upper)) return 'futures';
   return explicit || 'stock';
 }
 
@@ -1996,6 +2033,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         : type === 'commodity'
           ? 'get_commodity_spot'
           : 'get_futures_kline';
+    let rawLastRow = null;
     const tasks = [
       (async () => {
         try {
@@ -2008,6 +2046,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
           if (res.ok && res.rows.length) {
             const bars = normalizeKlineRows(res.rows, symbol);
             if (bars.length) {
+              rawLastRow = res.rows.at(-1) || null;
               const firstName = cleanSecurityName(res.rows?.[0]?.['简称'] || res.rows?.[0]?.name || '');
               if (firstName && !entry.profile?.SECURITY_NAME_ABBR) {
                 entry.profile = { ...(entry.profile || {}), SECURITY_NAME_ABBR: firstName };
@@ -2067,15 +2106,27 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     if (!isCurrent()) return;
     const last = entry.klineRows.at(-1) || null;
     const prev = entry.klineRows.length > 1 ? entry.klineRows.at(-2) : null;
-    const displayName = entry.bondInfo?.name || entry.bondInfo?.['简称'] || catalogHit?.name || symbol;
+    const displayName = entry.bondInfo?.name || entry.bondInfo?.['简称'] || rawLastRow?.name || catalogHit?.name || symbol;
+    const yclose = toNum(rawLastRow?.pre_close ?? rawLastRow?.pre_settle_price) ?? prev?.close ?? null;
+    const change = toNum(rawLastRow?.change) ?? (last && yclose != null ? last.close - yclose : null);
+    const changePct = toNum(rawLastRow?.change_pct) ?? (last && yclose ? ((last.close - yclose) / yclose) * 100 : null);
     entry.quote = last
       ? {
           name: displayName,
+          open: last.open ?? null,
+          high: last.high ?? null,
+          low: last.low ?? null,
           close: last.close,
           price: last.close,
-          yclose: prev?.close ?? null,
-          change: prev ? last.close - prev.close : null,
-          change_pct: prev && prev.close ? ((last.close - prev.close) / prev.close) * 100 : null,
+          yclose,
+          change,
+          change_pct: changePct,
+          volume: last.volume ?? null,
+          amount: last.amount ?? null,
+          currency: last.currency || rawLastRow?.currency || (catalogHit?.exchange && ['LBMA', 'NYMEX', 'ICE', 'LME', 'COMEX'].includes(catalogHit.exchange) ? 'USD' : 'CNY'),
+          unit: rawLastRow?.unit || null,
+          realtime: Boolean(rawLastRow?.realtime),
+          quote_time: rawLastRow?.quote_time || null,
           date: last.date,
         }
       : { name: displayName, date: '' };
@@ -3294,14 +3345,18 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
                 const last = bars.at(-1);
                 const prev = bars.length >= 2 ? bars.at(-2) : null;
                 const first = bars[0];
+                const rawLast = res.rows.at(-1) || null;
                 if (last) {
                   const price = toNum(last.close);
-                  const yclose = toNum(prev?.close);
-                  const change = price !== null && yclose !== null ? Number((price - yclose).toFixed(4)) : null;
+                  const yclose = toNum(rawLast?.pre_close ?? rawLast?.pre_settle_price) ?? toNum(prev?.close);
+                  const change =
+                    toNum(rawLast?.change) ??
+                    (price !== null && yclose !== null ? Number((price - yclose).toFixed(4)) : null);
                   const changePct =
-                    price !== null && yclose !== null && yclose > 0
+                    toNum(rawLast?.change_pct) ??
+                    (price !== null && yclose !== null && yclose > 0
                       ? Number((((price - yclose) / yclose) * 100).toFixed(2))
-                      : null;
+                      : null);
                   const change60d =
                     price !== null && first?.close > 0 ? Number((((price - first.close) / first.close) * 100).toFixed(2)) : null;
                   const sparkPoints = bars.map((b) => toNum(b?.close)).filter((v) => v !== null).slice(-20);
@@ -3356,7 +3411,7 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               ? sourceKind === 'bond'
                 ? '债券行情数据源待配置（需配置外部债券源）'
                 : sourceKind === 'commodity'
-                  ? '商品现货行情数据源待配置（可切换「商品 ETF 跟踪池」查看实盘净值）'
+                  ? '商品现货行情暂不可用（请检查网络或商品数据源配置）'
                   : sourceKind === 'futures'
                     ? '期货行情数据源待配置（需配置外部衍生品源）'
                     : '部分标的净值暂不可用'
@@ -3546,6 +3601,53 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               };
               watchlistQuoteCache.set(sym, { row, provider: res.provider, ts: Date.now() });
               state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: row };
+              onChange();
+            }
+            continue;
+          }
+          if (type === 'commodity' || type === 'futures' || type === 'bond') {
+            const toolName =
+              type === 'bond'
+                ? 'get_bond_market_data'
+                : type === 'commodity'
+                  ? 'get_commodity_spot'
+                  : 'get_futures_kline';
+            const res = await callTool(
+              toolName,
+              { asset: sym, start_date: daysAgoYmd(30), end_date: daysAgoYmd(0) },
+              { scope: 'market', refresh, signal: controller.signal },
+            );
+            if (ticket !== watchlistGen || controller.signal.aborted) return;
+            const bars = res.ok ? normalizeKlineRows(res.rows, sym) : [];
+            const last = bars.at(-1);
+            const prev = bars.length > 1 ? bars.at(-2) : null;
+            const rawLast = res.ok && res.rows.length ? res.rows.at(-1) : null;
+            if (last) {
+              const yclose = toNum(rawLast?.pre_close ?? rawLast?.pre_settle_price) ?? prev?.close ?? null;
+              const change = toNum(rawLast?.change) ?? (yclose !== null ? last.close - yclose : null);
+              const changePct = toNum(rawLast?.change_pct) ?? (yclose && yclose > 0 ? ((last.close - yclose) / yclose) * 100 : null);
+              const row = {
+                name: lookupCatalogAsset(sym)?.name || rawLast?.name || sym,
+                open: last.open,
+                high: last.high,
+                low: last.low,
+                close: last.close,
+                price: last.close,
+                yclose,
+                change,
+                change_pct: changePct,
+                volume: last.volume ?? null,
+                amount: last.amount ?? null,
+                currency: rawLast?.currency || null,
+                unit: rawLast?.unit || null,
+                realtime: Boolean(rawLast?.realtime),
+                quote_time: rawLast?.quote_time || null,
+                date: last.date,
+                _provider: res.provider,
+              };
+              watchlistQuoteCache.set(sym, { row, provider: res.provider, ts: Date.now() });
+              state.watchlistQuotes = { ...state.watchlistQuotes, [sym]: row };
+              if (bars.length >= 2) previewKlineCache.set(sym, bars.slice(-60));
               onChange();
             }
             continue;

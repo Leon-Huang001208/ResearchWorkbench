@@ -1,5 +1,9 @@
 # Research Workbench 架构总览
 
+## 资产页严格分类与商品/期货/可转债取数协议（2026-12-19）
+
+资产页五大类目按机构投研口径严格收口：全部 ETF（含商品 ETF、债券 ETF）统一留在「基金」页签，「商品」与「债券」移除 ETF 占位，过期 2025 期货合约全面改为不退市主力连续标识（`AU0`..`TS0`）。DataHub 在既有 `ext_global_commodity`、`ext_gjresearch` 与 `mysql` 边界内新增 `gjresearch_derivatives.py` 索引化协议（覆盖上金所现货、商品/股指/国债期货主连及在市可转债日线/档案），并由 `providers_public_phase2.py` 免密钥接入 8 项国际贵金属/大宗商品现货实时报价与日 K（`XAUUSD` 支持回退 `goldtiming.gold`），不新增进程、数据库或第三方依赖。详见[数据源清单](DATA_SOURCES.md)。
+
 ## 港美资产目录与数据边界（2026-12-17）
 
 `asset_global_directory.py` 合并境内目录、按账号隔离的国金证券资料、固定指数与恒生及 Nasdaq 公开目录。官方目录只提供身份。DataHub 分别校验行情、财报与成分的权限、代码映射和日期，目录命中不授予数据权限。港美股票日线自动选源限国金与腾讯，美股显式 Nasdaq 或 Cboe 请求经 OpenBB。指数成分复用国金只读查询，缺少权重或时点数据时拒绝替代。详见[数据源清单](DATA_SOURCES.md)与[指数核对](overseas-indices.md)。

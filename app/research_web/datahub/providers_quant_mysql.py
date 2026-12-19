@@ -479,6 +479,73 @@ def _query_gold_timing(
     return rows, f"mysql://goldtiming/{tbl}", {"dataset": "gold_timing", "view": view}
 
 
+def _query_gold_spot_kline(
+    cursor: Any, params: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
+    asset = str(params.get("asset") or "XAUUSD").strip().upper()
+    if asset not in {"XAUUSD", "XAU", "XAU/USD", "GOLD"}:
+        raise ProviderError("mysql_commodity_spot_unsupported")
+    limit = _parse_limit(params.get("limit"), default=200)
+    start_date = _normalize_iso_date(params.get("start_date"))
+    end_date = _normalize_iso_date(params.get("end_date"))
+    clauses: list[str] = []
+    values: list[Any] = []
+    if start_date:
+        clauses.append("bar_date >= %s")
+        values.append(start_date)
+    if end_date:
+        clauses.append("bar_date <= %s")
+        values.append(end_date)
+    sql = "SELECT bar_date, bid_open, bid_high, bid_low, bid_close FROM `goldtiming`.`gold`"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY bar_date DESC LIMIT %s"
+    values.append(limit)
+    cursor.execute(sql, values)
+    raw_rows = _serialize_rows(cursor.fetchall())
+    normalized: list[dict[str, Any]] = []
+    for row in reversed(raw_rows):
+        day = str(row.get("bar_date") or "")[:10]
+        close_val = row.get("bid_close")
+        if not day or close_val is None:
+            continue
+        close_f = float(close_val)
+        open_f = float(row["bid_open"]) if row.get("bid_open") is not None else close_f
+        high_f = float(row["bid_high"]) if row.get("bid_high") is not None else close_f
+        low_f = float(row["bid_low"]) if row.get("bid_low") is not None else close_f
+        normalized.append(
+            {
+                **row,
+                "asset": "XAUUSD",
+                "code": "XAUUSD",
+                "name": "伦敦金现 (XAU/USD)",
+                "date": day,
+                "trade_date": day,
+                "open": open_f,
+                "high": high_f,
+                "low": low_f,
+                "close": close_f,
+                "price": close_f,
+                "currency": "USD",
+                "unit": "USD/盎司",
+                "exchange": "LBMA/OTC",
+                "realtime": False,
+            }
+        )
+    return (
+        normalized,
+        "mysql://goldtiming/gold",
+        {
+            "dataset": "commodity_spot",
+            "asset": "XAUUSD",
+            "currency": "USD",
+            "unit": "USD/盎司",
+            "source_table": "goldtiming.gold",
+            "realtime": False,
+        },
+    )
+
+
 def _query_quant_papers(
     cursor: Any, params: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
@@ -592,6 +659,7 @@ def _execute_quant_sync(query: BusinessQuery, configuration: Any, password: str)
         "cne6_risk": _query_cne6_risk,
         "ai_scores": _query_ai_scores,
         "gold_timing": _query_gold_timing,
+        "commodity_spot": _query_gold_spot_kline,
         "quant_papers": _query_quant_papers,
     }
     handler = dispatch.get(dataset)
