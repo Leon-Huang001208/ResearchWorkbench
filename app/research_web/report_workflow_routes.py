@@ -719,10 +719,26 @@ def report_run_smart_update_apply_item(
 @router.get("/report-style-rules")
 def report_style_rules_list(
     request: Request,
-    status: str | None = Query(default=None, max_length=24),
-    category: str | None = Query(default=None, max_length=24),
-    workflow_id: str | None = Query(default=None, max_length=80),
-    template_id: str | None = Query(default=None, max_length=32),
+    status: str | None = Query(
+        default=None,
+        max_length=24,
+        description="规则状态筛选：proposed / confirmed / archived",
+    ),
+    category: str | None = Query(
+        default=None,
+        max_length=24,
+        description="规则类别筛选：writing / structure / data / visual / analysis",
+    ),
+    workflow_id: str | None = Query(
+        default=None,
+        max_length=80,
+        description="按关联报告项目 ID 筛选",
+    ),
+    template_id: str | None = Query(
+        default=None,
+        max_length=32,
+        description="按关联智能模板 ID 筛选",
+    ),
 ):
     return smart_update.list_style_rules(
         request,
