@@ -142,7 +142,7 @@ provider 转发，**OpenBB 不是原始来源**，币种未声明、PIT 与历�
 `search_assets` 可按 `HK`、`US` 或 `ALL` 检索。Web 搜索和已授权的港美指数业务查询均合并公开目录，Web 按账号在内存缓存 24 小时。实查 `ABAQ.GI` 和 `HSI22238V00.HI` 分别由 Nasdaq 和恒生目录标识，仅提供身份，不计作国金行情。恒生香港组 560 项、Nasdaq U.S. Classic 目录分组 437 项均已核对目录排序，分母和逐项比对方法见[指数核对](overseas-indices.md)。这两组不代表全部港美指数。国金成分只支持可映射港指的当前成员和调整区间，缺权重与历史时点。财报单位、失败样本及外部交叉核验见[补源审计](overseas-source-audit.md)。
 
 - 国金 `ext_gjresearch` 通过已授权 `data_query` 读取 `hk_eq_description` 和 `hk_eq_daily_price`。`00700.HK` 对应 `hk0700`，财报改用 `COMP_CODE`。利润、资产负债、现金流、指标分别查 `hk_eq_income_stmt`、`hk_eq_balance_sheet`、`hk_eq_cashflow`、`hk_eq_financial_indicator`。报告期与对外披露日期分别使用。
-- `us_secu_main` 按 `SecuCode` 解析 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
+- `us_secu_main` 含多个国家的同码证券。按 `SecuCode` 查询后，先核对[美股市场和在市身份](overseas-source-audit.md#国金美股同码证券)，再用 `InnerCode` 后查 `us_daily_quote`、`us_concept_component`。AAPL、NVDA、BABA 三只股票区间样本合计 12 行日线，不能假定同步到同一日。`us_company_info` 通过 ID 范围可读，四张表不提供完整三表。
 - 腾讯 `global_indices` 的个股路径使用同一公开 `kline/kline` 端点的 `day`。2026-12-10 至 16 日工作树适配器对 09988.HK、00700.HK、AAPL.US、BABA.US、NVDA.US、BRK.B.US 各返回 5 行。美股先从报价解析交易所后缀，再指定区间。报价标记延迟，成交量单位未知，仅作个人参考。`us.NDX` 的报价身份与请求不符，`hkHSCI` 近端末条为 2011-01-21，不能用于当前行情。
 - 港交所披露易按证券代码核实 `stockId`，再按交易日期查交易所停复牌通知。已核对新世界发展 2024-09-26 停牌、次日复牌及国金日线，见[停复牌样本与原件](overseas-source-audit.md#不复权日线与前收)。
 - 国金 `get_stock_kline` 不复权日线的 `pre_close` 在腾讯与苹果拆股日口径不同，见[日线样本和使用边界](overseas-source-audit.md#不复权日线与前收)。
