@@ -685,44 +685,46 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     assert "休市·12-18" in pre_raw
     assert "全量龙虎榜" not in pre_raw
 
-    # 2. Midday card: 100% live morning data + diverging bar chart
-    mid_raw = _assert_card_strict(
-        build_midday_card(
-            {
-                "as_of_time": "2026-12-19 11:35",
-                "market_pulse": {
-                    "up_count": 3200,
-                    "down_count": 1800,
-                    "amount_bn": 8200.0,
-                    "estimated_full_day_bn": 14350.0,
-                    "limit_up_count": 52,
-                    "limit_down_count": 4,
-                },
-                "indices": [
-                    {"symbol": "000001.SH", "name": "上证指数", "price": 3420.5, "pct_chg": 0.48},
-                    {"symbol": "000680.SH", "name": "科创综指", "price": 1150.2, "pct_chg": 1.35},
-                ],
-                "sectors_top5": [
-                    {"name": "通信", "pct_chg": 2.8},
-                    {"name": "电子", "pct_chg": 1.9},
-                    {"name": "计算机", "pct_chg": 1.4},
-                ],
-                "sectors_bottom5": [
-                    {"name": "煤炭", "pct_chg": -1.2},
-                    {"name": "银行", "pct_chg": -0.8},
-                ],
-                "afternoon_discipline": "早盘温和放量，沿均线低吸不追高。",
-                "portfolio_check": {"positions": []},
-            }
-        )
+    # 2. Midday card: 100% live morning data + clean 2-column Top 5 / Bottom 5 grey panel
+    mid_card = build_midday_card(
+        {
+            "as_of_time": "2026-12-19 11:35",
+            "market_pulse": {
+                "up_count": 3200,
+                "down_count": 1800,
+                "amount_bn": 8200.0,
+                "estimated_full_day_bn": 14350.0,
+                "limit_up_count": 52,
+                "limit_down_count": 4,
+            },
+            "indices": [
+                {"symbol": "000001.SH", "name": "上证指数", "price": 3420.5, "pct_chg": 0.48},
+                {"symbol": "000680.SH", "name": "科创综指", "price": 1150.2, "pct_chg": 1.35},
+            ],
+            "sectors_top5": [
+                {"name": "通信", "pct_chg": 2.8, "ret5_pct": 4.5},
+                {"name": "电子", "pct_chg": 1.9},
+                {"name": "计算机", "pct_chg": 1.4},
+            ],
+            "sectors_bottom5": [
+                {"name": "煤炭", "pct_chg": -1.2},
+                {"name": "银行", "pct_chg": -0.8},
+            ],
+            "afternoon_discipline": "早盘温和放量，沿均线低吸不追高。",
+            "portfolio_check": {"positions": []},
+        }
     )
+    mid_raw = _assert_card_strict(mid_card)
     assert "早盘行业强弱分化" in mid_raw
-    assert "#EF4444" in mid_raw and "#10B981" in mid_raw
-    assert '"lineWidth": 0' in mid_raw
+    assert "▲ 领涨 Top 5" in mid_raw and "▼ 领跌 Bottom 5" in mid_raw
+    assert "(5日 +4.5%)" in mid_raw
+    assert "核心 ETF 强势" not in mid_raw
     assert "涨停热点主线" not in mid_raw
-    assert "▲ 领涨 Top 5" not in mid_raw
+    assert not any(
+        el.get("tag") == "chart" for el in (mid_card.get("body") or {}).get("elements") or []
+    )
 
-    # 3. Post-close card: refresh_tier fixed to daily_post_close + deduplicated SW1 section
+    # 3. Post-close card: refresh_tier fixed to daily_post_close + clean 2-column SW1 panel
     post_card = build_daily_post_close_card(
         {
             "as_of_date": "2026-12-18",
@@ -750,21 +752,16 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     post_raw = _assert_card_strict(post_card)
     assert '"tier": "daily_post_close"' in post_raw
     assert '"tier": "post_close"' not in post_raw
-    assert "二、申万行业日内轮动" in post_raw
+    assert "二、申万行业轮动" in post_raw
+    assert "今日涨跌 · 括号为近5日累计" in post_raw
+    assert "▲ 领涨 Top 5" in post_raw and "▼ 领跌 Bottom 5" in post_raw
+    assert "(5日 +5.4%)" in post_raw and "(5日 -2.7%)" in post_raw
     assert "核心 ETF 强势" not in post_raw
-    assert "▲ 领涨 Top 5" not in post_raw
-    assert "近 5 日主线：" in post_raw
-    div_charts = [
-        el["chart_spec"]
+    assert "近 5 日主线：" not in post_raw
+    assert not any(
+        el.get("tag") == "chart" and (el.get("chart_spec") or {}).get("direction") == "horizontal"
         for el in (post_card.get("body") or {}).get("elements") or []
-        if el.get("tag") == "chart"
-        and (el.get("chart_spec") or {}).get("direction") == "horizontal"
-    ]
-    assert div_charts
-    assert (div_charts[0].get("tooltip") or {}).get("visible") is False
-    assert ((div_charts[0].get("crosshair") or {}).get("xField") or {}).get("visible") is False
-    assert ((div_charts[0].get("crosshair") or {}).get("yField") or {}).get("visible") is False
-    assert (div_charts[0].get("padding") or {}).get("right", 0) >= 42
+    )
 
     # 4. Weekly card with 7-Mandate Switchboard + 2x2 pinned buttons (< 20 KB)
     wk_card = build_weekly_allocation_card(

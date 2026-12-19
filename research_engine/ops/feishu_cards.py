@@ -897,91 +897,6 @@ def _render_mandate_penetration_bar_chart(
     ]
 
 
-def _render_sector_diverging_bar_chart(
-    top5: list[dict[str, Any]] | None,
-    bot5: list[dict[str, Any]] | None,
-    *,
-    title: str = "申万行业日内强弱分化 (%)",
-    value_key: str = "ret1_pct",
-) -> list[dict[str, Any]]:
-    """Deterministic red-up / green-down diverging horizontal bar chart for sector gainers vs losers."""
-    items: list[dict[str, Any]] = []
-    for x in (top5 or [])[:5]:
-        v = _f(x.get(value_key) if x.get(value_key) is not None else x.get("pct_chg"))
-        if v is not None:
-            items.append(
-                {
-                    "name": str(x["name"])[:8],
-                    "pct": round(v, 2),
-                    "dir": "领涨" if v >= 0 else "领跌",
-                }
-            )
-    for x in reversed((bot5 or [])[:5]):
-        v = _f(x.get(value_key) if x.get(value_key) is not None else x.get("pct_chg"))
-        if v is not None:
-            items.append(
-                {
-                    "name": str(x["name"])[:8],
-                    "pct": round(v, 2),
-                    "dir": "领涨" if v >= 0 else "领跌",
-                }
-            )
-    if len(items) < 2:
-        return []
-    up_red = CARD_THEME["bars"]["up_red"]
-    down_green = CARD_THEME["bars"]["down_green"]
-    bar_colors = [up_red, down_green] if items[0]["dir"] == "领涨" else [down_green, up_red]
-    return [
-        {
-            "tag": "chart",
-            "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
-            "preview": False,
-            "chart_spec": {
-                "type": "bar",
-                "direction": "horizontal",
-                "color": bar_colors,
-                "padding": {"top": 10, "right": 42, "bottom": 6, "left": 12},
-                "title": {
-                    "visible": True,
-                    "text": title,
-                    "textStyle": {"fontSize": 13, "fontWeight": "normal"},
-                },
-                "data": {"values": items},
-                "yField": "name",
-                "xField": "pct",
-                "seriesField": "dir",
-                "bar": {"style": {"cornerRadius": 3, "lineWidth": 0}, "width": 11},
-                "label": {
-                    "visible": True,
-                    "position": "outside",
-                    "style": {"fontSize": 10, "fill": "#94A3B8", "lineWidth": 0},
-                },
-                "tooltip": {"visible": False},
-                "crosshair": {"xField": {"visible": False}, "yField": {"visible": False}},
-                "legends": {"visible": False},
-                "axes": [
-                    {
-                        "orient": "left",
-                        "domainLine": {"visible": False},
-                        "tick": {"visible": False},
-                        "label": {"style": {"fontSize": 10, "lineWidth": 0}},
-                    },
-                    {
-                        "orient": "bottom",
-                        "domainLine": {"visible": False},
-                        "tick": {"visible": False},
-                        "grid": {
-                            "visible": True,
-                            "style": {"lineDash": [3, 3], "strokeOpacity": 0.16},
-                        },
-                        "label": {"style": {"fontSize": 10, "fill": "#94A3B8", "lineWidth": 0}},
-                    },
-                ],
-            },
-        }
-    ]
-
-
 def _render_margin_trend_bar_chart(margin: dict[str, Any] | None) -> list[dict[str, Any]]:
     """10-day deterministic red/green bar chart for daily margin balance net inflow/outflow (亿元)."""
     pts = (margin or {}).get("trend_10d") or []
@@ -1679,10 +1594,11 @@ def _render_sector_dual_columns(
                 sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
             elif mode == "live":
                 p_main = _fmt_pct_colored(x.get("pct_chg"), 1)
-                sub = ""
+                sub_v = _f(x.get("ret5_pct"))
+                sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
             else:
                 p_main = _fmt_pct_colored(x.get("ret1_pct"), 1)
-                sub_v = x.get("ret5_pct")
+                sub_v = _f(x.get("ret5_pct"))
                 sub = f" <font color='grey'>(5日 {sub_v:+.1f}%)</font>" if sub_v is not None else ""
             lines.append(f"{idx}. **{x['name']}**  {p_main}{sub}")
         return "\n".join(lines)
@@ -2625,38 +2541,12 @@ def build_daily_post_close_card(
             )
         )
 
-    # Section 2: SW1 Intraday Sector Rotation (Diverging Bar Chart primary + 1-line 5D summary)
+    # Section 2: SW1 Intraday Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
     elements.append(_hr())
-    elements.append(_section_title("二、申万行业日内轮动", "Top 5 领涨 vs Bottom 5 领跌"))
+    elements.append(_section_title("二、申万行业轮动", "今日涨跌 · 括号为近5日累计"))
     sw1_top_1d = brief.get("sw1_top5_1d") or []
     sw1_bot_1d = brief.get("sw1_bottom5_1d") or []
-    sector_chart = _render_sector_diverging_bar_chart(sw1_top_1d, sw1_bot_1d)
-    if sector_chart:
-        elements.extend(sector_chart)
-    else:
-        elements.extend(_render_sector_dual_columns(sw1_top_1d, sw1_bot_1d, mode="1d"))
-    # Compact 1-line 5D cumulative momentum summary directly below the chart
-    seen_5d: dict[str, tuple[str, float]] = {}
-    for item in [*sw1_top_1d, *sw1_bot_1d]:
-        nm = str(item.get("name") or "").strip()
-        r5 = item.get("ret5_pct")
-        if nm and r5 is not None:
-            try:
-                seen_5d[nm] = (nm, float(r5))
-            except (TypeError, ValueError):
-                pass
-    if seen_5d:
-        ranked_5d = sorted(seen_5d.values(), key=lambda x: x[1], reverse=True)
-        strong_5d = [f"**{nm}** {_fmt_pct_colored(val, 1)}" for nm, val in ranked_5d[:3]]
-        weak_pool = [pair for pair in reversed(ranked_5d) if pair not in ranked_5d[:3]]
-        weak_5d = [f"**{nm}** {_fmt_pct_colored(val, 1)}" for nm, val in weak_pool[:2]]
-        summary_parts = [f"领涨 {' · '.join(strong_5d)}"] if strong_5d else []
-        if weak_5d:
-            summary_parts.append(f"走弱 {' · '.join(weak_5d)}")
-        if summary_parts:
-            elements.append(
-                _md(f"<font color='grey'>近 5 日主线：</font>{'  ｜  '.join(summary_parts)}")
-            )
+    elements.extend(_render_sector_dual_columns(sw1_top_1d, sw1_bot_1d, mode="1d"))
 
     # Section 3: Hot Limit-Up Themes Table (Table 2/4)
     elements.append(_hr())
@@ -3062,18 +2952,12 @@ def build_midday_card(
     else:
         elements.append(_md("<font color='grey'>早盘宽基实时行情暂未返回。</font>"))
 
-    # 3. Morning Sector Diverging Bar Chart (fallback to dual columns only if chart empty)
+    # 3. Morning SW1 Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
     elements.append(_hr())
     elements.append(_section_title("二、早盘行业强弱分化", "Top 5 领涨 vs Bottom 5 领跌"))
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
-    morning_chart = _render_sector_diverging_bar_chart(
-        top_sec, bot_sec, title="早盘行业强弱分化 (%)", value_key="pct_chg"
-    )
-    if morning_chart:
-        elements.extend(morning_chart)
-    else:
-        elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))
+    elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))
 
     # 4. Afternoon Execution Discipline (1-2 deterministic lines)
     elements.append(_hr())
