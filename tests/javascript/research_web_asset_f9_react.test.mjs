@@ -1367,6 +1367,27 @@ test('F5 and F9 keep mixed-currency index changes blank and separate quote and d
   });
 });
 
+test('F5 and F9 use a row timestamp only when the explicit trading day is absent', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const symbol = 'SP500';
+    const assetType = 'index';
+    const klineRows = [{ date: '2026-03-02', close: 10, currency: 'USD' }];
+    for (const [date, expected, stamp] of [
+      ['2026-02-29', undefined, /时间待核/],
+      [undefined, '+2.00 +20.00%', /2026-03-03 13:00 美东/],
+    ]) {
+      const quote = { date, as_of: '2026-03-03T18:00:00Z', price: 12, currency: 'USD' };
+      const snapshot = { symbol, assetType, quote, klineRows };
+      for (const mode of ['f5', 'f9']) {
+        handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode, snapshot }) });
+        await flush();
+        assert.equal(container.querySelector('.rwb-f9-delta')?.textContent.trim(), expected);
+        assert.match(container.querySelector('.rwb-f9-stamp').textContent, stamp);
+      }
+    }
+  });
+});
+
 test('F5 and F9 reference the quote session even when the daily series ends earlier or later', async t => {
   await withDomHarness(t, async ({ shell, handle, container }) => {
     const assetType = 'index';

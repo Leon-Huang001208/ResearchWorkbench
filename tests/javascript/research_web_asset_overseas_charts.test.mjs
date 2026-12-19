@@ -484,6 +484,34 @@ test('overseas index timestamps without trading days use the exchange calendar d
   }
 });
 
+test('an invalid explicit index day blocks timestamp fallback and session calculations', async () => {
+  const { overseasQuoteInfo, indexQuoteSession } = await import('../../app/research_web/ui/asset-format.mjs');
+  const asset = 'SP500';
+  const as_of = '2026-03-03T18:00:00Z';
+  const bars = [{ asset, date: '2026-03-02', close: 10, currency: 'USD' }];
+  for (const fields of [{ date: '2026-02-29' }, { quote_trade_date: '2026-02-29', trade_date: '2026-03-03' },
+    { trade_date: '2026-02-29' }, { as_of: '2026-02-29T18:00:00Z' }, {}]) {
+    const row = { asset, price: 12, currency: 'USD', as_of, ...fields,
+      partial_daily_bar: { asset, date: '2026-03-03', open: 11, currency: 'USD' } };
+    const hub = createAssetDataHubController({ api: { request: async path => ({
+      provider: 'global_indices', status: 'complete', rows: path.includes('get_index_quote') ? [row] : bars,
+    }) } });
+    await hub.activate({ asset, assetType: 'index' });
+    const data = hub.state.data;
+    const valid = !Object.keys(fields).length;
+    const expected = valid ? '2026-03-03' : '';
+    for (const quote of [row, data.quote]) {
+      assert.equal(overseasQuoteInfo({ ...data, quote }).date, expected);
+      assert.equal(indexQuoteSession(asset, 'index', quote), expected);
+      assert.equal(buildF9ViewModel({ ...data, quote }).changePct, valid ? '+20.00%' : '');
+    }
+    assert.equal(data.quote.date, expected);
+    assert.equal(data.quote.open, valid ? 11 : undefined);
+    await hub.loadWatchlistQuotes([asset]);
+    assert.equal(hub.state.watchlistQuotes[asset].date, expected);
+  }
+});
+
 test('index directory carries explicit discontinuation through identity-only and legacy views', async () => {
   for (const end_date of ['2026-02-28', '2026-02-29', undefined]) {
     const asset = 'NDX.GI';
