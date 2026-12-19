@@ -137,6 +137,7 @@ export interface F9ViewModel {
   marketStamp: string;
   quoteDate: string;
   quoteStatus: string;
+  retired: boolean;
   intro: string;
   operationsHighlights: F9OperationHighlight[];
   latestFinPeriod: string;
@@ -552,7 +553,7 @@ function overseasStamp(dh: F9DataHubSnapshot, market: string, hasPrice: boolean)
       date = `${local} ${hk ? '香港' : '美东'}`;
     }
   }
-  if (retired) return { retired: true, date: '', session, status: `已停编 ${validDay(retired.end_date) || '日期待核'}` };
+  if (retired) return { retired: true, date: hasPrice && session ? `末值 ${session}` : '', session, status: `已停编 ${validDay(retired.end_date) || '日期待核'}` };
   const delay = quote?.delay_minutes ?? quoteMeta?.delay_minutes;
   const known = (typeof delay === 'number' || typeof delay === 'string') && /^\d+(?:\.\d+)?$/.test(String(delay).trim()) && Number.isFinite(Number(delay));
   const status = daily ? '日线非实时' : known ? `延迟 ${Number(delay)} 分钟` : '延迟未知';
@@ -1074,10 +1075,10 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     const priceLabel = stamp?.retired ? '历史点位' : isIndex ? '最新点位' : '最新价';
     pushStat(priceLabel, fmtAssetPrice(closeNum), tone);
     if (changePctNum !== null) pushStat('涨跌幅', fmtSigned(changePctNum, '%'), tone);
-    pushStat('今开', fmtAssetPrice(openNum));
-    pushStat('昨收', fmtAssetPrice(ycloseNum));
+    pushStat(stamp?.retired ? '当日开盘' : '今开', fmtAssetPrice(openNum));
+    pushStat(stamp?.retired ? '前收' : '昨收', fmtAssetPrice(ycloseNum));
     if (amountNum !== null && amountNum > 0) pushStat('成交额', fmtAmount(amountNum));
-    if (ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
+    if (!stamp?.retired && ytdPct !== null) pushStat('今年以来', fmtSigned(ytdPct, '%'), ytdPct > 0 ? 'up' : ytdPct < 0 ? 'down' : 'flat');
     if (maxDdPct !== null) pushStat('近1年最大回撤', `${maxDdPct.toFixed(2)}%`, maxDdPct < 0 ? 'down' : 'flat');
     if (high52 !== null) pushStat('52周高', fmtAssetPrice(high52));
     if (low52 !== null) pushStat('52周低', fmtAssetPrice(low52));
@@ -1290,6 +1291,7 @@ export function buildF9ViewModel(dh: F9DataHubSnapshot = {}, symbolFallback = ''
     tone,
     marketStamp: overseas ? [market, quote?.currency || (assetType === 'stock' ? '币种待核' : '')].filter(Boolean).join(' ') : market,
     quoteStatus: stamp?.status || '',
+    retired: Boolean(stamp?.retired),
     quoteDate: quoteDate !== '--' ? quoteDate : '',
     intro,
     operationsHighlights,

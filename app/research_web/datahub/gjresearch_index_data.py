@@ -69,7 +69,7 @@ async def fetch_index_data(query, result, call):
             if day in series or not start <= day <= end:
                 raise ProviderError("gjresearch_trade_date_mismatch")
             prices = {
-                k: numeric(r.get(k.upper()), required=True)
+                k: numeric(r.get(k.upper()), required=k == "close")
                 for k in ("open", "high", "low", "close")
             }
             series[day] = {
@@ -94,6 +94,12 @@ async def fetch_index_data(query, result, call):
         if dataset == "quotes":
             rows = rows[-1:]
             result.missing = [f for f in p.get("fields", []) if not rows or rows[0].get(f) is None]
+        incomplete = [
+            field for field in ("open", "high", "low") if any(row[field] is None for row in rows)
+        ]
+        if incomplete:
+            result.missing = list(dict.fromkeys([*result.missing, *incomplete]))
+            result.limitations.append("index_incomplete_ohlc")
         result.limitations.append("index_volume_amount_units_unverified")
         result.metadata.update(frequency="daily", adjustment="none", realtime=False)
     result.rows = rows
