@@ -1984,3 +1984,226 @@ def test_smart_templates_extract_crud_and_cross_project_apply(api, tmp_path):
     deleted = client.delete(f"/api/research/report-templates/{extra_tpl['id']}")
     assert deleted.status_code == 200 and deleted.json()["deleted"] is True
     assert client.delete(f"/api/research/report-templates/{extra_tpl['id']}").status_code == 404
+
+
+def test_phase2c_bindings_sign_flip_smart_update_and_style_rules(api, tmp_path):
+    import hashlib
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from docx import Document
+    from openpyxl import Workbook
+
+    client, _, _ = api
+
+    # Build a previous-period .docx containing prose numbers, directional heading, and an embedded PNG image
+    doc = Document()
+    doc.add_paragraph("■ ETF资金流向概览")
+    doc.add_paragraph("宽基ETF资金持续净流入")
+    doc.add_paragraph("本周宽基ETF合计净流入 12.50 亿元，交投活跃度提升。")
+    doc.add_paragraph("沪深300指数本周上涨 2.35%，领跑主要宽基。")
+    # Minimal 1x1 PNG bytes embedded inside docx package
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    png_path = tmp_path / "pasted_chart.png"
+    png_path.write_bytes(png_bytes)
+    doc.add_picture(str(png_path))
+    prev_doc_buf = BytesIO()
+    doc.save(prev_doc_buf)
+    prev_doc_bytes = prev_doc_buf.getvalue()
+
+    def _make_wb(flow_val: float, hs300_val: float) -> bytes:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "周报数据"
+        ws.append(["指标", "数值"])
+        ws.append(["宽基ETF净流向", flow_val])
+        ws.append(["沪深300涨跌幅", hs300_val])
+        buf = BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    prev_wb = _make_wb(12.50, 2.35)
+    # Next period: flow flips from +12.50 (净流入) to -4.20 (净流出!), HS300 stays positive at +3.10
+    next_wb = _make_wb(-4.20, 3.10)
+
+    # 1. Extract template from previous doc + workbook -> detects embedded image & numeric candidates
+    ext = client.post(
+        "/api/research/report-templates/extract",
+        files=[
+            ("files", ("etf_prev.docx", prev_doc_bytes)),
+            ("workbooks", ("etf_data.xlsx", prev_wb)),
+        ],
+    )
+    assert ext.status_code == 200, ext.text
+    ext_data = ext.json()
+    image_charts = ext_data["rules"]["data"]["image_charts"]
+    assert len(image_charts) == 1
+    assert image_charts[0]["binding_status"] == "image_unlinked"
+
+    saved = client.post(
+        "/api/research/report-templates",
+        json={
+            "name": "ETF周报2C模板",
+            "scope": "full",
+            "source_files": ext_data["source_files"],
+            "sections": ext_data["sections"],
+            "rules": ext_data["rules"],
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    tpl = saved.json()
+
+    # Locate the two numeric prose slots
+    all_slots = [slot for sec in tpl["sections"] for slot in sec["items"]]
+    flow_slot = next(s for s in all_slots if "12.50" in s["sample"])
+    hs300_slot = next(s for s in all_slots if "2.35" in s["sample"])
+
+    # 2. Confirm bindings for both numeric slots & explicitly keep embedded image untouched
+    bind_resp = client.patch(
+        f"/api/research/report-templates/{tpl['id']}/bindings",
+        json={
+            "decisions": [
+                {
+                    "target_kind": "slot",
+                    "target_id": flow_slot["id"],
+                    "action": "confirm",
+                    "binding_kind": "excel_cell",
+                    "workbook": "etf_data.xlsx",
+                    "sheet": "周报数据",
+                    "coord": "B2",
+                    "matched_token": "12.50 亿元",
+                    "metric_label": "宽基ETF资金流向",
+                },
+                {
+                    "target_kind": "slot",
+                    "target_id": hs300_slot["id"],
+                    "action": "confirm",
+                    "binding_kind": "excel_cell",
+                    "workbook": "etf_data.xlsx",
+                    "sheet": "周报数据",
+                    "coord": "B3",
+                    "matched_token": "2.35%",
+                    "metric_label": "沪深300涨跌幅",
+                },
+                {
+                    "target_kind": "image",
+                    "target_id": image_charts[0]["id"],
+                    "action": "keep_image",
+                    "note": "保留原图待后续人工核对",
+                },
+            ]
+        },
+    )
+    assert bind_resp.status_code == 200, bind_resp.text
+    bound_tpl = bind_resp.json()
+    assert bound_tpl["rules"]["data"]["binding_counts"]["confirmed"] == 2
+    assert bound_tpl["rules"]["data"]["binding_counts"]["keep_image"] == 1
+
+    # 3. Propose a long-term style rule from manual edit diff -> must start as 'proposed' (not active yet!)
+    propose_resp = client.post(
+        "/api/research/report-style-rules",
+        json={
+            "mode": "propose_from_diff",
+            "section_scope": "ETF资金流向概览",
+            "before_text": "总体来看，近期市场波动较大，本周宽基ETF整体保持净流入态势，投资者情绪略有波动。",
+            "after_text": "本周宽基ETF净流入 12.50 亿元，较上周环比提升，警惕短线资金获利回吐风险。",
+            "template_ids": [tpl["id"]],
+        },
+    )
+    assert propose_resp.status_code == 201, propose_resp.text
+    proposed_rule = propose_resp.json()
+    assert proposed_rule["status"] == "proposed"
+
+    # Before confirming the rule, smart update must NOT apply it
+    su_resp = client.post(
+        f"/api/research/report-templates/{tpl['id']}/smart-update",
+        data={
+            "period": "2026-07-19",
+            "title": "ETF周报-2026W29",
+            "update_mode": "classified_default",
+        },
+        files=[
+            ("source_doc", ("etf_prev.docx", prev_doc_bytes)),
+            ("workbooks", ("etf_data.xlsx", next_wb)),
+        ],
+    )
+    assert su_resp.status_code == 201, su_resp.text
+    su_run = su_resp.json()
+    su_meta = su_run["editor"]["smart_update"]
+    assert su_meta["applied_rules"] == []
+    assert len(su_meta["updated_numbers"]) == 2
+    assert len(su_meta["sign_flips"]) == 1
+    assert su_meta["preserved_images"][0]["preserved"] is True
+
+    # Under classified_default:
+    # - Non-flipped HS300 number (2.35% -> 3.10%) auto-applied
+    # - Flipped flow paragraph & heading ("宽基ETF资金持续净流入") flagged as pending impact items!
+    opened = client.get(f"/api/research/report-runs/{su_run['id']}/editor/etf_prev.docx").json()
+    texts = [item["value"] for item in opened["items"] if item["kind"] == "text"]
+    assert any("3.10%" in t for t in texts)
+    assert any("12.50" in t and "净流入" in t for t in texts)  # held pending confirmation
+    pending_impacts = [imp for imp in su_meta["impact_items"] if imp["status"] == "pending"]
+    assert len(pending_impacts) >= 2
+    assert any(
+        "净流出" in imp["suggested"] and "4.20" in imp["suggested"] for imp in pending_impacts
+    )
+    assert any(imp["kind"] == "heading" and "净流出" in imp["suggested"] for imp in pending_impacts)
+
+    # Verify embedded image bytes inside updated .docx remained 100% identical
+    dl = client.get(f"/api/research/report-runs/{su_run['id']}/artifacts/etf_prev.docx")
+    assert dl.status_code == 200
+    with ZipFile(BytesIO(dl.content)) as zf:
+        media_files = [n for n in zf.namelist() if n.startswith("word/media/")]
+        assert len(media_files) == 1
+        assert (
+            hashlib.sha256(zf.read(media_files[0])).hexdigest()
+            == hashlib.sha256(png_bytes).hexdigest()
+        )
+
+    # 4. Accept pending sign-flip impacts via apply-item endpoint -> writes updated text cleanly
+    accept_resp = client.post(
+        f"/api/research/report-runs/{su_run['id']}/smart-update/apply-item",
+        json={
+            "revision": opened["revision"],
+            "item_ids": [imp["id"] for imp in pending_impacts],
+            "action": "accept",
+        },
+    )
+    assert accept_resp.status_code == 200, accept_resp.text
+    assert accept_resp.json()["smart_update"]["pending_count"] == 0
+    reopened = client.get(f"/api/research/report-runs/{su_run['id']}/editor/etf_prev.docx").json()
+    reopened_texts = [item["value"] for item in reopened["items"] if item["kind"] == "text"]
+    assert any("净流出 4.20 亿元" in t for t in reopened_texts)
+    assert any("宽基ETF资金持续净流出" in t for t in reopened_texts)
+
+    # 5. Confirm the proposed style rule -> now takes effect on next update & external harness assign!
+    confirm_rule = client.patch(
+        f"/api/research/report-style-rules/{proposed_rule['id']}",
+        json={"status": "confirmed"},
+    )
+    assert confirm_rule.status_code == 200 and confirm_rule.json()["status"] == "confirmed"
+
+    # Assign an external harness agent edit on this run -> inherits confirmed style rule automatically
+    first_para = next(
+        item for item in reopened["items"] if item["kind"] == "text" and "净流出" in item["value"]
+    )
+    assign_resp = client.post(
+        f"/api/research/report-runs/{su_run['id']}/editor/etf_prev.docx/agent",
+        json={
+            "revision": reopened["revision"],
+            "object_id": first_para["id"],
+            "instruction": "优化措辞",
+            "grant_id": "12345678-1234-1234-1234-123456789012",
+        },
+    )
+    assert assign_resp.status_code == 201, assign_resp.text
+    task = assign_resp.json()
+    assert any(r["id"] == proposed_rule["id"] for r in task.get("style_rules") or [])
+
+    # Cleanup style rule delete
+    del_rule = client.delete(f"/api/research/report-style-rules/{proposed_rule['id']}")
+    assert del_rule.status_code == 200 and del_rule.json()["deleted"] is True
