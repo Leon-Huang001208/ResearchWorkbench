@@ -81,6 +81,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   const base = api + '/report-runs/' + run.id;
   const url = base + '/editor/' + encodeURIComponent(filename);
   const count = Object.keys(changes).length;
+  const pendingRevision = count ? file?.revision : undefined;
   const locked = run.final === 'finalized' || run.final === 'invalidated';
   const assignment = run.editor?.assignment;
   const frozen = locked || busy || syncing || !!collision || !!assignment;
@@ -102,14 +103,20 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   }, [file, active, changes]);
   const pageCount = Math.ceil(visible.length / pageSize);
 
-  const read = useCallback(async (reset = false) => {
+  const read = useCallback(async (reset = false, editedRevision?: string) => {
     const ticket = ++loadId.current;
     const latest = await reportRequest<DraftFile>(url);
     if (ticket !== loadId.current) return;
     setRun(latest.run);
+    setError('');
+    // A pending formatting edit also carries the old text. Merge it against its original revision.
+    if (editedRevision && latest.revision !== editedRevision) {
+      setCollision(latest);
+      setResolutions({});
+      return latest;
+    }
     setFile(latest);
     setGroup(prev => !reset && latest.items.some(i => i.group === prev) ? prev : latest.items[0]?.group || '');
-    setError('');
     return latest;
   }, [url]);
 
@@ -165,7 +172,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
   useEffect(() => { setGrant(''); }, [file?.webhook?.id]);
 
   useEffect(() => {
-    if (!assignment || busy) return;
+    if (!assignment || busy || collision) return;
     let stopped = false;
     let timer: number;
     async function check(task: Assignment) {
@@ -173,7 +180,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         const latest = await reportRequest<Pick<Period, 'editor'>>(base);
         if (stopped) return;
         if (latest.editor?.assignment?.task_id !== task.task_id) {
-          const updated = await read();
+          const updated = await read(false, pendingRevision);
           if (!updated || stopped) return;
           const saved = updated.run.editor?.versions[task.filename]?.some(v => v.task_id === task.task_id);
           setNotice(saved ? 'Agent 已写入草稿 · ' + task.filename : '任务已结束，请核对最新版');
@@ -187,7 +194,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
     }
     void check(assignment);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [assignment, base, busy, read]);
+  }, [assignment, base, busy, collision, pendingRevision, read]);
 
   async function perform(action: () => Promise<unknown>) {
     if (busy || syncing) return;
@@ -263,7 +270,7 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
       await reportRequest(base + '/agent-tasks/' + task.task_id, {method: 'DELETE'});
       setNotice('已撤销改稿任务');
     } finally {
-      await read();
+      await read(false, pendingRevision);
     }
   }
 
@@ -320,7 +327,15 @@ export function ReportEditor({ initial, api, title }: {initial: Period; api: str
         <Badge tone={locked ? 'success' : 'neutral'}>{locked ? '已定稿' : run.status === 'awaiting_review' ? '待审阅' : '编辑中'}</Badge>
       </div>
       <div className="rwb-action-row">
-        {count > 0 && <Button size="sm" disabled={busy} onClick={() => { setChanges({}); setCollision(undefined); }}>撤销本轮修改</Button>}
+        {count > 0 && <Button size="sm" disabled={busy} onClick={() => {
+          loadId.current++;
+          setChanges({});
+          if (collision) {
+            setFile(collision);
+            setRun(collision.run);
+            setCollision(undefined);
+          }
+        }}>撤销本轮修改</Button>}
         {!locked && <Button variant="primary" pending={busy} disabled={!count || frozen} onClick={() => perform(() => save())}>
           保存{count ? ' (' + count + ')' : ''}
         </Button>}
