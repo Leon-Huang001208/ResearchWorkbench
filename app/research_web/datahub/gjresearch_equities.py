@@ -14,6 +14,18 @@ from .providers import MAX_PAGES, MAX_QUERY_BYTES, MAX_ROWS, ProviderError, Resu
 
 log = get_logger(__name__)
 
+# us_secu_main also lists foreign securities under the same ticker.
+US_EXCHANGES = {
+    "76": "AMEX",
+    "77": "NASDAQ",
+    "78": "NYSE",
+    "360": "NYSE Arca",
+    "370": "BATS",
+    "460": "OTC",
+    "480": "IEX",
+    "500": "Cboe BZX",
+}
+
 # Public selectable fields verified via data.table_detail. No provider wildcard.
 FIELD_NAMES = {
     "hk_eq_description": (
@@ -215,8 +227,9 @@ def _profile(rows, hk, asset):
             r
             for r in rows
             if str(r.get("ListedState")) == "1"
-            and ((end := delisting_date(r, hk)) is None or today < end)
+            and str(r.get("SecuMarket")) in US_EXCHANGES
             and str(r.get("SecuCategory")) in ("74", "75", "101", "201")
+            and ((end := delisting_date(r, hk)) is None or today < end)
         ]
     if len(current) != 1:
         raise ProviderError(
