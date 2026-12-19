@@ -1200,11 +1200,19 @@ def handle_owner_message(
             http_client=ctx.http_client,
         )
         reply = format_stock_diagnosis_reply(data, source=source)
+        reply_card: dict[str, Any] | None = None
+        try:
+            from research_engine.ops.feishu_cards import build_stock_diagnosis_card
+
+            reply_card = build_stock_diagnosis_card(data, source=source)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("feishu_bot_stock_card_build_failed", symbol=cmd.symbol, error=str(exc))
         return {
             "intent": cmd.intent,
             "symbol": cmd.symbol,
             "source": source,
             "reply_text": reply,
+            "reply_card": reply_card,
             "data": data,
         }
 
@@ -1213,9 +1221,20 @@ def handle_owner_message(
             alloc = pit_allocate()
             fw_data = pit_dynamic_frameworks()
         reply = format_allocation_reply(alloc, fw_data)
+        reply_card = None
+        if alloc.get("available") and ctx.db_path.is_file():
+            try:
+                from research_engine.ops.decay_monitor import generate_weekly_allocation_brief
+
+                reply_card = generate_weekly_allocation_brief(db_path=ctx.db_path).get(
+                    "feishu_card"
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("feishu_bot_brief_card_build_failed", error=str(exc))
         return {
             "intent": cmd.intent,
             "reply_text": reply,
+            "reply_card": reply_card,
             "allocation": alloc,
             "frameworks": fw_data,
         }
@@ -1244,7 +1263,19 @@ def handle_owner_message(
             lines.append(
                 f"- {it['trade_date']} {it['action'].upper()} {it['symbol']} @ {px} | 止损 {stop_str} | {it['entry_id']}"
             )
-        return {"intent": cmd.intent, "reply_text": "\n".join(lines), "items": items}
+        reply_card = None
+        try:
+            from research_engine.ops.feishu_cards import build_journal_list_card
+
+            reply_card = build_journal_list_card(items)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("feishu_bot_journal_card_build_failed", error=str(exc))
+        return {
+            "intent": cmd.intent,
+            "reply_text": "\n".join(lines),
+            "reply_card": reply_card,
+            "items": items,
+        }
 
     if cmd.intent in {"journal_buy", "journal_sell"}:
         if cmd.intent == "journal_buy" and (cmd.price is None or cmd.price <= 0):
@@ -1565,6 +1596,54 @@ class FeishuOpenApiClient:
             resp.raise_for_status()
             return resp.json()
 
+    async def reply_card(
+        self,
+        *,
+        card: dict[str, Any],
+        reply_to_message_id: str | None = None,
+        fallback_text: str = "",
+    ) -> dict[str, Any]:
+        """Send a Feishu Interactive Card JSON 2.0 payload with automatic text fallback."""
+        try:
+            token = await self.get_tenant_access_token()
+            headers = {"Authorization": f"Bearer {token}"}
+            content_json = json.dumps(card, ensure_ascii=False)
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                trust_env=False,
+                timeout=10.0,
+            ) as client:
+                if reply_to_message_id:
+                    resp = await client.post(
+                        f"{self._api_base_url}/im/v1/messages/{reply_to_message_id}/reply",
+                        headers=headers,
+                        json={"msg_type": "interactive", "content": content_json},
+                    )
+                else:
+                    resp = await client.post(
+                        f"{self._api_base_url}/im/v1/messages",
+                        params={"receive_id_type": self._config.receive_id_type},
+                        headers=headers,
+                        json={
+                            "receive_id": self._config.receive_id,
+                            "msg_type": "interactive",
+                            "content": content_json,
+                        },
+                    )
+                resp.raise_for_status()
+                payload = resp.json()
+                if int(payload.get("code", -1)) == 0:
+                    return payload
+                log.warning("feishu_bot_card_send_nonzero", code=payload.get("code"))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("feishu_bot_card_send_failed", error=str(exc))
+        if fallback_text:
+            return await self.reply_text(
+                text=fallback_text,
+                reply_to_message_id=reply_to_message_id,
+            )
+        return {"code": -1}
+
     async def download_message_file(self, *, message_id: str, file_key: str) -> bytes:
         token = await self.get_tenant_access_token()
         async with httpx.AsyncClient(
@@ -1721,7 +1800,14 @@ class FeishuPersonalWsBot:
 
         if send_reply and not self.ctx.dry_run:
             reply_text = str(result.get("reply_text") or "").strip()
-            if reply_text:
+            reply_card = result.get("reply_card")
+            if isinstance(reply_card, dict) and hasattr(self.api_client, "reply_card"):
+                await self.api_client.reply_card(
+                    card=reply_card,
+                    reply_to_message_id=message_id or None,
+                    fallback_text=reply_text,
+                )
+            elif reply_text:
                 await self.api_client.reply_text(
                     text=reply_text,
                     reply_to_message_id=message_id or None,

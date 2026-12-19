@@ -1,0 +1,923 @@
+"""Daily post-close A-share equity, index, SW31, ETF, LHB, margin & signal refresh pipeline.
+
+Designed for zero-credential, fault-isolated daily execution at 17:15 Beijing time after
+SSE/SZSE full Dragon-Tiger (LHB) & ChinaBond yield curve publication:
+1. Broad indices (5) & overseas benchmarks (2) via Tencent fqkline -> `bars_daily_raw`
+2. 31 Shenwan Level-1 industries via AKShare SW index hist -> `bars_daily_raw`
+3. 20 core ETFs via AKShare Sina ETF hist -> `bars_daily_raw`
+4. Full-market A-share latest trading-day snapshot via Sina Market_Center -> `bars_daily_raw`
+5. Trailing Dragon-Tiger (LHB) records via AKShare Eastmoney -> `flow_margin_pit`
+6. Trailing SSE/SZSE margin balances -> `macro_series_pit`
+7. Recompute `market_regime_daily`, latest-day `veto_flags_daily` & dual-profile
+   `macro_allocation_signals` (with guaranteed 0-contradiction Decay↔Meta reconciliation)
+   + incremental Parquet/DuckDB export.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import time
+import urllib.request
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from research_engine import DB_PATH, LAKE_ROOT
+from research_engine.features.market_regime_and_fan import compute_and_store_market_regime
+from research_engine.frameworks.meta_scheduler import (
+    _schedule_to_asset_bar,
+    diagnose_meta_regime_schedule,
+)
+from research_engine.ingest.export_duckdb_parquet import export_lake_to_parquet_and_duckdb
+from research_engine.ingest.lake_store import (
+    connect_research,
+    lake_write_lock,
+    update_watermark,
+    upsert_many,
+    utc_now_iso,
+)
+from research_engine.ingest.sync_market import load_universe_config, strip_proxies
+from research_engine.ops.decay_monitor import (
+    evaluate_strategy_decay,
+    reconcile_schedule_with_decay,
+    verify_decay_meta_consistency,
+)
+
+log = logging.getLogger(__name__)
+
+BAR_COLS: list[str] = [
+    "symbol",
+    "trade_date",
+    "asset_type",
+    "open",
+    "high",
+    "low",
+    "close",
+    "preclose",
+    "volume",
+    "amount",
+    "turnover_rate_pct",
+    "pct_chg",
+    "pe_ttm",
+    "pb_mrq",
+    "ps_ttm",
+    "is_st",
+    "available_at",
+    "pit_basis",
+    "source",
+    "extra_json",
+]
+
+BENCHMARK_TENCENT_MAP: tuple[tuple[str, str, str, str], ...] = (
+    ("000001.SH", "sh000001", "benchmark", "上证指数"),
+    ("000300.SH", "sh000300", "benchmark", "沪深300"),
+    ("000905.SH", "sh000905", "benchmark", "中证500"),
+    ("000852.SH", "sh000852", "benchmark", "中证1000"),
+    ("399006.SZ", "sz399006", "benchmark", "创业板指"),
+    ("HSI.HK", "hkHSI", "global_index", "恒生指数"),
+    ("IXIC.US", "usIXIC", "global_index", "纳斯达克综合"),
+)
+
+
+def _f(val: Any) -> float | None:
+    if val is None or isinstance(val, bool) or val == "":
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _no_proxy_get(
+    url: str, *, timeout: float = 12.0, headers: dict[str, str] | None = None
+) -> bytes:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    hdrs = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with opener.open(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def sync_benchmarks_and_global_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_days: int = 25,
+) -> dict[str, Any]:
+    """Incrementally sync 5 A-share benchmarks + HSI/IXIC via Tencent fqkline."""
+    rows_to_write: list[tuple[Any, ...]] = []
+    latest_a_date: str | None = None
+    errors: list[str] = []
+
+    for sym, tcode, asset_type, _name in BENCHMARK_TENCENT_MAP:
+        try:
+            url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={tcode},day,,,{lookback_days},qfq"
+            payload = json.loads(_no_proxy_get(url, timeout=10.0).decode("utf-8", errors="replace"))
+            node = (payload.get("data") or {}).get(tcode) or {}
+            day_rows = node.get("day") or node.get("qfqday") or []
+            prev_c: float | None = None
+            for item in day_rows:
+                if not isinstance(item, list) or len(item) < 5:
+                    continue
+                dt = str(item[0])[:10]
+                o, c, h, lo = _f(item[1]), _f(item[2]), _f(item[3]), _f(item[4])
+                v = _f(item[5]) if len(item) > 5 else None
+                if c is None or c <= 0:
+                    continue
+                pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else None
+                rows_to_write.append(
+                    (
+                        sym,
+                        dt,
+                        asset_type,
+                        o,
+                        h,
+                        lo,
+                        c,
+                        prev_c,
+                        v,
+                        None,
+                        None,
+                        pct,
+                        None,
+                        None,
+                        None,
+                        0,
+                        dt,
+                        "exchange_close",
+                        "tencent_fqkline",
+                        None,
+                    )
+                )
+                prev_c = c
+                if sym == "000300.SH" and (latest_a_date is None or dt > latest_a_date):
+                    latest_a_date = dt
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_sync_benchmark_failed symbol=%s error=%s", sym, exc)
+            errors.append(f"{sym}:{type(exc).__name__}")
+
+    written = 0
+    if rows_to_write:
+        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+            written = upsert_many(conn, "bars_daily_raw", BAR_COLS, rows_to_write)
+            if latest_a_date:
+                update_watermark(
+                    conn, "bars_daily_raw:benchmarks_daily", latest_a_date, written, "ok"
+                )
+
+    return {
+        "status": "succeeded" if written > 0 else "empty",
+        "rows_written": written,
+        "latest_a_share_trade_date": latest_a_date,
+        "errors": errors,
+    }
+
+
+def sync_sw31_and_etfs_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_days: int = 25,
+) -> dict[str, Any]:
+    """Incrementally sync 31 Shenwan L1 industries and 20 core ETFs into `bars_daily_raw`."""
+    strip_proxies()
+    import akshare as ak  # lazy import to keep offline callers lightweight
+
+    sw_rows_all: list[tuple[Any, ...]] = []
+    etf_rows_all: list[tuple[Any, ...]] = []
+    errors: list[str] = []
+    sw_latest: str | None = None
+    etf_latest: str | None = None
+
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        sw_list = [
+            (str(r["symbol"]), str(r["name"]))
+            for r in conn.execute(
+                "SELECT symbol, name FROM dim_assets WHERE asset_type = 'sw1'"
+            ).fetchall()
+        ]
+
+    for sym, _name in sw_list:
+        code_raw = sym.split(".")[0]
+        try:
+            hdf = ak.index_hist_sw(symbol=code_raw, period="day")
+            if hdf is None or hdf.empty:
+                continue
+            hdf = hdf.sort_values("日期").tail(lookback_days + 1).reset_index(drop=True)
+            prev_c: float | None = None
+            for _, r in hdf.iterrows():
+                dt = str(r["日期"])[:10]
+                c = _f(r["收盘"])
+                if c is None or c <= 0:
+                    continue
+                pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else None
+                sw_rows_all.append(
+                    (
+                        sym,
+                        dt,
+                        "sw1",
+                        _f(r["开盘"]),
+                        _f(r["最高"]),
+                        _f(r["最低"]),
+                        c,
+                        prev_c,
+                        _f(r["成交量"]),
+                        _f(r["成交额"]),
+                        None,
+                        pct,
+                        None,
+                        None,
+                        None,
+                        0,
+                        dt,
+                        "exchange_close",
+                        "akshare_sw_daily",
+                        None,
+                    )
+                )
+                prev_c = c
+                if sw_latest is None or dt > sw_latest:
+                    sw_latest = dt
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_sync_sw1_failed symbol=%s error=%s", sym, exc)
+            errors.append(f"sw1:{sym}:{type(exc).__name__}")
+        time.sleep(0.03)
+
+    cfg = load_universe_config()
+    for etf in cfg.get("core_etfs") or []:
+        code = str(etf["code"])
+        sina_sym = str(etf["symbol"])
+        try:
+            df = ak.fund_etf_hist_sina(symbol=sina_sym)
+            if df is None or df.empty:
+                continue
+            df = df.sort_values("date").tail(lookback_days + 1).reset_index(drop=True)
+            prev_c = None
+            for _, r in df.iterrows():
+                dt = str(r["date"])[:10]
+                c = _f(r["close"])
+                if c is None or c <= 0:
+                    continue
+                pct = round((c / prev_c - 1.0) * 100.0, 4) if (prev_c and prev_c > 0) else None
+                etf_rows_all.append(
+                    (
+                        code,
+                        dt,
+                        "etf",
+                        _f(r["open"]),
+                        _f(r["high"]),
+                        _f(r["low"]),
+                        c,
+                        prev_c,
+                        _f(r["volume"]),
+                        _f(r.get("amount")),
+                        None,
+                        pct,
+                        None,
+                        None,
+                        None,
+                        0,
+                        dt,
+                        "exchange_close",
+                        "akshare_sina_etf_daily",
+                        None,
+                    )
+                )
+                prev_c = c
+                if etf_latest is None or dt > etf_latest:
+                    etf_latest = dt
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_sync_etf_failed code=%s error=%s", code, exc)
+            errors.append(f"etf:{code}:{type(exc).__name__}")
+        time.sleep(0.03)
+
+    written_sw = 0
+    written_etf = 0
+    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+        if sw_rows_all:
+            written_sw = upsert_many(conn, "bars_daily_raw", BAR_COLS, sw_rows_all)
+            if sw_latest:
+                update_watermark(conn, "bars_daily_raw:sw1_daily", sw_latest, written_sw, "ok")
+        if etf_rows_all:
+            written_etf = upsert_many(conn, "bars_daily_raw", BAR_COLS, etf_rows_all)
+            if etf_latest:
+                update_watermark(conn, "bars_daily_raw:etf_daily", etf_latest, written_etf, "ok")
+
+    return {
+        "status": "succeeded" if (written_sw or written_etf) else "empty",
+        "sw1_rows_written": written_sw,
+        "sw1_latest_date": sw_latest,
+        "etf_rows_written": written_etf,
+        "etf_latest_date": etf_latest,
+        "errors": errors[:10],
+    }
+
+
+def sync_all_a_shares_latest_snapshot(
+    *,
+    trade_date: str,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    max_pages: int = 80,
+) -> dict[str, Any]:
+    """Fetch full-market A-share latest closing bars via Sina Market_Center paginated snapshot."""
+    rows: list[tuple[Any, ...]] = []
+    seen: set[str] = set()
+    errors: list[str] = []
+
+    for node in ("hs_a", "bj_a"):
+        for page in range(1, max_pages + 1):
+            url = (
+                "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+                f"Market_Center.getHQNodeData?page={page}&num=100&sort=symbol&asc=1&node={node}"
+            )
+            try:
+                raw = _no_proxy_get(
+                    url,
+                    timeout=10.0,
+                    headers={"Referer": "https://vip.stock.finance.sina.com.cn/mkt/"},
+                ).decode("gbk", errors="replace")
+                arr = json.loads(raw)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("sina_spot_page_failed node=%s page=%d error=%s", node, page, exc)
+                errors.append(f"{node}:p{page}:{type(exc).__name__}")
+                break
+            if not isinstance(arr, list) or not arr:
+                break
+            for item in arr:
+                raw_sym = str(item.get("symbol") or "").strip().lower()
+                if len(raw_sym) < 8:
+                    continue
+                prefix, code = raw_sym[:2], raw_sym[2:]
+                exch = {"sh": "SH", "sz": "SZ", "bj": "BJ"}.get(prefix)
+                if not exch:
+                    continue
+                sym = f"{code}.{exch}"
+                if sym in seen:
+                    continue
+                close = _f(item.get("trade"))
+                if close is None or close <= 0:
+                    continue
+                open_px = _f(item.get("open")) or close
+                high_px = _f(item.get("high")) or close
+                low_px = _f(item.get("low")) or close
+                preclose = _f(item.get("settlement"))
+                vol = _f(item.get("volume"))
+                amt = _f(item.get("amount"))
+                # Skip suspended zero-volume bars
+                if (vol is None or vol <= 0) and (amt is None or amt <= 0):
+                    continue
+                pct = _f(item.get("changepercent"))
+                to_pct = _f(item.get("turnoverratio"))
+                pe = _f(item.get("per"))
+                pb = _f(item.get("pb"))
+                nm = str(item.get("name") or "")
+                is_st = 1 if ("ST" in nm.upper() or "退" in nm) else 0
+                seen.add(sym)
+                rows.append(
+                    (
+                        sym,
+                        trade_date,
+                        "stock",
+                        open_px,
+                        max(high_px, open_px, close),
+                        min(low_px, open_px, close),
+                        close,
+                        preclose,
+                        vol,
+                        amt,
+                        to_pct,
+                        pct,
+                        pe if (pe is not None and pe > 0) else None,
+                        pb if (pb is not None and pb > 0) else None,
+                        None,
+                        is_st,
+                        trade_date,
+                        "exchange_close",
+                        "sina_market_center_daily",
+                        None,
+                    )
+                )
+            if len(arr) < 100:
+                break
+            time.sleep(0.05)
+
+    written = 0
+    if rows:
+        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+            written = upsert_many(conn, "bars_daily_raw", BAR_COLS, rows)
+            update_watermark(
+                conn, "bars_daily_raw:a_share_daily_snapshot", trade_date, written, "ok"
+            )
+
+    return {
+        "status": "succeeded" if written > 0 else "empty",
+        "trade_date": trade_date,
+        "stocks_written": written,
+        "errors": errors[:10],
+    }
+
+
+def sync_lhb_and_margin_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_calendar_days: int = 14,
+) -> dict[str, Any]:
+    """Incrementally sync trailing Eastmoney full LHB (`flow_margin_pit`) & SSE/SZSE margin balances."""
+    strip_proxies()
+    import akshare as ak
+
+    today = (datetime.now(UTC) + timedelta(hours=8)).date()
+    start_s = (today - timedelta(days=lookback_calendar_days)).strftime("%Y%m%d")
+    end_s = today.strftime("%Y%m%d")
+
+    lhb_rows: list[tuple[Any, ...]] = []
+    lhb_latest: str | None = None
+    margin_rows: list[tuple[Any, ...]] = []
+    margin_latest: str | None = None
+    errors: list[str] = []
+
+    # 1. Eastmoney full LHB
+    try:
+        df = ak.stock_lhb_detail_em(start_date=start_s, end_date=end_s)
+        if df is not None and not df.empty:
+            for _, r in df.iterrows():
+                code = str(r.get("代码", "")).zfill(6)
+                exch = (
+                    "SH"
+                    if code.startswith(("6", "90"))
+                    else ("BJ" if code.startswith(("92", "8", "4")) else "SZ")
+                )
+                sym = f"{code}.{exch}"
+                dt = str(r.get("上榜日", ""))[:10]
+                if len(dt) != 10:
+                    continue
+                reason = str(r.get("上榜原因", "") or "unknown").strip()
+                lhb_rows.append(
+                    (
+                        sym,
+                        dt,
+                        dt,
+                        "exchange_post_close",
+                        "lhb",
+                        reason[:120],
+                        str(r.get("名称", "")),
+                        _f(r.get("收盘价")),
+                        _f(r.get("涨跌幅")),
+                        _f(r.get("龙虎榜净买额")),
+                        _f(r.get("龙虎榜买入额")),
+                        _f(r.get("龙虎榜卖出额")),
+                        _f(r.get("龙虎榜成交额")),
+                        _f(r.get("市场总成交额")),
+                        _f(r.get("净买额占总成交比")),
+                        _f(r.get("换手率")),
+                        _f(r.get("流通市值")),
+                        None,
+                        None,
+                        reason,
+                        str(r.get("解读", "")),
+                        None,
+                        "akshare_em_lhb_daily",
+                    )
+                )
+                if lhb_latest is None or dt > lhb_latest:
+                    lhb_latest = dt
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_sync_lhb_failed error=%s", exc)
+        errors.append(f"lhb:{type(exc).__name__}")
+
+    # 2. SSE & SZSE margin balances (in 亿元 to match existing CN_MARGIN_BALANCE_*_YI series)
+    sh_map: dict[str, float] = {}
+    sz_map: dict[str, float] = {}
+    try:
+        sh_df = ak.stock_margin_sse(start_date=start_s, end_date=end_s)
+        if sh_df is not None and not sh_df.empty:
+            for _, r in sh_df.iterrows():
+                raw_d = str(r.get("信用交易日期", "")).replace("-", "").strip()
+                if len(raw_d) == 8 and raw_d.isdigit():
+                    dt = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}"
+                    rz = _f(r.get("融资余额")) or 0.0
+                    rq = _f(r.get("融券余量金额")) or 0.0
+                    tot_yi = round((rz + rq) / 1e8, 4)
+                    if tot_yi > 0:
+                        sh_map[dt] = tot_yi
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_sync_margin_sse_failed error=%s", exc)
+        errors.append(f"margin_sse:{type(exc).__name__}")
+
+    try:
+        # SZSE margin API takes single dates; query recent trading dates found in sh_map
+        for dt in sorted(sh_map.keys())[-5:]:
+            try:
+                sz_df = ak.stock_margin_szse(date=dt.replace("-", ""))
+                if sz_df is not None and not sz_df.empty:
+                    r = sz_df.iloc[0]
+                    val = _f(r.get("融资融券余额"))
+                    if val is not None and val > 0:
+                        # AKShare stock_margin_szse returns 亿元 directly when < 1e6, else 元
+                        sz_map[dt] = round(val / 1e8, 4) if val > 1e6 else round(val, 4)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("daily_sync_margin_szse_day_skipped date=%s error=%s", dt, exc)
+                continue
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_sync_margin_szse_failed error=%s", exc)
+        errors.append(f"margin_szse:{type(exc).__name__}")
+
+    for dt, sh_yi in sorted(sh_map.items()):
+        avail = (date.fromisoformat(dt) + timedelta(days=1)).isoformat()
+        margin_rows.append(
+            (
+                "CN_MARGIN_BALANCE_SH_YI",
+                dt,
+                avail,
+                "official_t_plus_1",
+                sh_yi,
+                "daily",
+                1,
+                None,
+                "akshare_sse_margin",
+            )
+        )
+        if dt in sz_map:
+            sz_yi = sz_map[dt]
+            margin_rows.append(
+                (
+                    "CN_MARGIN_BALANCE_SZ_YI",
+                    dt,
+                    avail,
+                    "official_t_plus_1",
+                    sz_yi,
+                    "daily",
+                    1,
+                    None,
+                    "akshare_szse_margin",
+                )
+            )
+            margin_rows.append(
+                (
+                    "CN_MARGIN_BALANCE_TOTAL_YI",
+                    dt,
+                    avail,
+                    "official_t_plus_1",
+                    round(sh_yi + sz_yi, 4),
+                    "daily",
+                    1,
+                    None,
+                    "akshare_sse_szse_margin",
+                )
+            )
+        if margin_latest is None or dt > margin_latest:
+            margin_latest = dt
+
+    lhb_written = 0
+    margin_written = 0
+    lhb_cols = [
+        "symbol",
+        "business_date",
+        "available_at",
+        "pit_basis",
+        "record_type",
+        "sub_key",
+        "name",
+        "close",
+        "pct_chg",
+        "net_buy",
+        "buy_amt",
+        "sell_amt",
+        "lhb_amt",
+        "mkt_amt",
+        "net_buy_ratio",
+        "turnover_pct",
+        "float_mktcap",
+        "margin_balance",
+        "short_balance",
+        "reason",
+        "interpretation",
+        "raw_json",
+        "source",
+    ]
+    macro_cols = [
+        "series_id",
+        "business_date",
+        "available_at",
+        "pit_basis",
+        "value",
+        "frequency",
+        "release_lag_days",
+        "extra_json",
+        "source",
+    ]
+    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+        if lhb_rows:
+            lhb_written = upsert_many(conn, "flow_margin_pit", lhb_cols, lhb_rows)
+            if lhb_latest:
+                update_watermark(conn, "flow_margin_pit:lhb_daily", lhb_latest, lhb_written, "ok")
+        if margin_rows:
+            margin_written = upsert_many(conn, "macro_series_pit", macro_cols, margin_rows)
+            if margin_latest:
+                update_watermark(
+                    conn, "macro_series_pit:margin_daily", margin_latest, margin_written, "ok"
+                )
+
+    return {
+        "status": "succeeded" if (lhb_written or margin_written) else "empty",
+        "lhb_rows_written": lhb_written,
+        "lhb_latest_date": lhb_latest,
+        "margin_rows_written": margin_written,
+        "margin_latest_date": margin_latest,
+        "errors": errors[:10],
+    }
+
+
+def recompute_daily_regime_veto_and_signals(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    export_parquet: bool = True,
+) -> dict[str, Any]:
+    """Recompute `market_regime_daily`, latest-day `veto_flags_daily` & dual-profile `macro_allocation_signals`."""
+    # 1. Recompute V3 multi-broad-index hysteresis market regime
+    reg_df = compute_and_store_market_regime(db_path=db_path, export_parquet=False)
+    if reg_df.empty:
+        return {"status": "skipped_empty_regime"}
+
+    latest_date = str(reg_df.index[-1])
+    latest_row = reg_df.iloc[-1]
+
+    # 2. Fast latest-day veto_flags_daily update (carry forward prior structural flags + check latest price/liquidity)
+    veto_written = 0
+    with connect_research(db_path=db_path, readonly=True) as conn:
+        prev_veto_dt_row = conn.execute(
+            "SELECT MAX(trade_date) FROM veto_flags_daily WHERE trade_date < ?",
+            (latest_date,),
+        ).fetchone()
+        prev_veto_map: dict[str, list[str]] = {}
+        if prev_veto_dt_row and prev_veto_dt_row[0]:
+            for r in conn.execute(
+                "SELECT symbol, veto_reasons_json FROM veto_flags_daily WHERE trade_date = ? AND is_vetoed = 1",
+                (str(prev_veto_dt_row[0]),),
+            ).fetchall():
+                try:
+                    reasons = json.loads(r["veto_reasons_json"] or "[]")
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    reasons = []
+                # Carry forward structural flags (ST/investigation/pledge/audit)
+                carry = [
+                    str(x)
+                    for x in reasons
+                    if str(x)
+                    in {
+                        "INVESTIGATION_OR_DELIST_WARNING",
+                        "HIGH_PLEDGE_LIQUIDATION_RISK",
+                        "NON_STANDARD_AUDIT_OPINION",
+                    }
+                ]
+                if carry:
+                    prev_veto_map[str(r["symbol"])] = carry
+
+        today_bars = conn.execute(
+            "SELECT symbol, close, amount, pct_chg, high, low FROM bars_daily_raw WHERE asset_type = 'stock' AND trade_date = ?",
+            (latest_date,),
+        ).fetchall()
+
+    veto_rows: list[tuple[Any, ...]] = []
+    for b in today_bars:
+        sym = str(b["symbol"])
+        reasons = list(prev_veto_map.get(sym) or [])
+        c = _f(b["close"])
+        amt = _f(b["amount"])
+        if c is not None and c < 1.0 and "FACE_VALUE_DELIST_RISK" not in reasons:
+            reasons.append("FACE_VALUE_DELIST_RISK")
+        if amt is not None and amt < 5e6 and "LIQUIDITY_DROUGHT" not in reasons:
+            reasons.append("LIQUIDITY_DROUGHT")
+        is_v = 1 if reasons else 0
+        veto_rows.append(
+            (
+                sym,
+                latest_date,
+                latest_date,
+                "exchange_close",
+                is_v,
+                json.dumps(reasons, ensure_ascii=False),
+                "daily_incremental_veto",
+            )
+        )
+
+    if veto_rows:
+        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+            veto_written = upsert_many(
+                conn,
+                "veto_flags_daily",
+                [
+                    "symbol",
+                    "trade_date",
+                    "available_at",
+                    "pit_basis",
+                    "is_vetoed",
+                    "veto_reasons_json",
+                    "source",
+                ],
+                veto_rows,
+            )
+
+    # 3. Recompute dual-profile Meta-Regime schedule & persist into `macro_allocation_signals`
+    decay = evaluate_strategy_decay(db_path=db_path)
+    decay_by_id = {str(f["framework_id"]): f for f in (decay.get("frameworks") or [])}
+    selected_ids = list(decay_by_id.keys())
+    sharpes = {fid: float(d.get("oos_sharpe") or 0.0) for fid, d in decay_by_id.items()}
+
+    reg_kwargs: dict[str, Any] = {
+        "as_of_date": latest_date,
+        "regime": str(latest_row["regime_label"]),
+        "trend_score": _f(latest_row.get("trend_score")),
+        "fan_rotation_speed": _f(latest_row.get("fan_rotation_speed")),
+        "bubble_temp_score": _f(latest_row.get("bubble_temp_score")),
+        "breadth_up_ratio": _f(latest_row.get("breadth_up_ratio")),
+        "growth_vs_value_20d": _f(latest_row.get("growth_vs_value_20d")),
+        "erp_spread": _f(latest_row.get("erp_spread")),
+        "sentiment_phase": str(latest_row.get("sentiment_phase") or "unknown"),
+        "selected_framework_ids": selected_ids or None,
+        "framework_sharpes": sharpes,
+        "decay_states": decay_by_id,
+    }
+    agg_sched = diagnose_meta_regime_schedule(**reg_kwargs, profile="right_side_high_beta")
+    bal_sched = diagnose_meta_regime_schedule(**reg_kwargs, profile="steady_balanced")
+
+    agg_bar = _schedule_to_asset_bar(agg_sched)
+    bal_bar = _schedule_to_asset_bar(bal_sched)
+    payload = reconcile_schedule_with_decay(agg_sched.to_dict(), decay_by_id)
+    payload["profiles"] = {
+        "aggressive": agg_bar,
+        "balanced": bal_bar,
+        "right_side_high_beta": agg_bar,
+        "steady_balanced": bal_bar,
+    }
+    consistency = verify_decay_meta_consistency(payload, decay)
+    payload["decay_meta_consistency"] = consistency
+
+    eq_w = round(float(agg_bar["equity_pct"]) / 100.0, 4)
+    bond_w = round(float(agg_bar["bond_pct"]) / 100.0, 4)
+    gold_w = round(float(agg_bar["gold_pct"]) / 100.0, 4)
+    cash_w = round(max(0.0, 1.0 - eq_w - bond_w - gold_w), 4)
+
+    with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+        upsert_many(
+            conn,
+            "macro_allocation_signals",
+            [
+                "trade_date",
+                "business_date",
+                "available_at",
+                "pit_basis",
+                "regime_label",
+                "equity_weight",
+                "bond_weight",
+                "gold_weight",
+                "cash_weight",
+                "signals_json",
+                "source",
+            ],
+            [
+                (
+                    latest_date,
+                    latest_date,
+                    latest_date,
+                    "derived_reference",
+                    str(latest_row["regime_label"]),
+                    eq_w,
+                    bond_w,
+                    gold_w,
+                    cash_w,
+                    json.dumps(payload, ensure_ascii=False),
+                    "v3_daily_dual_profile_meta_scheduler",
+                )
+            ],
+        )
+
+    exported = False
+    if export_parquet:
+        try:
+            export_lake_to_parquet_and_duckdb(
+                db_path=db_path,
+                lake_root=lake_root,
+                tables=[
+                    "bars_daily_raw",
+                    "flow_margin_pit",
+                    "macro_series_pit",
+                    "market_regime_daily",
+                    "veto_flags_daily",
+                    "macro_allocation_signals",
+                ],
+            )
+            exported = True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_sync_parquet_export_failed error=%s", exc)
+
+    return {
+        "status": "succeeded",
+        "as_of_date": latest_date,
+        "regime_label": str(latest_row["regime_label"]),
+        "trend_score": _f(latest_row.get("trend_score")),
+        "veto_rows_written": veto_written,
+        "decay_meta_verified": bool(consistency.get("verified")),
+        "parquet_exported": exported,
+    }
+
+
+def run_daily_equity_and_signal_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    dry_run: bool = True,
+    export_parquet: bool = True,
+) -> dict[str, Any]:
+    """Run full fault-isolated daily A-share market sync + regime/veto/signal refresh."""
+    t0 = time.monotonic()
+    if dry_run:
+        return {
+            "status": "dry_run_plan_only",
+            "steps": [
+                "benchmarks_and_global_tencent",
+                "sw31_and_core_etfs",
+                "all_a_shares_sina_snapshot",
+                "lhb_and_margin_incremental",
+                "recompute_regime_veto_signals",
+            ],
+            "executed_at": utc_now_iso(),
+        }
+    if not db_path.is_file():
+        return {"status": "skipped_lake_missing", "db_path": str(db_path)}
+
+    steps: dict[str, Any] = {}
+    bench = sync_benchmarks_and_global_incremental(db_path=db_path, lake_root=lake_root)
+    steps["benchmarks_and_global"] = bench
+    target_dt = bench.get("latest_a_share_trade_date")
+
+    try:
+        steps["sw31_and_etfs"] = sync_sw31_and_etfs_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_sw31_failed error=%s", exc)
+        steps["sw31_and_etfs"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    if target_dt:
+        try:
+            steps["a_shares_snapshot"] = sync_all_a_shares_latest_snapshot(
+                trade_date=target_dt,
+                db_path=db_path,
+                lake_root=lake_root,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_equity_sync_snapshot_failed error=%s", exc)
+            steps["a_shares_snapshot"] = {
+                "status": "failed_isolated",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
+    else:
+        steps["a_shares_snapshot"] = {"status": "skipped_no_trade_date"}
+
+    try:
+        steps["lhb_and_margin"] = sync_lhb_and_margin_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_lhb_margin_failed error=%s", exc)
+        steps["lhb_and_margin"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    try:
+        steps["recompute_signals"] = recompute_daily_regime_veto_and_signals(
+            db_path=db_path,
+            lake_root=lake_root,
+            export_parquet=export_parquet,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_recompute_failed error=%s", exc)
+        steps["recompute_signals"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    ok_count = sum(
+        1 for v in steps.values() if isinstance(v, dict) and v.get("status") == "succeeded"
+    )
+    status = "succeeded" if ok_count == len(steps) else ("partial" if ok_count > 0 else "failed")
+    return {
+        "status": status,
+        "latest_a_share_trade_date": target_dt,
+        "elapsed_seconds": round(time.monotonic() - t0, 2),
+        "steps": steps,
+        "executed_at": utc_now_iso(),
+    }
