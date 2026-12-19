@@ -30,10 +30,10 @@
     {
       "id": "report-period-editor",
       "module": "报告",
-      "title": "按期次续写、审阅和下载报告",
-      "summary": "从模板或上一期原稿开始，修改正文、底稿、图表和排版。选中段落后指定外部 Harness Agent 直接改稿，自动保存新版。",
-      "scope": "具有报告工作流权限的已发布 Office 项目。",
-      "next": "核对同一期底稿、图表、日历及交付文件。",
+      "title": "报告统一新建、期次续写与编辑器布局记忆",
+      "summary": "工作台支持从零创建、上传旧稿、使用模板、引用研究成果与历史更新五种建稿方式，编辑器提供三栏、全屏与对话预览布局并按文档与审阅场景记住偏好；延续正文、底稿、图表编辑及外部 Harness Agent 直接改稿。",
+      "scope": "具有报告工作流权限的账号工作台、模板库快捷新建与 Office 期次编辑器。",
+      "next": "推进第二阶段智能模板提取、数据绑定确认与华安 ETF 周报跨期对照验收。",
       "owner": "RWB 项目维护者",
       "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-ui.md",
       "updated": "2026-12-19",
@@ -43,7 +43,7 @@
       ],
       "included": false,
       "activation": "disabled",
-      "limitations": "保存同步需浏览器支持文件访问并保持稿件打开，公式重算使用 Excel。",
+      "limitations": "保存同步需浏览器支持文件访问并保持稿件打开，公式重算使用 Excel；布局偏好存于当前浏览器账号命名空间。",
       "evidence": [
         {
           "kind": "reference",
