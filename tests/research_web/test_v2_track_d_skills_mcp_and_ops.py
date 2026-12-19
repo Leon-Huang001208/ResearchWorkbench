@@ -545,12 +545,16 @@ def test_stock_diagnosis_card_renders_pit_schema_and_radar() -> None:
     assert "#F59E0B" in raw
     assert "刷新诊断" in raw
     assert '"type": "radar"' in raw
-    radar_charts = [
-        el["chart_spec"]
+    radar_els = [
+        el
         for el in (card.get("body") or {}).get("elements") or []
         if el.get("tag") == "chart" and (el.get("chart_spec") or {}).get("type") == "radar"
     ]
-    assert radar_charts and (radar_charts[0].get("tooltip") or {}).get("visible") is False
+    assert radar_els and radar_els[0].get("preview") is False
+    radar_spec = radar_els[0]["chart_spec"]
+    assert (radar_spec.get("tooltip") or {}).get("visible") is False
+    assert ((radar_spec.get("crosshair") or {}).get("categoryField") or {}).get("visible") is False
+    assert ((radar_spec.get("crosshair") or {}).get("valueField") or {}).get("visible") is False
     assert "KDJ超买区" in raw
 
     # Dynamic theme switches to high-prosperity buyable red when strong & non-overbought

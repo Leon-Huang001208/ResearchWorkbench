@@ -1035,6 +1035,7 @@ def _render_stock_7dim_radar_chart(
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["radar_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "radar",
                 "color": [color],
@@ -1052,6 +1053,10 @@ def _render_stock_7dim_radar_chart(
                 "point": {"visible": False},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
                 "tooltip": {"visible": False},
+                "crosshair": {
+                    "categoryField": {"visible": False},
+                    "valueField": {"visible": False},
+                },
                 "axes": [
                     {
                         "orient": "radius",
