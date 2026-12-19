@@ -619,6 +619,18 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
         assert res["utf8_bytes"] <= 26_000
         assert res["table_count"] <= 5
         assert res["max_buttons_in_row"] <= 3
+
+        def _walk_charts(node: object) -> None:
+            if isinstance(node, dict):
+                if node.get("tag") == "chart":
+                    assert node.get("preview") is False, node
+                for val in node.values():
+                    _walk_charts(val)
+            elif isinstance(node, list):
+                for item in node:
+                    _walk_charts(item)
+
+        _walk_charts(card)
         raw = json.dumps(card, ensure_ascii=False)
         assert "range_chop" not in raw
         assert "bull_main_wave" not in raw
@@ -711,38 +723,48 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     assert "▲ 领涨 Top 5" not in mid_raw
 
     # 3. Post-close card: refresh_tier fixed to daily_post_close + deduplicated SW1 section
-    post_raw = _assert_card_strict(
-        build_daily_post_close_card(
-            {
-                "as_of_date": "2026-12-18",
-                "market_state": {
-                    "regime": "rebound_rotation",
-                    "trend_score": 56.0,
-                    "fan_rotation_speed": 60.0,
-                },
-                "sw1_top5_1d": [
-                    {"name": "通信", "ret1_pct": 2.9, "ret5_pct": 5.4},
-                    {"name": "电子", "ret1_pct": 2.1, "ret5_pct": 3.8},
-                ],
-                "sw1_bottom5_1d": [
-                    {"name": "煤炭", "ret1_pct": -1.6, "ret5_pct": -2.7},
-                    {"name": "银行", "ret1_pct": -0.9, "ret5_pct": -1.2},
-                ],
-                "etf_top3_1d": [{"name": "芯片ETF", "ret1_pct": 2.4}],
-                "dual_profiles": {
-                    "aggressive": {"equity_pct": 65.0},
-                    "balanced": {"equity_pct": 45.0},
-                },
-                "portfolio_check": {"positions": []},
-            }
-        )
+    post_card = build_daily_post_close_card(
+        {
+            "as_of_date": "2026-12-18",
+            "market_state": {
+                "regime": "rebound_rotation",
+                "trend_score": 56.0,
+                "fan_rotation_speed": 60.0,
+            },
+            "sw1_top5_1d": [
+                {"name": "通信", "ret1_pct": 2.9, "ret5_pct": 5.4},
+                {"name": "电子", "ret1_pct": 2.1, "ret5_pct": 3.8},
+            ],
+            "sw1_bottom5_1d": [
+                {"name": "煤炭", "ret1_pct": -1.6, "ret5_pct": -2.7},
+                {"name": "银行", "ret1_pct": -0.9, "ret5_pct": -1.2},
+            ],
+            "etf_top3_1d": [{"name": "芯片ETF", "ret1_pct": 2.4}],
+            "dual_profiles": {
+                "aggressive": {"equity_pct": 65.0},
+                "balanced": {"equity_pct": 45.0},
+            },
+            "portfolio_check": {"positions": []},
+        }
     )
+    post_raw = _assert_card_strict(post_card)
     assert '"tier": "daily_post_close"' in post_raw
     assert '"tier": "post_close"' not in post_raw
     assert "二、申万行业日内轮动" in post_raw
     assert "核心 ETF 强势" not in post_raw
     assert "▲ 领涨 Top 5" not in post_raw
     assert "近 5 日主线：" in post_raw
+    div_charts = [
+        el["chart_spec"]
+        for el in (post_card.get("body") or {}).get("elements") or []
+        if el.get("tag") == "chart"
+        and (el.get("chart_spec") or {}).get("direction") == "horizontal"
+    ]
+    assert div_charts
+    assert (div_charts[0].get("tooltip") or {}).get("visible") is False
+    assert ((div_charts[0].get("crosshair") or {}).get("xField") or {}).get("visible") is False
+    assert ((div_charts[0].get("crosshair") or {}).get("yField") or {}).get("visible") is False
+    assert (div_charts[0].get("padding") or {}).get("right", 0) >= 42
 
     # 4. Weekly card with 7-Mandate Switchboard + 2x2 pinned buttons (< 20 KB)
     wk_card = build_weekly_allocation_card(

@@ -591,6 +591,7 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "area",
                 "color": [CARD_THEME["semantic"]["neutral_cyan"]["hex"]],
@@ -621,6 +622,20 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                 },
                 "point": {"visible": False},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
+                "crosshair": {
+                    "xField": {
+                        "visible": True,
+                        "line": {
+                            "type": "line",
+                            "style": {
+                                "stroke": "#475569",
+                                "lineDash": [3, 3],
+                                "lineWidth": 1,
+                            },
+                        },
+                    },
+                    "yField": {"visible": False},
+                },
                 "markLine": mark_lines,
                 "axes": [
                     {
@@ -688,6 +703,7 @@ def _render_price_trend_60d_chart(
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "area",
                 "color": [color],
@@ -704,6 +720,20 @@ def _render_price_trend_60d_chart(
                 "area": {"style": {"fillOpacity": 0.18}},
                 "point": {"visible": False},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
+                "crosshair": {
+                    "xField": {
+                        "visible": True,
+                        "line": {
+                            "type": "line",
+                            "style": {
+                                "stroke": "#475569",
+                                "lineDash": [3, 3],
+                                "lineWidth": 1,
+                            },
+                        },
+                    },
+                    "yField": {"visible": False},
+                },
                 "axes": [
                     {
                         "orient": "left",
@@ -763,6 +793,7 @@ def _render_allocation_donut_chart(dual_or_agg: dict[str, Any] | None) -> list[d
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "bar",
                 "direction": "horizontal",
@@ -784,6 +815,8 @@ def _render_allocation_donut_chart(dual_or_agg: dict[str, Any] | None) -> list[d
                     "position": "inside",
                     "style": {"fontSize": 10, "fill": "#FFFFFF", "lineWidth": 0},
                 },
+                "tooltip": {"visible": False},
+                "crosshair": {"xField": {"visible": False}, "yField": {"visible": False}},
                 "legends": {"visible": True, "orient": "bottom", "position": "start"},
                 "axes": [
                     {
@@ -825,6 +858,7 @@ def _render_mandate_penetration_bar_chart(
         {
             "tag": "chart",
             "aspect_ratio": "16:9",
+            "preview": False,
             "chart_spec": {
                 "type": "bar",
                 "direction": "horizontal",
@@ -846,6 +880,8 @@ def _render_mandate_penetration_bar_chart(
                     "position": "inside",
                     "style": {"fontSize": 10, "fill": "#FFFFFF", "lineWidth": 0},
                 },
+                "tooltip": {"visible": False},
+                "crosshair": {"xField": {"visible": False}, "yField": {"visible": False}},
                 "legends": {"visible": True, "orient": "bottom", "position": "start"},
                 "axes": [
                     {
@@ -899,11 +935,12 @@ def _render_sector_diverging_bar_chart(
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "bar",
                 "direction": "horizontal",
                 "color": bar_colors,
-                "padding": {"top": 10, "right": 26, "bottom": 6, "left": 8},
+                "padding": {"top": 10, "right": 42, "bottom": 6, "left": 12},
                 "title": {
                     "visible": True,
                     "text": title,
@@ -919,6 +956,8 @@ def _render_sector_diverging_bar_chart(
                     "position": "outside",
                     "style": {"fontSize": 10, "fill": "#94A3B8", "lineWidth": 0},
                 },
+                "tooltip": {"visible": False},
+                "crosshair": {"xField": {"visible": False}, "yField": {"visible": False}},
                 "legends": {"visible": False},
                 "axes": [
                     {
@@ -964,6 +1003,7 @@ def _render_margin_trend_bar_chart(margin: dict[str, Any] | None) -> list[dict[s
         {
             "tag": "chart",
             "aspect_ratio": CARD_THEME["chart"]["area_aspect_ratio"],
+            "preview": False,
             "chart_spec": {
                 "type": "bar",
                 "color": bar_colors,
@@ -979,6 +1019,7 @@ def _render_margin_trend_bar_chart(margin: dict[str, Any] | None) -> list[dict[s
                 "seriesField": "dir",
                 "bar": {"style": {"cornerRadius": [3, 3, 0, 0], "lineWidth": 0}},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
+                "crosshair": {"xField": {"visible": False}, "yField": {"visible": False}},
                 "legends": {"visible": False},
                 "axes": [
                     {
