@@ -385,6 +385,60 @@ def test_invalid_equity_response_fails_closed(asset, pages, error):
     assert f"gjresearch_{error}" in result.limitations
 
 
+@pytest.mark.parametrize(
+    "dataset", ["income_statement", "balance_sheet", "cash_flow", "indicators"]
+)
+@pytest.mark.parametrize(("asset", "period"), [("AAPL.US", "annual"), ("BRK.B.US", "quarter")])
+def test_us_financials_explicit_gj_source_preserves_access_checks(dataset, asset, period):
+    _, default = business_query(
+        "get_stock_financials",
+        {"request_id": "us-report", "asset": asset, "dataset": dataset, "period": period},
+    )
+    assert default.source == "openbb" and default.capability == "external_data"
+    query = BusinessQuery.model_validate({**default.model_dump(), "source": SOURCE})
+    assert not query.allow_fallback
+    denied = asyncio.run(fetch(query, connections=None))
+    assert denied.limitations == ["gjresearch_credential_missing"]
+    connections = Mock()
+    connections.read_source_secret.return_value = "fixture"
+    with patch.object(gj, "_call_mcp") as upstream:
+        result = asyncio.run(fetch(query, connections=connections))
+    upstream.assert_not_called()
+    connections.read_source_secret.assert_called_once_with(SOURCE)
+    assert result.provider_id == SOURCE and result.status == "failed" and not result.rows
+    assert result.limitations == ["gjresearch_us_financials_unsupported"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        None,
+        {"symbol": "00700.HK"},
+        {"symbol": "600519.SH"},
+        {"provider": "cboe"},
+        {"period": "monthly"},
+        {"limit": True},
+        {"extra": 1},
+        {"symbol": "BRK..B"},
+        {"symbol": "AAPL.US"},
+        {"limit": 21},
+    ],
+)
+def test_gj_external_dataset_name_alone_does_not_identify_us_financials(changes):
+    params = {"symbol": "AAPL", "provider": "nasdaq", "period": "annual", "limit": 4}
+    _, query = business_query(
+        "query_external_dataset",
+        {
+            "request_id": "raw-dataset",
+            "source": SOURCE,
+            "dataset": "equity_income",
+            "arguments_json": {"params": {**params, **changes}} if changes else None,
+        },
+    )
+    with pytest.raises(ProviderError, match="gjresearch_dataset_unknown"):
+        gj._build_capability_call(query)
+
+
 def test_reject_unsupported_requests_and_preserve_empty():
     result, _ = _query("financials", "AAPL.US", [])
     assert "gjresearch_us_financials_unsupported" in result.limitations
