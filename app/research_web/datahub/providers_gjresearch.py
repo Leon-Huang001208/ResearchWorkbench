@@ -205,6 +205,11 @@ def _build_capability_call(query: Any) -> tuple[str, dict[str, Any], dict[str, A
                 },
                 {"upstream_tool": "capability_execute", "upstream_capability": "data.query"},
             )
+        # A source override retains the US statement dataset compiled by the business tool.
+        from .providers_openbb import FUNDAMENTAL_DATASETS
+
+        if dataset in FUNDAMENTAL_DATASETS:
+            raise ProviderError("gjresearch_us_financials_unsupported")
         raise ProviderError("gjresearch_dataset_unknown")
 
     if cap == "market_bars":

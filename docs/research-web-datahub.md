@@ -24,6 +24,10 @@ AKShare 与东财行情按显式请求的标的核对覆盖。部分缺失标为
 
 ## 港美股票与指数（2026-12-17）
 
+`get_stock_financials` 查询 `.US` 股票的利润表、资产负债表、现金流量表和财务指标时，默认使用 OpenBB Nasdaq。若显式指定 `ext_gjresearch`，国金适配器通过凭据检查后返回 `failed`，首项限制为 `gjresearch_us_financials_unsupported`，不会请求上游或改用其他来源。该限制表示适配器未支持美股财报，不能据此判断上游覆盖或账户权限。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"显式指定国金查询美股财报时，仅在现有适配器中识别业务工具生成的财报数据集并返回既有错误码。沿用查询授权、凭据检查及错误记录路径，无新增服务或数据流。","diagrams":[]} -->
+
 `get_index_quote` 支持在 `arguments` 内或执行请求顶层传 `refresh=true`，任一处为真即请求刷新，仍须通过原有来源授权。`scope=market` 的指数集合及 `HSI`、`DJI`、`SP500` 等全球指数单查默认只读缓存，尚无快照时返回 `not_loaded`。
 
 美股英文搜索将 `Apple Inc.` 的简称 `Apple` 排在 `Apple iSports Group Inc` 等较长前缀之前。精确证券代码仍优先。
