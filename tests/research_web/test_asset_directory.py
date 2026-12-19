@@ -1266,3 +1266,29 @@ async def test_us_fuzzy_keeps_directory_fallback(account, monkeypatch):
     result = await search_gj_assets(_us_search("Meta"), connections=conn)
     assert result.rows[0]["asset"] == "META.US"
     assert calls == [gj.US_PRIORITY, [74, 75]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_us_exact_cross_midnight(account, monkeypatch, replacement):
+    _, conn = account
+    today = "2026-12-17"
+    old = dict(US, SecuCode="META", DelistingDate="2026-12-18")
+    new = dict(US, SecuCode="META", ID="b", InnerCode="43")
+
+    async def fetch(query, **kwargs):
+        nonlocal today
+        offset = json.loads(query.parameters["arguments_json"])["offset"]
+        if replacement and offset == 0:
+            return page("us_secu_main", [old], total_rows=2, has_more=True, next_offset=1)
+        today = "2026-12-18"
+        return page("us_secu_main", [new if replacement else old], total_rows=offset + 1)
+
+    monkeypatch.setattr(gj.gjresearch_equities, "exchange_day", lambda hk: today)
+    monkeypatch.setattr(gj.providers, "fetch", fetch)
+    result = await search_gj_assets(_us_search("META.US"), connections=conn)
+    assert [row["inner_code"] for row in result.rows] == (["43"] if replacement else [])
+    view = result.metadata["directories"]["US.stock"]
+    assert view["total_count"] == view["coverage"]["included"] == int(replacement)
+    assert view["coverage"]["excluded"] == {"delist_date": 1}
+    assert not view["coverage"]["ambiguous"]

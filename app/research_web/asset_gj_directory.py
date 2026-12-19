@@ -317,7 +317,10 @@ async def load_pages(key, fetch_page, *, tickers=None):
     """Require a contiguous stable total and unique upstream IDs, including excluded rows."""
     exact = key == "US.stock" and tickers is not None and len(tickers) == 1
     seen = set()
-    today = gjresearch_equities.exchange_day(key == "HK.stock") if key.endswith(".stock") else None
+    exact_rows: list[dict] = []
+    today = None
+    if not exact and key.endswith(".stock"):
+        today = gjresearch_equities.exchange_day(key == "HK.stock")
     items = {}
     excluded = Counter()
     ambiguous = set()
@@ -362,6 +365,14 @@ async def load_pages(key, fetch_page, *, tickers=None):
             if not uid or uid in seen:
                 raise ValueError("directory_page_duplicate")
             seen.add(uid)
+        more = len(seen) < total
+        if exact:
+            # Resolve reused tickers on one New York day after the last page arrives.
+            exact_rows.extend(rows)
+            rows = [] if more else exact_rows
+            if not more:
+                today = gjresearch_equities.exchange_day(False)
+        for row in rows:
             item = _normalize(key, row, excluded, today=today)
             if not item:
                 continue
@@ -376,7 +387,6 @@ async def load_pages(key, fetch_page, *, tickers=None):
                     items.pop(asset, None)
             else:
                 items[asset] = item
-        more = len(seen) < total
         if exact and more and type(meta.get("next_offset")) is not int:
             raise ValueError("directory_page_gap")
         if meta.get("has_more") is not more or meta.get("next_offset") != (
