@@ -2548,7 +2548,8 @@ get_commodity_spot(
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 2 | `ext_global_commodity` | 免凭据（`available`） | 免密钥读取世界银行大宗商品价格、EIA/OPEC/USDA/CFTC 公开库存与供需指标。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 2 | `ext_global_commodity` | 免凭据（`available`） | 免密钥读取伦敦金/伦敦银现货、WTI/布伦特原油、LME 伦铜与 COMEX 实时报价及历史日线，以及 FRED/官方商品基准序列。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 3 | `mysql` | 需配置凭据（`credential_required`，`mysql_password`） | 华源金工只读 MySQL `goldtiming.gold` 伦敦金现（`XAUUSD`）日线备用源与显式查询入口。 | 见冻结快照 `manifest.fields` | 仅支持 `XAUUSD`，非 PIT 回测拒绝。 |
 
 ---
 

@@ -426,8 +426,25 @@ test('multi-asset engine detects asset types, loads index K-line & fund NAV tren
   assert.equal(detectAssetType('510300.SH'), 'etf');
   assert.equal(detectAssetType('110011.OF'), 'fund');
   assert.equal(detectAssetType('113050.SH'), 'bond');
+  assert.equal(detectAssetType('113052.SH'), 'bond');
   assert.equal(detectAssetType('AU9999'), 'commodity');
+  assert.equal(detectAssetType('XAUUSD'), 'commodity');
+  assert.equal(detectAssetType('XAGUSD'), 'commodity');
+  assert.equal(detectAssetType('WTI'), 'commodity');
+  assert.equal(detectAssetType('BRENT'), 'commodity');
+  assert.equal(detectAssetType('LMECU'), 'commodity');
+  assert.equal(detectAssetType('SHAU'), 'commodity');
+  assert.equal(detectAssetType('AU0'), 'futures');
+  assert.equal(detectAssetType('IF0'), 'futures');
+  assert.equal(detectAssetType('TL0'), 'futures');
   assert.equal(detectAssetType('AU2506'), 'futures');
+
+  assert.equal(searchMultiAssetCatalog('伦敦金')[0].asset, 'XAUUSD');
+  assert.equal(searchMultiAssetCatalog('伦敦金')[0].asset_type, 'commodity');
+  assert.ok(searchMultiAssetCatalog('XAU').some((x) => x.asset === 'XAUUSD' && x.asset_type === 'commodity'));
+  assert.ok(searchMultiAssetCatalog('原油').some((x) => x.asset === 'WTI' && x.asset_type === 'commodity'));
+  assert.ok(searchMultiAssetCatalog('伦铜').some((x) => x.asset === 'LMECU' && x.asset_type === 'commodity'));
+  assert.ok(searchMultiAssetCatalog('沪金').some((x) => x.asset === 'AU0' && x.asset_type === 'futures'));
 
   const hs300Hits = searchMultiAssetCatalog('沪深300');
   assert.ok(hs300Hits.some((x) => x.asset === '000300.SH' && x.asset_type === 'index'));

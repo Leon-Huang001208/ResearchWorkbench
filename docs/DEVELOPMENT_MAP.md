@@ -1,5 +1,11 @@
 # Research Workbench Development Map
 
+## 商品现货、期货主力、可转债与资产页分类收口（2026-12-19）
+
+- 后端取数与路由：`app/research_web/datahub/gjresearch_derivatives.py`（国金上金所现货 `cn_gold_spot_daily_price`、商品/股指/国债期货主连与可转债 `cn_bond_daily_price`/`cn_bond_description` 显式字段与索引查询）、`providers_public_phase2.py`（`ext_global_commodity` 新浪国际贵金属/原油/LME 铜实时+日 K 与 FRED 商品基准默认源）、`providers_quant_mysql.py`（`goldtiming.gold` 伦敦金现备用链路）、`task_contracts.py`、`broker.py`、`catalog.py` 及 `asset_routes.py`（`WatchlistItem` 支持 `bond`/`futures`/`commodity`）。
+- 前端目录与板块：`app/research_web/ui/watchlist-boards.mjs`（移除商品/债券页签 ETF 占位，默认首屏展示国际贵金属/大宗商品与在市可转债，期货改用 `AU0`..`TS0` 主连）、`app/research_web/ui/asset-datahub.mjs`（多资产目录、类型识别与自选行情水合）与 `app/research_web/ui_frontend/src/asset-candidates.ts`（检索市场标签）。
+- 配套回归：`tests/research_web/test_commodity_and_derivatives.py`（已登记至 `select_ci_pytest_shard.py`、`ci_scope.py`、`ci_pytest_weights.json`）、`tests/javascript/research_web_watchlist_boards.test.mjs` 与 `tests/javascript/research_web_asset_f9.test.mjs`。
+
 > **2026-12-16 授权项 1（CI 架构/文档/依赖门禁与分片权重回填）**：`.github/workflows/project-constraints.yml` 接入 `scripts/check_layer_boundaries.py`、`scripts/check_doc_health.py --enforce-ratchet`、`scripts/check_dependency_hygiene.py`，并用实测 JUnit 耗时补齐 `scripts/ci_pytest_weights.json` 全部 322 个全量选择器权重。
 
 ## 历史研究回放
