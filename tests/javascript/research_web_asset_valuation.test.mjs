@@ -363,8 +363,18 @@ test('watchlist F9 clicks and keys reject pilot reservations, preserve other sto
     watchlistPreview: { getActiveSymbol: () => symbol },
   });
   context.assetLiveRuntime.mount();
-  for (const [, callback] of app.matchAll(/onOpenDetail: (\(sym, topic\) => \{[\s\S]*?\n  \}),/g)) {
-    const openDetail = runInNewContext(`(${callback})`, context);
+  const callback = app.match(/function openWatchlistDetail\(sym, topic\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(callback);
+  context.openWatchlistDetail = runInNewContext(`(${callback})`, context);
+  for (const controller of ['createWatchlistPreviewController', 'createWatchlistToolsController']) {
+    const options = app.split(`${controller}({`)[1].split('\n});')[0];
+    const binding = options.match(/onOpenDetail: (\w+),/)?.[1];
+    assert.equal(binding, 'openWatchlistDetail', controller);
+    const openDetail = context[binding];
+    const pending = context.pendingF9Request;
+    openDetail('00700.HK', ' ');
+    assert.equal(context.pendingF9Request, pending);
+    assert.equal(context.location.hash, assetHref('00700.HK'));
     openDetail('00700.HK', 'overview');
     assert.equal(context.pendingF9Request.symbol, '00700.HK');
     openDetail(symbol, 'overview');
