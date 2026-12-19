@@ -1188,6 +1188,17 @@ def test_editor_agent_targets_one_version_and_rejects_late_results(api, tmp_path
     assert report_mcp.post(target, json={**result, "task_id": task_id}).status_code == 409
     assert client.get(url).json()["items"][1]["value"] == "涨幅 2%"
 
+    negative = {"id": second["id"], "value": "本周收益率为－2.5%"}
+    revision = client.get(url).json()["revision"]
+    assert client.patch(url, json={"revision": revision, "edits": [negative]}).is_success
+    body["revision"] = client.get(url).json()["revision"]
+    task_id = client.post(url + "/agent", json=body).json()["task_id"]
+    unsigned = {**result, "task_id": task_id, "value": "本周收益率 2.5%"}
+    assert (
+        report_mcp.post(target, json=unsigned).json()["error"]["code"] == "report_numbers_changed"
+    )
+    assert report_mcp.post(target, json={**unsigned, "value": "本周收益率－2.5%"}).is_success
+
 
 def test_editor_webhook_cancel_while_waiting(api, tmp_path, monkeypatch):
     import httpx
@@ -1224,6 +1235,16 @@ def test_editor_webhook_cancel_while_waiting(api, tmp_path, monkeypatch):
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", delayed)
     result = client.post(route + "/agent-result", json={"grant_id": "webhook", "task_id": task_id})
     assert result.status_code == 409
+    assert client.get(url).json()["revision"] == opened["revision"]
+
+    def timeout(transport, request):
+        raise httpx.ReadTimeout("timeout")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", timeout)
+    task_id = client.post(url + "/agent", json=assignment).json()["task_id"]
+    result = client.post(route + "/agent-result", json={"grant_id": "webhook", "task_id": task_id})
+    assert result.status_code == 502
+    assert "assignment" not in client.get(url).json()["run"]["editor"]
     assert client.get(url).json()["revision"] == opened["revision"]
 
 
