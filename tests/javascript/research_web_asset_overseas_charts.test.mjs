@@ -164,6 +164,46 @@ test('index materials distinguish empty, failed and incomplete constituent reque
   }
 });
 
+test('index materials read Web page boundaries and stop at a degraded sample', async () => {
+  function page(start, size, more, returned = size) {
+    const rows = Array.from({ length: returned }, (_, i) => ({ source_asset: `member${start + i}` }));
+    return {
+      data_success: true, status: size ? 'snapshot' : 'empty', row_count: size, rows,
+      provider_metadata: { has_more: more },
+      manifest: { pagination_complete: !more, sample: rows.slice(0, 3), row_count: size },
+    };
+  }
+  const full = page(0, 500, true);
+  const last = page(500, 500, false);
+  const partial = '成分数据不完整，以下为部分结果';
+  for (const [pages, count, error] of [
+    [[page(0, 500, false)], 500, undefined],
+    [[full, last], 1000, undefined],
+    [Array.from({ length: 6 }, (_, i) => page(i * 500, 500, i !== 5)), 3000, undefined],
+    [Array.from({ length: 6 }, (_, i) => page(i * 500, 500, true)), 3000, '成分超过查询上限，以下为部分结果'],
+    [[{ ...page(0, 1, false), rows: [{ truncated: true }] }], 0, '成分查询失败，请稍后重试'],
+    [[full, { ...last, provider_metadata: {} }], 1000, undefined],
+    [[page(0, 500, true, 3)], 3, partial],
+    [[full, page(500, 12, false, 3)], 503, partial],
+    [[full, page(500, 0, false)], 500, '后续成分页未能核实，以下为部分结果'],
+    [[full, { status: 'failed', data_success: false, rows: [] }], 500, '后续成分页未能核实，以下为部分结果'],
+    [[page(0, 0, false)], 0, '当前来源未提供可核验的成分'],
+    [[page(0, 500, true, 0)], 0, '成分查询失败，请稍后重试'],
+  ]) {
+    const calls = [];
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (!path.includes('get_index_constituents')) return { rows: [] };
+      const { page, page_size } = body.arguments;
+      calls.push([page, page_size]);
+      return pages[page - 1];
+    } } });
+    await hub.activate({ asset: 'HSCI.HI', assetType: 'index', assetView: 'materials' });
+    assert.deepEqual(calls, pages.map((_, i) => [i + 1, 500]));
+    assert.equal(hub.state.data.indexMembers.length, count);
+    assert.equal(hub.state.data.errors.indexMembers, error);
+  }
+});
+
 test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and overlay', async () => {
   const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
   const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');

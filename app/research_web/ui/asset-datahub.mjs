@@ -334,6 +334,18 @@ function extractRows(result) {
   return [];
 }
 
+function indexMemberPage(result) {
+  const raw = result?.raw?.result ?? result?.raw;
+  // Web may return only manifest.sample when the full page file is unavailable.
+  const rows = (result?.rows ?? []).filter(row => row && !row.truncated);
+  const count = raw?.row_count ?? raw?.manifest?.row_count ?? result?.rows.length;
+  const incomplete = count != null && count !== rows.length;
+  const complete = raw?.manifest?.pagination_complete ?? raw?.pagination_complete;
+  const more = raw?.provider_metadata?.has_more ?? raw?.metadata?.has_more
+    ?? (complete == null ? rows.length === 500 : !complete);
+  return { rows, incomplete, more: !incomplete && more };
+}
+
 function overseasReportMessage(res, emptyText) {
   if (res.ok) return emptyText;
   const flags = new Set(Array.isArray(res.raw?.limitations) ? res.raw.limitations : []);
@@ -2258,32 +2270,34 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
       ]);
       if (!isCurrent()) return;
       if (profile.status === 'fulfilled' && profile.value.ok) entry.profile = { ...entry.profile, ...profile.value.rows[0] };
-      entry.indexMembers = members.status === 'fulfilled' && members.value.ok ? members.value.rows : [];
-      if (entry.indexMembers.length) delete entry.errors.indexMembers;
-      else if (members.status === 'rejected' || (!members.value.ok && members.value.status !== 'empty')) {
+      const first = members.status === 'fulfilled' ? members.value : null;
+      const firstPage = indexMemberPage(first);
+      entry.indexMembers = first?.ok ? firstPage.rows : [];
+      const incomplete = '成分数据不完整，以下为部分结果';
+      if (entry.indexMembers.length) {
+        if (firstPage.incomplete) entry.errors.indexMembers = incomplete;
+        else delete entry.errors.indexMembers;
+      } else if (firstPage.incomplete || firstPage.more || (!first?.ok && first?.status !== 'empty')) {
         entry.errors.indexMembers = '成分查询失败，请稍后重试';
         safeLog('asset_index_members_failed', { page: 1, status: 'failed' });
       } else entry.errors.indexMembers = '当前来源未提供可核验的成分';
       // The provider bounds the complete result at 3,000 constituents.
       const seen = new Set(entry.indexMembers.map(row => row.source_asset));
-      const hasMore = result => {
-        const raw = result.raw?.result ?? result.raw;
-        return raw?.metadata?.has_more ?? (raw?.pagination_complete === undefined
-          ? result.rows.length === 500 : !raw.pagination_complete);
-      };
-      let more = members.status === 'fulfilled' && members.value.ok && hasMore(members.value);
+      let more = entry.indexMembers.length > 0 && firstPage.more;
       for (let page = 2; page <= 6 && more; page++) {
         try {
           const next = await callTool('get_index_constituents', { index: symbol, page, page_size: 500 }, options);
           if (!isCurrent()) return;
-          if (!next.ok || !next.rows.length) throw new Error('index_page_inconsistent');
-          for (const row of next.rows) {
+          const result = indexMemberPage(next);
+          if (!next.ok || !result.rows.length) throw new Error('index_page_inconsistent');
+          for (const row of result.rows) {
             if (seen.has(row.source_asset)) throw new Error('index_page_inconsistent');
             seen.add(row.source_asset);
           }
-          more = hasMore(next);
+          more = result.more;
+          if (result.incomplete) entry.errors.indexMembers = incomplete;
           if (page === 6 && more) entry.errors.indexMembers = '成分超过查询上限，以下为部分结果';
-          entry.indexMembers = entry.indexMembers.concat(next.rows);
+          entry.indexMembers = entry.indexMembers.concat(result.rows);
         } catch (err) {
           if (!isCurrent()) return;
           entry.errors.indexMembers = '后续成分页未能核实，以下为部分结果';
