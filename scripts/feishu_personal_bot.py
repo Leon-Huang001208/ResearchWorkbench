@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -383,10 +384,17 @@ def build_ack_frame(
     *,
     code: int = 200,
     biz_rt_ms: int = 0,
+    data: dict[str, Any] | None = None,
 ) -> Pbbp2Frame:
     headers = [h for h in req_frame.headers if h.key != "biz_rt"]
     headers.append(Pbbp2Header(key="biz_rt", value=str(max(0, int(biz_rt_ms)))))
-    payload = json.dumps({"code": int(code)}, separators=(",", ":")).encode("utf-8")
+    body: dict[str, Any] = {"code": int(code)}
+    if data is not None:
+        body["headers"] = {}
+        body["data"] = base64.b64encode(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+    payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
     return Pbbp2Frame(
         seq_id=req_frame.seq_id,
         log_id=req_frame.log_id,
@@ -507,14 +515,19 @@ def extract_sender_open_id(event_payload: dict[str, Any]) -> str:
     event = event_payload.get("event")
     if isinstance(event, dict):
         sender = event.get("sender")
-    else:
-        sender = event_payload.get("sender")
-    if not isinstance(sender, dict):
-        return ""
-    sender_id = sender.get("sender_id")
-    if not isinstance(sender_id, dict):
-        return ""
-    return str(sender_id.get("open_id") or "").strip()
+        if isinstance(sender, dict):
+            sender_id = sender.get("sender_id")
+            if isinstance(sender_id, dict) and sender_id.get("open_id"):
+                return str(sender_id.get("open_id") or "").strip()
+        operator = event.get("operator")
+        if isinstance(operator, dict) and operator.get("open_id"):
+            return str(operator.get("open_id") or "").strip()
+    sender = event_payload.get("sender")
+    if isinstance(sender, dict):
+        sender_id = sender.get("sender_id")
+        if isinstance(sender_id, dict):
+            return str(sender_id.get("open_id") or "").strip()
+    return ""
 
 
 def is_authorized_owner(event_payload: dict[str, Any], bound_open_id: str) -> bool:
@@ -1748,6 +1761,50 @@ class FeishuPersonalWsBot:
         if dedup_key and self._dedup.seen_or_add(dedup_key):
             return {"status": "skipped_duplicate", "handled": False, "dedup_key": dedup_key}
 
+        if event_type == "card.action.trigger":
+            action_obj = event.get("action") if isinstance(event.get("action"), dict) else {}
+            val = action_obj.get("value") if isinstance(action_obj.get("value"), dict) else {}
+            rwb_act = str(val.get("rwb_action") or "").strip().lower()
+            tier = str(val.get("tier") or "").strip().lower()
+
+            if rwb_act == "refresh_brief" and tier in {
+                "pre_market",
+                "midday",
+                "daily_post_close",
+                "weekly",
+                "weekly_allocation",
+            }:
+                result = await asyncio.to_thread(self._generate_tier_brief_card, tier)
+            else:
+                cmd_text = ""
+                if rwb_act == "stock" and val.get("symbol"):
+                    cmd_text = f"/rwb stock {str(val['symbol']).strip()}"
+                elif rwb_act == "positions":
+                    cmd_text = "/rwb positions"
+                elif rwb_act == "refresh_brief":
+                    cmd_text = "/rwb brief"
+                else:
+                    return {"status": "ignored_card_action", "handled": False, "action": rwb_act}
+
+                result = await asyncio.to_thread(
+                    handle_owner_message,
+                    text=cmd_text,
+                    ctx=self.ctx,
+                    event_id=event_id,
+                )
+            if send_reply and not self.ctx.dry_run:
+                reply_text = str(result.get("reply_text") or "").strip()
+                reply_card = result.get("reply_card")
+                if isinstance(reply_card, dict) and hasattr(self.api_client, "reply_card"):
+                    await self.api_client.reply_card(
+                        card=reply_card,
+                        reply_to_message_id=None,
+                        fallback_text=reply_text,
+                    )
+                elif reply_text:
+                    await self.api_client.reply_text(text=reply_text, reply_to_message_id=None)
+            return {"status": "ok", "handled": True, "card_action": rwb_act, **result}
+
         if event_type and event_type != "im.message.receive_v1":
             return {"status": "ignored_event_type", "handled": False, "event_type": event_type}
 
@@ -1814,6 +1871,39 @@ class FeishuPersonalWsBot:
                 )
         return {"status": "ok", "handled": True, **result}
 
+    def _generate_tier_brief_card(self, tier: str) -> dict[str, Any]:
+        """Generate a fresh brief card matching the clicked card's tier."""
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp = Path(tmpdir)
+                if tier == "pre_market":
+                    from research_engine.ops.market_briefs import generate_pre_market_brief
+
+                    res = generate_pre_market_brief(db_path=self.ctx.db_path, output_dir=tmp)
+                elif tier == "midday":
+                    from research_engine.ops.market_briefs import generate_midday_brief
+
+                    res = generate_midday_brief(db_path=self.ctx.db_path, output_dir=tmp)
+                elif tier == "daily_post_close":
+                    from research_engine.ops.market_briefs import generate_daily_post_close_brief
+
+                    res = generate_daily_post_close_brief(db_path=self.ctx.db_path, output_dir=tmp)
+                else:
+                    from research_engine.ops.decay_monitor import generate_weekly_allocation_brief
+
+                    res = generate_weekly_allocation_brief(db_path=self.ctx.db_path, output_dir=tmp)
+                card = res.get("feishu_card")
+                if isinstance(card, dict):
+                    return {
+                        "intent": "brief",
+                        "tier": tier,
+                        "reply_card": card,
+                        "reply_text": f"已刷新 {tier} 最新投研简报。",
+                    }
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            log.warning("feishu_bot_refresh_brief_failed", tier=tier, error=str(exc))
+        return handle_owner_message(text="/rwb brief", ctx=self.ctx, event_id="")
+
     async def handle_ws_frame(self, raw_bytes: bytes, ws: Any) -> dict[str, Any]:
         t0 = time.monotonic()
         try:
@@ -1826,26 +1916,49 @@ class FeishuPersonalWsBot:
             # Control frame (ping/pong)
             return {"method": 0, "type": frame_type}
 
-        if frame.method == 1 and frame_type == "event":
+        if frame.method == 1 and frame_type in {"event", "card"}:
             assembled = self._assemble_payload(frame)
             if assembled is None:
                 return {"method": 1, "status": "buffered_or_ignored_fragment"}
+
+            payload: dict[str, Any] | None = None
+            try:
+                parsed = json.loads(assembled.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    payload = parsed
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                log.warning("feishu_bot_invalid_event_json", error=str(exc))
+
+            header = (
+                payload.get("header")
+                if isinstance(payload, dict) and isinstance(payload.get("header"), dict)
+                else {}
+            )
+            event_type = str(
+                header.get("event_type")
+                or (payload.get("event_type") if isinstance(payload, dict) else "")
+                or ""
+            )
+            is_card_callback = frame_type == "card" or event_type == "card.action.trigger"
+
+            ack_data: dict[str, Any] | None = None
+            if is_card_callback:
+                if payload is not None and is_authorized_owner(payload, self.config.bound_open_id):
+                    ack_data = {
+                        "toast": {"type": "info", "content": "已收到指令，正在推送最新卡片..."}
+                    }
+                else:
+                    ack_data = {"toast": {"type": "error", "content": "仅限绑定本人操作"}}
 
             ack = build_ack_frame(
                 frame,
                 code=200,
                 biz_rt_ms=int((time.monotonic() - t0) * 1000),
+                data=ack_data,
             )
             await ws.send(ack.encode())
 
-            try:
-                payload = json.loads(assembled.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                log.warning("feishu_bot_invalid_event_json", error=str(exc))
-                return {"method": 1, "status": "invalid_json"}
-
-            if not isinstance(payload, dict):
-                log.warning("feishu_bot_non_object_event_json")
+            if payload is None:
                 return {"method": 1, "status": "invalid_json"}
 
             return await self.process_event_payload(payload, send_reply=True)

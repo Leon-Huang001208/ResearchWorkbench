@@ -30954,6 +30954,7 @@ Imports:
 - `app.research_web.research_skills.intake_pipeline`
 - `argparse`
 - `asyncio`
+- `base64`
 - `collections`
 - `core.observability`
 - `dataclasses`
@@ -30976,8 +30977,7 @@ Imports:
 - `time`
 - `typing`
 - `unicodedata`
-- `urllib.parse`
-- ... 1 more
+- ... 2 more
 
 Classes:
 - `Pbbp2Header`
@@ -31000,7 +31000,7 @@ Classes:
   - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, reply_card, download_message_file
 - `FeishuPersonalWsBot`
   - Async Feishu WebSocket client processing owner-only `im.message.receive_v1` events.
-  - methods: __init__, _assemble_payload, process_event_payload, handle_ws_frame, _ping_loop, run_forever
+  - methods: __init__, _assemble_payload, process_event_payload, _generate_tier_brief_card, handle_ws_frame, _ping_loop, run_forever
 
 Functions:
 - `_encode_varint`
