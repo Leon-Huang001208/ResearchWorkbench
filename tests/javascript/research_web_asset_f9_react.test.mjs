@@ -1354,7 +1354,7 @@ test('F9 Hang Seng directory materials show one localized row per identity field
     const { createAssetDataHubController } = await import('../../app/research_web/ui/asset-datahub.mjs');
     const assetType = 'index';
     for (const [code, name, region, version, label, variant] of [
-      ['03101.00', 'Hang Seng HK-US TECH Index', 'cross', 'PI', '跨市场', '价格'],
+      ['01045.00', 'Hang Seng China 50 Index', 'cross', 'PI', '跨市场', '价格'],
       ['13101.00', 'Hang Seng HK-US TECH Index Total Return Index', 'cross', 'TRI_Grs', '跨市场', '全收益'],
       ['23110.00', 'Hang Seng US Healthcare Index (Net Total Return Index)', 'overseas', 'TRI_Net', '海外', '净全收益'],
     ]) {
@@ -1370,6 +1370,23 @@ test('F9 Hang Seng directory materials show one localized row per identity field
       ]);
       assert.deepEqual(rows, [['标的代码', symbol], ['资产类别', '指数'], ['标的简称', name],
         ['官方代码', code], ['指数区域', label], ['指数版本', variant]]);
+    }
+  });
+});
+
+test('regional mapped price shows identity and a single actual quote source', async t => {
+  await withDomHarness(t, async ({ shell, handle, container }) => {
+    const { createAssetDataHubController } = await import('../../app/research_web/ui/asset-datahub.mjs');
+    const symbol = 'HSUST.HI', assetType = 'index';
+    const hub = createAssetDataHubController({ api: { request: async () => ({ rows: [] }) } });
+    const data = await hub.activate({ asset: 'HSI03101V00.HSID', assetType, assetView: 'materials' });
+    for (const provider of ['', 'ext_gjresearch']) {
+      const snapshot = { ...data, quoteMeta: { provider } };
+      handle.render({ children: h(shell.AssetF9View, { symbol, assetType, mode: 'f9', snapshot, activeTab: 'materials' }) });
+      await flush();
+      const rows = [...container.querySelectorAll('.is-materials .rwb-f9-kv-row')].map(row => row.textContent);
+      assert.deepEqual(rows.filter(s => s.startsWith('行情来源')), provider ? ['行情来源国金研究'] : []);
+      for (const label of ['官方代码03101.00', '指数区域跨市场', '指数版本价格']) assert.ok(rows.includes(label), label);
     }
   });
 });

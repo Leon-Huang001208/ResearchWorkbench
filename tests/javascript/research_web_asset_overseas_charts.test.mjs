@@ -206,9 +206,9 @@ test('index materials read Web page boundaries and stop at a degraded sample', a
 
 test('cold identity-only index routes resolve their exact directory name without navigation', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  for (const asset of ['HSI03101V00.HSID', 'HSI99999V00.HI', 'XNDX.GI']) {
+  for (const asset of ['HSI01045V00.HSID', 'HSI99999V00.HI', 'XNDX.GI']) {
     let calls = 0;
-    const item = { asset, asset_type: 'index', name: 'Exact name', official_code: '03101.00',
+    const item = { asset, asset_type: 'index', name: 'Exact name', official_code: '01045.00',
       region_id: 'cross', index_type: 'PI', directory_only: true, provider: 'hang_seng_indexes' };
     const hub = createAssetDataHubController({ api: { searchAssets: async () => {
       calls++;
@@ -305,7 +305,7 @@ test('regional Hang Seng keys stay directory-only across F5, F9, watchlist and o
   const { marketTagForSymbol } = await import('../../app/research_web/ui/global-quick-search.mjs');
   const calls = [];
   for (const [code, region, version, label] of [
-    ['01041.00', 'cross', 'PI', '跨市场 · 价格'],
+    ['01045.00', 'cross', 'PI', '跨市场 · 价格'],
     ['13101.00', 'cross', 'TRI_Grs', '跨市场 · 全收益'],
     ['23110.00', 'overseas', 'TRI_Net', '海外 · 净全收益'],
   ]) {
@@ -1075,8 +1075,12 @@ const hsiPrices = {
   '02096': 'HSTECH2L', '02284': 'HSBIO2L', '02285': 'HSBIOS', '02286': 'HSB2SI', '02287': 'HSB2LT',
   '02223': 'HSITI', '02238': 'HSSEHDE', '02288': 'HSCEISC', '02289': 'HSTECHSC',
 };
-for (const [id, code] of Object.entries(hsiPrices)) {
-  const legacy = `HSI${id}V00.HI`, canonical = `${code}.HI`;
+const regionalPrices = {
+  '03101': 'HSUST', '03102': 'HSUSB', '02162': 'SCCEA',
+  '02094': 'HSSSHTS', '03100': 'HSCNE', '01041': 'AHXAH',
+};
+for (const [id, code] of Object.entries({ ...hsiPrices, ...regionalPrices })) {
+  const legacy = `HSI${id}V00.${id in regionalPrices ? 'HSID' : 'HI'}`, canonical = `${code}.HI`;
   test(`HSI ${id} routes prices, materials and previews through one verified identity`, async () => {
     const { watchlistNavigationSymbol, watchlistEditKey } = await import('../../app/research_web/ui/asset-datahub.mjs');
     const item = { asset: legacy, asset_type: 'index' };
@@ -1106,12 +1110,37 @@ for (const [id, code] of Object.entries(hsiPrices)) {
     assert.equal(hub.state.symbol, canonical);
     assert.equal(hub.state.data.klineRows.length, 1);
     assert.equal(hub.state.data.indexMembers.length, 1);
+    if (id in regionalPrices) {
+      assert.equal(hub.state.data.profile.directoryLabel, `跨市场 · 价格 · ${id}.00`);
+      assert.equal(hub.state.data.profile.directoryDetails.指数版本, '价格');
+      assert.equal(watchlistNavigationSymbol({ ...item, asset: `HSI${id}V00.HI` }), `HSI${id}V00.HI`);
+    }
     for (const tool of ['get_index_kline', 'get_index_profile', 'get_index_constituents']) {
       assert.ok(calls.some(([path]) => path.includes(tool)), tool);
     }
     assert.ok(calls.every(([, index]) => index === canonical));
   });
 }
+
+test('regional 1095-day history reports incomplete data without exposing upstream errors', async () => {
+  for (const [reason, message] of [
+    ['missing_required_number', '指数日线数据不完整，暂无法显示'],
+    ['gjresearch_index_ambiguous', '无法核实指数身份，暂无法显示日线'],
+    ['upstream_internal_detail', '指数日线读取失败，请稍后重试'],
+  ]) {
+    const requests = [];
+    const hub = createAssetDataHubController({ api: { request: async (path, { body }) => {
+      if (path.includes('get_index_quote')) return { data_success: true, rows: [{ asset: 'HSUST.HI', price: 6506.12 }] };
+      if (path.includes('get_index_kline')) requests.push(body.arguments);
+      return { status: 'failed', data_success: false, limitations: [reason], rows: [] };
+    } } });
+    await hub.activate({ asset: 'HSI03101V00.HSID', assetType: 'index' });
+    assert.equal(Date.parse(requests[0].end_date) - Date.parse(requests[0].start_date), 1095 * 86400000);
+    assert.equal(hub.state.data.errors.kline, message);
+    assert.equal(hub.state.data.quote.price, 6506.12);
+    assert.deepEqual(hub.state.data.klineRows, []);
+  }
+});
 
 test('HSI F9 checks both directions, preserves edit keys and refuses ambiguous or stale removals', async () => {
   const { assetWorkspaceModel } = await import('../../app/research_web/ui/shell-bridge.mjs');

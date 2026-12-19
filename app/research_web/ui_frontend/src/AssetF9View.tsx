@@ -2223,7 +2223,7 @@ export function AssetF9View({
 
       if (type !== 'stock') {
         const q = dh.quote || {};
-        const b = type === 'index' && dh.symbol?.endsWith('.HSID')
+        const b = type === 'index' && (dh.profile?.directoryDetails || dh.symbol?.endsWith('.HSID'))
           ? dh.profile?.directoryDetails || {}
           : dh.bondInfo || dh.profile || {};
         const klineRows = Array.isArray(dh.klineRows) ? dh.klineRows : [];

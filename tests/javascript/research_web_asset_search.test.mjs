@@ -118,7 +118,7 @@ test('multi-asset search shows 最近浏览 when opened empty, records selection
 });
 
 test('regional index selection and recent history keep the directory suffix out of exchange', async () => {
-  const item = { asset: 'HSI03101V00.HSID', asset_type: 'index', name: 'HSUST' };
+  const item = { asset: 'HSI01045V00.HSID', asset_type: 'index', name: 'HSC50' };
   const selected = [];
   const store = new Map();
   const c = createAssetSearchController({
@@ -128,7 +128,7 @@ test('regional index selection and recent history keep the directory suffix out 
     multiAsset: true,
     onSelect: candidate => selected.push(candidate),
   });
-  await c.search('HSUST');
+  await c.search('HSC50');
   c.key('Enter');
   await c.search('');
   assert.equal(c.openRecent(), true);
@@ -140,9 +140,9 @@ test('regional index selection and recent history keep the directory suffix out 
 
 test('React candidates preserve the listing exchange only on listed assets', async () => {
   const { marketLabel, rankCandidates } = await import('../../app/research_web/ui_frontend/src/asset-candidates.ts');
-  const item = { asset: 'HSI03101V00.HSID', asset_type: 'index', name: 'HSUST' };
+  const item = { asset: 'HSI01045V00.HSID', asset_type: 'index', name: 'HSC50' };
   const stock = { asset: '00700.HK', asset_type: 'stock', name: '腾讯控股' };
-  const [index, listed] = rankCandidates('HSUST', [stock, item], 2);
+  const [index, listed] = rankCandidates('HSC50', [stock, item], 2);
   assert.equal(index.exchange, '');
   assert.equal(marketLabel(index), '恒生目录');
   assert.equal(listed.exchange, 'HK');

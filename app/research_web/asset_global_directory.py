@@ -12,7 +12,7 @@ from .asset_directory import AssetDirectory, pinyin_abbr, ranked_hits
 from .asset_gj_directory import SOURCE, SYMBOL, TABLES, GJDirectory, _revision
 from .asset_hsi_regions import REGIONAL
 from .asset_official_indices import KNOWN, OfficialIndices
-from .datahub.overseas_index_identity import HSI_PRICE_CODES
+from .datahub.overseas_index_identity import HSI_PRICE_CODES, REGIONAL_ASSETS, REGIONAL_PRICES
 from .datahub.providers import Result
 from .market_indices import public_catalog
 from .tenant_policy import local_data_bridge_required
@@ -97,6 +97,8 @@ def _selected(query, market, asset_type):
         "US": "US",
         "GI": "US",
     }.get(suffix)
+    if query.strip().upper() in REGIONAL_ASSETS and market == "US":
+        forced = "US"
     if forced and market not in ("ALL", forced):
         raise ValueError("asset_search_market_conflict")
     target = forced or market
@@ -118,7 +120,8 @@ def _official_keys(selected, query):
     for market in ("HK", "US"):
         if market + ".index" in selected:
             yield market + ".official"
-    if not query.strip().upper().endswith((".HI", ".GI")) and any(
+    text = query.strip().upper()
+    if (text in REGIONAL_ASSETS or not text.endswith((".HI", ".GI"))) and any(
         k in ("HK.index", "US.index") or k.startswith("HS.") for k in selected
     ):
         yield "HS.official"
@@ -152,7 +155,10 @@ def _merge(query, limit, selected, snapshots):
         if row["market"] + ".index" in selected
     }
     # Seed from the exact native identity first, regardless of publisher refresh order.
-    prices = {symbol: (code, native) for code, (symbol, native) in HSI_PRICE_CODES.items()}
+    prices = {
+        symbol: (code, native)
+        for code, (symbol, native) in (HSI_PRICE_CODES | REGIONAL_PRICES).items()
+    }
     for row in snapshots.get("HK.index", {}).get("items", []):
         symbol = row["code"]
         if symbol not in prices:
@@ -169,6 +175,19 @@ def _merge(query, limit, selected, snapshots):
             or row.get("expire_date")
         ):
             log.warning("gj_index_identity_mismatch", market="HK")
+            continue
+        if code in REGIONAL_PRICES:
+            entry = REGIONAL[code]
+            legacy = "HSI" + code.replace(".", "V") + ".HSID"
+            indices["HK", symbol] = dict(
+                row,
+                official_code=code,
+                index_type="PI",
+                directory_only=False,
+                region_id=entry.region,
+                search_markets=list(entry.markets),
+                aliases=[*row["aliases"], code, legacy, entry.name],
+            )
             continue
         indices["HK", symbol] = dict(
             row,
@@ -197,6 +216,17 @@ def _merge(query, limit, selected, snapshots):
                 market = known["market"]
                 code = known.get("official_code")
                 provider = "hang_seng_indexes" if market == "HK" else "nasdaq_directory"
+                if key == "HS.official" and code in REGIONAL_PRICES:
+                    if (
+                        row.get("provider") == "hang_seng_indexes"
+                        and row.get("official_code") == code
+                        and row.get("index_type") == "PI"
+                        and row.get("region_id") == REGIONAL[code].region
+                    ):
+                        known["aliases"] = list(
+                            dict.fromkeys([*known["aliases"], *row["aliases"], row["name"]])
+                        )
+                    continue
                 if (
                     not code
                     or key != f"{market}.official"

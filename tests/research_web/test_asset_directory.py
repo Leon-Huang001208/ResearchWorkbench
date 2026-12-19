@@ -941,7 +941,9 @@ async def test_regional_index_search(account):
         asset = "HSI" + code.replace(".", "V") + ".HSID"
         row = directory.search(asset)["items"][0]
         assert row["official_code"] == code and row["index_type"] == version
-        assert row["region_id"] == region and row["directory_only"]
+        assert row["region_id"] == region and row["directory_only"] == (code not in MAPPED)
+        canonical = MAPPED[code][0] + ".HI" if code in MAPPED else asset
+        assert row["asset"] == canonical
         assert not {"exchange", "provider_code", "currency", "source_symbol"}.intersection(row)
         for text in (short, code, row["name"]):
             assert directory.search(text, 1)["items"] == [row]
@@ -949,6 +951,10 @@ async def test_regional_index_search(account):
             allowed = market == "ALL" or market in markets
             assert row["search_markets"] == list(markets)
             assert directory.search(asset, market=market)["items"] == ([row] if allowed else [])
+            if code in MAPPED:
+                assert directory.search(canonical, market=market)["items"] == (
+                    [row] if allowed else []
+                )
         assert not directory.search(code, market="CN", asset_type="index")["items"]
     params = {"market": "ALL", "query": "HSUST", "asset_type": "index"}
     query = BusinessQuery(capability="search_assets", source=gj.SOURCE, parameters=params)
@@ -959,6 +965,80 @@ async def test_regional_index_search(account):
     denied = await search_gj_assets(query, connections=conn)
     assert not denied.rows and denied.limitations == ["asset_directory_unauthorized"]
     await directory.close()
+
+
+MAPPED = {
+    "03101.00": ("HSUST", "hiHSUST"),
+    "03102.00": ("HSUSB", "hiHSUSB"),
+    "02094.00": ("HSSSHTS", "hiHSSSHTS"),
+    "02162.00": ("SCCEA", "hiSCCEA"),
+    "03100.00": ("HSCNE", "hiHSCNE"),
+    "01041.00": ("AHXAH", "hiAHXAH"),
+}
+
+
+def test_regional_price_sources():
+    from app.research_web.asset_global_directory import _merge
+    from app.research_web.datahub.overseas_indices import gj_index_code
+    from app.research_web.datahub.providers import ProviderError
+    from app.research_web.datahub.task_contracts import business_query
+
+    official = {
+        "HS.official": {"items": parse_directory("HS", _official_sample("HS")), "status": "ready"}
+    }
+    for code, (symbol, native) in MAPPED.items():
+        canonical = symbol + ".HI"
+        _, query = business_query(
+            "search_assets",
+            {"request_id": "r", "asset_type": "index", "market": "US", "query": canonical},
+        )
+        assert query.source == gj.SOURCE
+        raw = {
+            "SYMBOL_CODE": symbol,
+            "INDEX_CODE": native,
+            "INCOME_PROCESSING_METHOD": 651001001,
+            "PUBLISHER": "恒生指数有限公司",
+            "EXPIRE_DATE": None,
+        }
+        assert gj_index_code(canonical, [raw]) == gj_index_code(native, [raw]) == native
+        for rows in (
+            [],
+            [raw, raw],
+            [dict(raw, SYMBOL_CODE="OTHER")],
+            [dict(raw, INDEX_CODE=native + "N")],
+            [dict(raw, INCOME_PROCESSING_METHOD="651001002")],
+            [dict(raw, EXPIRE_DATE="20261201")],
+            [dict(raw, PUBLISHER="OTHER")],
+        ):
+            with pytest.raises(ProviderError):
+                gj_index_code(canonical, rows)
+        row = {
+            "asset": canonical,
+            "code": symbol,
+            "market": "HK",
+            "asset_type": "index",
+            "provider": gj.SOURCE,
+            "provider_code": native,
+            "publisher": raw["PUBLISHER"],
+            "return_basis_code": "651001001",
+            "aliases": [native],
+            "name": "价格" + symbol,
+            "pinyin_abbr": "",
+            "directory_only": True,
+        }
+        vendor = {"HK.index": {"items": [row], "status": "ready"}}
+        legacy = "HSI" + code.replace(".", "V") + ".HSID"
+        for sources in (vendor, {**official, **vendor}, {**vendor, **official}):
+            for text in (canonical, legacy, code, REGIONAL[code].name, row["name"]):
+                hits = _merge(text, 10, ["HK.index"], sources)["items"]
+                assert [x["asset"] for x in hits].count(canonical) == 1
+                assert hits[0]["provider_code"] == native and not hits[0]["directory_only"]
+                assert hits[0]["index_type"] == "PI" and hits[0]["search_markets"] == list(
+                    REGIONAL[code].markets
+                )
+        row["provider_code"] += "N"
+        hits = _merge(canonical, 10, ["HK.index"], {**vendor, **official})["items"]
+        assert [x["provider"] for x in hits] == ["hang_seng_indexes"]
 
 
 def test_regional_contract_routes_only_search():

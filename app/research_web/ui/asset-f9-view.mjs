@@ -750,7 +750,7 @@ export function buildF9ViewModel(dh = {}, symbolFallback = '') {
       if (profile?.industry) profileRows.push({ label: '行业', value: profile.industry });
       if (dh?.financialsMeta?.provider) profileRows.push({ label: '财报来源', value: dh.financialsMeta.provider });
     }
-    if (market.provider) profileRows.push({ label: '行情来源', value: market.provider });
+    if (market.provider) profileRows.push({ label: '行情来源', value: profile?.directoryDetails && market.provider === 'ext_gjresearch' ? '国金研究' : market.provider });
     if (market.date) profileRows.push({ label: '行情日期', value: `${market.date} · ${market.zone}` });
   }
   if (isFundLike) {
@@ -1703,7 +1703,7 @@ export function renderF9SubTabMarkup(tabId, dh = {}, { finPeriod = 'all' } = {})
     }
     if (assetType !== 'stock') {
       const q = dh?.quote || {};
-      const b = assetType === 'index' && dh?.symbol?.endsWith('.HSID')
+      const b = assetType === 'index' && (dh?.profile?.directoryDetails || dh?.symbol?.endsWith('.HSID'))
         ? dh.profile?.directoryDetails || {}
         : dh?.bondInfo || dh?.profile || {};
       const rows = [

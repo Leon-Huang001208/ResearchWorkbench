@@ -15,7 +15,7 @@ from core.observability import get_logger
 
 from .asset_directory import AssetDirectory
 from .asset_hsi_regions import REGIONAL
-from .datahub.overseas_index_identity import HSI_PRICE_CODES, nasdaq_classic_rows
+from .datahub.overseas_index_identity import HSI_PRICE_CODES, REGIONAL_PRICES, nasdaq_classic_rows
 from .tenant_policy import local_data_bridge_required
 
 URLS = {
@@ -54,20 +54,22 @@ def _regional_items(data):
         ):
             rejected.add(family)
             continue
+        legacy = "HSI" + code.replace(".", "V") + ".HSID"
+        mapped = code in REGIONAL_PRICES and version == "PI" and REGIONAL_PRICES[code][0] == short
         items[code] = {
-            "asset": "HSI" + code.replace(".", "V") + ".HSID",
+            "asset": short + ".HI" if mapped else legacy,
             "asset_type": "index",
             "provider": "hang_seng_indexes",
             "code": code,
             "official_code": code,
             "name": name.strip(),
-            "aliases": [short],
+            "aliases": [short, legacy] if mapped else [short],
             "pinyin_abbr": "",
             "index_type": version,
             "region_id": region,
             "market": region.upper(),
             "search_markets": list(markets),
-            "directory_only": True,
+            "directory_only": not mapped,
         }
     rejected.update(REGIONAL[code].family for code in REGIONAL.keys() - items.keys())
     if rejected:

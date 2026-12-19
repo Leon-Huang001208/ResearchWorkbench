@@ -1,6 +1,6 @@
 # Research Web DataHub
 
-`search_assets` 沿用港美目录授权。恒生跨市场及海外目录在 HK、US、ALL 分别有 107、33、110 版，重合的 30 版只计一次。若系列缺版或身份变更，受影响的入口会在 `limitations` 返回 `HS.official:partial`。例如 `query=03101.00, asset_type=index, market=ALL` 返回恒生港美科技价格版，`asset=HSI03101V00.HSID`。用 `region_id` 读取原始地区，`search_markets` 仅标注检索入口。`.HSID` 仅供[目录检索](overseas-indices.md#恒生跨市场及海外目录)，指数行情、K 线、档案和成分工具拒绝该标识。
+`search_assets` 沿用港美目录授权。恒生跨市场及海外目录在 HK、US、ALL 分别有 107、33、110 版，重合的 30 版只计一次。若系列缺版或身份变更，受影响的入口会在 `limitations` 返回 `HS.official:partial`。例如 `query=03101.00, asset_type=index, market=ALL` 返回恒生港美科技价格版，`asset=HSUST.HI`，保留 `HSI03101V00.HSID` 搜索别名。六项已核验价格版使用各自的 `.HI` 短码查询国金，另 104 版保留目录身份。用 `region_id` 读取原始地区，`search_markets` 仅标注检索入口。`.HSID` 仅供[目录检索](overseas-indices.md#恒生跨市场及海外目录)，指数行情、K 线、档案和成分工具拒绝该标识。
 
 [十三项恒生价格指数](overseas-indices.md#恒生价格指数别名)的官方旧标识和短码可查询国金基本资料、日线、收盘报价及当前成分。实际返回依授权及源端覆盖而定，不扩大历史成分或权重权限。
 

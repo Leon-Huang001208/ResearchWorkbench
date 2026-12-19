@@ -79,7 +79,22 @@
 
 `cross` 有 107 项，`overseas` 有 3 项。按版本分为价格 42、全收益 34、净全收益 34。HSCNE 两个收益版的系列字段为 `dummy`，其余收益版为 `totalreturn`，均不作为通用别名。`03105.00` 依[现行月报](https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/content/gcs/download?resource=%2Fpublic-website%2Fwebapp%2Ffactsheets%2Fen-hk%2Fhsusmc.pdf)保留 MegaCap，2026-12-29 生效的更名及范围调整须届时复核。四个港韩系列只在 HK 入口列出。
 
-`HK` 有 107 项，`US` 有 33 项，重合 30 项，`ALL` 排序和分页前只计 110 项，`CN` 不收录。入口依据成分上市范围，不能推断指数交易所、币种或时区。单独保留 `region_id` 和 `index_type`，不并入恒生香港 560 或 Nasdaq U.S. Classic 437。`.HSID` 是本项目内部目录后缀，例如 `HSI03101V00.HSID` 对应 `03101.00`。只支持身份搜索和个人自选。未确认行情或成分映射，不借用同名、价格版或同地区指数数据。
+`HK` 有 107 项，`US` 有 33 项，重合 30 项，`ALL` 排序和分页前只计 110 项，`CN` 不收录。入口依据成分上市范围，不能推断指数交易所、币种或时区。单独保留 `region_id` 和 `index_type`，不并入恒生香港 560 或 Nasdaq U.S. Classic 437。`.HSID` 是本项目内部目录后缀，例如 `HSI03101V00.HSID` 对应 `03101.00`。下列六项 PI 使用国金短码，保留原 `.HSID` 搜索、深链和自选。另 104 版仍限目录与自选，收益版本不可借用价格版。`03101.00` 价格版与 `13101.00` 全收益、`23101.00` 净全收益分别计数。`hiHSUSTN` 仅返回资料，不能据此合并净收益版。
+
+2026-12-19 复核国金 232 个唯一代码，188 个无到期日。按恒生英文名、月报 Bloomberg 代码、发布日期、基日、基点、币种及 2026-11-30 同日点位确认。每次请求须核对国金目录中唯一符号、原始代码、发行人恒生指数有限公司、收益方式 `651001001` 和未到期状态。币种来自日线。下表为 2026-12-19 核验记录，当前成分数按来源返回，未证明成分的市场覆盖、权重、历史有效性或实时能力。
+
+| 官方代码 | 业务键 | 国金代码 | 币种 | 12 月 18 日收盘 | 当前成分 |
+| --- | --- | --- | --- | ---: | ---: |
+| 03101.00 | HSUST.HI | hiHSUST | HKD | 6506.12 | 53 |
+| 03102.00 | HSUSB.HI | hiHSUSB | HKD | 11095.35 | 40 |
+| 02162.00 | SCCEA.HI | hiSCCEA | CNY | 3275.66 | 80 |
+| 02094.00 | HSSSHTS.HI | hiHSSSHTS | CNY | 10235.02 | 52 |
+| 03100.00 | HSCNE.HI | hiHSCNE | CNY | 缺行 | 125 |
+| 01041.00 | AHXAH.HI | hiAHXAH | USD | 2715.61 | 326 |
+
+六项资料均返回。五项有 11 月 30 日至 12 月 18 日的 15 条日线。核验时 `HSCNE.HI` 日线缺开盘价，收盘报价与日线工具均拒绝，12 月 17 日源表收盘 4247.85 不应标为 18 日。
+
+2023-12-20 至 2026-12-19 的 1095 天首屏另行核对。HSUST、HSUSB 各 766 行，各缺 333 个开盘价和 322 组高低价。HSCNE 共 778 行，缺 752 个开盘价和 331 组高低价。SCCEA、HSSSHTS、AHXAH 分别有 759、759、733 条完整日线。短窗口通过不能证明长历史有四价，缺项不可补造。
 
 ## 工作树目录与行情复核
 
@@ -87,13 +102,13 @@
 
 指数详情与 F9 的「今年来」使用上年 12 月 25 至 31 日最后一条可用收盘记录，缺失则不显示。52 周高低取行情日往前 364 天的区间，并计入当日报价高低。近一年最大回撤取上一年同日之后的日线。两项各自要求有覆盖起点的历史、区间内至少 220 个不同日期的有效收盘、相邻记录与区间边界无超过 14 天的空档。这是前端识别稀疏历史的近似条件，不能证明交易日逐日齐全。
 
-`COMP` 沿用 `NASDAQ`，`NDX.GI` 单列。搜索结果、资产链接、缓存和新自选均使用 `NDX.GI`。旧链接和旧自选指数记录中的 `NDX`、`US.NDX` 指向同一指数，按组去重，删除时匹配旧代码。`NDX.US` 股票与 `XNDX.GI` 全收益指数独立。未映射的恒生版本用 `HSI` 加将小数点换为 `V` 的官方代码，再加 `.HI`。2026-12-10 至 16 日经 `get_index_kline` 构造、Broker 选源和 Provider 读取，`HSI`、`HSCEI`、`HSTECH`、`NASDAQ`、`SP500`、`DJI` 在 `global_indices` 各返回 5 行。裸 `NDX` 参数校验失败，不能套用综合指数行情。
+`COMP` 沿用 `NASDAQ`，`NDX.GI` 单列。搜索结果、资产链接、缓存和新自选均使用 `NDX.GI`。旧链接和旧自选指数记录中的 `NDX`、`US.NDX` 指向同一指数，按组去重，删除时匹配旧代码。`NDX.US` 股票与 `XNDX.GI` 全收益指数独立。未映射的恒生香港组版本用 `HSI` 加将小数点换为 `V` 的官方代码，再加 `.HI`。2026-12-10 至 16 日经 `get_index_kline` 构造、Broker 选源和 Provider 读取，`HSI`、`HSCEI`、`HSTECH`、`NASDAQ`、`SP500`、`DJI` 在 `global_indices` 各返回 5 行。裸 `NDX` 参数校验失败，不能套用综合指数行情。
 
 ## 国金实测
 
 `data.catalog(kind=table,limit=500)` 返回 321 表，命中下述三张港指表，未发现 `us_eq_idx` 对应表。经 `data.table_detail` 查字段和索引。`data.query` 用 `query_type=table`、显式 `fields`、`filters`（field/operator/value）、`batch_size` 和 `limit`。通用 Provider 对星号仅展开前 15 列，会遗漏退市日与机构。日线无筛选读取失败，改用索引条件成功。
 
-- `hk_eq_idx_description` 由 `gj_index_catalog_args()` 指定 `INDEX_CODE SYMBOL_CODE SYMBOL_NAME COMP_NAME INDEX_NAME_EN LIST_DATE EXPIRE_DATE PUBLISHER INDEX_BASEPER INDEX_BASEPT WEIGHT_TYPE INCOME_PROCESSING_METHOD UPDATE_TIME`。230 个不同源代码，44 个有到期日且名称含退市，186 个无到期日。`UPDATE_STATUS` 不能代替退市判断。`h20437` 对应 `csih20437`，禁止统一拼 `hi`。保留退市历史和收益方式原值。
+- `hk_eq_idx_description` 由 `gj_index_catalog_args()` 指定 `INDEX_CODE SYMBOL_CODE SYMBOL_NAME COMP_NAME INDEX_NAME_EN LIST_DATE EXPIRE_DATE PUBLISHER INDEX_BASEPER INDEX_BASEPT WEIGHT_TYPE INCOME_PROCESSING_METHOD UPDATE_TIME`。早期快照有 230 个不同源代码，44 个有到期日且名称含退市，186 个无到期日。`UPDATE_STATUS` 不能代替退市判断。`h20437` 对应 `csih20437`，禁止统一拼 `hi`。保留退市历史和收益方式原值。
 - `hk_eq_idx_daily_price` 按 `INDEX_CODE` 和 `TRADE_DATE`（YYYYMMDD，gte/lte）取 `CURRENCY_CODE PRE_CLOSE OPEN HIGH LOW CLOSE PRICE_CHANGE PRICE_PCTCHANGE VOLUME AMOUNT UPDATE_TIME`。金额、成交量单位未验证。单独过滤 `TRADE_DATE eq 20261216`，上限 3000，实得 558 个不同代码。基本资料交集 55（恒生 37，港交所 18），日线独有 503。无到期日却缺当日日线 131（万得 67、中证 51、恒生 9、国金 2、工银国际和中信各 1）。港交所独有日线含 `hkHKEXT100` 及相关版本，暂不据此推断名称。仅用 `INDEX_CODE` 做集合差，单日缺行不等于停编。
 - `hk_eq_idx_index_constituent` 按 `INDEX_CODE` 取 `CON_STOCK_CODE CON_IN_DATE CON_OUT_DATE CSIGN UPDATE_TIME`。另有 `UID UPDATE_STATUS`，没有权重或证券名称列。当前成分加 `CSIGN eq "1"`，保留已公告的未来退出日，如 `hiHSCI` 中 `hk1788` 的 `20270106`。调整视图返回原始进出区间，未验证历史时点可见性。
 

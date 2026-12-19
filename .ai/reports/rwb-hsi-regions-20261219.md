@@ -6,4 +6,6 @@ macOS Web 功能开发。范围及依据见[42 个系列编码表](../../docs/ov
 <!-- architecture-review {"group":"workbench","structure":"unchanged","reason":"已有账号内目录共享恒生下载并独立校验和筛选，不增加持久化或外部接口。","diagrams":[]} -->
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"复用现有 F5、F9 和自选，按目录身份显示真实地区与版本，屏蔽行情缓存。","diagrams":[]} -->
 
+110 版中仅 6 个已独立核验的价格版使用国金短码，每次取数验证原始身份。保留 `.HSID` 深链和自选原键，其他 104 版不发起行情查询。HSCNE 缺开盘价的处理独立验收。
+
 离线复现批量报价及档案误转行情源，增加选源前拒绝和回归校验。受管本地测试覆盖入口、去重、授权、上游异常、单次下载、自选与查询路由。前端控制器检查 F5/F9、预览及基准叠加。跨平台与远端 CI 另行验收。

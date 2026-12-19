@@ -32,6 +32,7 @@ from .domains import (
     domain_of,
     validate_domains,
 )
+from .overseas_index_identity import REGIONAL_ASSETS
 from .providers import ProviderError, cn_stock_identity
 from .public_data import public_data_query
 
@@ -211,7 +212,10 @@ class SearchAssets(TaskArguments):
         has_pool = self.exchange is not None or self.board is not None
         if has_pool and (self.market not in {"CN", "ALL"} or self.asset_type == "index"):
             raise ValueError("invalid_stock_pool")
-        market = _asset_market((self.query or "").strip().upper())
+        symbol = (self.query or "").strip().upper()
+        market = (
+            "US" if self.market == "US" and symbol in REGIONAL_ASSETS else _asset_market(symbol)
+        )
         if market and (self.market not in {market, "ALL"} or (has_pool and market != "CN")):
             raise ValueError("asset_market_mismatch")
         if not has_q and not has_pool:

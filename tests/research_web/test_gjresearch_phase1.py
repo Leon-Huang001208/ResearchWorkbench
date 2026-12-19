@@ -588,3 +588,31 @@ def test_verified_hsi_data_paths(legacy, symbol, use_legacy):
     assert calls[0]["filters"][0]["value"] == expected
     bars, _ = _query("market_bars", asset, [[row]], asset_type="index", **DATES)
     assert bars.rows[0]["close"] == 12
+
+
+def test_regional_prices_require_current_identity_before_daily_data():
+    asset = "HSUST.HI"
+    native = {
+        "INDEX_CODE": "hiHSUST",
+        "SYMBOL_CODE": "HSUST",
+        "SYMBOL_NAME": "恒生港美科技",
+        "PUBLISHER": "恒生指数有限公司",
+        "EXPIRE_DATE": None,
+        "INCOME_PROCESSING_METHOD": "651001001",
+    }
+    row = {
+        "INDEX_CODE": "hiHSUST",
+        "TRADE_DATE": "20261216",
+        "OPEN": 10,
+        "HIGH": 15,
+        "LOW": 8,
+        "CLOSE": 12,
+        "CURRENCY_CODE": "HKD",
+    }
+    bars, calls = _query("market_bars", asset, [[native], [row]], asset_type="index", **DATES)
+    assert [c["table"] for c in calls] == ["hk_eq_idx_description", "hk_eq_idx_daily_price"]
+    assert calls[-1]["filters"][0]["value"] == "hiHSUST"
+    assert bars.rows[0]["close"] == 12 and bars.rows[0]["asset"] == asset
+    bad = dict(native, INDEX_CODE="hiHSUSTN")
+    bars, calls = _query("market_bars", asset, [[bad]], asset_type="index", **DATES)
+    assert len(calls) == 1 and bars.status == "failed" and not bars.rows

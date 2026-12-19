@@ -280,6 +280,8 @@ def test_personal_hk_watchlist_aliases(watchlist_client, initial, action, values
     "old,current",
     [
         ("HSI02033V00.HI", "HSHYLV.HI"),
+        ("HSI03101V00.HSID", "HSUST.HI"),
+        ("HSI01041V00.HSID", "AHXAH.HI"),
         ("HSI02289V00.HI", "HSTECHSC.HI"),
         ("HSI02287V00.HI", "HSB2LT.HI"),
     ],

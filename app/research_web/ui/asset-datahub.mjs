@@ -207,8 +207,13 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
   }));
 }
 
-// Only verified price indices from overseas_indices.HSI_PRICE_CODES have quote aliases.
+// Mirrors REGIONAL_PRICES. Only these regional price versions have GJ quote aliases.
+const regionalPrices = new Map([
+  ['HSUST.HI', '03101.00'], ['HSUSB.HI', '03102.00'], ['SCCEA.HI', '02162.00'],
+  ['HSSSHTS.HI', '02094.00'], ['HSCNE.HI', '03100.00'], ['AHXAH.HI', '01041.00'],
+]);
 const hsiPriceAliases = new Map([
+  ...[...regionalPrices].map(([asset, code]) => [`HSI${code.replace('.', 'V')}.HSID`, asset]),
   ['HSI02033V00.HI', 'HSHYLV.HI'], ['HSI02053V00.HI', 'HSMCHYI.HI'],
   ['HSI02055V00.HI', 'HSSCHKY.HI'], ['HSI02222V00.HI', 'HSIT.HI'],
   ['HSI02223V00.HI', 'HSITI.HI'], ['HSI02238V00.HI', 'HSSEHDE.HI'],
@@ -395,6 +400,18 @@ function indexMemberPage(result) {
   const more = raw?.provider_metadata?.has_more ?? raw?.metadata?.has_more
     ?? (complete == null ? rows.length === 500 : !complete);
   return { rows, incomplete, more: !incomplete && more };
+}
+
+function regionalHistoryMessage(res) {
+  const flags = new Set(Array.isArray(res.raw?.limitations) ? res.raw.limitations : []);
+  flags.add(res.limitation);
+  if (flags.has('missing_required_number')) return '指数日线数据不完整，暂无法显示';
+  if (flags.has('gjresearch_index_unknown') || flags.has('gjresearch_index_ambiguous')) {
+    return '无法核实指数身份，暂无法显示日线';
+  }
+  if (res.status === 'empty' || res.ok) return '暂无指数日线行情';
+  const message = overseasReportMessage(res, '暂无指数日线行情');
+  return message === '数据请求失败，请稍后重试' ? '指数日线读取失败，请稍后重试' : message;
 }
 
 function overseasReportMessage(res, emptyText) {
@@ -1551,6 +1568,12 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
     const today = daysAgoYmd(0);
     const identityOnly = isIdentityOnlyIndex(symbol);
     if (isRegionalIndex(symbol)) entry.profile = null;
+    const regionalCode = regionalPrices.get(symbol);
+    if (regionalCode) {
+      entry.profile = { ...entry.profile, official_code: regionalCode, region_id: 'cross', index_type: 'PI',
+        directoryDetails: { 官方代码: regionalCode, 指数区域: '跨市场', 指数版本: '价格' },
+        directoryLabel: `跨市场 · 价格 · ${regionalCode}` };
+    }
     if (identityOnly || isDirectoryIndex(symbol)) {
       try {
         const match = await lookupIndexIdentity(symbol, { identityOnly, signal, ticket });
@@ -1567,7 +1590,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
               directoryLabel: `${region} · ${version} · ${match.official_code}`,
             };
           }
-        } else if (match) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
+        } else if (match && (!regionalCode || (match.asset === symbol && match.official_code === regionalCode
+          && match.region_id === 'cross' && match.index_type === 'PI'
+          && ['hang_seng_indexes', 'ext_gjresearch'].includes(match.provider)))) entry.profile = { ...entry.profile, SECURITY_NAME_ABBR: match.name, TRADE_MARKET: match.market, official_code: match.official_code, ...indexRetirement(match) };
       } catch (err) {
         if (ticket !== generation || signal?.aborted) return;
         safeLog('asset_index_directory_failed', { status: err?.code || 'failed' });
@@ -1645,12 +1670,13 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
             entry.klineMeta = meta;
             delete entry.errors.kline;
           } else {
-            markHistoryFailure(retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
+            markHistoryFailure(regionalCode ? regionalHistoryMessage(res)
+              : retryStart || (hsiOhlcStarts.has(symbol) && res.limitation === 'missing_required_number')
               ? '指数日线数据不完整，暂无法显示' : res.limitation || '暂无指数日线行情');
           }
         } catch (err) {
           if (!isCurrent()) return;
-          markHistoryFailure(retryStart ? '指数日线读取失败' : err?.message || '指数日线读取失败');
+          markHistoryFailure(retryStart || regionalCode ? '指数日线读取失败' : err?.message || '指数日线读取失败');
           safeLog('asset_datahub_tool_failed', { tool: 'get_index_kline', status: err?.code || 'failed' });
         }
       })(),
