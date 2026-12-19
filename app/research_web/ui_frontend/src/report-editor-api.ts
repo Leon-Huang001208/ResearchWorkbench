@@ -268,6 +268,113 @@ export interface OfficeConflict {
   office: string;
 }
 
+export type ResearchDepthTier = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
+export type GapPolicyMode = 'existing_only' | 'fill_gaps_on_demand' | 'full_framework_refresh';
+export type CollaborationModeType = 'solo' | 'fixed_division' | 'lead_decides';
+export type CapabilityTierType = 'required' | 'recommended' | 'optional' | 'disabled';
+
+export interface CapabilityConstraintItem {
+  id: string;
+  name: string;
+  kind: 'skill' | 'tool' | 'framework';
+  tier: CapabilityTierType;
+  scope: 'report' | 'section';
+  section_id: string;
+  note: string;
+}
+
+export interface SectionDepthRuleItem {
+  section_id: string;
+  section_title: string;
+  depth: ResearchDepthTier;
+  gap_policy?: GapPolicyMode | null;
+  object_overrides?: Array<{ object_id: string; label: string; depth: ResearchDepthTier }>;
+}
+
+export interface SectionAssignmentItem {
+  section_id: string;
+  section_title: string;
+  institute_group: string;
+  institute_group_name?: string;
+  executor: string;
+  role: 'author' | 'co_researcher' | 'independent_reviewer';
+  independent_review: boolean;
+  notes: string;
+}
+
+export interface WorkflowOrchestrationConfig {
+  workflow_id: string;
+  default_depth: ResearchDepthTier;
+  gap_policy: GapPolicyMode;
+  section_depths: SectionDepthRuleItem[];
+  collaboration_mode: CollaborationModeType;
+  lead_agent: {
+    name: string;
+    connection_id: string;
+    institute_group: string;
+    institute_group_name?: string;
+  };
+  section_assignments: SectionAssignmentItem[];
+  capability_constraints: CapabilityConstraintItem[];
+  updated_at?: number | null;
+}
+
+export interface WorkflowOrchestrationResponse {
+  workflow_id: string;
+  config: WorkflowOrchestrationConfig;
+  depth_tiers: Array<{ id: ResearchDepthTier; label: string; description: string }>;
+  gap_policies: Array<{ id: GapPolicyMode; label: string }>;
+  collaboration_modes: Array<{ id: CollaborationModeType; label: string }>;
+  capability_tiers: Array<{ id: CapabilityTierType; label: string }>;
+  institute_groups: Array<{ id: string; name: string; division: string; description?: string }>;
+}
+
+export interface RunCollaborationItem {
+  id: string;
+  section_id: string;
+  section_title: string;
+  institute_group: string;
+  institute_group_name: string;
+  executor: string;
+  actual_executor: string;
+  role: 'research' | 'independent_review' | 'verification';
+  depth: ResearchDepthTier;
+  instruction: string;
+  status: 'pending' | 'running' | 'completed' | 'blocked' | 'cancelled';
+  skills_used: string[];
+  data_sources: string[];
+  evidence_summary: string;
+  conclusion: string;
+  divergences: Array<{
+    topic: string;
+    viewpoint_a: string;
+    viewpoint_b: string;
+    resolved: boolean;
+    resolution_note: string;
+  }>;
+  missing_sources: string[];
+  affected_objects: Array<{ object_id: string; label: string; reason: string }>;
+  preserved_other_sections: boolean;
+  requested_at: number;
+  updated_at: number;
+}
+
+export interface RunCollaborationsResponse {
+  run_id: string;
+  workflow_id: string;
+  elevated_depths: Record<string, ResearchDepthTier>;
+  items: RunCollaborationItem[];
+  summary: {
+    total: number;
+    completed: number;
+    blocked: number;
+    unresolved_divergences: number;
+    affected_objects: number;
+  };
+  institute_groups: Array<{ id: string; name: string; division: string }>;
+  depth_tiers: Array<{ id: ResearchDepthTier; label: string; description: string }>;
+}
+
 export function hasOfficeChangesSince(revisions: Revision[], base: string) {
   const index = revisions.map(v => v.sha).lastIndexOf(base);
   return index < 0 || revisions.slice(index + 1).some(v => v.origin === 'office');

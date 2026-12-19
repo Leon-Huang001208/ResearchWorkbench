@@ -14762,6 +14762,12 @@ Functions:
 - `report_style_rules_create`
 - `report_style_rules_update`
 - `report_style_rules_delete`
+- `report_workflow_orchestration_get`
+- `report_workflow_orchestration_save`
+- `report_run_collaborations_list`
+- `report_run_collaborations_add`
+- `report_run_collaborations_update`
+- `report_run_save_as_workflow`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -15169,6 +15175,74 @@ Classes:
 Functions:
 - `_number`
 - `_coordinates`
+
+
+## `app/research_web/report_workflows/orchestration.py`
+
+Module docstring:
+> Phase 3A: Report orchestration, research depth (L0-L5), institute collaboration & workflow reuse.
+
+Imports:
+- `__future__`
+- `capabilities.institute`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `fastapi`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `ObjectDepthOverride`
+- `SectionDepthRule`
+- `LeadAgentConfig`
+  - methods: check_group
+- `SectionAssignment`
+  - methods: check_group
+- `CapabilityConstraint`
+  - methods: validate_scope
+- `OrchestrationConfigUpdate`
+  - methods: validate_no_capability_conflicts
+- `CollaborationDivergence`
+- `AffectedObjectGap`
+- `AddRunCollaborationRequest`
+  - methods: check_group
+- `UpdateRunCollaborationRequest`
+- `SaveRunAsWorkflowRequest`
+  - methods: validate_target
+
+Functions:
+- `_atomic_write_json`
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_manager`
+- `_data_dir`
+- `_require_workflow_exists`
+- `_validate_group_id`
+- `default_orchestration_config`
+- `_enrich_config`
+- `get_workflow_orchestration`
+- `save_workflow_orchestration`
+- `orchestration_summary_for_brief`
+  - Return orchestration config & run-level ad-hoc collaborations for Brief / Harness.
+- `render_orchestration_brief_lines`
+  - Render concise Markdown directives for external Harness agents.
+- `_ensure_run_orchestration`
+- `list_run_collaborations`
+- `add_run_collaboration`
+- `update_run_collaboration`
+- `save_run_as_workflow`
+  - Extract reusable workflow steps, division, skills, tools & formats from a run.
 
 
 ## `app/research_web/report_workflows/owner.py`

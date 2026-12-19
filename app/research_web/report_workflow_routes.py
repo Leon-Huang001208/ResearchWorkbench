@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .report_workflows import editor, smart_templates, smart_update
+from .report_workflows import editor, orchestration, smart_templates, smart_update
 from .report_workflows.models import (
     ReportWorkflowManifest,
     WorkflowError,
@@ -772,3 +772,61 @@ def report_style_rules_delete(
     request: Request,
 ):
     return smart_update.delete_style_rule(rule_id, request)
+
+
+WorkflowPathId = Annotated[str, Path(description="固定报告项目 ID")]
+RunPathId = Annotated[str, Path(description="报告期次运行 ID")]
+CollabPathId = Annotated[str, Path(description="期次章节协作任务 ID")]
+
+
+@router.get("/report-workflows/{workflow_id}/orchestration")
+def report_workflow_orchestration_get(
+    workflow_id: WorkflowPathId,
+    request: Request,
+):
+    return orchestration.get_workflow_orchestration(workflow_id, request)
+
+
+@router.put("/report-workflows/{workflow_id}/orchestration")
+def report_workflow_orchestration_save(
+    workflow_id: WorkflowPathId,
+    body: orchestration.OrchestrationConfigUpdate,
+    request: Request,
+):
+    return orchestration.save_workflow_orchestration(workflow_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/collaborations")
+def report_run_collaborations_list(
+    run_id: RunPathId,
+    request: Request,
+):
+    return orchestration.list_run_collaborations(run_id, request)
+
+
+@router.post("/report-runs/{run_id}/collaborations", status_code=201)
+def report_run_collaborations_add(
+    run_id: RunPathId,
+    body: orchestration.AddRunCollaborationRequest,
+    request: Request,
+):
+    return orchestration.add_run_collaboration(run_id, body, request)
+
+
+@router.patch("/report-runs/{run_id}/collaborations/{collab_id}")
+def report_run_collaborations_update(
+    run_id: RunPathId,
+    collab_id: CollabPathId,
+    body: orchestration.UpdateRunCollaborationRequest,
+    request: Request,
+):
+    return orchestration.update_run_collaboration(run_id, collab_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/save-as-workflow", status_code=201)
+def report_run_save_as_workflow(
+    run_id: RunPathId,
+    body: orchestration.SaveRunAsWorkflowRequest,
+    request: Request,
+):
+    return orchestration.save_run_as_workflow(run_id, body, request)

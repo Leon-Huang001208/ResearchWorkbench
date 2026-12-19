@@ -20,6 +20,8 @@ The project-level report workflow lives under `reporting/projects/` and connects
 
 `app/research_web/report_workflows/smart_update.py` 在智能模板上提供集中数据绑定与歧义确认（支持单元格/图表范围确认及图片图表「保留原图待关联」）、基于新期次 Excel 底稿的跨期智能更新（保留上期 `.docx` 原生排版、可编辑原生图表及未确认原图字节，按 `confirm_each`/`classified_default`/`auto` 权限控制更新并定位指标正负/方向反转影响的段落、标题与图表标题）、编辑器逐项采纳/忽略回写，以及账号隔离的写作风格与长期修改规则库（`report-templates/style-rules.json`；由修改对比提炼的建议默认为 `proposed`，须用户显式确认后才在后续期次及外部 Harness Agent 派单时生效）。
 
+`app/research_web/report_workflows/orchestration.py` 提供报告第三阶段（3A）自动生产编排能力：按报告/章节/对象配置 `L0`–`L5` 六档研究深度与默认「遇到缺口主动补查」策略、主笔按复杂度决策/固定分工/单 Agent 协作模式与 13 组研究所分工指派、Skill/工具/研究框架四档约束（必用/推荐/可选/禁用，同范围冲突返回 422）、执行中动态追加单章节研究所复核与提升研究深度（记录实际执行者、所用 Skill、数据源、未解决分歧及底稿暂不可读时的受影响数值且保留其余章节进度），以及「保存为生产流程」从成功期次提取可复用的固定报告 Workflow，并自动注入外部 Harness 任务单（`build_brief`）与局部改稿任务。
+
 `office_edits.py` 只改动涉及的 OOXML 部件。Excel 公式只读。同步比较本机来源版本、网页当前版本和本机文件，原生图表的位置、数值和文字分别处理。操作说明见[报告工作台和期次编辑](../research-web-ui.md#报告工作台和期次编辑)。
 
 ## Design Rules
