@@ -24,6 +24,7 @@ import io
 import json
 import logging
 import math
+import socket
 import time
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -347,6 +348,17 @@ def _fetch_bj_bars_tencent(symbol: str, start_date: str, end_date: str) -> list[
     return out
 
 
+def _baostock_reconnect(bs_mod: Any) -> bool:
+    """Safely drop and re-establish a BaoStock TCP session after timeout or batch rotation."""
+    try:
+        bs_mod.logout()
+    except Exception as exc:  # noqa: BLE001
+        log.debug("baostock_reconnect_logout_ignored error=%s", exc)
+    time.sleep(0.3)
+    lg = bs_mod.login()
+    return getattr(lg, "error_code", "1") == "0"
+
+
 def backfill_a_share_gap_dates(
     *,
     db_path: Path = DB_PATH,
@@ -355,6 +367,7 @@ def backfill_a_share_gap_dates(
     lookback_trading_days: int = 15,
     min_stock_count: int = 3000,
     include_adjust_factors: bool = True,
+    skip_existing: bool = True,
     max_stocks: int | None = None,
     batch_size: int = 200,
     symbols_override: Sequence[str] | None = None,
@@ -410,6 +423,23 @@ def backfill_a_share_gap_dates(
     if max_stocks is not None and max_stocks > 0:
         all_symbols = all_symbols[: int(max_stocks)]
 
+    if skip_existing and target_set and all_symbols:
+        placeholders = ",".join("?" for _ in target_set)
+        with connect_research(db_path=db_path, readonly=True) as conn:
+            already_complete = {
+                str(r[0])
+                for r in conn.execute(
+                    f"""
+                    SELECT symbol FROM bars_daily_raw
+                    WHERE asset_type = 'stock' AND trade_date IN ({placeholders})
+                    GROUP BY symbol
+                    HAVING COUNT(DISTINCT trade_date) >= ?
+                    """,
+                    (*sorted(target_set), len(target_set)),
+                ).fetchall()
+            }
+        all_symbols = [s for s in all_symbols if s not in already_complete]
+
     sh_sz_syms = [s for s in all_symbols if s.endswith((".SH", ".SZ"))]
     bj_syms = [s for s in all_symbols if s.endswith(".BJ")]
 
@@ -450,114 +480,141 @@ def backfill_a_share_gap_dates(
         else:
             import baostock as bs
 
-            lg = bs.login()
-            if getattr(lg, "error_code", "1") != "0":
-                errors.append(f"baostock_login:{getattr(lg, 'error_msg', 'failed')}")
-            else:
-                try:
-                    # Query factor start slightly before start_date to catch ex-div steps cleanly
-                    af_start = (date.fromisoformat(start_date) - timedelta(days=5)).isoformat()
-                    for idx, sym in enumerate(sh_sz_syms, 1):
-                        bs_code = to_bs_code(sym)
-                        if not bs_code:
-                            continue
-                        try:
-                            rs = bs.query_history_k_data_plus(
-                                bs_code,
-                                "date,code,open,high,low,close,preclose,volume,amount,turn,pctChg,peTTM,pbMRQ,psTTM,isST",
-                                start_date=start_date,
-                                end_date=end_date,
-                                frequency="d",
-                                adjustflag="3",
-                            )
-                            while rs.error_code == "0" and rs.next():
-                                rec = dict(zip(rs.fields, rs.get_row_data()))
-                                dt = str(rec.get("date") or "")[:10]
-                                if dt not in target_set:
-                                    continue
-                                o, h, lo, c = (
-                                    _f(rec.get("open")),
-                                    _f(rec.get("high")),
-                                    _f(rec.get("low")),
-                                    _f(rec.get("close")),
-                                )
-                                vol = _f(rec.get("volume"))
-                                amt = _f(rec.get("amount"))
-                                if o is None or h is None or lo is None or c is None or c <= 0:
-                                    continue
-                                if (vol is None or vol <= 0) and (amt is None or amt <= 0):
-                                    continue
-                                bar_buf.append(
-                                    (
-                                        sym,
-                                        dt,
-                                        "stock",
-                                        o,
-                                        max(h, o, c),
-                                        min(lo, o, c),
-                                        c,
-                                        _f(rec.get("preclose")),
-                                        vol,
-                                        amt,
-                                        _f(rec.get("turn")),
-                                        _f(rec.get("pctChg")),
-                                        _f(rec.get("peTTM")),
-                                        _f(rec.get("pbMRQ")),
-                                        _f(rec.get("psTTM")),
-                                        int(_f(rec.get("isST")) or 0),
-                                        dt,
-                                        "vendor_native",
-                                        "baostock_gap_backfill",
-                                        None,
-                                    )
-                                )
-                            if include_adjust_factors:
-                                rs_af = bs.query_adjust_factor(
-                                    code=bs_code,
-                                    start_date=af_start,
-                                    end_date=end_date,
-                                )
-                                while rs_af.error_code == "0" and rs_af.next():
-                                    af_rec = rs_af.get_row_data()
-                                    if len(af_rec) < 3:
-                                        continue
-                                    af_dt = str(af_rec[1] or "")[:10]
-                                    fore_af = _f(af_rec[2])
-                                    back_af = _f(af_rec[3]) if len(af_rec) > 3 else None
-                                    if not af_dt or fore_af is None or fore_af <= 0:
-                                        continue
-                                    cum_af = (
-                                        back_af
-                                        if (back_af is not None and back_af > 0)
-                                        else fore_af
-                                    )
-                                    factor_buf.append(
-                                        (
-                                            sym,
-                                            af_dt,
-                                            fore_af,
-                                            cum_af,
-                                            af_dt,
-                                            None,
-                                            None,
-                                            None,
-                                            "baostock_fore_v1",
-                                            af_dt,
-                                            "vendor_native",
-                                            "baostock",
-                                            None,
-                                        )
-                                    )
-                            stocks_done += 1
-                        except Exception as exc:  # noqa: BLE001
-                            errors.append(f"{sym}:{type(exc).__name__}")
-                        if idx % max(1, int(batch_size)) == 0:
-                            _flush(bar_buf, factor_buf)
-                finally:
+            prev_timeout = socket.getdefaulttimeout()
+            socket.setdefaulttimeout(15.0)
+            try:
+                lg = bs.login()
+                if getattr(lg, "error_code", "1") != "0":
+                    errors.append(f"baostock_login:{getattr(lg, 'error_msg', 'failed')}")
+                else:
                     try:
-                        bs.logout()
-                    except Exception as exc:  # noqa: BLE001
-                        log.debug("baostock_logout_ignored error=%s", exc)
+                        # Query factor start slightly before start_date to catch ex-div steps cleanly
+                        af_start = (date.fromisoformat(start_date) - timedelta(days=5)).isoformat()
+                        for idx, sym in enumerate(sh_sz_syms, 1):
+                            bs_code = to_bs_code(sym)
+                            if not bs_code:
+                                continue
+                            if idx > 1 and idx % 500 == 0:
+                                _baostock_reconnect(bs)
+                            for attempt in range(2):
+                                try:
+                                    rs = bs.query_history_k_data_plus(
+                                        bs_code,
+                                        "date,code,open,high,low,close,preclose,volume,amount,turn,pctChg,peTTM,pbMRQ,psTTM,isST",
+                                        start_date=start_date,
+                                        end_date=end_date,
+                                        frequency="d",
+                                        adjustflag="3",
+                                    )
+                                    if getattr(rs, "error_code", "1") != "0" and attempt == 0:
+                                        _baostock_reconnect(bs)
+                                        continue
+                                    while rs.error_code == "0" and rs.next():
+                                        rec = dict(zip(rs.fields, rs.get_row_data()))
+                                        dt = str(rec.get("date") or "")[:10]
+                                        if dt not in target_set:
+                                            continue
+                                        o, h, lo, c = (
+                                            _f(rec.get("open")),
+                                            _f(rec.get("high")),
+                                            _f(rec.get("low")),
+                                            _f(rec.get("close")),
+                                        )
+                                        vol = _f(rec.get("volume"))
+                                        amt = _f(rec.get("amount"))
+                                        if (
+                                            o is None
+                                            or h is None
+                                            or lo is None
+                                            or c is None
+                                            or c <= 0
+                                        ):
+                                            continue
+                                        if (vol is None or vol <= 0) and (amt is None or amt <= 0):
+                                            continue
+                                        bar_buf.append(
+                                            (
+                                                sym,
+                                                dt,
+                                                "stock",
+                                                o,
+                                                max(h, o, c),
+                                                min(lo, o, c),
+                                                c,
+                                                _f(rec.get("preclose")),
+                                                vol,
+                                                amt,
+                                                _f(rec.get("turn")),
+                                                _f(rec.get("pctChg")),
+                                                _f(rec.get("peTTM")),
+                                                _f(rec.get("pbMRQ")),
+                                                _f(rec.get("psTTM")),
+                                                int(_f(rec.get("isST")) or 0),
+                                                dt,
+                                                "vendor_native",
+                                                "baostock_gap_backfill",
+                                                None,
+                                            )
+                                        )
+                                    if include_adjust_factors:
+                                        rs_af = bs.query_adjust_factor(
+                                            code=bs_code,
+                                            start_date=af_start,
+                                            end_date=end_date,
+                                        )
+                                        while rs_af.error_code == "0" and rs_af.next():
+                                            af_rec = rs_af.get_row_data()
+                                            if len(af_rec) < 3:
+                                                continue
+                                            af_dt = str(af_rec[1] or "")[:10]
+                                            fore_af = _f(af_rec[2])
+                                            back_af = _f(af_rec[3]) if len(af_rec) > 3 else None
+                                            if not af_dt or fore_af is None or fore_af <= 0:
+                                                continue
+                                            cum_af = (
+                                                back_af
+                                                if (back_af is not None and back_af > 0)
+                                                else fore_af
+                                            )
+                                            factor_buf.append(
+                                                (
+                                                    sym,
+                                                    af_dt,
+                                                    fore_af,
+                                                    cum_af,
+                                                    af_dt,
+                                                    None,
+                                                    None,
+                                                    None,
+                                                    "baostock_fore_v1",
+                                                    af_dt,
+                                                    "vendor_native",
+                                                    "baostock",
+                                                    None,
+                                                )
+                                            )
+                                    stocks_done += 1
+                                    break
+                                except (TimeoutError, OSError) as exc:
+                                    if attempt == 0:
+                                        log.warning(
+                                            "baostock_socket_retry sym=%s error=%s", sym, exc
+                                        )
+                                        _baostock_reconnect(bs)
+                                        continue
+                                    errors.append(f"{sym}:{type(exc).__name__}")
+                                except Exception as exc:  # noqa: BLE001
+                                    errors.append(f"{sym}:{type(exc).__name__}")
+                                    break
+                            if idx % max(1, int(batch_size)) == 0:
+                                _flush(bar_buf, factor_buf)
+                    finally:
+                        try:
+                            bs.logout()
+                        except Exception as exc:  # noqa: BLE001
+                            log.debug("baostock_logout_ignored error=%s", exc)
+            finally:
+                socket.setdefaulttimeout(prev_timeout)
 
     if bj_syms:
         bj_fn = bj_fetcher or _fetch_bj_bars_tencent
@@ -663,58 +720,78 @@ def sync_recent_adjustment_factors(
     else:
         import baostock as bs
 
-        lg = bs.login()
-        if getattr(lg, "error_code", "1") != "0":
-            return {
-                "status": "failed",
-                "error": f"baostock_login:{getattr(lg, 'error_msg', 'failed')}",
-                "factors_written": 0,
-            }
+        prev_timeout = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(15.0)
         try:
-            for idx, sym in enumerate(symbols, 1):
-                bs_code = to_bs_code(sym)
-                if not bs_code:
-                    continue
-                try:
-                    rs_af = bs.query_adjust_factor(
-                        code=bs_code, start_date=start_date, end_date=end_date
-                    )
-                    while rs_af.error_code == "0" and rs_af.next():
-                        rec = rs_af.get_row_data()
-                        if len(rec) < 3:
-                            continue
-                        af_dt = str(rec[1] or "")[:10]
-                        fore_af = _f(rec[2])
-                        back_af = _f(rec[3]) if len(rec) > 3 else None
-                        if not af_dt or fore_af is None or fore_af <= 0:
-                            continue
-                        cum_af = back_af if (back_af is not None and back_af > 0) else fore_af
-                        buf.append(
-                            (
-                                sym,
-                                af_dt,
-                                fore_af,
-                                cum_af,
-                                af_dt,
-                                None,
-                                None,
-                                None,
-                                "baostock_fore_v1",
-                                af_dt,
-                                "vendor_native",
-                                "baostock",
-                                None,
-                            )
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(f"{sym}:{type(exc).__name__}")
-                if idx % max(1, int(batch_size)) == 0:
-                    _flush()
-        finally:
+            lg = bs.login()
+            if getattr(lg, "error_code", "1") != "0":
+                return {
+                    "status": "failed",
+                    "error": f"baostock_login:{getattr(lg, 'error_msg', 'failed')}",
+                    "factors_written": 0,
+                }
             try:
-                bs.logout()
-            except Exception as exc:  # noqa: BLE001
-                log.debug("baostock_logout_ignored error=%s", exc)
+                for idx, sym in enumerate(symbols, 1):
+                    bs_code = to_bs_code(sym)
+                    if not bs_code:
+                        continue
+                    if idx > 1 and idx % 500 == 0:
+                        _baostock_reconnect(bs)
+                    for attempt in range(2):
+                        try:
+                            rs_af = bs.query_adjust_factor(
+                                code=bs_code, start_date=start_date, end_date=end_date
+                            )
+                            if getattr(rs_af, "error_code", "1") != "0" and attempt == 0:
+                                _baostock_reconnect(bs)
+                                continue
+                            while rs_af.error_code == "0" and rs_af.next():
+                                rec = rs_af.get_row_data()
+                                if len(rec) < 3:
+                                    continue
+                                af_dt = str(rec[1] or "")[:10]
+                                fore_af = _f(rec[2])
+                                back_af = _f(rec[3]) if len(rec) > 3 else None
+                                if not af_dt or fore_af is None or fore_af <= 0:
+                                    continue
+                                cum_af = (
+                                    back_af if (back_af is not None and back_af > 0) else fore_af
+                                )
+                                buf.append(
+                                    (
+                                        sym,
+                                        af_dt,
+                                        fore_af,
+                                        cum_af,
+                                        af_dt,
+                                        None,
+                                        None,
+                                        None,
+                                        "baostock_fore_v1",
+                                        af_dt,
+                                        "vendor_native",
+                                        "baostock",
+                                        None,
+                                    )
+                                )
+                            break
+                        except (TimeoutError, OSError) as exc:
+                            if attempt == 0:
+                                _baostock_reconnect(bs)
+                                continue
+                            errors.append(f"{sym}:{type(exc).__name__}")
+                        except Exception as exc:  # noqa: BLE001
+                            errors.append(f"{sym}:{type(exc).__name__}")
+                            break
+                    if idx % max(1, int(batch_size)) == 0:
+                        _flush()
+            finally:
+                try:
+                    bs.logout()
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("baostock_logout_ignored error=%s", exc)
+        finally:
+            socket.setdefaulttimeout(prev_timeout)
 
     _flush()
     with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
