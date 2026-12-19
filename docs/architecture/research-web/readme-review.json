@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Extend LocalDataReader unified WorkDisk PIT lake read-through to HK/US stocks, global commodities, domestic futures, convertible bonds, and ETF NAVs alongside P0/P1 multi-asset sync; root README unchanged.",
-  "reason": "All changes operate strictly within existing DataHub LocalDataReader, research_engine ingest, and pit_lake_schedule boundaries without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
+  "summary": "连接器目录视觉收敛仅移除分类和分组装饰图标，根 README 无需更新。",
+  "reason": "本次改动只影响现有 Research Web SkillsWorkspace 的展示层，保留路由、数据接口、安装流程、依赖、账号认证和运行时拓扑，不改变根 README 所描述的产品入口。"
 }
