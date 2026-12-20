@@ -418,8 +418,8 @@ test('skills catalog has only all and mine sources with no team template request
   const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   assert.deepEqual([...src.matchAll(/data-rail-source="([^"]+)"/g)].map((m) => m[1]), ['all', 'mine']);
   assert.equal(/is-three-col|shared-templates|团队模板|团队技能模板/.test(src), false);
-  assert.match(src, /data-cap-import=""/);
-  assert.match(src, /接入外部 Harness Agent/);
+  assert.match(src, /data-cap-import=""[\s\S]*?导入技能/);
+  assert.doesNotMatch(src, /接入外部 Harness Agent/);
 });
 
 test('skill categories keep names and counts, favorites stay identifiable without dots', () => {
@@ -447,7 +447,7 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   assert.match(skillsSrc, /data-rwb-react-skills="true"/);
   assert.match(
     skillsSrc,
-    /<PluginsSettingsTab\s+currentAccount=\{currentAccount \|\| null\}\s*\/>/,
+    /<PluginsSettingsTab\s+currentAccount=\{null\}\s*\/>/,
     'SkillsWorkspace plugin view must render native React PluginsSettingsTab',
   );
   assert.doesNotMatch(
