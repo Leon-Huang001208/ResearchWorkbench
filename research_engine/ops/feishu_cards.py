@@ -1912,16 +1912,16 @@ def _render_soil_kpi_columns(
             return fallback
         lu_i = int(lu)
         if bbr is not None:
-            bbr_clr = "red" if bbr >= 0.35 else ("orange" if bbr >= 0.20 else "green")
-            hero_clr = (
-                "orange"
-                if bbr >= 0.35
-                else ("red" if lu_i >= 50 else ("green" if lu_i < 25 else "blue"))
-            )
-            sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
-            return (
-                f"<font color='grey'>{title}</font>\n{_kpi_hero(f'{lu_i} 涨停', hero_clr)}\n{sub}"
-            )
+            if bbr >= 0.25:
+                m_clr = "orange"
+            elif lu_i >= 50:
+                m_clr = "red"
+            elif lu_i < 25:
+                m_clr = "green"
+            else:
+                m_clr = "blue"
+            sub = f"<font color='{m_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
+            return f"<font color='grey'>{title}</font>\n{_kpi_hero(f'{lu_i} 涨停', m_clr)}\n{sub}"
         if ld is not None:
             hero_txt, m_lbl, m_clr = _limit_heat_band(lu, ld)
             return (

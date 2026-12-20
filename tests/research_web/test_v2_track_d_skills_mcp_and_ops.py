@@ -1453,7 +1453,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "偏快·少追高",
         "赚钱效应",
         "<font color='red'>**72 涨停**</font>",
-        "<font color='orange'>炸板 24.0%</font>",
+        "<font color='red'>炸板 24.0%</font>",
     ):
         assert token in pre_txt
     assert "大盘趋势分" not in pre_txt
@@ -1646,7 +1646,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "**异动**" in exec_box_txt
     assert "权益上限压至 37%" in exec_box_txt
     pre_full = json.dumps(pre_card_cio, ensure_ascii=False)
-    assert "炸板率 39.5%" in pre_full and "<font color='red'>炸板 39.5%</font>" in pre_full
+    assert "炸板率 39.5%" in pre_full and "<font color='orange'>炸板 39.5%</font>" in pre_full
     assert "7维共振 · 已排雷" in pre_full
     assert "🟢" not in pre_full and "●" not in pre_full
 
