@@ -715,7 +715,7 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
         }
     )
     mid_raw = _assert_card_strict(mid_card)
-    assert "早盘行业强弱分化" in mid_raw
+    assert "早盘行业轮动" in mid_raw
     assert "早盘实时涨跌" in mid_raw
     assert "▲ 领涨 Top 5" in mid_raw and "▼ 领跌 Bottom 5" in mid_raw
     assert "(5日" not in mid_raw
@@ -1881,7 +1881,7 @@ def test_unified_14_card_header_color_system():
 
     ms = {"as_of_date": "2026-12-18", "regime": "range_chop", "trend_score": 48.0}
     # 1. Scheduled briefs (time-of-day axis; red strictly reserved for critical/degraded)
-    assert _tpl(build_pre_market_card({"trade_date": "2026-12-20", "market_state": ms})) == "wathet"
+    assert _tpl(build_pre_market_card({"trade_date": "2026-12-20", "market_state": ms})) == "yellow"
     assert (
         _tpl(
             build_pre_market_card(
@@ -1998,3 +1998,115 @@ def test_unified_14_card_header_color_system():
     assert _tpl(build_trade_receipt_card({"action": "buy", "symbol": "600519.SH"})) == "blue"
     assert _tpl(build_trade_receipt_card({"action": "stop", "symbol": "600519.SH"})) == "orange"
     assert _tpl(build_trade_receipt_card({"action": "sell", "symbol": "600519.SH"})) == "green"
+
+
+def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
+    """Verify Card #2 midday 7 upgrades: Tinysoft Chinese keys, 5 native indices (no HS300), 4-col flow KPI, 122/90/82px table, non-empty Section 2, slim Section 3, 1-line footer."""
+    from research_engine.ops.feishu_cards import build_midday_card, validate_feishu_card_payload
+    from research_engine.ops.market_briefs import (
+        MIDDAY_INDEX_ORDER,
+        fetch_stock_quotes_via_datahub,
+    )
+
+    assert [name for _, name in MIDDAY_INDEX_ORDER] == [
+        "上证指数",
+        "深证成指",
+        "创业板指",
+        "科创综指",
+        "恒生指数",
+    ]
+    assert all("沪深300" not in name for _, name in MIDDAY_INDEX_ORDER)
+
+    class _TinysoftQuoteClient:
+        def execute_tool_sync(self, tool_name: str, arguments: dict, timeout: float = 5.0):
+            return {
+                "ok": True,
+                "degraded": False,
+                "rows": [
+                    {
+                        "代码": "SH600519",
+                        "简称": "XD贵州茅",
+                        "时间": "2026-12-18",
+                        "yclose": 1486.4,
+                        "close": 1516.44,
+                    }
+                ],
+            }
+
+    q_map, q_deg, q_reason = fetch_stock_quotes_via_datahub(
+        ["600519.SH"], datahub_client=_TinysoftQuoteClient()
+    )
+    assert q_deg is False and q_reason == ""
+    assert "600519.SH" in q_map
+    assert q_map["600519.SH"]["price"] == 1516.44
+    assert q_map["600519.SH"]["pct_chg"] == 2.02
+
+    card = build_midday_card(
+        {
+            "as_of_time": "2026-12-20 11:35",
+            "market_state": {
+                "as_of_date": "2026-12-18",
+                "regime": "range_chop",
+                "trend_score": 36.9,
+                "fan_rotation_speed": 66.0,
+            },
+            "default_mandate_equity_cap": 37.0,
+            "market_pulse": {
+                "amount_bn": 13559.9,
+                "estimated_full_day_bn": 13559.9,
+                "is_baseline_turnover": True,
+                "up_count": 1631,
+                "down_count": 3725,
+                "limit_up_count": 50,
+                "limit_down_count": 34,
+            },
+            "indices": [
+                {"symbol": "000001.SH", "name": "上证指数", "price": 3619.74, "pct_chg": 0.10},
+                {"symbol": "399001.SZ", "name": "深证成指", "price": 10722.55, "pct_chg": -0.84},
+                {"symbol": "399006.SZ", "name": "创业板指", "price": 2338.39, "pct_chg": -1.19},
+                {"symbol": "000680.SH", "name": "科创综指", "price": 1531.37, "pct_chg": -0.34},
+                {"symbol": "HSI.HK", "name": "恒生指数", "price": 22006.64, "pct_chg": 0.61},
+            ],
+            "sectors_top5": [{"name": "交通运输", "pct_chg": 1.4, "ret5_pct": 2.1}],
+            "sectors_bottom5": [{"name": "通信", "pct_chg": -1.8, "ret5_pct": -0.5}],
+            "sectors_is_baseline": True,
+            "narrative": {"live_lead": "上证指数 +0.10% / 创业板 -1.19%"},
+            "portfolio_check": {
+                "positions": [{"symbol": "600519.SH", "name": "贵州茅台", "stop_cushion_pct": 6.8}],
+                "summary": {"portfolio_pnl_pct": -1.7, "min_stop_cushion_pct": 6.8},
+            },
+            "personal_risk_events": [],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "turquoise"
+    assert "暂无" not in card["header"]["subtitle"]["content"]
+    assert "1.36 万亿" in card["header"]["subtitle"]["content"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    flow_kpis = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("flex_mode") == "flow"
+        and len(e.get("columns") or []) == 4
+    ]
+    assert len(flow_kpis) == 1
+    kpi_txt = json.dumps(flow_kpis[0], ensure_ascii=False)
+    for tok in ("早盘量能", "1.36 万亿", "涨跌分布", "30% 涨", "涨停热度", "50 涨停", "板块轮动"):
+        assert tok in kpi_txt
+    assert "个人持仓" not in kpi_txt
+
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 1
+    assert [c["display_name"] for c in tables[0]["columns"]] == ["宽基指数", "早盘现价", "早盘涨跌"]
+    assert [c["width"] for c in tables[0]["columns"]] == ["122px", "90px", "82px"]
+    assert "沪深300" not in json.dumps(tables[0], ensure_ascii=False)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "二、早盘行业轮动" in raw and "基线涨跌 · 近5日累计" in raw and "交通运输" in raw
+    assert "**节奏**" in raw and "**策略**" in raw and "**盯盘**" in raw
+    assert "核心定性：" not in raw
+    assert "持仓" in raw and "扫雷" in raw and "上限 **37%**" in raw
+    assert "午盘快报 12-20 11:35 · DataHub · 仅供参考" in raw
+    assert "自选雷达" in raw and "刷新简报" in raw and "持仓账本" in raw

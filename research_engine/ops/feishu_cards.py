@@ -3139,7 +3139,7 @@ def build_pre_market_card(
     footer_note = f"盘前早参 {td_mmdd} · 基线 {base_mmdd} · 仅供参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="pre_market"))
 
-    tags: list[tuple[str, str]] = [("盘前", "indigo"), (reg_zh, regime_tag_color(regime))]
+    tags: list[tuple[str, str]] = [("盘前", "yellow"), (reg_zh, regime_tag_color(regime))]
     if is_degraded:
         tags.append(("数据降级", "red"))
     elif has_critical:
@@ -3153,7 +3153,7 @@ def build_pre_market_card(
     return _card_shell(
         title=f"RWB 盘前早参 · {trade_date[5:] if len(trade_date) >= 10 else trade_date}",
         subtitle=pre_subtitle,
-        template="red" if (has_critical or is_degraded) else "wathet",
+        template="red" if (has_critical or is_degraded) else "yellow",
         tags=tags,
         elements=elements,
     )
@@ -3195,7 +3195,8 @@ def build_midday_card(
     elements.extend(degraded_els)
     elements.extend(top_port_alerts)
 
-    # 1. Top 2x2 Morning Pulse KPI Grid
+    # 1. Single-row 4-col flow Morning Pulse KPI Strip (4-char headers, plain bold main, semantic line 3)
+    ms = brief.get("market_state") or {}
     up_cnt = pulse.get("up_count")
     down_cnt = pulse.get("down_count")
     amt_bn = _f(pulse.get("amount_bn"))
@@ -3204,65 +3205,73 @@ def build_midday_card(
     lu_live = pulse.get("limit_up_count")
     ld_live = pulse.get("limit_down_count")
     is_full = bool(pulse.get("is_full_day_actual"))
-    amt_title = "沪深全天成交" if is_full else "预估全天成交额"
-    amt_sub = (
-        f"较昨日 {_fmt_pct_colored(vol_vs_yest, 1)}"
-        if vol_vs_yest is not None
-        else (f"早盘实盘 {_fmt_yi_smart(amt_bn)}" if (not is_full and amt_bn) else "实时量能追踪")
-    )
+    is_base_vol = bool(pulse.get("is_baseline_turnover"))
 
-    up_ratio_txt = "等待盘中统计"
+    amt_val_txt = _fmt_yi_smart(est_amt_bn) if est_amt_bn is not None else "待开盘"
+    if vol_vs_yest is not None:
+        v_clr = "red" if vol_vs_yest >= 10 else ("green" if vol_vs_yest <= -10 else "blue")
+        amt_sub = f"<font color='{v_clr}'>较昨 {vol_vs_yest:+.0f}%</font>"
+    elif is_base_vol:
+        amt_sub = "<font color='grey'>基线成交</font>"
+    elif is_full:
+        amt_sub = "<font color='blue'>全天成交</font>"
+    else:
+        amt_sub = "<font color='blue'>预估全天</font>"
+
     if up_cnt is not None and down_cnt is not None and (int(up_cnt) + int(down_cnt)) > 0:
         pct_up = int(up_cnt) / (int(up_cnt) + int(down_cnt)) * 100.0
-        up_ratio_txt = f"上涨占比 {pct_up:.0f}%"
-
-    lu_txt = str(lu_live) if lu_live is not None else "待更新"
-    ld_txt = str(ld_live) if ld_live is not None else "待更新"
-
-    open_pos = portfolio.get("open_positions") or portfolio.get("positions") or []
-    p_sum = portfolio.get("summary") or {}
-    if not open_pos:
-        pos_cell = "<font color='grey'>个人持仓安全</font>\n<font color='green'>**空仓安全**</font>\n<font color='grey'>无止损压力</font>"
+        b_main = f"**{pct_up:.0f}% 涨**"
+        b_clr = "red" if pct_up >= 60 else ("green" if pct_up < 40 else "blue")
+        b_lbl = "普涨偏暖" if pct_up >= 60 else ("分化承压" if pct_up < 40 else "均衡震荡")
+        b_sub = f"<font color='{b_clr}'>{b_lbl}</font>"
     else:
-        min_c = _f(p_sum.get("min_stop_cushion_pct"))
-        p_pnl = _f(p_sum.get("portfolio_pnl_pct"))
-        if p_pnl is None:
-            p_pnl = _f(p_sum.get("avg_pnl_pct"))
-        c_lbl = (
-            f"最近垫 {min_c:+.1f}%"
-            if min_c is not None
-            else ("触线告警" if has_critical else "安全运行")
+        b_main = "**待统计**"
+        b_sub = "<font color='grey'>涨跌分布</font>"
+
+    if lu_live is not None:
+        lu_i = int(lu_live)
+        ld_i = int(ld_live or 0)
+        ld_clr = "green" if ld_i >= 20 else ("orange" if ld_i >= 10 else "grey")
+        lu_main = f"**{lu_i} 涨停**"
+        lu_sub = f"<font color='{ld_clr}'>跌停 {ld_i}</font>"
+    else:
+        lu_main = "**待统计**"
+        lu_sub = "<font color='grey'>短线温度</font>"
+
+    fan = _f(ms.get("fan_rotation_speed"))
+    soil = _f(ms.get("trend_score"))
+    if fan is not None:
+        fan_lbl, fan_clr = _fan_band(fan)
+        cell4 = (
+            f"<font color='grey'>板块轮动</font>\n"
+            f"**{fan:.1f}**\n"
+            f"<font color='{fan_clr}'>{fan_lbl}</font>"
         )
-        pos_cell = (
-            f"<font color='grey'>个人持仓（{len(open_pos)} 只）</font>\n"
-            f"{_fmt_pct_colored(p_pnl, 1)}\n"
-            f"<font color='{'red' if has_critical else 'green'}'>{c_lbl}</font>"
+    else:
+        soil_lbl, soil_clr = _soil_band(soil)
+        cell4 = (
+            f"<font color='grey'>大盘趋势</font>\n"
+            f"**{_fmt_num(soil, 1)}**\n"
+            f"<font color='{soil_clr}'>{soil_lbl}</font>"
         )
 
-    elements.extend(
-        _kpi_grid_2x2(
-            [
-                f"<font color='grey'>{amt_title}</font>\n**{_fmt_yi_smart(est_amt_bn)}**\n{amt_sub}",
-                (
-                    f"<font color='grey'>早盘涨跌家数</font>\n"
-                    f"<font color='red'>**{up_cnt if up_cnt is not None else '暂无'}**</font> / "
-                    f"<font color='green'>**{down_cnt if down_cnt is not None else '暂无'}**</font>\n"
-                    f"<font color='grey'>{up_ratio_txt}</font>"
-                ),
-                (
-                    f"<font color='grey'>早盘涨停 / 跌停</font>\n"
-                    f"<font color='red'>**{lu_txt}**</font> / <font color='green'>**{ld_txt}**</font>\n"
-                    f"<font color='grey'>盘中短线温度</font>"
-                ),
-                pos_cell,
-            ],
+    kpi_cells = [
+        f"<font color='grey'>早盘量能</font>\n**{amt_val_txt}**\n{amt_sub}",
+        f"<font color='grey'>涨跌分布</font>\n{b_main}\n{b_sub}",
+        f"<font color='grey'>涨停热度</font>\n{lu_main}\n{lu_sub}",
+        cell4,
+    ]
+    elements.append(
+        _column_set(
+            [_col([_md(cell)], weight=1) for cell in kpi_cells],
             background_style="grey",
+            flex_mode="flow",
         )
     )
 
-    # 2. Morning 5 Native Broad Indices Table (Table 1/1)
+    # 2. Morning 5 Native Broad Indices Table (122/90/82px = 294px mobile-safe)
     elements.append(_hr())
-    elements.append(_section_title("一、早盘 5 原生宽基实时表现"))
+    elements.append(_section_title("一、早盘 5 原生宽基表现"))
     if indices:
         rows = [
             {
@@ -3277,24 +3286,24 @@ def build_midday_card(
                 columns=[
                     {
                         "name": "name",
-                        "display_name": "原生宽基指数",
+                        "display_name": "宽基指数",
                         "data_type": "text",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "122px",
                     },
                     {
                         "name": "price",
                         "display_name": "早盘现价",
                         "data_type": "text",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "90px",
                     },
                     {
                         "name": "chg",
                         "display_name": "早盘涨跌",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "82px",
                     },
                 ],
                 rows=rows,
@@ -3304,30 +3313,68 @@ def build_midday_card(
     else:
         elements.append(_md("<font color='grey'>早盘宽基实时行情暂未返回。</font>"))
 
-    # 3. Morning SW1 Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
+    # 3. Morning SW1 Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel; never blank)
     elements.append(_hr())
-    elements.append(_section_title("二、早盘行业强弱分化", "早盘实时涨跌"))
+    sec_is_base = bool(brief.get("sectors_is_baseline"))
+    sec_sub = "基线涨跌 · 近5日累计" if sec_is_base else "早盘实时涨跌"
+    elements.append(_section_title("二、早盘行业轮动", sec_sub))
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
-    elements.extend(_render_sector_dual_columns(top_sec, bot_sec, mode="live"))
+    if top_sec or bot_sec:
+        elements.extend(
+            _render_sector_dual_columns(top_sec, bot_sec, mode="close" if sec_is_base else "live")
+        )
+    else:
+        elements.append(_md("<font color='grey'>早盘行业涨跌统计等待开盘数据。</font>"))
 
-    # 4. Afternoon Execution Discipline (1-2 deterministic lines)
+    # 4. Afternoon Execution Discipline (3 crisp telegraph lines, zero repetition)
     elements.append(_hr())
     elements.append(_section_title("三、下午应对纪律"))
+    nar_mid = brief.get("narrative") or {}
+    live_lead = str(nar_mid.get("live_lead") or "").strip()
+    breadth_note = (
+        f"涨跌比 {up_cnt}/{down_cnt}" if (up_cnt is not None and down_cnt is not None) else ""
+    )
+    rhythm_parts = [p for p in (live_lead, breadth_note) if p]
+    rhythm_txt = (
+        "；".join(rhythm_parts) if rhythm_parts else f"当前基线 {regime_zh(ms.get('regime'))}"
+    )
+
+    cap_prefix = f"权益上限 {target_eq:.0f}%，" if target_eq is not None else ""
+    strat_txt = (
+        f"{cap_prefix}不追高脉冲拉升，聚焦回踩承接与高共振标的，严守预设止损"
+        if not has_critical
+        else f"{cap_prefix}持仓触发风控红线，优先按纪律减仓止损，严禁向下摊平"
+    )
+
+    up_names = "、".join(str(x.get("name") or "") for x in top_sec[:2] if x.get("name"))
+    dn_names = "、".join(str(x.get("name") or "") for x in bot_sec[:2] if x.get("name"))
+    if up_names and dn_names:
+        watch_txt = f"领涨关注{up_names}承接，规避{dn_names}惯性回落；下午留意量能能否放大"
+    else:
+        watch_txt = str(brief.get("afternoon_discipline") or "跟踪下午量能配合与持仓止损安全垫")
+
+    mid_box_lines = [
+        f"<font color='blue'>**节奏**</font>  {rhythm_txt}",
+        f"<font color='red'>**策略**</font>  {strat_txt}",
+        f"<font color='orange'>**盯盘**</font>  {watch_txt}",
+    ]
     elements.append(
-        _render_executive_box(
-            brief.get("narrative"),
-            switch_note=f"午间实盘 · {as_of[:16]}",
-            fallback_discipline=str(brief.get("afternoon_discipline") or ""),
-            live_label="早盘实况",
+        _column_set(
+            [_col([_md("\n".join(mid_box_lines))], weight=1)],
+            background_style="grey",
+            flex_mode="none",
         )
     )
-    elements.extend(bottom_port_line)
+    elements.extend(
+        _render_bottom_portfolio_panel(bottom_port_line, brief.get("personal_risk_events"))
+    )
 
+    as_of_short = as_of[5:16] if len(as_of) >= 16 else as_of[:16]
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"午盘快报 · {as_of}  ｜  100% 早盘实时态（经由 DataHub）",
+            f"午盘快报 {as_of_short} · DataHub · 仅供参考",
             refresh_tier="midday",
         )
     )
@@ -3338,9 +3385,18 @@ def build_midday_card(
     if has_critical:
         tags.append(("止损/排雷警报", "red"))
 
+    vol_prefix = "基线成交" if is_base_vol else ("全天成交" if is_full else "预估全天")
+    cap_sub = (
+        f"权益上限 {target_eq:.0f}%，半场巡检" if target_eq is not None else "半场脉搏与止损巡检"
+    )
+    mid_subtitle = (
+        f"{vol_prefix} {amt_val_txt} · {cap_sub}"
+        if est_amt_bn is not None
+        else f"早盘实时追踪 · {cap_sub}"
+    )
     return _card_shell(
-        title=f"RWB 午盘快报 · {as_of[5:16] if len(as_of) >= 16 else as_of[:16]}",
-        subtitle=f"{amt_title} {_fmt_yi_smart(est_amt_bn)} · 半场脉搏与止损巡检",
+        title=f"RWB 午盘快报 · {as_of_short}",
+        subtitle=mid_subtitle,
         template="red" if (has_critical or is_degraded) else "turquoise",
         tags=tags,
         elements=elements,

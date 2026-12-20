@@ -70,16 +70,19 @@ OVERNIGHT_INDEX_ORDER: tuple[tuple[str, str, bool, bool], ...] = (
 
 MIDDAY_INDEX_ORDER: tuple[tuple[str, str], ...] = (
     ("SSE", "上证指数"),
+    ("SZSE", "深证成指"),
     ("CHINEXT", "创业板指"),
     ("STAR_ALL", "科创综指"),
     ("HSI", "恒生指数"),
-    ("HSTECH", "恒生科技"),
 )
 
 _INDEX_ALIAS_TO_CANONICAL: dict[str, str] = {
     "000001.SH": "SSE",
     "SH000001": "SSE",
     "SSE": "SSE",
+    "399001.SZ": "SZSE",
+    "SZ399001": "SZSE",
+    "SZSE": "SZSE",
     "399006.SZ": "CHINEXT",
     "SZ399006": "CHINEXT",
     "CHINEXT": "CHINEXT",
@@ -2284,6 +2287,7 @@ def _normalize_datahub_index_rows(rows: list[dict[str, Any]]) -> dict[str, dict[
             or row.get("symbol")
             or row.get("code")
             or row.get("asset")
+            or row.get("代码")
             or ""
         ).strip()
         if not raw_id:
@@ -2301,18 +2305,31 @@ def _normalize_datahub_index_rows(rows: list[dict[str, Any]]) -> dict[str, dict[
                 else row.get("pct_change")
             )
         )
+        if pct is None and price is not None:
+            yclose = _f(
+                row.get("yclose")
+                if row.get("yclose") is not None
+                else (
+                    row.get("pre_close")
+                    if row.get("pre_close") is not None
+                    else row.get("previous_close")
+                )
+            )
+            if yclose is not None and yclose > 0:
+                pct = (price / yclose - 1.0) * 100.0
         as_of = str(
             row.get("as_of")
             or row.get("trade_date")
             or row.get("date")
             or row.get("timestamp")
+            or row.get("时间")
             or ""
         )[:10]
         grouped.setdefault(canon, []).append(
             {
-                "symbol": str(row.get("symbol") or row.get("asset") or canon),
+                "symbol": str(row.get("symbol") or row.get("asset") or row.get("代码") or canon),
                 "canonical_id": canon,
-                "name": str(row.get("name") or canon),
+                "name": str(row.get("name") or row.get("简称") or canon),
                 "price": price,
                 "pct_chg": round(pct, 2) if pct is not None else None,
                 "as_of": as_of,
@@ -2366,19 +2383,41 @@ def fetch_stock_quotes_via_datahub(
     for row in env.get("rows") or []:
         if not isinstance(row, dict):
             continue
-        sym = str(row.get("symbol") or row.get("asset") or row.get("code") or "").strip()
-        if not sym:
+        raw_sym = str(
+            row.get("symbol") or row.get("asset") or row.get("code") or row.get("代码") or ""
+        ).strip()
+        if not raw_sym:
             continue
+        m_pref = re.fullmatch(r"(SH|SZ|BJ)(\d{6})", raw_sym.upper())
+        sym = f"{m_pref.group(2)}.{m_pref.group(1)}" if m_pref else raw_sym.upper()
         px = _f(row.get("price") if row.get("price") is not None else row.get("close"))
         if px is None:
             px = _f(row.get("last") if row.get("last") is not None else row.get("latest_price"))
         pct = _f(row.get("pct_chg") if row.get("pct_chg") is not None else row.get("change_pct"))
+        if pct is None and px is not None:
+            yclose = _f(
+                row.get("yclose")
+                if row.get("yclose") is not None
+                else (
+                    row.get("pre_close")
+                    if row.get("pre_close") is not None
+                    else row.get("previous_close")
+                )
+            )
+            if yclose is not None and yclose > 0:
+                pct = (px / yclose - 1.0) * 100.0
         quotes[sym] = {
             "symbol": sym,
             "price": px,
             "pct_chg": round(pct, 2) if pct is not None else None,
             "change_pct": round(pct, 2) if pct is not None else None,
-            "as_of": str(row.get("as_of") or row.get("trade_date") or env.get("as_of") or "")[:10],
+            "as_of": str(
+                row.get("as_of")
+                or row.get("trade_date")
+                or row.get("时间")
+                or env.get("as_of")
+                or ""
+            )[:10],
             "source": "datahub_live",
         }
     if not quotes:
@@ -3062,6 +3101,18 @@ def fetch_midday_pulse_via_datahub(
         degraded = True
         reasons.append("DataHub 客户端未就绪")
     else:
+        latest_td = _beijing_now().date().isoformat()
+        if db_path.is_file():
+            try:
+                with connect_research(db_path=db_path, readonly=True) as conn:
+                    if _table_exists(conn, "bars_daily_raw"):
+                        r_td = conn.execute(
+                            "SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type='stock'"
+                        ).fetchone()
+                        if r_td and r_td[0]:
+                            latest_td = str(r_td[0])[:10]
+            except sqlite3.Error:
+                pass
         calls = [
             {
                 "key": "global_v1",
@@ -3069,14 +3120,19 @@ def fetch_midday_pulse_via_datahub(
                 "arguments": {"index_set": "global-v1", "refresh": True},
             },
             {
+                "key": "szse",
+                "tool_name": "get_index_quote",
+                "arguments": {"index": "399001.SZ", "refresh": True},
+            },
+            {
                 "key": "star_all",
                 "tool_name": "get_index_quote",
                 "arguments": {"index": "STAR_ALL", "refresh": True},
             },
             {
-                "key": "midday_board",
+                "key": "limit_up_pool",
                 "tool_name": "get_stock_board",
-                "arguments": {"board_type": "industry", "limit": 40},
+                "arguments": {"dataset": "limit_up_pool", "date": latest_td},
             },
         ]
         try:
@@ -3087,7 +3143,7 @@ def fetch_midday_pulse_via_datahub(
             degraded = True
             reasons.append(f"DataHub 午盘接口异常（{type(exc).__name__}）")
 
-        for key in ("global_v1", "star_all"):
+        for key in ("global_v1", "szse", "star_all"):
             env = (res_map or {}).get(key)
             if isinstance(env, dict) and env.get("ok") and not env.get("degraded"):
                 by_id.update(_normalize_datahub_index_rows(env.get("rows") or []))
@@ -3096,21 +3152,12 @@ def fetch_midday_pulse_via_datahub(
                 err = (env or {}).get("error") if isinstance(env, dict) else "unreachable"
                 reasons.append(f"DataHub 实时指数暂不可达（{err or 'degraded'}）")
 
-        board_env = (res_map or {}).get("midday_board")
-        if isinstance(board_env, dict) and board_env.get("ok") and not board_env.get("degraded"):
-            sec_list: list[dict[str, Any]] = []
-            for r in board_env.get("rows") or []:
-                if not isinstance(r, dict):
-                    continue
-                nm = str(r.get("name") or r.get("board_name") or r.get("sector") or "").strip()
-                pct = _f(r.get("pct_chg") if r.get("pct_chg") is not None else r.get("change_pct"))
-                if nm and pct is not None:
-                    sec_list.append({"name": nm, "pct_chg": round(pct, 2)})
-            if sec_list:
-                sec_list.sort(key=lambda x: x["pct_chg"], reverse=True)
-                top_sec = sec_list[:5]
-                bot_sec = list(reversed(sec_list[-5:]))
-            b_data = board_env.get("data") if isinstance(board_env.get("data"), dict) else {}
+        lu_env = (res_map or {}).get("limit_up_pool")
+        if isinstance(lu_env, dict) and lu_env.get("ok") and not lu_env.get("degraded"):
+            lu_rows = lu_env.get("rows") or []
+            if lu_rows:
+                pulse["limit_up_count"] = len(lu_rows)
+            b_data = lu_env.get("data") if isinstance(lu_env.get("data"), dict) else {}
             for k in (
                 "up_count",
                 "down_count",
@@ -3136,13 +3183,13 @@ def fetch_midday_pulse_via_datahub(
                 }
             )
 
-    # Estimate turnover from SSE + SZSE index quote rows if returned by DataHub
-    if pulse.get("amount_bn") is None:
-        amt_sum = sum(
-            float(by_id[k]["amount"])
-            for k in ("SSE", "CSI300", "CHINEXT")
-            if k in by_id and by_id[k].get("amount")
-        )
+    # Estimate turnover from SSE + SZSE index quote rows if both returned by DataHub
+    if (
+        pulse.get("amount_bn") is None
+        and by_id.get("SSE", {}).get("amount")
+        and by_id.get("SZSE", {}).get("amount")
+    ):
+        amt_sum = float(by_id["SSE"]["amount"]) + float(by_id["SZSE"]["amount"])
         if amt_sum > 0:
             amt_bn = round(amt_sum / 1e8, 1) if amt_sum > 1e7 else round(amt_sum, 1)
             bj = _beijing_now()
@@ -3157,10 +3204,10 @@ def fetch_midday_pulse_via_datahub(
             cross_by_sym = {x["symbol"]: x for x in _query_cross_asset_perf(conn)}
             for sym_code, zh_name in (
                 ("000001.SH", "上证指数"),
+                ("399001.SZ", "深证成指"),
                 ("399006.SZ", "创业板指"),
                 ("000680.SH", "科创综指"),
                 ("HSI.HK", "恒生指数"),
-                ("HSTECH.HK", "恒生科技"),
             ):
                 c_item = cross_by_sym.get(sym_code)
                 if c_item:
@@ -3436,36 +3483,54 @@ def generate_midday_brief(
                 pos_syms, db_path=db_path, datahub_client=datahub_client
             )
             live_pos_quotes.update(q_map)
-            if q_deg:
+            # Only flag whole midday market brief as degraded when indices ALSO failed.
+            if q_deg and not indices:
                 data_degraded = True
                 if q_reason:
                     degraded_reasons.append(q_reason)
 
     ctx = collect_shared_brief_context(db_path=db_path, live_quotes=live_pos_quotes)
     ms = ctx["market_state"]
-    if pulse.get("up_count") is None and db_path.is_file():
+    if (pulse.get("up_count") is None or pulse.get("amount_bn") is None) and db_path.is_file():
         try:
             with connect_research(db_path=db_path, readonly=True) as conn:
                 if _table_exists(conn, "bars_daily_raw") and "pct_chg" in _table_columns(
                     conn, "bars_daily_raw"
                 ):
-                    row = conn.execute("""
+                    has_amt = "amount" in _table_columns(conn, "bars_daily_raw")
+                    amt_expr = "ROUND(SUM(amount) / 1e8, 1)" if has_amt else "NULL"
+                    row = conn.execute(f"""
                         SELECT
                             SUM(CASE WHEN pct_chg > 0 THEN 1 ELSE 0 END) AS up_c,
                             SUM(CASE WHEN pct_chg < 0 THEN 1 ELSE 0 END) AS dn_c,
                             SUM(CASE WHEN pct_chg >= 9.5 THEN 1 ELSE 0 END) AS lu_c,
-                            SUM(CASE WHEN pct_chg <= -9.5 THEN 1 ELSE 0 END) AS ld_c
+                            SUM(CASE WHEN pct_chg <= -9.5 THEN 1 ELSE 0 END) AS ld_c,
+                            {amt_expr} AS amt_yi,
+                            MAX(trade_date) AS td
                         FROM bars_daily_raw
                         WHERE asset_type = 'stock'
                           AND trade_date = (SELECT MAX(trade_date) FROM bars_daily_raw WHERE asset_type = 'stock')
                         """).fetchone()
                     if row and row[0] is not None:
-                        pulse["up_count"] = int(row[0])
-                        pulse["down_count"] = int(row[1] or 0)
+                        pulse.setdefault("up_count", int(row[0]))
+                        pulse.setdefault("down_count", int(row[1] or 0))
                         pulse.setdefault("limit_up_count", int(row[2] or 0))
                         pulse.setdefault("limit_down_count", int(row[3] or 0))
+                        amt_yi = _f(row[4])
+                        if amt_yi is not None and amt_yi > 0 and pulse.get("amount_bn") is None:
+                            pulse["amount_bn"] = amt_yi
+                            pulse["estimated_full_day_bn"] = amt_yi
+                            pulse["is_baseline_turnover"] = True
+                            pulse["turnover_as_of"] = str(row[5] or "")[:10]
         except sqlite3.Error as exc:
             log.debug("midday_breadth_fallback_failed error=%s", exc)
+
+    sectors_is_baseline = False
+    if not top_sec and not bot_sec:
+        top_sec = list(ctx.get("sw1_top5_1d") or [])
+        bot_sec = list(ctx.get("sw1_bottom5_1d") or [])
+        if top_sec or bot_sec:
+            sectors_is_baseline = True
     afternoon_discipline = compose_action_discipline(ms)
     nar_mid = dict(ctx.get("narrative") or {})
     mid_idx_parts: list[str] = []
@@ -3514,12 +3579,14 @@ def generate_midday_brief(
         "market_pulse": pulse,
         "sectors_top5": top_sec,
         "sectors_bottom5": bot_sec,
+        "sectors_is_baseline": sectors_is_baseline,
         "dual_profiles": ctx["dual_profiles"],
         "default_mandate_id": ctx.get("default_mandate_id"),
         "default_mandate_name": ctx.get("default_mandate_name"),
         "default_mandate_equity_cap": ctx.get("default_mandate_equity_cap"),
         "afternoon_discipline": afternoon_discipline,
         "portfolio_check": ctx["portfolio_check"],
+        "personal_risk_events": ctx.get("personal_risk_events") or [],
         "market_state": ms,
         "narrative": nar_mid,
     }
