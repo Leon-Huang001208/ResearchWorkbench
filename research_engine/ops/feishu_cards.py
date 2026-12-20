@@ -508,6 +508,7 @@ def _footer_actions(
     refresh_symbol: str = "",
     extra_buttons: list[dict[str, Any]] | None = None,
     include_positions_btn: bool = True,
+    include_watchlist_btn: bool = True,
 ) -> list[dict[str, Any]]:
     """Compact footer note + symmetrical 1-row native Feishu action buttons (no web cockpit URL)."""
     del cockpit_url  # Retained in signature for backward compatibility; web URL button removed.
@@ -531,6 +532,15 @@ def _footer_actions(
                 _button(
                     "持仓账本",
                     callback_value={"rwb_action": "positions"},
+                    size="small",
+                    weight=1,
+                )
+            )
+        if include_watchlist_btn:
+            btns.append(
+                _button(
+                    "自选雷达",
+                    callback_value={"rwb_action": "watch"},
                     size="small",
                     weight=1,
                 )
@@ -1045,10 +1055,29 @@ def _render_stock_7dim_radar_chart(
 def _render_watchlist_quick_actions(
     candidates: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """One-click Feishu callback buttons on one symmetrical row for instant PIT diagnosis."""
-    cands = [c for c in (candidates or []) if c.get("symbol")][:3]
-    if not cands:
+    """One-click Feishu callback buttons on one symmetrical row, round-robin balanced across strategies."""
+    valid = [c for c in (candidates or []) if c.get("symbol")]
+    if not valid:
         return []
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for c in valid:
+        strat = str(c.get("strategy_tag") or "策略精选").strip() or "策略精选"
+        buckets.setdefault(strat, []).append(c)
+    cands: list[dict[str, Any]] = []
+    keys = list(buckets.keys())
+    depth = 0
+    while len(cands) < 3:
+        progressed = False
+        for k in keys:
+            grp = buckets[k]
+            if depth < len(grp):
+                cands.append(grp[depth])
+                progressed = True
+                if len(cands) >= 3:
+                    break
+        if not progressed:
+            break
+        depth += 1
     btns = []
     for c in cands:
         sym = str(c["symbol"])
@@ -3016,7 +3045,9 @@ def build_pre_market_card(
             "央行": "red",
             "宏观": "orange",
             "政策": "orange",
+            "科技": "blue",
             "科技AI": "blue",
+            "公司": "grey",
             "海外": "purple",
             "消费": "green",
             "产业": "blue",

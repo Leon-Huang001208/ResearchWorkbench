@@ -753,10 +753,11 @@ def _make_tencent_payload(symbol: str, market: str, price: str = "1120.5", prev:
 
 @pytest.mark.asyncio
 async def test_global_indices_extended_star_all_and_hxc_preserve_global_v1():
-    assert EXTENDED_TENCENT_SYMBOLS == {"STAR_ALL": "sh000680", "HXC": "usHXC"}
+    assert EXTENDED_TENCENT_SYMBOLS == {"STAR_ALL": "sh000680", "HXC": "us.HXC"}
     assert resolve_global_index_id("000680.SH") == "STAR_ALL"
     assert resolve_global_index_id("sh000680") == "STAR_ALL"
     assert resolve_global_index_id("usHXC") == "HXC"
+    assert resolve_global_index_id("us.HXC") == "HXC"
 
     star_row = parse_tencent_chart(
         _make_tencent_payload("sh000680", "CN", "1250.0", "1200.0"),
@@ -769,7 +770,7 @@ async def test_global_indices_extended_star_all_and_hxc_preserve_global_v1():
     assert star_row["gaps"] == []
 
     hxc_row = parse_tencent_chart(
-        _make_tencent_payload("usHXC", "US", "7200.0", "7000.0"),
+        _make_tencent_payload("us.HXC", "US", "7200.0", "7000.0"),
         "HXC",
         now=datetime.fromisoformat("2026-12-19T10:00:00-05:00"),
     )

@@ -420,8 +420,8 @@ def test_feishu_card_2_0_four_tiers_and_extended_launchd_templates(tmp_path: Pat
     assert _fmt_yi_smart(22255.0) == "2.23 万亿"
     assert "极低拥挤" in _crowd_badge(-1.43)
     assert _short_lhb_tag("机构买入2.1亿元", "") == "机构净买"
-    assert _classify_news_topic("美联储宣布维持利率不变") == "央行"
-    assert _classify_news_topic("英伟达发布新一代AI算力芯片") == "科技AI"
+    assert _classify_news_topic("美联储宣布维持利率不变") == "宏观"
+    assert _classify_news_topic("英伟达发布新一代AI算力芯片") == "科技"
     assert _extract_news_speaker("付鹏：美国经济放缓") == "付鹏"
     assert _clean_calendar_theme_title("2026人工智能大会将于12月21日在北京举行") == "人工智能大会"
     assert "12-21" in _format_calendar_line("12-21  中国 LPR 报价")
@@ -1501,10 +1501,12 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "anomaly_radar": ["龙虎榜席位净买合计达 +12.00 亿元", "申万行业异动：通信跃升 12 位"],
     }
     cio = synthesize_cio_verdict(
-        ctx_for_cio, live_lead="美股偏暖（纳斯达克 +1.92% / 标普500 +1.46%）"
+        ctx_for_cio, live_lead="美股偏暖（纳斯达克 +1.92% / 标普500 +1.46%）; 黄金微跌"
     )
     assert "39.5%" in cio["core_tension"]
     assert "龙虎榜" not in cio["mainline"]
+    assert ";" not in cio["mainline"]
+    assert "日内防御回流通信；微观涨停聚焦算力" in cio["mainline"]
     assert "权益上限压至 37%" in cio["risk_and_action"]
     assert "35%" not in cio["risk_and_action"]
 
@@ -1533,12 +1535,22 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         {
             "symbol": "601668.SH",
             "name": "中国建筑",
-            "strategy_tag": "右侧高弹性",
+            "strategy_tag": "低波价值红利",
             "close": 5.84,
             "ret20_pct": -1.3,
             "sector": "建筑装饰",
             "resonance_score": 74,
             "pe_ttm": 6.0,
+        },
+        {
+            "symbol": "300308.SZ",
+            "name": "中际旭创",
+            "strategy_tag": "动量精选",
+            "close": 142.5,
+            "ret20_pct": 18.4,
+            "sector": "通信",
+            "resonance_score": 82,
+            "rr_ratio": 2.4,
         },
     ]
 
@@ -1605,8 +1617,8 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "分77 · PE 15" in cand_tables[0]["rows"][0]["meta"]
     assert "分75 · 盈亏2.1:1" in cand_tables[0]["rows"][1]["meta"]
 
-    # Verify 3 quick-diagnose buttons sit in 1 single flex_mode="none" row
-    quick_btn_sets = [
+    # Verify 3 quick-diagnose buttons (cross-strategy round-robin) & 3-button symmetrical footer
+    three_btn_sets = [
         el
         for el in body_els
         if el.get("tag") == "column_set"
@@ -1616,12 +1628,20 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             (c.get("elements") or [{}])[0].get("tag") == "button" for c in (el.get("columns") or [])
         )
     ]
-    assert len(quick_btn_sets) == 1
-    assert [c["elements"][0]["text"]["content"] for c in quick_btn_sets[0]["columns"]] == [
+    assert len(three_btn_sets) == 2
+    assert [c["elements"][0]["text"]["content"] for c in three_btn_sets[0]["columns"]] == [
         "诊·中国中车",
+        "诊·中际旭创",
         "诊·中国中铁",
-        "诊·中国建筑",
     ]
+    assert [c["elements"][0]["text"]["content"] for c in three_btn_sets[1]["columns"]] == [
+        "刷新简报",
+        "持仓账本",
+        "自选雷达",
+    ]
+    assert three_btn_sets[1]["columns"][2]["elements"][0]["behaviors"][0]["value"] == {
+        "rwb_action": "watch"
+    }
 
     # Verify bottom portfolio + risk sweep grey box parity (37% matches top executive box & subtitle)
     port_boxes = [
@@ -1639,26 +1659,11 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "正常" in port_box_txt and "｜" not in port_box_txt
     assert "35%" not in pre_full
 
-    # Verify ZERO cockpit web URL button, symmetrical 2-button footer row, compact 1-line footer, tag-led news
+    # Verify ZERO cockpit web URL button, compact 1-line footer, tag-led news
     assert "打开 PIT 投研指挥舱" not in pre_full
     assert "打开指挥舱" not in pre_full
     assert "open_url" not in pre_full
     assert "盘前早参 12-20 · 基线 12-18 · 仅供参考" in pre_full
-    footer_btn_sets = [
-        el
-        for el in body_els
-        if el.get("tag") == "column_set"
-        and el.get("flex_mode") == "none"
-        and len(el.get("columns") or []) == 2
-        and all(
-            (c.get("elements") or [{}])[0].get("tag") == "button" for c in (el.get("columns") or [])
-        )
-    ]
-    assert len(footer_btn_sets) == 1
-    assert [c["elements"][0]["text"]["content"] for c in footer_btn_sets[0]["columns"]] == [
-        "刷新简报",
-        "持仓账本",
-    ]
     assert "1. <font" not in pre_full
     assert "<font color='orange'>**[宏观]**</font>" in pre_full
     assert "…" in pre_full
@@ -1671,10 +1676,17 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
     from research_engine.ops.datahub_client import _extract_error_code
     from research_engine.ops.feishu_cards import _render_calendar_columns
     from research_engine.ops.market_briefs import (
+        _classify_news_topic,
         _compute_anomaly_radar,
         fetch_overnight_news,
         fetch_today_calendar_summary,
     )
+
+    assert _classify_news_topic("中国社科院：基准情形下明年我国GDP增速约为4.5%") == "宏观"
+    assert _classify_news_topic("维信诺ViP中尺寸已量产 总投资550亿元") == "科技"
+    assert _classify_news_topic("2026年长三角国际科技创新中心建设工作会议召开") == "政策"
+    assert _classify_news_topic("上海机场：11月浦东机场旅客吞吐量同比增长0.85%") == "公司"
+    assert _classify_news_topic("科德教育：参股公司被立案 已提请回购") == "公司"
 
     assert (
         _extract_error_code(

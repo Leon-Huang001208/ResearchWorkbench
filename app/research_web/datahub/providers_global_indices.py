@@ -42,7 +42,7 @@ TENCENT_SYMBOLS = {
 # Extended native price-index routing identities outside the frozen 9-index global-v1 set.
 EXTENDED_TENCENT_SYMBOLS = {
     "STAR_ALL": "sh000680",
-    "HXC": "usHXC",
+    "HXC": "us.HXC",
 }
 ALL_TENCENT_SYMBOLS = {**TENCENT_SYMBOLS, **EXTENDED_TENCENT_SYMBOLS}
 EXTENDED_INDEX_IDENTITIES = {
@@ -81,6 +81,7 @@ _EXTENDED_INDEX_ALIASES = {
     "科创综指": "STAR_ALL",
     "HXC": "HXC",
     "USHXC": "HXC",
+    "US.HXC": "HXC",
     "^HXC": "HXC",
     "纳斯达克金龙": "HXC",
     "纳斯达克中国金龙指数": "HXC",
@@ -344,7 +345,7 @@ async def fetch_extended_global_indices(
     *,
     index_ids=tuple(EXTENDED_TENCENT_SYMBOLS),
 ):
-    """Fetch extended native price indices (STAR_ALL / sh000680, HXC / usHXC)."""
+    """Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
     targets = tuple(resolve_global_index_id(item) or item for item in index_ids)
     rows = await asyncio.gather(*(fetch_single_global_index(client, semaphore, i) for i in targets))

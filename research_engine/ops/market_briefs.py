@@ -1374,16 +1374,17 @@ def synthesize_cio_verdict(
     anomalies = ctx.get("anomaly_radar") or []
     lhb_in_anomaly = any("龙虎榜" in str(a) for a in anomalies)
     if lhb_in_anomaly:
-        mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}"
+        mainline = f"日内防御回流{top_s}；微观涨停聚焦{hot_s}"
     else:
         lhb_hint = (
             f"龙虎榜净买 {lhb_net / 10_000.0:+.2f} 亿"
             if lhb_net is not None and abs(lhb_net) >= 10_000
             else "游资以结构博弈为主"
         )
-        mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}（{lhb_hint}）"
+        mainline = f"日内防御回流{top_s}；微观涨停聚焦{hot_s}（{lhb_hint}）"
     if live_lead:
-        mainline = f"{live_lead}；A股{mainline}"
+        clean_lead = str(live_lead).replace(";", "；")
+        mainline = f"{clean_lead}；A股{mainline}"
 
     up_r = _f(ms.get("breadth_up_ratio"))
     up_txt = f"涨家数仅 {up_r * 100:.0f}%" if up_r is not None else "个股分化"
@@ -2405,10 +2406,18 @@ def fetch_overnight_markets_via_datahub(
             {
                 "key": "global_v1",
                 "tool_name": "get_index_quote",
-                "arguments": {"index_set": "global-v1"},
+                "arguments": {"index_set": "global-v1", "refresh": True},
             },
-            {"key": "hxc", "tool_name": "get_index_quote", "arguments": {"index": "HXC"}},
-            {"key": "a50", "tool_name": "get_index_quote", "arguments": {"index": "FTSE_A50"}},
+            {
+                "key": "hxc",
+                "tool_name": "get_index_quote",
+                "arguments": {"index": "HXC", "refresh": True},
+            },
+            {
+                "key": "a50",
+                "tool_name": "get_index_quote",
+                "arguments": {"index": "FTSE_A50", "refresh": True},
+            },
             {
                 "key": "xau",
                 "tool_name": "get_commodity_spot",
@@ -2419,7 +2428,11 @@ def fetch_overnight_markets_via_datahub(
                 "tool_name": "get_commodity_spot",
                 "arguments": {"asset": "WTI", "start_date": recent_start},
             },
-            {"key": "cnh", "tool_name": "get_index_quote", "arguments": {"index": "USDCNH"}},
+            {
+                "key": "cnh",
+                "tool_name": "get_index_quote",
+                "arguments": {"index": "USDCNH", "refresh": True},
+            },
         ]
         try:
             res_map = client.execute_many_sync(calls)
@@ -2492,14 +2505,64 @@ def fetch_overnight_markets_via_datahub(
 
 
 def _classify_news_topic(text: str) -> str:
-    """Assign a concise Chinese investment topic tag to a financial flash."""
+    """Assign a concise 2-char Chinese investment topic tag to a financial flash."""
     rules: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
-            "央行",
-            ("美联储", "央行", "降息", "加息", "LPR", "流动性", "国债", "利率", "鲍威尔", "缩表"),
+            "宏观",
+            (
+                "GDP",
+                "CPI",
+                "PPI",
+                "PMI",
+                "通胀",
+                "非农",
+                "失业率",
+                "社融",
+                "利率",
+                "汇率",
+                "LPR",
+                "降息",
+                "加息",
+                "美联储",
+                "鲍威尔",
+                "缩表",
+                "国债",
+                "流动性",
+                "统计局",
+                "美国经济",
+                "衰退",
+                "出口",
+                "美元",
+                "人民币",
+                "原油",
+                "黄金",
+            ),
         ),
         (
-            "科技AI",
+            "政策",
+            (
+                "国务院",
+                "财政",
+                "发改",
+                "证监会",
+                "金融监管",
+                "工信",
+                "商务部",
+                "国资",
+                "部委",
+                "央行",
+                "科创中心",
+                "规划",
+                "会议",
+                "反倾销",
+                "关税",
+                "政策",
+                "补贴",
+                "法案",
+            ),
+        ),
+        (
+            "科技",
             (
                 "AI",
                 "人工智能",
@@ -2512,42 +2575,49 @@ def _classify_news_topic(text: str) -> str:
                 "具身智能",
                 "英伟达",
                 "OpenAI",
+                "量产",
+                "面板",
+                "ViP",
+                "数据局",
+                "云计算",
+                "公共云",
+                "词元",
+                "新能源",
+                "电池",
+                "锂电",
+                "光伏",
+                "储能",
+                "医药",
+                "创新药",
+                "通信",
+                "量子",
+                "低空",
             ),
         ),
         (
-            "政策",
+            "公司",
             (
-                "国务院",
-                "财政部",
-                "发改委",
-                "证监会",
-                "金融监管",
-                "工信部",
-                "商务部",
-                "反倾销",
-                "关税",
-                "政策",
-                "补贴",
-                "法案",
-            ),
-        ),
-        (
-            "宏观",
-            (
-                "GDP",
-                "CPI",
-                "PPI",
-                "PMI",
-                "通胀",
-                "非农",
-                "失业率",
-                "社融",
-                "用电量",
-                "能源局",
-                "统计局",
-                "美国经济",
-                "衰退",
-                "出口",
+                "公告",
+                "立案",
+                "回购",
+                "减持",
+                "增持",
+                "吞吐量",
+                "业绩",
+                "中标",
+                "定增",
+                "并购",
+                "重组",
+                "财报",
+                "分红",
+                "停牌",
+                "复牌",
+                "参股",
+                "控股",
+                "订单",
+                "产销",
+                "总投资",
+                "茅台",
             ),
         ),
         (
@@ -2560,27 +2630,21 @@ def _classify_news_topic(text: str) -> str:
                 "欧股",
                 "日经",
                 "港股",
-                "美元",
-                "人民币",
-                "原油",
-                "黄金",
             ),
         ),
-        ("消费", ("茅台", "白酒", "消费", "汽车", "新能源车", "医药", "医疗", "零售", "旅游")),
         (
             "产业",
             (
-                "光伏",
-                "锂电",
                 "电力",
-                "储能",
-                "通信",
                 "军工",
                 "航运",
                 "房地产",
                 "楼市",
-                "并购",
-                "业绩",
+                "汽车",
+                "白酒",
+                "消费",
+                "零售",
+                "旅游",
             ),
         ),
     )
@@ -2908,7 +2972,8 @@ def fetch_today_calendar_summary(
                 ev.get("category") or ev.get("source_id") or ev.get("event_type") or ""
             ).lower()
             if "ipo" in cat or "新股" in title:
-                lbl = f"{title}({mmdd})" if mmdd else title
+                clean_ipo = re.sub(r"^新股申购[：:]\s*", "", title).strip() or title
+                lbl = f"{clean_ipo}({mmdd})" if mmdd else clean_ipo
                 if lbl not in ipo_items:
                     ipo_items.append(lbl)
             elif "summit" in cat or "theme" in cat or "峰会" in title or "大会" in title:
@@ -2997,9 +3062,13 @@ def fetch_midday_pulse_via_datahub(
             {
                 "key": "global_v1",
                 "tool_name": "get_index_quote",
-                "arguments": {"index_set": "global-v1"},
+                "arguments": {"index_set": "global-v1", "refresh": True},
             },
-            {"key": "star_all", "tool_name": "get_index_quote", "arguments": {"index": "STAR_ALL"}},
+            {
+                "key": "star_all",
+                "tool_name": "get_index_quote",
+                "arguments": {"index": "STAR_ALL", "refresh": True},
+            },
             {
                 "key": "midday_board",
                 "tool_name": "get_stock_board",
