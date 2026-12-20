@@ -1807,7 +1807,10 @@ def _render_sector_dual_columns(
     def _build_nested_side(items: list[dict[str, Any]], header_md: str) -> dict[str, Any]:
         names = [header_md] + [f"**{_sanitize_text(str(x.get('name') or '未知'))}**" for x in items]
         prim = [f"<font color='grey'>{primary_hdr}</font>"] + [
-            _fmt_bold_pct(x.get(primary_key)) for x in items
+            _fmt_bold_pct(
+                x.get(primary_key) if x.get(primary_key) is not None else x.get("pct_chg")
+            )
+            for x in items
         ]
         if has_5d:
             sec = ["<font color='grey'>5日</font>"] + [
@@ -1886,17 +1889,19 @@ def _render_sector_dual_columns(
 
     lbl_top = "<font color='red'>**▲ 领涨 Top 5**</font>"
     lbl_bot = "<font color='green'>**▼ 领跌 Bottom 5**</font>"
+    inner_elements: list[dict[str, Any]] = []
+    if top_items:
+        inner_elements.append(_build_nested_side(top_items, lbl_top))
+    if bot_items:
+        if inner_elements:
+            inner_elements.append(_hr())
+        inner_elements.append(_build_nested_side(bot_items, lbl_bot))
     els: list[dict[str, Any]] = [
-        {
-            "tag": "column_set",
-            "flex_mode": "bisect",
-            "background_style": "grey",
-            "horizontal_spacing": "large",
-            "columns": [
-                _col([_build_nested_side(top_items, lbl_top)]),
-                _col([_build_nested_side(bot_items, lbl_bot)]),
-            ],
-        }
+        _column_set(
+            [_col(inner_elements, weight=1)],
+            background_style="grey",
+            flex_mode="none",
+        )
     ]
 
     if etf_top or etf_bot:
@@ -3271,7 +3276,7 @@ def build_midday_card(
 
     # 2. Morning 5 Native Broad Indices Table (122/90/82px = 294px mobile-safe)
     elements.append(_hr())
-    elements.append(_section_title("一、早盘 5 原生宽基表现"))
+    elements.append(_section_title("一、核心宽基早盘表现"))
     if indices:
         rows = [
             {
@@ -3330,15 +3335,36 @@ def build_midday_card(
     # 4. Afternoon Execution Discipline (3 crisp telegraph lines, zero repetition)
     elements.append(_hr())
     elements.append(_section_title("三、下午应对纪律"))
-    nar_mid = brief.get("narrative") or {}
-    live_lead = str(nar_mid.get("live_lead") or "").strip()
-    breadth_note = (
-        f"涨跌比 {up_cnt}/{down_cnt}" if (up_cnt is not None and down_cnt is not None) else ""
-    )
-    rhythm_parts = [p for p in (live_lead, breadth_note) if p]
-    rhythm_txt = (
-        "；".join(rhythm_parts) if rhythm_parts else f"当前基线 {regime_zh(ms.get('regime'))}"
-    )
+    idx_pct_by_name = {
+        str(x.get("name") or ""): _f(x.get("pct_chg"))
+        for x in indices
+        if _f(x.get("pct_chg")) is not None
+    }
+    sh_pct = idx_pct_by_name.get("上证指数")
+    sz_pct = idx_pct_by_name.get("深证成指")
+    cyb_pct = idx_pct_by_name.get("创业板指")
+    star_pct = idx_pct_by_name.get("科创综指")
+    a_pcts = [p for p in (sh_pct, sz_pct, cyb_pct, star_pct) if p is not None]
+    growth_pcts = [p for p in (cyb_pct, star_pct) if p is not None]
+    g_avg = (sum(growth_pcts) / len(growth_pcts)) if growth_pcts else None
+    if sh_pct is not None and g_avg is not None and sh_pct > 0 and g_avg <= -0.5:
+        struct_verdict = "沪强创弱分化明显"
+    elif sh_pct is not None and g_avg is not None and g_avg >= 0.5 and g_avg > sh_pct + 0.4:
+        struct_verdict = "创业板/科创领涨进攻"
+    elif a_pcts and all(p > 0.15 for p in a_pcts):
+        struct_verdict = "宽基普涨修复"
+    elif a_pcts and all(p < -0.15 for p in a_pcts):
+        struct_verdict = "指数普跌承压"
+    elif a_pcts:
+        struct_verdict = "窄幅震荡分化"
+    else:
+        struct_verdict = f"当前基线 {regime_zh(ms.get('regime'))}"
+
+    if up_cnt is not None and down_cnt is not None and (int(up_cnt) + int(down_cnt)) > 0:
+        pct_up_r = int(up_cnt) / (int(up_cnt) + int(down_cnt)) * 100.0
+        rhythm_txt = f"{struct_verdict}；两市 {pct_up_r:.0f}% 上涨（{int(up_cnt)}/{int(down_cnt)}）"
+    else:
+        rhythm_txt = struct_verdict
 
     cap_prefix = f"权益上限 {target_eq:.0f}%，" if target_eq is not None else ""
     strat_txt = (

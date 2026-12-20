@@ -782,9 +782,13 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
         for el in (post_card.get("body") or {}).get("elements") or []
         if el.get("tag") == "column_set"
         and el.get("background_style") == "grey"
-        and el.get("horizontal_spacing") == "large"
+        and el.get("flex_mode") == "none"
+        and len(el.get("columns") or []) == 1
+        and any(c.get("tag") == "column_set" for c in (el["columns"][0].get("elements") or []))
     )
-    left_inner = sector_panel["columns"][0]["elements"][0]
+    panel_els = sector_panel["columns"][0]["elements"]
+    assert [c["tag"] for c in panel_els] == ["column_set", "hr", "column_set"]
+    left_inner = panel_els[0]
     assert left_inner["tag"] == "column_set" and len(left_inner["columns"]) == 3
     assert left_inner["columns"][1]["elements"][0]["text_align"] == "right"
     assert left_inner["columns"][2]["elements"][0]["text_align"] == "right"
@@ -2104,9 +2108,38 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
     assert "沪深300" not in json.dumps(tables[0], ensure_ascii=False)
 
     raw = json.dumps(card, ensure_ascii=False)
+    assert "一、核心宽基早盘表现" in raw
     assert "二、早盘行业轮动" in raw and "基线涨跌 · 近5日累计" in raw and "交通运输" in raw
     assert "**节奏**" in raw and "**策略**" in raw and "**盯盘**" in raw
+    assert "沪强创弱分化明显；两市 30% 上涨（1631/3725）" in raw
     assert "核心定性：" not in raw
     assert "持仓" in raw and "扫雷" in raw and "上限 **37%**" in raw
     assert "午盘快报 12-20 11:35 · DataHub · 仅供参考" in raw
     assert "自选雷达" in raw and "刷新简报" in raw and "持仓账本" in raw
+
+    # Verify _render_sector_dual_columns vertically stacked single-column grey container + nested 3-col flex_mode="none" + hr
+    sec_boxes = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("background_style") == "grey"
+        and e.get("flex_mode") == "none"
+        and len(e.get("columns") or []) == 1
+        and any(el.get("tag") == "column_set" for el in (e["columns"][0].get("elements") or []))
+    ]
+    assert len(sec_boxes) == 1
+    inner_els = sec_boxes[0]["columns"][0]["elements"]
+    assert [el["tag"] for el in inner_els] == ["column_set", "hr", "column_set"]
+    assert inner_els[0]["flex_mode"] == "none" and len(inner_els[0]["columns"]) == 3
+    assert inner_els[2]["flex_mode"] == "none" and len(inner_els[2]["columns"]) == 3
+
+    # Verify no English semicolon in rhythm line
+    rhythm_boxes = [
+        e["columns"][0]["elements"][0]["content"]
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("background_style") == "grey"
+        and len(e.get("columns") or []) == 1
+        and "**节奏**" in str((e["columns"][0].get("elements") or [{}])[0].get("content", ""))
+    ]
+    assert len(rhythm_boxes) == 1 and ";" not in rhythm_boxes[0]
