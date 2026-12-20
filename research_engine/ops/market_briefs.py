@@ -1399,8 +1399,10 @@ def synthesize_cio_verdict(
     )
     tension = f"{up_txt}且前期强势的{bot_s}回吐" + (f"，{sent_txt}" if sent_txt else "")
 
-    eq_agg = _f(agg.get("equity_pct"))
-    pos_s = f"进攻权益压至 {eq_agg:.0f}%" if eq_agg is not None else "严控权益敞口"
+    eq_cap = _f(ctx.get("default_mandate_equity_cap"))
+    if eq_cap is None:
+        eq_cap = _f(agg.get("equity_pct"))
+    pos_s = f"权益上限压至 {eq_cap:.0f}%" if eq_cap is not None else "严控权益敞口"
     risk_action = f"{pos_s}、债金盾压舱，拒绝追高昨日领涨，仅逢回踩低吸高共振标的并严守止损"
 
     det = {
@@ -1437,7 +1439,7 @@ def synthesize_cio_verdict(
         "top_sectors": [x["name"] for x in sw_top[:3]],
         "bot_sectors": [x["name"] for x in sw_bot[:3]],
         "hot_themes": [x["theme"] for x in hot[:3]],
-        "agg_equity_pct": eq_agg,
+        "agg_equity_pct": eq_cap,
         "anomalies": ctx.get("anomaly_radar") or [],
         "live_lead": live_lead,
         "narrative_tone": nar.get("market_tone"),

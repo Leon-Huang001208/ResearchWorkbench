@@ -1496,6 +1496,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "sw1_top5_1d": [{"name": "通信"}],
         "sw1_bottom5_1d": [{"name": "煤炭"}],
         "dual_profiles": {"aggressive": {"equity_pct": 35.0}},
+        "default_mandate_equity_cap": 37.0,
         "capital_flow": {"lhb": {"net_buy_total_mn": 120_000.0}},
         "anomaly_radar": ["龙虎榜席位净买合计达 +12.00 亿元", "申万行业异动：通信跃升 12 位"],
     }
@@ -1504,24 +1505,69 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     )
     assert "39.5%" in cio["core_tension"]
     assert "龙虎榜" not in cio["mainline"]
+    assert "权益上限压至 37%" in cio["risk_and_action"]
+    assert "35%" not in cio["risk_and_action"]
+
+    sample_cands = [
+        {
+            "symbol": "601766.SH",
+            "name": "中国中车",
+            "strategy_tag": "低波价值红利",
+            "close": 7.62,
+            "ret20_pct": 4.2,
+            "sector": "轨道交通",
+            "resonance_score": 77,
+            "pe_ttm": 15.1,
+            "rr_ratio": 2.3,
+        },
+        {
+            "symbol": "601390.SH",
+            "name": "中国中铁",
+            "strategy_tag": "低波价值红利",
+            "close": 6.18,
+            "ret20_pct": 2.1,
+            "sector": "建筑装饰",
+            "resonance_score": 75,
+            "rr_ratio": 2.1,
+        },
+        {
+            "symbol": "601668.SH",
+            "name": "中国建筑",
+            "strategy_tag": "右侧高弹性",
+            "close": 5.84,
+            "ret20_pct": -1.3,
+            "sector": "建筑装饰",
+            "resonance_score": 74,
+            "pe_ttm": 6.0,
+        },
+    ]
 
     pre_card_cio = build_pre_market_card(
         {
             "trade_date": "2026-12-20",
             "market_state": unified_ms,
             "dual_profiles": {"aggressive": {"equity_pct": 35.0}},
+            "default_mandate_name": "大类战术",
+            "default_mandate_equity_cap": 37.0,
             "narrative": {
                 "market_tone": "箱体震荡",
                 "live_lead": "美股偏暖（纳斯达克 +1.92% / 标普500 +1.46%）",
             },
             "cio_verdict": cio,
             "anomaly_radar": ctx_for_cio["anomaly_radar"],
-            "portfolio_check": {"positions": []},
+            "strategy_candidates": sample_cands,
+            "portfolio_check": {
+                "positions": [
+                    {"symbol": "600519.SH", "name": "贵州茅台", "stop_cushion_pct": 6.5},
+                ],
+                "summary": {"portfolio_pnl_pct": 2.4, "min_stop_cushion_pct": 6.5},
+            },
+            "personal_risk_events": [],
         }
     )
     assert validate_feishu_card_payload(pre_card_cio)["valid"] is True
     subtitle_txt = pre_card_cio["header"]["subtitle"]["content"]
-    assert subtitle_txt == "承接 12-18 基线 · 进攻权益上限 35%，控仓轮动"
+    assert subtitle_txt == "承接 12-18 基线 · 权益上限 37%，控仓轮动"
     assert "箱体震荡" not in subtitle_txt
     exec_box_txt = pre_card_cio["body"]["elements"][0]["columns"][0]["elements"][0]["content"]
     assert exec_box_txt.count("美股偏暖") == 1
@@ -1529,8 +1575,58 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "隔夜外盘定调" not in exec_box_txt
     assert "**主线**" in exec_box_txt and "**矛盾**" in exec_box_txt and "**策略**" in exec_box_txt
     assert "**异动**" in exec_box_txt
+    assert "权益上限压至 37%" in exec_box_txt
     pre_full = json.dumps(pre_card_cio, ensure_ascii=False)
     assert "炸板率 39.5%" in pre_full and "<font color='red'>炸板 39.5%</font>" in pre_full
+    assert "7维共振 · 已排雷" in pre_full
+    assert "🟢" not in pre_full and "●" not in pre_full
+
+    # Verify candidates table explicit pixel widths (114/80/106 = 300px) & compact cells
+    body_els = (pre_card_cio.get("body") or {}).get("elements") or []
+    cand_tables = [el for el in body_els if el.get("tag") == "table"]
+    assert len(cand_tables) == 1
+    assert [c["display_name"] for c in cand_tables[0]["columns"]] == [
+        "标的 / 策略",
+        "现价 / 20日",
+        "行业 / 量化",
+    ]
+    assert [c["width"] for c in cand_tables[0]["columns"]] == ["114px", "80px", "106px"]
+    assert "低波红利" in cand_tables[0]["rows"][0]["stock"]
+    assert "分77 · PE 15" in cand_tables[0]["rows"][0]["meta"]
+    assert "分75 · 盈亏2.1:1" in cand_tables[0]["rows"][1]["meta"]
+
+    # Verify 3 quick-diagnose buttons sit in 1 single flex_mode="none" row
+    quick_btn_sets = [
+        el
+        for el in body_els
+        if el.get("tag") == "column_set"
+        and el.get("flex_mode") == "none"
+        and len(el.get("columns") or []) == 3
+        and all(
+            (c.get("elements") or [{}])[0].get("tag") == "button" for c in (el.get("columns") or [])
+        )
+    ]
+    assert len(quick_btn_sets) == 1
+    assert [c["elements"][0]["text"]["content"] for c in quick_btn_sets[0]["columns"]] == [
+        "诊·中国中车",
+        "诊·中国中铁",
+        "诊·中国建筑",
+    ]
+
+    # Verify bottom portfolio + risk sweep grey box parity (37% matches top executive box & subtitle)
+    port_boxes = [
+        el
+        for el in body_els
+        if el.get("tag") == "column_set"
+        and el.get("background_style") == "grey"
+        and len(el.get("columns") or []) == 1
+        and "**持仓**" in str((el["columns"][0].get("elements") or [{}])[0].get("content", ""))
+    ]
+    assert len(port_boxes) == 1
+    port_box_txt = port_boxes[0]["columns"][0]["elements"][0]["content"]
+    assert "权益上限 **37%**" in port_box_txt
+    assert "**扫雷**" in port_box_txt and "正常" in port_box_txt and "｜" not in port_box_txt
+    assert "35%" not in pre_full
 
 
 def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):

@@ -1039,16 +1039,23 @@ def _render_stock_7dim_radar_chart(
 def _render_watchlist_quick_actions(
     candidates: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """One-click Feishu callback buttons for instant PIT diagnosis on top watchlist stocks."""
+    """One-click Feishu callback buttons on one symmetrical row for instant PIT diagnosis."""
     cands = [c for c in (candidates or []) if c.get("symbol")][:3]
     if not cands:
         return []
     btns = []
     for c in cands:
         sym = str(c["symbol"])
-        nm = str(c.get("name") or sym.split(".")[0])[:6]
-        btns.append(_button(f"诊股 · {nm}", callback_value={"rwb_action": "stock", "symbol": sym}))
-    return _button_rows(btns, max_per_row=MAX_BUTTONS_PER_ROW)
+        nm = str(c.get("name") or sym.split(".")[0])[:5]
+        btns.append(
+            _button(
+                f"诊·{nm}",
+                callback_value={"rwb_action": "stock", "symbol": sym},
+                size="small",
+                weight=1,
+            )
+        )
+    return [_column_set(btns, background_style="default", flex_mode="none")]
 
 
 # ---------------------------------------------------------------------------
@@ -1398,26 +1405,48 @@ def _render_sentiment_cycle_strip(sent_cycle: dict[str, Any] | None) -> list[dic
 
 
 def _render_personal_risk_events(events: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Bound personal holding + watchlist risk/catalyst scanner."""
+    """Bound personal holding + watchlist risk/catalyst scanner (emoji-free, compact)."""
     evs = events or []
     if not evs:
         return [
             _md(
-                "<font color='grey'>持仓/自选专属扫雷：</font><font color='green'>● 无近期解禁 / 高质押 / 业绩下修预警</font>"
+                "<font color='grey'>**扫雷**</font>  <font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
             )
         ]
-    lines = ["**持仓 / 自选专属事件扫雷**"]
+    lines = ["<font color='grey'>**扫雷**</font>"]
     for e in evs[:5]:
         tag = (
-            "<font color='red'>[风险]</font>"
+            "<font color='red'>**风险**</font>"
             if e.get("is_risk")
-            else "<font color='blue'>[催化]</font>"
+            else "<font color='blue'>**催化**</font>"
         )
         dt = str(e.get("date") or "")[5:]
         lines.append(
             f"{tag} **{e.get('name')}** · {e.get('event_zh')} <font color='grey'>({dt})</font>"
         )
     return [_md("\n".join(lines))]
+
+
+def _render_bottom_portfolio_panel(
+    bottom_port_line: list[dict[str, Any]],
+    personal_risk_events: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Combine bottom portfolio anchor and risk sweep into one tidy grey summary box."""
+    risk_els = _render_personal_risk_events(personal_risk_events)
+    md_lines: list[str] = []
+    for el in [*bottom_port_line, *risk_els]:
+        content = str(el.get("content") or "").strip() if isinstance(el, dict) else ""
+        if content:
+            md_lines.append(content)
+    if not md_lines:
+        return []
+    return [
+        _column_set(
+            [_col([_md("\n".join(md_lines))], weight=1)],
+            background_style="grey",
+            flex_mode="none",
+        )
+    ]
 
 
 def _render_soil_kpi_columns(
@@ -1596,10 +1625,7 @@ def _render_portfolio_compact_or_alert(
     target_eq = _f(
         target_equity_pct if target_equity_pct is not None else summary.get("target_equity_pct")
     )
-    anchor_hint = ""
-    if target_eq is not None:
-        m_lbl = f"{default_mandate_name}权益上限" if default_mandate_name else "主组合权益上限"
-        anchor_hint = f"  ｜  {m_lbl} **{target_eq:.0f}%**"
+    cap_part = f" · 权益上限 **{target_eq:.0f}%**" if target_eq is not None else ""
 
     if not positions:
         return (
@@ -1607,7 +1633,7 @@ def _render_portfolio_compact_or_alert(
             [],
             [
                 _md(
-                    f"<font color='grey'>个人持仓：</font><font color='green'>当前空仓（安全 100%）</font>{anchor_hint}"
+                    f"<font color='grey'>**持仓**</font>  <font color='green'>当前空仓</font>{cap_part}"
                 )
             ],
         )
@@ -1663,14 +1689,14 @@ def _render_portfolio_compact_or_alert(
     if critical_msgs:
         cush_txt = "<font color='red'>**触线告警**</font>"
     elif min_cush is not None and min_cush < 3.0:
-        cush_txt = f"<font color='orange'>最近止损垫 {min_cush:+.1f}%（预警）</font>"
+        cush_txt = f"<font color='orange'>{min_cush:+.1f}%</font>"
     elif min_cush is not None:
-        cush_txt = f"<font color='green'>最近止损垫 {min_cush:+.1f}%（安全）</font>"
+        cush_txt = f"<font color='green'>{min_cush:+.1f}%</font>"
     else:
-        cush_txt = "<font color='grey'>未设止损</font>"
+        cush_txt = "<font color='grey'>未设</font>"
 
     bottom_line = _md(
-        f"<font color='grey'>个人持仓：</font>**{len(positions)} 只** · 实时 {pnl_txt} · {cush_txt}{anchor_hint}"
+        f"<font color='grey'>**持仓**</font>  **{len(positions)}只** · 实时 {pnl_txt} · 止损垫 {cush_txt}{cap_part}"
     )
     return bool(critical_msgs), top_alert_els, [bottom_line]
 
@@ -2053,18 +2079,53 @@ def _render_capital_flow_blocks(
 
 
 def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Native Card 2.0 table for veto-filtered Top-5 strategy watchlist candidates."""
+    """Native Card 2.0 table for veto-filtered Top-5 strategy watchlist candidates (300px mobile-safe)."""
     if not candidates:
         return [_md("<font color='grey'>当前防御状态或无满足流动性/排雷条件的观察候选。</font>")]
+    _strategy_short = {
+        "低波价值红利": "低波红利",
+        "右侧高弹性": "右侧弹性",
+        "景气成长精选": "景气成长",
+        "动量精选": "动量精选",
+        "策略精选": "策略精选",
+    }
     rows = []
     for c in candidates[:5]:
         sym_short = str(c.get("symbol") or "代码").split(".")[0]
-        tag = str(c.get("strategy_tag") or "策略精选")
+        name = str(c.get("name") or sym_short)[:6]
+        raw_tag = str(c.get("strategy_tag") or "策略精选").strip()
+        short_tag = _strategy_short.get(raw_tag, raw_tag[:4])
+
+        sector = str(c.get("sector") or "").strip()[:5]
+        res_score = _f(c.get("resonance_score"))
+        pe_ttm = _f(c.get("pe_ttm"))
+        rr_ratio = _f(c.get("rr_ratio"))
+        highlight = str(c.get("highlight") or "").strip()
+
+        if not sector and "·" in highlight:
+            sector = highlight.split("·", 1)[0].strip()[:5]
+        industry_line = sector or (highlight[:5] if highlight else "优选")
+
+        if res_score is not None:
+            res_i = round(res_score)
+            if pe_ttm is not None and 0 < pe_ttm <= 100:
+                metric_line = f"分{res_i} · PE {pe_ttm:.0f}"
+            elif rr_ratio is not None and rr_ratio > 0:
+                metric_line = f"分{res_i} · 盈亏{rr_ratio:.1f}:1"
+            else:
+                metric_line = f"共振分 {res_i}"
+        elif "·" in highlight:
+            metric_line = highlight.split("·", 1)[1].strip()[:11]
+        elif _f(c.get("ref_stop_loss")) is not None:
+            metric_line = f"止损 {_fmt_num(c.get('ref_stop_loss'), 2)}"
+        else:
+            metric_line = (highlight or "高共振")[:11]
+
         rows.append(
             {
-                "stock": f"**{c.get('name', sym_short)}** <font color='grey'>{sym_short}</font>\n<font color='blue'>{tag}</font>",
+                "stock": f"**{name}**\n<font color='blue'>{short_tag}</font>",
                 "perf": f"**{_fmt_num(c.get('close'), 2)}**\n{_fmt_pct_colored(c.get('ret20_pct'), 1)}",
-                "meta": f"{c.get('highlight') or '高共振'}\n<font color='grey'>参考止损 {_fmt_num(c.get('ref_stop_loss'), 2)}</font>",
+                "meta": f"{industry_line}\n<font color='grey'>{metric_line}</font>",
             }
         )
     return [
@@ -2072,24 +2133,24 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
             columns=[
                 {
                     "name": "stock",
-                    "display_name": "标的与所属策略",
+                    "display_name": "标的 / 策略",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "auto",
+                    "width": "114px",
                 },
                 {
                     "name": "perf",
                     "display_name": "现价 / 20日",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "auto",
+                    "width": "80px",
                 },
                 {
                     "name": "meta",
-                    "display_name": "量化特征与止损参考",
+                    "display_name": "行业 / 量化",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "auto",
+                    "width": "106px",
                 },
             ],
             rows=rows,
@@ -2486,7 +2547,7 @@ def build_weekly_allocation_card(
 
     # Section 5: Next Week Watchlist Candidates (Table 3/3) + 3 Quick Diagnose Buttons
     elements.append(_hr())
-    elements.append(_section_title("五、下周激活策略精选观察池", "7维共振 + 盈亏比 · 均过排雷门"))
+    elements.append(_section_title("五、下周激活策略精选观察池", "7维共振 · 已排雷"))
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
 
@@ -2782,10 +2843,11 @@ def build_daily_post_close_card(
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
 
-    # Section 7: 1-line Personal Portfolio Summary + Risk Scanner
+    # Section 7: Compact Personal Portfolio Summary + Risk Scanner
     elements.append(_hr())
-    elements.extend(bottom_port_line)
-    elements.extend(_render_personal_risk_events(brief.get("personal_risk_events")))
+    elements.extend(
+        _render_bottom_portfolio_panel(bottom_port_line, brief.get("personal_risk_events"))
+    )
 
     # Collapsible Sync & Archive Details
     detail_els: list[dict[str, Any]] = []
@@ -2817,10 +2879,9 @@ def build_daily_post_close_card(
         tags.append(("持仓告警", "red"))
 
     as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
-    agg_eq_sub = _f(agg.get("equity_pct"))
     post_subtitle = (
-        f"基线 {as_of_mmdd} · 进攻权益上限 {agg_eq_sub:.0f}%，收盘复盘"
-        if agg_eq_sub is not None
+        f"基线 {as_of_mmdd} · 权益上限 {target_eq:.0f}%，收盘复盘"
+        if target_eq is not None
         else f"基线 {as_of_mmdd} · 收盘复盘与明日策略"
     )
     return _card_shell(
@@ -2974,16 +3035,15 @@ def build_pre_market_card(
     elements.append(_section_title("三、近期定期热点与宏观日历", "未来 7 日前瞻"))
     elements.extend(_render_calendar_columns(brief.get("today_calendar")))
 
-    # Section 4: Today's Strategy Watchlist (Table 2/2) + Quick Diagnose + 1-line Portfolio
+    # Section 4: Today's Strategy Watchlist (Table 2/2) + Quick Diagnose + Compact Portfolio Box
     elements.append(_hr())
-    elements.append(
-        _section_title("四、今日策略观察机会（Top 5）", "7维共振 + 盈亏比 · 均过排雷门")
-    )
+    elements.append(_section_title("四、今日策略观察机会（Top 5）", "7维共振 · 已排雷"))
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
     elements.append(_hr())
-    elements.extend(bottom_port_line)
-    elements.extend(_render_personal_risk_events(brief.get("personal_risk_events")))
+    elements.extend(
+        _render_bottom_portfolio_panel(bottom_port_line, brief.get("personal_risk_events"))
+    )
 
     footer_note = f"盘前早参 · {trade_date}  ｜  数据基线 {ms.get('as_of_date', trade_date)}  ｜  仅作投研参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="pre_market"))
@@ -2996,10 +3056,9 @@ def build_pre_market_card(
 
     base_as_of = str(ms.get("as_of_date") or trade_date)
     base_mmdd = base_as_of[5:] if len(base_as_of) >= 10 else base_as_of
-    pre_eq_cap = _f(((brief.get("dual_profiles") or {}).get("aggressive") or {}).get("equity_pct"))
     pre_subtitle = (
-        f"承接 {base_mmdd} 基线 · 进攻权益上限 {pre_eq_cap:.0f}%，控仓轮动"
-        if pre_eq_cap is not None
+        f"承接 {base_mmdd} 基线 · 权益上限 {target_eq:.0f}%，控仓轮动"
+        if target_eq is not None
         else f"承接 {base_mmdd} 基线 · 隔夜定调与机会前瞻"
     )
     return _card_shell(
