@@ -93,14 +93,18 @@ def _extract_error_code(payload: Any) -> str | None:
         if isinstance(err, dict):
             return str(err.get("code") or err.get("message") or "datahub_error")
         return str(err)
+    status_val = str(payload.get("status") or "").strip().lower()
     if payload.get("ok") is False or payload.get("data_success") is False:
+        # DataHub marks truncated pagination as status="partial" with data_success=False
+        # even when valid live rows were returned (e.g. CLS telegraph returning 18/25 rows).
+        if status_val == "partial" and _extract_rows(payload):
+            return None
         return str(
             payload.get("failure_code")
             or payload.get("status")
             or payload.get("message")
             or "datahub_failed"
         )
-    status_val = str(payload.get("status") or "").strip().lower()
     if status_val in {"error", "failed", "not_loaded"}:
         return str(payload.get("failure_code") or status_val)
     return None

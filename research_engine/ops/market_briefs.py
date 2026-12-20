@@ -1254,17 +1254,32 @@ def _compute_anomaly_radar(ctx: dict[str, Any], conn: sqlite3.Connection) -> lis
     sent = ctx.get("sentiment_cycle") or {}
     port = ctx.get("portfolio_check") or {}
 
+    _regime_short = {
+        "bull_main_wave": "主升",
+        "rebound_rotation": "反弹",
+        "range_chop": "箱体",
+        "weak_bear": "弱势",
+        "bear_defense": "防御",
+        "bubble_overheat": "过热",
+        "bull": "主升",
+        "range": "箱体",
+        "bear": "防御",
+    }
+
+    def _short_reg(code: str) -> str:
+        return _regime_short.get(code.lower(), regime_zh(code)[:4])
+
     cur_reg = str(ms.get("regime") or "")
     prev_d_reg = str(dod.get("prev_regime") or "")
     prev_w_reg = str(wow.get("prev_regime") or "")
     if prev_d_reg and cur_reg and prev_d_reg != cur_reg:
-        alerts.append(f"市场土壤今日由「{regime_zh(prev_d_reg)}」新切至「{regime_zh(cur_reg)}」")
+        alerts.append(f"土壤切换：{_short_reg(prev_d_reg)}→{_short_reg(cur_reg)}")
     elif prev_w_reg and cur_reg and prev_w_reg != cur_reg:
-        alerts.append(f"市场土壤本周由「{regime_zh(prev_w_reg)}」切至「{regime_zh(cur_reg)}」")
+        alerts.append(f"土壤切换：{_short_reg(prev_w_reg)}→{_short_reg(cur_reg)}")
 
     d_soil = _f(dod.get("trend_score"))
     if d_soil is not None and abs(d_soil) >= 3.0:
-        alerts.append(f"土壤分单日异动 {d_soil:+.1f}（当前 {_f(ms.get('trend_score')) or 0:.1f}）")
+        alerts.append(f"土壤分单日 {d_soil:+.1f}")
 
     # SW1 5D rank jump detector
     if _table_exists(conn, "bars_daily_raw"):
@@ -1303,7 +1318,7 @@ def _compute_anomaly_radar(ctx: dict[str, Any], conn: sqlite3.Connection) -> lis
                 if jumps and jumps[0][0] >= 10:
                     j_val, j_sym = jumps[0]
                     alerts.append(
-                        f"申万行业异动：{name_map.get(j_sym, j_sym)} 5日动量排名跃升 {j_val} 位（至第 {r_cur[j_sym]}）"
+                        f"{name_map.get(j_sym, j_sym)} 5日动量跃升 {j_val} 位(第{r_cur[j_sym]})"
                     )
         except sqlite3.Error:
             pass
@@ -1311,25 +1326,25 @@ def _compute_anomaly_radar(ctx: dict[str, Any], conn: sqlite3.Connection) -> lis
     margin = cap.get("margin") or {}
     m_chg = _f(margin.get("change_bn"))
     if m_chg is not None and abs(m_chg) >= 100.0:
-        alerts.append(f"两融余额单日大幅变动 {m_chg:+.1f} 亿元")
+        alerts.append(f"两融单日 {m_chg:+.1f} 亿")
     lhb = cap.get("lhb") or {}
     l_net = _f(lhb.get("net_buy_total_mn"))
     if l_net is not None and abs(l_net) >= 80_000.0:
-        alerts.append(f"龙虎榜席位净买合计达 {l_net / 10_000.0:+.2f} 亿元")
+        alerts.append(f"龙虎榜净买 {l_net / 10_000.0:+.2f} 亿")
 
     if sent.get("available"):
         br = _f(sent.get("broken_board_rate_pct"))
         pm = _f(sent.get("prev_lu_premium_pct"))
         if br is not None and br >= 40.0:
-            alerts.append(f"短线炸板率升至 {br:.0f}%，接力情绪承压")
+            alerts.append(f"炸板率 {br:.1f}% 承压")
         elif pm is not None and pm <= -1.0:
-            alerts.append(f"昨涨停今日平均溢价 {pm:+.2f}%，短线亏钱效应显现")
+            alerts.append(f"昨涨停溢价 {pm:+.2f}%")
 
     for p in port.get("positions") or []:
         if p.get("is_vetoed"):
-            alerts.append(f"持仓 {p.get('name')} 触发排雷一票否决")
+            alerts.append(f"持仓 {p.get('name')} 触发排雷否决")
         elif p.get("stop_breached"):
-            alerts.append(f"持仓 {p.get('name')} 已跌破止损位 {p.get('stop_loss_price')}")
+            alerts.append(f"持仓 {p.get('name')} 跌破止损 {p.get('stop_loss_price')}")
 
     return alerts[:3]
 
@@ -2583,28 +2598,69 @@ def _extract_news_speaker(text: str) -> str | None:
     return None
 
 
+_NEWS_CACHE_PATH = Path.home() / ".research-workbench" / "cache" / "overnight_news.json"
+_NEWS_CACHE_TTL_SECONDS = 48 * 3600
+
+
+def _load_news_cache(cache_path: Path, *, limit: int) -> list[dict[str, Any]]:
+    try:
+        if not cache_path.is_file():
+            return []
+        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        saved_ts = float(raw.get("saved_at_epoch") or 0.0)
+        if saved_ts <= 0 or (datetime.now(UTC).timestamp() - saved_ts) > _NEWS_CACHE_TTL_SECONDS:
+            return []
+        cached = raw.get("items") or []
+        return [
+            dict(item) for item in cached[:limit] if isinstance(item, dict) and item.get("title")
+        ]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _save_news_cache(cache_path: Path, items: list[dict[str, Any]]) -> None:
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"saved_at_epoch": datetime.now(UTC).timestamp(), "items": items}
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(cache_path)
+    except OSError as exc:
+        log.debug("overnight_news_cache_write_skipped error=%s", exc)
+
+
 def fetch_overnight_news(
     *,
     limit: int = 5,
-    timeout: float = 5.0,
+    timeout: float = 6.0,
     datahub_client: Any = None,
+    cache_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch, rank, deduplicate & topic-tag high-signal financial flashes via DataHub `get_financial_news`."""
+    resolved_cache = (
+        cache_path
+        if cache_path is not None
+        else (_NEWS_CACHE_PATH if datahub_client is None else None)
+    )
     client = _resolve_datahub_client(datahub_client)
-    if client is None:
-        return []
-    try:
-        env = client.execute_tool_sync(
-            "get_financial_news",
-            {"limit": max(20, limit * 5)},
-            timeout=timeout,
-        )
-        if not isinstance(env, dict) or not env.get("ok"):
-            return []
-        items = env.get("rows") or []
-    except Exception as exc:  # noqa: BLE001
-        log.warning("datahub_news_fetch_failed error=%s", exc)
-        return []
+    items: list[dict[str, Any]] = []
+    if client is not None:
+        for attempt in range(2):
+            try:
+                env = client.execute_tool_sync(
+                    "get_financial_news",
+                    {"limit": max(20, limit * 5)},
+                    timeout=timeout,
+                )
+                if isinstance(env, dict):
+                    rows = env.get("rows") or []
+                    if rows and (env.get("ok") or env.get("error") == "partial"):
+                        items = list(rows)
+                        break
+            except Exception as exc:  # noqa: BLE001
+                log.warning("datahub_news_fetch_failed attempt=%d error=%s", attempt + 1, exc)
+    if not items:
+        return _load_news_cache(resolved_cache, limit=limit) if resolved_cache is not None else []
 
     fluff_kws = ("带队赴", "赴山东调研", "赴调研", "座谈会", "出席并致辞", "拜会", "考察调研")
     high_signal_kws = (
@@ -2689,6 +2745,10 @@ def fetch_overnight_news(
         out.append(item)
         if len(out) >= limit:
             break
+    if out and resolved_cache is not None:
+        _save_news_cache(resolved_cache, out)
+    if not out and resolved_cache is not None:
+        return _load_news_cache(resolved_cache, limit=limit)
     return out
 
 
@@ -2834,7 +2894,42 @@ def fetch_today_calendar_summary(
         ext_end_iso = (start_d + timedelta(days=14)).isoformat()
         macro, themes, corporate = _collect_window(ext_end_iso)
 
-    return {"macro": macro[:4], "themes": themes[:5], "corporate": corporate[:2]}
+    next_anchors: list[str] = []
+    if not macro and not themes and not corporate:
+        anchor_end_iso = (start_d + timedelta(days=45)).isoformat()
+        candidates: list[tuple[str, str]] = []
+        seen_anchor: set[str] = set()
+        for ev in rows:
+            if not isinstance(ev, dict):
+                continue
+            ev_dt = str(
+                ev.get("occurrence_start")
+                or ev.get("event_date")
+                or ev.get("date")
+                or ev.get("release_date")
+                or ""
+            )[:10]
+            if not ev_dt or ev_dt < start_iso or ev_dt > anchor_end_iso:
+                continue
+            raw_title = str(ev.get("title") or ev.get("event_name") or ev.get("name") or "").strip()
+            if not raw_title:
+                continue
+            title = "美联储 FOMC 议息会议" if raw_title.lower() == "fomc meeting" else raw_title
+            mmdd = ev_dt[5:] if len(ev_dt) >= 10 else ""
+            key = f"{ev_dt}:{title[:16]}"
+            if key in seen_anchor:
+                continue
+            seen_anchor.add(key)
+            candidates.append((ev_dt, f"{mmdd} {title[:30]}".strip()))
+        candidates.sort(key=lambda pair: pair[0])
+        next_anchors = [label for _, label in candidates[:2]]
+
+    return {
+        "macro": macro[:4],
+        "themes": themes[:5],
+        "corporate": corporate[:2],
+        "next_anchors": next_anchors,
+    }
 
 
 def fetch_midday_pulse_via_datahub(

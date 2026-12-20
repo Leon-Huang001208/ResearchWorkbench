@@ -1389,31 +1389,71 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         assert all(c.get("weight") == 1 for c in matches[0]["columns"])
         return matches[0]
 
-    pre_kpi = _find_flow_kpi(
-        build_pre_market_card(
-            {"trade_date": "2026-12-20", "market_state": ms, "portfolio_check": {"positions": []}}
-        )
+    pre_card = build_pre_market_card(
+        {
+            "trade_date": "2026-12-20",
+            "market_state": ms,
+            "overnight_markets": [
+                {
+                    "name": "纳斯达克",
+                    "price": 21622.98,
+                    "pct_chg": 1.92,
+                    "as_of": "2026-12-18",
+                }
+            ],
+            "portfolio_check": {"positions": []},
+        }
     )
+    pre_kpi = _find_flow_kpi(pre_card)
     pre_txt = json.dumps(pre_kpi, ensure_ascii=False)
     for token in (
-        "大盘趋势分",
+        "大盘趋势",
         "量能水位",
         "1.18x",
         "放量承接",
         "板块轮动",
         "赚钱效应",
-        "72 涨停",
-        "炸板 24.0%",
+        "**72 涨停**",
+        "<font color='orange'>炸板 24.0%</font>",
     ):
         assert token in pre_txt
+    assert "<font color='red'>**72 涨停**</font>" not in pre_txt
+    assert "大盘趋势分" not in pre_txt
+    pre_tables = [
+        el for el in (pre_card.get("body") or {}).get("elements") or [] if el.get("tag") == "table"
+    ]
+    assert len(pre_tables) == 1
+    assert [c["display_name"] for c in pre_tables[0]["columns"]] == [
+        "跨资产基准",
+        "最新价",
+        "涨跌幅",
+    ]
+    assert [c["width"] for c in pre_tables[0]["columns"]] == ["122px", "90px", "82px"]
 
     post_card = build_daily_post_close_card(
-        {"as_of_date": "2026-12-18", "market_state": ms, "portfolio_check": {"positions": []}}
+        {
+            "as_of_date": "2026-12-18",
+            "market_state": ms,
+            "cross_asset_perf": [
+                {"name": "上证指数", "close": 3400.0, "pct_chg": 1.2, "ret5_pct": 2.5},
+            ],
+            "portfolio_check": {"positions": []},
+        }
     )
     post_kpi = _find_flow_kpi(post_card)
     post_txt = json.dumps(post_kpi, ensure_ascii=False)
-    for token in ("大盘趋势分", "板块轮动", "量能水位", "涨停 / 炸板", "72 涨停", "炸板 24.0%"):
+    for token in ("大盘趋势", "板块轮动", "量能水位", "赚钱效应", "**72 涨停**", "炸板 24.0%"):
         assert token in post_txt
+    assert "涨停 / 炸板" not in post_txt
+    post_tables = [
+        el for el in (post_card.get("body") or {}).get("elements") or [] if el.get("tag") == "table"
+    ]
+    assert post_tables and [c["width"] for c in post_tables[0]["columns"]] == [
+        "96px",
+        "80px",
+        "80px",
+        "80px",
+    ]
     post_full = json.dumps(post_card, ensure_ascii=False)
     assert "连板" in post_full and "跌停" in post_full
 
@@ -1429,15 +1469,16 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     )
     wk_txt = json.dumps(wk_kpi, ensure_ascii=False)
     for token in (
-        "大盘趋势分",
+        "大盘趋势",
         "估值温度",
-        "股债 ERP",
+        "股债ERP",
         "2.45%",
-        "全A中位数PE",
+        "全A估值",
         "23.4x",
         "低估区间",
     ):
         assert token in wk_txt
+    assert "股债 ERP" not in wk_txt and "全A中位数PE" not in wk_txt
 
     # Executive box slimming, zero duplicate overnight/LHB, unified broken-board rate, operational subtitle
     from research_engine.ops.market_briefs import synthesize_cio_verdict
@@ -1489,4 +1530,110 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "**主线**" in exec_box_txt and "**矛盾**" in exec_box_txt and "**策略**" in exec_box_txt
     assert "**异动**" in exec_box_txt
     pre_full = json.dumps(pre_card_cio, ensure_ascii=False)
-    assert "炸板率 39.5%" in pre_full and "炸板 39.5%" in pre_full
+    assert "炸板率 39.5%" in pre_full and "<font color='red'>炸板 39.5%</font>" in pre_full
+
+
+def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
+    """Verify DataHub partial-row acceptance, overnight news cache fallback, 45D anchor & telegraph radar."""
+    import sqlite3
+
+    from research_engine.ops.datahub_client import _extract_error_code
+    from research_engine.ops.feishu_cards import _render_calendar_columns
+    from research_engine.ops.market_briefs import (
+        _compute_anomaly_radar,
+        fetch_overnight_news,
+        fetch_today_calendar_summary,
+    )
+
+    assert (
+        _extract_error_code(
+            {
+                "status": "partial",
+                "data_success": False,
+                "rows": [{"title": "央行宣布下调LPR 10个基点支持实体经济"}],
+            }
+        )
+        is None
+    )
+    assert (
+        _extract_error_code({"status": "partial", "data_success": False, "rows": []}) == "partial"
+    )
+
+    class _PartialNewsClient:
+        def __init__(self, rows: list[dict]):
+            self._rows = rows
+
+        def execute_tool_sync(self, tool_name: str, arguments: dict, timeout: float = 6.0):
+            if self._rows:
+                return {"ok": True, "error": None, "rows": self._rows}
+            return {"ok": False, "error": "timeout", "rows": []}
+
+    cache_file = tmp_path / "overnight_news.json"
+    live_rows = [
+        {
+            "title": "美联储最新纪要释放温和信号，算力与芯片板块隔夜领涨美股",
+            "published_at": "2026-12-20 06:30",
+            "source": "财联社",
+        }
+    ]
+    fetched = fetch_overnight_news(
+        limit=5,
+        datahub_client=_PartialNewsClient(live_rows),
+        cache_path=cache_file,
+    )
+    assert len(fetched) == 1 and "美联储" in fetched[0]["title"]
+    assert cache_file.is_file()
+
+    fallback = fetch_overnight_news(
+        limit=5,
+        datahub_client=_PartialNewsClient([]),
+        cache_path=cache_file,
+    )
+    assert len(fallback) == 1 and fallback[0]["title"] == fetched[0]["title"]
+
+    class _AnchorCalendarClient:
+        def execute_many_sync(self, calls: list[dict]):
+            return {
+                "official_fomc": {
+                    "ok": True,
+                    "rows": [
+                        {
+                            "occurrence_start": "2027-01-26",
+                            "title": "FOMC meeting",
+                            "source_id": "fed_fomc",
+                        }
+                    ],
+                },
+                "china": {"ok": True, "rows": []},
+            }
+
+    cal = fetch_today_calendar_summary(
+        "2026-12-20",
+        horizon_days=7,
+        datahub_client=_AnchorCalendarClient(),
+        db_path=tmp_path / "empty.sqlite3",
+    )
+    assert cal["macro"] == [] and cal["themes"] == [] and cal["corporate"] == []
+    assert cal["next_anchors"] == ["01-26 美联储 FOMC 议息会议"]
+    rendered_cal = json.dumps(_render_calendar_columns(cal), ensure_ascii=False)
+    assert "未来 7 日暂无重磅排期 · 下一关键节点：</font>01-26 美联储 FOMC 议息会议" in rendered_cal
+
+    conn = sqlite3.connect(":memory:")
+    radar = _compute_anomaly_radar(
+        {
+            "market_state": {"regime": "range_chop", "trend_score": 41.2},
+            "market_delta_dod": {"prev_regime": "rebound_rotation", "trend_score": 4.2},
+            "market_delta_wow": {},
+            "capital_flow": {
+                "margin": {"change_bn": 150.0},
+                "lhb": {"net_buy_total_mn": 120_000.0},
+            },
+            "sentiment_cycle": {"available": True, "broken_board_rate_pct": 42.5},
+            "portfolio_check": {"positions": []},
+        },
+        conn,
+    )
+    conn.close()
+    assert radar[0] == "土壤切换：反弹→箱体"
+    assert radar[1] == "土壤分单日 +4.2"
+    assert radar[2] == "两融单日 +150.0 亿"

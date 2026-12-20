@@ -1448,7 +1448,7 @@ def _render_soil_kpi_columns(
     bub_lbl, bub_clr = _bubble_band(bub)
 
     trend_cell = (
-        f"<font color='grey'>大盘趋势分</font>\n"
+        f"<font color='grey'>大盘趋势</font>\n"
         f"**{_fmt_num(soil, 1)}**{_fmt_delta(delta.get('trend_score'), 1)}\n"
         f"<font color='{soil_clr}'>{soil_lbl}</font>"
     )
@@ -1510,19 +1510,14 @@ def _render_soil_kpi_columns(
         if lu is None:
             return fallback
         lu_i = int(lu)
-        lu_clr = "red" if lu_i >= 60 else ("orange" if lu_i >= 30 else "green")
         if bbr is not None:
-            bbr_clr = "red" if bbr >= 0.35 else "grey"
+            bbr_clr = "red" if bbr >= 0.35 else ("orange" if bbr >= 0.20 else "green")
             sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
         elif ld is not None:
             sub = f"<font color='green'>跌停 {int(ld)}</font>"
         else:
             sub = "<font color='grey'>赚钱效应</font>"
-        return (
-            f"<font color='grey'>{title}</font>\n"
-            f"<font color='{lu_clr}'>**{lu_i} 涨停**</font>\n"
-            f"{sub}"
-        )
+        return f"<font color='grey'>{title}</font>\n" f"**{lu_i} 涨停**\n" f"{sub}"
 
     if mode == "pre_market":
         cells = [
@@ -1534,7 +1529,7 @@ def _render_soil_kpi_columns(
     elif mode == "weekly":
         if erp is not None:
             erp_cell = (
-                f"<font color='grey'>股债 ERP</font>\n"
+                f"<font color='grey'>股债ERP</font>\n"
                 f"**{_fmt_num(erp, 2, '%')}**{_fmt_delta(delta.get('erp_spread'), 2)}\n"
                 f"<font color='{'red' if erp >= 1.5 else 'blue'}'>"
                 f"{'权益偏优' if erp >= 1.5 else '股债中性'}</font>"
@@ -1549,7 +1544,7 @@ def _render_soil_kpi_columns(
             else:
                 pe_lbl, pe_clr = "偏高区间", "orange"
             pe_cell = (
-                f"<font color='grey'>全A中位数PE</font>\n"
+                f"<font color='grey'>全A估值</font>\n"
                 f"**{med_pe:.1f}x**\n"
                 f"<font color='{pe_clr}'>{pe_lbl}</font>"
             )
@@ -1561,7 +1556,7 @@ def _render_soil_kpi_columns(
             trend_cell,
             fan_cell,
             _vol_cell(bub_cell),
-            _money_cell("涨停 / 炸板", _up_ratio_fallback_cell()),
+            _money_cell("赚钱效应", _up_ratio_fallback_cell()),
         ]
 
     els: list[dict[str, Any]] = [
@@ -2118,7 +2113,13 @@ def _render_calendar_columns(cal: dict[str, Any] | None) -> list[dict[str, Any]]
     themes = cal.get("themes") or []
     macro = cal.get("macro") or []
     corp = cal.get("corporate") or []
+    anchors = cal.get("next_anchors") or []
     if not themes and not macro and not corp:
+        if anchors:
+            anchor_txt = " · ".join(str(a).strip() for a in anchors[:2] if str(a).strip())
+            return [
+                _md(f"<font color='grey'>未来 7 日暂无重磅排期 · 下一关键节点：</font>{anchor_txt}")
+            ]
         return [_md("<font color='grey'>未来 7 日暂无重磅宏观/产业排期。</font>")]
 
     left_lines = ["<font color='blue'>**定期热点 / 产业峰会**</font>"]
@@ -2710,28 +2711,28 @@ def build_daily_post_close_card(
                         "display_name": "指数 / 基准",
                         "data_type": "text",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "96px",
                     },
                     {
                         "name": "close",
                         "display_name": "收盘",
                         "data_type": "text",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "80px",
                     },
                     {
                         "name": "d1",
                         "display_name": "今日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "80px",
                     },
                     {
                         "name": "d5",
                         "display_name": "近5日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "80px",
                     },
                 ],
                 rows=rows,
@@ -2916,24 +2917,24 @@ def build_pre_market_card(
                 columns=[
                     {
                         "name": "name",
-                        "display_name": "海外 / 原生基准",
+                        "display_name": "跨资产基准",
                         "data_type": "text",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "122px",
                     },
                     {
                         "name": "price",
                         "display_name": "最新价",
                         "data_type": "text",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "90px",
                     },
                     {
                         "name": "chg",
                         "display_name": "涨跌幅",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "82px",
                     },
                 ],
                 rows=rows,
