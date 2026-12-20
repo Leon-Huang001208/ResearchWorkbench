@@ -3960,67 +3960,96 @@ def build_journal_list_card(
         worst_light == "amber"
         or any(p.get("risk_light") == "amber" or p.get("stop_near") for p in open_positions)
     )
+    alert_cnt = sum(
+        1
+        for p in open_positions
+        if p.get("risk_light") in {"red", "amber"}
+        or p.get("stop_breached")
+        or p.get("stop_near")
+        or p.get("is_vetoed")
+    )
     if has_red:
-        light_cell = "<font color='red'>**● 触线告警**</font>"
         header_tpl = "red"
         header_tag = ("触线告警", "red")
+        status_hero, status_sub, status_clr = "触线告警", f"{max(alert_cnt, 1)}只触发", "red"
     elif has_amber:
-        light_cell = "<font color='orange'>**● 临近止损**</font>"
         header_tpl = "orange"
         header_tag = ("临近预警", "orange")
+        status_hero, status_sub, status_clr = "临近预警", f"{max(alert_cnt, 1)}只临近", "orange"
     else:
-        light_cell = "<font color='green'>**● 全绿安全**</font>"
         header_tpl = "blue"
         header_tag = ("安全运行", "green")
+        status_hero, status_sub, status_clr = "全绿安全", f"{len(open_positions)}只·0预警", "green"
 
     pnl_pct = _f(summary.get("portfolio_pnl_pct"))
     if pnl_pct is None:
         pnl_pct = _f(summary.get("avg_pnl_pct"))
     today_pct = _f(summary.get("today_pnl_pct"))
-    excess_pct = _f(summary.get("avg_excess_hs300_pct"))
     eq_mode = bool(summary.get("equal_weight_mode"))
-    basis_lbl = "等权口径" if eq_mode else "市值加权"
-    today_sub = (
-        f"今日 {_fmt_pct_colored(today_pct, 1)} · {basis_lbl}"
-        if today_pct is not None
-        else basis_lbl
+    basis_lbl = "等权追踪" if eq_mode else "市值加权"
+
+    pnl_clr = (
+        "red"
+        if (pnl_pct is not None and pnl_pct > 0)
+        else ("green" if (pnl_pct is not None and pnl_pct < 0) else "blue")
     )
+    pnl_hero_txt = _fmt_num(pnl_pct, 1, "%", signed=True) if pnl_pct is not None else "0.0%"
+    if today_pct is not None:
+        today_clr = "red" if today_pct > 0 else ("green" if today_pct < 0 else "grey")
+        pnl_sub = f"<font color='{today_clr}'>今 {today_pct:+.1f}%</font>"
+    else:
+        pnl_sub = f"<font color='grey'>{basis_lbl}</font>"
 
     min_cush = _f(summary.get("min_stop_cushion_pct"))
-    cush_sub = (
-        f"最近止损垫 {min_cush:+.1f}%"
-        if min_cush is not None
-        else f"在持 {len(open_positions)} 只标的"
-    )
-    cap_txt = f"上限 {cap_val:.0f}%" if cap_val is not None else "按模型风控"
-    mandate_lbl = default_mandate_name or (
-        str(mandate_reconcile.get("mandate_name") or "") if mandate_reconcile else "默认主组合"
+    if has_red or (min_cush is not None and min_cush <= 0.0):
+        cush_lbl, cush_clr = "已破止损", "red"
+    elif min_cush is not None and min_cush < 3.0:
+        cush_lbl, cush_clr = "临近止损", "orange"
+    elif min_cush is not None and min_cush < 6.0:
+        cush_lbl, cush_clr = "留有缓冲", "blue"
+    elif min_cush is not None:
+        cush_lbl, cush_clr = "安全充裕", "green"
+    else:
+        cush_lbl, cush_clr = "未设止损", "grey"
+    cush_hero_txt = f"{min_cush:+.1f}%" if min_cush is not None else "未设"
+    cush_sub_hdr = (
+        f"最近止损垫 {min_cush:+.1f}%" if min_cush is not None else f"在持 {len(open_positions)} 只"
     )
 
+    cap_hero_txt = f"{cap_val:.0f}%" if cap_val is not None else "风控"
+    mandate_lbl = (
+        default_mandate_name
+        or (str(mandate_reconcile.get("mandate_name") or "") if mandate_reconcile else "")
+        or "大类战术"
+    )[:6]
+
+    kpi_cells = [
+        f"<font color='grey'>组合盈亏</font>\n{_kpi_hero(pnl_hero_txt, pnl_clr)}\n{pnl_sub}",
+        f"<font color='grey'>安全垫距</font>\n{_kpi_hero(cush_hero_txt, cush_clr)}\n<font color='{cush_clr}'>{cush_lbl}</font>",
+        f"<font color='grey'>权益上限</font>\n{_kpi_hero(cap_hero_txt, 'blue')}\n<font color='blue'>{mandate_lbl}</font>",
+        f"<font color='grey'>风控状态</font>\n{_kpi_hero(status_hero, status_clr)}\n<font color='{status_clr}'>{status_sub}</font>",
+    ]
     elements = [
         *degraded_els,
-        *_kpi_grid_2x2(
-            [
-                f"<font color='grey'>组合实时浮盈亏</font>\n**{_fmt_pct_colored(pnl_pct, 2)}**\n<font color='grey'>{today_sub}</font>",
-                (
-                    f"<font color='grey'>相对沪深300超额</font>\n**{_fmt_pct_colored(excess_pct, 2)}**\n<font color='grey'>区间收益归因</font>"
-                    if excess_pct is not None
-                    else f"<font color='grey'>当前在持标的</font>\n**{len(open_positions)} 只**\n<font color='grey'>已平仓 {len(closed)} 笔</font>"
-                ),
-                f"<font color='grey'>主组合权益锚</font>\n**{cap_txt}**\n<font color='grey'>{mandate_lbl}</font>",
-                f"<font color='grey'>风控健康灯</font>\n{light_cell}\n<font color='grey'>{cush_sub}</font>",
-            ],
+        _column_set(
+            [_col([_md(cell)], weight=1) for cell in kpi_cells],
             background_style="grey",
+            flex_mode="flow",
         ),
     ]
 
-    # Core Open Positions & Stop-Loss Cushion Table (Table 1/1)
+    def _px_compact(val: float | None) -> str:
+        if val is None:
+            return "—"
+        return f"{val:.2f}" if abs(val) < 100.0 else f"{val:.1f}"
+
+    # Section 1: Open Positions & Stop-Loss Cushion Table (3-col 100/96/104px = 300px mobile-safe)
     rows: list[dict[str, Any]] = []
-    for p in open_positions[:12]:
+    worst_pos: dict[str, Any] | None = None
+    for p in open_positions[:10]:
         sym = str(p.get("symbol") or "")
         sym_short = sym.split(".")[0]
-        nm = str(p.get("name") or sym_short)
-        sizing = str(p.get("sizing_label") or ("等权" if p.get("equal_weight") else ""))
+        nm = str(p.get("name") or sym_short)[:5]
         cur_px = _f(
             p.get("current_price") if p.get("current_price") is not None else p.get("latest_close")
         )
@@ -4036,85 +4065,159 @@ def build_journal_list_card(
         cush_v = _f(p.get("stop_cushion_pct"))
         stop_v = _f(p.get("stop_loss_price"))
 
-        if p.get("is_vetoed"):
-            cush_cell = "<font color='red'>**● 排雷否决**</font>"
-        elif cush_v is not None and cush_v <= 0.0:
-            cush_cell = f"<font color='red'>**● {cush_v:+.1f}% 击穿**</font>"
-        elif cush_v is not None and cush_v < 3.0:
-            cush_cell = f"<font color='orange'>**● {cush_v:+.1f}% 临近**</font>"
-        elif cush_v is not None:
-            cush_cell = f"<font color='green'>● {cush_v:+.1f}% 安全</font>"
-        else:
-            cush_cell = "<font color='grey'>未设止损</font>"
-        if stop_v is not None:
-            cush_cell += f"\n<font color='grey'>止损 {stop_v:.2f}</font>"
-
-        pnl_cell = _fmt_pct_colored(pnl_v, 1)
-        if day_v is not None:
-            pnl_cell += f"\n<font color='grey'>今日 {day_v:+.1f}%</font>"
-
-        rows.append(
-            {
-                "stock": f"**{nm}** <font color='grey'>{sym_short}</font>"
-                + (f"\n<font color='grey'>{sizing}</font>" if sizing else ""),
-                "px": f"**{_fmt_num(cur_px, 2)}**\n<font color='grey'>成本 {_fmt_num(cost_px, 2)}</font>",
-                "pnl": pnl_cell,
-                "cush": cush_cell,
+        if worst_pos is None:
+            worst_pos = {
+                "name": nm,
+                "cush": cush_v,
+                "stop": stop_v,
+                "vetoed": bool(p.get("is_vetoed")),
+                "breached": bool(p.get("stop_breached") or (cush_v is not None and cush_v <= 0.0)),
             }
+
+        if p.get("is_vetoed"):
+            cush_top = "<font color='red'>**排雷否决**</font>"
+        elif cush_v is not None and cush_v <= 0.0:
+            cush_top = f"<font color='red'>**{cush_v:+.1f}% 破位**</font>"
+        elif cush_v is not None and cush_v < 3.0:
+            cush_top = f"<font color='orange'>**{cush_v:+.1f}% 临近**</font>"
+        elif cush_v is not None:
+            cush_top = f"<font color='green'>**{cush_v:+.1f}% 安全**</font>"
+        else:
+            cush_top = "<font color='grey'>未设止损</font>"
+        cush_cell = (
+            f"{cush_top}\n<font color='grey'>损{_px_compact(stop_v)}</font>"
+            if stop_v is not None
+            else cush_top
         )
 
+        day_inline = f" {_fmt_pct_colored(day_v, 1)}" if day_v is not None else ""
+        stock_cell = f"**{nm}**\n<font color='grey'>{_px_compact(cur_px)}</font>{day_inline}"
+        pnl_cell = (
+            f"{_fmt_pct_colored(pnl_v, 1)}\n<font color='grey'>本{_px_compact(cost_px)}</font>"
+        )
+
+        rows.append({"stock": stock_cell, "pnl": pnl_cell, "cush": cush_cell})
+
     elements.append(_hr())
-    elements.append(_section_title("核心持仓与止损安全垫", "按风险从高到低排序"))
+    elements.append(_section_title("一、核心持仓与止损安全垫", "按风险从高到低"))
     elements.append(
         _table(
             columns=[
                 {
                     "name": "stock",
-                    "display_name": "标的",
+                    "display_name": "标的/现价",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "auto",
-                },
-                {
-                    "name": "px",
-                    "display_name": "现价 / 成本",
-                    "data_type": "lark_md",
-                    "horizontal_align": "right",
-                    "width": "auto",
+                    "width": "100px",
                 },
                 {
                     "name": "pnl",
-                    "display_name": "实时浮盈亏",
+                    "display_name": "盈亏/成本",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "auto",
+                    "width": "96px",
                 },
                 {
                     "name": "cush",
-                    "display_name": "距止损安全垫",
+                    "display_name": "止损/垫距",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "auto",
+                    "width": "104px",
                 },
             ],
             rows=rows,
-            page_size=12,
+            page_size=10,
             row_height="middle",
         )
     )
 
-    # Risk checkup: concentration warnings + mandate deviation + 7D risk events
-    risk_lines: list[str] = []
-    for w in (summary.get("concentration_warnings") or [])[:2]:
-        risk_lines.append(f"<font color='orange'>[集中度提醒] {w}</font>")
-    if mandate_reconcile and mandate_reconcile.get("summary_text"):
-        risk_lines.append(
-            f"<font color='grey'>主组合对账：</font>{mandate_reconcile['summary_text']}"
+    # Penetration 1-line takeaway right under portfolio table
+    if worst_pos and worst_pos.get("vetoed"):
+        port_insight = f"警报：{worst_pos['name']}触发排雷否决红线，优先核查公告并评估离场"
+    elif worst_pos and worst_pos.get("breached"):
+        w_stop = _px_compact(worst_pos.get("stop"))
+        w_cush_s = f"（{worst_pos['cush']:+.1f}%）" if worst_pos.get("cush") is not None else ""
+        port_insight = f"警报：{worst_pos['name']}已击穿止损 {w_stop}{w_cush_s}，严禁向下摊平"
+    else:
+        pnl_desc = (
+            f"整体浮盈 {pnl_pct:+.1f}%"
+            if (pnl_pct is not None and pnl_pct >= 0.5)
+            else (
+                f"整体微亏 {pnl_pct:+.1f}%"
+                if (pnl_pct is not None and pnl_pct > -3.0 and pnl_pct < 0)
+                else (
+                    f"整体浮亏 {pnl_pct:+.1f}%"
+                    if (pnl_pct is not None and pnl_pct <= -3.0)
+                    else "整体持平"
+                )
+            )
         )
-    if risk_lines:
-        elements.append(_md("\n".join(risk_lines)))
-    if risk_events is not None:
-        elements.extend(_render_personal_risk_events(risk_events))
+        day_desc = ""
+        if today_pct is not None:
+            if today_pct >= 0.5:
+                day_desc = f"（今日反弹 {today_pct:+.1f}% 修复）"
+            elif today_pct <= -0.5:
+                day_desc = f"（今日回撤 {today_pct:+.1f}% 承压）"
+        cush_desc = ""
+        if worst_pos and worst_pos.get("cush") is not None:
+            w_stop = _px_compact(worst_pos.get("stop"))
+            if worst_pos["cush"] < 3.0:
+                cush_desc = f"，{worst_pos['name']}距止损 {w_stop} 仅余 {worst_pos['cush']:+.1f}%"
+            else:
+                cush_desc = f"，距最近止损 {w_stop} 仍有 {worst_pos['cush']:+.1f}% 安全垫"
+        port_insight = f"持仓{pnl_desc}{day_desc}{cush_desc}"
+    elements.append(_insight_md(port_insight))
+
+    # Section 2: Tail-Session Risk & Position Playbook (unified 3-line If-Then grey box)
+    elements.append(_hr())
+    elements.append(_section_title("二、尾盘风控与仓位纪律"))
+    if has_red:
+        stop_line = "已触及预设硬止损或排雷红线，尾盘按纪律减仓/离场，严禁向下摊平"
+    elif has_amber:
+        stop_line = "存在止损安全垫不足 3% 的持仓，尾盘跌破止损价即执行纪律，不抱侥幸"
+    else:
+        cush_hint = f"（最近 {min_cush:+.1f}%）" if min_cush is not None else ""
+        stop_line = f"全部持仓安全垫充裕{cush_hint}，维持预设止损线观察，无需情绪化调仓"
+
+    conc_warns = [str(w).strip() for w in (summary.get("concentration_warnings") or []) if w]
+    cap_ref = f"大类权益上限 {cap_val:.0f}%" if cap_val is not None else "大类模型权益上限"
+    if eq_mode:
+        if len(open_positions) <= 2:
+            pos_line = (
+                f"未录总资金（等权追踪）；参考{cap_ref}，当前持仓较少注意单票集中度与现金缓冲"
+            )
+        else:
+            pos_line = f"未录总资金（等权追踪）；参考{cap_ref}，加减仓严守总仓位与单票上限"
+    elif mandate_reconcile and mandate_reconcile.get("summary_text"):
+        pos_line = str(mandate_reconcile["summary_text"])
+    elif conc_warns:
+        pos_line = conc_warns[0]
+    else:
+        pos_line = f"实盘按市值加权追踪；参考{cap_ref}，未触及集中度红线"
+
+    high_ev = [e for e in (risk_events or []) if str(e.get("severity") or "").lower() == "high"]
+    if high_ev:
+        ev_names = "、".join(str(e.get("name") or e.get("symbol") or "持仓") for e in high_ev[:2])
+        ev_line = f"<font color='red'>预警</font> {ev_names} 存在未来7日高风险公告事件，请优先核查"
+    elif risk_events:
+        ev_line = f"<font color='orange'>留意</font> 未来7日有 {len(risk_events)} 条持仓相关事件，盘后复核"
+    else:
+        ev_line = (
+            "<font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+        )
+
+    risk_box_lines = [
+        f"<font color='blue'>**止损**</font>  {stop_line}",
+        f"<font color='red'>**仓位**</font>  {pos_line}",
+        f"<font color='orange'>**扫雷**</font>  {ev_line}",
+    ]
+    elements.append(
+        _column_set(
+            [_col([_md("\n".join(risk_box_lines))], weight=1)],
+            background_style="grey",
+            flex_mode="none",
+        )
+    )
 
     # Collapsible Closed Trades
     if closed:
@@ -4134,22 +4237,26 @@ def build_journal_list_card(
 
     # Quick-diagnose buttons for top-3 risk-sorted holdings
     elements.extend(_render_watchlist_quick_actions(open_positions[:3]))
+
+    as_of_short = (
+        as_of_time[5:16] if len(as_of_time) >= 16 else (as_of_time[:16] if as_of_time else "实时")
+    )
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"实时持仓与止损监控 · {as_of_time or '实时快照'}  ｜  在持 {len(open_positions)} 只",
+            f"持仓风控 {as_of_short} · {len(open_positions)} 只在持 · 仅供参考",
             extra_buttons=[
-                _button(
-                    "实时刷新持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"
-                ),
+                _button("刷新持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"),
                 _button("自选雷达", callback_value={"rwb_action": "watch"}),
+                _button("午盘快报", callback_value={"rwb_action": "brief", "tier": "midday"}),
             ],
         )
     )
 
+    pnl_word = "组合浮盈" if (pnl_pct is None or pnl_pct >= 0.0) else "组合浮亏"
     return _card_shell(
-        title=f"RWB 实时持仓与止损安全垫 · {len(open_positions)} 只",
-        subtitle=f"组合浮盈 {_fmt_num(pnl_pct, 1, '%', signed=True)} · {basis_lbl} · {cush_sub}",
+        title=f"RWB 持仓风控 · {len(open_positions)} 只",
+        subtitle=f"{pnl_word} {_fmt_num(pnl_pct, 1, '%', signed=True)} · {basis_lbl} · {cush_sub_hdr}",
         template="red" if is_degraded else header_tpl,
         tags=[header_tag, (f"{len(open_positions)} 只在持", "blue")]
         + ([("数据降级", "red")] if is_degraded else []),

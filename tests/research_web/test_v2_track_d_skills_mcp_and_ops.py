@@ -2170,3 +2170,103 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
         and "**定性**" in str((e["columns"][0].get("elements") or [{}])[0].get("content", ""))
     ]
     assert len(playbook_boxes) == 1 and ";" not in playbook_boxes[0]
+
+
+def test_live_portfolio_card_v6_mobile_polish_and_playbook():
+    """Verify Card #3 live portfolio upgrades: 4-col semantic KPI, 3-col 300px table, adaptive 浮亏, no false +63% alert, ↳ takeaway & If-Then playbook."""
+    from research_engine.ops.feishu_cards import (
+        build_journal_list_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_journal_list_card(
+        portfolio={
+            "open_positions": [
+                {
+                    "symbol": "600519.SH",
+                    "name": "贵州茅台",
+                    "avg_cost": 1542.0,
+                    "current_price": 1516.44,
+                    "day_change_pct": 2.0,
+                    "unrealized_pnl_pct": -1.66,
+                    "stop_loss_price": 1420.0,
+                    "stop_cushion_pct": 6.8,
+                    "risk_light": "green",
+                    "equal_weight": True,
+                }
+            ],
+            "closed_trades": [],
+            "summary": {
+                "open_count": 1,
+                "closed_count": 0,
+                "equal_weight_mode": True,
+                "portfolio_pnl_pct": -1.66,
+                "today_pnl_pct": 2.0,
+                "min_stop_cushion_pct": 6.8,
+                "worst_risk_light": "green",
+                "concentration_warnings": [],
+            },
+        },
+        mandate_reconcile={
+            "mandate_name": "大类战术",
+            "summary_text": "实盘权益 100.0% vs 36.8%：权益超配 +63.2%",
+        },
+        default_mandate_name="大类战术",
+        target_equity_cap=37.0,
+        risk_events=[],
+        as_of_time="2026-12-21 01:02",
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "blue"
+    assert card["header"]["title"]["content"] == "RWB 持仓风控 · 1 只"
+    assert "组合浮亏 -1.7%" in card["header"]["subtitle"]["content"]
+    assert "组合浮盈 -" not in card["header"]["subtitle"]["content"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    flow_kpis = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("flex_mode") == "flow"
+        and len(e.get("columns") or []) == 4
+    ]
+    assert len(flow_kpis) == 1
+    kpi_txt = json.dumps(flow_kpis[0], ensure_ascii=False)
+    for tok in (
+        "组合盈亏",
+        "<font color='green'>**-1.7%**</font>",
+        "安全垫距",
+        "<font color='green'>**+6.8%**</font>",
+        "安全充裕",
+        "权益上限",
+        "<font color='blue'>**37%**</font>",
+        "风控状态",
+        "<font color='green'>**全绿安全**</font>",
+    ):
+        assert tok in kpi_txt
+    assert "●" not in kpi_txt and "沪深300" not in kpi_txt
+
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 1
+    assert [c["display_name"] for c in tables[0]["columns"]] == [
+        "标的/现价",
+        "盈亏/成本",
+        "止损/垫距",
+    ]
+    assert [c["width"] for c in tables[0]["columns"]] == ["100px", "96px", "104px"]
+    assert tables[0]["page_size"] == 10
+    row0 = tables[0]["rows"][0]
+    assert "1516.4" in row0["stock"] and "+2.0%" in row0["stock"]
+    assert "本1542.0" in row0["pnl"]
+    assert "损1420.0" in row0["cush"] and "●" not in row0["cush"]
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert (
+        "↳" in raw and "今日反弹 +2.0% 修复" in raw and "距最近止损 1420.0 仍有 +6.8% 安全垫" in raw
+    )
+    assert "二、尾盘风控与仓位纪律" in raw
+    assert "**止损**" in raw and "**仓位**" in raw and "**扫雷**" in raw
+    assert "权益超配 +63.2%" not in raw
+    assert "未录总资金（等权追踪）" in raw
+    assert "持仓风控 12-21 01:02 · 1 只在持 · 仅供参考" in raw
+    assert "刷新持仓" in raw and "自选雷达" in raw and "午盘快报" in raw
