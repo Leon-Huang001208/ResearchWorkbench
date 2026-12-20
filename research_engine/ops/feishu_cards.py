@@ -3144,7 +3144,7 @@ def build_pre_market_card(
     footer_note = f"盘前早参 {td_mmdd} · 基线 {base_mmdd} · 仅供参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="pre_market"))
 
-    tags: list[tuple[str, str]] = [("盘前", "yellow"), (reg_zh, regime_tag_color(regime))]
+    tags: list[tuple[str, str]] = [("盘前", "blue"), (reg_zh, regime_tag_color(regime))]
     if is_degraded:
         tags.append(("数据降级", "red"))
     elif has_critical:
@@ -3158,7 +3158,7 @@ def build_pre_market_card(
     return _card_shell(
         title=f"RWB 盘前早参 · {trade_date[5:] if len(trade_date) >= 10 else trade_date}",
         subtitle=pre_subtitle,
-        template="red" if (has_critical or is_degraded) else "yellow",
+        template="red" if (has_critical or is_degraded) else "blue",
         tags=tags,
         elements=elements,
     )
@@ -3405,7 +3405,7 @@ def build_midday_card(
         )
     )
 
-    tags: list[tuple[str, str]] = [("午盘", "turquoise")]
+    tags: list[tuple[str, str]] = [("午盘", "yellow")]
     if is_degraded:
         tags.append(("数据降级", "red"))
     if has_critical:
@@ -3423,7 +3423,7 @@ def build_midday_card(
     return _card_shell(
         title=f"RWB 午盘快报 · {as_of_short}",
         subtitle=mid_subtitle,
-        template="red" if (has_critical or is_degraded) else "turquoise",
+        template="red" if (has_critical or is_degraded) else "yellow",
         tags=tags,
         elements=elements,
     )

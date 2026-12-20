@@ -1885,7 +1885,7 @@ def test_unified_14_card_header_color_system():
 
     ms = {"as_of_date": "2026-12-18", "regime": "range_chop", "trend_score": 48.0}
     # 1. Scheduled briefs (time-of-day axis; red strictly reserved for critical/degraded)
-    assert _tpl(build_pre_market_card({"trade_date": "2026-12-20", "market_state": ms})) == "yellow"
+    assert _tpl(build_pre_market_card({"trade_date": "2026-12-20", "market_state": ms})) == "blue"
     assert (
         _tpl(
             build_pre_market_card(
@@ -1894,7 +1894,7 @@ def test_unified_14_card_header_color_system():
         )
         == "red"
     )
-    assert _tpl(build_midday_card({"as_of_time": "11:35", "market_state": ms})) == "turquoise"
+    assert _tpl(build_midday_card({"as_of_time": "11:35", "market_state": ms})) == "yellow"
     assert (
         _tpl(build_daily_post_close_card({"as_of_date": "2026-12-18", "market_state": ms}))
         == "indigo"
@@ -2083,7 +2083,7 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
         }
     )
     assert validate_feishu_card_payload(card)["valid"] is True
-    assert card["header"]["template"] == "turquoise"
+    assert card["header"]["template"] == "yellow"
     assert "暂无" not in card["header"]["subtitle"]["content"]
     assert "1.36 万亿" in card["header"]["subtitle"]["content"]
 
