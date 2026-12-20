@@ -1444,16 +1444,18 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     pre_txt = json.dumps(pre_kpi, ensure_ascii=False)
     for token in (
         "大盘趋势",
+        "<font color='orange'>**36.9**</font>",
         "量能水位",
-        "1.18x",
+        "<font color='red'>**1.18x**</font>",
         "放量承接",
         "板块轮动",
+        "<font color='orange'>**66.0**</font>",
+        "偏快·少追高",
         "赚钱效应",
-        "**72 涨停**",
+        "<font color='red'>**72 涨停**</font>",
         "<font color='orange'>炸板 24.0%</font>",
     ):
         assert token in pre_txt
-    assert "<font color='red'>**72 涨停**</font>" not in pre_txt
     assert "大盘趋势分" not in pre_txt
     pre_tables = [
         el for el in (pre_card.get("body") or {}).get("elements") or [] if el.get("tag") == "table"
@@ -2071,8 +2073,15 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
                 {"symbol": "000680.SH", "name": "科创综指", "price": 1531.37, "pct_chg": -0.34},
                 {"symbol": "HSI.HK", "name": "恒生指数", "price": 22006.64, "pct_chg": 0.61},
             ],
-            "sectors_top5": [{"name": "交通运输", "pct_chg": 1.4, "ret5_pct": 2.1}],
-            "sectors_bottom5": [{"name": "通信", "pct_chg": -1.8, "ret5_pct": -0.5}],
+            "sectors_top5": [
+                {"name": "交通运输", "pct_chg": 1.0, "ret5_pct": 0.2},
+                {"name": "石油石化", "pct_chg": 0.7, "ret5_pct": 1.3},
+                {"name": "煤炭", "pct_chg": 0.5, "ret5_pct": 1.7},
+            ],
+            "sectors_bottom5": [
+                {"name": "通信", "pct_chg": -1.7, "ret5_pct": 3.8},
+                {"name": "房地产", "pct_chg": -1.3, "ret5_pct": -3.5},
+            ],
             "sectors_is_baseline": True,
             "narrative": {"live_lead": "上证指数 +0.10% / 创业板 -1.19%"},
             "portfolio_check": {
@@ -2097,7 +2106,19 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
     ]
     assert len(flow_kpis) == 1
     kpi_txt = json.dumps(flow_kpis[0], ensure_ascii=False)
-    for tok in ("早盘量能", "1.36 万亿", "涨跌分布", "30% 涨", "涨停热度", "50 涨停", "板块轮动"):
+    for tok in (
+        "早盘量能",
+        "<font color='blue'>**1.36 万亿**</font>",
+        "基线温和",
+        "涨跌分布",
+        "<font color='green'>**30% 涨**</font>",
+        "涨停跌停",
+        "<font color='orange'>**50 / 34**</font>",
+        "亏钱扩散",
+        "板块轮动",
+        "<font color='orange'>**66.0**</font>",
+        "偏快·少追高",
+    ):
         assert tok in kpi_txt
     assert "个人持仓" not in kpi_txt
 
@@ -2109,9 +2130,12 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "一、核心宽基早盘表现" in raw
+    assert "权重护盘、成长杀跌（上证强于创业板 1.3pp）；港股独立走强修复" in raw
     assert "二、早盘行业轮动" in raw and "基线涨跌 · 近5日累计" in raw and "交通运输" in raw
-    assert "**节奏**" in raw and "**策略**" in raw and "**盯盘**" in raw
-    assert "沪强创弱分化明显；两市 30% 上涨（1631/3725）" in raw
+    assert "高股息防御领涨，资金避险切换" in raw
+    assert "通信属高位回吐（5日仍红）" in raw and "房地产延续阴跌" in raw
+    assert "**定性**" in raw and "**条件**" in raw and "**操作**" in raw
+    assert "创业板未翻红且量能未放大前不加仓，严守权益上限 37%" in raw
     assert "核心定性：" not in raw
     assert "持仓" in raw and "扫雷" in raw and "上限 **37%**" in raw
     assert "午盘快报 12-20 11:35 · DataHub · 仅供参考" in raw
@@ -2133,13 +2157,13 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
     assert inner_els[0]["flex_mode"] == "none" and len(inner_els[0]["columns"]) == 3
     assert inner_els[2]["flex_mode"] == "none" and len(inner_els[2]["columns"]) == 3
 
-    # Verify no English semicolon in rhythm line
-    rhythm_boxes = [
+    # Verify no English semicolon in playbook box
+    playbook_boxes = [
         e["columns"][0]["elements"][0]["content"]
         for e in els
         if e.get("tag") == "column_set"
         and e.get("background_style") == "grey"
         and len(e.get("columns") or []) == 1
-        and "**节奏**" in str((e["columns"][0].get("elements") or [{}])[0].get("content", ""))
+        and "**定性**" in str((e["columns"][0].get("elements") or [{}])[0].get("content", ""))
     ]
-    assert len(rhythm_boxes) == 1 and ";" not in rhythm_boxes[0]
+    assert len(playbook_boxes) == 1 and ";" not in playbook_boxes[0]

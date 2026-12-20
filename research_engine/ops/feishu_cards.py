@@ -301,6 +301,19 @@ def _fmt_delta(val: Any, digits: int = 1, suffix: str = "") -> str:
     return f" <font color='{color}'>{num:+.{digits}f}{suffix}</font>"
 
 
+def _kpi_hero(val_text: str, color: str) -> str:
+    """Render a semantically colored bold hero KPI value."""
+    clr = str(color or "").strip()
+    if clr and clr not in {"default", "black", "white"}:
+        return f"<font color='{clr}'>**{val_text}**</font>"
+    return f"**{val_text}**"
+
+
+def _insight_md(text: str) -> dict[str, Any]:
+    """Render a crisp single-line penetration takeaway (`↳ ...`) under a data block."""
+    return _md(f"<font color='blue'>**↳**</font> {text}")
+
+
 def _soil_band(score: float | None) -> tuple[str, str]:
     if score is None:
         return "待更新", "grey"
@@ -318,12 +331,12 @@ def _soil_band(score: float | None) -> tuple[str, str]:
 def _fan_band(speed: float | None) -> tuple[str, str]:
     if speed is None:
         return "待更新", "grey"
-    if speed >= 80:
-        return "过快·禁追高", "red"
-    if speed >= 70:
-        return "偏快·控节奏", "orange"
-    if speed >= 50:
-        return "正常轮动", "blue"
+    if speed >= 75:
+        return "极快·禁追高", "red"
+    if speed >= 60:
+        return "偏快·少追高", "orange"
+    if speed >= 40:
+        return "良性轮动", "blue"
     return "主线聚焦", "green"
 
 
@@ -337,6 +350,295 @@ def _bubble_band(temp: float | None) -> tuple[str, str]:
     if temp >= 40:
         return "中性健康", "blue"
     return "低位安全", "green"
+
+
+def _turnover_band(
+    est_amt_bn: float | None,
+    vol_vs_yest: float | None,
+    *,
+    is_base_vol: bool = False,
+    is_full: bool = False,
+) -> tuple[str, str]:
+    """Return `(label, color)` for market turnover KPI (amount in 亿元)."""
+    if vol_vs_yest is not None:
+        if vol_vs_yest >= 15:
+            return f"放量 {vol_vs_yest:+.0f}%", "red"
+        if vol_vs_yest >= 5:
+            return f"温放 {vol_vs_yest:+.0f}%", "red"
+        if vol_vs_yest <= -15:
+            return f"缩量 {vol_vs_yest:+.0f}%", "green"
+        if vol_vs_yest <= -5:
+            return f"微缩 {vol_vs_yest:+.0f}%", "green"
+        return f"平量 {vol_vs_yest:+.0f}%", "blue"
+    if est_amt_bn is None:
+        return "待开盘", "grey"
+    prefix = "基线" if is_base_vol else ("全天" if is_full else "预估")
+    if est_amt_bn >= 22000.0:
+        return f"{prefix}巨量", "orange"
+    if est_amt_bn >= 15000.0:
+        return f"{prefix}活跃", "red"
+    if est_amt_bn >= 10000.0:
+        return f"{prefix}温和", "blue"
+    return f"{prefix}缩量", "green"
+
+
+def _limit_heat_band(lu: Any, ld: Any) -> tuple[str, str, str]:
+    """Return `(hero_text, label, color)` for limit-up / limit-down sentiment KPI."""
+    if lu is None:
+        return "待统计", "短线温度", "grey"
+    lu_i = int(lu)
+    ld_i = int(ld or 0)
+    hero = f"{lu_i} / {ld_i}"
+    if ld_i >= 25:
+        return hero, "亏钱扩散", "orange"
+    if ld_i >= 15:
+        return hero, "分化加剧", "orange"
+    if lu_i >= 70 and ld_i < 10:
+        return hero, "短线亢奋", "red"
+    if lu_i >= 45 and ld_i < 12:
+        return hero, "情绪活跃", "red"
+    if lu_i < 25:
+        return hero, "短线冰点", "green"
+    return hero, "情绪温和", "blue"
+
+
+_DEFENSIVE_SW1: frozenset[str] = frozenset(
+    {"银行", "煤炭", "石油石化", "公用事业", "交通运输", "食品饮料", "家用电器", "电力"}
+)
+_GROWTH_SW1: frozenset[str] = frozenset(
+    {"电子", "计算机", "通信", "传媒", "电力设备", "国防军工", "汽车", "机械设备", "医药生物"}
+)
+_CYCLICAL_SW1: frozenset[str] = frozenset(
+    {"有色金属", "钢铁", "基础化工", "建筑材料", "建筑装饰", "房地产", "非银金融"}
+)
+
+
+def _analyze_overnight_markets(overnight: list[dict[str, Any]]) -> str:
+    """Synthesize a crisp 1-line overnight risk-appetite takeaway from real cross-asset quotes."""
+    if not overnight:
+        return ""
+    by_tag: dict[str, float] = {}
+    for item in overnight:
+        nm = str(item.get("name") or item.get("symbol") or "")
+        pct = _f(item.get("pct_chg"))
+        if pct is None:
+            continue
+        if "A50" in nm:
+            by_tag["a50"] = pct
+        elif "金龙" in nm or "HXC" in nm:
+            by_tag["hxc"] = pct
+        elif "标普" in nm:
+            by_tag["spx"] = pct
+        elif "纳斯达克" in nm and "金龙" not in nm:
+            by_tag["ndx"] = pct
+        elif "人民币" in nm or "CNH" in nm:
+            by_tag["cnh"] = pct
+        elif "黄金" in nm:
+            by_tag["gold"] = pct
+        elif "原油" in nm:
+            by_tag["oil"] = pct
+
+    cn_vals = [by_tag[k] for k in ("a50", "hxc") if k in by_tag]
+    us_vals = [by_tag[k] for k in ("spx", "ndx") if k in by_tag]
+    cn_avg = (sum(cn_vals) / len(cn_vals)) if cn_vals else None
+    us_avg = (sum(us_vals) / len(us_vals)) if us_vals else None
+    tone_val = cn_avg if cn_avg is not None else us_avg
+    if tone_val is None:
+        return ""
+
+    if tone_val >= 0.6:
+        tone = "外围偏暖"
+        tail = "利好早盘情绪修复"
+    elif tone_val >= 0.1:
+        tone = "外围微暖"
+        tail = "早盘无外部拖累"
+    elif tone_val <= -0.6:
+        tone = "外围承压"
+        tail = "早盘谨防低开分歧"
+    elif tone_val <= -0.1:
+        tone = "外围微弱"
+        tail = "开盘关注承接力度"
+    else:
+        tone = "外围平稳"
+        tail = "盘面回归内生节奏"
+
+    drivers: list[str] = []
+    if "a50" in by_tag and "hxc" in by_tag:
+        if by_tag["a50"] > 0 and by_tag["hxc"] > 0:
+            drivers.append("A50 与金龙同步收红")
+        elif by_tag["a50"] < 0 and by_tag["hxc"] < 0:
+            drivers.append("A50 与金龙双双走弱")
+        else:
+            drivers.append(f"A50 {by_tag['a50']:+.1f}%/金龙 {by_tag['hxc']:+.1f}% 分化")
+    elif "a50" in by_tag:
+        drivers.append(f"A50 {'收红' if by_tag['a50'] >= 0 else '回落'} {by_tag['a50']:+.1f}%")
+    elif us_avg is not None:
+        drivers.append(f"美股{'走强' if us_avg >= 0 else '承压'}")
+
+    if "cnh" in by_tag:
+        if by_tag["cnh"] <= -0.15:
+            drivers.append("离岸汇率走强")
+        elif by_tag["cnh"] >= 0.25:
+            drivers.append("离岸汇率承压")
+        else:
+            drivers.append("离岸汇率企稳")
+    elif "gold" in by_tag and abs(by_tag["gold"]) >= 0.8:
+        drivers.append("黄金走强显避险" if by_tag["gold"] > 0 else "黄金回落")
+
+    body = "、".join(drivers[:2])
+    return f"{tone}：{body}，{tail}" if body else f"{tone}，{tail}"
+
+
+def _analyze_broad_indices(indices: list[dict[str, Any]]) -> str:
+    """Synthesize a crisp 1-line style-scissor + HK-linkage takeaway for broad indices."""
+    if not indices:
+        return ""
+    pct_by_name = {
+        str(x.get("name") or ""): _f(x.get("pct_chg"))
+        for x in indices
+        if _f(x.get("pct_chg")) is not None
+    }
+    sh = pct_by_name.get("上证指数")
+    sz = pct_by_name.get("深证成指")
+    cyb = pct_by_name.get("创业板指")
+    star = pct_by_name.get("科创综指")
+    hsi = pct_by_name.get("恒生指数")
+    a_vals = [v for v in (sh, sz, cyb, star) if v is not None]
+    g_vals = [v for v in (cyb, star) if v is not None]
+    g_avg = (sum(g_vals) / len(g_vals)) if g_vals else None
+
+    if sh is not None and cyb is not None and sh >= 0 and cyb <= -0.5:
+        spread = sh - cyb
+        core = f"权重护盘、成长杀跌（上证强于创业板 {spread:.1f}pp）"
+    elif sh is not None and cyb is not None and cyb >= 0.5 and (cyb - sh) >= 0.5:
+        spread = cyb - sh
+        core = f"成长领涨进攻（创业板强于上证 {spread:.1f}pp）"
+    elif a_vals and all(v > 0.2 for v in a_vals):
+        core = "A股宽基普涨修复，做多情绪一致"
+    elif a_vals and all(v < -0.2 for v in a_vals):
+        core = "A股宽基普跌承压，防御为主"
+    elif a_vals:
+        core = "宽基窄幅震荡分化，方向待量能确认"
+    else:
+        return ""
+
+    hk_note = ""
+    if hsi is not None:
+        if hsi >= 0.3 and g_avg is not None and g_avg <= -0.3:
+            hk_note = "；港股独立走强修复"
+        elif hsi >= 0.8 and a_vals and sum(a_vals) > 0:
+            hk_note = "；港A共振走强"
+        elif hsi <= -0.8:
+            hk_note = "；港股同步承压拖累风偏"
+    return f"{core}{hk_note}"
+
+
+def _analyze_sector_rotation(
+    top_sec: list[dict[str, Any]],
+    bot_sec: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any]]:
+    """Analyze SW1 rotation style + 1D vs 5D divergence (`高位回吐` vs `延续阴跌`)."""
+    top_names = [str(x.get("name") or "") for x in (top_sec or []) if x.get("name")]
+    bot_names = [str(x.get("name") or "") for x in (bot_sec or []) if x.get("name")]
+    if not top_names and not bot_names:
+        return "", {}
+
+    def_cnt = sum(1 for n in top_names[:5] if n in _DEFENSIVE_SW1)
+    gro_cnt = sum(1 for n in top_names[:5] if n in _GROWTH_SW1)
+    cyc_cnt = sum(1 for n in top_names[:5] if n in _CYCLICAL_SW1)
+
+    if def_cnt >= 3:
+        style_tag = "defensive"
+        lead_txt = "高股息防御领涨，资金避险切换"
+    elif gro_cnt >= 3:
+        style_tag = "growth"
+        lead_txt = "科技成长领涨，风险偏好抬升"
+    elif cyc_cnt >= 3:
+        style_tag = "cyclical"
+        lead_txt = "顺周期领涨，博弈政策与涨价"
+    else:
+        style_tag = "mixed"
+        lead_txt = "领涨风格偏分散，电风扇轮动特征明显"
+
+    profit_taking: list[str] = []
+    persistent_weak: list[str] = []
+    for item in (bot_sec or [])[:5]:
+        nm = str(item.get("name") or "")
+        r5 = _f(item.get("ret5_pct"))
+        if not nm or r5 is None:
+            continue
+        if r5 > 0.5:
+            profit_taking.append(nm)
+        elif r5 <= -1.5:
+            persistent_weak.append(nm)
+
+    oversold_bounce: list[str] = []
+    for item in (top_sec or [])[:5]:
+        nm = str(item.get("name") or "")
+        r5 = _f(item.get("ret5_pct"))
+        if nm and r5 is not None and r5 <= -1.5:
+            oversold_bounce.append(nm)
+
+    details: list[str] = []
+    if profit_taking:
+        details.append(f"{'、'.join(profit_taking[:2])}属高位回吐（5日仍红）")
+    if persistent_weak:
+        details.append(f"{'、'.join(persistent_weak[:2])}延续阴跌")
+    elif oversold_bounce:
+        details.append(f"{'、'.join(oversold_bounce[:2])}属超跌反抽")
+
+    summary = f"{lead_txt}；{'，'.join(details)}" if details else lead_txt
+    return summary, {
+        "style_tag": style_tag,
+        "top_names": top_names,
+        "bot_names": bot_names,
+        "profit_taking": profit_taking,
+        "persistent_weak": persistent_weak,
+        "oversold_bounce": oversold_bounce,
+    }
+
+
+def _analyze_strategy_candidates(candidates: list[dict[str, Any]] | None) -> str:
+    """Synthesize a crisp 1-line style & risk/reward takeaway under Top 5 strategy candidates."""
+    items = [x for x in (candidates or [])[:5] if isinstance(x, dict)]
+    if not items:
+        return ""
+    _strategy_short = {
+        "低波价值红利": "低波红利",
+        "右侧高弹性": "右侧弹性",
+        "景气成长精选": "景气成长",
+        "动量精选": "动量精选",
+        "策略精选": "策略精选",
+    }
+    counts: dict[str, int] = {}
+    max_rr: float | None = None
+    max_score: float | None = None
+    for x in items:
+        raw_st = str(
+            x.get("strategy_tag") or x.get("strategy_label") or x.get("strategy") or "策略精选"
+        ).strip()
+        st = _strategy_short.get(raw_st, raw_st[:4])
+        counts[st] = counts.get(st, 0) + 1
+        rr = _f(x.get("rr_ratio"))
+        if rr is not None and (max_rr is None or rr > max_rr):
+            max_rr = rr
+        sc = _f(x.get("resonance_score"))
+        if sc is not None and (max_score is None or sc > max_score):
+            max_score = sc
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    if len(ordered) >= 2:
+        mix_txt = (
+            f"{ordered[0][0]}占优（{ordered[0][1]}只）辅以{ordered[1][0]}（{ordered[1][1]}只）"
+        )
+    else:
+        mix_txt = f"全数聚焦{ordered[0][0]}（{ordered[0][1]}只）"
+    if max_rr is not None and max_rr > 0:
+        metric_txt = f"，最高盈亏比 {max_rr:.1f}:1"
+    elif max_score is not None:
+        metric_txt = f"，最高共振分 {round(max_score)}"
+    else:
+        metric_txt = ""
+    return f"{mix_txt}{metric_txt}，优先回踩低吸不追高"
 
 
 def _crowd_badge(val: Any) -> str:
@@ -1548,17 +1850,17 @@ def _render_soil_kpi_columns(
 
     trend_cell = (
         f"<font color='grey'>大盘趋势</font>\n"
-        f"**{_fmt_num(soil, 1)}**{_fmt_delta(delta.get('trend_score'), 1)}\n"
+        f"{_kpi_hero(_fmt_num(soil, 1), soil_clr)}{_fmt_delta(delta.get('trend_score'), 1)}\n"
         f"<font color='{soil_clr}'>{soil_lbl}</font>"
     )
     fan_cell = (
         f"<font color='grey'>板块轮动</font>\n"
-        f"**{_fmt_num(fan, 1)}**{_fmt_delta(delta.get('fan_rotation_speed'), 1)}\n"
+        f"{_kpi_hero(_fmt_num(fan, 1), fan_clr)}{_fmt_delta(delta.get('fan_rotation_speed'), 1)}\n"
         f"<font color='{fan_clr}'>{fan_lbl}</font>"
     )
     bub_cell = (
         f"<font color='grey'>估值温度</font>\n"
-        f"**{_fmt_num(bub, 1)}**{_fmt_delta(delta.get('bubble_temp_score'), 1)}\n"
+        f"{_kpi_hero(_fmt_num(bub, 1), bub_clr)}{_fmt_delta(delta.get('bubble_temp_score'), 1)}\n"
         f"<font color='{bub_clr}'>{bub_lbl}</font>"
     )
 
@@ -1572,7 +1874,7 @@ def _render_soil_kpi_columns(
         m_clr = "red" if (m20_pct or 0) >= 60 else ("green" if (m20_pct or 100) < 40 else "blue")
         return (
             f"<font color='grey'>站上MA20</font>\n"
-            f"**{_fmt_num(m20_pct, 1, '%')}**\n"
+            f"{_kpi_hero(_fmt_num(m20_pct, 1, '%'), m_clr)}\n"
             f"<font color='{m_clr}'>{m_lbl}</font>"
         )
 
@@ -1586,7 +1888,7 @@ def _render_soil_kpi_columns(
         up_clr = "red" if (up_pct or 0) >= 60 else ("green" if (up_pct or 100) < 40 else "blue")
         return (
             f"<font color='grey'>涨家数占比</font>\n"
-            f"**{_fmt_num(up_pct, 1, '%')}**\n"
+            f"{_kpi_hero(_fmt_num(up_pct, 1, '%'), up_clr)}\n"
             f"<font color='{up_clr}'>{up_lbl}</font>"
         )
 
@@ -1601,7 +1903,7 @@ def _render_soil_kpi_columns(
             v_lbl, v_clr = "缩量观望", "green"
         return (
             f"<font color='grey'>量能水位</font>\n"
-            f"**{vol_ratio:.2f}x**\n"
+            f"{_kpi_hero(f'{vol_ratio:.2f}x', v_clr)}\n"
             f"<font color='{v_clr}'>{v_lbl}</font>"
         )
 
@@ -1611,12 +1913,28 @@ def _render_soil_kpi_columns(
         lu_i = int(lu)
         if bbr is not None:
             bbr_clr = "red" if bbr >= 0.35 else ("orange" if bbr >= 0.20 else "green")
+            hero_clr = (
+                "orange"
+                if bbr >= 0.35
+                else ("red" if lu_i >= 50 else ("green" if lu_i < 25 else "blue"))
+            )
             sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
-        elif ld is not None:
-            sub = f"<font color='green'>跌停 {int(ld)}</font>"
-        else:
-            sub = "<font color='grey'>赚钱效应</font>"
-        return f"<font color='grey'>{title}</font>\n" f"**{lu_i} 涨停**\n" f"{sub}"
+            return (
+                f"<font color='grey'>{title}</font>\n{_kpi_hero(f'{lu_i} 涨停', hero_clr)}\n{sub}"
+            )
+        if ld is not None:
+            hero_txt, m_lbl, m_clr = _limit_heat_band(lu, ld)
+            return (
+                f"<font color='grey'>{title}</font>\n"
+                f"{_kpi_hero(hero_txt, m_clr)}\n"
+                f"<font color='{m_clr}'>{m_lbl}</font>"
+            )
+        hero_clr = "red" if lu_i >= 50 else ("green" if lu_i < 25 else "blue")
+        return (
+            f"<font color='grey'>{title}</font>\n"
+            f"{_kpi_hero(f'{lu_i} 涨停', hero_clr)}\n"
+            f"<font color='{hero_clr}'>赚钱效应</font>"
+        )
 
     if mode == "pre_market":
         cells = [
@@ -1627,10 +1945,11 @@ def _render_soil_kpi_columns(
         ]
     elif mode == "weekly":
         if erp is not None:
+            erp_clr = "red" if erp >= 1.5 else "blue"
             erp_cell = (
                 f"<font color='grey'>股债ERP</font>\n"
-                f"**{_fmt_num(erp, 2, '%')}**{_fmt_delta(delta.get('erp_spread'), 2)}\n"
-                f"<font color='{'red' if erp >= 1.5 else 'blue'}'>"
+                f"{_kpi_hero(_fmt_num(erp, 2, '%'), erp_clr)}{_fmt_delta(delta.get('erp_spread'), 2)}\n"
+                f"<font color='{erp_clr}'>"
                 f"{'权益偏优' if erp >= 1.5 else '股债中性'}</font>"
             )
         else:
@@ -1644,7 +1963,7 @@ def _render_soil_kpi_columns(
                 pe_lbl, pe_clr = "偏高区间", "orange"
             pe_cell = (
                 f"<font color='grey'>全A估值</font>\n"
-                f"**{med_pe:.1f}x**\n"
+                f"{_kpi_hero(f'{med_pe:.1f}x', pe_clr)}\n"
                 f"<font color='{pe_clr}'>{pe_lbl}</font>"
             )
         else:
@@ -3092,6 +3411,9 @@ def build_pre_market_card(
                 ybp = _fmt_bp_colored(yx.get("pct_chg"))
                 y_parts.append(f"{ynm} **{ypx}** {ybp}")
             elements.append(_md("<font color='grey'>利率锚</font>  " + "  ·  ".join(y_parts)))
+        overnight_insight = _analyze_overnight_markets(overnight)
+        if overnight_insight:
+            elements.append(_insight_md(overnight_insight))
     else:
         elements.append(_md("<font color='grey'>暂无隔夜外盘实时行情（已跳过裸爬外网）。</font>"))
 
@@ -3128,10 +3450,13 @@ def build_pre_market_card(
     elements.append(_section_title("三、近期定期热点与宏观日历", "未来 7 日前瞻"))
     elements.extend(_render_calendar_columns(brief.get("today_calendar")))
 
-    # Section 4: Today's Strategy Watchlist (Table 2/2) + Quick Diagnose + Compact Portfolio Box
+    # Section 4: Today's Strategy Watchlist (Table 2/2) + 1-line Insight + Quick Diagnose + Compact Portfolio Box
     elements.append(_hr())
     elements.append(_section_title("四、今日策略观察机会（Top 5）", "7维共振 · 已排雷"))
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
+    cand_insight = _analyze_strategy_candidates(brief.get("strategy_candidates"))
+    if cand_insight:
+        elements.append(_insight_md(cand_insight))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
     elements.append(_hr())
     elements.extend(
@@ -3200,7 +3525,7 @@ def build_midday_card(
     elements.extend(degraded_els)
     elements.extend(top_port_alerts)
 
-    # 1. Single-row 4-col flow Morning Pulse KPI Strip (4-char headers, plain bold main, semantic line 3)
+    # 1. Single-row 4-col flow Morning Pulse KPI Strip (4-char headers, semantic colored hero + line 3)
     ms = brief.get("market_state") or {}
     up_cnt = pulse.get("up_count")
     down_cnt = pulse.get("down_count")
@@ -3213,35 +3538,26 @@ def build_midday_card(
     is_base_vol = bool(pulse.get("is_baseline_turnover"))
 
     amt_val_txt = _fmt_yi_smart(est_amt_bn) if est_amt_bn is not None else "待开盘"
-    if vol_vs_yest is not None:
-        v_clr = "red" if vol_vs_yest >= 10 else ("green" if vol_vs_yest <= -10 else "blue")
-        amt_sub = f"<font color='{v_clr}'>较昨 {vol_vs_yest:+.0f}%</font>"
-    elif is_base_vol:
-        amt_sub = "<font color='grey'>基线成交</font>"
-    elif is_full:
-        amt_sub = "<font color='blue'>全天成交</font>"
-    else:
-        amt_sub = "<font color='blue'>预估全天</font>"
+    amt_lbl, amt_clr = _turnover_band(
+        est_amt_bn, vol_vs_yest, is_base_vol=is_base_vol, is_full=is_full
+    )
+    amt_hero = _kpi_hero(amt_val_txt, amt_clr)
+    amt_sub = f"<font color='{amt_clr}'>{amt_lbl}</font>"
 
+    pct_up: float | None = None
     if up_cnt is not None and down_cnt is not None and (int(up_cnt) + int(down_cnt)) > 0:
         pct_up = int(up_cnt) / (int(up_cnt) + int(down_cnt)) * 100.0
-        b_main = f"**{pct_up:.0f}% 涨**"
         b_clr = "red" if pct_up >= 60 else ("green" if pct_up < 40 else "blue")
         b_lbl = "普涨偏暖" if pct_up >= 60 else ("分化承压" if pct_up < 40 else "均衡震荡")
+        b_main = _kpi_hero(f"{pct_up:.0f}% 涨", b_clr)
         b_sub = f"<font color='{b_clr}'>{b_lbl}</font>"
     else:
-        b_main = "**待统计**"
+        b_main = _kpi_hero("待统计", "grey")
         b_sub = "<font color='grey'>涨跌分布</font>"
 
-    if lu_live is not None:
-        lu_i = int(lu_live)
-        ld_i = int(ld_live or 0)
-        ld_clr = "green" if ld_i >= 20 else ("orange" if ld_i >= 10 else "grey")
-        lu_main = f"**{lu_i} 涨停**"
-        lu_sub = f"<font color='{ld_clr}'>跌停 {ld_i}</font>"
-    else:
-        lu_main = "**待统计**"
-        lu_sub = "<font color='grey'>短线温度</font>"
+    lu_hero_txt, lu_lbl, lu_clr = _limit_heat_band(lu_live, ld_live)
+    lu_main = _kpi_hero(lu_hero_txt, lu_clr)
+    lu_sub = f"<font color='{lu_clr}'>{lu_lbl}</font>"
 
     fan = _f(ms.get("fan_rotation_speed"))
     soil = _f(ms.get("trend_score"))
@@ -3249,21 +3565,21 @@ def build_midday_card(
         fan_lbl, fan_clr = _fan_band(fan)
         cell4 = (
             f"<font color='grey'>板块轮动</font>\n"
-            f"**{fan:.1f}**\n"
+            f"{_kpi_hero(f'{fan:.1f}', fan_clr)}\n"
             f"<font color='{fan_clr}'>{fan_lbl}</font>"
         )
     else:
         soil_lbl, soil_clr = _soil_band(soil)
         cell4 = (
             f"<font color='grey'>大盘趋势</font>\n"
-            f"**{_fmt_num(soil, 1)}**\n"
+            f"{_kpi_hero(_fmt_num(soil, 1), soil_clr)}\n"
             f"<font color='{soil_clr}'>{soil_lbl}</font>"
         )
 
     kpi_cells = [
-        f"<font color='grey'>早盘量能</font>\n**{amt_val_txt}**\n{amt_sub}",
+        f"<font color='grey'>早盘量能</font>\n{amt_hero}\n{amt_sub}",
         f"<font color='grey'>涨跌分布</font>\n{b_main}\n{b_sub}",
-        f"<font color='grey'>涨停热度</font>\n{lu_main}\n{lu_sub}",
+        f"<font color='grey'>涨停跌停</font>\n{lu_main}\n{lu_sub}",
         cell4,
     ]
     elements.append(
@@ -3274,7 +3590,7 @@ def build_midday_card(
         )
     )
 
-    # 2. Morning 5 Native Broad Indices Table (122/90/82px = 294px mobile-safe)
+    # 2. Morning 5 Native Broad Indices Table (122/90/82px = 294px mobile-safe) + 1-line Takeaway
     elements.append(_hr())
     elements.append(_section_title("一、核心宽基早盘表现"))
     if indices:
@@ -3315,24 +3631,30 @@ def build_midday_card(
                 page_size=8,
             )
         )
+        idx_insight = _analyze_broad_indices(indices)
+        if idx_insight:
+            elements.append(_insight_md(idx_insight))
     else:
         elements.append(_md("<font color='grey'>早盘宽基实时行情暂未返回。</font>"))
 
-    # 3. Morning SW1 Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel; never blank)
+    # 3. Morning SW1 Sector Rotation (vertically stacked grey panel) + 1-line 1D vs 5D Takeaway
     elements.append(_hr())
     sec_is_base = bool(brief.get("sectors_is_baseline"))
     sec_sub = "基线涨跌 · 近5日累计" if sec_is_base else "早盘实时涨跌"
     elements.append(_section_title("二、早盘行业轮动", sec_sub))
     top_sec = brief.get("sectors_top5") or []
     bot_sec = brief.get("sectors_bottom5") or []
+    sec_insight, sec_meta = _analyze_sector_rotation(top_sec, bot_sec)
     if top_sec or bot_sec:
         elements.extend(
             _render_sector_dual_columns(top_sec, bot_sec, mode="close" if sec_is_base else "live")
         )
+        if sec_insight:
+            elements.append(_insight_md(sec_insight))
     else:
         elements.append(_md("<font color='grey'>早盘行业涨跌统计等待开盘数据。</font>"))
 
-    # 4. Afternoon Execution Discipline (3 crisp telegraph lines, zero repetition)
+    # 4. Afternoon Execution Playbook (3 crisp If-Then lines, zero repetition, zero orphan wraps)
     elements.append(_hr())
     elements.append(_section_title("三、下午应对纪律"))
     idx_pct_by_name = {
@@ -3340,50 +3662,51 @@ def build_midday_card(
         for x in indices
         if _f(x.get("pct_chg")) is not None
     }
-    sh_pct = idx_pct_by_name.get("上证指数")
-    sz_pct = idx_pct_by_name.get("深证成指")
     cyb_pct = idx_pct_by_name.get("创业板指")
-    star_pct = idx_pct_by_name.get("科创综指")
-    a_pcts = [p for p in (sh_pct, sz_pct, cyb_pct, star_pct) if p is not None]
-    growth_pcts = [p for p in (cyb_pct, star_pct) if p is not None]
-    g_avg = (sum(growth_pcts) / len(growth_pcts)) if growth_pcts else None
-    if sh_pct is not None and g_avg is not None and sh_pct > 0 and g_avg <= -0.5:
-        struct_verdict = "沪强创弱分化明显"
-    elif sh_pct is not None and g_avg is not None and g_avg >= 0.5 and g_avg > sh_pct + 0.4:
-        struct_verdict = "创业板/科创领涨进攻"
-    elif a_pcts and all(p > 0.15 for p in a_pcts):
-        struct_verdict = "宽基普涨修复"
-    elif a_pcts and all(p < -0.15 for p in a_pcts):
-        struct_verdict = "指数普跌承压"
-    elif a_pcts:
-        struct_verdict = "窄幅震荡分化"
-    else:
-        struct_verdict = f"当前基线 {regime_zh(ms.get('regime'))}"
+    ld_i_chk = int(ld_live or 0) if lu_live is not None else 0
 
-    if up_cnt is not None and down_cnt is not None and (int(up_cnt) + int(down_cnt)) > 0:
-        pct_up_r = int(up_cnt) / (int(up_cnt) + int(down_cnt)) * 100.0
-        rhythm_txt = f"{struct_verdict}；两市 {pct_up_r:.0f}% 上涨（{int(up_cnt)}/{int(down_cnt)}）"
+    if has_critical:
+        stance_txt = "触发风控红线 · 优先降仓防守，严禁向下摊平"
+    elif pct_up is not None and pct_up < 40 and ld_i_chk >= 20:
+        stance_txt = f"偏防守分化 · 仅 {pct_up:.0f}% 上涨且 {ld_i_chk} 跌停，亏钱效应扩散"
+    elif pct_up is not None and pct_up >= 60 and ld_i_chk < 10:
+        stance_txt = f"偏多头进攻 · {pct_up:.0f}% 普涨且跌停极少，做多窗口打开"
+    elif fan is not None and fan >= 60:
+        stance_txt = f"轮动震荡 · 电风扇偏快（{fan:.0f}），追高易吃面"
     else:
-        rhythm_txt = struct_verdict
+        stance_txt = f"中性震荡 · 当前基线 {regime_zh(ms.get('regime'))}，严守预设纪律"
 
-    cap_prefix = f"权益上限 {target_eq:.0f}%，" if target_eq is not None else ""
-    strat_txt = (
-        f"{cap_prefix}不追高脉冲拉升，聚焦回踩承接与高共振标的，严守预设止损"
-        if not has_critical
-        else f"{cap_prefix}持仓触发风控红线，优先按纪律减仓止损，严禁向下摊平"
+    cap_txt = f"权益上限 {target_eq:.0f}%" if target_eq is not None else "既定仓位上限"
+    if has_critical:
+        cond_txt = f"持仓触及止损或排雷红线，立即按纪律减仓，严守{cap_txt}"
+    elif cyb_pct is not None and cyb_pct <= -0.5:
+        cond_txt = f"创业板未翻红且量能未放大前不加仓，严守{cap_txt}"
+    elif pct_up is not None and pct_up >= 60 and (est_amt_bn is None or est_amt_bn >= 15000):
+        cond_txt = f"量价配合良好，回踩分时均线可按{cap_txt}分批低吸"
+    else:
+        cond_txt = f"未见持续放量突破前不追脉冲拉升，严守{cap_txt}"
+
+    action_parts: list[str] = []
+    if sec_meta.get("style_tag") == "defensive":
+        action_parts.append("红利防御不追高")
+    elif sec_meta.get("top_names"):
+        action_parts.append(f"强势{'、'.join(sec_meta['top_names'][:2])}只看回踩承接")
+    if sec_meta.get("profit_taking"):
+        action_parts.append(f"{'、'.join(sec_meta['profit_taking'][:2])}高位回吐等企稳")
+    if sec_meta.get("persistent_weak"):
+        action_parts.append(f"回避{'、'.join(sec_meta['persistent_weak'][:2])}阴跌")
+    elif sec_meta.get("bot_names") and not sec_meta.get("profit_taking"):
+        action_parts.append(f"规避{'、'.join(sec_meta['bot_names'][:2])}惯性走弱")
+    action_txt = (
+        "；".join(action_parts)
+        if action_parts
+        else str(brief.get("afternoon_discipline") or "跟踪下午量能配合与持仓止损安全垫")
     )
 
-    up_names = "、".join(str(x.get("name") or "") for x in top_sec[:2] if x.get("name"))
-    dn_names = "、".join(str(x.get("name") or "") for x in bot_sec[:2] if x.get("name"))
-    if up_names and dn_names:
-        watch_txt = f"领涨关注{up_names}承接，规避{dn_names}惯性回落；下午留意量能能否放大"
-    else:
-        watch_txt = str(brief.get("afternoon_discipline") or "跟踪下午量能配合与持仓止损安全垫")
-
     mid_box_lines = [
-        f"<font color='blue'>**节奏**</font>  {rhythm_txt}",
-        f"<font color='red'>**策略**</font>  {strat_txt}",
-        f"<font color='orange'>**盯盘**</font>  {watch_txt}",
+        f"<font color='blue'>**定性**</font>  {stance_txt}",
+        f"<font color='red'>**条件**</font>  {cond_txt}",
+        f"<font color='orange'>**操作**</font>  {action_txt}",
     ]
     elements.append(
         _column_set(
