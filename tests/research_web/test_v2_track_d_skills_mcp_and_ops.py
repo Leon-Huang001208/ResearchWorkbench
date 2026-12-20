@@ -1403,7 +1403,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "板块轮动",
         "赚钱效应",
         "72 涨停",
-        "炸板 24%",
+        "炸板 24.0%",
     ):
         assert token in pre_txt
 
@@ -1412,7 +1412,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     )
     post_kpi = _find_flow_kpi(post_card)
     post_txt = json.dumps(post_kpi, ensure_ascii=False)
-    for token in ("大盘趋势分", "板块轮动", "量能水位", "涨停 / 炸板", "72 涨停", "炸板 24%"):
+    for token in ("大盘趋势分", "板块轮动", "量能水位", "涨停 / 炸板", "72 涨停", "炸板 24.0%"):
         assert token in post_txt
     post_full = json.dumps(post_card, ensure_ascii=False)
     assert "连板" in post_full and "跌停" in post_full
@@ -1438,3 +1438,55 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "低估区间",
     ):
         assert token in wk_txt
+
+    # Executive box slimming, zero duplicate overnight/LHB, unified broken-board rate, operational subtitle
+    from research_engine.ops.market_briefs import synthesize_cio_verdict
+
+    unified_ms = dict(ms, broken_board_rate=0.395)
+    ctx_for_cio = {
+        "market_state": unified_ms,
+        "sentiment_cycle": {
+            "available": True,
+            "cycle_phase": "分歧",
+            "max_streak": 4,
+            "broken_board_rate_pct": 39.5,
+        },
+        "hot_themes": [{"theme": "算力"}],
+        "sw1_top5_1d": [{"name": "通信"}],
+        "sw1_bottom5_1d": [{"name": "煤炭"}],
+        "dual_profiles": {"aggressive": {"equity_pct": 35.0}},
+        "capital_flow": {"lhb": {"net_buy_total_mn": 120_000.0}},
+        "anomaly_radar": ["龙虎榜席位净买合计达 +12.00 亿元", "申万行业异动：通信跃升 12 位"],
+    }
+    cio = synthesize_cio_verdict(
+        ctx_for_cio, live_lead="美股偏暖（纳斯达克 +1.92% / 标普500 +1.46%）"
+    )
+    assert "39.5%" in cio["core_tension"]
+    assert "龙虎榜" not in cio["mainline"]
+
+    pre_card_cio = build_pre_market_card(
+        {
+            "trade_date": "2026-12-20",
+            "market_state": unified_ms,
+            "dual_profiles": {"aggressive": {"equity_pct": 35.0}},
+            "narrative": {
+                "market_tone": "箱体震荡",
+                "live_lead": "美股偏暖（纳斯达克 +1.92% / 标普500 +1.46%）",
+            },
+            "cio_verdict": cio,
+            "anomaly_radar": ctx_for_cio["anomaly_radar"],
+            "portfolio_check": {"positions": []},
+        }
+    )
+    assert validate_feishu_card_payload(pre_card_cio)["valid"] is True
+    subtitle_txt = pre_card_cio["header"]["subtitle"]["content"]
+    assert subtitle_txt == "承接 12-18 基线 · 进攻权益上限 35%，控仓轮动"
+    assert "箱体震荡" not in subtitle_txt
+    exec_box_txt = pre_card_cio["body"]["elements"][0]["columns"][0]["elements"][0]["content"]
+    assert exec_box_txt.count("美股偏暖") == 1
+    assert "核心定性：" not in exec_box_txt
+    assert "隔夜外盘定调" not in exec_box_txt
+    assert "**主线**" in exec_box_txt and "**矛盾**" in exec_box_txt and "**策略**" in exec_box_txt
+    assert "**异动**" in exec_box_txt
+    pre_full = json.dumps(pre_card_cio, ensure_ascii=False)
+    assert "炸板率 39.5%" in pre_full and "炸板 39.5%" in pre_full

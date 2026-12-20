@@ -1315,7 +1315,7 @@ def _render_executive_box(
     cio_verdict: dict[str, Any] | None = None,
     anomaly_radar: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Top executive signal card: 10-second verdict, CIO synthesis & diff-first anomalies."""
+    """Top executive signal card: 3-line scannable CIO verdict + deduped 1-line anomalies."""
     nar = narrative or {}
     cio = cio_verdict or {}
     tone = str(nar.get("market_tone") or "市场常规轮动")
@@ -1323,26 +1323,45 @@ def _render_executive_box(
     struct = str(nar.get("structure_insight") or "").strip()
     stance = str(nar.get("execution_stance") or fallback_discipline or "").strip()
 
-    lines = [
-        f"**核心定性：{tone}**"
-        + (f"  <font color='grey'>({switch_note})</font>" if switch_note else "")
-    ]
-    if live:
-        lines.append(f"**{live_label}**：{live}")
-    if cio.get("mainline") and cio.get("core_tension") and cio.get("risk_and_action"):
-        cio_tag = "AI-CIO" if cio.get("source") == "llm" else "CIO 研判"
-        lines.append(f"**{cio_tag} · 主线**：{cio['mainline']}")
-        lines.append(f"**核心矛盾**：{cio['core_tension']}")
-        lines.append(f"**风控与应对**：{cio['risk_and_action']}")
+    has_cio = bool(cio.get("mainline") and cio.get("core_tension") and cio.get("risk_and_action"))
+    lines: list[str] = []
+    if has_cio:
+        mainline = str(cio["mainline"]).strip()
+        tension = str(cio["core_tension"]).strip()
+        action = str(cio["risk_and_action"]).strip()
+        lines.append(f"<font color='blue'>**主线**</font>  {mainline}")
+        lines.append(f"<font color='orange'>**矛盾**</font>  {tension}")
+        lines.append(f"<font color='red'>**策略**</font>  {action}")
     else:
+        lines.append(
+            f"**核心定性：{tone}**"
+            + (f"  <font color='grey'>({switch_note})</font>" if switch_note else "")
+        )
+        if live:
+            lines.append(f"**{live_label}**：{live}")
         if struct:
             lines.append(f"**盘面结构**：{struct}")
         if stance:
             lines.append(f"**仓位与纪律**：{stance}")
 
     if anomaly_radar:
-        anom_str = "；".join(str(a) for a in anomaly_radar[:3])
-        lines.append(f"<font color='orange'>**关键异动**：{anom_str}</font>")
+        mainline_s = str(cio.get("mainline") or "")
+        deduped: list[str] = []
+        for raw_a in anomaly_radar:
+            txt = str(raw_a or "").strip()
+            if not txt:
+                continue
+            if "龙虎榜" in txt and "龙虎榜" in mainline_s:
+                continue
+            if txt in deduped:
+                continue
+            deduped.append(txt)
+            if len(deduped) >= 2:
+                break
+        if deduped:
+            lines.append(
+                f"<font color='grey'>**异动**</font>  <font color='orange'>{' · '.join(deduped)}</font>"
+            )
 
     return _column_set([_col([_md("\n".join(lines))])], background_style="grey", flex_mode="none")
 
@@ -1494,7 +1513,7 @@ def _render_soil_kpi_columns(
         lu_clr = "red" if lu_i >= 60 else ("orange" if lu_i >= 30 else "green")
         if bbr is not None:
             bbr_clr = "red" if bbr >= 0.35 else "grey"
-            sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.0f}%</font>"
+            sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
         elif ld is not None:
             sub = f"<font color='green'>跌停 {int(ld)}</font>"
         else:
@@ -2796,9 +2815,16 @@ def build_daily_post_close_card(
     elif has_critical:
         tags.append(("持仓告警", "red"))
 
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
+    agg_eq_sub = _f(agg.get("equity_pct"))
+    post_subtitle = (
+        f"基线 {as_of_mmdd} · 进攻权益上限 {agg_eq_sub:.0f}%，收盘复盘"
+        if agg_eq_sub is not None
+        else f"基线 {as_of_mmdd} · 收盘复盘与明日策略"
+    )
     return _card_shell(
-        title=f"RWB 盘后复盘 · {as_of[5:] if len(as_of) >= 10 else as_of}",
-        subtitle=f"{(brief.get('narrative') or {}).get('market_tone') or reg_zh}",
+        title=f"RWB 盘后复盘 · {as_of_mmdd}",
+        subtitle=post_subtitle,
         template=regime_template(regime, stale=is_stale or is_degraded, has_critical=has_critical),
         tags=tags,
         elements=elements,
@@ -2967,9 +2993,17 @@ def build_pre_market_card(
     elif has_critical:
         tags.append(("持仓预警", "red"))
 
+    base_as_of = str(ms.get("as_of_date") or trade_date)
+    base_mmdd = base_as_of[5:] if len(base_as_of) >= 10 else base_as_of
+    pre_eq_cap = _f(((brief.get("dual_profiles") or {}).get("aggressive") or {}).get("equity_pct"))
+    pre_subtitle = (
+        f"承接 {base_mmdd} 基线 · 进攻权益上限 {pre_eq_cap:.0f}%，控仓轮动"
+        if pre_eq_cap is not None
+        else f"承接 {base_mmdd} 基线 · 隔夜定调与机会前瞻"
+    )
     return _card_shell(
         title=f"RWB 盘前早参 · {trade_date[5:] if len(trade_date) >= 10 else trade_date}",
-        subtitle=f"{(brief.get('narrative') or {}).get('market_tone') or reg_zh}",
+        subtitle=pre_subtitle,
         template="red" if (has_critical or is_degraded) else "indigo",
         tags=tags,
         elements=elements,

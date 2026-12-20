@@ -1129,10 +1129,14 @@ def _query_sentiment_cycle(conn: sqlite3.Connection) -> dict[str, Any]:
     else:
         phase = "启动"
 
+    consec_cnt = sum(1 for ln, _ in streaks if ln >= 2)
+    broken_cnt = max(0, touched_lu_today - sealed_lu_today)
     return {
         "available": True,
         "as_of_date": d0,
         "limit_up_non_st": len(today_lu),
+        "consec_limit_up_count": consec_cnt,
+        "broken_limit_up_count": broken_cnt,
         "max_streak": max_streak,
         "streak_leaders": streak_leaders,
         "promotion_rate_pct": promo_rate,
@@ -1352,21 +1356,31 @@ def synthesize_cio_verdict(
     top_s = "、".join(x["name"] for x in sw_top[:2]) if sw_top else "低波防御"
     bot_s = "、".join(x["name"] for x in sw_bot[:2]) if sw_bot else "高位成长"
     lhb_net = _f(lhb.get("net_buy_total_mn"))
-    lhb_hint = (
-        f"龙虎榜净买 {lhb_net / 10_000.0:+.2f} 亿"
-        if lhb_net is not None and abs(lhb_net) >= 10_000
-        else "游资以结构博弈为主"
-    )
-    mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}（{lhb_hint}）"
+    anomalies = ctx.get("anomaly_radar") or []
+    lhb_in_anomaly = any("龙虎榜" in str(a) for a in anomalies)
+    if lhb_in_anomaly:
+        mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}"
+    else:
+        lhb_hint = (
+            f"龙虎榜净买 {lhb_net / 10_000.0:+.2f} 亿"
+            if lhb_net is not None and abs(lhb_net) >= 10_000
+            else "游资以结构博弈为主"
+        )
+        mainline = f"日内防御回流{top_s}、微观涨停聚焦{hot_s}（{lhb_hint}）"
     if live_lead:
         mainline = f"{live_lead}；A股{mainline}"
 
     up_r = _f(ms.get("breadth_up_ratio"))
     up_txt = f"涨家数仅 {up_r * 100:.0f}%" if up_r is not None else "个股分化"
+    ms_bbr = _f(ms.get("broken_board_rate"))
+    bbr_pct = (
+        round(ms_bbr * 100.0, 1) if ms_bbr is not None else _f(sent.get("broken_board_rate_pct"))
+    )
+    bbr_s = f" / 炸板率 {bbr_pct:.1f}%" if bbr_pct is not None else ""
     sent_txt = (
-        f"短线处于「{sent['cycle_phase']}」期（最高 {sent.get('max_streak', 0)} 板 / 炸板率 {sent.get('broken_board_rate_pct', '--')}%）"
+        f"短线处于「{sent['cycle_phase']}」期（最高 {sent.get('max_streak', 0)} 板{bbr_s}）"
         if sent.get("available")
-        else ""
+        else (f"炸板率 {bbr_pct:.1f}%" if bbr_pct is not None else "")
     )
     tension = f"{up_txt}且前期强势的{bot_s}回吐" + (f"，{sent_txt}" if sent_txt else "")
 
@@ -2146,6 +2160,20 @@ def collect_shared_brief_context(
                 **sectors,
             }
         )
+        # Single source of truth: unify market_state limit-up & broken-board rate with canonical sentiment_cycle
+        if sent_cycle.get("available"):
+            if sent_cycle.get("limit_up_non_st") is not None:
+                ms["limit_up_count"] = int(sent_cycle["limit_up_non_st"])
+            if sent_cycle.get("broken_board_rate_pct") is not None:
+                ms["broken_board_rate"] = round(
+                    float(sent_cycle["broken_board_rate_pct"]) / 100.0, 4
+                )
+            if sent_cycle.get("broken_limit_up_count") is not None:
+                ms["broken_limit_up_count"] = int(sent_cycle["broken_limit_up_count"])
+            if sent_cycle.get("consec_limit_up_count") is not None and (
+                ms.get("consec_limit_up_count") is None or int(ms["consec_limit_up_count"]) == 0
+            ):
+                ms["consec_limit_up_count"] = int(sent_cycle["consec_limit_up_count"])
         ctx["anomaly_radar"] = _compute_anomaly_radar(ctx, conn)
 
     # Attach user's default mandate anchor & weighted-average-cost portfolio state when available
