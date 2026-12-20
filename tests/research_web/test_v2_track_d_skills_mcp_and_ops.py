@@ -1657,14 +1657,14 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     cand_tables = [el for el in body_els if el.get("tag") == "table"]
     assert len(cand_tables) == 1
     assert [c["display_name"] for c in cand_tables[0]["columns"]] == [
-        "标的 / 策略",
+        "标的/策略",
         "现价/20日",
         "行业 / PE·止损",
     ]
-    assert [c["width"] for c in cand_tables[0]["columns"]] == ["110px", "84px", "106px"]
+    assert [c["width"] for c in cand_tables[0]["columns"]] == ["96px", "80px", "124px"]
     assert "低波红利" in cand_tables[0]["rows"][0]["stock"]
-    assert "PE 15 · 损7.01" in cand_tables[0]["rows"][0]["meta"]
-    assert "损5.69 · 2.1:1" in cand_tables[0]["rows"][1]["meta"]
+    assert "PE15·损7.01" in cand_tables[0]["rows"][0]["meta"]
+    assert "损5.69·2.1:1" in cand_tables[0]["rows"][1]["meta"]
 
     # Verify 3 quick-diagnose buttons (cross-strategy round-robin) & 3-button symmetrical footer
     three_btn_sets = [

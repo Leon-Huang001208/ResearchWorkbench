@@ -2505,14 +2505,14 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
         )
 
         if has_pe and has_stop and pe_ttm is not None:
-            metric_line = f"PE {pe_ttm:.0f} · 损{stop_s}"
+            metric_line = f"PE{pe_ttm:.0f}·损{stop_s}"
         elif has_stop and rr_ratio is not None and rr_ratio > 0:
-            metric_line = f"损{stop_s} · {rr_ratio:.1f}:1"
+            metric_line = f"损{stop_s}·{rr_ratio:.1f}:1"
         elif has_stop:
             metric_line = f"参考止损 {stop_s}"
         elif has_pe and pe_ttm is not None:
             if rr_ratio is not None and rr_ratio > 0:
-                metric_line = f"PE {pe_ttm:.0f} · {rr_ratio:.1f}:1"
+                metric_line = f"PE{pe_ttm:.0f}·{rr_ratio:.1f}:1"
             else:
                 metric_line = f"PE {pe_ttm:.0f}"
         elif rr_ratio is not None and rr_ratio > 0:
@@ -2534,24 +2534,24 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
             columns=[
                 {
                     "name": "stock",
-                    "display_name": "标的 / 策略",
+                    "display_name": "标的/策略",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "110px",
+                    "width": "96px",
                 },
                 {
                     "name": "perf",
                     "display_name": "现价/20日",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "84px",
+                    "width": "80px",
                 },
                 {
                     "name": "meta",
                     "display_name": "行业 / PE·止损",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "106px",
+                    "width": "124px",
                 },
             ],
             rows=rows,
