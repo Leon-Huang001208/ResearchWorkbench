@@ -383,23 +383,23 @@ def _turnover_band(
 
 
 def _limit_heat_band(lu: Any, ld: Any) -> tuple[str, str, str]:
-    """Return `(hero_text, label, color)` for limit-up / limit-down sentiment KPI."""
+    """Return `(hero_lark_md, label, color)` with red limit-up / green limit-down."""
     if lu is None:
-        return "待统计", "短线温度", "grey"
+        return _kpi_hero("待统计", "grey"), "短线温度", "grey"
     lu_i = int(lu)
     ld_i = int(ld or 0)
-    hero = f"{lu_i} / {ld_i}"
+    hero_md = f"<font color='red'>**{lu_i}**</font> <font color='grey'>/</font> <font color='green'>**{ld_i}**</font>"
     if ld_i >= 25:
-        return hero, "亏钱扩散", "orange"
+        return hero_md, "亏钱扩散", "orange"
     if ld_i >= 15:
-        return hero, "分化加剧", "orange"
+        return hero_md, "分化加剧", "orange"
     if lu_i >= 70 and ld_i < 10:
-        return hero, "短线亢奋", "red"
+        return hero_md, "短线亢奋", "red"
     if lu_i >= 45 and ld_i < 12:
-        return hero, "情绪活跃", "red"
+        return hero_md, "情绪活跃", "red"
     if lu_i < 25:
-        return hero, "短线冰点", "green"
-    return hero, "情绪温和", "blue"
+        return hero_md, "短线冰点", "green"
+    return hero_md, "情绪温和", "blue"
 
 
 _DEFENSIVE_SW1: frozenset[str] = frozenset(
@@ -1923,10 +1923,10 @@ def _render_soil_kpi_columns(
             sub = f"<font color='{m_clr}'>炸板 {bbr * 100.0:.1f}%</font>"
             return f"<font color='grey'>{title}</font>\n{_kpi_hero(f'{lu_i} 涨停', m_clr)}\n{sub}"
         if ld is not None:
-            hero_txt, m_lbl, m_clr = _limit_heat_band(lu, ld)
+            hero_md, m_lbl, m_clr = _limit_heat_band(lu, ld)
             return (
                 f"<font color='grey'>{title}</font>\n"
-                f"{_kpi_hero(hero_txt, m_clr)}\n"
+                f"{hero_md}\n"
                 f"<font color='{m_clr}'>{m_lbl}</font>"
             )
         hero_clr = "red" if lu_i >= 50 else ("green" if lu_i < 25 else "blue")
@@ -3566,8 +3566,7 @@ def build_midday_card(
         b_main = _kpi_hero("待统计", "grey")
         b_sub = "<font color='grey'>涨跌分布</font>"
 
-    lu_hero_txt, lu_lbl, lu_clr = _limit_heat_band(lu_live, ld_live)
-    lu_main = _kpi_hero(lu_hero_txt, lu_clr)
+    lu_main, lu_lbl, lu_clr = _limit_heat_band(lu_live, ld_live)
     lu_sub = f"<font color='{lu_clr}'>{lu_lbl}</font>"
 
     fan = _f(ms.get("fan_rotation_speed"))

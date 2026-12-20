@@ -2115,7 +2115,7 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
         "涨跌分布",
         "<font color='green'>**30% 涨**</font>",
         "涨停跌停",
-        "<font color='orange'>**50 / 34**</font>",
+        "<font color='red'>**50**</font> <font color='grey'>/</font> <font color='green'>**34**</font>",
         "亏钱扩散",
         "板块轮动",
         "<font color='orange'>**66.0**</font>",
