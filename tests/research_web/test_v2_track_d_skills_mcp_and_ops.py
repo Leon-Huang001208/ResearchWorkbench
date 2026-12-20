@@ -1767,6 +1767,29 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
     rendered_cal = json.dumps(_render_calendar_columns(cal), ensure_ascii=False)
     assert "未来 7 日暂无重磅排期 · 下一关键节点：</font>01-26 美联储 FOMC 议息会议" in rendered_cal
 
+    stacked_cal = _render_calendar_columns(
+        {
+            "themes": ["12-21  人工智能与资本市场研究会议"],
+            "macro": ["12-21  中国 LPR 报价（1Y前3% / 5Y前3.5%）"],
+            "corporate": ["新股申购：宇隆科技（301698）(12-22)"],
+        }
+    )
+    assert len(stacked_cal) == 1
+    assert stacked_cal[0]["tag"] == "column_set"
+    assert stacked_cal[0]["flex_mode"] == "none"
+    assert stacked_cal[0]["background_style"] == "grey"
+    assert len(stacked_cal[0]["columns"]) == 1
+    col_els = stacked_cal[0]["columns"][0]["elements"]
+    assert [e["tag"] for e in col_els] == ["markdown", "hr", "markdown"]
+    assert "定期热点 / 产业峰会" in col_els[0]["content"]
+    assert "重磅宏观 & 新股排期" in col_els[2]["content"]
+
+    macro_only_cal = _render_calendar_columns(
+        {"themes": [], "macro": ["12-21  中国 LPR 报价"], "corporate": []}
+    )
+    assert len(macro_only_cal[0]["columns"][0]["elements"]) == 1
+    assert "定期热点" not in macro_only_cal[0]["columns"][0]["elements"][0]["content"]
+
     conn = sqlite3.connect(":memory:")
     radar = _compute_anomaly_radar(
         {

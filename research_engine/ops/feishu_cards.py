@@ -2195,12 +2195,12 @@ def _format_calendar_line(raw: str) -> str:
     """Format 'MM-DD  Event' with subtle grey date prefix."""
     txt = str(raw or "").strip()
     if len(txt) >= 7 and txt[2] == "-" and txt[:2].isdigit() and txt[3:5].isdigit():
-        return f"• <font color='grey'>{txt[:5]}</font>  {txt[5:].strip()}"
-    return f"• {txt}"
+        return f"· <font color='grey'>{txt[:5]}</font>  {txt[5:].strip()}"
+    return f"· {txt}"
 
 
 def _render_calendar_columns(cal: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Side-by-side recurring themes/summits vs noise-filtered macro/IPO calendar cards."""
+    """Full-width stacked single-column grey container for themes/summits and macro/IPO schedule."""
     cal = cal or {}
     themes = cal.get("themes") or []
     macro = cal.get("macro") or []
@@ -2214,26 +2214,28 @@ def _render_calendar_columns(cal: dict[str, Any] | None) -> list[dict[str, Any]]
             ]
         return [_md("<font color='grey'>未来 7 日暂无重磅宏观/产业排期。</font>")]
 
-    left_lines = ["<font color='blue'>**定期热点 / 产业峰会**</font>"]
+    col_els: list[dict[str, Any]] = []
     if themes:
+        theme_lines = ["<font color='blue'>**定期热点 / 产业峰会**</font>"]
         for t in themes[:5]:
-            left_lines.append(_format_calendar_line(t))
-    else:
-        left_lines.append("<font color='grey'>暂无重点产业峰会</font>")
+            theme_lines.append(_format_calendar_line(t))
+        col_els.append(_md("\n".join(theme_lines)))
 
-    right_lines = ["<font color='orange'>**重磅宏观 & 新股排期**</font>"]
-    for m in macro[:4]:
-        right_lines.append(_format_calendar_line(m))
-    for c in corp[:2]:
-        right_lines.append(_format_calendar_line(c))
-    if not macro and not corp:
-        right_lines.append("<font color='grey'>暂无重点宏观/新股排期</font>")
+    if macro or corp:
+        if col_els:
+            col_els.append(_hr())
+        sched_lines = ["<font color='orange'>**重磅宏观 & 新股排期**</font>"]
+        for m in macro[:4]:
+            sched_lines.append(_format_calendar_line(m))
+        for c in corp[:2]:
+            sched_lines.append(_format_calendar_line(c))
+        col_els.append(_md("\n".join(sched_lines)))
 
     return [
         _column_set(
-            [_col([_md("\n".join(left_lines))]), _col([_md("\n".join(right_lines))])],
+            [_col(col_els, weight=1)],
             background_style="grey",
-            flex_mode="bisect",
+            flex_mode="none",
         )
     ]
 
