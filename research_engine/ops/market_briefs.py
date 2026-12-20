@@ -320,6 +320,15 @@ def _query_regime_and_deltas(
     if not rows:
         return {}, {}, {}
     cur = dict(rows[0])
+    raw_details = cur.get("details_json")
+    details: dict[str, Any] = {}
+    if isinstance(raw_details, str) and raw_details.strip():
+        try:
+            loaded = json.loads(raw_details)
+            if isinstance(loaded, dict):
+                details = loaded
+        except ValueError:
+            details = {}
     ms = {
         "as_of_date": str(cur["trade_date"]),
         "regime": str(cur["regime_label"]),
@@ -335,6 +344,19 @@ def _query_regime_and_deltas(
         "erp_spread": _f(cur.get("erp_spread")),
         "growth_vs_value_20d": _f(cur.get("growth_vs_value_20d")),
         "large_vs_small_20d": _f(cur.get("large_vs_small_20d")),
+        "volume_expansion_ratio": _f(details.get("volume_expansion_ratio")),
+        "consec_limit_up_count": (
+            int(details["consec_limit_up_count"])
+            if details.get("consec_limit_up_count") is not None
+            else None
+        ),
+        "broken_limit_up_count": (
+            int(details["broken_limit_up_count"])
+            if details.get("broken_limit_up_count") is not None
+            else None
+        ),
+        "broken_board_rate": _f(details.get("broken_board_rate")),
+        "median_pe": _f(details.get("median_pe")),
     }
 
     # Backfill live breadth / limit-up-down / MA20-MA60 / ERP / Dividend-vs-Micro from local bars
@@ -347,13 +369,23 @@ def _query_regime_and_deltas(
     if _table_exists(conn, "bars_daily_raw"):
         bar_cols = _table_columns(conn, "bars_daily_raw")
         if need_breadth and "pct_chg" in bar_cols:
+            has_hi_close = "high" in bar_cols and "close" in bar_cols
+            broken_expr = (
+                "SUM(CASE WHEN pct_chg < 9.5 AND close > 0 AND high > 0 "
+                "AND (1.0 + pct_chg / 100.0) > 0 "
+                "AND high >= (close / (1.0 + pct_chg / 100.0)) * 1.095 "
+                "THEN 1 ELSE 0 END) AS broken_c"
+                if has_hi_close
+                else "0 AS broken_c"
+            )
             brow = conn.execute(
-                """
+                f"""
                 SELECT
                     COUNT(*) AS tot,
                     SUM(CASE WHEN pct_chg > 0 THEN 1 ELSE 0 END) AS up_c,
                     SUM(CASE WHEN pct_chg >= 9.5 THEN 1 ELSE 0 END) AS lu_c,
-                    SUM(CASE WHEN pct_chg <= -9.5 THEN 1 ELSE 0 END) AS ld_c
+                    SUM(CASE WHEN pct_chg <= -9.5 THEN 1 ELSE 0 END) AS ld_c,
+                    {broken_expr}
                 FROM bars_daily_raw
                 WHERE asset_type = 'stock' AND trade_date = ? AND pct_chg IS NOT NULL
                 """,
@@ -363,8 +395,16 @@ def _query_regime_and_deltas(
                 if ms["breadth_up_ratio"] is None:
                     ms["breadth_up_ratio"] = round(float(brow["up_c"] or 0) / float(brow["tot"]), 4)
                 if (ms.get("limit_up_count") or 0) == 0 and (ms.get("limit_down_count") or 0) == 0:
-                    ms["limit_up_count"] = int(brow["lu_c"] or 0)
-                    ms["limit_down_count"] = int(brow["ld_c"] or 0)
+                    lu_val = int(brow["lu_c"] or 0)
+                    ld_val = int(brow["ld_c"] or 0)
+                    ms["limit_up_count"] = lu_val
+                    ms["limit_down_count"] = ld_val
+                    if has_hi_close and (ms.get("broken_limit_up_count") or 0) == 0:
+                        brk_val = int(brow["broken_c"] or 0)
+                        ms["broken_limit_up_count"] = brk_val
+                        denom = lu_val + brk_val
+                        if denom > 0:
+                            ms["broken_board_rate"] = round(brk_val / denom, 4)
         if need_ma:
             td_rows = conn.execute(
                 """
@@ -413,8 +453,8 @@ def _query_regime_and_deltas(
                             float(ma_row["a60"] or 0) / float(ma_row["n60"]), 4
                         )
 
-        # Backfill ERP = (100 / median_pe) - CN_BOND_10Y (matches market_regime_and_fan.py)
-        if need_erp and "pe_ttm" in bar_cols:
+        # Backfill median_pe & ERP = (100 / median_pe) - CN_BOND_10Y (matches market_regime_and_fan.py)
+        if (need_erp or ms["median_pe"] is None) and "pe_ttm" in bar_cols:
             pe_row = conn.execute(
                 """
                 WITH vals AS (
@@ -427,19 +467,22 @@ def _query_regime_and_deltas(
                 (as_of_dt,),
             ).fetchone()
             med_pe = _f(pe_row["med_pe"]) if pe_row else None
-            bond10 = None
-            if _table_exists(conn, "macro_series_pit"):
-                br = conn.execute(
-                    """
-                    SELECT value FROM macro_series_pit
-                    WHERE series_id = 'CN_BOND_10Y' AND business_date <= ? AND value IS NOT NULL
-                    ORDER BY business_date DESC LIMIT 1
-                    """,
-                    (as_of_dt,),
-                ).fetchone()
-                bond10 = _f(br["value"]) if br else None
-            if med_pe and med_pe > 0 and bond10 is not None:
-                ms["erp_spread"] = round((100.0 / med_pe) - bond10, 2)
+            if med_pe and med_pe > 0 and ms["median_pe"] is None:
+                ms["median_pe"] = round(med_pe, 2)
+            if need_erp and med_pe and med_pe > 0:
+                bond10 = None
+                if _table_exists(conn, "macro_series_pit"):
+                    br = conn.execute(
+                        """
+                        SELECT value FROM macro_series_pit
+                        WHERE series_id = 'CN_BOND_10Y' AND business_date <= ? AND value IS NOT NULL
+                        ORDER BY business_date DESC LIMIT 1
+                        """,
+                        (as_of_dt,),
+                    ).fetchone()
+                    bond10 = _f(br["value"]) if br else None
+                if bond10 is not None:
+                    ms["erp_spread"] = round((100.0 / med_pe) - bond10, 2)
 
         # Always compute local free daily 20D Dividend vs Micro-Cap style seesaw
         div_rows = conn.execute(

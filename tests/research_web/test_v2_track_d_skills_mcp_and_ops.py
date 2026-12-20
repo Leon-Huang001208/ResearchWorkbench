@@ -1342,3 +1342,99 @@ def test_pre_market_datahub_official_schedule_commodities_and_yield_flags(tmp_pa
     assert not any(
         el.get("tag") == "chart" for el in (card.get("body") or {}).get("elements") or []
     )
+
+
+def test_kpi_strip_single_row_flow_and_mode_differentiation():
+    """Verify single 4-col flow KPI row and tailored labels across pre_market, post_close, and weekly."""
+    from research_engine.ops.feishu_cards import (
+        build_daily_post_close_card,
+        build_pre_market_card,
+        build_weekly_allocation_card,
+        validate_feishu_card_payload,
+    )
+
+    ms = {
+        "as_of_date": "2026-12-18",
+        "regime": "range_chop",
+        "trend_score": 36.9,
+        "fan_rotation_speed": 66.0,
+        "bubble_temp_score": 28.2,
+        "erp_spread": 2.45,
+        "volume_expansion_ratio": 1.18,
+        "limit_up_count": 72,
+        "limit_down_count": 3,
+        "consec_limit_up_count": 11,
+        "broken_board_rate": 0.24,
+        "median_pe": 23.4,
+        "breadth_up_ratio": 0.62,
+        "pct_above_ma20": 0.54,
+        "pct_above_ma60": 0.48,
+        "sentiment_phase": "ferment",
+    }
+
+    def _find_flow_kpi(card: dict) -> dict:
+        assert validate_feishu_card_payload(card)["valid"] is True
+        raw = json.dumps(card, ensure_ascii=False)
+        assert "quadsect" not in raw
+        assert "--" not in raw
+        matches = [
+            el
+            for el in (card.get("body") or {}).get("elements") or []
+            if el.get("tag") == "column_set"
+            and el.get("background_style") == "grey"
+            and el.get("flex_mode") == "flow"
+            and len(el.get("columns") or []) == 4
+        ]
+        assert len(matches) == 1
+        assert all(c.get("weight") == 1 for c in matches[0]["columns"])
+        return matches[0]
+
+    pre_kpi = _find_flow_kpi(
+        build_pre_market_card(
+            {"trade_date": "2026-12-20", "market_state": ms, "portfolio_check": {"positions": []}}
+        )
+    )
+    pre_txt = json.dumps(pre_kpi, ensure_ascii=False)
+    for token in (
+        "大盘趋势分",
+        "量能水位",
+        "1.18x",
+        "放量承接",
+        "板块轮动",
+        "赚钱效应",
+        "72 涨停",
+        "炸板 24%",
+    ):
+        assert token in pre_txt
+
+    post_card = build_daily_post_close_card(
+        {"as_of_date": "2026-12-18", "market_state": ms, "portfolio_check": {"positions": []}}
+    )
+    post_kpi = _find_flow_kpi(post_card)
+    post_txt = json.dumps(post_kpi, ensure_ascii=False)
+    for token in ("大盘趋势分", "板块轮动", "量能水位", "涨停 / 炸板", "72 涨停", "炸板 24%"):
+        assert token in post_txt
+    post_full = json.dumps(post_card, ensure_ascii=False)
+    assert "连板" in post_full and "跌停" in post_full
+
+    wk_kpi = _find_flow_kpi(
+        build_weekly_allocation_card(
+            {
+                "as_of_date": "2026-12-18",
+                "market_state": ms,
+                "dual_profiles": {"aggressive": {"equity_pct": 55}, "balanced": {"equity_pct": 40}},
+                "portfolio_check": {"positions": []},
+            }
+        )
+    )
+    wk_txt = json.dumps(wk_kpi, ensure_ascii=False)
+    for token in (
+        "大盘趋势分",
+        "估值温度",
+        "股债 ERP",
+        "2.45%",
+        "全A中位数PE",
+        "23.4x",
+        "低估区间",
+    ):
+        assert token in wk_txt

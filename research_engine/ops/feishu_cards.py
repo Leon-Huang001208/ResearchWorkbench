@@ -1406,24 +1406,59 @@ def _render_soil_kpi_columns(
     delta: dict[str, Any] | None = None,
     *,
     include_breadth_bar: bool = True,
+    mode: str = "post_close",
 ) -> list[dict[str, Any]]:
+    """Render a single horizontal 4-column (`flex_mode=flow`) KPI strip tailored by card scenario."""
     delta = delta or {}
     soil = _f(ms.get("trend_score"))
     fan = _f(ms.get("fan_rotation_speed"))
     bub = _f(ms.get("bubble_temp_score"))
     erp = _f(ms.get("erp_spread"))
+    vol_ratio = _f(ms.get("volume_expansion_ratio"))
+    med_pe = _f(ms.get("median_pe"))
+    up_ratio = _f(ms.get("breadth_up_ratio"))
+    ma20 = _f(ms.get("pct_above_ma20"))
+    ma60 = _f(ms.get("pct_above_ma60"))
+    lu = ms.get("limit_up_count")
+    ld = ms.get("limit_down_count")
+    consec = ms.get("consec_limit_up_count")
+    bbr = _f(ms.get("broken_board_rate"))
+
     soil_lbl, soil_clr = _soil_band(soil)
     fan_lbl, fan_clr = _fan_band(fan)
     bub_lbl, bub_clr = _bubble_band(bub)
 
-    up_ratio = _f(ms.get("breadth_up_ratio"))
-    if erp is not None:
-        fourth_cell = (
-            f"<font color='grey'>股债 ERP</font>\n"
-            f"**{_fmt_num(erp, 2, '%')}**{_fmt_delta(delta.get('erp_spread'), 2)}\n"
-            f"<font color='{'red' if erp >= 1.5 else 'blue'}'>{'权益偏优' if erp >= 1.5 else '股债中性'}</font>"
+    trend_cell = (
+        f"<font color='grey'>大盘趋势分</font>\n"
+        f"**{_fmt_num(soil, 1)}**{_fmt_delta(delta.get('trend_score'), 1)}\n"
+        f"<font color='{soil_clr}'>{soil_lbl}</font>"
+    )
+    fan_cell = (
+        f"<font color='grey'>板块轮动</font>\n"
+        f"**{_fmt_num(fan, 1)}**{_fmt_delta(delta.get('fan_rotation_speed'), 1)}\n"
+        f"<font color='{fan_clr}'>{fan_lbl}</font>"
+    )
+    bub_cell = (
+        f"<font color='grey'>估值温度</font>\n"
+        f"**{_fmt_num(bub, 1)}**{_fmt_delta(delta.get('bubble_temp_score'), 1)}\n"
+        f"<font color='{bub_clr}'>{bub_lbl}</font>"
+    )
+
+    def _ma20_fallback_cell() -> str:
+        m20_pct = ma20 * 100.0 if ma20 is not None else None
+        m_lbl = (
+            "多头占优"
+            if (m20_pct or 0) >= 60
+            else ("偏弱承压" if (m20_pct or 100) < 40 else "中性均衡")
         )
-    else:
+        m_clr = "red" if (m20_pct or 0) >= 60 else ("green" if (m20_pct or 100) < 40 else "blue")
+        return (
+            f"<font color='grey'>站上MA20</font>\n"
+            f"**{_fmt_num(m20_pct, 1, '%')}**\n"
+            f"<font color='{m_clr}'>{m_lbl}</font>"
+        )
+
+    def _up_ratio_fallback_cell() -> str:
         up_pct = up_ratio * 100.0 if up_ratio is not None else None
         up_lbl = (
             "多头扩散"
@@ -1431,51 +1466,106 @@ def _render_soil_kpi_columns(
             else ("偏弱分化" if (up_pct or 100) < 40 else "中性均衡")
         )
         up_clr = "red" if (up_pct or 0) >= 60 else ("green" if (up_pct or 100) < 40 else "blue")
-        fourth_cell = (
+        return (
             f"<font color='grey'>涨家数占比</font>\n"
             f"**{_fmt_num(up_pct, 1, '%')}**\n"
             f"<font color='{up_clr}'>{up_lbl}</font>"
         )
 
-    els = _kpi_grid_2x2(
-        [
-            (
-                f"<font color='grey'>市场土壤分</font>\n"
-                f"**{_fmt_num(soil, 1)}**{_fmt_delta(delta.get('trend_score'), 1)}\n"
-                f"<font color='{soil_clr}'>{soil_lbl}</font>"
-            ),
-            (
-                f"<font color='grey'>轮动速度</font>\n"
-                f"**{_fmt_num(fan, 1)}**{_fmt_delta(delta.get('fan_rotation_speed'), 1)}\n"
-                f"<font color='{fan_clr}'>{fan_lbl}</font>"
-            ),
-            (
-                f"<font color='grey'>泡沫温度</font>\n"
-                f"**{_fmt_num(bub, 1)}**{_fmt_delta(delta.get('bubble_temp_score'), 1)}\n"
-                f"<font color='{bub_clr}'>{bub_lbl}</font>"
-            ),
-            fourth_cell,
-        ],
-        background_style="grey",
-    )
+    def _vol_cell(fallback: str) -> str:
+        if vol_ratio is None:
+            return fallback
+        if vol_ratio >= 1.15:
+            v_lbl, v_clr = "放量承接", "red"
+        elif vol_ratio >= 0.95:
+            v_lbl, v_clr = "量能平稳", "blue"
+        else:
+            v_lbl, v_clr = "缩量观望", "green"
+        return (
+            f"<font color='grey'>量能水位</font>\n"
+            f"**{vol_ratio:.2f}x**\n"
+            f"<font color='{v_clr}'>{v_lbl}</font>"
+        )
+
+    def _money_cell(title: str, fallback: str) -> str:
+        if lu is None:
+            return fallback
+        lu_i = int(lu)
+        lu_clr = "red" if lu_i >= 60 else ("orange" if lu_i >= 30 else "green")
+        if bbr is not None:
+            bbr_clr = "red" if bbr >= 0.35 else "grey"
+            sub = f"<font color='{bbr_clr}'>炸板 {bbr * 100.0:.0f}%</font>"
+        elif ld is not None:
+            sub = f"<font color='green'>跌停 {int(ld)}</font>"
+        else:
+            sub = "<font color='grey'>赚钱效应</font>"
+        return (
+            f"<font color='grey'>{title}</font>\n"
+            f"<font color='{lu_clr}'>**{lu_i} 涨停**</font>\n"
+            f"{sub}"
+        )
+
+    if mode == "pre_market":
+        cells = [
+            trend_cell,
+            _vol_cell(_ma20_fallback_cell()),
+            fan_cell,
+            _money_cell("赚钱效应", _ma20_fallback_cell()),
+        ]
+    elif mode == "weekly":
+        if erp is not None:
+            erp_cell = (
+                f"<font color='grey'>股债 ERP</font>\n"
+                f"**{_fmt_num(erp, 2, '%')}**{_fmt_delta(delta.get('erp_spread'), 2)}\n"
+                f"<font color='{'red' if erp >= 1.5 else 'blue'}'>"
+                f"{'权益偏优' if erp >= 1.5 else '股债中性'}</font>"
+            )
+        else:
+            erp_cell = _up_ratio_fallback_cell()
+        if med_pe is not None and med_pe > 0:
+            if med_pe < 25.0:
+                pe_lbl, pe_clr = "低估区间", "red"
+            elif med_pe <= 35.0:
+                pe_lbl, pe_clr = "合理区间", "blue"
+            else:
+                pe_lbl, pe_clr = "偏高区间", "orange"
+            pe_cell = (
+                f"<font color='grey'>全A中位数PE</font>\n"
+                f"**{med_pe:.1f}x**\n"
+                f"<font color='{pe_clr}'>{pe_lbl}</font>"
+            )
+        else:
+            pe_cell = fan_cell
+        cells = [trend_cell, bub_cell, erp_cell, pe_cell]
+    else:
+        cells = [
+            trend_cell,
+            fan_cell,
+            _vol_cell(bub_cell),
+            _money_cell("涨停 / 炸板", _up_ratio_fallback_cell()),
+        ]
+
+    els: list[dict[str, Any]] = [
+        _column_set(
+            [_col([_md(c)], weight=1) for c in cells[:4]],
+            background_style="grey",
+            flex_mode="flow",
+        )
+    ]
 
     if include_breadth_bar:
-        ma20 = _f(ms.get("pct_above_ma20"))
-        ma60 = _f(ms.get("pct_above_ma60"))
-        lu = ms.get("limit_up_count")
-        ld = ms.get("limit_down_count")
         sent_zh = SENTIMENT_ZH.get(str(ms.get("sentiment_phase") or "unknown").lower(), "中性")
-        lu_txt = str(lu) if lu is not None else "暂无"
-        ld_txt = str(ld) if ld is not None else "暂无"
-        els.append(
-            _md(
-                f"<font color='grey'>市场广度：</font>涨家数 **{_fmt_num(up_ratio * 100 if up_ratio is not None else None, 1, '%')}**"
-                f"  ｜  站上20日线 **{_fmt_num(ma20 * 100 if ma20 is not None else None, 1, '%')}**"
-                f"  ｜  站上60日线 **{_fmt_num(ma60 * 100 if ma60 is not None else None, 1, '%')}**"
-                f"  ｜  涨停 <font color='red'>**{lu_txt}**</font> / 跌停 <font color='green'>**{ld_txt}**</font>"
-                f"  ｜  情绪 **{sent_zh}**"
-            )
-        )
+        ld_txt = str(int(ld)) if ld is not None else "暂无"
+        parts = [
+            f"<font color='grey'>市场广度：</font>涨家数 **{_fmt_num(up_ratio * 100 if up_ratio is not None else None, 1, '%')}**",
+            f"站上20日线 **{_fmt_num(ma20 * 100 if ma20 is not None else None, 1, '%')}**",
+            f"站上60日线 **{_fmt_num(ma60 * 100 if ma60 is not None else None, 1, '%')}**",
+        ]
+        if consec is not None and int(consec) > 0:
+            parts.append(f"连板 <font color='red'>**{int(consec)}**</font>")
+        parts.append(f"跌停 <font color='green'>**{ld_txt}**</font>")
+        parts.append(f"情绪 **{sent_zh}**")
+        els.append(_md("  ｜  ".join(parts)))
     return els
 
 
@@ -2139,7 +2229,7 @@ def build_weekly_allocation_card(
             anomaly_radar=brief.get("anomaly_radar"),
         )
     )
-    elements.extend(_render_soil_kpi_columns(ms, delta, include_breadth_bar=False))
+    elements.extend(_render_soil_kpi_columns(ms, delta, include_breadth_bar=False, mode="weekly"))
     elements.extend(_render_soil_trend_chart(brief.get("soil_trend_20d")))
 
     # Section 1: CIO 7-Mandate Switchboard (Table 1/3) + 4 Pinned Quick Buttons (2x2)
@@ -2563,7 +2653,9 @@ def build_daily_post_close_card(
             anomaly_radar=brief.get("anomaly_radar"),
         )
     )
-    elements.extend(_render_soil_kpi_columns(ms, delta))
+    elements.extend(
+        _render_soil_kpi_columns(ms, delta, include_breadth_bar=True, mode="post_close")
+    )
     elements.extend(_render_sentiment_cycle_strip(brief.get("sentiment_cycle")))
     elements.extend(_render_soil_trend_chart(brief.get("soil_trend_20d")))
 
@@ -2762,7 +2854,7 @@ def build_pre_market_card(
             anomaly_radar=brief.get("anomaly_radar"),
         )
     )
-    elements.extend(_render_soil_kpi_columns(ms, include_breadth_bar=False))
+    elements.extend(_render_soil_kpi_columns(ms, include_breadth_bar=False, mode="pre_market"))
 
     # Section 1: Overnight Global Markets (Table 1/2, with explicit closed-market date badge)
     elements.append(_hr())
