@@ -1184,3 +1184,161 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
     )
     assert deg_mid["data_degraded"] is True
     assert "数据降级" in json.dumps(deg_mid["feishu_card"], ensure_ascii=False)
+
+
+def test_pre_market_datahub_official_schedule_commodities_and_yield_flags(tmp_path: Path):
+    """Verify official_schedule source_id routing, XAUUSD/WTI multi-bar spot normalization, and yield/FX flags."""
+    from research_engine.ops.feishu_cards import build_pre_market_card, validate_feishu_card_payload
+    from research_engine.ops.market_briefs import (
+        fetch_overnight_markets_via_datahub,
+        fetch_today_calendar_summary,
+    )
+
+    recorded_calls: list[dict] = []
+
+    class _MockDataHub:
+        def execute_many_sync(self, calls, **kwargs):
+            recorded_calls.extend(calls)
+            out = {}
+            for c in calls:
+                key = c.get("key", c["tool_name"])
+                args = c.get("arguments") or {}
+                if c["tool_name"] == "get_index_quote" and args.get("index_set") == "global-v1":
+                    out[key] = {
+                        "ok": True,
+                        "degraded": False,
+                        "rows": [
+                            {
+                                "index_id": "NASDAQ",
+                                "price": 24888.18,
+                                "change_pct": 1.92,
+                                "as_of": "2026-12-18",
+                            }
+                        ],
+                    }
+                elif c["tool_name"] == "get_index_quote" and args.get("index") == "USDCNH":
+                    out[key] = {
+                        "ok": True,
+                        "degraded": False,
+                        "rows": [
+                            {
+                                "index_id": "USDCNH",
+                                "price": 7.285,
+                                "change_pct": -0.12,
+                                "as_of": "2026-12-18",
+                            }
+                        ],
+                    }
+                elif c["tool_name"] == "get_commodity_spot" and args.get("asset") == "XAUUSD":
+                    out[key] = {
+                        "ok": True,
+                        "degraded": False,
+                        "rows": [
+                            {
+                                "asset": "XAUUSD",
+                                "date": "2026-12-17",
+                                "close": 3694.65,
+                                "pct_chg": 1.0,
+                            },
+                            {
+                                "asset": "XAUUSD",
+                                "date": "2026-12-18",
+                                "close": 3658.02,
+                                "pct_chg": -0.9914,
+                            },
+                        ],
+                    }
+                elif c["tool_name"] == "get_commodity_spot" and args.get("asset") == "WTI":
+                    out[key] = {
+                        "ok": True,
+                        "degraded": False,
+                        "rows": [
+                            {"asset": "WTI", "date": "2026-12-17", "close": 80.0, "pct_chg": None},
+                            {"asset": "WTI", "date": "2026-12-18", "close": 81.2, "pct_chg": None},
+                        ],
+                    }
+                elif (
+                    c["tool_name"] == "get_economic_calendar"
+                    and args.get("scope") == "official_schedule"
+                    and args.get("source_id") == "fed_fomc"
+                ):
+                    out[key] = {
+                        "ok": True,
+                        "degraded": False,
+                        "rows": [
+                            {
+                                "occurrence_start": "2026-12-30",
+                                "title": "FOMC meeting",
+                                "category": "macro",
+                            }
+                        ],
+                    }
+                else:
+                    out[key] = {"ok": False, "degraded": True, "rows": [], "error": "http_400"}
+            return out
+
+    client = _MockDataHub()
+    ov_rows, degraded, _ = fetch_overnight_markets_via_datahub(
+        db_path=tmp_path / "missing.sqlite3", datahub_client=client
+    )
+    assert degraded is False
+    by_sym = {row["symbol"]: row for row in ov_rows}
+    assert by_sym["XAUUSD"]["name"] == "现货黄金"
+    assert by_sym["XAUUSD"]["price"] == 3658.02
+    assert by_sym["XAUUSD"]["pct_chg"] == -0.99
+    assert by_sym["WTI"]["name"] == "WTI 原油"
+    assert by_sym["WTI"]["price"] == 81.2
+    assert by_sym["WTI"]["pct_chg"] == 1.5  # derived from 81.2 / 80.0 - 1
+    assert by_sym["USDCNH"]["is_fx"] is True
+
+    cal = fetch_today_calendar_summary(
+        "2026-12-20",
+        horizon_days=7,
+        datahub_client=client,
+        db_path=tmp_path / "missing.sqlite3",
+    )
+    # All 3 official_schedule calls passed explicit source_id
+    off_source_ids = {
+        (c.get("arguments") or {}).get("source_id")
+        for c in recorded_calls
+        if c["tool_name"] == "get_economic_calendar"
+        and (c.get("arguments") or {}).get("scope") == "official_schedule"
+    }
+    assert off_source_ids == {"fed_fomc", "bls_cpi", "bls_jobs"}
+    # 14D expansion caught 2026-12-30 FOMC and localized its title
+    assert cal["macro"] == ["12-30  美联储 FOMC 议息会议"]
+
+    # Yield (%) / bp & FX (4dp) rendering + non-blank empty calendar fallback
+    card = build_pre_market_card(
+        {
+            "trade_date": "2026-12-20",
+            "market_state": {"as_of_date": "2026-12-18", "regime": "range_chop"},
+            "overnight_markets": [
+                by_sym["XAUUSD"],
+                by_sym["WTI"],
+                by_sym["USDCNH"],
+                {
+                    "symbol": "US_BOND_10Y",
+                    "name": "10Y美债收益率",
+                    "price": 4.98,
+                    "pct_chg": -1.0,
+                    "as_of": "2026-12-18",
+                    "is_yield": True,
+                },
+            ],
+            "today_calendar": {"macro": [], "themes": [], "corporate": []},
+            "portfolio_check": {"positions": []},
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "4.98%" in raw and "-1.0bp" in raw
+    assert "7.2850" in raw
+    assert "未来 7 日暂无重磅宏观/产业排期。" in raw
+    assert "核心催化精选" in raw
+    assert "已去重同人发言与调研水讯" not in raw
+    assert "两融资金风向" not in raw
+    assert "四、今日策略观察机会（Top 5）" in raw
+    assert not any(
+        el.get("tag") == "chart" for el in (card.get("body") or {}).get("elements") or []
+    )

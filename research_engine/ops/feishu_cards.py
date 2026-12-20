@@ -2010,7 +2010,7 @@ def _render_calendar_columns(cal: dict[str, Any] | None) -> list[dict[str, Any]]
     macro = cal.get("macro") or []
     corp = cal.get("corporate") or []
     if not themes and not macro and not corp:
-        return [_md("<font color='grey'>未来 7 日暂无高重要度公开日历事件。</font>")]
+        return [_md("<font color='grey'>未来 7 日暂无重磅宏观/产业排期。</font>")]
 
     left_lines = ["<font color='blue'>**定期热点 / 产业峰会**</font>"]
     if themes:
@@ -2827,7 +2827,7 @@ def build_pre_market_card(
 
     # Section 2: Overnight Flash News
     elements.append(_hr())
-    elements.append(_section_title("二、隔夜重磅快讯与催化", "已去重同人发言与调研水讯"))
+    elements.append(_section_title("二、隔夜重磅快讯与催化", "核心催化精选"))
     headlines = brief.get("overnight_news") or []
     if headlines:
         tag_color_map = {
@@ -2855,20 +2855,10 @@ def build_pre_market_card(
     elements.append(_section_title("三、近期定期热点与宏观日历", "未来 7 日前瞻"))
     elements.extend(_render_calendar_columns(brief.get("today_calendar")))
 
-    # Section 4: Margin Flow + 10D Chart (NO yesterday LHB detail table!)
-    elements.append(_hr())
-    elements.append(_section_title("四、两融资金风向", "近 10 日单日净变动"))
-    elements.extend(
-        _render_capital_flow_blocks(
-            brief.get("capital_flow"), include_lhb_table=False, margin_only=True
-        )
-    )
-    elements.extend(_render_margin_trend_bar_chart((brief.get("capital_flow") or {}).get("margin")))
-
-    # Section 5: Today's Strategy Watchlist (Table 2/2) + Quick Diagnose + 1-line Portfolio
+    # Section 4: Today's Strategy Watchlist (Table 2/2) + Quick Diagnose + 1-line Portfolio
     elements.append(_hr())
     elements.append(
-        _section_title("五、今日策略观察机会（Top 5）", "7维共振 + 盈亏比 · 均过排雷门")
+        _section_title("四、今日策略观察机会（Top 5）", "7维共振 + 盈亏比 · 均过排雷门")
     )
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))

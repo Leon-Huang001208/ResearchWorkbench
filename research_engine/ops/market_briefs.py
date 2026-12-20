@@ -63,7 +63,8 @@ OVERNIGHT_INDEX_ORDER: tuple[tuple[str, str, bool, bool], ...] = (
     ("HXC", "纳斯达克金龙", False, False),
     ("HSI", "恒生指数", False, False),
     ("HSTECH", "恒生科技", False, False),
-    ("COMEXGC", "COMEX黄金", False, False),
+    ("XAUUSD", "现货黄金", False, False),
+    ("WTI", "WTI 原油", False, False),
     ("USDCNH", "离岸人民币", False, True),
 )
 
@@ -105,9 +106,14 @@ _INDEX_ALIAS_TO_CANONICAL: dict[str, str] = {
     "HXC": "HXC",
     "CHA50.SGX": "FTSE_A50",
     "FTSE_A50": "FTSE_A50",
-    "GC.CMX": "COMEXGC",
-    "COMEXGC": "COMEXGC",
-    "XAUUSD": "COMEXGC",
+    "GC.CMX": "XAUUSD",
+    "COMEXGC": "XAUUSD",
+    "XAUUSD": "XAUUSD",
+    "XAU": "XAUUSD",
+    "WTI": "WTI",
+    "CL": "WTI",
+    "USOIL": "WTI",
+    "CRUDE_WTI": "WTI",
     "USDCNH": "USDCNH",
 }
 
@@ -2173,13 +2179,23 @@ def collect_shared_brief_context(
 
 
 def _normalize_datahub_index_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Index DataHub `get_index_quote` / `get_commodity_spot` rows by canonical ID."""
-    by_id: dict[str, dict[str, Any]] = {}
+    """Index DataHub `get_index_quote` / `get_commodity_spot` rows by canonical ID.
+
+    Handles both single-snapshot quote rows (`index_id`/`symbol`) and ascending historical
+    bar series returned by `get_commodity_spot` (`asset`/`date`/`close`), picking the latest
+    bar and deriving `pct_chg` from the previous close when absent.
+    """
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
         raw_id = str(
-            row.get("index_id") or row.get("index") or row.get("symbol") or row.get("code") or ""
+            row.get("index_id")
+            or row.get("index")
+            or row.get("symbol")
+            or row.get("code")
+            or row.get("asset")
+            or ""
         ).strip()
         if not raw_id:
             continue
@@ -2203,16 +2219,30 @@ def _normalize_datahub_index_rows(rows: list[dict[str, Any]]) -> dict[str, dict[
             or row.get("timestamp")
             or ""
         )[:10]
-        by_id[canon] = {
-            "symbol": str(row.get("symbol") or canon),
-            "canonical_id": canon,
-            "name": str(row.get("name") or canon),
-            "price": price,
-            "pct_chg": round(pct, 2) if pct is not None else None,
-            "as_of": as_of,
-            "amount": _f(row.get("amount") or row.get("turnover")),
-            "market_closed": bool(row.get("market_closed")),
-        }
+        grouped.setdefault(canon, []).append(
+            {
+                "symbol": str(row.get("symbol") or row.get("asset") or canon),
+                "canonical_id": canon,
+                "name": str(row.get("name") or canon),
+                "price": price,
+                "pct_chg": round(pct, 2) if pct is not None else None,
+                "as_of": as_of,
+                "amount": _f(row.get("amount") or row.get("turnover")),
+                "market_closed": bool(row.get("market_closed")),
+            }
+        )
+
+    by_id: dict[str, dict[str, Any]] = {}
+    for canon, items in grouped.items():
+        if len(items) > 1:
+            items.sort(key=lambda item: str(item.get("as_of") or ""))
+        latest = dict(items[-1])
+        if latest.get("pct_chg") is None and len(items) >= 2:
+            cur_px = latest.get("price")
+            prev_px = items[-2].get("price")
+            if cur_px is not None and prev_px is not None and prev_px > 0:
+                latest["pct_chg"] = round((cur_px / prev_px - 1.0) * 100.0, 2)
+        by_id[canon] = latest
     return by_id
 
 
@@ -2282,6 +2312,7 @@ def fetch_overnight_markets_via_datahub(
         degraded = True
         reasons.append("DataHub 客户端未就绪")
     else:
+        recent_start = (_beijing_now().date() - timedelta(days=21)).isoformat()
         calls = [
             {
                 "key": "global_v1",
@@ -2290,7 +2321,16 @@ def fetch_overnight_markets_via_datahub(
             },
             {"key": "hxc", "tool_name": "get_index_quote", "arguments": {"index": "HXC"}},
             {"key": "a50", "tool_name": "get_index_quote", "arguments": {"index": "FTSE_A50"}},
-            {"key": "gold", "tool_name": "get_commodity_spot", "arguments": {"asset": "COMEXGC"}},
+            {
+                "key": "xau",
+                "tool_name": "get_commodity_spot",
+                "arguments": {"asset": "XAUUSD", "start_date": recent_start},
+            },
+            {
+                "key": "wti",
+                "tool_name": "get_commodity_spot",
+                "arguments": {"asset": "WTI", "start_date": recent_start},
+            },
             {"key": "cnh", "tool_name": "get_index_quote", "arguments": {"index": "USDCNH"}},
         ]
         try:
@@ -2322,7 +2362,8 @@ def fetch_overnight_markets_via_datahub(
         if item and item.get("price") is not None:
             sym_out = {
                 "FTSE_A50": "CHA50.SGX",
-                "COMEXGC": "GC.CMX",
+                "XAUUSD": "XAUUSD",
+                "WTI": "WTI",
                 "USDCNH": "USDCNH",
             }.get(canon_id, item["symbol"])
             out.append(
@@ -2615,16 +2656,25 @@ def fetch_today_calendar_summary(
 
     client = _resolve_datahub_client(datahub_client)
     rows: list[dict[str, Any]] = []
+    official_rows: list[dict[str, Any]] = []
     if client is not None:
         calls = [
             {
-                "key": "official",
+                "key": "official_fomc",
                 "tool_name": "get_economic_calendar",
-                "arguments": {
-                    "scope": "official_schedule",
-                    "start_date": start_iso,
-                    "end_date": end_iso,
-                },
+                "arguments": {"scope": "official_schedule", "source_id": "fed_fomc"},
+                "timeout": timeout,
+            },
+            {
+                "key": "official_cpi",
+                "tool_name": "get_economic_calendar",
+                "arguments": {"scope": "official_schedule", "source_id": "bls_cpi"},
+                "timeout": timeout,
+            },
+            {
+                "key": "official_jobs",
+                "tool_name": "get_economic_calendar",
+                "arguments": {"scope": "official_schedule", "source_id": "bls_jobs"},
                 "timeout": timeout,
             },
             {
@@ -2640,12 +2690,17 @@ def fetch_today_calendar_summary(
         ]
         try:
             res_map = client.execute_many_sync(calls)
-            for env in (res_map or {}).values():
+            for key, env in (res_map or {}).items():
                 if isinstance(env, dict) and env.get("ok"):
-                    rows.extend(env.get("rows") or [])
+                    batch = env.get("rows") or []
+                    if key.startswith("official_"):
+                        official_rows.extend(batch)
+                    else:
+                        rows.extend(batch)
         except Exception as exc:  # noqa: BLE001
             log.warning("datahub_calendar_fetch_failed error=%s", exc)
 
+    rows.extend(official_rows)
     if not rows:
         try:
             from research_engine.ops.datahub_client import load_lake_calendar_fallback
@@ -2658,37 +2713,55 @@ def fetch_today_calendar_summary(
         except Exception as exc:  # noqa: BLE001
             log.debug("lake_calendar_fallback_skipped error=%s", exc)
 
-    seen_t: set[str] = set()
-    seen_m: set[str] = set()
-    ipo_items: list[str] = []
-    for ev in rows:
-        if not isinstance(ev, dict):
-            continue
-        ev_dt = str(ev.get("event_date") or ev.get("date") or ev.get("release_date") or "")[:10]
-        if ev_dt and (ev_dt < start_iso or ev_dt > end_iso):
-            continue
-        mmdd = ev_dt[5:] if len(ev_dt) >= 10 else ""
-        title = str(ev.get("title") or ev.get("event_name") or ev.get("name") or "").strip()
-        if not title:
-            continue
-        cat = str(ev.get("category") or ev.get("source_id") or ev.get("event_type") or "").lower()
-        if "ipo" in cat or "新股" in title:
-            lbl = f"{title}({mmdd})" if mmdd else title
-            if lbl not in ipo_items:
-                ipo_items.append(lbl)
-        elif "summit" in cat or "theme" in cat or "峰会" in title or "大会" in title:
-            clean_t = _clean_calendar_theme_title(title)
-            if clean_t and clean_t[:16] not in seen_t:
-                seen_t.add(clean_t[:16])
-                themes.append(f"{mmdd}  {clean_t}".strip())
-        else:
-            key = f"{mmdd}:{title[:16]}"
-            if key not in seen_m:
-                seen_m.add(key)
-                macro.append(f"{mmdd}  {title[:30]}".strip())
+    def _collect_window(win_end_iso: str) -> tuple[list[str], list[str], list[str]]:
+        w_macro: list[str] = []
+        w_themes: list[str] = []
+        w_corp: list[str] = []
+        seen_t: set[str] = set()
+        seen_m: set[str] = set()
+        ipo_items: list[str] = []
+        for ev in rows:
+            if not isinstance(ev, dict):
+                continue
+            ev_dt = str(
+                ev.get("occurrence_start")
+                or ev.get("event_date")
+                or ev.get("date")
+                or ev.get("release_date")
+                or ""
+            )[:10]
+            if ev_dt and (ev_dt < start_iso or ev_dt > win_end_iso):
+                continue
+            mmdd = ev_dt[5:] if len(ev_dt) >= 10 else ""
+            raw_title = str(ev.get("title") or ev.get("event_name") or ev.get("name") or "").strip()
+            if not raw_title:
+                continue
+            title = "美联储 FOMC 议息会议" if raw_title.lower() == "fomc meeting" else raw_title
+            cat = str(
+                ev.get("category") or ev.get("source_id") or ev.get("event_type") or ""
+            ).lower()
+            if "ipo" in cat or "新股" in title:
+                lbl = f"{title}({mmdd})" if mmdd else title
+                if lbl not in ipo_items:
+                    ipo_items.append(lbl)
+            elif "summit" in cat or "theme" in cat or "峰会" in title or "大会" in title:
+                clean_t = _clean_calendar_theme_title(title)
+                if clean_t and clean_t[:16] not in seen_t:
+                    seen_t.add(clean_t[:16])
+                    w_themes.append(f"{mmdd}  {clean_t}".strip())
+            else:
+                key = f"{mmdd}:{title[:16]}"
+                if key not in seen_m:
+                    seen_m.add(key)
+                    w_macro.append(f"{mmdd}  {title[:30]}".strip())
+        if ipo_items:
+            w_corp.append("新股申购：" + "、".join(ipo_items[:4]))
+        return w_macro, w_themes, w_corp
 
-    if ipo_items:
-        corporate.append("新股申购：" + "、".join(ipo_items[:4]))
+    macro, themes, corporate = _collect_window(end_iso)
+    if not macro and not themes and not corporate and horizon_days < 14:
+        ext_end_iso = (start_d + timedelta(days=14)).isoformat()
+        macro, themes, corporate = _collect_window(ext_end_iso)
 
     return {"macro": macro[:4], "themes": themes[:5], "corporate": corporate[:2]}
 
