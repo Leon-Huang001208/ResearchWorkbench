@@ -147,6 +147,40 @@ def _resolve_cockpit_url(explicit: str | None = None) -> str:
     return env_url or (explicit or DEFAULT_COCKPIT_URL)
 
 
+def _diagnosis_score_template(score: float | None, *, fallback: str = "blue") -> str:
+    """Unified 4-tier header template for stock/index/sector diagnosis (distinct from alert red)."""
+    if score is not None:
+        if score >= 75.0:
+            return "carmine"
+        if score >= 60.0:
+            return "orange"
+        if score >= 45.0:
+            return "blue"
+        return "grey"
+    fb = str(fallback or "blue").strip().lower()
+    if fb in {"red", "carmine"}:
+        return "carmine"
+    if fb in {"orange", "yellow"}:
+        return "orange"
+    if fb == "grey":
+        return "grey"
+    return "blue"
+
+
+def _sector_diagnosis_score(data: dict[str, Any]) -> float | None:
+    """Extract or derive a 0..100 score for sector diagnosis header coloring."""
+    for key in ("score", "trend_score", "prosperity_score", "composite_score"):
+        val = _f(data.get(key))
+        if val is not None:
+            return val
+    rank = _f(data.get("rank_20d"))
+    total = _f(data.get("total_sectors"))
+    if rank is not None and total is not None and total > 1:
+        pct = max(0.0, min(1.0, 1.0 - (rank - 1.0) / (total - 1.0)))
+        return round(pct * 100.0, 1)
+    return None
+
+
 def regime_zh(label: str | None) -> str:
     key = str(label or "").strip().lower()
     return REGIME_META.get(key, (str(label or "未知状态"), "blue", "blue"))[0]
@@ -2696,7 +2730,7 @@ def build_weekly_allocation_card(
     return _card_shell(
         title=f"RWB 周度配置 · 截至 {as_of[5:] if len(as_of) >= 10 else as_of}",
         subtitle=f"进攻权益 {_fmt_num(agg.get('equity_pct'), 1, '%')} / 均衡权益 {_fmt_num(bal.get('equity_pct'), 1, '%')} · 激活 {len(active_matrix)} 套常胜框架",
-        template=regime_template(regime, stale=is_stale or is_degraded, has_critical=has_critical),
+        template="red" if (has_critical or is_degraded) else "purple",
         tags=tags,
         elements=elements,
     )
@@ -2921,7 +2955,7 @@ def build_daily_post_close_card(
     return _card_shell(
         title=f"RWB 盘后复盘 · {as_of_mmdd}",
         subtitle=post_subtitle,
-        template=regime_template(regime, stale=is_stale or is_degraded, has_critical=has_critical),
+        template="red" if (has_critical or is_degraded) else "indigo",
         tags=tags,
         elements=elements,
     )
@@ -3119,7 +3153,7 @@ def build_pre_market_card(
     return _card_shell(
         title=f"RWB 盘前早参 · {trade_date[5:] if len(trade_date) >= 10 else trade_date}",
         subtitle=pre_subtitle,
-        template="red" if (has_critical or is_degraded) else "indigo",
+        template="red" if (has_critical or is_degraded) else "wathet",
         tags=tags,
         elements=elements,
     )
@@ -4299,7 +4333,7 @@ def build_stock_diagnosis_card(
     return _card_shell(
         title=f"{name} ({sym}) · PIT 综合诊断",
         subtitle=" · ".join(sub_parts),
-        template=theme["header_template"],
+        template=_diagnosis_score_template(comp_score, fallback=theme["header_template"]),
         tags=header_tags,
         elements=elements,
     )
@@ -4495,10 +4529,15 @@ def build_index_diagnosis_card(
     if is_degraded:
         tags.append(("数据降级", "red"))
 
+    idx_score = _f(
+        data.get("trend_score") if data.get("trend_score") is not None else data.get("score")
+    )
     return _card_shell(
         title=f"{name} ({sym}) · {type_zh}诊断",
         subtitle=f"最新 {_fmt_num(data.get('close'), digits, unit)} · 20日 {_fmt_num(data.get('ret_20d_pct'), 1, '%', signed=True)} · 截至 {as_of}",
-        template=str(theme.get("header_template") or "blue"),
+        template=_diagnosis_score_template(
+            idx_score, fallback=str(theme.get("header_template") or "blue")
+        ),
         tags=tags,
         elements=elements,
     )
@@ -4671,7 +4710,10 @@ def build_sector_diagnosis_card(
     return _card_shell(
         title=f"申万{sec_name} ({idx_code}) · 行业深度诊断",
         subtitle=f"{cycle_stage} · 20日 {_fmt_num(data.get('ret_20d_pct'), 1, '%', signed=True)} · 拥挤度 {data.get('crowding_label', '中性')}",
-        template=str(theme.get("header_template") or "blue"),
+        template=_diagnosis_score_template(
+            _sector_diagnosis_score(data),
+            fallback=str(theme.get("header_template") or "blue"),
+        ),
         tags=[("申万行业", "blue"), (cycle_stage[:12], str(theme.get("badge_color") or "blue"))],
         elements=elements,
     )
@@ -4756,7 +4798,7 @@ def build_watchlist_radar_card(
         return _card_shell(
             title="RWB 个人自选雷达",
             subtitle="尚未添加自选标的 · 支持一键加入宽基指数",
-            template="blue",
+            template="red" if is_degraded else "blue",
             tags=[("空自选", "grey"), ("混排雷达", "blue")],
             elements=elements,
         )
@@ -4893,7 +4935,7 @@ def build_watchlist_radar_card(
     return _card_shell(
         title=f"RWB 个人自选雷达 · {len(items)} 只",
         subtitle=f"买点触发 {buy_cnt} 只 · 预警 {alert_cnt} 只 · 混排实时盯盘",
-        template="red" if (buy_cnt > 0 or is_degraded) else ("orange" if alert_cnt > 0 else "blue"),
+        template="red" if is_degraded else ("orange" if (buy_cnt > 0 or alert_cnt > 0) else "blue"),
         tags=[
             ("自选雷达", "blue"),
             (
@@ -4942,7 +4984,6 @@ def build_mandate_allocation_card(
     wl = data.get("wind_light") or {}
     wl_label = str(wl.get("label") or "中性")
     wl_color = str(wl.get("text_color") or "blue")
-    header_tpl = str(wl.get("header_template") or "blue")
     badge_clr = str(wl.get("badge_color") or "blue")
 
     ac = data.get("asset_class_weights") or {}
@@ -5099,10 +5140,11 @@ def build_mandate_allocation_card(
             ],
         )
     )
+    is_degraded = bool(data.get("data_degraded"))
     return _card_shell(
         title=f"RWB 组合配置 · {name}",
         subtitle=f"{group_zh} · 权益 {eq_pct:.0f}% / 防御 {def_pct:.0f}% · {diff.get('summary_direction') or '维持'}",
-        template="red" if ks_trig else header_tpl,
+        template="red" if (ks_trig or is_degraded) else "violet",
         tags=[
             (short_name, "blue"),
             (wl_label, badge_clr),
@@ -5263,7 +5305,7 @@ def build_command_hub_card(
     return _card_shell(
         title="RWB 快捷指挥入口",
         subtitle="全资产诊断 · 7 大组合 · 实时持仓与风控闭环",
-        template="indigo",
+        template="blue",
         tags=[("快捷指挥", "indigo"), ("6 枚直达", "blue")],
         elements=elements,
     )
@@ -5301,7 +5343,7 @@ def build_trade_receipt_card(
 
     if action == "buy":
         title = f"建仓回执 · {name} ({sym})"
-        tpl = "orange" if is_vetoed else "blue"
+        tpl = "blue"
         tag = ("买入建仓", "red")
         size_txt = (
             f"{shares:,.0f} 股"
@@ -5327,7 +5369,7 @@ def build_trade_receipt_card(
             )
     elif action == "stop":
         title = f"止损更新回执 · {name} ({sym})"
-        tpl = "turquoise"
+        tpl = "orange"
         tag = ("止损更新", "blue")
         cush_txt = (
             f"新安全垫 **{_fmt_num(cushion, 1, '%', signed=True)}**"
@@ -5340,7 +5382,7 @@ def build_trade_receipt_card(
         ]
     else:
         title = f"平仓结算回执 · {name} ({sym})"
-        tpl = "green" if (realized_pnl is None or realized_pnl >= 0) else "orange"
+        tpl = "green"
         tag = ("卖出平仓", "green")
         pnl_txt = _fmt_pct_colored(realized_pnl, 2, missing="未计算")
         body_lines = [

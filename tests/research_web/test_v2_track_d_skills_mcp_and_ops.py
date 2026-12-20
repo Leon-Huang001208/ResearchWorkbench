@@ -1855,3 +1855,146 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
     assert radar[0] == "土壤切换：反弹→箱体"
     assert radar[1] == "土壤分单日 +4.2"
     assert radar[2] == "两融单日 +150.0 亿"
+
+
+def test_unified_14_card_header_color_system():
+    """Verify the locked 14-card Feishu header template color grammar across all card builders."""
+    from research_engine.ops.feishu_cards import (
+        build_command_hub_card,
+        build_daily_post_close_card,
+        build_index_diagnosis_card,
+        build_intraday_alert_card,
+        build_journal_list_card,
+        build_mandate_allocation_card,
+        build_midday_card,
+        build_pre_market_card,
+        build_research_intake_card,
+        build_sector_diagnosis_card,
+        build_stock_diagnosis_card,
+        build_trade_receipt_card,
+        build_watchlist_radar_card,
+        build_weekly_allocation_card,
+    )
+
+    def _tpl(card: dict) -> str:
+        return str((card.get("header") or {}).get("template") or "")
+
+    ms = {"as_of_date": "2026-12-18", "regime": "range_chop", "trend_score": 48.0}
+    # 1. Scheduled briefs (time-of-day axis; red strictly reserved for critical/degraded)
+    assert _tpl(build_pre_market_card({"trade_date": "2026-12-20", "market_state": ms})) == "wathet"
+    assert (
+        _tpl(
+            build_pre_market_card(
+                {"trade_date": "2026-12-20", "market_state": ms, "data_degraded": True}
+            )
+        )
+        == "red"
+    )
+    assert _tpl(build_midday_card({"as_of_time": "11:35", "market_state": ms})) == "turquoise"
+    assert (
+        _tpl(build_daily_post_close_card({"as_of_date": "2026-12-18", "market_state": ms}))
+        == "indigo"
+    )
+    assert (
+        _tpl(build_weekly_allocation_card({"as_of_date": "2026-12-18", "market_state": ms}))
+        == "purple"
+    )
+
+    # 2. Portfolio, Mandates & Watchlist
+    assert _tpl(build_journal_list_card(portfolio={"open_positions": []})) == "blue"
+    assert (
+        _tpl(
+            build_journal_list_card(
+                portfolio={"open_positions": [{"symbol": "600519.SH", "stop_near": True}]}
+            )
+        )
+        == "orange"
+    )
+    assert (
+        _tpl(
+            build_journal_list_card(
+                portfolio={"open_positions": [{"symbol": "600519.SH", "stop_breached": True}]}
+            )
+        )
+        == "red"
+    )
+    assert (
+        _tpl(build_mandate_allocation_card({"available": True, "mandate_id": "all_weather"}))
+        == "violet"
+    )
+    assert (
+        _tpl(
+            build_mandate_allocation_card(
+                {"available": True, "mandate_id": "all_weather", "kill_switch": {"triggered": True}}
+            )
+        )
+        == "red"
+    )
+    assert _tpl(build_watchlist_radar_card({"items": [{"symbol": "600519.SH"}]})) == "blue"
+    assert (
+        _tpl(
+            build_watchlist_radar_card(
+                {"items": [{"symbol": "600519.SH", "buy_zone_triggered": True}]}
+            )
+        )
+        == "orange"
+    )
+    assert (
+        _tpl(
+            build_watchlist_radar_card({"data_degraded": True, "items": [{"symbol": "600519.SH"}]})
+        )
+        == "red"
+    )
+
+    # 3. 3 Deep Diagnosis Cards (4-tier score bands: >=75 carmine, 60..75 orange, 45..60 blue, <45 grey)
+    for score, expected in ((82.0, "carmine"), (66.0, "orange"), (52.0, "blue"), (32.0, "grey")):
+        assert (
+            _tpl(
+                build_stock_diagnosis_card(
+                    {
+                        "available": True,
+                        "symbol": "600519.SH",
+                        "name": "贵州茅台",
+                        "seven_dim_resonance": {"composite_score": score},
+                    }
+                )
+            )
+            == expected
+        )
+        assert (
+            _tpl(
+                build_index_diagnosis_card(
+                    {
+                        "available": True,
+                        "symbol": "000680.SH",
+                        "name": "科创综指",
+                        "trend_score": score,
+                    }
+                )
+            )
+            == expected
+        )
+        assert (
+            _tpl(
+                build_sector_diagnosis_card(
+                    {"available": True, "sector_name": "通信", "score": score}
+                )
+            )
+            == expected
+        )
+
+    # 4. Alerts, Intake & Light Utilities
+    assert _tpl(build_intraday_alert_card({"alerts": [{"type": "STOP_LOSS_BREACHED"}]})) == "red"
+    assert _tpl(build_intraday_alert_card({"alerts": [{"type": "STOP_NEAR"}]})) == "orange"
+    assert (
+        _tpl(build_research_intake_card({"report": {"ingested_files": 1}, "filename": "a.pdf"}))
+        == "green"
+    )
+    assert (
+        _tpl(build_research_intake_card({"report": {"ingested_files": 0}, "filename": "a.pdf"}))
+        == "blue"
+    )
+    assert _tpl(build_command_hub_card()) == "blue"
+    assert _tpl(build_trade_receipt_card({"action": "buy", "symbol": "600519.SH"})) == "blue"
+    assert _tpl(build_trade_receipt_card({"action": "stop", "symbol": "600519.SH"})) == "orange"
+    assert _tpl(build_trade_receipt_card({"action": "sell", "symbol": "600519.SH"})) == "green"
