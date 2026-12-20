@@ -2729,8 +2729,10 @@ def fetch_overnight_news(
         return _load_news_cache(resolved_cache, limit=limit) if resolved_cache is not None else []
 
     fluff_kws = ("带队赴", "赴山东调研", "赴调研", "座谈会", "出席并致辞", "拜会", "考察调研")
-    casualty_re = re.compile(
-        r"(袭击|致\d+人(?:死亡|遇难|受伤)|伤亡|车祸|坠毁|刑拘|遇难|身亡|枪击|爆炸案)"
+    non_market_noise_re = re.compile(
+        r"(袭击|致\d+人(?:死亡|遇难|受伤)|伤亡|车祸|坠毁|刑拘|遇难|身亡|枪击|爆炸案|"
+        r"低温|高温|暴雨|大风|寒潮|降雪|大雾|沙尘|气象台|蓝色预警|黄色预警|橙色预警|红色预警|"
+        r"空气质量|天气预报|地铁|景区|体育|足球|篮球|演艺|演唱会|濒死病猪|雨雪冰冻)"
     )
     market_anchor_kws = (
         "原油",
@@ -2782,7 +2784,7 @@ def fetch_overnight_news(
     )
 
     scored: list[tuple[int, int, dict[str, Any]]] = []
-    demoted_casualty: list[tuple[int, int, dict[str, Any]]] = []
+    demoted_noise: list[tuple[int, int, dict[str, Any]]] = []
     for idx, it in enumerate(items):
         if not isinstance(it, dict):
             continue
@@ -2802,12 +2804,14 @@ def fetch_overnight_news(
             continue
         if any(k in text for k in fluff_kws):
             continue
-        is_non_market_casualty = bool(casualty_re.search(text)) and not any(
+        is_non_market_noise = bool(non_market_noise_re.search(text)) and not any(
             k in text for k in market_anchor_kws
         )
+        tag = _classify_news_topic(text)
         base_score = int(_f(it.get("score") or it.get("importance")) or 1)
         sig_hits = sum(1 for k in high_signal_kws if k in text)
-        priority = base_score * 10 + min(sig_hits, 3) * 4
+        tag_bonus = 6 if tag in {"宏观", "政策", "科技", "公司", "海外", "产业"} else 0
+        priority = base_score * 10 + min(sig_hits, 3) * 4 + tag_bonus
         t_str = str(it.get("published_at") or it.get("time") or it.get("display_time") or "")[:16]
         entry = (
             priority,
@@ -2815,19 +2819,19 @@ def fetch_overnight_news(
             {
                 "source": str(it.get("source") or "DataHub快讯"),
                 "time": t_str,
-                "tag": _classify_news_topic(text),
+                "tag": tag,
                 "title": text[:92],
             },
         )
-        if is_non_market_casualty:
-            demoted_casualty.append(entry)
+        if is_non_market_noise:
+            demoted_noise.append(entry)
         else:
             scored.append(entry)
 
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
-    if not scored and demoted_casualty:
-        demoted_casualty.sort(key=lambda t: (t[0], t[1]), reverse=True)
-        scored = demoted_casualty
+    if not scored and demoted_noise:
+        demoted_noise.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        scored = demoted_noise
     out: list[dict[str, Any]] = []
     seen_prefix: set[str] = set()
     seen_speakers: set[str] = set()

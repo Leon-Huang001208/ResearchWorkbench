@@ -20,6 +20,7 @@ import logging
 import math
 import os
 import re
+from datetime import date
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -2977,7 +2978,7 @@ def build_pre_market_card(
     )
     elements.extend(_render_soil_kpi_columns(ms, include_breadth_bar=False, mode="pre_market"))
 
-    # Section 1: Overnight Global Markets (Table 1/2, with explicit closed-market date badge)
+    # Section 1: Overnight Global Markets (Table 1/2 <=10 rows so zero iPhone pagination + 1-line yield anchor)
     elements.append(_hr())
     overnight = brief.get("overnight_markets") or []
     norm_dates = [
@@ -2986,55 +2987,72 @@ def build_pre_market_card(
     base_dt = max(norm_dates) if norm_dates else str(ms.get("as_of_date") or trade_date)
     elements.append(_section_title("一、隔夜外盘与跨资产定价", f"基准收盘：{base_dt}"))
     if overnight:
-        rows = []
-        for x in overnight[:12]:
-            d_str = str(x.get("as_of") or "").replace("/", "-")[:10]
-            nm = str(x.get("name") or x.get("symbol"))
-            if x.get("market_closed") or (d_str and base_dt and d_str < base_dt):
-                mmdd = d_str[5:] if len(d_str) >= 10 else d_str
-                nm = f"{nm} (休市·{mmdd})" if mmdd else f"{nm} (休市)"
-            is_y = bool(x.get("is_yield"))
-            is_fx = bool(x.get("is_fx"))
-            rows.append(
-                {
-                    "name": nm,
-                    "price": _fmt_num(x.get("price"), 4 if is_fx else 2, "%" if is_y else ""),
-                    "chg": (
-                        _fmt_bp_colored(x.get("pct_chg"))
-                        if is_y
-                        else _fmt_pct_colored(x.get("pct_chg"), 2)
-                    ),
-                }
+        price_items = [x for x in overnight if not x.get("is_yield")]
+        yield_items = [x for x in overnight if x.get("is_yield")]
+
+        def _is_multi_day_closed(item: dict[str, Any], d_str: str) -> bool:
+            if item.get("market_closed"):
+                return True
+            if not d_str or not base_dt or d_str >= base_dt:
+                return False
+            try:
+                return (date.fromisoformat(base_dt) - date.fromisoformat(d_str)).days >= 2
+            except ValueError:
+                return False
+
+        if price_items:
+            rows = []
+            for x in price_items[:10]:
+                d_str = str(x.get("as_of") or "").replace("/", "-")[:10]
+                nm = str(x.get("name") or x.get("symbol"))
+                if _is_multi_day_closed(x, d_str):
+                    mmdd = d_str[5:] if len(d_str) >= 10 else d_str
+                    nm = f"{nm} (休·{mmdd})" if mmdd else f"{nm} (休)"
+                is_fx = bool(x.get("is_fx"))
+                rows.append(
+                    {
+                        "name": nm,
+                        "price": _fmt_num(x.get("price"), 4 if is_fx else 2),
+                        "chg": _fmt_pct_colored(x.get("pct_chg"), 2),
+                    }
+                )
+            elements.append(
+                _table(
+                    columns=[
+                        {
+                            "name": "name",
+                            "display_name": "跨资产基准",
+                            "data_type": "text",
+                            "horizontal_align": "left",
+                            "width": "122px",
+                        },
+                        {
+                            "name": "price",
+                            "display_name": "最新价",
+                            "data_type": "text",
+                            "horizontal_align": "right",
+                            "width": "90px",
+                        },
+                        {
+                            "name": "chg",
+                            "display_name": "涨跌幅",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "82px",
+                        },
+                    ],
+                    rows=rows,
+                    page_size=10,
+                )
             )
-        elements.append(
-            _table(
-                columns=[
-                    {
-                        "name": "name",
-                        "display_name": "跨资产基准",
-                        "data_type": "text",
-                        "horizontal_align": "left",
-                        "width": "122px",
-                    },
-                    {
-                        "name": "price",
-                        "display_name": "最新价",
-                        "data_type": "text",
-                        "horizontal_align": "right",
-                        "width": "90px",
-                    },
-                    {
-                        "name": "chg",
-                        "display_name": "涨跌幅",
-                        "data_type": "lark_md",
-                        "horizontal_align": "right",
-                        "width": "82px",
-                    },
-                ],
-                rows=rows,
-                page_size=12,
-            )
-        )
+        if yield_items:
+            y_parts: list[str] = []
+            for yx in yield_items[:3]:
+                ynm = str(yx.get("name") or yx.get("symbol")).replace("收益率", "").strip()
+                ypx = _fmt_num(yx.get("price"), 2, "%")
+                ybp = _fmt_bp_colored(yx.get("pct_chg"))
+                y_parts.append(f"{ynm} **{ypx}** {ybp}")
+            elements.append(_md("<font color='grey'>利率锚</font>  " + "  ·  ".join(y_parts)))
     else:
         elements.append(_md("<font color='grey'>暂无隔夜外盘实时行情（已跳过裸爬外网）。</font>"))
 

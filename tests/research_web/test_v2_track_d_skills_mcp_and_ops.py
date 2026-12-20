@@ -661,7 +661,7 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
                         "name": "纳斯达克",
                         "price": 19500.0,
                         "pct_chg": 0.42,
-                        "as_of": "2026-12-18",
+                        "as_of": "2026-12-17",
                     },
                 ],
                 "overnight_news": [{"tag": "科技AI", "title": "海外算力需求持续超预期"}],
@@ -682,7 +682,7 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
         )
     )
     assert "数据降级" in pre_raw
-    assert "休市·12-18" in pre_raw
+    assert "休·12-17" in pre_raw
     assert "全量龙虎榜" not in pre_raw
 
     # 2. Midday card: 100% live morning data + clean 2-column Top 5 / Bottom 5 grey panel
@@ -1395,11 +1395,43 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             "market_state": ms,
             "overnight_markets": [
                 {
+                    "name": "富时A50期指",
+                    "price": 12805.42,
+                    "pct_chg": 0.23,
+                    "as_of": "2026-12-19",
+                },
+                {
                     "name": "纳斯达克",
                     "price": 21622.98,
                     "pct_chg": 1.92,
                     "as_of": "2026-12-18",
-                }
+                },
+                {
+                    "name": "现货黄金",
+                    "price": 3658.02,
+                    "pct_chg": -0.99,
+                    "as_of": "2026-12-18",
+                },
+                {
+                    "name": "日经225",
+                    "price": 39100.0,
+                    "pct_chg": 0.4,
+                    "as_of": "2026-12-16",
+                },
+                {
+                    "name": "10Y美债收益率",
+                    "price": 4.98,
+                    "pct_chg": -1.0,
+                    "as_of": "2026-12-18",
+                    "is_yield": True,
+                },
+                {
+                    "name": "10Y国债收益率",
+                    "price": 1.51,
+                    "pct_chg": 1.5,
+                    "as_of": "2026-12-18",
+                    "is_yield": True,
+                },
             ],
             "portfolio_check": {"positions": []},
         }
@@ -1423,6 +1455,15 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         el for el in (pre_card.get("body") or {}).get("elements") or [] if el.get("tag") == "table"
     ]
     assert len(pre_tables) == 1
+    assert pre_tables[0]["page_size"] == 10
+    assert len(pre_tables[0]["rows"]) == 4  # excludes 2 yield rows
+    row_names = [r["name"] for r in pre_tables[0]["rows"]]
+    assert "现货黄金" in row_names and "纳斯达克" in row_names
+    assert all("12-18" not in nm for nm in row_names)
+    assert "日经225 (休·12-16)" in row_names
+    pre_card_raw = json.dumps(pre_card, ensure_ascii=False)
+    assert "利率锚" in pre_card_raw and "10Y美债 **4.98%**" in pre_card_raw
+    assert "10Y国债 **1.51%**" in pre_card_raw
     assert [c["display_name"] for c in pre_tables[0]["columns"]] == [
         "跨资产基准",
         "最新价",
@@ -1719,6 +1760,11 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
             "source": "财联社",
         },
         {
+            "title": "上海发布中心城区低温蓝色预警，市民注意防寒保暖",
+            "published_at": "2026-12-20 06:34",
+            "source": "财联社",
+        },
+        {
             "title": "美联储最新纪要释放温和信号，算力与芯片板块隔夜领涨美股",
             "published_at": "2026-12-20 06:30",
             "source": "财联社",
@@ -1730,7 +1776,7 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
         cache_path=cache_file,
     )
     assert len(fetched) == 1 and "美联储" in fetched[0]["title"]
-    assert all("袭击" not in x["title"] for x in fetched)
+    assert all("袭击" not in x["title"] and "低温蓝色预警" not in x["title"] for x in fetched)
     assert cache_file.is_file()
 
     fallback = fetch_overnight_news(
