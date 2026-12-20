@@ -2487,29 +2487,40 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
         short_tag = _strategy_short.get(raw_tag, raw_tag[:4])
 
         sector = str(c.get("sector") or "").strip()[:5]
-        res_score = _f(c.get("resonance_score"))
         pe_ttm = _f(c.get("pe_ttm"))
         rr_ratio = _f(c.get("rr_ratio"))
+        stop_px = _f(c.get("ref_stop_loss"))
         highlight = str(c.get("highlight") or "").strip()
 
         if not sector and "·" in highlight:
             sector = highlight.split("·", 1)[0].strip()[:5]
         industry_line = sector or (highlight[:5] if highlight else "优选")
 
-        if res_score is not None:
-            res_i = round(res_score)
-            if pe_ttm is not None and 0 < pe_ttm <= 100:
-                metric_line = f"分{res_i} · PE {pe_ttm:.0f}"
-            elif rr_ratio is not None and rr_ratio > 0:
-                metric_line = f"分{res_i} · 盈亏{rr_ratio:.1f}:1"
+        has_pe = pe_ttm is not None and 0 < pe_ttm <= 100
+        has_stop = stop_px is not None and stop_px > 0
+        stop_s = (
+            (f"{stop_px:.2f}" if stop_px < 100 else f"{stop_px:.1f}")
+            if has_stop and stop_px is not None
+            else ""
+        )
+
+        if has_pe and has_stop and pe_ttm is not None:
+            metric_line = f"PE {pe_ttm:.0f} · 损{stop_s}"
+        elif has_stop and rr_ratio is not None and rr_ratio > 0:
+            metric_line = f"损{stop_s} · {rr_ratio:.1f}:1"
+        elif has_stop:
+            metric_line = f"参考止损 {stop_s}"
+        elif has_pe and pe_ttm is not None:
+            if rr_ratio is not None and rr_ratio > 0:
+                metric_line = f"PE {pe_ttm:.0f} · {rr_ratio:.1f}:1"
             else:
-                metric_line = f"共振分 {res_i}"
+                metric_line = f"PE {pe_ttm:.0f}"
+        elif rr_ratio is not None and rr_ratio > 0:
+            metric_line = f"盈亏比 {rr_ratio:.1f}:1"
         elif "·" in highlight:
             metric_line = highlight.split("·", 1)[1].strip()[:11]
-        elif _f(c.get("ref_stop_loss")) is not None:
-            metric_line = f"止损 {_fmt_num(c.get('ref_stop_loss'), 2)}"
         else:
-            metric_line = (highlight or "高共振")[:11]
+            metric_line = (highlight or "已排雷")[:11]
 
         rows.append(
             {
@@ -2537,7 +2548,7 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
                 },
                 {
                     "name": "meta",
-                    "display_name": "行业 / 量化",
+                    "display_name": "行业 / PE·止损",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
                     "width": "106px",

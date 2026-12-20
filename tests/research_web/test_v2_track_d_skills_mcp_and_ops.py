@@ -1567,6 +1567,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             "sector": "轨道交通",
             "resonance_score": 77,
             "pe_ttm": 15.1,
+            "ref_stop_loss": 7.01,
             "rr_ratio": 2.3,
         },
         {
@@ -1577,6 +1578,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             "ret20_pct": 2.1,
             "sector": "建筑装饰",
             "resonance_score": 75,
+            "ref_stop_loss": 5.69,
             "rr_ratio": 2.1,
         },
         {
@@ -1657,12 +1659,12 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert [c["display_name"] for c in cand_tables[0]["columns"]] == [
         "标的 / 策略",
         "现价/20日",
-        "行业 / 量化",
+        "行业 / PE·止损",
     ]
     assert [c["width"] for c in cand_tables[0]["columns"]] == ["110px", "84px", "106px"]
     assert "低波红利" in cand_tables[0]["rows"][0]["stock"]
-    assert "分77 · PE 15" in cand_tables[0]["rows"][0]["meta"]
-    assert "分75 · 盈亏2.1:1" in cand_tables[0]["rows"][1]["meta"]
+    assert "PE 15 · 损7.01" in cand_tables[0]["rows"][0]["meta"]
+    assert "损5.69 · 2.1:1" in cand_tables[0]["rows"][1]["meta"]
 
     # Verify 3 quick-diagnose buttons (cross-strategy round-robin) & 3-button symmetrical footer
     three_btn_sets = [
