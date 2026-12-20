@@ -1555,6 +1555,16 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             },
             "cio_verdict": cio,
             "anomaly_radar": ctx_for_cio["anomaly_radar"],
+            "overnight_news": [
+                {
+                    "tag": "宏观",
+                    "title": "中国社科院预测基准情形下明年我国GDP增速约为4.5%至4.6%，财政与货币政策将协同发力稳增长并扩大有效投资需求",
+                },
+                {
+                    "tag": "科技AI",
+                    "title": "国家数据局深化数算融合应用发展可信公共云",
+                },
+            ],
             "strategy_candidates": sample_cands,
             "portfolio_check": {
                 "positions": [
@@ -1581,16 +1591,16 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert "7维共振 · 已排雷" in pre_full
     assert "🟢" not in pre_full and "●" not in pre_full
 
-    # Verify candidates table explicit pixel widths (114/80/106 = 300px) & compact cells
+    # Verify candidates table explicit pixel widths (110/84/106 = 300px) & compact cells
     body_els = (pre_card_cio.get("body") or {}).get("elements") or []
     cand_tables = [el for el in body_els if el.get("tag") == "table"]
     assert len(cand_tables) == 1
     assert [c["display_name"] for c in cand_tables[0]["columns"]] == [
         "标的 / 策略",
-        "现价 / 20日",
+        "现价/20日",
         "行业 / 量化",
     ]
-    assert [c["width"] for c in cand_tables[0]["columns"]] == ["114px", "80px", "106px"]
+    assert [c["width"] for c in cand_tables[0]["columns"]] == ["110px", "84px", "106px"]
     assert "低波红利" in cand_tables[0]["rows"][0]["stock"]
     assert "分77 · PE 15" in cand_tables[0]["rows"][0]["meta"]
     assert "分75 · 盈亏2.1:1" in cand_tables[0]["rows"][1]["meta"]
@@ -1620,13 +1630,38 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         if el.get("tag") == "column_set"
         and el.get("background_style") == "grey"
         and len(el.get("columns") or []) == 1
-        and "**持仓**" in str((el["columns"][0].get("elements") or [{}])[0].get("content", ""))
+        and "持仓" in str((el["columns"][0].get("elements") or [{}])[0].get("content", ""))
+        and "扫雷" in str((el["columns"][0].get("elements") or [{}])[0].get("content", ""))
     ]
     assert len(port_boxes) == 1
     port_box_txt = port_boxes[0]["columns"][0]["elements"][0]["content"]
-    assert "权益上限 **37%**" in port_box_txt
-    assert "**扫雷**" in port_box_txt and "正常" in port_box_txt and "｜" not in port_box_txt
+    assert "盈亏" in port_box_txt and "上限 **37%**" in port_box_txt
+    assert "正常" in port_box_txt and "｜" not in port_box_txt
     assert "35%" not in pre_full
+
+    # Verify ZERO cockpit web URL button, symmetrical 2-button footer row, compact 1-line footer, tag-led news
+    assert "打开 PIT 投研指挥舱" not in pre_full
+    assert "打开指挥舱" not in pre_full
+    assert "open_url" not in pre_full
+    assert "盘前早参 12-20 · 基线 12-18 · 仅供参考" in pre_full
+    footer_btn_sets = [
+        el
+        for el in body_els
+        if el.get("tag") == "column_set"
+        and el.get("flex_mode") == "none"
+        and len(el.get("columns") or []) == 2
+        and all(
+            (c.get("elements") or [{}])[0].get("tag") == "button" for c in (el.get("columns") or [])
+        )
+    ]
+    assert len(footer_btn_sets) == 1
+    assert [c["elements"][0]["text"]["content"] for c in footer_btn_sets[0]["columns"]] == [
+        "刷新简报",
+        "持仓账本",
+    ]
+    assert "1. <font" not in pre_full
+    assert "<font color='orange'>**[宏观]**</font>" in pre_full
+    assert "…" in pre_full
 
 
 def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
@@ -1667,10 +1702,15 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
     cache_file = tmp_path / "overnight_news.json"
     live_rows = [
         {
+            "title": "以军袭击加沙地带中部，致2人死亡多人受伤",
+            "published_at": "2026-12-20 06:35",
+            "source": "财联社",
+        },
+        {
             "title": "美联储最新纪要释放温和信号，算力与芯片板块隔夜领涨美股",
             "published_at": "2026-12-20 06:30",
             "source": "财联社",
-        }
+        },
     ]
     fetched = fetch_overnight_news(
         limit=5,
@@ -1678,6 +1718,7 @@ def test_pre_market_partial_news_cache_and_45d_calendar_anchors(tmp_path):
         cache_path=cache_file,
     )
     assert len(fetched) == 1 and "美联储" in fetched[0]["title"]
+    assert all("袭击" not in x["title"] for x in fetched)
     assert cache_file.is_file()
 
     fallback = fetch_overnight_news(

@@ -509,31 +509,37 @@ def _footer_actions(
     extra_buttons: list[dict[str, Any]] | None = None,
     include_positions_btn: bool = True,
 ) -> list[dict[str, Any]]:
-    resolved_url = _resolve_cockpit_url(cockpit_url)
+    """Compact footer note + symmetrical 1-row native Feishu action buttons (no web cockpit URL)."""
+    del cockpit_url  # Retained in signature for backward compatibility; web URL button removed.
     els: list[dict[str, Any]] = [
         _hr(),
         _md(f"<font color='grey'>{_sanitize_text(note)}</font>"),
     ]
     btns: list[dict[str, Any]] = []
-    if extra_buttons:
+    if extra_buttons is not None:
         btns.extend(extra_buttons)
-    else:
-        if resolved_url:
+    elif refresh_tier or refresh_symbol:
+        refresh_label = "刷新诊断" if refresh_symbol else "刷新简报"
+        refresh_payload = (
+            {"rwb_action": "stock", "symbol": refresh_symbol}
+            if refresh_symbol
+            else {"rwb_action": "refresh_brief", "tier": refresh_tier}
+        )
+        btns.append(_button(refresh_label, callback_value=refresh_payload, size="small", weight=1))
+        if include_positions_btn:
             btns.append(
-                _button("打开 PIT 投研指挥舱", open_url=resolved_url, btn_type="primary", weight=2)
+                _button(
+                    "持仓账本",
+                    callback_value={"rwb_action": "positions"},
+                    size="small",
+                    weight=1,
+                )
             )
-        if refresh_tier or refresh_symbol:
-            refresh_label = "刷新诊断" if refresh_symbol else "刷新简报"
-            refresh_payload = (
-                {"rwb_action": "stock", "symbol": refresh_symbol}
-                if refresh_symbol
-                else {"rwb_action": "refresh_brief", "tier": refresh_tier}
-            )
-            btns.append(_button(refresh_label, callback_value=refresh_payload))
-            if include_positions_btn:
-                btns.append(_button("持仓账本", callback_value={"rwb_action": "positions"}))
     if btns:
-        els.extend(_button_rows(btns, max_per_row=MAX_BUTTONS_PER_ROW))
+        if len(btns) <= MAX_BUTTONS_PER_ROW:
+            els.append(_column_set(btns, background_style="default", flex_mode="none"))
+        else:
+            els.extend(_button_rows(btns, max_per_row=MAX_BUTTONS_PER_ROW))
     return els
 
 
@@ -1410,10 +1416,10 @@ def _render_personal_risk_events(events: list[dict[str, Any]] | None) -> list[di
     if not evs:
         return [
             _md(
-                "<font color='grey'>**扫雷**</font>  <font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+                "<font color='grey'>扫雷</font>  <font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
             )
         ]
-    lines = ["<font color='grey'>**扫雷**</font>"]
+    lines = ["<font color='grey'>扫雷</font>"]
     for e in evs[:5]:
         tag = (
             "<font color='red'>**风险**</font>"
@@ -1625,17 +1631,13 @@ def _render_portfolio_compact_or_alert(
     target_eq = _f(
         target_equity_pct if target_equity_pct is not None else summary.get("target_equity_pct")
     )
-    cap_part = f" · 权益上限 **{target_eq:.0f}%**" if target_eq is not None else ""
+    cap_part = f" · 上限 **{target_eq:.0f}%**" if target_eq is not None else ""
 
     if not positions:
         return (
             False,
             [],
-            [
-                _md(
-                    f"<font color='grey'>**持仓**</font>  <font color='green'>当前空仓</font>{cap_part}"
-                )
-            ],
+            [_md(f"<font color='grey'>持仓</font>  <font color='green'>当前空仓</font>{cap_part}")],
         )
 
     critical_msgs: list[str] = []
@@ -1696,7 +1698,7 @@ def _render_portfolio_compact_or_alert(
         cush_txt = "<font color='grey'>未设</font>"
 
     bottom_line = _md(
-        f"<font color='grey'>**持仓**</font>  **{len(positions)}只** · 实时 {pnl_txt} · 止损垫 {cush_txt}{cap_part}"
+        f"<font color='grey'>持仓</font>  **{len(positions)}只** · 盈亏 {pnl_txt} · 止损垫 {cush_txt}{cap_part}"
     )
     return bool(critical_msgs), top_alert_els, [bottom_line]
 
@@ -2136,14 +2138,14 @@ def _render_candidates_table(candidates: list[dict[str, Any]] | None) -> list[di
                     "display_name": "标的 / 策略",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "114px",
+                    "width": "110px",
                 },
                 {
                     "name": "perf",
-                    "display_name": "现价 / 20日",
+                    "display_name": "现价/20日",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "80px",
+                    "width": "84px",
                 },
                 {
                     "name": "meta",
@@ -3021,11 +3023,12 @@ def build_pre_market_card(
             "市场": "grey",
         }
         news_lines = []
-        for idx, item in enumerate(headlines[:5], 1):
+        for item in headlines[:5]:
             tag = str(item.get("tag") or "市场")
             t_clr = tag_color_map.get(tag, "blue")
-            title_s = str(item.get("title") or "").strip()[:76]
-            news_lines.append(f"{idx}. <font color='{t_clr}'>**[{tag}]**</font> {title_s}")
+            raw_t = str(item.get("title") or "").strip()
+            title_s = (raw_t[:53] + "…") if len(raw_t) > 54 else raw_t
+            news_lines.append(f"<font color='{t_clr}'>**[{tag}]**</font> {title_s}")
         elements.append(_md("\n".join(news_lines)))
     else:
         elements.append(_md("<font color='grey'>暂无隔夜要闻抓取结果。</font>"))
@@ -3045,7 +3048,10 @@ def build_pre_market_card(
         _render_bottom_portfolio_panel(bottom_port_line, brief.get("personal_risk_events"))
     )
 
-    footer_note = f"盘前早参 · {trade_date}  ｜  数据基线 {ms.get('as_of_date', trade_date)}  ｜  仅作投研参考"
+    base_as_of = str(ms.get("as_of_date") or trade_date)
+    base_mmdd = base_as_of[5:] if len(base_as_of) >= 10 else base_as_of
+    td_mmdd = trade_date[5:] if len(trade_date) >= 10 else trade_date
+    footer_note = f"盘前早参 {td_mmdd} · 基线 {base_mmdd} · 仅供参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="pre_market"))
 
     tags: list[tuple[str, str]] = [("盘前", "indigo"), (reg_zh, regime_tag_color(regime))]
@@ -3054,8 +3060,6 @@ def build_pre_market_card(
     elif has_critical:
         tags.append(("持仓预警", "red"))
 
-    base_as_of = str(ms.get("as_of_date") or trade_date)
-    base_mmdd = base_as_of[5:] if len(base_as_of) >= 10 else base_as_of
     pre_subtitle = (
         f"承接 {base_mmdd} 基线 · 权益上限 {target_eq:.0f}%，控仓轮动"
         if target_eq is not None
@@ -3431,7 +3435,6 @@ def build_journal_list_card(
                         btn_type="primary",
                     ),
                     _button("自选雷达", callback_value={"rwb_action": "watch"}),
-                    _button("打开指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
                 ],
             )
         )
@@ -3636,7 +3639,6 @@ def build_journal_list_card(
                     "实时刷新持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"
                 ),
                 _button("自选雷达", callback_value={"rwb_action": "watch"}),
-                _button("打开指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
             ],
         )
     )
@@ -3791,7 +3793,7 @@ def build_intraday_alert_card(
                 _button(
                     "查看实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"
                 ),
-                _button("打开 PIT 投研指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
+                _button("自选雷达", callback_value={"rwb_action": "watch"}),
             ],
         )
     )
@@ -4693,7 +4695,10 @@ def build_watchlist_radar_card(
                 "自选股池雷达 · 支持个股 / 指数 / 基准 / 行业混排",
                 extra_buttons=[
                     _button("实时持仓", callback_value={"rwb_action": "positions"}),
-                    _button("打开 PIT 投研指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
+                    _button(
+                        "盘前早参",
+                        callback_value={"rwb_action": "refresh_brief", "tier": "pre_market"},
+                    ),
                 ],
             ),
         ]
@@ -4831,7 +4836,6 @@ def build_watchlist_radar_card(
             extra_buttons=[
                 _button("刷新自选雷达", callback_value={"rwb_action": "watch"}, btn_type="primary"),
                 _button("实时持仓", callback_value={"rwb_action": "positions"}),
-                _button("打开指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
             ],
         )
     )
@@ -5124,12 +5128,8 @@ def build_research_intake_card(
             cockpit_url,
             f"Research Wiki 入库流水线 · 扫描 {report.get('scanned_files', 1)} / 新入库 {ingested}",
             extra_buttons=[
-                _button(
-                    "打开 PIT 投研指挥舱",
-                    open_url=_resolve_cockpit_url(cockpit_url),
-                    btn_type="primary",
-                ),
-                _button("实时持仓", callback_value={"rwb_action": "positions"}),
+                _button("实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"),
+                _button("自选雷达", callback_value={"rwb_action": "watch"}),
             ],
         )
     )
@@ -5206,13 +5206,7 @@ def build_command_hub_card(
         *_footer_actions(
             cockpit_url,
             "RWB 个人投研助手 · 非 /rwb 聊天消息静默忽略，不与 /chief 冲突",
-            extra_buttons=[
-                _button(
-                    "打开 PIT 投研指挥舱",
-                    open_url=_resolve_cockpit_url(cockpit_url),
-                    btn_type="primary",
-                ),
-            ],
+            extra_buttons=[],
         ),
     ]
     return _card_shell(
@@ -5317,7 +5311,6 @@ def build_trade_receipt_card(
                 _button(
                     f"诊股 · {name[:6]}", callback_value={"rwb_action": "stock", "symbol": sym}
                 ),
-                _button("打开指挥舱", open_url=_resolve_cockpit_url(cockpit_url)),
             ],
         ),
     ]

@@ -2665,6 +2665,31 @@ def fetch_overnight_news(
         return _load_news_cache(resolved_cache, limit=limit) if resolved_cache is not None else []
 
     fluff_kws = ("带队赴", "赴山东调研", "赴调研", "座谈会", "出席并致辞", "拜会", "考察调研")
+    casualty_re = re.compile(
+        r"(袭击|致\d+人(?:死亡|遇难|受伤)|伤亡|车祸|坠毁|刑拘|遇难|身亡|枪击|爆炸案)"
+    )
+    market_anchor_kws = (
+        "原油",
+        "黄金",
+        "油价",
+        "金价",
+        "美股",
+        "A股",
+        "港股",
+        "国债",
+        "汇率",
+        "央行",
+        "美联储",
+        "OPEC",
+        "航运",
+        "半导体",
+        "芯片",
+        "关税",
+        "制裁",
+        "上市公司",
+        "涨停",
+        "跌停",
+    )
     high_signal_kws = (
         "美联储",
         "央行",
@@ -2693,6 +2718,7 @@ def fetch_overnight_news(
     )
 
     scored: list[tuple[int, int, dict[str, Any]]] = []
+    demoted_casualty: list[tuple[int, int, dict[str, Any]]] = []
     for idx, it in enumerate(items):
         if not isinstance(it, dict):
             continue
@@ -2712,24 +2738,32 @@ def fetch_overnight_news(
             continue
         if any(k in text for k in fluff_kws):
             continue
+        is_non_market_casualty = bool(casualty_re.search(text)) and not any(
+            k in text for k in market_anchor_kws
+        )
         base_score = int(_f(it.get("score") or it.get("importance")) or 1)
         sig_hits = sum(1 for k in high_signal_kws if k in text)
         priority = base_score * 10 + min(sig_hits, 3) * 4
         t_str = str(it.get("published_at") or it.get("time") or it.get("display_time") or "")[:16]
-        scored.append(
-            (
-                priority,
-                -idx,
-                {
-                    "source": str(it.get("source") or "DataHub快讯"),
-                    "time": t_str,
-                    "tag": _classify_news_topic(text),
-                    "title": text[:92],
-                },
-            )
+        entry = (
+            priority,
+            -idx,
+            {
+                "source": str(it.get("source") or "DataHub快讯"),
+                "time": t_str,
+                "tag": _classify_news_topic(text),
+                "title": text[:92],
+            },
         )
+        if is_non_market_casualty:
+            demoted_casualty.append(entry)
+        else:
+            scored.append(entry)
 
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    if not scored and demoted_casualty:
+        demoted_casualty.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        scored = demoted_casualty
     out: list[dict[str, Any]] = []
     seen_prefix: set[str] = set()
     seen_speakers: set[str] = set()
