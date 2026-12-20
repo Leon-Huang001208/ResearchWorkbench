@@ -503,9 +503,12 @@ def _analyze_broad_indices(indices: list[dict[str, Any]]) -> str:
     cyb = pct_by_name.get("创业板指")
     star = pct_by_name.get("科创综指")
     hsi = pct_by_name.get("恒生指数")
+    hstech = pct_by_name.get("恒生科技")
     a_vals = [v for v in (sh, sz, cyb, star) if v is not None]
     g_vals = [v for v in (cyb, star) if v is not None]
     g_avg = (sum(g_vals) / len(g_vals)) if g_vals else None
+    hk_vals = [v for v in (hsi, hstech) if v is not None]
+    hk_avg = (sum(hk_vals) / len(hk_vals)) if hk_vals else None
 
     if sh is not None and cyb is not None and sh >= 0 and cyb <= -0.5:
         spread = sh - cyb
@@ -523,12 +526,13 @@ def _analyze_broad_indices(indices: list[dict[str, Any]]) -> str:
         return ""
 
     hk_note = ""
-    if hsi is not None:
-        if hsi >= 0.3 and g_avg is not None and g_avg <= -0.3:
-            hk_note = "；港股独立走强修复"
-        elif hsi >= 0.8 and a_vals and sum(a_vals) > 0:
+    if hk_avg is not None:
+        hk_lead = "恒科领涨" if (hstech is not None and hstech >= 1.0) else "港股"
+        if hk_avg >= 0.3 and g_avg is not None and g_avg <= -0.3:
+            hk_note = f"；{hk_lead}独立走强修复"
+        elif hk_avg >= 0.8 and a_vals and sum(a_vals) > 0:
             hk_note = "；港A共振走强"
-        elif hsi <= -0.8:
+        elif hk_avg <= -0.8:
             hk_note = "；港股同步承压拖累风偏"
     return f"{core}{hk_note}"
 

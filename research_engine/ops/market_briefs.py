@@ -74,6 +74,7 @@ MIDDAY_INDEX_ORDER: tuple[tuple[str, str], ...] = (
     ("CHINEXT", "创业板指"),
     ("STAR_ALL", "科创综指"),
     ("HSI", "恒生指数"),
+    ("HSTECH", "恒生科技"),
 )
 
 _INDEX_ALIAS_TO_CANONICAL: dict[str, str] = {

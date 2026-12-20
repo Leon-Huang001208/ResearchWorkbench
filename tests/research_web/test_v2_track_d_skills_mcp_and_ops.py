@@ -2022,6 +2022,7 @@ def test_midday_card_v6_mobile_polish_tinysoft_quotes_and_no_hs300():
         "创业板指",
         "科创综指",
         "恒生指数",
+        "恒生科技",
     ]
     assert all("沪深300" not in name for _, name in MIDDAY_INDEX_ORDER)
 
