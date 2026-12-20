@@ -2253,16 +2253,16 @@ def test_live_portfolio_card_v6_mobile_polish_and_playbook():
         "盈亏/成本",
         "止损/垫距",
     ]
-    assert [c["width"] for c in tables[0]["columns"]] == ["100px", "96px", "104px"]
+    assert [c["width"] for c in tables[0]["columns"]] == ["114px", "84px", "102px"]
     assert tables[0]["page_size"] == 10
     row0 = tables[0]["rows"][0]
-    assert "1516.4" in row0["stock"] and "+2.0%" in row0["stock"]
-    assert "本1542.0" in row0["pnl"]
-    assert "损1420.0" in row0["cush"] and "●" not in row0["cush"]
+    assert "1516" in row0["stock"] and "+2.0%" in row0["stock"]
+    assert "本1542" in row0["pnl"]
+    assert "损1420" in row0["cush"] and "●" not in row0["cush"]
 
     raw = json.dumps(card, ensure_ascii=False)
     assert (
-        "↳" in raw and "今日反弹 +2.0% 修复" in raw and "距最近止损 1420.0 仍有 +6.8% 安全垫" in raw
+        "↳" in raw and "今日反弹 +2.0% 修复" in raw and "距最近止损 1420 仍有 +6.8% 安全垫" in raw
     )
     assert "二、尾盘风控与仓位纪律" in raw
     assert "**止损**" in raw and "**仓位**" in raw and "**扫雷**" in raw

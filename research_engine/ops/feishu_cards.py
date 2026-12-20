@@ -4041,7 +4041,11 @@ def build_journal_list_card(
     def _px_compact(val: float | None) -> str:
         if val is None:
             return "—"
-        return f"{val:.2f}" if abs(val) < 100.0 else f"{val:.1f}"
+        if abs(val) >= 1000.0:
+            return f"{val:.0f}"
+        if abs(val) >= 100.0:
+            return f"{val:.1f}"
+        return f"{val:.2f}"
 
     # Section 1: Open Positions & Stop-Loss Cushion Table (3-col 100/96/104px = 300px mobile-safe)
     rows: list[dict[str, Any]] = []
@@ -4108,21 +4112,21 @@ def build_journal_list_card(
                     "display_name": "标的/现价",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "100px",
+                    "width": "114px",
                 },
                 {
                     "name": "pnl",
                     "display_name": "盈亏/成本",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "96px",
+                    "width": "84px",
                 },
                 {
                     "name": "cush",
                     "display_name": "止损/垫距",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "104px",
+                    "width": "102px",
                 },
             ],
             rows=rows,
@@ -4258,8 +4262,7 @@ def build_journal_list_card(
         title=f"RWB 持仓风控 · {len(open_positions)} 只",
         subtitle=f"{pnl_word} {_fmt_num(pnl_pct, 1, '%', signed=True)} · {basis_lbl} · {cush_sub_hdr}",
         template="red" if is_degraded else header_tpl,
-        tags=[header_tag, (f"{len(open_positions)} 只在持", "blue")]
-        + ([("数据降级", "red")] if is_degraded else []),
+        tags=[header_tag] + ([("数据降级", "red")] if is_degraded else []),
         elements=elements,
     )
 
