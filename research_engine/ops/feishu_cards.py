@@ -106,7 +106,9 @@ _RAW_REGIME_ENUMS: tuple[str, ...] = (
 )
 _RAW_REGIME_RE = re.compile(r"\b(" + "|".join(re.escape(k) for k in _RAW_REGIME_ENUMS) + r")\b")
 _BARE_DASH_RE = re.compile(r"(?<![A-Za-z0-9_/-])--(?![A-Za-z0-9_/-])")
-_EMOJI_3D_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+_EMOJI_3D_RE = re.compile(
+    r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u23E9-\u23FF\u25AA\u25AB\u25B6\u25C0\u25FB-\u25FE\uFE0F]"
+)
 
 SENTIMENT_ZH: dict[str, str] = {
     "ice": "冰点",
@@ -4691,7 +4693,7 @@ def build_journal_list_card(
                     _col(
                         [
                             _md(
-                                "<font color='green'>●</font> **当前空仓（安全 100%）**\n"
+                                "<font color='blue'>**当前空仓（现金 100%）**</font>\n"
                                 f"{cap_hint}\n"
                                 "发送 /rwb buy 300308 120 100股 止损 108 即可建仓并开启实时浮盈亏与止损安全垫监控。"
                             )
@@ -5182,7 +5184,7 @@ def build_intraday_alert_card(
                 _col(
                     [
                         _md(
-                            f"<font color='{'red' if has_hard else 'orange'}'>●</font> "
+                            f"<font color='{'red' if has_hard else 'orange'}'>**[告警]**</font> "
                             f"监控在持 **{checked}** 只，本次触发 **{len(alerts)} 条风控告警**\n"
                             f"**风控纪律**：{discipline}"
                         )
@@ -7117,9 +7119,9 @@ def build_watchlist_radar_card(
 
         d_ma20 = _f(it.get("dist_to_ma20_pct"))
         if it.get("buy_zone_triggered"):
-            zone_str = f"<font color='red'>**● 可买区**</font>\n<font color='grey'>{str(it.get('buy_zone_reason') or '触发买点')[:14]}</font>"
+            zone_str = f"<font color='red'>**可买区**</font>\n<font color='grey'>{str(it.get('buy_zone_reason') or '触发买点')[:14]}</font>"
         elif it.get("alert_triggered"):
-            zone_str = "<font color='orange'>**● 触发预警**</font>"
+            zone_str = "<font color='orange'>**触发预警**</font>"
         elif d_ma20 is not None:
             zone_str = f"距MA20 {d_ma20:+.1f}%"
         else:
@@ -7645,7 +7647,7 @@ def build_research_intake_card(
                 _col(
                     [
                         _md(
-                            f"<font color='{status_clr}'>●</font> **入库状态**：<font color='{status_clr}'>**{status_lbl}**</font>  ｜  **类型**：{kind_zh}\n"
+                            f"**入库状态**：<font color='{status_clr}'>**{status_lbl}**</font>  ｜  **类型**：{kind_zh}\n"
                             f"**来源文件**：{filename}\n"
                             f"**抽取原子**：**{atoms}** 条  ｜  **触达 Wiki 节点**：{'、'.join(touched[:5]) if touched else '已入 00-intake 待路由'}"
                         )

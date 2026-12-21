@@ -1497,7 +1497,9 @@ def format_stock_diagnosis_reply(data: dict[str, Any], *, source: str = "") -> s
     veto = data.get("veto_gate") or {}
     era = data.get("wiki_era_slot") or {}
 
-    veto_flag = "🔴 触发一票否决（强制0%仓位）" if veto.get("is_vetoed") else "🟢 通过五大排雷红线"
+    veto_flag = (
+        "[一票否决] 触发排雷红线（强制0%仓位）" if veto.get("is_vetoed") else "通过五大排雷红线"
+    )
     veto_reasons = "；".join(str(x) for x in (veto.get("reasons") or [])[:3])
     era_label = era.get("era_id") or era.get("era_label") or "待挂载"
 

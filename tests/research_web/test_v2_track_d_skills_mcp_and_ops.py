@@ -3172,3 +3172,8 @@ def test_index_4dim_composite_rating_and_card_breakdown():
     assert validate_feishu_card_payload(card)["valid"] is True
     raw = json.dumps(card, ensure_ascii=False)
     assert "综合评分" in raw and "低估磨底 · 左侧观察" in raw and "四维综合" in raw
+
+    # Sitewide 3D / iOS emoji guardrail: U+25AA square & standard emojis must be stripped/rejected
+    from research_engine.ops.feishu_cards import _sanitize_text
+
+    assert _sanitize_text("▪ 测试 🔴 🟢 ▶ ▫") == " 测试    "
