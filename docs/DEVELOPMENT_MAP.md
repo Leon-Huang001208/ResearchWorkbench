@@ -1,5 +1,11 @@
 # Research Workbench Development Map
 
+## 策略模块三席位重构 Phase 1A（2026-12-21）
+
+- 后端只读/加锁增强：`app/research_web/pit_cockpit_routes.py` 扩展 `/overview`（`macro_pit_pulse`/`cne6_style_pulse`/宽基趋势分/空仓比与 Calmar）、`/industries`（申万 3D 轮动象限与 `divergences`）与 `/journal`（单笔风险与 `portfolio_summary`），新增 `/patterns`、`/vetoes`、`/veto-check`；配套 `tests/research_web/test_strategy_workspace_v2.py` 已登记至 `select_ci_pytest_shard.py`（`327 → 328`）、`ci_scope.py` 与 `ci_pytest_weights.json`。
+- 前端三席位与解耦：`app/research_web/ui/strategy-hub.mjs` 独立承载策略三席位状态、`core.mjs`/`shell-bridge.mjs`/`app.mjs`/`workbench.tsx`/`entry.tsx` 完成路由与壳层接线；新增 React 工作区 `StrategyMacroWorkspace.tsx`、`StrategyFrameworksWorkspace.tsx`、`StrategyJournalWorkspace.tsx` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）；`MarketWorkspace.tsx`/`market-hub.mjs` 回归纯市场三视图，`SettingsWorkbench.tsx` 旧版存档收纳 4 条历史策略路由。
+- 文档与回归：同步 `docs/manual/api-reference.json`、`outputs/research-web-architecture/*.html`、`docs/generated/py_file_index.md`、`progress-data.json`/`docs/CHANGELOG.md` 及 `tests/javascript/research_web_{pit_cockpit,module_navigation,market_hub,logic_os,workbench,settings_overlay}.test.mjs`。
+
 ## Logic OS Phase 1/2 与全站边界归位（2026-12-21）
 
 - 后端域包：`app/research_web/logic/{models,storage,pit_bridge,intake_parser,intake_engine,radar_engine,attribution_engine,service,routes}.py`（八表 SQLite、Stage A/B 投料与 L0 撞库、四源共识迁移雷达 `/radar` & `/radar/refresh`、持仓链路与 Beta/Alpha 归因 `/cockpit-links` & `/attribution/recompute`、报告草稿流转 `/handoff/report-draft` 与反向 `linked_reports`），单点挂接于 `service.py`、`main.py`、`asset_routes.py`（`enrich_pit_insights`）与 `pit_cockpit_routes.py`（`enrich_cockpit_journal`）。
