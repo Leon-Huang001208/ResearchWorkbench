@@ -420,6 +420,36 @@ export interface PitCockpitIndustriesData {
   total: number;
 }
 
+export interface PitCockpitJournalLogicLink {
+  linked?: boolean;
+  entry_id?: string;
+  symbol?: string;
+  entity_id?: string | null;
+  entity_name?: string | null;
+  theme_slug?: string | null;
+  theme_name?: string | null;
+  claim_id?: string | null;
+  source_id?: string | null;
+  lifecycle_stage?: string | null;
+  verdict_tier?: string | null;
+}
+
+export interface PitCockpitJournalLogicAlert {
+  tone: 'danger' | 'warning' | 'info' | 'ok' | 'success' | 'neutral' | string;
+  label: string;
+  reasons?: string[];
+  entity_id?: string | null;
+  theme_slug?: string | null;
+  href?: string | null;
+}
+
+export interface PitCockpitJournalBetaAlpha {
+  stock_return_pct?: number | null;
+  sector_beta_pct?: number | null;
+  alpha_return_pct?: number | null;
+  computed_at?: string | null;
+}
+
 export interface PitCockpitJournalEntry {
   entry_id: string;
   symbol: string;
@@ -452,6 +482,9 @@ export interface PitCockpitJournalEntry {
   wiki_era_id?: string | null;
   notes?: string;
   created_at?: string;
+  logic_link?: PitCockpitJournalLogicLink | null;
+  logic_alert?: PitCockpitJournalLogicAlert | null;
+  beta_alpha?: PitCockpitJournalBetaAlpha | null;
 }
 
 export interface PitCockpitJournalStats {

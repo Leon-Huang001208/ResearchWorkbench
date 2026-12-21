@@ -306,6 +306,33 @@
   background: color-mix(in srgb, var(--surface-2, var(--surface)) 82%, transparent);
 }
 
+.rwb-cockpit-logic-alert-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.rwb-cockpit-logic-alert-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rwb-cockpit-logic-alert-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-cockpit-beta-alpha {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin-top: var(--space-0-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rwb-cockpit-alloc-seg {
     transition: none;

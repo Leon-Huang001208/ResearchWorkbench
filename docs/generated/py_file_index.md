@@ -10880,8 +10880,41 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `attribution_engine`
+- `radar_engine`
 - `routes`
 - `service`
+
+
+## `app/research_web/logic/attribution_engine.py`
+
+Module docstring:
+> Beta/Alpha Attribution & Source Credit Flywheel for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `json`
+- `math`
+- `models`
+- `pit_bridge`
+- `sqlite3`
+- `storage`
+- `typing`
+
+Functions:
+- `_today_date`
+- `_table_exists`
+- `_to_float`
+- `_safe_json_dict`
+- `_calc_window_return_pct`
+  - Compute percentage return from first bar >= start_date to last bar <= end_date (or horizon).
+- `_resolve_sw1_name`
+- `enrich_cockpit_journal_entries`
+  - Attach `logic_link`, `logic_alert`, and `beta_alpha` onto PIT cockpit journal entries.
+- `recompute_beta_alpha_attribution`
+  - Decompose Alpha = Stock Return - SW1 Sector Beta and update source credit flywheel.
 
 
 ## `app/research_web/logic/intake_engine.py`
@@ -11009,6 +11042,11 @@ Classes:
   - methods: check_date, check_symbol
 - `EventWindowPatch`
   - methods: check_date, check_symbol
+- `RadarRefreshRequest`
+- `CockpitLinkCreate`
+  - methods: check_symbol
+- `AttributionRecomputeRequest`
+- `ReportDraftHandoffRequest`
 
 Functions:
 - `_normalize_a_share_code`
@@ -11050,6 +11088,46 @@ Functions:
 - `_to_float`
 
 
+## `app/research_web/logic/radar_engine.py`
+
+Module docstring:
+> 4-Source Consensus Migration Radar for Logic OS.
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `datetime`
+- `math`
+- `models`
+- `pit_bridge`
+- `re`
+- `sqlite3`
+- `storage`
+- `typing`
+
+Functions:
+- `_today_date`
+- `_table_exists`
+- `_to_float`
+- `_compute_volume_and_price_metrics`
+  - Compute price change, 5D/20D returns, and 5D volume ratio from DESC-ordered daily bars.
+- `_scan_price_anomalies`
+  - Source 1: Read-only PIT price/volume anomaly & sector divergence attribution.
+- `_collect_optional_local_intel_docs`
+  - Read-only probe of optional local discovery/intel cache without failing if absent.
+- `_scan_keyword_mutations`
+  - Source 2: Compare recent 7D vs prior 30D keyword frequency across intake batches (+ optional local cache).
+- `_scan_overseas_anchors`
+  - Source 3: Evaluate all themes' global anchors, respecting manual_only honesty.
+- `_scan_watchlist_triggers`
+  - Source 4: Auto-evaluate all watchlist_dormant / watchlist_triggered entities.
+- `compute_consensus_radar`
+  - Compute the full 4-source consensus migration radar snapshot (pure read-only).
+- `refresh_consensus_radar`
+  - Compute a fresh radar snapshot, persist it, and optionally sync watchlist hit flags.
+
+
 ## `app/research_web/logic/routes.py`
 
 Module docstring:
@@ -11089,6 +11167,12 @@ Functions:
 - `list_events`
 - `create_event`
 - `update_event`
+- `get_radar`
+- `refresh_radar`
+- `list_cockpit_links`
+- `upsert_cockpit_link`
+- `recompute_attribution`
+- `handoff_report_draft`
 
 
 ## `app/research_web/logic/service.py`
@@ -11098,6 +11182,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `attribution_engine`
 - `core.observability`
 - `datetime`
 - `intake_engine`
@@ -11106,6 +11191,7 @@ Imports:
 - `models`
 - `pathlib`
 - `pit_bridge`
+- `radar_engine`
 - `re`
 - `storage`
 - `store`
@@ -11116,7 +11202,7 @@ Imports:
 Classes:
 - `LogicService`
   - Core service for Logic OS mounted on `ResearchService.logic`.
-  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
 
 Functions:
 - `_today_iso`
@@ -11154,7 +11240,7 @@ Imports:
 Classes:
 - `LogicStore`
   - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
 
 Functions:
 - `utc_now_iso`

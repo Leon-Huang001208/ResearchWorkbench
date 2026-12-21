@@ -246,7 +246,8 @@
         "tests/javascript/research_web_phase3_pages.test.mjs",
         "tests/e2e/research_web_phase3_pages.mjs",
         "tests/javascript/research_web_pit_cockpit.test.mjs",
-        "tests/javascript/research_web_logic_os.test.mjs"
+        "tests/javascript/research_web_logic_os.test.mjs",
+        "tests/javascript/research_web_logic_os_phase2.test.mjs"
       ]
     },
     {
@@ -329,7 +330,8 @@
         "tests/research_web/test_market_terminal.py",
         "tests/research_web/test_market_indices.py",
         "tests/research_web/test_v3_pit_cockpit_ui.py",
-        "tests/research_web/test_logic_os_backend.py"
+        "tests/research_web/test_logic_os_backend.py",
+        "tests/research_web/test_logic_os_phase2.py"
       ]
     },
     {
@@ -8164,6 +8166,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/research/logic/attribution/recompute",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/attribution/recompute"
+    },
+    {
+      "method": "POST",
       "path": "/api/research/logic/claims",
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
@@ -8175,6 +8184,20 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/claims/{claim_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/cockpit-links",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/cockpit-links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/cockpit-links",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/cockpit-links"
     },
     {
       "method": "GET",
@@ -8241,6 +8264,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/research/logic/handoff/report-draft",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/handoff/report-draft"
+    },
+    {
+      "method": "POST",
       "path": "/api/research/logic/intake/analyze",
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
@@ -8280,6 +8310,20 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/pulse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/radar",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/radar"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/radar/refresh",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/radar/refresh"
     },
     {
       "method": "GET",

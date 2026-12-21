@@ -9,23 +9,31 @@ import {
   Select,
   StateView,
   StatusBanner,
+  Tabs,
   notifyToast,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
+import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
+import { LogicRadarPanel } from './LogicRadarPanel';
 import {
   createLogicEvent,
   daysUntilDate,
   fetchLogicPulse,
+  fetchLogicSources,
   fmtSignedPct,
+  recomputeLogicAttribution,
   updateLogicClaim,
   updateLogicEntity,
   updateLogicEvent,
 } from './logic-api';
 import {
   EVIDENCE_TIER_META,
+  SOURCE_TYPE_LABELS,
   type ConflictGroup,
   type LogicPulseData,
+  type LogicRadarSummary,
+  type LogicSourceCredit,
   type LogicThemeSummary,
 } from './logic-types';
 
@@ -58,8 +66,17 @@ export function LogicPulseView({
   onOpenIntake,
 }: LogicPulseViewProps) {
   const [data, setData] = useState<LogicPulseData | null>(null);
+  const [sources, setSources] = useState<LogicSourceCredit[]>([]);
+  const [radarSummary, setRadarSummary] = useState<LogicRadarSummary | null>(null);
+  const [activeTab, setActiveTab] = useState<'queue' | 'radar'>(() => {
+    if (typeof window !== 'undefined' && window.location?.hash?.includes('tab=radar')) {
+      return 'radar';
+    }
+    return 'queue';
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [recomputingAttr, setRecomputingAttr] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -85,8 +102,15 @@ export function LogicPulseView({
     else if (!data) setLoading(true);
     setError('');
     try {
-      const next = await fetchLogicPulse(signal);
+      const [next, sourcesRes] = await Promise.all([
+        fetchLogicPulse(signal),
+        fetchLogicSources(signal).catch(() => ({ items: [] as LogicSourceCredit[] })),
+      ]);
       setData(next);
+      setSources(sourcesRes.items);
+      if (next.radar_summary) {
+        setRadarSummary(next.radar_summary);
+      }
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
         return;
@@ -97,6 +121,22 @@ export function LogicPulseView({
       setRefreshing(false);
     }
   }, [data]);
+
+  const handleRecomputeAttribution = async () => {
+    setRecomputingAttr(true);
+    try {
+      const res = await recomputeLogicAttribution();
+      notifyToast(
+        `归因重算完成：更新 ${res.links_updated} 条持仓链路与 ${res.sources_updated} 个信源信用`,
+        { tone: 'success' },
+      );
+      await loadPulse(undefined, true);
+    } catch (err: unknown) {
+      notifyToast(err instanceof Error ? err.message : '归因重算失败', { tone: 'error' });
+    } finally {
+      setRecomputingAttr(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -235,19 +275,71 @@ export function LogicPulseView({
   const conflicts = data?.conflicts || [];
   const watchlistAlerts = data?.watchlist_alerts || [];
   const pendingIntakes = data?.pending_intakes || [];
+  const queueSignalCount =
+    overdueItems.length + conflicts.length + watchlistAlerts.length + pendingIntakes.length;
+  const radarSignalCount =
+    radarSummary?.total_alerts ?? data?.radar_summary?.total_alerts ?? kpis.radar_alert_count ?? 0;
 
-  return (
-    <div className="rwb-logic-section-stack" data-logic-pulse-view="true">
-      {error ? (
-        <StatusBanner
-          tone="danger"
-          title="今日裁决刷新异常"
-          actions={<Button variant="ghost" size="sm" onClick={() => { void loadPulse(undefined, true); }}>重试</Button>}
-        >
-          {error}
-        </StatusBanner>
-      ) : null}
+  const sourceCols: DataTableColumn[] = [
+    { key: 'name', label: '来源', align: 'left' },
+    { key: 'type', label: '类型', align: 'left' },
+    { key: 'intakes', label: '总拆解', align: 'right' },
+    { key: 'mismatch', label: 'L0 注水次数', align: 'right' },
+    { key: 'record', label: '兑现 vs 证伪', align: 'right' },
+    { key: 'alpha', label: '60D 相对主线 Alpha', align: 'right' },
+  ];
 
+  const sourceRows: DataTableRow[] = sources.map((src) => {
+    const decided = src.claims_supported + src.claims_refuted;
+    const winRate =
+      typeof src.win_rate_pct === 'number'
+        ? src.win_rate_pct
+        : decided > 0
+          ? (src.claims_supported / decided) * 100
+          : null;
+    const alphaVal = src.avg_alpha_60d_pct;
+    return {
+      id: src.id,
+      cells: {
+        name: <strong>{src.name}</strong>,
+        type: (
+          <Badge tone="neutral" size="sm">
+            {SOURCE_TYPE_LABELS[src.source_type] || src.source_type || '未分类'}
+          </Badge>
+        ),
+        intakes: <span className="rwb-logic-num">{src.total_intakes}</span>,
+        mismatch: (
+          <span className={`rwb-logic-num ${src.l0_mismatch_count > 0 ? 'rwb-logic-danger' : ''}`}>
+            {src.l0_mismatch_count}
+          </span>
+        ),
+        record: (
+          <span className="rwb-logic-num">
+            {src.claims_supported} / {src.claims_refuted}
+            {winRate !== null ? ` (${winRate.toFixed(0)}%)` : ''}
+          </span>
+        ),
+        alpha: (
+          <span
+            className={`rwb-logic-num ${
+              typeof alphaVal === 'number'
+                ? alphaVal > 0
+                  ? 'rwb-logic-up'
+                  : alphaVal < 0
+                    ? 'rwb-logic-down'
+                    : ''
+                : 'rwb-logic-muted'
+            }`}
+          >
+            {fmtSignedPct(alphaVal)}
+          </span>
+        ),
+      },
+    };
+  });
+
+  const queuePanel = (
+    <div className="rwb-logic-section-stack" style={{ paddingTop: 'var(--space-3)' }}>
       {/* Flat Hairline KPI Strip — strictly NO vertical dividers */}
       <section className="rwb-logic-kpi-strip" aria-label="今日裁决关键指标">
         <div className="rwb-logic-kpi-item">
@@ -669,6 +761,45 @@ export function LogicPulseView({
         </div>
       </details>
 
+      {/* Collapsible Hairline Source Credit Ledger */}
+      <details className="rwb-logic-details" data-logic-source-credits="true">
+        <summary>
+          <span className="rwb-logic-details-title">
+            <ShellIcon name="listChecks" className="ui-icon" />
+            <span>信源兑现信用账本</span>
+            <span className="rwb-logic-count">{sources.length}</span>
+          </span>
+          <span className="rwb-logic-details-chevron" aria-hidden="true">
+            <ShellIcon name="chevronDown" className="ui-icon" />
+          </span>
+        </summary>
+        <div className="rwb-logic-details-body">
+          <div className="rwb-logic-source-toolbar">
+            <span className="rwb-logic-row-desc">
+              追踪各研究团队的 L0 事实注水次数、命题兑现率与 60D 相对主线超额 Alpha。
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              pending={recomputingAttr}
+              data-logic-recompute-attribution="true"
+              onClick={() => { void handleRecomputeAttribution(); }}
+            >
+              <ShellIcon name="refresh" className="ui-icon" />
+              重算归因
+            </Button>
+          </div>
+          <DataTable
+            ariaLabel="信源兑现信用账本"
+            columns={sourceCols}
+            rows={sourceRows}
+            dense
+            emptyTitle="暂无信源信用记录"
+            emptyText="持续投料拆解并完成命题裁决或持仓归因后，系统将自动累计各信源的 L0 注水与 60D Alpha 记录。"
+          />
+        </div>
+      </details>
+
       {/* Section 5: 30-90 Day Hard Event & Deadline Timeline */}
       <section className="rwb-logic-section-stack" aria-label="硬事件与证伪截止时间轴">
         <div className="rwb-logic-toolbar">
@@ -776,6 +907,49 @@ export function LogicPulseView({
           </div>
         )}
       </section>
+    </div>
+  );
+
+  return (
+    <div className="rwb-logic-section-stack" data-logic-pulse-view="true">
+      {error ? (
+        <StatusBanner
+          tone="danger"
+          title="今日裁决刷新异常"
+          actions={<Button variant="ghost" size="sm" onClick={() => { void loadPulse(undefined, true); }}>重试</Button>}
+        >
+          {error}
+        </StatusBanner>
+      ) : null}
+
+      <Tabs
+        label="今日裁决视图切换"
+        gliding
+        value={activeTab}
+        onChange={(next) => setActiveTab(next as 'queue' | 'radar')}
+        items={[
+          {
+            value: 'queue',
+            label: '裁决队列',
+            badge: queueSignalCount,
+            panel: queuePanel,
+          },
+          {
+            value: 'radar',
+            label: '四源共识雷达',
+            badge: radarSignalCount,
+            panel: (
+              <div style={{ paddingTop: 'var(--space-3)' }}>
+                <LogicRadarPanel
+                  refreshTick={refreshTick}
+                  onNavigate={onNavigate}
+                  onSummaryLoaded={setRadarSummary}
+                />
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {/* Add Event Window Modal */}
       <GlassModal

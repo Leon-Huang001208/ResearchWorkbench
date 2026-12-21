@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Badge,
   Button,
@@ -13,7 +13,7 @@ import {
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
-import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-utils';
+import { DataTable, sanitizeHref, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
   PitCockpitCreateJournalPayload,
   PitCockpitFactorsData,
@@ -94,6 +94,41 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+interface CockpitLogicEntityOption {
+  id: string;
+  symbol: string;
+  name: string;
+  primary_theme_slug?: string | null;
+}
+
+function readCockpitBasePath(): string {
+  const fromGlobal = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__;
+  if (typeof fromGlobal === 'string' && /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(fromGlobal)) {
+    return fromGlobal;
+  }
+  const meta =
+    typeof document !== 'undefined'
+      ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute('content') || ''
+      : '';
+  return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(meta) ? meta : '';
+}
+
+function withCockpitBase(path: string): string {
+  const base = readCockpitBasePath();
+  if (!base || !path.startsWith('/') || path.startsWith('//')) return path;
+  if (path === base || path.startsWith(`${base}/`)) return path;
+  return `${base}${path}`;
+}
+
+function logicAlertTone(rawTone?: string): Tone {
+  const t = String(rawTone || '').toLowerCase();
+  if (t === 'danger' || t === 'error') return 'danger';
+  if (t === 'warning' || t === 'warn') return 'warning';
+  if (t === 'ok' || t === 'success') return 'success';
+  if (t === 'info') return 'info';
+  return 'neutral';
+}
+
 export function PitCockpitWorkspace({
   loading = false,
   busy = false,
@@ -125,8 +160,53 @@ export function PitCockpitWorkspace({
   const [targetInput, setTargetInput] = useState('');
   const [sizeInput, setSizeInput] = useState('');
   const [frameworkInput, setFrameworkInput] = useState('');
+  const [logicEntityId, setLogicEntityId] = useState('');
+  const [logicEntities, setLogicEntities] = useState<CockpitLogicEntityOption[]>([]);
+  const [recomputingAttribution, setRecomputingAttribution] = useState(false);
   const [notesInput, setNotesInput] = useState('');
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (typeof fetch !== 'function') return;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    fetch(withCockpitBase('/api/research/logic/entities'), {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      })
+      .then((data) => {
+        if (!data || controller?.signal.aborted) return;
+        const rawList = Array.isArray(data.items)
+          ? data.items
+          : Array.isArray(data.entities)
+            ? data.entities
+            : [];
+        const mapped: CockpitLogicEntityOption[] = [];
+        for (const row of rawList) {
+          if (!row || typeof row !== 'object') continue;
+          const r = row as Record<string, unknown>;
+          const id = String(r.id || r.entity_id || '').trim();
+          const symbol = String(r.symbol || '').trim();
+          const name = String(r.name || symbol || id).trim();
+          if (!id) continue;
+          mapped.push({
+            id,
+            symbol,
+            name,
+            primary_theme_slug: r.primary_theme_slug ? String(r.primary_theme_slug) : null,
+          });
+        }
+        setLogicEntities(mapped);
+      })
+      .catch(() => {
+        // Silent graceful fallback when Logic OS entities endpoint is unavailable.
+      });
+    return () => controller?.abort();
+  }, []);
 
   const [editingEntry, setEditingEntry] = useState<PitCockpitJournalEntry | null>(null);
   const [editStopPrice, setEditStopPrice] = useState('');
@@ -180,18 +260,126 @@ export function PitCockpitWorkspace({
     if (frameworkInput.trim()) payload.framework_id = frameworkInput.trim();
 
     try {
-      await onCreateJournal?.(payload);
+      const createdRes = await onCreateJournal?.(payload);
+      const selectedEntity = logicEntityId
+        ? logicEntities.find((ent) => ent.id === logicEntityId) || null
+        : null;
+      if (selectedEntity && typeof fetch === 'function') {
+        let createdEntryId = String(
+          (createdRes as Record<string, any> | undefined)?.entry_id ||
+            (createdRes as Record<string, any> | undefined)?.entry?.entry_id ||
+            (createdRes as Record<string, any> | undefined)?.id ||
+            '',
+        ).trim();
+        if (!createdEntryId) {
+          try {
+            const latestRes = await fetch(withCockpitBase('/api/research/pit-cockpit/journal'), {
+              credentials: 'same-origin',
+              headers: { Accept: 'application/json' },
+            });
+            const latestData = (await latestRes.json().catch(() => null)) as {
+              entries?: PitCockpitJournalEntry[];
+            } | null;
+            const matched = (latestData?.entries || []).find(
+              (item) => item.symbol === sym && item.trade_date === payload.trade_date,
+            );
+            createdEntryId = matched?.entry_id || latestData?.entries?.[0]?.entry_id || '';
+          } catch {
+            // Fall back to existing prop entries if available.
+            const fallback = (journal?.entries || []).find(
+              (item) => item.symbol === sym && item.trade_date === payload.trade_date,
+            );
+            createdEntryId = fallback?.entry_id || '';
+          }
+        }
+        if (createdEntryId) {
+          try {
+            const linkRes = await fetch(withCockpitBase('/api/research/logic/cockpit-links'), {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Research-User-Action': '?1',
+              },
+              body: JSON.stringify({
+                entry_id: createdEntryId,
+                symbol: sym,
+                entity_id: selectedEntity.id,
+                ...(selectedEntity.primary_theme_slug
+                  ? { theme_slug: selectedEntity.primary_theme_slug }
+                  : {}),
+              }),
+            });
+            if (linkRes.ok) {
+              onRefresh();
+            } else {
+              notifyToast('交易已入账，但逻辑档案关联未能保存', { tone: 'warning' });
+            }
+          } catch {
+            notifyToast('交易已入账，但逻辑档案关联未能保存', { tone: 'warning' });
+          }
+        }
+      }
       setSymbolInput('');
       setPlannedInput('');
       setFillInput('');
       setStopInput('');
       setTargetInput('');
       setSizeInput('');
+      setLogicEntityId('');
       setNotesInput('');
       notifyToast('已记录投研持仓决策与止损位', { tone: 'success' });
     } catch (err: any) {
       const msg = String(err?.message || '记录失败，请检查输入参数');
       setFormError(msg);
+    }
+  };
+
+  const handleRecomputeAttribution = async () => {
+    if (recomputingAttribution || typeof fetch !== 'function') return;
+    setRecomputingAttribution(true);
+    try {
+      const res = await fetch(withCockpitBase('/api/research/logic/attribution/recompute'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok) {
+        const msg = String(
+          (data?.detail as Record<string, unknown> | undefined)?.message ||
+            data?.detail ||
+            data?.message ||
+            `重算归因失败 (HTTP ${res.status})`,
+        );
+        notifyToast(msg, { tone: 'error' });
+        return;
+      }
+      const updatedCount =
+        typeof data?.updated_links_count === 'number'
+          ? data.updated_links_count
+          : typeof data?.updated_links === 'number'
+            ? data.updated_links
+            : typeof data?.recomputed === 'number'
+              ? data.recomputed
+              : null;
+      notifyToast(
+        updatedCount !== null
+          ? `已完成 Beta/Alpha 归因重算（更新 ${updatedCount} 条）`
+          : '已完成 Beta/Alpha 归因重算',
+        { tone: 'success' },
+      );
+      onRefresh();
+    } catch (err: any) {
+      notifyToast(String(err?.message || '重算归因失败'), { tone: 'error' });
+    } finally {
+      setRecomputingAttribution(false);
     }
   };
 
@@ -360,28 +548,88 @@ export function PitCockpitWorkspace({
           </div>
         ),
         dist: <span className={distClass}>{fmtPct(dist)}</span>,
-        perf: (
-          <div className="rwb-cockpit-num">
-            <span>{fmtPct(entry.subsequent_ret_5d_pct)} / {fmtPct(entry.subsequent_ret_20d_pct)}</span>
-            {entry.realized_pnl_pct !== null && entry.realized_pnl_pct !== undefined ? (
-              <div className={pctToneClass(entry.realized_pnl_pct)}>实现 {fmtPct(entry.realized_pnl_pct)}</div>
-            ) : null}
-          </div>
-        ),
-        discipline: (
-          <div className="rwb-cockpit-pill-list">
-            {entry.veto_triggered_at_entry ? (
-              <Badge tone="danger" size="sm">触发排雷一票否决</Badge>
-            ) : null}
-            {!entry.discipline_clean ? (
-              <Badge tone="warning" size="sm" data-tooltip={entry.discipline_violations.join('；')}>
-                纪律告警 ({entry.discipline_violations.length})
-              </Badge>
-            ) : (
-              <Badge tone="success" size="sm">纪律合规</Badge>
-            )}
-          </div>
-        ),
+        perf: (() => {
+          const ba = entry.beta_alpha;
+          const hasBetaAlpha = Boolean(
+            ba &&
+              (typeof ba.sector_beta_pct === 'number' ||
+                typeof ba.alpha_return_pct === 'number' ||
+                typeof ba.stock_return_pct === 'number'),
+          );
+          const baTooltip = hasBetaAlpha
+            ? `个股收益 ${fmtPct(ba?.stock_return_pct, 2)} · 行业 Beta ${fmtPct(ba?.sector_beta_pct, 2)} · 超额 Alpha ${fmtPct(ba?.alpha_return_pct, 2)}`
+            : undefined;
+          return (
+            <div className="rwb-cockpit-num">
+              <span>{fmtPct(entry.subsequent_ret_5d_pct)} / {fmtPct(entry.subsequent_ret_20d_pct)}</span>
+              {entry.realized_pnl_pct !== null && entry.realized_pnl_pct !== undefined ? (
+                <div className={pctToneClass(entry.realized_pnl_pct)}>实现 {fmtPct(entry.realized_pnl_pct)}</div>
+              ) : null}
+              {hasBetaAlpha ? (
+                <div
+                  className="rwb-cockpit-beta-alpha rwb-cockpit-num"
+                  data-cockpit-beta-alpha=""
+                  data-tooltip={baTooltip}
+                >
+                  <span>β {fmtPct(ba?.sector_beta_pct, 1)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className={pctToneClass(ba?.alpha_return_pct)}>
+                    α {fmtPct(ba?.alpha_return_pct, 1)}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          );
+        })(),
+        discipline: (() => {
+          const alert = entry.logic_alert;
+          const alertHref = sanitizeHref(
+            alert?.href ||
+              (alert?.entity_id
+                ? `#/frameworks/entities/${encodeURIComponent(alert.entity_id)}`
+                : undefined),
+          );
+          const alertTooltip = alert?.reasons?.length
+            ? alert.reasons.join('；')
+            : alert?.label || undefined;
+          return (
+            <div className="rwb-cockpit-pill-list">
+              {alert ? (
+                alertHref ? (
+                  <a
+                    className="rwb-cockpit-logic-alert-link"
+                    href={alertHref}
+                    data-logic-alert-link=""
+                    data-tooltip={alertTooltip}
+                  >
+                    <Badge tone={logicAlertTone(alert.tone)} size="sm" data-logic-alert={alert.tone}>
+                      {alert.label}
+                    </Badge>
+                  </a>
+                ) : (
+                  <Badge
+                    tone={logicAlertTone(alert.tone)}
+                    size="sm"
+                    data-logic-alert={alert.tone}
+                    data-tooltip={alertTooltip}
+                  >
+                    {alert.label}
+                  </Badge>
+                )
+              ) : null}
+              {entry.veto_triggered_at_entry ? (
+                <Badge tone="danger" size="sm">触发排雷一票否决</Badge>
+              ) : null}
+              {!entry.discipline_clean ? (
+                <Badge tone="warning" size="sm" data-tooltip={entry.discipline_violations.join('；')}>
+                  纪律告警 ({entry.discipline_violations.length})
+                </Badge>
+              ) : (
+                <Badge tone="success" size="sm">纪律合规</Badge>
+              )}
+            </div>
+          );
+        })(),
         ops: (
           <div className="rwb-cockpit-journal-actions">
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => openEditor(entry)}>
@@ -725,6 +973,19 @@ export function PitCockpitWorkspace({
           <GlassCard
             title="4. 个人持仓与盘中止损账本"
             subtitle="记录建仓价、计划价、盘中止损线与七维/排雷纪律校验；写入均经 X-Research-User-Action 与文件锁保护"
+            actions={
+              <Button
+                variant="ghost"
+                size="sm"
+                data-cockpit-recompute-attribution=""
+                pending={recomputingAttribution}
+                disabled={busy || recomputingAttribution}
+                onClick={() => { void handleRecomputeAttribution(); }}
+              >
+                <ShellIcon name="refresh" />
+                <span>重算归因</span>
+              </Button>
+            }
           >
             <div className="rwb-cockpit-kpi-grid" style={{ marginBottom: 'var(--space-4)' }}>
               <div className="rwb-cockpit-kpi-tile">
@@ -888,6 +1149,24 @@ export function PitCockpitWorkspace({
                     value={frameworkInput}
                     onChange={(e) => setFrameworkInput(e.target.value)}
                   />
+                )}
+              </Field>
+              <Field label="关联逻辑档案">
+                {(attrs) => (
+                  <Select
+                    {...attrs}
+                    aria-label="关联逻辑档案"
+                    data-cockpit-logic-entity-select=""
+                    value={logicEntityId}
+                    onChange={(e) => setLogicEntityId(e.target.value)}
+                  >
+                    <option value="">不关联逻辑档案（可选）</option>
+                    {logicEntities.map((ent) => (
+                      <option key={ent.id} value={ent.id}>
+                        {ent.name}{ent.symbol ? ` (${ent.symbol})` : ''}
+                      </option>
+                    ))}
+                  </Select>
                 )}
               </Field>
               <Field label="逻辑摘要 / 备忘" className="rwb-cockpit-form-span-full">

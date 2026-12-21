@@ -14,8 +14,10 @@ from core.observability import get_logger
 from ..store import StoreError
 from .intake_parser import MAX_ZIP_TOTAL_BYTES
 from .models import (
+    AttributionRecomputeRequest,
     ClaimCreate,
     ClaimPatch,
+    CockpitLinkCreate,
     EntityCreate,
     EntityPatch,
     EventWindowCreate,
@@ -23,6 +25,8 @@ from .models import (
     ForensicScanRequest,
     HarnessApplyRequest,
     IntakeCommitRequest,
+    RadarRefreshRequest,
+    ReportDraftHandoffRequest,
     ResonanceUpdate,
     ThemeCreate,
     ThemePatch,
@@ -318,3 +322,72 @@ async def update_event(
 ):
     _require_user_action(x_research_user_action)
     return _svc(request).update_event(event_id, body)
+
+
+# ---------- Phase 2: 4-Source Consensus Migration Radar ----------
+
+
+@router.get("/radar")
+async def get_radar(
+    request: Request,
+    refresh: bool = Query(default=False),
+):
+    return _svc(request).get_radar(refresh=refresh)
+
+
+@router.post("/radar/refresh")
+async def refresh_radar(
+    request: Request,
+    body: RadarRefreshRequest | None = None,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+):
+    _require_user_action(x_research_user_action)
+    return _svc(request).refresh_radar(body)
+
+
+# ---------- Phase 2: Cockpit Links & Beta/Alpha Attribution ----------
+
+
+@router.get("/cockpit-links")
+async def list_cockpit_links(
+    request: Request,
+    symbol: str | None = Query(default=None),
+    entity_id: str | None = Query(default=None),
+    theme_slug: str | None = Query(default=None),
+):
+    return _svc(request).list_cockpit_links(
+        symbol=symbol, entity_id=entity_id, theme_slug=theme_slug
+    )
+
+
+@router.post("/cockpit-links", status_code=201)
+async def upsert_cockpit_link(
+    body: CockpitLinkCreate,
+    request: Request,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+):
+    _require_user_action(x_research_user_action)
+    return _svc(request).upsert_cockpit_link(body)
+
+
+@router.post("/attribution/recompute")
+async def recompute_attribution(
+    request: Request,
+    body: AttributionRecomputeRequest | None = None,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+):
+    _require_user_action(x_research_user_action)
+    return _svc(request).recompute_attribution(body)
+
+
+# ---------- Phase 2: Report Draft Handoff ----------
+
+
+@router.post("/handoff/report-draft", status_code=201)
+async def handoff_report_draft(
+    body: ReportDraftHandoffRequest,
+    request: Request,
+    x_research_user_action: str | None = Header(default=None, alias="X-Research-User-Action"),
+):
+    _require_user_action(x_research_user_action)
+    return _svc(request).build_report_draft_handoff(body)

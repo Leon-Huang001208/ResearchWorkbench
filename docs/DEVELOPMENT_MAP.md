@@ -1,10 +1,10 @@
 # Research Workbench Development Map
 
-## Logic OS Phase 1 与全站边界归位（2026-12-21）
+## Logic OS Phase 1/2 与全站边界归位（2026-12-21）
 
-- 后端域包：`app/research_web/logic/{models,storage,pit_bridge,intake_parser,intake_engine,service,routes}.py`（六表 SQLite、Stage A 安全文档解析、Stage B 趋势/连乘剥离 + L0 撞库 + 假低估跨版本 Diff + 跨源冲突检测、全球锚/PIT 三层降级及 `/api/research/logic/*` 路由），单点挂接于 `service.py`、`main.py` 与 `asset_routes.py`（`enrich_pit_insights`）。
-- 前端工作区与导航：`app/research_web/ui_frontend/src/{logic-types.ts,logic-api.ts,LogicWorkspace.tsx,LogicPulseView.tsx,LogicThemesView.tsx,LogicEntitiesView.tsx,LogicIntakeDrawer.tsx,styles/logic-os.css}`、`StockResonancePanel.tsx`（双向 `PUT .../resonance` + `wiki_era_slot`）、`HarnessBridgeWidget.tsx`（三套买方投委会预设），以及 `PrimaryRail.tsx`/`Topbar.tsx`/`SecondarySidebar.tsx`/`page-guide-catalog.ts`/`entry.tsx`/`workbench.tsx` 与 `app/research_web/ui/{core,app,shell-bridge,market-hub,module-navigation,navigation-catalog,dossier-methods,pack-ui}.mjs`（市场 3 项、逻辑 3 项、策略 6 项与旧链重定向）。
-- 配套回归与 CI 登记：`tests/research_web/test_logic_os_backend.py`（已登记 `scripts/select_ci_pytest_shard.py`、`scripts/ci_scope.py`、`scripts/ci_pytest_weights.json`）、`tests/javascript/research_web_logic_os.test.mjs` 与更新后的导航/指挥舱 JS 合同测试。
+- 后端域包：`app/research_web/logic/{models,storage,pit_bridge,intake_parser,intake_engine,radar_engine,attribution_engine,service,routes}.py`（八表 SQLite、Stage A/B 投料与 L0 撞库、四源共识迁移雷达 `/radar` & `/radar/refresh`、持仓链路与 Beta/Alpha 归因 `/cockpit-links` & `/attribution/recompute`、报告草稿流转 `/handoff/report-draft` 与反向 `linked_reports`），单点挂接于 `service.py`、`main.py`、`asset_routes.py`（`enrich_pit_insights`）与 `pit_cockpit_routes.py`（`enrich_cockpit_journal`）。
+- 前端工作区与跨模块闭环：`app/research_web/ui_frontend/src/{logic-types.ts,logic-api.ts,LogicWorkspace.tsx,LogicPulseView.tsx,LogicRadarPanel.tsx,LogicThemesView.tsx,LogicEntitiesView.tsx,LogicIntakeDrawer.tsx,styles/logic-os.css}`、`StockResonancePanel.tsx`、`HarnessBridgeWidget.tsx`、`IntelWorkspace.tsx`（`送入逻辑拆解` -> `rwb.logic.intake_handoff.v1`）、`PitCockpitWorkspace.tsx`/`styles/pit-cockpit.css`（逻辑档案绑定、BG-3 告警徽章、Beta/Alpha 拆解与重算归因）与 `ReportsWorkspace.tsx`（`rwb.reports.logic_draft_handoff.v1` 草稿横幅与预览），以及全站导航 3/3/6 归位与旧链重定向。
+- 配套回归与 CI 登记：`tests/research_web/test_logic_os_backend.py`、`tests/research_web/test_logic_os_phase2.py`（均登记于 `select_ci_pytest_shard.py` 327 项、`ci_scope.py`、`ci_pytest_weights.json`）、`tests/javascript/research_web_logic_os.test.mjs`、`tests/javascript/research_web_logic_os_phase2.test.mjs` 与导航/指挥舱合同测试。
 
 ## 商品现货、期货主力、可转债与资产页分类收口（2026-12-19）
 

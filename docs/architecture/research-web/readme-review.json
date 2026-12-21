@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Logic OS Phase 1 (app/research_web/logic/ + LogicWorkspace React views + 3-stage intake/L0 crosscheck engine + bidirectional StockResonancePanel sync + Harness committee presets) and lightweight site navigation realignment (market 3 items, logic 3 items, simulation 6 items with legacy redirects); root README unchanged.",
+  "summary": "Deliver Logic OS Phase 2 (4-source consensus migration radar, Beta/Alpha attribution & source credit flywheel, PitCockpit logic alerts, Intel->Logic intake handoff, and Logic->Reports draft handoff with reverse linked reports); root README unchanged.",
   "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }

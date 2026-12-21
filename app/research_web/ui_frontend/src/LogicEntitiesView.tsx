@@ -19,12 +19,15 @@ import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-
 import {
   createLogicClaim,
   createLogicEntity,
+  createLogicReportDraft,
   dispatchHarnessCommittee,
   fetchLogicEntities,
   fetchLogicEntityDetail,
   fmtNumber,
   fmtSignedPct,
+  recomputeLogicAttribution,
   runEntityForensicScan,
+  saveLogicReportDraftHandoff,
   updateEntityResonance,
   updateLogicClaim,
   updateLogicEntity,
@@ -37,6 +40,7 @@ import {
   LIFECYCLE_STAGE_META,
   RESONANCE_DIMENSIONS,
   RESONANCE_STANCE_META,
+  SOURCE_TYPE_LABELS,
   STANCE_META,
   VERDICT_TIER_META,
   type BetaAlphaRule,
@@ -145,6 +149,10 @@ export function LogicEntitiesView({
   const [claimDeadline, setClaimDeadline] = useState('');
   const [claimSource, setClaimSource] = useState('');
   const [submittingClaim, setSubmittingClaim] = useState(false);
+
+  // Report draft handoff & attribution recompute
+  const [creatingDraft, setCreatingDraft] = useState(false);
+  const [recomputingAttr, setRecomputingAttr] = useState(false);
 
   useEffect(() => {
     setActiveTab(resolvedTab);
@@ -468,6 +476,41 @@ export function LogicEntitiesView({
     }
   };
 
+  const handleHandoffReportDraft = async () => {
+    if (!detail) return;
+    setCreatingDraft(true);
+    try {
+      const draft = await createLogicReportDraft({
+        target_kind: 'entity',
+        target_id: detail.entity.id,
+      });
+      saveLogicReportDraftHandoff(draft);
+      notifyToast(`已生成标的草稿《${draft.title}》，正在移交报告中心`, { tone: 'success' });
+      onNavigate('#/reports?from=logic');
+    } catch (err: unknown) {
+      notifyToast(err instanceof Error ? err.message : '生成报告草稿失败', { tone: 'error' });
+    } finally {
+      setCreatingDraft(false);
+    }
+  };
+
+  const handleRecomputeAttribution = async () => {
+    if (!detail) return;
+    setRecomputingAttr(true);
+    try {
+      const res = await recomputeLogicAttribution();
+      notifyToast(
+        `归因重算完成：更新 ${res.links_updated} 条持仓链路与 ${res.sources_updated} 个信源信用`,
+        { tone: 'success' },
+      );
+      await loadDetail(detail.entity.id, undefined, true);
+    } catch (err: unknown) {
+      notifyToast(err instanceof Error ? err.message : '归因重算失败', { tone: 'error' });
+    } finally {
+      setRecomputingAttr(false);
+    }
+  };
+
   const dispatchEntityCommittee = (preset: 'value-defense' | 'growth-trading') => {
     if (!detail) return;
     const ent = detail.entity;
@@ -533,30 +576,63 @@ export function LogicEntitiesView({
 
     const sourceCols: DataTableColumn[] = [
       { key: 'name', label: '信源 / 团队', align: 'left' },
+      { key: 'type', label: '类型', align: 'left' },
       { key: 'tier', label: '默认等级', align: 'left' },
       { key: 'intakes', label: '投料次', align: 'right' },
-      { key: 'mismatch', label: 'L0 偏差', align: 'right' },
+      { key: 'mismatch', label: 'L0 注水', align: 'right' },
       { key: 'record', label: '兑现 / 证伪', align: 'right' },
+      { key: 'alpha', label: '60D 相对主线 Alpha', align: 'right' },
     ];
 
-    const sourceRows: DataTableRow[] = (detail.sources || []).map((src) => ({
-      id: src.id,
-      cells: {
-        name: <strong>{src.name}</strong>,
-        tier: <Badge tone={EVIDENCE_TIER_META[src.default_tier]?.tone || 'neutral'} size="sm">{src.default_tier}</Badge>,
-        intakes: <span className="rwb-logic-num">{src.total_intakes}</span>,
-        mismatch: (
-          <span className={`rwb-logic-num ${src.l0_mismatch_count > 0 ? 'rwb-logic-danger' : ''}`}>
-            {src.l0_mismatch_count}
-          </span>
-        ),
-        record: (
-          <span className="rwb-logic-num">
-            {src.claims_supported} / {src.claims_refuted}
-          </span>
-        ),
-      },
-    }));
+    const sourceRows: DataTableRow[] = (detail.sources || []).map((src) => {
+      const decided = src.claims_supported + src.claims_refuted;
+      const winRate =
+        typeof src.win_rate_pct === 'number'
+          ? src.win_rate_pct
+          : decided > 0
+            ? (src.claims_supported / decided) * 100
+            : null;
+      const alphaVal = src.avg_alpha_60d_pct;
+      return {
+        id: src.id,
+        cells: {
+          name: <strong>{src.name}</strong>,
+          type: (
+            <Badge tone="neutral" size="sm">
+              {SOURCE_TYPE_LABELS[src.source_type] || src.source_type || '未分类'}
+            </Badge>
+          ),
+          tier: <Badge tone={EVIDENCE_TIER_META[src.default_tier]?.tone || 'neutral'} size="sm">{src.default_tier}</Badge>,
+          intakes: <span className="rwb-logic-num">{src.total_intakes}</span>,
+          mismatch: (
+            <span className={`rwb-logic-num ${src.l0_mismatch_count > 0 ? 'rwb-logic-danger' : ''}`}>
+              {src.l0_mismatch_count}
+            </span>
+          ),
+          record: (
+            <span className="rwb-logic-num">
+              {src.claims_supported} / {src.claims_refuted}
+              {winRate !== null ? ` (${winRate.toFixed(0)}%)` : ''}
+            </span>
+          ),
+          alpha: (
+            <span
+              className={`rwb-logic-num ${
+                typeof alphaVal === 'number'
+                  ? alphaVal > 0
+                    ? 'rwb-logic-up'
+                    : alphaVal < 0
+                      ? 'rwb-logic-down'
+                      : ''
+                  : 'rwb-logic-muted'
+              }`}
+            >
+              {fmtSignedPct(alphaVal)}
+            </span>
+          ),
+        },
+      };
+    });
 
     return (
       <div className="rwb-logic-section-stack" data-logic-entity-detail={ent.symbol}>
@@ -615,6 +691,16 @@ export function LogicEntitiesView({
                 <option key={k} value={k}>{VERDICT_TIER_META[k].label}</option>
               ))}
             </Select>
+            <Button
+              variant="secondary"
+              size="sm"
+              pending={creatingDraft}
+              data-logic-handoff-report="entity"
+              onClick={() => { void handleHandoffReportDraft(); }}
+            >
+              <ShellIcon name="document" className="ui-icon" />
+              转报告草稿
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => dispatchEntityCommittee('value-defense')}>
               <ShellIcon name="shield" className="ui-icon" />
               价值防错/红队
@@ -1223,9 +1309,115 @@ export function LogicEntitiesView({
             {
               value: 'evidence',
               label: '证据与信源信用',
-              badge: detail.intakes?.length || 0,
+              badge: (detail.intakes?.length || 0) + (detail.linked_reports?.length || 0),
               panel: (
                 <div className="rwb-logic-section-stack" style={{ paddingTop: 'var(--space-3)' }}>
+                  {/* Beta / Alpha Attribution Summary when present */}
+                  {(detail.attribution_summary || (detail.journal_links && detail.journal_links.length > 0)) ? (
+                    <section className="rwb-logic-kpi-strip" aria-label="标的 Beta/Alpha 归因汇总">
+                      <div className="rwb-logic-kpi-item">
+                        <span className="rwb-logic-kpi-label">绑定持仓复盘</span>
+                        <span className="rwb-logic-kpi-value rwb-logic-num">
+                          {detail.attribution_summary?.linked_count ?? detail.journal_links?.length ?? 0}
+                        </span>
+                        <span className="rwb-logic-kpi-meta">与指挥舱账本联动</span>
+                      </div>
+                      <div className="rwb-logic-kpi-item">
+                        <span className="rwb-logic-kpi-label">平均个股收益</span>
+                        <span
+                          className={`rwb-logic-kpi-value rwb-logic-num ${
+                            (detail.attribution_summary?.avg_stock_return_pct ?? 0) > 0
+                              ? 'rwb-logic-up'
+                              : (detail.attribution_summary?.avg_stock_return_pct ?? 0) < 0
+                                ? 'rwb-logic-down'
+                                : ''
+                          }`}
+                        >
+                          {fmtSignedPct(detail.attribution_summary?.avg_stock_return_pct)}
+                        </span>
+                      </div>
+                      <div className="rwb-logic-kpi-item">
+                        <span className="rwb-logic-kpi-label">同期板块 Beta</span>
+                        <span className="rwb-logic-kpi-value rwb-logic-num">
+                          {fmtSignedPct(detail.attribution_summary?.avg_sector_beta_pct)}
+                        </span>
+                      </div>
+                      <div className="rwb-logic-kpi-item">
+                        <span className="rwb-logic-kpi-label">剥离后纯粹 Alpha</span>
+                        <span
+                          className={`rwb-logic-kpi-value rwb-logic-num ${
+                            (detail.attribution_summary?.avg_alpha_return_pct ?? 0) > 0
+                              ? 'rwb-logic-up'
+                              : (detail.attribution_summary?.avg_alpha_return_pct ?? 0) < 0
+                                ? 'rwb-logic-down'
+                                : ''
+                          }`}
+                        >
+                          {fmtSignedPct(detail.attribution_summary?.avg_alpha_return_pct)}
+                        </span>
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {/* Linked Reports reverse links */}
+                  <div data-logic-linked-reports="entity">
+                    <div className="rwb-logic-section-head">
+                      <h3>关联研究报告</h3>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        pending={creatingDraft}
+                        onClick={() => { void handleHandoffReportDraft(); }}
+                      >
+                        <ShellIcon name="document" className="ui-icon" />
+                        转报告草稿
+                      </Button>
+                    </div>
+                    {(detail.linked_reports || []).length === 0 ? (
+                      <p className="rwb-logic-row-desc">
+                        暂无已生成的关联研究报告，点击「转报告草稿」可自动汇总排雷、假设与红队追问并移交报告中心。
+                      </p>
+                    ) : (
+                      <div className="rwb-logic-list">
+                        {(detail.linked_reports || []).map((rep) => (
+                          <div key={rep.id} className="rwb-logic-row">
+                            <div className="rwb-logic-row-main">
+                              <div className="rwb-logic-row-head">
+                                {rep.report_type ? (
+                                  <Badge tone="neutral" size="sm">{rep.report_type}</Badge>
+                                ) : null}
+                                {rep.status ? (
+                                  <Badge tone="info" size="sm">{rep.status}</Badge>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="rwb-logic-link-btn"
+                                  onClick={() => onNavigate(rep.href || '#/reports')}
+                                >
+                                  {rep.title}
+                                </button>
+                              </div>
+                              {rep.summary ? <p className="rwb-logic-row-desc">{rep.summary}</p> : null}
+                              <div className="rwb-logic-row-meta">
+                                <span className="rwb-logic-num">
+                                  {(rep.updated_at || rep.created_at || '').slice(0, 10) || '--'}
+                                </span>
+                              </div>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onNavigate(rep.href || '#/reports')}
+                            >
+                              <ShellIcon name="externalLink" className="ui-icon" />
+                              打开报告
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div>
                     <div className="rwb-logic-section-head">
                       <h3>历史拆解文档与 L0 撞库记录</h3>
@@ -1263,7 +1455,16 @@ export function LogicEntitiesView({
 
                   <div>
                     <div className="rwb-logic-section-head">
-                      <h3>关联信源历史兑现信用</h3>
+                      <h3>关联信源历史兑现信用与 Beta/Alpha 归因</h3>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        pending={recomputingAttr}
+                        onClick={() => { void handleRecomputeAttribution(); }}
+                      >
+                        <ShellIcon name="refresh" className="ui-icon" />
+                        重算归因
+                      </Button>
                     </div>
                     <DataTable
                       ariaLabel="信源信用账本"
@@ -1271,7 +1472,7 @@ export function LogicEntitiesView({
                       rows={sourceRows}
                       dense
                       emptyTitle="暂无关联信源信用记录"
-                      emptyText="随着投料拆解与命题裁决持续沉淀，系统将自动统计各团队的 L0 偏差与兑现率。"
+                      emptyText="随着投料拆解与命题裁决持续沉淀，系统将自动统计各团队的 L0 偏差、兑现率与 60D 相对主线 Alpha。"
                     />
                   </div>
                 </div>

@@ -197,6 +197,32 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_logic_events_date ON logic_event_windows(event_date, status)",
+    """
+    CREATE TABLE IF NOT EXISTS logic_radar_snapshots (
+        id           TEXT PRIMARY KEY,
+        computed_at  TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_logic_radar_computed ON logic_radar_snapshots(computed_at DESC)",
+    """
+    CREATE TABLE IF NOT EXISTS logic_journal_links (
+        entry_id         TEXT PRIMARY KEY,
+        symbol           TEXT NOT NULL,
+        theme_slug       TEXT,
+        entity_id        TEXT,
+        claim_id         TEXT,
+        source_id        TEXT,
+        stock_return_pct REAL,
+        sector_beta_pct  REAL,
+        alpha_return_pct REAL,
+        computed_at      TEXT,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_logic_journal_links_symbol ON logic_journal_links(symbol)",
+    "CREATE INDEX IF NOT EXISTS idx_logic_journal_links_entity ON logic_journal_links(entity_id)",
 )
 
 
@@ -885,6 +911,7 @@ class LogicStore:
             "claims_supported": supported,
             "claims_refuted": refuted,
             "hit_rate": round(supported / judged, 3) if judged > 0 else None,
+            "win_rate_pct": round(supported / judged * 100.0, 1) if judged > 0 else None,
             "avg_alpha_60d_pct": row["avg_alpha_60d_pct"],
             "notes": row["notes"],
             "created_at": row["created_at"],
@@ -2148,3 +2175,271 @@ class LogicStore:
                 "SELECT * FROM logic_event_windows WHERE id = ?", (event_id,)
             ).fetchone()
             return self._serialize_event(updated)
+
+    # ---------- Radar Snapshots ----------
+
+    def save_radar_snapshot(
+        self,
+        payload: dict[str, Any],
+        *,
+        computed_at: str | None = None,
+    ) -> dict[str, Any]:
+        ts = computed_at or utc_now_iso()
+        snap_id = f"rad_{uuid4().hex[:16]}"
+        to_store = {**payload, "snapshot_id": snap_id, "computed_at": ts}
+        with self.write_tx() as conn:
+            conn.execute(
+                """
+                INSERT INTO logic_radar_snapshots (id, computed_at, payload_json)
+                VALUES (?, ?, ?)
+                """,
+                (snap_id, ts, _dumps(to_store)),
+            )
+            # Keep at most 30 recent snapshots to keep WAL DB compact
+            conn.execute("""
+                DELETE FROM logic_radar_snapshots
+                WHERE id NOT IN (
+                    SELECT id FROM logic_radar_snapshots
+                    ORDER BY computed_at DESC, rowid DESC
+                    LIMIT 30
+                )
+                """)
+        return {"id": snap_id, "computed_at": ts, "payload": to_store}
+
+    def get_latest_radar_snapshot(self) -> dict[str, Any] | None:
+        with self.read_conn() as conn:
+            row = conn.execute("""
+                SELECT id, computed_at, payload_json
+                FROM logic_radar_snapshots
+                ORDER BY computed_at DESC, rowid DESC
+                LIMIT 1
+                """).fetchone()
+            if row is None:
+                return None
+            parsed = _loads(row["payload_json"], {})
+            if not isinstance(parsed, dict):
+                parsed = {}
+            parsed["snapshot_id"] = str(row["id"])
+            parsed["computed_at"] = str(row["computed_at"])
+            return {
+                "id": str(row["id"]),
+                "computed_at": str(row["computed_at"]),
+                "payload": parsed,
+            }
+
+    # ---------- Cockpit Journal Links & Attribution ----------
+
+    @staticmethod
+    def _serialize_journal_link(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "entry_id": row["entry_id"],
+            "symbol": row["symbol"],
+            "theme_slug": row["theme_slug"],
+            "entity_id": row["entity_id"],
+            "claim_id": row["claim_id"],
+            "source_id": row["source_id"],
+            "stock_return_pct": row["stock_return_pct"],
+            "sector_beta_pct": row["sector_beta_pct"],
+            "alpha_return_pct": row["alpha_return_pct"],
+            "computed_at": row["computed_at"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def upsert_journal_link(self, data: dict[str, Any]) -> dict[str, Any]:
+        now = utc_now_iso()
+        entry_id = str(data["entry_id"]).strip()
+        sym = normalize_logic_symbol(data["symbol"])
+        theme_slug = data.get("theme_slug")
+        entity_id = data.get("entity_id")
+        claim_id = data.get("claim_id")
+        source_id = data.get("source_id")
+        stock_ret = data.get("stock_return_pct")
+        sector_beta = data.get("sector_beta_pct")
+        alpha_ret = data.get("alpha_return_pct")
+        if alpha_ret is None and stock_ret is not None and sector_beta is not None:
+            alpha_ret = round(float(stock_ret) - float(sector_beta), 2)
+        computed_at = now if alpha_ret is not None else None
+
+        with self.write_tx() as conn:
+            if entity_id:
+                ent_row = self._find_entity_row(conn, entity_id)
+                if ent_row is not None:
+                    entity_id = str(ent_row["id"])
+                    if not theme_slug and ent_row["primary_theme_slug"]:
+                        theme_slug = str(ent_row["primary_theme_slug"])
+            else:
+                ent_row = conn.execute(
+                    "SELECT id, primary_theme_slug FROM logic_entities WHERE symbol = ?",
+                    (sym,),
+                ).fetchone()
+                if ent_row is not None:
+                    entity_id = str(ent_row["id"])
+                    if not theme_slug and ent_row["primary_theme_slug"]:
+                        theme_slug = str(ent_row["primary_theme_slug"])
+
+            if theme_slug:
+                t_ok = conn.execute(
+                    "SELECT 1 FROM logic_themes WHERE slug = ?", (theme_slug,)
+                ).fetchone()
+                if not t_ok:
+                    theme_slug = None
+
+            if claim_id and not source_id:
+                c_row = conn.execute(
+                    "SELECT source_id FROM logic_claims WHERE id = ?", (claim_id,)
+                ).fetchone()
+                if c_row and c_row["source_id"]:
+                    source_id = str(c_row["source_id"])
+
+            existing = conn.execute(
+                "SELECT * FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO logic_journal_links (
+                        entry_id, symbol, theme_slug, entity_id, claim_id, source_id,
+                        stock_return_pct, sector_beta_pct, alpha_return_pct,
+                        computed_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry_id,
+                        sym,
+                        theme_slug,
+                        entity_id,
+                        claim_id,
+                        source_id,
+                        stock_ret,
+                        sector_beta,
+                        alpha_ret,
+                        computed_at,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE logic_journal_links
+                    SET symbol = ?,
+                        theme_slug = ?,
+                        entity_id = ?,
+                        claim_id = ?,
+                        source_id = ?,
+                        stock_return_pct = COALESCE(?, stock_return_pct),
+                        sector_beta_pct = COALESCE(?, sector_beta_pct),
+                        alpha_return_pct = COALESCE(?, alpha_return_pct),
+                        computed_at = COALESCE(?, computed_at),
+                        updated_at = ?
+                    WHERE entry_id = ?
+                    """,
+                    (
+                        sym,
+                        theme_slug if theme_slug is not None else existing["theme_slug"],
+                        entity_id if entity_id is not None else existing["entity_id"],
+                        claim_id if claim_id is not None else existing["claim_id"],
+                        source_id if source_id is not None else existing["source_id"],
+                        stock_ret,
+                        sector_beta,
+                        alpha_ret,
+                        computed_at,
+                        now,
+                        entry_id,
+                    ),
+                )
+            row = conn.execute(
+                "SELECT * FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
+            ).fetchone()
+            return self._serialize_journal_link(row)
+
+    def list_journal_links(
+        self,
+        *,
+        symbol: str | None = None,
+        entity_id: str | None = None,
+        theme_slug: str | None = None,
+        entry_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        with self.read_conn() as conn:
+            clauses = ["1=1"]
+            params: list[Any] = []
+            if symbol:
+                clauses.append("symbol = ?")
+                params.append(normalize_logic_symbol(symbol))
+            if entity_id:
+                clauses.append("entity_id = ?")
+                params.append(entity_id)
+            if theme_slug:
+                clauses.append("theme_slug = ?")
+                params.append(theme_slug)
+            if entry_ids is not None:
+                if not entry_ids:
+                    return []
+                placeholders = ",".join("?" for _ in entry_ids)
+                clauses.append(f"entry_id IN ({placeholders})")
+                params.extend(entry_ids)
+            rows = conn.execute(
+                f"SELECT * FROM logic_journal_links WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC",
+                params,
+            ).fetchall()
+            return [self._serialize_journal_link(r) for r in rows]
+
+    def update_journal_link_attribution(
+        self,
+        entry_id: str,
+        *,
+        stock_return_pct: float | None,
+        sector_beta_pct: float | None,
+        alpha_return_pct: float | None,
+        computed_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        ts = computed_at or now
+        with self.write_tx() as conn:
+            row = conn.execute(
+                "SELECT entry_id FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """
+                UPDATE logic_journal_links
+                SET stock_return_pct = ?,
+                    sector_beta_pct = ?,
+                    alpha_return_pct = ?,
+                    computed_at = ?,
+                    updated_at = ?
+                WHERE entry_id = ?
+                """,
+                (stock_return_pct, sector_beta_pct, alpha_return_pct, ts, now, entry_id),
+            )
+            updated = conn.execute(
+                "SELECT * FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
+            ).fetchone()
+            return self._serialize_journal_link(updated)
+
+    def update_source_credit_metrics(
+        self,
+        source_id: str,
+        *,
+        avg_alpha_60d_pct: float | None = None,
+        claims_supported: int | None = None,
+        claims_refuted: int | None = None,
+    ) -> None:
+        now = utc_now_iso()
+        with self.write_tx() as conn:
+            set_clauses = ["avg_alpha_60d_pct = ?", "updated_at = ?"]
+            params: list[Any] = [avg_alpha_60d_pct, now]
+            if claims_supported is not None:
+                set_clauses.append("claims_supported = ?")
+                params.append(max(0, int(claims_supported)))
+            if claims_refuted is not None:
+                set_clauses.append("claims_refuted = ?")
+                params.append(max(0, int(claims_refuted)))
+            params.append(source_id)
+            conn.execute(
+                f"UPDATE logic_source_credits SET {', '.join(set_clauses)} WHERE id = ?",
+                params,
+            )

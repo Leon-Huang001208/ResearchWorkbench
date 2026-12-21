@@ -107,6 +107,7 @@ DEFAULTS: dict[str, str] = {
     "query:dry_run": "仅预演不写入（默认 true）",
     "query:enable": "确认后是否立即启用自动化（默认 false）",
     "query:end": "结束日期（含）",
+    "query:entity_id": "按逻辑标的实体 ID 筛选",
     "query:event_id": "按事件 ID 筛选",
     "query:feed_id": "发现信息流 ID",
     "query:format": "导出格式（默认 json）",

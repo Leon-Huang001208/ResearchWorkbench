@@ -242,6 +242,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "app/research_web/asset_research.py": ("tests/research_web/test_asset_research_workspace.py",),
     "app/research_web/pit_cockpit_routes.py": (
         "tests/research_web/test_v3_pit_cockpit_ui.py",
+        "tests/research_web/test_logic_os_phase2.py",
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_documentation.py",
         "tests/research_web/test_documentation_center.py",
@@ -477,14 +478,21 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "app/research_web/dossiers/",
-        ("test_dossier", "test_logic_os_backend.py", "test_model_provider_upgrade.py"),
+        (
+            "test_dossier",
+            "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
+            "test_model_provider_upgrade.py",
+        ),
     ),
     (
         "app/research_web/logic/",
         (
             "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
             "test_frameworks.py",
             "test_dossiers.py",
+            "test_v3_pit_cockpit_ui.py",
             "test_windows_fcntl_compat.py",
         ),
     ),
@@ -563,6 +571,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_frameworks.py",
             "test_fixture_credentials.py",
             "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
             "test_track_c_p2_skills_frameworks_models.py",
         ),
     ),
