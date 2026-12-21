@@ -1472,7 +1472,7 @@ get_bond_issuer_financials(
 | 工具 | 一句话用途 |
 | --- | --- |
 | `search_announcements` | 统一检索上市公司公告与披露正文：东财 disclosure_list 按 asset 和 page 查询，不可同时传 query、start_date 或 end_date。仅传关键词走知丘。知丘公告仅支持沪深 A 股代码，也可切换岗底斯公告。 |
-| `get_financial_news` | 获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。 |
+| `get_financial_news` | 获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。显式选择中国证券网可查本地历史新闻或快讯。 |
 | `get_intel_feed` | 读取 Golddata 情报雷达/事件/快讯流，以及知丘重要事件、早报、题材日报与市场热搜。 |
 | `search_research_reports` | 检索卖方研究报告：默认走知丘 184 家券商研报库（返回原版 PDF 编号），也支持岗底斯内资研报。 |
 | `read_research_report` | 精读研报：支持知丘正文详情、原版 PDF 下载、DocQA 智能问答与图表抽取，以及国金研报全文/外资摘要。 |
@@ -1553,14 +1553,17 @@ get_financial_news(
     request_id: str,
     query: str | None = None,
     asset: str | None = None,
-    source: Literal['auto', 'zhiqiu', 'golddata'] = 'auto',
+    channel: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    source: Literal['auto', 'zhiqiu', 'golddata', 'cnstock_news', 'cnstock_flash'] = 'auto',
     negative_only: bool = False,
     top_k: int | None = None,
     limit: int = 30,
 ) -> dict
 ```
 
-获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。显式选择中国证券网可查本地历史新闻或快讯。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_financial_news）
 
@@ -1568,8 +1571,11 @@ get_financial_news(
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
 | `query` | `string \| null` | 可选，默认 `None` | `str \| None` | `query` 查询参数。 |
-| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | 传沪深 A 股代码时读取 Golddata 个股关联资讯快照。 |
-| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'golddata']` | auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。 |
+| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | 中国证券网按沪深 A 股六位代码匹配标题和正文，其他来源走 Golddata。 |
+| `channel` | `string \| null` | 可选 | 1 至 64 字 | 中国证券网归档频道全名，例如公司。 |
+| `start_date` | `string \| null` | 可选 | YYYY-MM-DD 或 YYYYMMDD | 中国证券网归档起始日，含当日。 |
+| `end_date` | `string \| null` | 可选 | YYYY-MM-DD 或 YYYYMMDD | 中国证券网归档截止日，含当日。 |
+| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'golddata', 'cnstock_news', 'cnstock_flash']` | auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。中国证券网仅显式选源，无法与负面筛选组合。 |
 | `negative_only` | `boolean` | 可选，默认 `False` | `bool` | 仅筛选负面舆情（路由至知丘）。 |
 | `top_k` | `integer \| null` | 可选，默认 `None` | `int \| None` | `top_k` 查询参数。 |
 | `limit` | `integer` | 可选，默认 `30` | `int` | 返回条数（1–100）。 |
@@ -1582,6 +1588,9 @@ get_financial_news(
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
+| `channel` / `title` / `content` / `source_url` / `body_coverage` | `string` | 中国证券网 | 频道、标题、内容、原文链接和全文或预览标记。 |
+| `published_at` / `publication_label` / `ingested_at` / `date_basis` | `string 或 null` | 上海日期 | 缺少绝对发布时间时保留原标签，使用入库时间筛选。 |
+| `provider_metadata` | `object` | 中国证券网 | 采集状态、最近成功和尝试时间。结果为空只表示本地无匹配。 |
 
 #### 调用示例（get_financial_news）
 
@@ -1590,7 +1599,8 @@ get_financial_news(
   "name": "get_financial_news",
   "arguments": {
     "request_id": "fin-news-001",
-    "query": "半导体",
+    "source": "cnstock_news",
+    "channel": "公司",
     "limit": 20
   }
 }
@@ -1600,12 +1610,14 @@ get_financial_news(
 
 | 优先级 | 来源 ID | 凭据 / 依赖 | 覆盖范围 | 实际提供的字段 | 已知限制 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `cls` | 免凭据（`available`） | 当前仅财联社电报完成 DataHub 适配。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 1 | `cls` | 免凭据（`available`） | 财联社公开电报。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 2 | `ext_fed_text` | 免凭据（`available`） | 免密钥读取美联储 FOMC 声明、会议纪要、官员演讲及欧央行新闻稿 RSS/HTML。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 通过 Streamable HTTP MCP 访问港股、中债与可转债、期货与期权衍生品、财联社历史新闻、国内研报全文及外资研报摘要。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 4 | `ext_golddata` | 免凭据（`available`） | 按沪深 A 股代码查询当前关联资讯 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 5 | `ext_rss_feeds` | 免凭据（`available`） | 收编受白名单 HTTPS 主机约束的公开财经/央行 RSS 订阅流至 DataHub。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `zhiqiu_wechat` | 需配置凭据（`credential_required`，`account`） | 已接入投研公众号检索与全文、财经快讯、财经新闻、重要舆情/负面排雷、事件预警、交易所互动易问答、焦点资讯及全站热搜；共享知丘多账号池轮动。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 7 | `cnstock_news` | 免凭据，需本机归档 | 中国证券网历史新闻 | 标题、正文或摘要、频道、时间及链接 | 仅显式选源，非实时。 |
+| 8 | `cnstock_flash` | 免凭据，需本机归档 | 快讯、快讯·公司、盯盘 | 同上 | 仅显式选源，允许空快照。 |
 
 ---
 
