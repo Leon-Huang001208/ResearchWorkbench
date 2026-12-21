@@ -92,3 +92,15 @@ test('only IDs in this turn, edition and persona match, never a merged range or 
     assert.match(citationNote(person, sent, original), /未核实/);
   }
 });
+
+test('the isolated shell rejects a foreign runtime module before loading the API', async t => {
+  const originalWindow = globalThis.window;
+  const originalBase = globalThis.__RWB_BASE_PATH__;
+  t.after(() => {
+    globalThis.window = originalWindow;
+    globalThis.__RWB_BASE_PATH__ = originalBase;
+  });
+  globalThis.window = { location: { origin: 'https://workbench.invalid' } };
+  globalThis.__RWB_BASE_PATH__ = '//foreign.invalid';
+  await assert.rejects(api.capabilities(), /站内会话地址无效/);
+});

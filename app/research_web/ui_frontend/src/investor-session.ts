@@ -1,7 +1,3 @@
-// The shell and the skills bridge share this authenticated, same-origin client.
-// @ts-expect-error The existing browser client is plain JavaScript.
-import { createAPI, safeLog } from '../../ui/core.mjs';
-
 export type Investor = { id: string; name: string; version: number; category: string; description: string };
 type Row = Investor & {
   builtin: boolean;
@@ -15,7 +11,7 @@ export type Conversation = HistoryRow & {
   messages: { role: string; text: string }[];
 };
 type Source = Binding & { instructions: string; files: { path: string; content?: string }[] };
-export const api: {
+type InvestorAPI = {
   capabilities(): Promise<{ items: Row[] }>;
   capabilityVersion(id: string, version: number): Promise<Source>;
   sessions(): Promise<{ items: HistoryRow[] }>;
@@ -23,10 +19,34 @@ export const api: {
   message(id: string, body: { text: string; capability_id: string; capability_version: number }, key: string): Promise<{ accepted: boolean }>;
   detail(id: string): Promise<Conversation>;
   cancel(id: string): Promise<unknown>;
-} = createAPI();
+};
+
+// setup_web builds ui_frontend in isolation. Load the same browser module as
+// app.mjs at runtime, preserving the server's mount prefix and auth handling.
+let client: InvestorAPI | undefined;
+let safeLog: ((event: string) => void) | undefined;
+async function getClient(): Promise<InvestorAPI> {
+  if (client) return client;
+  const base = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+  const url = new URL(base + '/static/core.mjs', window.location.origin);
+  if (url.origin !== window.location.origin) throw new Error('站内会话地址无效');
+  const core = await import(/* @vite-ignore */ url.href);
+  safeLog = core.safeLog;
+  return client ??= core.createAPI();
+}
+
+export const api: InvestorAPI = {
+  capabilities: async () => (await getClient()).capabilities(),
+  capabilityVersion: async (id, version) => (await getClient()).capabilityVersion(id, version),
+  sessions: async () => (await getClient()).sessions(),
+  create: async body => (await getClient()).create(body),
+  message: async (id, body, key) => (await getClient()).message(id, body, key),
+  detail: async id => (await getClient()).detail(id),
+  cancel: async id => (await getClient()).cancel(id),
+};
 
 export function failure(error: unknown) {
-  safeLog('investor_session_failed');
+  safeLog?.('investor_session_failed');
   return error instanceof Error ? error.message : '请求失败，请核对会话状态';
 }
 

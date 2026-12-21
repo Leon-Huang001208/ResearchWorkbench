@@ -1,24 +1,24 @@
 .rwb-investor, .rwb-investor section {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   align-content: start;
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.6;
 }
 .rwb-investor .rwb-action-row, .rwb-investor-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .rwb-investor .rwb-action-row > small { margin-right: auto; }
 .rwb-investor .rwb-select { width: auto; max-width: 100%; }
 .rwb-investor textarea {
   width: 100%;
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--text) 4.8%, transparent);
@@ -28,18 +28,18 @@
 }
 .rwb-investor-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 304px), 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space-6);
 }
-.rwb-investor section { border-top: 1px solid var(--line); padding-top: 12px; }
-.rwb-investor p, .rwb-investor small { margin: 0; color: var(--muted); font-size: 13px; }
+.rwb-investor section { border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.rwb-investor p, .rwb-investor small { margin: 0; color: var(--muted); font-size: var(--text-md); }
 .rwb-investor [role="alert"] { color: var(--danger); }
-.rwb-investor summary { cursor: pointer; padding-block: 4px; font-weight: 600; }
+.rwb-investor summary { cursor: pointer; padding-block: var(--space-1); font-weight: 600; }
 .rwb-investor-text { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
-.rwb-investor details .rwb-investor-text { font-size: 13px; padding-block: 8px; }
+.rwb-investor details .rwb-investor-text { font-size: var(--text-md); padding-block: var(--space-2); }
 .rwb-investor details .rwb-investor-text { white-space: normal; }
-.rwb-investor .rwb-skill-guide-list { padding-inline-start: 20px; }
-.rwb-investor .rwb-skill-guide-heading { margin-block: 8px; }
+.rwb-investor .rwb-skill-guide-list { padding-inline-start: var(--space-5); }
+.rwb-investor .rwb-skill-guide-heading { margin-block: var(--space-2); }
 .rwb-investor details.rwb-investor-preview .rwb-investor-text,
 .rwb-investor-turn details .rwb-investor-text {
   white-space: pre-wrap;
