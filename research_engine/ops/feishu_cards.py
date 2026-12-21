@@ -6258,6 +6258,8 @@ def _analyze_mandate_allocation(
     if has_prev and turnover > 0.05:
         adds = [it for it in diff_items if str(it.get("action") or "") == "加仓"]
         cuts = [it for it in diff_items if str(it.get("action") or "") == "减仓"]
+        if not adds and not cuts:
+            return f"{base}；变动未达 1% 调仓阈值，维持当前权重不动"
         moves: list[str] = []
         if cuts:
             top_cut = min(cuts, key=lambda x: _f(x.get("delta_pct")) or 0.0)
@@ -6270,8 +6272,7 @@ def _analyze_mandate_allocation(
             moves.append(
                 f"{prefix}「{top_add.get('name')}」{_f(top_add.get('delta_pct')) or 0.0:+.1f}%"
             )
-        tail = "、".join(moves) if moves else "按目标权重小幅微调"
-        return f"{base}；本期单边换手 {turnover:.1f}%，{tail}"
+        return f"{base}；本期单边换手 {turnover:.1f}%，{'、'.join(moves)}"
     if diff_items:
         ws = [_f(x.get("curr_weight_pct")) or 0.0 for x in diff_items]
         if len(ws) >= 2 and (max(ws) - min(ws)) < 0.5:
@@ -6446,10 +6447,13 @@ def build_mandate_allocation_card(
             delta_v = _f(it.get("delta_pct")) or 0.0
             delta_r = round(delta_v, 1)
 
+            is_cash = sym.upper() == "CASH_CNY" or "现金" in disp_nm
             if act == "加仓":
-                chg_md = f"<font color='red'>加仓 {delta_r:+.1f}%</font>"
+                act_lbl = "留现" if is_cash else "加仓"
+                chg_md = f"<font color='red'>{act_lbl} {delta_r:+.1f}%</font>"
             elif act == "减仓":
-                chg_md = f"<font color='green'>减仓 {delta_r:+.1f}%</font>"
+                act_lbl = "动用" if is_cash else "减仓"
+                chg_md = f"<font color='green'>{act_lbl} {delta_r:+.1f}%</font>"
             else:
                 chg_md = "<font color='grey'>维持</font>"
 
