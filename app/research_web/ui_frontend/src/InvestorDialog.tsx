@@ -4,7 +4,7 @@ import {
   api, authorize, failure, matches, question, readSession, roster, sendQuestion, sessionTitle,
   type Conversation, type HistoryRow, type Investor,
 } from './investor-session';
-import { excerpts, unsafeText, withEvidence, type Published } from './investor-excerpts';
+import { citationNote, excerpts, unsafeText, withEvidence, type Published } from './investor-excerpts';
 import './styles/investor-dialog.css';
 
 const Guide = React.createContext<(text: string) => React.ReactNode>(text => text);
@@ -164,7 +164,8 @@ function Side({ person, task, recover, reserved, edition, preview }: {
     </details>}
     {row?.messages.map((m, i) => ['assistant', 'user'].includes(m.role) &&
       <div className="rwb-investor-turn" key={i}>
-        <small>{m.role === 'user' ? '我的提问' : '模拟分析 · 引用待核实'}</small>
+        <small>{m.role === 'user' ? '我的提问' : '模拟分析 · ' + citationNote(person,
+          row.messages.slice(0, i).reverse().find(turn => turn.role === 'user')?.text || '', m.text)}</small>
         {m.role === 'user' && m.text.includes('【材料开始】') ? <>
           <div className="rwb-investor-text">{m.text.split('分列历史依据、当前事实')[0].split('仅按本会话绑定的投资方法')[0].trim()}</div>
           <details><summary>完整提问与材料</summary><div className="rwb-investor-text">{m.text}</div></details>

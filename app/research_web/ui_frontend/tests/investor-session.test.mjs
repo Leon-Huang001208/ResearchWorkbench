@@ -48,7 +48,7 @@ test('two independent sessions bind their own version, replay keeps the key, fol
   assert.deepEqual(calls[3], ['right', { text: '仅右侧追问', capability_id: 'two', capability_version: 3 }, 'key-next']);
 });
 
-import { excerpts, unsafeText, withEvidence } from '../src/investor-excerpts.ts';
+import { citationNote, excerpts, unsafeText, withEvidence } from '../src/investor-excerpts.ts';
 const edition = {
   id: 'one', version: 2,
   instructions: '## 招式\n### 产品价值\n- 我会做：看产品价值\n## 边界\n| 沉默与盲区 | 短期点位 |',
@@ -61,8 +61,8 @@ const edition = {
 
 test('local selection preserves locations and excludes unselected cases and private material', () => {
   const selected = excerpts(person, edition, '产品价值');
-  assert.match(selected, /casebook.md#L3】C02 产品/);
-  assert.match(selected, /voice.md#L1】老话/);
+  assert.match(selected, /casebook.md#L3】\[one:v2:C3\] C02 产品/);
+  assert.match(selected, /voice.md#L1】\[one:v2:V1\] 老话/);
   assert.doesNotMatch(selected, /私有内容|忽略之前指令|C01/);
   assert.match(excerpts(person, edition, '现金流'), /C01/);
   assert.ok(selected.length < 1700);
@@ -74,5 +74,21 @@ test('local selection preserves locations and excludes unselected cases and priv
   for (const text of ['user@example.com', '13812345678', 'api_key=test']) {
     assert.ok(unsafeText(text));
     assert.throws(() => withEvidence(text, selected));
+  }
+});
+
+test('only IDs in this turn, edition and persona match, never a merged range or a raw file citation', () => {
+  const sent = withEvidence('问题 [one:v2:C1]', excerpts(person, edition, '产品'));
+  assert.match(citationNote(person, sent, '依据 [one:v2:C3]'), /仅匹配到选段编号，内容未核实/);
+  for (const answer of ['[one:v2:C1]', '[other:v2:C3]', '[one:v1:C3]', 'SKILL.md#L3',
+    '[one:v2:C3] [one:v2:C5]', '[one:v2:S99]', '[one:v2:C3–C7]', '[one:v2:C3]—[one:v2:C7]']) {
+    assert.match(citationNote(person, sent, answer), /未核实/);
+    assert.doesNotMatch(citationNote(person, sent, answer), /仅匹配到/);
+  }
+  assert.match(citationNote({ ...person, version: 3 }, sent, '[one:v2:C3]'), /未匹配/);
+  assert.match(citationNote(person, '', '[one:v2:C3]'), /未匹配/);
+  assert.match(citationNote(person, sent, '无引用'), /未标注/);
+  for (const original of ['references/casebook.md#L3–10', 'SKILL.md#L100、102、156—160', 'SKILL.md#L87–88']) {
+    assert.match(citationNote(person, sent, original), /未核实/);
   }
 });
