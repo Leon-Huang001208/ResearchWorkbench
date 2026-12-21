@@ -1384,7 +1384,7 @@ def _render_price_trend_60d_chart(
                 "itemLine": {"visible": False},
                 "itemContent": {
                     "type": "text",
-                    "offsetX": -20,
+                    "offsetX": -4,
                     "offsetY": -11,
                     "autoRotate": False,
                     "text": {
@@ -1393,6 +1393,7 @@ def _render_price_trend_60d_chart(
                             "fill": color,
                             "fontSize": 10,
                             "fontWeight": "bold",
+                            "textAlign": "right",
                             "lineWidth": 0,
                         },
                     },
@@ -6147,6 +6148,17 @@ def build_index_diagnosis_card(
         f"<font color='grey'>{c4_lbl}</font>\n{c4_hero}\n{c4_sub}",
     ]
 
+    # Fuse valuation ERP with technical regime in CIO strategy copy when look-through is present
+    erp_val = _f(health.get("erp_pct")) if has_lookthrough else None
+    if has_lookthrough and erp_val is not None:
+        if is_weak and erp_val >= 4.5:
+            advice = (
+                f"估值性价比偏高（ERP {erp_val:+.1f}%），但趋势仍弱于牛熊线，"
+                f"待放量收复 20 日线再右侧介入"
+            )
+        elif (not is_weak) and pe_v is not None and pe_v >= 35.0 and erp_val < 2.0:
+            advice = f"趋势偏强但估值偏高（PE {pe_v:.1f}x），顺势跟踪不追高，严守 20 日均线"
+
     # Build optional 3rd line in top CIO executive box: derivatives/style (CN equity) or macro anchors (gold/bond)
     cio_lines: list[str] = [
         f"<font color='{rating_clr}'>**评级**</font>  <font color='{rating_clr}'>**{rating}**</font>",
@@ -6233,7 +6245,7 @@ def build_index_diagnosis_card(
                 contrib_md = "<font color='grey'>0.00pp</font>"
             sec_rows.append(
                 {
-                    "sec": f"**{str(s['sector_name'])[:6]}**\n<font color='grey'>占 {float(s.get('weight_pct') or 0):.1f}% · {int(s.get('member_count') or 0)}只</font>",
+                    "sec": f"**{str(s['sector_name'])[:6]}**\n<font color='grey'>{float(s.get('weight_pct') or 0):.1f}% · {int(s.get('member_count') or 0)}只</font>",
                     "r20": _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无"),
                     "contrib": contrib_md,
                 }
@@ -6249,21 +6261,21 @@ def build_index_diagnosis_card(
                             "display_name": "权重行业",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "116px",
+                            "width": "132px",
                         },
                         {
                             "name": "r20",
                             "display_name": "近20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "88px",
+                            "width": "84px",
                         },
                         {
                             "name": "contrib",
                             "display_name": "指数贡献",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "96px",
+                            "width": "84px",
                         },
                     ],
                     rows=sec_rows,
@@ -6273,6 +6285,8 @@ def build_index_diagnosis_card(
             ]
         )
         attr_txt = str(sector_attr.get("summary_text") or "").strip()
+        if attr_txt.startswith("前5大行业合计占") and "；" in attr_txt:
+            attr_txt = attr_txt.split("；", 1)[1].strip()
         if attr_txt:
             elements.append(_insight_md(attr_txt))
 
@@ -6450,12 +6464,12 @@ def build_index_diagnosis_card(
         detail_lines.append("**估值、风格与风险明细**")
         if health.get("weighted_pe_ttm") is not None:
             erp_s = (
-                f" · 股债性价比 ERP {float(health['erp_pct']):+.2f}%（10Y国债 {float(health['cn_bond_10y_pct']):.2f}%）"
+                f" · ERP {float(health['erp_pct']):+.2f}% (10Y {float(health['cn_bond_10y_pct']):.2f}%)"
                 if health.get("erp_pct") is not None
                 else ""
             )
             detail_lines.append(
-                f"<font color='blue'>▪</font> 成分加权 PE {float(health['weighted_pe_ttm']):.1f}x · PB {_fmt_num(health.get('weighted_pb_mrq'), 2)} · 加权 ROE {_fmt_num(health.get('weighted_roe_pct'), 1, '%')}{erp_s}"
+                f"<font color='blue'>▪</font> 成分加权 PE {float(health['weighted_pe_ttm']):.1f}x · PB {_fmt_num(health.get('weighted_pb_mrq'), 2)} · ROE {_fmt_num(health.get('weighted_roe_pct'), 1, '%')}{erp_s}"
             )
         if style_info:
             st_parts: list[str] = []

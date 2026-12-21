@@ -2976,5 +2976,7 @@ def test_index_diagnosis_card_bottom_up_lookthrough_and_macro():
     assert "行业构成穿透" in raw and "权重龙头与成分体检" in raw
     assert "PE 15.2x" in raw and "ERP +5.1%" in raw and "47% 站20日" in raw
     assert "IF0贴水 -1.94%" in raw and "两融 2.23万亿" in raw
+    assert "估值性价比偏高（ERP +5.1%）" in raw
+    assert "前5大行业合计占 53.1%；" not in raw and "近20日主要拉动" in raw
     assert "展开查看：第 6–10 大行业/权重股与宏观估值明细" in raw
     assert raw.count("↳") >= 3
