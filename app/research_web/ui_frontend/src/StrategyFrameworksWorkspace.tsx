@@ -108,7 +108,7 @@ function quadrantTone(quadrant?: string | null): Tone {
 function isHighCrowding(raw: unknown): boolean {
   const n = toNum(raw);
   if (n === null) return false;
-  return n > 1.0001 ? n >= 75 : n >= 0.75;
+  return n > 10 ? n >= 75 : n >= 0.75;
 }
 
 interface Cne6FactorRow {
@@ -213,7 +213,7 @@ export function StrategyFrameworksWorkspace({
   const [patternQuery, setPatternQuery] = useState('');
   const [factorSearchDraft, setFactorSearchDraft] = useState(factorQuery);
   const [vetoSearchDraft, setVetoSearchDraft] = useState(vetoQuery);
-  const [vetoOffset, setVetoOffset] = useState(0);
+  const [vetoOffset, setVetoOffset] = useState(() => toNum(vetoes?.offset) ?? 0);
 
   useEffect(() => {
     setFactorSearchDraft(factorQuery);
@@ -222,6 +222,13 @@ export function StrategyFrameworksWorkspace({
   useEffect(() => {
     setVetoSearchDraft(vetoQuery);
   }, [vetoQuery]);
+
+  useEffect(() => {
+    const srvOffset = toNum(vetoes?.offset);
+    if (srvOffset !== null) setVetoOffset(srvOffset);
+  }, [vetoes?.offset]);
+
+  const activeVetoOffset = toNum(vetoes?.offset) ?? vetoOffset;
 
   const lakeUnavailable = Boolean(overview && overview.available === false);
   const marketState = overview?.market_state || {};
@@ -587,7 +594,8 @@ export function StrategyFrameworksWorkspace({
     const ab = auditBadgeMeta(f.quant_audit_status);
     const neutralIc = f.neutral_rank_ic ?? f.neutralized_rank_ic ?? f.oos_neutral_rank_ic ?? f.ic_neutral;
     const mono = f.monotonicity_spearman ?? f.spearman_mono ?? f.monotonicity;
-    const turnover = f.annual_turnover_pct ?? f.annual_turnover ?? f.turnover_annual;
+    const turnoverPct = toNum(f.annual_turnover_pct);
+    const turnoverMult = toNum(f.annual_turnover ?? f.turnover_annual);
     return {
       id: String(f.factor_id),
       cells: {
@@ -604,10 +612,19 @@ export function StrategyFrameworksWorkspace({
         neutral_ic: <span className={pctToneClass(neutralIc)}>{fmtNum(neutralIc, 4, true)}</span>,
         mono: <span className={pctToneClass(mono)}>{fmtNum(mono, 3, true)}</span>,
         turnover: (
-          <span className="rwb-strat-num">
-            {turnover != null
-              ? `${toNum(turnover)! > 20 ? fmtNum(turnover, 0) : fmtNum(toNum(turnover)! * 100, 0)}%`
-              : '--'}
+          <span
+            className="rwb-strat-num"
+            data-tooltip={
+              turnoverPct === null && turnoverMult !== null
+                ? `年化换手约 ${fmtNum(turnoverMult * 100, 0)}%`
+                : undefined
+            }
+          >
+            {turnoverPct !== null
+              ? `${fmtNum(turnoverPct, 0)}%`
+              : turnoverMult !== null
+                ? `${fmtNum(turnoverMult, 1)}x`
+                : '--'}
           </span>
         ),
         cagr: <span className={pctToneClass(f.oos_cagr_pct)}>{fmtPct(f.oos_cagr_pct)}</span>,
@@ -1019,15 +1036,15 @@ export function StrategyFrameworksWorkspace({
             {vetoTotal > vetoLimit ? (
               <div className="rwb-strat-pagination">
                 <span className="rwb-strat-num">
-                  显示第 {vetoItems.length ? vetoOffset + 1 : 0} – {vetoOffset + vetoItems.length} 条，共 {vetoTotal} 条
+                  显示第 {vetoItems.length ? activeVetoOffset + 1 : 0} – {activeVetoOffset + vetoItems.length} 条，共 {vetoTotal} 条
                 </span>
                 <div className="rwb-strat-toolbar-group">
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={vetoOffset <= 0}
+                    disabled={activeVetoOffset <= 0}
                     onClick={() => {
-                      const next = Math.max(0, vetoOffset - vetoLimit);
+                      const next = Math.max(0, activeVetoOffset - vetoLimit);
                       setVetoOffset(next);
                       onFilterVetoes({ q: vetoSearchDraft, reason: vetoReason, offset: next });
                     }}
@@ -1037,9 +1054,9 @@ export function StrategyFrameworksWorkspace({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={vetoOffset + vetoItems.length >= vetoTotal}
+                    disabled={activeVetoOffset + vetoItems.length >= vetoTotal}
                     onClick={() => {
-                      const next = vetoOffset + vetoLimit;
+                      const next = activeVetoOffset + vetoLimit;
                       setVetoOffset(next);
                       onFilterVetoes({ q: vetoSearchDraft, reason: vetoReason, offset: next });
                     }}
