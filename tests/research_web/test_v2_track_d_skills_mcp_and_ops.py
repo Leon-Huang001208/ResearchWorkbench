@@ -2742,8 +2742,14 @@ def test_stock_diagnosis_card_v6_polish_and_scheme_a():
     assert tags[1]["text"]["content"] == "排雷通过" and tags[1]["color"] == "blue"
 
     els = (card.get("body") or {}).get("elements") or []
-    flow_sets = [e for e in els if e.get("tag") == "column_set" and e.get("flex_mode") == "flow"]
-    assert len(flow_sets) == 2
+    bisect_sets = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("flex_mode") == "bisect"
+        and len(e.get("columns") or []) == 4
+    ]
+    assert len(bisect_sets) == 2
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "http_8088" not in raw and "●" not in raw
@@ -2806,8 +2812,14 @@ def test_index_diagnosis_card_v6_polish_and_scheme_a():
     assert card["header"]["text_tag_list"][1]["color"] == "grey"
 
     els = (card.get("body") or {}).get("elements") or []
-    flow_sets = [e for e in els if e.get("tag") == "column_set" and e.get("flex_mode") == "flow"]
-    assert len(flow_sets) == 2
+    bisect_sets = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("flex_mode") == "bisect"
+        and len(e.get("columns") or []) == 4
+    ]
+    assert len(bisect_sets) == 2
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "低于60日线 2.9%" in raw and "距 MA60 +3.0%" not in raw

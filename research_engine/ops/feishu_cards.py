@@ -5739,14 +5739,14 @@ def build_stock_diagnosis_card(
         _column_set(
             [_col([_md(c)], weight=1) for c in top_kpi_cells],
             background_style="grey",
-            flex_mode="flow",
+            flex_mode="bisect",
         ),
         _hr(),
         _section_title("实战价位标尺", "压力 · 支撑 · 止损（距现价）"),
         _column_set(
             [_col([_md(c)], weight=1) for c in ruler_cells],
             background_style="grey",
-            flex_mode="flow",
+            flex_mode="bisect",
         ),
     ]
     if rr_line:
@@ -6253,7 +6253,7 @@ def build_index_diagnosis_card(
         _column_set(
             [_col([_md(c)], weight=1) for c in kpi_cells],
             background_style="grey",
-            flex_mode="flow",
+            flex_mode="bisect",
         ),
     ]
 
@@ -6361,7 +6361,7 @@ def build_index_diagnosis_card(
                     else c.get("pct_chg_1d")
                 )
                 wt_s = _fmt_num(c.get("weight_pct"), 1, "%", missing="")
-                sub_line = f"{sec_lbl} · {wt_s}" if wt_s else sec_lbl
+                sub_line = f"{sec_lbl}·{wt_s}" if wt_s else sec_lbl
                 c_rows.append(
                     {
                         "name": f"**{str(c.get('name') or c['symbol'])[:5]}**\n<font color='grey'>{sub_line}</font>",
@@ -6377,21 +6377,21 @@ def build_index_diagnosis_card(
                             "display_name": "权重龙头",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "120px",
+                            "width": "136px",
                         },
                         {
                             "name": "r20",
                             "display_name": "近20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "84px",
+                            "width": "80px",
                         },
                         {
                             "name": "val",
                             "display_name": "估值/ROE",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "96px",
+                            "width": "84px",
                         },
                     ],
                     rows=c_rows,
@@ -6459,7 +6459,7 @@ def build_index_diagnosis_card(
             _column_set(
                 [_col([_md(c)], weight=1) for c in ladder_cells],
                 background_style="grey",
-                flex_mode="flow",
+                flex_mode="bisect",
             ),
         ]
     )
@@ -6758,7 +6758,7 @@ def build_sector_diagnosis_card(
         _column_set(
             [_col([_md(c)], weight=1) for c in kpi_cells],
             background_style="grey",
-            flex_mode="flow",
+            flex_mode="bisect",
         ),
     ]
 
@@ -6774,9 +6774,7 @@ def build_sector_diagnosis_card(
             abv_s = _f(s.get("pct_above_ma20"))
             pe_s = _f(s.get("median_pe_ttm"))
             pe_line = f"PE {pe_s:.0f}x" if pe_s is not None else "PE 暂无"
-            abv_line = (
-                f"\n<font color='grey'>站20日 {abv_s:.0f}%</font>" if abv_s is not None else ""
-            )
+            abv_line = f"\n<font color='grey'>{abv_s:.0f}% 站上</font>" if abv_s is not None else ""
             sub_rows.append(
                 {
                     "sub": f"**{str(s['subsector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)} 只</font>",
@@ -6795,21 +6793,21 @@ def build_sector_diagnosis_card(
                             "display_name": "细分赛道",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "120px",
+                            "width": "116px",
                         },
                         {
                             "name": "r20",
                             "display_name": "近20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "84px",
+                            "width": "80px",
                         },
                         {
                             "name": "pe",
-                            "display_name": "PE / 宽度",
+                            "display_name": "PE / 站20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "96px",
+                            "width": "104px",
                         },
                     ],
                     rows=sub_rows,
@@ -6911,7 +6909,7 @@ def build_sector_diagnosis_card(
                 _column_set(
                     [_col([_md(c)], weight=1) for c in ladder_cells],
                     background_style="grey",
-                    flex_mode="flow",
+                    flex_mode="bisect",
                 ),
             ]
         )
