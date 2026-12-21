@@ -2667,6 +2667,7 @@ def test_mandate_allocation_card_v6_polish_and_scheme_a():
     assert "默认" not in raw and "●" not in raw and "Kill-Switch" not in raw and "Diff" not in raw
     assert "土壤" not in raw and "电风扇" not in raw and "泡沫温度" not in raw
     assert "维持 +0.0%" not in raw
+    assert "上期权重" in raw and "下期权重" in raw
     assert "诊·10Y国债" in raw and "持仓账本" in raw
     assert "组合配置 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert "↳" in raw

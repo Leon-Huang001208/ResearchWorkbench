@@ -6392,14 +6392,14 @@ def build_mandate_allocation_card(
         ),
     ]
 
-    # Section 1: 300px 3-col Target Weights & Rebalance Action Table + ↳ Takeaway
+    # Section 1: 300px 3-col Prev vs Next Weights Table + ↳ Takeaway
     elements.append(_hr())
     prev_mmdd = str(prev_dt)[5:] if prev_dt and len(str(prev_dt)) >= 10 else str(prev_dt or "")
     elements.append(
         _section_title(
-            "一、目标配置与本周调仓",
+            "一、上期与下期配置权重",
             (
-                f"对比 {prev_mmdd} 快照 · 原生指数口径"
+                f"上期 {prev_mmdd} → 下期目标 · 原生指数口径"
                 if has_prev and prev_mmdd
                 else "首次建仓基准 · 原生指数口径"
             ),
@@ -6419,18 +6419,20 @@ def build_mandate_allocation_card(
             delta_r = round(delta_v, 1)
 
             if act == "加仓" or delta_r > 0.0:
-                act_md = f"<font color='red'>**加仓 {delta_r:+.1f}%**</font>"
+                chg_md = f"<font color='red'>加仓 {delta_r:+.1f}%</font>"
             elif act == "减仓" or delta_r < 0.0:
-                act_md = f"<font color='green'>**减仓 {delta_r:+.1f}%**</font>"
+                chg_md = f"<font color='green'>减仓 {delta_r:+.1f}%</font>"
+            elif has_prev:
+                chg_md = "<font color='grey'>维持</font>"
             else:
-                act_md = "<font color='grey'>维持</font>"
+                chg_md = "<font color='blue'>建仓</font>"
 
-            wt_sub = f"上周 {_fmt_num(prev_w, 1, '%')}" if has_prev else "建仓基准"
+            prev_md = f"{_fmt_num(prev_w, 1, '%')}" if has_prev else "<font color='grey'>—</font>"
             t_rows.append(
                 {
                     "asset": f"**{disp_nm}**\n<font color='grey'>{cls_zh}</font>",
-                    "weight": f"**{_fmt_num(curr_w, 1, '%')}**\n<font color='grey'>{wt_sub}</font>",
-                    "action": act_md,
+                    "prev": prev_md,
+                    "next": f"**{_fmt_num(curr_w, 1, '%')}**\n{chg_md}",
                 }
             )
         elements.append(
@@ -6444,15 +6446,15 @@ def build_mandate_allocation_card(
                         "width": "128px",
                     },
                     {
-                        "name": "weight",
-                        "display_name": "目标权重",
+                        "name": "prev",
+                        "display_name": "上期权重",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
                         "width": "80px",
                     },
                     {
-                        "name": "action",
-                        "display_name": "调仓动作",
+                        "name": "next",
+                        "display_name": "下期权重",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
                         "width": "92px",
@@ -6493,7 +6495,12 @@ def build_mandate_allocation_card(
     for u in underlyings[:3]:
         usym = str(u.get("symbol") or "")
         unm = str(u.get("name") or usym)
-        short_u = unm.replace("10Y中国国债", "10Y国债").replace("10Y美国国债", "10Y美债")[:6]
+        short_u = (
+            unm.replace("10Y中国国债", "10Y国债")
+            .replace("10Y美国国债", "10Y美债")
+            .replace("COMEX黄金", "黄金")
+            .replace("纳斯达克", "纳指")[:6]
+        )
         utype = str(u.get("asset_type") or "index")
         cb = (
             {"rwb_action": "sector", "sector": unm}
