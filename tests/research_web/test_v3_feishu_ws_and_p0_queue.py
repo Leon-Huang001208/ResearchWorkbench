@@ -396,14 +396,13 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
     assert res_group["handled"] is False
     assert sent_replies == []
 
-    # 1c. Non-/rwb messages (e.g. Super Agent `/chief`, `/任务`, plain chat, long text) are silently ignored
+    # 1c. Plain chat & unknown slash commands are silently ignored (while direct mobile shortcuts are supported)
     for idx, non_rwb_text in enumerate(
         (
-            "/chief new 修复登录接口",
+            "/other new 修复登录接口",
             "/任务 帮我总结今天会议",
-            "300308",
-            "周报",
-            "这是一段超过四十个字的普通聊天内容，不应该在没有显式 /rwb intake 前缀时被误触发入库，避免与日常对话和 Super Agent 冲突。",
+            "明天几点开会",
+            "这是一段超过四十个字的普通聊天内容，不应该在没有显式 /rwb intake 前缀时被误触发入库，避免与日常对话冲突。",
         ),
         start=1,
     ):
@@ -418,6 +417,34 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
         assert res_ign["intent"] == "ignored"
         assert res_ign["handled"] is False
     assert sent_replies == []
+
+    # 1d. Direct mobile shortcuts (prefixless code, single-letter shortcuts, positional buy, direct URL)
+    from scripts.feishu_personal_bot import parse_bot_command
+
+    db_path = lake / "lake" / "research.sqlite3"
+    assert parse_bot_command("m", db_path=db_path).intent == "help"
+    assert parse_bot_command("?", db_path=db_path).intent == "help"
+    assert parse_bot_command("p", db_path=db_path).intent == "journal_list"
+    assert parse_bot_command("w", db_path=db_path).intent == "watchlist_show"
+    assert parse_bot_command("am", db_path=db_path).brief_tier == "pre_market"
+    assert parse_bot_command("mid", db_path=db_path).brief_tier == "midday"
+    assert parse_bot_command("pm", db_path=db_path).brief_tier == "daily_post_close"
+    assert parse_bot_command("wk", db_path=db_path).intent == "allocation_brief"
+    assert parse_bot_command("300308", db_path=db_path).intent == "stock_diagnose"
+    assert parse_bot_command("/rwb 300308", db_path=db_path).intent == "stock_diagnose"
+    assert parse_bot_command("+ 300308", db_path=db_path).intent == "watchlist_add"
+    assert parse_bot_command("- 300308", db_path=db_path).intent == "watchlist_del"
+    buy_cmd = parse_bot_command("b 300308 445 100 410", db_path=db_path)
+    assert buy_cmd.intent == "journal_buy" and buy_cmd.price == 445.0
+    assert buy_cmd.shares == 100.0 and buy_cmd.stop_loss_price == 410.0
+    buy_no_stop = parse_bot_command("b 300308 445 100", db_path=db_path)
+    assert buy_no_stop.intent == "journal_buy" and buy_no_stop.shares == 100.0
+    assert buy_no_stop.stop_loss_price is None
+    assert parse_bot_command("sl 300308 420", db_path=db_path).intent == "journal_update_stop"
+    assert parse_bot_command("s 300308 480", db_path=db_path).intent == "journal_sell"
+    url_cmd = parse_bot_command("https://example.com/research/16t", db_path=db_path)
+    assert url_cmd.intent == "research_intake" and url_cmd.intake_kind == "url"
+    assert parse_bot_command("in my opinion this is good", db_path=db_path).intent == "ignored"
 
     # 2. Authorized owner executes once, duplicate event_id & duplicate message_id are skipped
     owner_evt = _make_feishu_event(
@@ -535,11 +562,11 @@ def test_four_natural_language_commands_and_sqlite_hotfolder_persistence(tmp_pat
         assert "深度价值低波红利左侧框架" in alloc_res["reply_text"]
         assert "range" in alloc_res["reply_text"]
 
-    # 2b. Help menu (`/rwb` and `/rwb help` / `/rwb 帮助`)
-    for help_phrase in ("/rwb", "/rwb help", "/rwb 帮助"):
+    # 2b. Help menu (`/rwb`, `m`, `/rwb help`, `/rwb 帮助`)
+    for help_phrase in ("/rwb", "m", "/rwb help", "/rwb 帮助"):
         help_res = bot.handle_owner_message(text=help_phrase, ctx=ctx_fallback)
         assert help_res["intent"] == "help"
-        assert "/rwb stock" in help_res["reply_text"]
+        assert "600519" in help_res["reply_text"] and "/rwb" in help_res["reply_text"]
 
     # 3. Position & stop-loss CRUD (`buy` -> `stop` -> `positions` -> `sell`, bilingual aliases)
     buy_res = bot.handle_owner_message(
@@ -1248,3 +1275,174 @@ def test_personal_bot_emits_feishu_cards_for_brief_stock_and_journal(tmp_path: P
         assert ack_env["code"] == 200
         toast_body = json.loads(base64.b64decode(ack_env["data"]).decode("utf-8"))
         assert toast_body["toast"]["type"] == "info"
+
+
+def test_v4_bot_commands_hub_smart_router_watch_mandate_receipts_and_debounce(
+    tmp_path: Path,
+) -> None:
+    from research_engine.ops.feishu_cards import validate_feishu_card_payload
+
+    lake = _create_isolated_pit_lake(tmp_path)
+    wiki = tmp_path / "wiki"
+    init_research_wiki(wiki, dry_run=False)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(503))
+    ) as offline_client:
+        ctx = bot.BotContext(
+            lake_root=lake,
+            wiki_root=wiki,
+            require_workdisk_uuid=False,
+            http_client=offline_client,
+            enable_live_network=False,
+        )
+
+        # 1. `/rwb` emits 6-button Command Hub Card
+        hub_res = bot.handle_owner_message(text="/rwb", ctx=ctx)
+        assert hub_res["intent"] == "help"
+        assert isinstance(hub_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(hub_res["reply_card"])["valid"] is True
+        assert "盘前早参" in json.dumps(hub_res["reply_card"], ensure_ascii=False)
+
+        # 2. Full-tier brief commands: 盘前 / 午盘 / 盘后 / 周报
+        for cmd_txt, expected_tier in (
+            ("/rwb 盘前", "pre_market"),
+            ("/rwb 午盘", "midday"),
+            ("/rwb 盘后", "daily_post_close"),
+        ):
+            t_res = bot.handle_owner_message(text=cmd_txt, ctx=ctx)
+            assert t_res["intent"] == "brief_tier"
+            assert t_res["tier"] == expected_tier
+            assert isinstance(t_res.get("reply_card"), dict)
+            assert validate_feishu_card_payload(t_res["reply_card"])["valid"] is True
+
+        # 3. Smart `/rwb 查` router across index / benchmark / sector / stock
+        idx_res = bot.handle_owner_message(text="/rwb 查 科创综指", ctx=ctx)
+        assert idx_res["intent"] == "index_diagnose"
+        assert idx_res["symbol"] == "000680.SH"
+        assert validate_feishu_card_payload(idx_res["reply_card"])["valid"] is True
+
+        bm_res = bot.handle_owner_message(text="/rwb 查 COMEX黄金", ctx=ctx)
+        assert bm_res["intent"] == "index_diagnose"
+        assert bm_res["asset_type"] == "benchmark"
+        assert validate_feishu_card_payload(bm_res["reply_card"])["valid"] is True
+
+        sec_res = bot.handle_owner_message(text="/rwb 行业 通信", ctx=ctx)
+        assert sec_res["intent"] == "sector_diagnose"
+        assert validate_feishu_card_payload(sec_res["reply_card"])["valid"] is True
+
+        sec_via_query = bot.handle_owner_message(text="/rwb 查 通信", ctx=ctx)
+        assert sec_via_query["intent"] == "sector_diagnose"
+
+        # 4. Watchlist commands: `/rwb 自选`, `/rwb 加自选`, `/rwb 删自选`
+        wl_res = bot.handle_owner_message(text="/rwb 自选", ctx=ctx)
+        assert wl_res["intent"] == "watchlist_show"
+        assert validate_feishu_card_payload(wl_res["reply_card"])["valid"] is True
+
+        wl_add = bot.handle_owner_message(text="/rwb 加自选 科创综指", ctx=ctx)
+        assert wl_add["intent"] == "watchlist_add" and wl_add["symbol"] == "000680.SH"
+        assert validate_feishu_card_payload(wl_add["reply_card"])["valid"] is True
+
+        wl_del = bot.handle_owner_message(text="/rwb 删自选 科创综指", ctx=ctx)
+        assert wl_del["intent"] == "watchlist_del"
+        assert validate_feishu_card_payload(wl_del["reply_card"])["valid"] is True
+
+        # 5. 7-Mandate commands: `/rwb 组合 全天候`, `/rwb 组合 默认 大类战术`
+        m_res = bot.handle_owner_message(text="/rwb 组合 全天候", ctx=ctx)
+        assert m_res["intent"] == "mandate_view" and m_res["mandate_id"] == "all_weather"
+        assert validate_feishu_card_payload(m_res["reply_card"])["valid"] is True
+
+        m_def = bot.handle_owner_message(text="/rwb 组合 默认 大类战术", ctx=ctx)
+        assert m_def["intent"] == "mandate_set_default" and m_def["mandate_id"] == "macro_tactical"
+        assert validate_feishu_card_payload(m_def["reply_card"])["valid"] is True
+
+        # 6. `/rwb buy` with optional shares (`100股`) + compact receipt cards for buy/stop/sell/intake
+        buy_res = bot.handle_owner_message(
+            text="/rwb buy 300308 120 100股 止损 108", ctx=ctx, event_id="v4_buy"
+        )
+        assert buy_res["intent"] == "journal_buy"
+        assert isinstance(buy_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(buy_res["reply_card"])["valid"] is True
+        with sqlite3.connect(lake / "lake" / "research.sqlite3") as conn:
+            snap_raw = conn.execute(
+                "SELECT snapshot_7d_json FROM trade_decision_journal WHERE entry_id = ?",
+                (buy_res["record"]["entry_id"],),
+            ).fetchone()[0]
+        assert json.loads(snap_raw)["shares"] == pytest.approx(100.0)
+
+        stop_res = bot.handle_owner_message(text="/rwb 改止损 300308 112", ctx=ctx)
+        assert isinstance(stop_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(stop_res["reply_card"])["valid"] is True
+
+        sell_res = bot.handle_owner_message(text="/rwb sell 300308 132", ctx=ctx)
+        assert isinstance(sell_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(sell_res["reply_card"])["valid"] is True
+        assert "+10.00%" in json.dumps(sell_res["reply_card"], ensure_ascii=False)
+
+        intake_res = bot.handle_owner_message(
+            text="/rwb 入库 300308 光模块景气度超预期，海外资本开支上修。", ctx=ctx
+        )
+        assert isinstance(intake_res.get("reply_card"), dict)
+        assert validate_feishu_card_payload(intake_res["reply_card"])["valid"] is True
+
+        # 7. New callback actions + `post_close` alias + 3-second debounce lock
+        cfg = bot.FeishuBotConfig(
+            app_id="cli_test",
+            app_secret="sec_test",
+            receive_id="ou_owner_v4",
+            receive_id_type="open_id",
+            bound_open_id="ou_owner_v4",
+            config_path=tmp_path / "feishu_v4.json",
+            file_mode=0o600,
+        )
+        ws_bot = bot.FeishuPersonalWsBot(cfg, ctx, debounce_seconds=3.0)
+
+        def _cb(eid: str, val: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "header": {"event_id": eid, "event_type": "card.action.trigger"},
+                "event": {
+                    "operator": {"open_id": "ou_owner_v4"},
+                    "action": {"value": val},
+                },
+            }
+
+        # Both `post_close` alias and `daily_post_close` work; rapid duplicate within 3s is debounced
+        cb_post = asyncio.run(
+            ws_bot.process_event_payload(
+                _cb("v4_cb_post_1", {"rwb_action": "refresh_brief", "tier": "post_close"}),
+                send_reply=False,
+            )
+        )
+        assert cb_post["status"] == "ok" and cb_post["tier"] == "daily_post_close"
+        assert validate_feishu_card_payload(cb_post["reply_card"])["valid"] is True
+
+        cb_post_dup = asyncio.run(
+            ws_bot.process_event_payload(
+                _cb("v4_cb_post_2", {"rwb_action": "refresh_brief", "tier": "daily_post_close"}),
+                send_reply=False,
+            )
+        )
+        assert cb_post_dup["status"] == "debounced_duplicate_click"
+        assert cb_post_dup["handled"] is False
+
+        # Other new callback actions proceed without being blocked by post_close debounce
+        for eid, val in (
+            ("v4_cb_watch", {"rwb_action": "watch"}),
+            (
+                "v4_cb_wtog",
+                {
+                    "rwb_action": "watch_toggle",
+                    "symbol": "000680.SH",
+                    "name": "科创综指",
+                    "asset_type": "index",
+                    "op": "add",
+                },
+            ),
+            ("v4_cb_sec", {"rwb_action": "sector", "sector": "通信"}),
+            ("v4_cb_man", {"rwb_action": "mandate", "mandate_id": "all_weather"}),
+            ("v4_cb_idx", {"rwb_action": "index", "symbol": "000680.SH"}),
+        ):
+            r = asyncio.run(ws_bot.process_event_payload(_cb(eid, val), send_reply=False))
+            assert r["status"] == "ok", (eid, r)
+            assert isinstance(r.get("reply_card"), dict)
+            assert validate_feishu_card_payload(r["reply_card"])["valid"] is True

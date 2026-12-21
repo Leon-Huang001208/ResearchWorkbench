@@ -27,6 +27,7 @@ CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart/"
 MAX_BYTES = 1024 * 1024
 MAX_BARS = 160
 TENCENT_BASE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
+SINA_MACRO_BASE = "https://hq.sinajs.cn/list="
 TENCENT_SYMBOLS = {
     "SSE": "sh000001",
     "CSI300": "sh000300",
@@ -38,6 +39,71 @@ TENCENT_SYMBOLS = {
     "HSCEI": "hkHSCEI",
     "HSTECH": "hkHSTECH",
 }
+# Extended native price-index routing identities outside the frozen 9-index global-v1 set.
+EXTENDED_TENCENT_SYMBOLS = {
+    "STAR_ALL": "sh000680",
+    "HXC": "us.HXC",
+}
+ALL_TENCENT_SYMBOLS = {**TENCENT_SYMBOLS, **EXTENDED_TENCENT_SYMBOLS}
+EXTENDED_INDEX_IDENTITIES = {
+    "STAR_ALL": {
+        "index_id": "STAR_ALL",
+        "name": "科创综指",
+        "market": "CN",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+        "asset": "STAR_ALL",
+        "code": "000680.SH",
+        "source_symbol": "000680.SS",
+        "publisher": "SSE",
+        "definition_url": "https://www.sse.com.cn/",
+        "return_basis": "price_index",
+    },
+    "HXC": {
+        "index_id": "HXC",
+        "name": "纳斯达克中国金龙指数",
+        "market": "US",
+        "currency": "USD",
+        "timezone": "America/New_York",
+        "asset": "HXC",
+        "code": "HXC",
+        "source_symbol": "^HXC",
+        "publisher": "Nasdaq",
+        "definition_url": "https://indexes.nasdaq.com/Index/Overview/HXC",
+        "return_basis": "price_index",
+    },
+}
+_EXTENDED_INDEX_ALIASES = {
+    "STAR_ALL": "STAR_ALL",
+    "000680.SH": "STAR_ALL",
+    "000680": "STAR_ALL",
+    "SH000680": "STAR_ALL",
+    "科创综指": "STAR_ALL",
+    "HXC": "HXC",
+    "USHXC": "HXC",
+    "US.HXC": "HXC",
+    "^HXC": "HXC",
+    "纳斯达克金龙": "HXC",
+    "纳斯达克中国金龙指数": "HXC",
+}
+
+
+def resolve_global_index_id(raw: str | None) -> str | None:
+    """Resolve a canonical index_id across both frozen global-v1 and extended identities."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    upper = text.upper()
+    if upper in GLOBAL_INDEXES:
+        return upper
+    if upper in _EXTENDED_INDEX_ALIASES:
+        return _EXTENDED_INDEX_ALIASES[upper]
+    if text in _EXTENDED_INDEX_ALIASES:
+        return _EXTENDED_INDEX_ALIASES[text]
+    for index_id, (code, source_symbol, _pub, _url) in GLOBAL_INDEXES.items():
+        if upper in {code.upper(), source_symbol.upper(), TENCENT_SYMBOLS[index_id].upper()}:
+            return index_id
+    return None
 
 
 class GlobalIndexError(ValueError):
@@ -72,7 +138,10 @@ def _stamp(value, tz, now):
 
 
 def empty_row(index_id):
-    identity = next(item for item in global_catalog()["items"] if item["index_id"] == index_id)
+    if index_id in EXTENDED_INDEX_IDENTITIES:
+        identity = dict(EXTENDED_INDEX_IDENTITIES[index_id])
+    else:
+        identity = next(item for item in global_catalog()["items"] if item["index_id"] == index_id)
     return {
         **identity,
         "price": None,
@@ -205,6 +274,206 @@ def parse_chart(payload, index_id, *, now=None, max_bars=MAX_BARS):
         raise GlobalIndexError("invalid_chart_schema") from exc
 
 
+async def fetch_single_global_index(client, semaphore, index_id):
+    """Fetch one native price index from Tencent across frozen or extended identities."""
+    resolved = resolve_global_index_id(index_id) or index_id
+    if resolved not in ALL_TENCENT_SYMBOLS:
+        raise GlobalIndexError("unknown_global_index")
+    symbol = ALL_TENCENT_SYMBOLS[resolved]
+    row = empty_row(resolved)
+    row["source_symbol"] = symbol
+    try:
+        async with (
+            semaphore,
+            client.stream(
+                "GET",
+                TENCENT_BASE,
+                params={"param": symbol + ",day,,,100"},
+                headers={"User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference"},
+            ) as response,
+        ):
+            response.raise_for_status()
+            raw = bytearray()
+            async for chunk in response.aiter_bytes():
+                raw.extend(chunk)
+                if len(raw) > MAX_BYTES:
+                    raise GlobalIndexError("response_limit")
+        row = parse_tencent_chart(json.loads(raw), resolved)
+    except asyncio.CancelledError:
+        raise
+    except (httpx.HTTPError, GlobalIndexError, ValueError, TypeError) as exc:
+        code = (
+            exc.code
+            if isinstance(exc, GlobalIndexError)
+            else (
+                "source_http_error"
+                if isinstance(exc, httpx.HTTPStatusError)
+                else (
+                    "source_timeout"
+                    if isinstance(exc, httpx.TimeoutException)
+                    else (
+                        "source_connection_error"
+                        if isinstance(exc, httpx.ConnectError)
+                        else (
+                            "source_invalid_json"
+                            if isinstance(exc, ValueError)
+                            else "source_unavailable"
+                        )
+                    )
+                )
+            )
+        )
+        row["gaps"] = [
+            {
+                "code": code,
+                "provider": "tencent",
+                "source_symbol": symbol,
+                "source_url": TENCENT_BASE,
+                "error_type": type(exc).__name__,
+                "http_status": (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                ),
+            }
+        ]
+        log.warning("global_index_unavailable", index_id=resolved, code=code)
+    return row
+
+
+async def fetch_extended_global_indices(
+    client,
+    semaphore,
+    *,
+    index_ids=tuple(EXTENDED_TENCENT_SYMBOLS),
+):
+    """Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC)."""
+    started = datetime.now(UTC).isoformat(timespec="seconds")
+    targets = tuple(resolve_global_index_id(item) or item for item in index_ids)
+    rows = await asyncio.gather(*(fetch_single_global_index(client, semaphore, i) for i in targets))
+    complete = all(not row["gaps"] for row in rows)
+    return {
+        "index_set": "global-extended-v1",
+        "catalog_version": "global-extended-v1",
+        "rows": rows,
+        "summary": {},
+        "provider": "tencent",
+        "source_url": "https://gu.qq.com/",
+        "started_at": started,
+        "retrieved_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "as_of": max(
+            (row["as_of"] for row in rows if row["as_of"]),
+            key=datetime.fromisoformat,
+            default=None,
+        ),
+        "provider_total": len(targets),
+        "pagination_complete": True,
+        "complete": complete,
+        "missing": {
+            "indices": sum(row["price"] is None for row in rows),
+            "daily_history": sum(len(row["daily_bars"]) < 20 for row in rows),
+        },
+        "limitations": [
+            "个人参考公开源；历史按首次取得保存，不证明历史PIT。",
+            "今日原生日线单列；缺失OHLCV不补值；各市场日期独立。",
+        ],
+    }
+
+
+def parse_sina_macro_quotes(raw_text: str, *, now: datetime | None = None) -> list[dict]:
+    """Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH."""
+    ref_day = (now or datetime.now(ZoneInfo("Asia/Shanghai"))).date().isoformat()
+    out: list[dict] = []
+    for line in str(raw_text or "").splitlines():
+        if '="' not in line:
+            continue
+        lhs, rhs = line.split('="', 1)
+        parts = rhs.split('"', 1)[0].split(",")
+        if "hf_CHA50CFD" in lhs and len(parts) >= 13:
+            px, prev = _tencent_number(parts[0]), _tencent_number(parts[7])
+            if px is not None and px > 0:
+                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
+                out.append(
+                    {
+                        "index_id": "FTSE_A50",
+                        "symbol": "CHA50.SGX",
+                        "name": "富时A50期指",
+                        "price": round(px, 2),
+                        "previous_close": round(prev, 2) if prev else None,
+                        "change_pct": pct,
+                        "pct_chg": pct,
+                        "as_of": str(parts[12] or ref_day)[:10],
+                        "currency": "USD",
+                        "provider": "sina",
+                        "is_fx": False,
+                    }
+                )
+        elif "hf_GC" in lhs and len(parts) >= 13:
+            px, prev = _tencent_number(parts[0]), _tencent_number(parts[7])
+            if px is not None and px > 0:
+                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
+                out.append(
+                    {
+                        "index_id": "COMEXGC",
+                        "symbol": "GC.CMX",
+                        "name": "COMEX黄金",
+                        "price": round(px, 2),
+                        "previous_close": round(prev, 2) if prev else None,
+                        "change_pct": pct,
+                        "pct_chg": pct,
+                        "as_of": str(parts[12] or ref_day)[:10],
+                        "currency": "USD",
+                        "provider": "sina",
+                        "is_fx": False,
+                    }
+                )
+        elif "fx_susdcnh" in lhs and len(parts) >= 12:
+            px, prev = _tencent_number(parts[1]), _tencent_number(parts[3])
+            if px is not None and px > 0:
+                pct = _tencent_number(parts[10])
+                if pct is None and prev and prev > 0:
+                    pct = round((px / prev - 1.0) * 100.0, 2)
+                dt = str(parts[17] or ref_day)[:10] if len(parts) > 17 else ref_day
+                out.append(
+                    {
+                        "index_id": "USDCNH",
+                        "symbol": "USDCNH",
+                        "name": "离岸人民币",
+                        "price": round(px, 4),
+                        "previous_close": round(prev, 4) if prev else None,
+                        "change_pct": round(pct, 2) if pct is not None else None,
+                        "pct_chg": round(pct, 2) if pct is not None else None,
+                        "as_of": dt,
+                        "currency": "CNH",
+                        "provider": "sina",
+                        "is_fx": True,
+                    }
+                )
+    return out
+
+
+async def fetch_sina_macro_quotes(
+    client,
+    *,
+    symbols: tuple[str, ...] = ("hf_CHA50CFD", "hf_GC", "fx_susdcnh"),
+) -> list[dict]:
+    """Bounded async fetch for FTSE A50, COMEX Gold, and Offshore USD/CNH via Sina."""
+    url = SINA_MACRO_BASE + ",".join(symbols)
+    async with client.stream(
+        "GET",
+        url,
+        headers={
+            "Referer": "https://finance.sina.com.cn",
+            "User-Agent": "Mozilla/5.0 ResearchWorkbench personal reference",
+        },
+    ) as response:
+        response.raise_for_status()
+        raw = bytearray()
+        async for chunk in response.aiter_bytes():
+            raw.extend(chunk)
+            if len(raw) > MAX_BYTES:
+                raise GlobalIndexError("response_limit")
+    return parse_sina_macro_quotes(raw.decode("gbk", errors="replace"))
+
+
 async def fetch_global_indices(client, semaphore):
     """One bounded Tencent native price-index request per fixed identity."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
@@ -321,9 +590,14 @@ def parse_tencent_chart(payload, index_id, *, now=None):
     day is [date,open,close,high,low,source_volume]; only unadjusted `day`
     is accepted, even though the registered endpoint has a qfq request flag.
     """
-    symbol = TENCENT_SYMBOLS[index_id]
+    symbol = ALL_TENCENT_SYMBOLS[index_id]
     identity = empty_row(index_id)
     tz = ZoneInfo(identity["timezone"])
+    expected_source_symbol = (
+        GLOBAL_INDEXES[index_id][1]
+        if index_id in GLOBAL_INDEXES
+        else EXTENDED_INDEX_IDENTITIES[index_id]["source_symbol"]
+    )
     try:
         if not isinstance(payload, dict):
             raise GlobalIndexError("invalid_tencent_schema")
@@ -331,7 +605,16 @@ def parse_tencent_chart(payload, index_id, *, now=None):
             raise GlobalIndexError("index_identity_mismatch")
         data = payload["data"][symbol]
         qt = data["qt"][symbol]
-        if not isinstance(qt, list) or len(qt) < 33 or qt[2] != symbol[2:]:
+        expected_code = symbol[2:]
+        returned_code = qt[2] if isinstance(qt, list) and len(qt) >= 33 else None
+        code_matches = isinstance(returned_code, str) and (
+            returned_code == expected_code
+            or (
+                index_id in EXTENDED_INDEX_IDENTITIES
+                and returned_code.split(".")[0] == expected_code
+            )
+        )
+        if not isinstance(qt, list) or len(qt) < 33 or not code_matches:
             raise GlobalIndexError("index_identity_mismatch")
         stamp_format = {"CN": "%Y%m%d%H%M%S", "US": "%Y-%m-%d %H:%M:%S", "HK": "%Y/%m/%d %H:%M:%S"}[
             identity["market"]
@@ -366,7 +649,7 @@ def parse_tencent_chart(payload, index_id, *, now=None):
                 "result": [
                     {
                         "meta": {
-                            "symbol": GLOBAL_INDEXES[index_id][1],
+                            "symbol": expected_source_symbol,
                             "instrumentType": "INDEX",
                             "currency": identity["currency"],
                             "exchangeTimezoneName": identity["timezone"],
@@ -446,15 +729,33 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                     from .providers_tencent_stock import fetch_stock
 
                     return await fetch_stock(client, result, query, TENCENT_BASE)
-                payload = await fetch_global_indices(client, asyncio.Semaphore(3))
+                sem = asyncio.Semaphore(3)
+                requested_target = query.parameters.get("asset") or query.parameters.get("index")
+                resolved_target = resolve_global_index_id(requested_target)
+                if query.parameters.get("index_set") == "global-extended-v1":
+                    payload = await fetch_extended_global_indices(
+                        client,
+                        sem,
+                        index_ids=tuple(ALL_TENCENT_SYMBOLS),
+                    )
+                elif resolved_target in EXTENDED_INDEX_IDENTITIES:
+                    payload = await fetch_extended_global_indices(
+                        client,
+                        sem,
+                        index_ids=(resolved_target,),
+                    )
+                else:
+                    payload = await fetch_global_indices(client, sem)
         rows = payload["rows"]
         if query.capability == "market_bars":
             target = query.parameters.get("asset")
+            resolved_asset = resolve_global_index_id(target)
             matched = next(
                 (
                     row
                     for row in rows
                     if target in {row.get("asset"), row.get("code"), row.get("index_id")}
+                    or (resolved_asset and row.get("index_id") == resolved_asset)
                 ),
                 None,
             )
@@ -477,10 +778,12 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
         else:
             requested = query.parameters.get("index")
             if isinstance(requested, str) and requested:
+                resolved_req = resolve_global_index_id(requested)
                 rows = [
                     row
                     for row in rows
                     if requested in {row.get("asset"), row.get("code"), row.get("index_id")}
+                    or (resolved_req and row.get("index_id") == resolved_req)
                 ]
             result.rows = rows
             result.provider_total = payload.get("provider_total")

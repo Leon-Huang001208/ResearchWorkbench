@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Logic OS Phase 2 (4-source consensus migration radar, Beta/Alpha attribution & source credit flywheel, PitCockpit logic alerts, Intel->Logic intake handoff, and Logic->Reports draft handoff with reverse linked reports); root README unchanged.",
-  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
+  "summary": "Deliver Feishu Cards V6 across all 14 templates (Scheme A mobile-safe tables, 7 portfolio mandates, native index/sector look-through & 4-dim composite rating, mixed watchlist radar, prefixless mobile bot shortcuts, and DataHub extended index/calendar routes); root README unchanged.",
+  "reason": "All changes operate strictly within existing DataHub providers, research_engine ops/attribution, and feishu bot/scheduler scripts without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
 }

@@ -220,9 +220,10 @@ def reconcile_schedule_with_decay(
             updated["status"] = "YELLOW_DOWNWEIGHTED"
             updated["decay_status"] = "YELLOW_DECAY_WATCH"
             updated["suggested_weight"] = new_w
-            updated["activation_reason"] = (
-                f"{item.get('activation_reason', '')}｜Decay黄灯自动降权50%"
-            ).lstrip("｜")
+            base_reason = str(item.get("activation_reason") or "").strip()
+            if "Decay黄灯自动降权" not in base_reason:
+                base_reason = f"{base_reason}｜Decay黄灯自动降权50%".lstrip("｜")
+            updated["activation_reason"] = base_reason
             kept_yellow.append(updated)
         else:
             updated = dict(item)
@@ -452,6 +453,7 @@ def generate_weekly_allocation_brief(
     ref_date: str | None = None,
     cockpit_url: str | None = None,
     enable_live_network: bool = False,
+    datahub_client: Any = None,
 ) -> dict[str, Any]:
     """Generate structured + Markdown + Feishu Card 2.0 weekly allocation brief with guaranteed Decay↔Meta consistency."""
     from research_engine.ops.feishu_cards import (
@@ -711,10 +713,72 @@ def generate_weekly_allocation_brief(
         "reason": "外部飞书/微信推送须用户明确授权通道与接收目标，当前保持只读 dry-run 不外发。",
     }
     upcoming_calendar = (
-        fetch_today_calendar_summary(ref_date or now[:10], horizon_days=7)
+        fetch_today_calendar_summary(
+            ref_date or now[:10],
+            horizon_days=7,
+            datahub_client=datahub_client,
+            db_path=db_path,
+        )
         if enable_live_network
         else {"macro": [], "themes": [], "corporate": []}
     )
+
+    # Evaluate 7 MECE standard model portfolios for Weekly CIO Switchboard (Topic 7)
+    seven_mandates: dict[str, Any] = {}
+    default_mandate_id = str(ctx.get("default_mandate_id") or "equity_mixed")
+    pinned_mandates: list[str] | None = None
+    try:
+        from research_engine.ops.personal_state import (
+            get_default_mandate,
+            get_pinned_mandates,
+            save_mandate_snapshot,
+        )
+
+        default_mandate_id = get_default_mandate(db_path=db_path)
+        pinned_mandates = get_pinned_mandates(db_path=db_path)
+    except ImportError:
+        save_mandate_snapshot = None  # type: ignore[assignment]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("weekly_brief_prefs_load_failed error=%s", exc)
+        save_mandate_snapshot = None  # type: ignore[assignment]
+
+    try:
+        from research_engine.ops.portfolio_mandates import evaluate_all_mandates
+
+        holdings = (ctx.get("portfolio_check") or {}).get("open_positions") or (
+            ctx.get("portfolio_check") or {}
+        ).get("positions")
+        seven_mandates = evaluate_all_mandates(
+            db_path=db_path,
+            as_of_date=as_of,
+            holdings=holdings,
+            default_mandate=default_mandate_id,
+            pinned_mandates=pinned_mandates,
+        )
+        # Persist weekly mandate snapshots on real (non-dry-run) runs for next week's Diff
+        if (
+            output_dir is not None
+            and save_mandate_snapshot is not None
+            and seven_mandates.get("available")
+        ):
+            for mid, mdata in (seven_mandates.get("mandates") or {}).items():
+                wmap = mdata.get("weights_map_pct")
+                if isinstance(wmap, dict) and wmap:
+                    try:
+                        save_mandate_snapshot(
+                            mid,
+                            as_of,
+                            wmap,
+                            regime=str(market_state.get("regime") or ""),
+                            db_path=db_path,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("weekly_mandate_snapshot_save_failed mid=%s error=%s", mid, exc)
+    except ImportError:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log.warning("weekly_seven_mandates_eval_failed error=%s", exc)
+
     result: dict[str, Any] = {
         "available": True,
         "brief_type": "weekly_allocation",
@@ -733,6 +797,8 @@ def generate_weekly_allocation_brief(
         "schedule_change_summary": sched_change,
         "meta_schedule": meta_schedule,
         "dual_profiles": dual_profiles,
+        "seven_mandates": seven_mandates,
+        "default_mandate_id": default_mandate_id,
         "active_frameworks_matrix": active_matrix,
         "dormant_breakdown": {
             "env_dormant": env_dormant,

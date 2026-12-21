@@ -78,6 +78,9 @@ _PERIOD_TO_FREQUENCY: dict[str, str] = {
 _GLOBAL_INDEX_IDS = frozenset(
     {"SSE", "CSI300", "CHINEXT", "SP500", "NASDAQ", "DJI", "HSI", "HSCEI", "HSTECH"}
 )
+_EXTENDED_GLOBAL_INDEX_IDS = frozenset({"STAR_ALL", "HXC"})
+_SINA_MACRO_QUOTE_IDS = frozenset({"FTSE_A50", "USDCNH"})
+_ALL_GLOBAL_QUOTE_IDS = _GLOBAL_INDEX_IDS | _EXTENDED_GLOBAL_INDEX_IDS | _SINA_MACRO_QUOTE_IDS
 _CN_INDEX_PATTERN = re.compile(
     r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ)$"
 )
@@ -543,12 +546,13 @@ class FundDetail(TaskArguments):
 class IndexQuote(TaskArguments):
     index: str | None = Field(
         default=None,
-        description="沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH）或目录中的 .HI/.GI 指数。",
+        description="沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH/STAR_ALL/HXC/FTSE_A50/USDCNH）或目录中的 .HI/.GI 指数。",
     )
     windcode: str | None = None
     assets: list[str] | None = Field(default=None, min_length=1, max_length=20)
-    index_set: Literal["core-v1", "terminal-v2", "global-v1"] | None = Field(
-        default=None, description="批量指数看板集合（core-v1/terminal-v2/global-v1）。"
+    index_set: Literal["core-v1", "terminal-v2", "global-v1", "global-extended-v1"] | None = Field(
+        default=None,
+        description="批量指数看板集合（core-v1/terminal-v2/global-v1/global-extended-v1）。",
     )
     begin: str | None = Field(default=None, description="传 begin/end 时取沪深指数分时。")
     end: str | None = None
@@ -567,7 +571,7 @@ class IndexQuote(TaskArguments):
         if (has_batch and has_single) or (self.assets and self.index_set):
             raise ValueError("conflicting_index_targets")
         if any(
-            _OVERSEAS_INDEX.fullmatch(item) or item in _GLOBAL_INDEX_IDS
+            _OVERSEAS_INDEX.fullmatch(item) or item in _ALL_GLOBAL_QUOTE_IDS
             for item in self.assets or []
         ):
             raise ValueError("global_index_single_or_set_required")
@@ -575,7 +579,7 @@ class IndexQuote(TaskArguments):
             self.index is not None
             and not _CN_INDEX_QUOTE_PATTERN.fullmatch(self.index)
             and not _OVERSEAS_INDEX.fullmatch(self.index)
-            and self.index not in _GLOBAL_INDEX_IDS
+            and self.index not in _ALL_GLOBAL_QUOTE_IDS
         ):
             raise ValueError("invalid_index_identity")
         if (
@@ -583,10 +587,10 @@ class IndexQuote(TaskArguments):
             and not self.indexes
             and not _CN_INDEX_QUOTE_PATTERN.fullmatch(self.windcode)
             and not _OVERSEAS_INDEX.fullmatch(self.windcode)
-            and self.windcode not in _GLOBAL_INDEX_IDS
+            and self.windcode not in _ALL_GLOBAL_QUOTE_IDS
         ):
             raise ValueError("invalid_index_identity")
-        if (self.index in _GLOBAL_INDEX_IDS or self.windcode in _GLOBAL_INDEX_IDS) and (
+        if (self.index in _ALL_GLOBAL_QUOTE_IDS or self.windcode in _ALL_GLOBAL_QUOTE_IDS) and (
             self.begin is not None or self.end is not None
         ):
             raise ValueError("global_index_intraday_unsupported")
@@ -621,7 +625,7 @@ class IndexKline(TaskArguments):
             self.index is not None
             and not _CN_INDEX_PATTERN.fullmatch(self.index)
             and not _OVERSEAS_INDEX.fullmatch(self.index)
-            and self.index not in _GLOBAL_INDEX_IDS
+            and self.index not in (_GLOBAL_INDEX_IDS | _EXTENDED_GLOBAL_INDEX_IDS)
         ):
             raise ValueError("invalid_index_identity")
         return self
@@ -982,16 +986,35 @@ class EconomicSeries(TaskArguments):
 class EconomicCalendar(TaskArguments):
     start_date: str | None = None
     end_date: str | None = None
-    scope: Literal["forexfactory", "official_schedule", "trading_economics"] = "forexfactory"
-    source_id: Literal["fed_fomc", "bls_cpi", "bls_jobs"] | None = None
+    scope: Literal["forexfactory", "official_schedule", "trading_economics", "china_calendar"] = (
+        "forexfactory"
+    )
+    source_id: (
+        Literal[
+            "fed_fomc",
+            "bls_cpi",
+            "bls_jobs",
+            "cn_macro_lpr",
+            "cn_industry_summit",
+            "cn_ipo_schedule",
+        ]
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def validate_calendar_scope(self):
         if self.scope == "forexfactory":
             if not self.start_date or not self.end_date:
                 raise ValueError("calendar_dates_required")
-        elif self.scope == "official_schedule" and self.source_id is None:
-            raise ValueError("official_schedule_source_id_required")
+        elif self.scope == "official_schedule":
+            if self.source_id not in {"fed_fomc", "bls_cpi", "bls_jobs"}:
+                raise ValueError("official_schedule_source_id_required")
+        elif (
+            self.scope == "china_calendar"
+            and self.source_id is not None
+            and self.source_id not in {"cn_macro_lpr", "cn_industry_summit", "cn_ipo_schedule"}
+        ):
+            raise ValueError("china_calendar_source_id_invalid")
         return self
 
 
@@ -1714,7 +1737,9 @@ _FUND_TOOL_DATASETS: dict[str, frozenset[str]] = {
 }
 
 _INDEX_TOOL_DATASETS: dict[str, frozenset[str]] = {
-    "get_index_quote": frozenset({"quotes", "daily_quotes", "price_indicators", "global-v1"}),
+    "get_index_quote": frozenset(
+        {"quotes", "daily_quotes", "price_indicators", "global-v1", "global-extended-v1"}
+    ),
     "get_index_profile": frozenset({"boards", "members", "flows", "basicinfo", "technicals"}),
 }
 
@@ -2558,7 +2583,11 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
         for extra_key in ("count", "aftime", "issusp", "afdate"):
             if extra_key in values:
                 params[extra_key] = values[extra_key]
-        source = "global_indices" if target in _GLOBAL_INDEX_IDS else "auto"
+        source = (
+            "global_indices"
+            if target in (_GLOBAL_INDEX_IDS | _EXTENDED_GLOBAL_INDEX_IDS)
+            else "auto"
+        )
         if _OVERSEAS_INDEX.fullmatch(target):
             source = "ext_gjresearch"
         if source == "ext_gjresearch" and (
@@ -2569,12 +2598,12 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     if name == "get_index_quote":
         index_set = values.get("index_set")
-        if index_set == "global-v1":
+        if index_set in {"global-v1", "global-extended-v1"}:
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="global_indices",
                 refresh=values["refresh"],
-                parameters={"dataset": "quotes", "index_set": "global-v1"},
+                parameters={"dataset": "quotes", "index_set": index_set},
             )
         if index_set in {"core-v1", "terminal-v2"}:
             return request_id, BusinessQuery(
@@ -2617,7 +2646,7 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 parameters=params,
             )
         if values.get("begin") or values.get("end"):
-            if target in _GLOBAL_INDEX_IDS:
+            if target in _ALL_GLOBAL_QUOTE_IDS:
                 raise ValueError("global_index_intraday_unsupported")
             if not (values.get("begin") and values.get("end")):
                 raise ValueError("intraday_window_required")
@@ -2638,6 +2667,28 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 source="global_indices",
                 refresh=values["refresh"],
                 parameters={"dataset": "quotes", "index": target, "index_set": "global-v1"},
+            )
+        if target in _EXTENDED_GLOBAL_INDEX_IDS:
+            return request_id, BusinessQuery(
+                capability="index_data",
+                source="global_indices",
+                refresh=values["refresh"],
+                parameters={
+                    "dataset": "quotes",
+                    "index": target,
+                    "index_set": "global-extended-v1",
+                },
+            )
+        if target in _SINA_MACRO_QUOTE_IDS:
+            return request_id, BusinessQuery(
+                capability="index_data",
+                source="global_indices",
+                refresh=values["refresh"],
+                parameters={
+                    "dataset": "sina_macro_quotes",
+                    "index": target,
+                    "index_set": "global-extended-v1",
+                },
             )
         return request_id, BusinessQuery(
             capability="index_data",
@@ -3098,6 +3149,21 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 source="ext_official_schedule",
                 allow_fallback=False,
                 parameters={"dataset": values["source_id"]},
+            )
+        if scope == "china_calendar":
+            cal_args: dict[str, Any] = {"scope": "china_calendar"}
+            if start:
+                cal_args["start_date"] = start
+            if end:
+                cal_args["end_date"] = end
+            return request_id, BusinessQuery(
+                capability="external_data",
+                source="ext_official_schedule",
+                allow_fallback=False,
+                parameters={
+                    "dataset": values.get("source_id") or "china_calendar",
+                    "arguments_json": json.dumps(cal_args),
+                },
             )
         if scope == "trading_economics":
             return request_id, BusinessQuery(
