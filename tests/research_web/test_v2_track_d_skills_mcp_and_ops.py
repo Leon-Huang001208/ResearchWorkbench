@@ -3177,3 +3177,75 @@ def test_index_4dim_composite_rating_and_card_breakdown():
     from research_engine.ops.feishu_cards import _sanitize_text
 
     assert _sanitize_text("▪ 测试 🔴 🟢 ▶ ▫") == " 测试    "
+
+
+def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
+    """Verify Card #10 (watchlist): 300px >=80px 3-col table, bisect 4-col KPI, ↳ notes, no MA20/turquoise."""
+    from research_engine.ops.feishu_cards import (
+        build_watchlist_radar_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_watchlist_radar_card(
+        {
+            "is_empty": False,
+            "total_count": 3,
+            "buy_zone_count": 1,
+            "alert_count": 0,
+            "items": [
+                {
+                    "symbol": "000300.SH",
+                    "name": "沪深300",
+                    "asset_type": "index",
+                    "price": 3990.7,
+                    "pct_chg_1d": -0.05,
+                    "ma20": 4005.0,
+                    "score": 50.6,
+                    "short_tag": "左侧观察",
+                },
+                {
+                    "symbol": "600519.SH",
+                    "name": "贵州茅台",
+                    "asset_type": "stock",
+                    "price": 1501.8,
+                    "pct_chg_1d": -1.02,
+                    "ma20": 1498.7,
+                    "score": 74.2,
+                    "short_tag": "逢低可买",
+                    "buy_zone_triggered": True,
+                    "buy_zone_reason": "已进入目标买点区（目标 1500.00，偏离 +0.1%）",
+                },
+                {
+                    "symbol": "801080.SI",
+                    "name": "电子",
+                    "asset_type": "sector",
+                    "price": 6424.47,
+                    "pct_chg_1d": -0.73,
+                    "ma20": 6347.24,
+                    "score": 54.8,
+                    "short_tag": "左侧修复",
+                },
+            ],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "自选雷达 · 3 只"
+
+    els = (card.get("body") or {}).get("elements") or []
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 1
+    widths = [int(str(c["width"]).replace("px", "")) for c in tables[0]["columns"]]
+    assert sum(widths) == 300 and all(w >= 80 for w in widths)
+
+    bisect_4 = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and e.get("flex_mode") == "bisect"
+        and len(e.get("columns") or []) == 4
+    ]
+    assert len(bisect_4) == 1
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "MA20" not in raw and "turquoise" not in raw and "●" not in raw
+    assert "诊·贵州茅台" in raw and "↳" in raw and "近目标价" in raw
