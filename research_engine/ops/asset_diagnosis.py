@@ -3259,6 +3259,7 @@ def evaluate_mixed_watchlist(
             if st is not None:
                 px = st["close"]
                 pct1d = st["pct_chg_1d"]
+                ret20d = st.get("ret_20d_pct")
                 ma20 = st["ma20"]
                 boll_lower = st["boll_lower"]
                 score = st["resonance_score"]
@@ -3271,6 +3272,7 @@ def evaluate_mixed_watchlist(
             else:
                 px = _f((lq or {}).get("price") or (lq or {}).get("close"))
                 pct1d = _f((lq or {}).get("change_pct") or (lq or {}).get("pct_chg"))
+                ret20d = None
                 ma20 = None
                 boll_lower = None
                 score = None
@@ -3288,6 +3290,7 @@ def evaluate_mixed_watchlist(
             if diag.get("available"):
                 px = _f(diag.get("close"))
                 pct1d = _f(diag.get("pct_chg_1d"))
+                ret20d = _f(diag.get("ret_20d_pct"))
                 ma20 = _f((diag.get("price_ladder") or {}).get("ma20"))
                 boll_lower = _f((diag.get("price_ladder") or {}).get("boll_lower"))
                 score = _f(diag.get("trend_score"))
@@ -3300,6 +3303,7 @@ def evaluate_mixed_watchlist(
             else:
                 px = _f((lq or {}).get("price") or (lq or {}).get("close"))
                 pct1d = _f((lq or {}).get("change_pct") or (lq or {}).get("pct_chg"))
+                ret20d = None
                 ma20 = None
                 boll_lower = None
                 score = None
@@ -3317,10 +3321,11 @@ def evaluate_mixed_watchlist(
             if sdiag.get("available"):
                 px = _f(sdiag.get("close"))
                 pct1d = _f(sdiag.get("pct_chg_1d"))
+                ret20d = _f(sdiag.get("ret_20d_pct"))
                 ma20 = _f((sdiag.get("price_ladder") or {}).get("ma20"))
                 boll_lower = _f((sdiag.get("price_ladder") or {}).get("boll_lower"))
                 # Derive 0-100 sector radar score from 20D/60D return & low crowding
-                r20 = _f(sdiag.get("ret_20d_pct")) or 0.0
+                r20 = ret20d or 0.0
                 crd = _f(sdiag.get("crowding_score")) or 0.0
                 score = round(_clamp(58.0 + r20 * 1.3 - crd * 8.0, 15.0, 95.0), 1)
                 rating = str(sdiag.get("cycle_stage") or "震荡轮动期")
@@ -3331,6 +3336,7 @@ def evaluate_mixed_watchlist(
             else:
                 px = None
                 pct1d = None
+                ret20d = None
                 ma20 = None
                 boll_lower = None
                 score = None
@@ -3384,6 +3390,7 @@ def evaluate_mixed_watchlist(
                 "is_yield": is_yield,
                 "price": px,
                 "pct_chg_1d": pct1d,
+                "ret_20d_pct": round(ret20d, 1) if ret20d is not None else None,
                 "ma20": ma20,
                 "dist_to_ma20_pct": dist_ma20,
                 "target_buy_price": entry["target_buy_price"],

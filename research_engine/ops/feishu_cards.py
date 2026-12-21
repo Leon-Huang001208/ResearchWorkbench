@@ -6991,6 +6991,43 @@ def build_sector_diagnosis_card(
 # ---------------------------------------------------------------------------
 
 
+def _compact_radar_tag(raw: str) -> str:
+    """Map verbose sector/index ratings to crisp <=4-char mobile-safe labels."""
+    txt = str(raw or "").strip()
+    mapping = {
+        "左侧筑底修复期": "左侧修复",
+        "景气主升期": "景气主升",
+        "过热拥挤期": "过热拥挤",
+        "下行出清期": "下行出清",
+        "弱势磨底期": "弱势磨底",
+        "震荡轮动期": "震荡轮动",
+    }
+    if txt in mapping:
+        return mapping[txt]
+    return txt[:5] if txt else "常态跟踪"
+
+
+def _compact_trigger_reason(it: dict[str, Any]) -> str:
+    """Crisp single-phrase buy-zone / alert summary without verbose boilerplate."""
+    nm = str(it.get("name") or it.get("symbol"))[:6]
+    rsn = str(it.get("buy_zone_reason") or "").strip()
+    tgt = _f(it.get("target_buy_price"))
+    dist_t = _f(it.get("dist_to_target_pct"))
+    dist_m = _f(it.get("dist_to_ma20_pct"))
+    if "目标" in rsn and tgt is not None:
+        d_s = f"({dist_t:+.1f}%)" if dist_t is not None else ""
+        return f"{nm}近目标{tgt:.0f}{d_s}"
+    if ("MA20" in rsn or "20日" in rsn) and dist_m is not None:
+        return f"{nm}回踩20日({dist_m:+.1f}%)"
+    if "布林" in rsn or "下轨" in rsn:
+        return f"{nm}触及布林下轨"
+    if it.get("alert_triggered"):
+        ap = _f(it.get("alert_price"))
+        return f"{nm}触发预警{f'({ap:.2f})' if ap is not None else ''}"
+    clean = _clean_stock_copy(rsn)
+    return f"{nm}：{clean[:16]}" if clean else f"{nm}触发关注"
+
+
 def _short_buy_zone_tag(reason: str) -> str:
     """Compact <=4-char mobile-safe sub-label for watchlist buy-zone rows."""
     txt = str(reason or "")
@@ -7105,41 +7142,29 @@ def build_watchlist_radar_card(
         )
         if type_counts.get(k, 0) > 0
     ]
-    mix_str = f"（{' · '.join(mix_parts)}）" if mix_parts else ""
+    mix_str = " · ".join(mix_parts)
 
     if buy_items:
-        buy_names = "、".join(str(x.get("name") or x.get("symbol"))[:5] for x in buy_items[:3])
-        focus_line = f"<font color='red'>**{buy_names}**</font> 进入理想买点区，可点下方快捷诊股"
+        buy_names = "、".join(str(x.get("name") or x.get("symbol"))[:6] for x in buy_items[:3])
+        focus_line = f"<font color='red'>**{buy_names}**</font> 进入理想买点区，点下方一键诊股"
     elif alert_items:
-        al_names = "、".join(str(x.get("name") or x.get("symbol"))[:5] for x in alert_items[:3])
-        focus_line = f"<font color='orange'>**{al_names}**</font> 触发价格预警，注意核查仓位与风控"
+        al_names = "、".join(str(x.get("name") or x.get("symbol"))[:6] for x in alert_items[:3])
+        focus_line = f"<font color='orange'>**{al_names}**</font> 触发价格预警，注意核查风控"
     else:
-        focus_line = "今日暂无触发买点或预警标的，继续按 20 日线耐心跟踪"
+        focus_line = "暂未触发理想买点或预警，继续按 20 日线耐心跟踪"
 
     cio_lines = [
-        f"<font color='blue'>**状态**</font>  监控 {len(items)} 只{mix_str}，今日翻红 {up_cnt}/{len(items)}",
+        f"<font color='blue'>**结构**</font>  {mix_str or f'共 {len(items)} 只混排盯盘'}",
         f"<font color='{'red' if buy_items else ('orange' if alert_items else 'blue')}'>**重点**</font>  {focus_line}",
     ]
 
-    # Single-row 4-col grey bisect KPI bar (4-col on PC, strict 2x2 on iPhone)
-    kpi_cells = [
-        f"<font color='grey'>监控标的</font>\n{_kpi_hero(f'{len(items)} 只', 'blue')}\n<font color='grey'>全资产混排</font>",
-        f"<font color='grey'>今日翻红</font>\n{_kpi_hero(f'{up_cnt} / {len(items)}', 'red' if up_cnt > len(items) / 2 else ('green' if up_cnt == 0 else 'blue'))}\n<font color='grey'>日内强弱</font>",
-        f"<font color='grey'>触发买点</font>\n{_kpi_hero(f'{buy_cnt} 只', 'red' if buy_cnt else 'blue')}\n<font color='grey'>目标价/20日线</font>",
-        f"<font color='grey'>风险预警</font>\n{_kpi_hero(f'{alert_cnt} 只', 'orange' if alert_cnt else 'blue')}\n<font color='grey'>{'关注风控' if alert_cnt else '全线正常'}</font>",
-    ]
-
+    # Streamlined one-screen layout: CIO focus box flows straight into the 300px 3-col radar table
     elements = [
         *degraded_els,
         _column_set(
             [_col([_md("\n".join(cio_lines))])],
             background_style="grey",
             flex_mode="none",
-        ),
-        _column_set(
-            [_col([_md(c)], weight=1) for c in kpi_cells],
-            background_style="grey",
-            flex_mode="bisect",
         ),
     ]
 
@@ -7150,10 +7175,11 @@ def build_watchlist_radar_card(
         atype_short = {"stock": "个股", "index": "指数", "benchmark": "基准", "sector": "行业"}.get(
             atype, "标的"
         )
-        nm = str(it.get("name") or it.get("symbol"))[:6]
+        nm = str(it.get("name") or it.get("symbol"))[:9]
         is_y = bool(it.get("is_yield"))
         px_val = _f(it.get("price"))
         ma20_val = _f(it.get("ma20"))
+        tgt_val = _f(it.get("target_buy_price"))
         px_str = _fmt_num(px_val, 3 if is_y else 2, "%" if is_y else "")
         chg_str = (
             _fmt_bp_colored(it.get("pct_chg_1d"))
@@ -7163,13 +7189,17 @@ def build_watchlist_radar_card(
         sc = _f(it.get("score"))
         sub_asset = f"{atype_short}·{sc:.0f}分" if sc is not None else atype_short
 
-        # Accurate relative position vs 20D MA
+        # Accurate relative position vs 20D MA and optional target_buy_price
         if px_val is not None and ma20_val is not None and ma20_val > 0:
             d_ma20 = (px_val - ma20_val) * 100.0 if is_y else ((px_val / ma20_val) - 1.0) * 100.0
         else:
             d_ma20 = _f(it.get("dist_to_ma20_pct"))
 
-        short_tag = str(it.get("short_tag") or "常态跟踪").strip()[:5]
+        dist_tgt = _f(it.get("dist_to_target_pct"))
+        if dist_tgt is None and px_val is not None and tgt_val is not None and tgt_val > 0:
+            dist_tgt = (px_val - tgt_val) * 100.0 if is_y else ((px_val / tgt_val) - 1.0) * 100.0
+
+        short_tag = _compact_radar_tag(str(it.get("short_tag") or ""))
         if it.get("is_vetoed"):
             zone_str = "<font color='red'>**排雷否决**</font>\n<font color='grey'>禁止买入</font>"
         elif it.get("buy_zone_triggered"):
@@ -7179,6 +7209,9 @@ def build_watchlist_radar_card(
             zone_str = (
                 "<font color='orange'>**触发预警**</font>\n<font color='grey'>注意风控</font>"
             )
+        elif dist_tgt is not None:
+            tgt_s = f"距目标 {dist_tgt:+.0f}bp" if is_y else f"距目标 {dist_tgt:+.1f}%"
+            zone_str = f"**{short_tag}**\n<font color='grey'>{tgt_s}</font>"
         elif d_ma20 is not None:
             if is_y:
                 pos_s = f"上20 {abs(d_ma20):.0f}bp" if d_ma20 >= 0 else f"下20 {abs(d_ma20):.0f}bp"
@@ -7196,8 +7229,6 @@ def build_watchlist_radar_card(
             }
         )
 
-    elements.append(_hr())
-    elements.append(_section_title("混排自选盯盘", "按买点 · 预警 · 评分优先排序"))
     elements.append(
         _table(
             columns=[
@@ -7217,7 +7248,7 @@ def build_watchlist_radar_card(
                 },
                 {
                     "name": "zone",
-                    "display_name": "信号 / 20日线",
+                    "display_name": "信号 / 目标",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
                     "width": "96px",
@@ -7229,17 +7260,25 @@ def build_watchlist_radar_card(
         )
     )
 
-    # Concise ↳ detail line for triggered buy-zone / alert reasons (keeps table cells crisp)
-    trigger_notes: list[str] = []
-    for it in (buy_items + [x for x in alert_items if not x.get("buy_zone_triggered")])[:3]:
-        nm_t = str(it.get("name") or it.get("symbol"))[:6]
-        rsn = _clean_stock_copy(str(it.get("buy_zone_reason") or "触发关注条件")).strip()
-        if rsn:
-            trigger_notes.append(f"{nm_t}：{rsn}")
-    if trigger_notes:
-        elements.append(_insight_md("；".join(trigger_notes)))
+    # Concise ↳ buy-zone / alert summary + 20D momentum cross-check
+    insight_parts: list[str] = []
+    trig_items = (buy_items + [x for x in alert_items if not x.get("buy_zone_triggered")])[:3]
+    if trig_items:
+        insight_parts.append(" · ".join(_compact_trigger_reason(it) for it in trig_items))
+    r20_cands = [
+        (str(it.get("name") or it.get("symbol"))[:6], float(it["ret_20d_pct"]))
+        for it in items
+        if (not it.get("is_yield")) and _f(it.get("ret_20d_pct")) is not None
+    ]
+    if len(r20_cands) >= 2:
+        r20_sorted = sorted(r20_cands, key=lambda x: x[1], reverse=True)
+        lead_str = "、".join(f"{n}({v:+.1f}%)" for n, v in r20_sorted[:2])
+        lag_n, lag_v = r20_sorted[-1]
+        insight_parts.append(f"20日领涨：{lead_str} · 偏弱：{lag_n}({lag_v:+.1f}%)")
+    if insight_parts:
+        elements.append(_insight_md("\n".join(insight_parts)))
 
-    # Top-3 quick-diagnose buttons prioritized by buy_zone > alert > score
+    # Balanced even quick-diagnose buttons (never 2+1 orphan row on mobile)
     prioritized = sorted(
         items,
         key=lambda x: (
@@ -7248,11 +7287,20 @@ def build_watchlist_radar_card(
             -(_f(x.get("score")) if _f(x.get("score")) is not None else -1.0),
         ),
     )
+    if len(buy_items) == 2:
+        btn_items = prioritized[:2]
+    elif len(prioritized) >= 4:
+        btn_items = prioritized[:4]
+    elif len(prioritized) >= 2:
+        btn_items = prioritized[:2]
+    else:
+        btn_items = prioritized[:1]
+
     diag_btns: list[dict[str, Any]] = []
-    for it in prioritized[:3]:
+    for it in btn_items:
         atype = str(it.get("asset_type") or "stock")
         sym = str(it.get("symbol") or "")
-        nm = str(it.get("name") or sym.split(".")[0])[:5]
+        nm = str(it.get("name") or sym.split(".")[0])[:6]
         if atype == "sector":
             cb = {"rwb_action": "sector", "sector": str(it.get("name") or sym)}
         elif atype in {"index", "benchmark"}:
@@ -7260,7 +7308,7 @@ def build_watchlist_radar_card(
         else:
             cb = {"rwb_action": "stock", "symbol": sym}
         diag_btns.append(_button(f"诊·{nm}", callback_value=cb))
-    elements.extend(_button_rows(diag_btns, max_per_row=3))
+    elements.extend(_button_rows(diag_btns, max_per_row=2, balanced_four=True))
 
     elements.extend(
         _footer_actions(

@@ -3180,7 +3180,7 @@ def test_index_4dim_composite_rating_and_card_breakdown():
 
 
 def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
-    """Verify Card #10 (watchlist): 300px >=80px 3-col table, bisect 4-col KPI, ↳ notes, no MA20/turquoise."""
+    """Verify Card #10 (watchlist): one-screen layout (no redundant 4-KPI), 300px 3-col, target dist, 20D summary."""
     from research_engine.ops.feishu_cards import (
         build_watchlist_radar_card,
         validate_feishu_card_payload,
@@ -3189,7 +3189,7 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
     card = build_watchlist_radar_card(
         {
             "is_empty": False,
-            "total_count": 3,
+            "total_count": 4,
             "buy_zone_count": 1,
             "alert_count": 0,
             "items": [
@@ -3199,7 +3199,9 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
                     "asset_type": "index",
                     "price": 3990.7,
                     "pct_chg_1d": -0.05,
+                    "ret_20d_pct": 0.9,
                     "ma20": 4005.0,
+                    "target_buy_price": 3850.0,
                     "score": 50.6,
                     "short_tag": "左侧观察",
                 },
@@ -3209,7 +3211,10 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
                     "asset_type": "stock",
                     "price": 1501.8,
                     "pct_chg_1d": -1.02,
+                    "ret_20d_pct": 2.1,
                     "ma20": 1498.7,
+                    "target_buy_price": 1500.0,
+                    "dist_to_target_pct": 0.1,
                     "score": 74.2,
                     "short_tag": "逢低可买",
                     "buy_zone_triggered": True,
@@ -3221,15 +3226,27 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
                     "asset_type": "sector",
                     "price": 6424.47,
                     "pct_chg_1d": -0.73,
+                    "ret_20d_pct": 6.2,
                     "ma20": 6347.24,
                     "score": 54.8,
-                    "short_tag": "左侧修复",
+                    "short_tag": "左侧筑底修复期",
+                },
+                {
+                    "symbol": "GC.CMX",
+                    "name": "COMEX黄金",
+                    "asset_type": "benchmark",
+                    "price": 3662.7,
+                    "pct_chg_1d": -0.34,
+                    "ret_20d_pct": 0.8,
+                    "ma20": 3700.0,
+                    "score": 21.0,
+                    "short_tag": "破位回避",
                 },
             ],
         }
     )
     assert validate_feishu_card_payload(card)["valid"] is True
-    assert card["header"]["title"]["content"] == "自选雷达 · 3 只"
+    assert card["header"]["title"]["content"] == "自选雷达 · 4 只"
 
     els = (card.get("body") or {}).get("elements") or []
     tables = [e for e in els if e.get("tag") == "table"]
@@ -3237,15 +3254,12 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
     widths = [int(str(c["width"]).replace("px", "")) for c in tables[0]["columns"]]
     assert sum(widths) == 300 and all(w >= 80 for w in widths)
 
-    bisect_4 = [
-        e
-        for e in els
-        if e.get("tag") == "column_set"
-        and e.get("flex_mode") == "bisect"
-        and len(e.get("columns") or []) == 4
-    ]
-    assert len(bisect_4) == 1
+    # Redundant 4-col KPI bar removed for crisp one-screen mobile experience
+    bisect_4 = [e for e in els if e.get("tag") == "column_set" and len(e.get("columns") or []) == 4]
+    assert len(bisect_4) == 0
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "MA20" not in raw and "turquoise" not in raw and "●" not in raw
+    assert "COMEX黄金" in raw and "左侧修复" in raw and "左侧筑底修" not in raw
+    assert "距目标 +3.7%" in raw and "20日领涨" in raw
     assert "诊·贵州茅台" in raw and "↳" in raw and "近目标价" in raw
