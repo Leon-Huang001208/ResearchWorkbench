@@ -27,6 +27,7 @@ import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
 import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
+import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -42,6 +43,7 @@ export type SettingsSectionId =
   | 'users'
   | 'security'
   | 'model'
+  | 'agents'
   | 'data'
   | 'knowledge'
   | 'local'
@@ -9033,6 +9035,7 @@ export function SettingsWorkbench({
     hot: '热点 事件 新闻 采集 后台 引擎 ai研判 频率 保留 时区',
     model: '模型 服务商 deepseek openai gpt minimax 阿里云 api key llm',
     operations: '运行 用量 服务状态 健康 端口 web dsh 8088 3081 datahub 快照 缓存 本地存储 磁盘 日志',
+    agents: '外部 Agent agent harness mcp codex claude cursor antigravity 接入 探测 webhook',
     plugins: '插件 沙箱 zip 扩展 权限 审批 指纹 plugin sandbox',
     progress: '研发 进展 里程碑 更新日志 changelog 版本',
     docs: '项目文档 文档中心 架构 api 接口 技能目录 paperclip docs',
@@ -9432,6 +9435,12 @@ export function SettingsWorkbench({
                 ) : (
                   <StateView variant="loading" layout="cards" title="正在读取运行与用量…" />
                 )
+              ) : null}
+
+              {activeId === 'agents' ? (
+                <div className="rwb-sp-group" data-settings-agents-group="">
+                  <ExternalAgentsManager api="/api/research" />
+                </div>
               ) : null}
 
               {activeId === 'plugins' ? (
