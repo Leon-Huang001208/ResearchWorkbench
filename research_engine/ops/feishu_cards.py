@@ -7928,37 +7928,35 @@ def build_research_intake_card(
     # 5-state Scheme A mapping (no green for success; green reserved strictly for A-share down)
     if failed > 0 and ingested == 0:
         status_lbl, status_clr, header_tpl = "入库失败", "red", "red"
-        status_detail = "文件解析异常，请检查格式或稍后重试"
-        footer_note = "投研入库 · 处理异常请重试 · 仅供参考"
+        subtitle = "文件解析异常 · 请检查源文件"
+        footer_suffix = "处理异常请重试"
     elif ingested > 0:
         status_lbl, status_clr, header_tpl = "已入库", "blue", "blue"
-        status_detail = f"已入库 · 抽取 **{atoms}** 条知识要点" if atoms > 0 else "已成功纳入知识库"
-        footer_note = "投研入库 · 已纳入知识库 · 仅供参考"
+        sub_parts: list[str] = [f"抽取 {atoms} 条要点" if atoms > 0 else "已成功归档"]
+        if touched:
+            sub_parts.append(f"关联 {len(touched)} 个主题")
+        subtitle = " · ".join(sub_parts)
+        footer_suffix = "已纳入知识库"
     elif skipped > 0:
         status_lbl, status_clr, header_tpl = "重复已跳过", "orange", "orange"
-        status_detail = "知识库已有相同内容，已自动去重跳过"
-        footer_note = "投研入库 · 重复素材已自动去重 · 仅供参考"
+        subtitle = "知识库已有相同内容 · 已自动去重"
+        footer_suffix = "重复素材已去重"
     elif filtered_noise > 0:
         status_lbl, status_clr, header_tpl = "已过滤噪声", "grey", "grey"
-        status_detail = "未达投研价值门槛，已自动归档过滤"
-        footer_note = "投研入库 · 低价值素材已过滤 · 仅供参考"
+        subtitle = "未达投研价值门槛 · 已自动过滤"
+        footer_suffix = "低价值素材已过滤"
     else:
         status_lbl, status_clr, header_tpl = "待处理", "blue", "blue"
-        status_detail = "已受理并进入待解析队列"
-        footer_note = "投研入库 · 已受理待归类 · 仅供参考"
+        subtitle = "已受理并进入待解析队列"
+        footer_suffix = "已受理待归类"
 
     archive_txt = " · ".join(touched[:4]) if touched else "已暂存待归类"
-
-    sub_parts: list[str] = [status_lbl]
-    if ingested > 0 and atoms > 0:
-        sub_parts.append(f"抽取 {atoms} 条要点")
-    if touched:
-        sub_parts.append(f"关联 {len(touched)} 个主题")
-    elif skipped > 0 and ingested == 0:
-        sub_parts.append("自动去重")
-    elif failed > 0 and ingested == 0:
-        sub_parts.append("请检查源文件")
-    subtitle = " · ".join(sub_parts)
+    raw_ts = data.get("ingested_at") or data.get("executed_at")
+    if raw_ts:
+        ts_short, _ = _parse_intraday_exec_time(raw_ts)
+    else:
+        ts_short = datetime.now(timezone(timedelta(hours=8))).strftime("%m-%d %H:%M")
+    footer_note = f"投研入库 {ts_short} · {footer_suffix}"
 
     elements: list[dict[str, Any]] = [
         _column_set(
@@ -7966,7 +7964,6 @@ def build_research_intake_card(
                 _col(
                     [
                         _md(
-                            f"<font color='{status_clr}'>**状态**</font>  {status_detail}\n"
                             f"<font color='blue'>**来源**</font>  {disp_filename}\n"
                             f"<font color='blue'>**归档**</font>  {archive_txt}"
                         )
@@ -7979,7 +7976,7 @@ def build_research_intake_card(
     ]
 
     if key_points:
-        elements.append(_section_title("核心要点速览", f"共 {len(key_points)} 条"))
+        elements.append(_section_title("核心要点速览", f"精选 {len(key_points)} 条"))
         kp_lines = [f"**{idx}.** {pt[:96]}" for idx, pt in enumerate(key_points, 1)]
         elements.append(_md("\n".join(kp_lines)))
 
@@ -7998,19 +7995,30 @@ def build_research_intake_card(
                 dedup_syms.append({"symbol": sym, "name": nm[:6]})
         if dedup_syms:
             elements.append(_section_title("关联标的", "点击一键诊股"))
-            btn_list = dedup_syms[:4] if len(dedup_syms) >= 4 else dedup_syms[:2]
-            q_btns = [
-                _button(
-                    f"诊·{t['name']}",
-                    callback_value={"rwb_action": "stock", "symbol": t["symbol"]},
-                )
-                for t in btn_list
-            ]
-            elements.extend(_button_rows(q_btns, max_per_row=2, balanced_four=True))
-            rem = dedup_syms[len(btn_list) : 6]
-            if rem:
-                rem_txt = "、".join(t["name"] for t in rem)
-                elements.append(_md(f"<font color='grey'>↳ 另提及：{rem_txt}</font>"))
+            if len(dedup_syms) <= 3:
+                row_btns = [
+                    _button(
+                        f"诊·{t['name']}",
+                        callback_value={"rwb_action": "stock", "symbol": t["symbol"]},
+                        size="small",
+                        weight=1,
+                    )
+                    for t in dedup_syms
+                ]
+                elements.append(_column_set(row_btns, background_style="default", flex_mode="none"))
+            else:
+                q_btns = [
+                    _button(
+                        f"诊·{t['name']}",
+                        callback_value={"rwb_action": "stock", "symbol": t["symbol"]},
+                    )
+                    for t in dedup_syms[:4]
+                ]
+                elements.extend(_button_rows(q_btns, max_per_row=2, balanced_four=True))
+                rem = dedup_syms[4:8]
+                if rem:
+                    rem_txt = "、".join(t["name"] for t in rem)
+                    elements.append(_md(f"<font color='grey'>↳ 另提及：{rem_txt}</font>"))
 
     elements.extend(
         _footer_actions(
@@ -8026,7 +8034,7 @@ def build_research_intake_card(
         title=f"投研入库 · {kind_zh}",
         subtitle=subtitle,
         template=header_tpl,
-        tags=[(kind_zh, "neutral"), (status_lbl, status_clr)],
+        tags=[(status_lbl, status_clr)],
         elements=elements,
     )
 

@@ -3362,6 +3362,7 @@ def test_research_intake_card_v6_scheme_a_and_no_jargon():
         {
             "intake_kind": "pdf",
             "filename": "2026Q4_中际旭创_1.6T光模块深度跟踪.pdf",
+            "ingested_at": "2026-12-21T12:15:00+00:00",
             "report": {
                 "scanned_files": 1,
                 "ingested_files": 1,
@@ -3382,11 +3383,21 @@ def test_research_intake_card_v6_scheme_a_and_no_jargon():
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["template"] == "blue"
     assert card["header"]["title"]["content"] == "投研入库 · PDF 研报"
-    assert card["header"]["subtitle"]["content"] == "已入库 · 抽取 14 条要点 · 关联 3 个主题"
+    assert card["header"]["subtitle"]["content"] == "抽取 14 条要点 · 关联 3 个主题"
+    tag_texts = [t["text"]["content"] for t in (card["header"].get("text_tag_list") or [])]
+    assert tag_texts == ["已入库"]
     raw = json.dumps(card, ensure_ascii=False)
-    for forbidden in ("RWB 研报入库", "抽取原子", "Wiki 节点", "00-intake", "Research Wiki"):
+    for forbidden in (
+        "RWB 研报入库",
+        "抽取原子",
+        "Wiki 节点",
+        "00-intake",
+        "Research Wiki",
+        "仅供参考",
+    ):
         assert forbidden not in raw
-    assert "诊·中际旭创" in raw and "诊·新易盛" in raw and "另提及：北方华创" in raw
+    assert "精选 2 条" in raw and "投研入库 12-21 20:15 · 已纳入知识库" in raw
+    assert "诊·中际旭创" in raw and "诊·新易盛" in raw and "诊·北方华创" in raw
 
     # Failed & noise-filtered states
     fail_card = build_research_intake_card(
