@@ -7884,25 +7884,81 @@ def build_mandate_allocation_card(
 # ---------------------------------------------------------------------------
 
 
+def _truncate_filename_mid(name: str, max_len: int = 34) -> str:
+    """Middle-truncate long filenames while preserving extension."""
+    s = str(name or "").strip()
+    if len(s) <= max_len:
+        return s
+    dot = s.rfind(".")
+    if 0 < dot < len(s) - 1 and len(s) - dot <= 8:
+        ext = s[dot:]
+        stem = s[:dot]
+        keep = max(8, max_len - len(ext) - 1)
+        head = max(5, int(keep * 0.65))
+        tail = max(3, keep - head)
+        return f"{stem[:head]}…{stem[-tail:]}{ext}"
+    return s[: max_len - 1] + "…"
+
+
 def build_research_intake_card(
     data: dict[str, Any],
     *,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 4C structured Research / Announcement Intake Summary Card."""
+    """Build Topic 4C structured Research / Announcement Intake Summary Card (v6 / Scheme A)."""
     kind = str(data.get("intake_kind") or "text").lower()
     kind_zh = {"pdf": "PDF 研报", "url": "链接速递", "text": "投研笔记"}.get(kind, "投研素材")
-    filename = str(data.get("filename") or data.get("source") or "投研资料")
+    filename = str(data.get("filename") or data.get("source") or "投研资料").strip()
+    disp_filename = _truncate_filename_mid(filename, max_len=34)
     report = data.get("report") or {}
     ingested = int(report.get("ingested_files") or 0)
     skipped = int(report.get("skipped_duplicates") or 0)
+    filtered_noise = int(report.get("filtered_noise_files") or 0)
+    failed = int(report.get("failed_files") or 0)
     atoms = int(report.get("total_atoms") or 0)
-    touched = list(report.get("touched_nodes") or data.get("touched_nodes") or [])
+    raw_touched = [
+        str(n).strip()
+        for n in (report.get("touched_nodes") or data.get("touched_nodes") or [])
+        if str(n).strip()
+    ]
+    touched = [n.replace("ind_sw1_", "").replace("_", " ") for n in raw_touched]
     key_points = [str(p).strip() for p in (data.get("key_points") or []) if str(p).strip()][:3]
     linked_symbols = list(data.get("linked_symbols") or [])
 
-    status_lbl = "已入库" if ingested > 0 else ("重复已跳过" if skipped > 0 else "已投递待处理")
-    status_clr = "green" if ingested > 0 else ("orange" if skipped > 0 else "blue")
+    # 5-state Scheme A mapping (no green for success; green reserved strictly for A-share down)
+    if failed > 0 and ingested == 0:
+        status_lbl, status_clr, header_tpl = "入库失败", "red", "red"
+        status_detail = "文件解析异常，请检查格式或稍后重试"
+        footer_note = "投研入库 · 处理异常请重试 · 仅供参考"
+    elif ingested > 0:
+        status_lbl, status_clr, header_tpl = "已入库", "blue", "blue"
+        status_detail = f"已入库 · 抽取 **{atoms}** 条知识要点" if atoms > 0 else "已成功纳入知识库"
+        footer_note = "投研入库 · 已纳入知识库 · 仅供参考"
+    elif skipped > 0:
+        status_lbl, status_clr, header_tpl = "重复已跳过", "orange", "orange"
+        status_detail = "知识库已有相同内容，已自动去重跳过"
+        footer_note = "投研入库 · 重复素材已自动去重 · 仅供参考"
+    elif filtered_noise > 0:
+        status_lbl, status_clr, header_tpl = "已过滤噪声", "grey", "grey"
+        status_detail = "未达投研价值门槛，已自动归档过滤"
+        footer_note = "投研入库 · 低价值素材已过滤 · 仅供参考"
+    else:
+        status_lbl, status_clr, header_tpl = "待处理", "blue", "blue"
+        status_detail = "已受理并进入待解析队列"
+        footer_note = "投研入库 · 已受理待归类 · 仅供参考"
+
+    archive_txt = " · ".join(touched[:4]) if touched else "已暂存待归类"
+
+    sub_parts: list[str] = [status_lbl]
+    if ingested > 0 and atoms > 0:
+        sub_parts.append(f"抽取 {atoms} 条要点")
+    if touched:
+        sub_parts.append(f"关联 {len(touched)} 个主题")
+    elif skipped > 0 and ingested == 0:
+        sub_parts.append("自动去重")
+    elif failed > 0 and ingested == 0:
+        sub_parts.append("请检查源文件")
+    subtitle = " · ".join(sub_parts)
 
     elements: list[dict[str, Any]] = [
         _column_set(
@@ -7910,9 +7966,9 @@ def build_research_intake_card(
                 _col(
                     [
                         _md(
-                            f"**入库状态**：<font color='{status_clr}'>**{status_lbl}**</font>  ｜  **类型**：{kind_zh}\n"
-                            f"**来源文件**：{filename}\n"
-                            f"**抽取原子**：**{atoms}** 条  ｜  **触达 Wiki 节点**：{'、'.join(touched[:5]) if touched else '已入 00-intake 待路由'}"
+                            f"<font color='{status_clr}'>**状态**</font>  {status_detail}\n"
+                            f"<font color='blue'>**来源**</font>  {disp_filename}\n"
+                            f"<font color='blue'>**归档**</font>  {archive_txt}"
                         )
                     ]
                 )
@@ -7923,28 +7979,43 @@ def build_research_intake_card(
     ]
 
     if key_points:
-        kp_lines = ["**核心观点速览**"]
-        for idx, pt in enumerate(key_points, 1):
-            kp_lines.append(f"{idx}. {pt[:110]}")
+        elements.append(_section_title("核心要点速览", f"共 {len(key_points)} 条"))
+        kp_lines = [f"**{idx}.** {pt[:96]}" for idx, pt in enumerate(key_points, 1)]
         elements.append(_md("\n".join(kp_lines)))
 
     if linked_symbols:
-        cand_list = [
-            (
-                {"symbol": str(s["symbol"]), "name": str(s.get("name") or s["symbol"])}
-                if isinstance(s, dict)
-                else {"symbol": str(s), "name": str(s).split(".")[0]}
-            )
-            for s in linked_symbols[:3]
-        ]
-        elements.append(_hr())
-        elements.append(_section_title("关联标的快捷诊股"))
-        elements.extend(_render_watchlist_quick_actions(cand_list))
+        dedup_syms: list[dict[str, str]] = []
+        seen_s: set[str] = set()
+        for s in linked_symbols:
+            if isinstance(s, dict):
+                sym = str(s.get("symbol") or "").strip()
+                nm = str(s.get("name") or sym.split(".")[0]).strip()
+            else:
+                sym = str(s or "").strip()
+                nm = sym.split(".")[0]
+            if sym and sym not in seen_s:
+                seen_s.add(sym)
+                dedup_syms.append({"symbol": sym, "name": nm[:6]})
+        if dedup_syms:
+            elements.append(_section_title("关联标的", "点击一键诊股"))
+            btn_list = dedup_syms[:4] if len(dedup_syms) >= 4 else dedup_syms[:2]
+            q_btns = [
+                _button(
+                    f"诊·{t['name']}",
+                    callback_value={"rwb_action": "stock", "symbol": t["symbol"]},
+                )
+                for t in btn_list
+            ]
+            elements.extend(_button_rows(q_btns, max_per_row=2, balanced_four=True))
+            rem = dedup_syms[len(btn_list) : 6]
+            if rem:
+                rem_txt = "、".join(t["name"] for t in rem)
+                elements.append(_md(f"<font color='grey'>↳ 另提及：{rem_txt}</font>"))
 
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"Research Wiki 入库流水线 · 扫描 {report.get('scanned_files', 1)} / 新入库 {ingested}",
+            footer_note,
             extra_buttons=[
                 _button("实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"),
                 _button("自选雷达", callback_value={"rwb_action": "watch"}),
@@ -7952,10 +8023,10 @@ def build_research_intake_card(
         )
     )
     return _card_shell(
-        title=f"RWB 研报入库摘要 · {kind_zh}",
-        subtitle=f"{status_lbl} · {filename[:32]}",
-        template="green" if ingested > 0 else "blue",
-        tags=[(kind_zh, "blue"), (status_lbl, status_clr)],
+        title=f"投研入库 · {kind_zh}",
+        subtitle=subtitle,
+        template=header_tpl,
+        tags=[(kind_zh, "neutral"), (status_lbl, status_clr)],
         elements=elements,
     )
 

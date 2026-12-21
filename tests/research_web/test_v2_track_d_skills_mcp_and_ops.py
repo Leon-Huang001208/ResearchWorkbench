@@ -1998,7 +1998,15 @@ def test_unified_14_card_header_color_system():
     assert _tpl(build_intraday_alert_card({"alerts": [{"type": "STOP_NEAR"}]})) == "orange"
     assert (
         _tpl(build_research_intake_card({"report": {"ingested_files": 1}, "filename": "a.pdf"}))
-        == "green"
+        == "blue"
+    )
+    assert (
+        _tpl(build_research_intake_card({"report": {"skipped_duplicates": 1}, "filename": "a.pdf"}))
+        == "orange"
+    )
+    assert (
+        _tpl(build_research_intake_card({"report": {"failed_files": 1}, "filename": "a.pdf"}))
+        == "red"
     )
     assert (
         _tpl(build_research_intake_card({"report": {"ingested_files": 0}, "filename": "a.pdf"}))
@@ -3341,3 +3349,54 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
     v_raw = json.dumps(veto_card, ensure_ascii=False)
     assert "排雷命中：测试标的（ST风险、现金流恶化）" in v_raw
     assert "巡检 10:30" in v_raw
+
+
+def test_research_intake_card_v6_scheme_a_and_no_jargon():
+    """Verify Card #12 (research intake): Scheme A blue success, 5-state mapping, clean copy, even buttons."""
+    from research_engine.ops.feishu_cards import (
+        build_research_intake_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_research_intake_card(
+        {
+            "intake_kind": "pdf",
+            "filename": "2026Q4_中际旭创_1.6T光模块深度跟踪.pdf",
+            "report": {
+                "scanned_files": 1,
+                "ingested_files": 1,
+                "total_atoms": 14,
+                "touched_nodes": ["光模块", "AI算力链", "中际旭创"],
+            },
+            "key_points": [
+                "北美四大云厂 2027 年 AI CapEx 指引上修 18%。",
+                "硅光方案良率突破 92%。",
+            ],
+            "linked_symbols": [
+                {"symbol": "300308.SZ", "name": "中际旭创"},
+                {"symbol": "300502.SZ", "name": "新易盛"},
+                {"symbol": "002371.SZ", "name": "北方华创"},
+            ],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "blue"
+    assert card["header"]["title"]["content"] == "投研入库 · PDF 研报"
+    assert card["header"]["subtitle"]["content"] == "已入库 · 抽取 14 条要点 · 关联 3 个主题"
+    raw = json.dumps(card, ensure_ascii=False)
+    for forbidden in ("RWB 研报入库", "抽取原子", "Wiki 节点", "00-intake", "Research Wiki"):
+        assert forbidden not in raw
+    assert "诊·中际旭创" in raw and "诊·新易盛" in raw and "另提及：北方华创" in raw
+
+    # Failed & noise-filtered states
+    fail_card = build_research_intake_card(
+        {"intake_kind": "pdf", "filename": "bad.pdf", "report": {"failed_files": 1}}
+    )
+    assert fail_card["header"]["template"] == "red"
+    assert "入库失败" in json.dumps(fail_card, ensure_ascii=False)
+
+    noise_card = build_research_intake_card(
+        {"intake_kind": "url", "filename": "ad.html", "report": {"filtered_noise_files": 1}}
+    )
+    assert noise_card["header"]["template"] == "grey"
+    assert "已过滤噪声" in json.dumps(noise_card, ensure_ascii=False)
