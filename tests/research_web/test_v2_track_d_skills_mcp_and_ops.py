@@ -3263,3 +3263,52 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
     assert "COMEX黄金" in raw and "左侧修复" in raw and "左侧筑底修" not in raw
     assert "距目标 +3.7%" in raw and "20日领涨" in raw
     assert "诊·贵州茅台" in raw and "↳" in raw and "近目标价" in raw
+
+
+def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
+    """Verify Card #11 (intraday alert): 300px >=80px 3-col, 浮亏 on negative PnL, clean time, no L0/RWB."""
+    from research_engine.ops.feishu_cards import (
+        build_intraday_alert_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_intraday_alert_card(
+        {
+            "checked_positions": 5,
+            "executed_at": "2026-12-21T14:15:00+08:00",
+            "alerts": [
+                {
+                    "type": "STOP_LOSS_BREACHED",
+                    "symbol": "300750.SZ",
+                    "name": "宁德时代",
+                    "close": 238.50,
+                    "avg_cost": 258.00,
+                    "stop_loss_price": 242.00,
+                },
+                {
+                    "type": "STOP_LOSS_NEAR",
+                    "symbol": "600519.SH",
+                    "name": "贵州茅台",
+                    "close": 1468.00,
+                    "avg_cost": 1510.00,
+                    "stop_loss_price": 1450.00,
+                    "cushion_pct": 1.24,
+                },
+            ],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "盘中风控告警 · 2 条"
+    assert card["header"]["subtitle"]["content"] == "1 硬击穿 · 1 临近止损 · 巡检 14:15"
+
+    els = (card.get("body") or {}).get("elements") or []
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 1
+    widths = [int(str(c["width"]).replace("px", "")) for c in tables[0]["columns"]]
+    assert sum(widths) == 300 and all(w >= 80 for w in widths)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "浮亏 -7.6%" in raw and "浮盈 -7.6%" not in raw
+    assert "L0 盘中风控巡检" not in raw and "[告警]" not in raw
+    assert "盘中风控 12-21 14:15 · 同级60分钟防轰炸" in raw
+    assert "严禁向下摊平" in raw and "诊·宁德时代" in raw

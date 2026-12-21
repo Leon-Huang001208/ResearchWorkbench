@@ -5113,31 +5113,45 @@ def build_intraday_alert_card(
     *,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 3B two-tier Intraday Alert Card with compact table, discipline & 1-click actions."""
+    """Build executive Feishu Card 2.0 for two-tier Intraday Stop-Loss & Veto Alert (v6 / mobile-safe)."""
     alerts = intraday.get("alerts") or []
     checked = int(intraday.get("checked_positions") or 0)
-    exec_at = str(intraday.get("executed_at") or "盘中实时")[:19].replace("T", " ")
+    raw_exec = str(intraday.get("executed_at") or "").strip().replace("T", " ")
+    if len(raw_exec) >= 16 and raw_exec[4:5] == "-":
+        exec_short = raw_exec[5:16]  # MM-DD HH:MM
+        exec_hhmm = raw_exec[11:16]
+    elif raw_exec:
+        exec_short = raw_exec[:16]
+        exec_hhmm = raw_exec[:16]
+    else:
+        exec_short = "盘中实时"
+        exec_hhmm = "盘中实时"
 
-    has_hard = any(
-        str(a.get("type") or "") in {"STOP_LOSS_BREACHED", "VETO_TRIGGERED"}
-        or str(a.get("severity") or "").upper() in {"CRITICAL", "HIGH"}
-        for a in alerts
-    )
+    def _is_hard(a: dict[str, Any]) -> bool:
+        return str(a.get("type") or "") in {"STOP_LOSS_BREACHED", "VETO_TRIGGERED"} or str(
+            a.get("severity") or ""
+        ).upper() in {"CRITICAL", "HIGH"}
+
+    hard_cnt = sum(1 for a in alerts if _is_hard(a))
+    near_cnt = max(0, len(alerts) - hard_cnt)
+    has_hard = hard_cnt > 0
     header_tpl = "red" if has_hard else "orange"
     tier_tag = ("硬止损击穿", "red") if has_hard else ("安全垫预警", "orange")
     discipline = (
-        "已触发预设硬止损或排雷红线，请按交易纪律评估止损/减仓，严禁向下摊平。"
+        "已触发硬止损或排雷红线，严禁向下摊平，立即评估止损减仓"
         if has_hard
-        else "持仓距预设止损安全垫已不足 3%，密切关注盘中承接并提前准备应对预案。"
+        else "距止损安全垫不足 3%，紧盯盘中承接并备好止损预案"
     )
 
+    # Sort hard alerts before near alerts
+    ordered_alerts = sorted(alerts[:10], key=lambda a: (not _is_hard(a),))
     rows: list[dict[str, Any]] = []
     diag_targets: list[dict[str, Any]] = []
     seen_syms: set[str] = set()
-    for a in alerts[:10]:
+    for a in ordered_alerts:
         sym = str(a.get("symbol") or "")
         sym_short = sym.split(".")[0]
-        nm = str(a.get("name") or sym_short)
+        nm = str(a.get("name") or sym_short)[:6]
         atype = str(a.get("type") or "")
         close_v = _f(a.get("close") if a.get("close") is not None else a.get("current_price"))
         cost_v = _f(a.get("avg_cost") if a.get("avg_cost") is not None else a.get("cost_price"))
@@ -5155,22 +5169,27 @@ def build_intraday_alert_card(
 
         if atype == "VETO_TRIGGERED":
             lvl = "<font color='red'>**排雷否决**</font>"
-            stat_txt = "<font color='red'>强制 0% 仓位</font>"
+            stat_top = "<font color='red'>**强清 0%**</font>"
         elif atype == "STOP_LOSS_BREACHED":
             lvl = "<font color='red'>**跌破止损**</font>"
-            stat_txt = f"<font color='red'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+            stat_top = f"<font color='red'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
         else:
             lvl = "<font color='orange'>**临近止损**</font>"
-            stat_txt = f"<font color='orange'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
-        if pnl_v is not None:
-            stat_txt += f"\n<font color='grey'>浮盈 {pnl_v:+.1f}%</font>"
+            stat_top = f"<font color='orange'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
 
+        if pnl_v is not None:
+            pnl_lbl = "浮盈" if pnl_v >= 0 else "浮亏"
+            stat_txt = f"{stat_top}\n<font color='grey'>{pnl_lbl} {pnl_v:+.1f}%</font>"
+        elif cost_v is not None:
+            stat_txt = f"{stat_top}\n<font color='grey'>本 {cost_v:.2f}</font>"
+        else:
+            stat_txt = stat_top
+
+        stop_sub = f"损 {stop_v:.2f}" if stop_v is not None else "红线触发"
         rows.append(
             {
-                "stock": f"**{nm}** <font color='grey'>{sym_short}</font>\n{lvl}",
-                "px": f"**{_fmt_num(close_v, 2)}**"
-                + (f"\n<font color='grey'>成本 {cost_v:.2f}</font>" if cost_v else ""),
-                "stop": _fmt_num(stop_v, 2, missing="红线触发"),
+                "stock": f"**{nm}**\n{lvl}",
+                "px": f"**{_fmt_num(close_v, 2)}**\n<font color='grey'>{stop_sub}</font>",
                 "stat": stat_txt,
             }
         )
@@ -5178,15 +5197,22 @@ def build_intraday_alert_card(
             seen_syms.add(sym)
             diag_targets.append({"symbol": sym, "name": nm})
 
+    cnt_parts: list[str] = []
+    if hard_cnt:
+        cnt_parts.append(f"{hard_cnt} 硬击穿")
+    if near_cnt:
+        cnt_parts.append(f"{near_cnt} 临近止损")
+    cnt_summary = " · ".join(cnt_parts) if cnt_parts else f"{len(alerts)} 条告警"
+
+    trig_color = "red" if has_hard else "orange"
     elements: list[dict[str, Any]] = [
         _column_set(
             [
                 _col(
                     [
                         _md(
-                            f"<font color='{'red' if has_hard else 'orange'}'>**[告警]**</font> "
-                            f"监控在持 **{checked}** 只，本次触发 **{len(alerts)} 条风控告警**\n"
-                            f"**风控纪律**：{discipline}"
+                            f"<font color='{trig_color}'>**触发**</font>  监控在持 **{checked}** 只，命中 **{len(alerts)}** 条（{cnt_summary}）\n"
+                            f"<font color='blue'>**纪律**</font>  {discipline}"
                         )
                     ]
                 )
@@ -5201,31 +5227,24 @@ def build_intraday_alert_card(
                 columns=[
                     {
                         "name": "stock",
-                        "display_name": "标的与级别",
+                        "display_name": "告警标的",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "112px",
                     },
                     {
                         "name": "px",
-                        "display_name": "实时价 / 成本",
+                        "display_name": "现价 / 止损",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
-                    },
-                    {
-                        "name": "stop",
-                        "display_name": "止损位",
-                        "data_type": "text",
-                        "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "92px",
                     },
                     {
                         "name": "stat",
-                        "display_name": "距止损 / 浮盈",
+                        "display_name": "偏离 / 盈亏",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "96px",
                     },
                 ],
                 rows=rows,
@@ -5234,24 +5253,33 @@ def build_intraday_alert_card(
             )
         )
 
-    elements.extend(_render_watchlist_quick_actions(diag_targets[:3]))
+    # Balanced even quick-diagnose buttons (avoid 2+1 orphan row on mobile)
+    btn_targets = diag_targets[:4] if len(diag_targets) >= 4 else diag_targets[:2]
+    if btn_targets:
+        q_btns = [
+            _button(
+                f"诊·{str(t['name'])[:6]}",
+                callback_value={"rwb_action": "stock", "symbol": str(t["symbol"])},
+            )
+            for t in btn_targets
+        ]
+        elements.extend(_button_rows(q_btns, max_per_row=2, balanced_four=True))
+
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"L0 盘中风控巡检 · {exec_at}  ｜  同级 60 分钟冷却防轰炸",
+            f"盘中风控 {exec_short} · 同级60分钟防轰炸",
             extra_buttons=[
-                _button(
-                    "查看实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"
-                ),
+                _button("实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"),
                 _button("自选雷达", callback_value={"rwb_action": "watch"}),
             ],
         )
     )
     return _card_shell(
-        title=f"RWB 盘中风控告警 · {len(alerts)} 条",
-        subtitle="硬止损击穿 / 安全垫临近即时提醒",
+        title=f"盘中风控告警 · {len(alerts)} 条",
+        subtitle=f"{cnt_summary} · 巡检 {exec_hhmm}",
         template=header_tpl,
-        tags=[tier_tag, (f"{len(alerts)} 条告警", "red" if has_hard else "orange")],
+        tags=[tier_tag, (f"{len(alerts)} 条告警", trig_color)],
         elements=elements,
     )
 
