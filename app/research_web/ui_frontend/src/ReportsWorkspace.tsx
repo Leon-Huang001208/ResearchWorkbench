@@ -4606,27 +4606,31 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       );
   } else if (!props.allowed) {
     mainContent = (
-      <StateView variant="empty" title="暂无报告工作流管理权限">
-        <p>当前账户没有固定报告工作流权限。</p>
-      </StateView>
+      <div className="rwb-sticky-page-head">
+        <StateView variant="empty" title="暂无报告工作流管理权限">
+          <p>当前账户没有固定报告工作流权限。</p>
+        </StateView>
+      </div>
     );
   } else if (props.invalid) {
     mainContent = (
-      <StateView
-        variant="empty"
-        title="报告地址无效"
-        action={
-          <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
-            返回全部报告
-          </Button>
-        }
-      >
-        <p>请从左侧导航重新选择报告或定期系列。</p>
-      </StateView>
+      <div className="rwb-sticky-page-head">
+        <StateView
+          variant="empty"
+          title="报告地址无效"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
+              返回全部报告
+            </Button>
+          }
+        >
+          <p>请从左侧导航重新选择报告或定期系列。</p>
+        </StateView>
+      </div>
     );
   } else if (Boolean(props.projectId && (!detail || detail.id !== props.projectId)) && !props.loading) {
     mainContent = (
-      <div className="rwb-stack-sm">
+      <div className="rwb-sticky-page-head rwb-stack-sm">
         {noticeNodes}
         <StateView
           variant="empty"
@@ -4663,7 +4667,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     mainContent = (
       <div className="rwb-rd-shell rwb-stack-md">
         {noticeNodes}
-        <header className="rwb-rd-series-head">
+        <header className="rwb-sticky-page-head rwb-rd-series-head">
           <div className="rwb-rd-series-top">
             <div className="rwb-rd-page-title">
               <h1>{detail.name}</h1>
