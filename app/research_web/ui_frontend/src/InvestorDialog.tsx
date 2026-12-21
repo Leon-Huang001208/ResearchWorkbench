@@ -4,6 +4,7 @@ import {
   api, authorize, failure, matches, question, readSession, roster, sendQuestion, sessionTitle,
   type Conversation, type HistoryRow, type Investor,
 } from './investor-session';
+import { excerpts, unsafeText, withEvidence, type Published } from './investor-excerpts';
 import './styles/investor-dialog.css';
 
 const Guide = React.createContext<(text: string) => React.ReactNode>(text => text);
@@ -17,6 +18,11 @@ function SourceText({ title, text }: { title: string; text: string }) {
   </details>;
 }
 
+function Answer({ text }: { text: string }) {
+  return <div className="rwb-investor-answer">{text.split(/(\*\*[^*\n]+\*\*)/g).map((part, i) =>
+    i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part)}</div>;
+}
+
 const frames = [
   ['生意质量', '哪些证据表明竞争优势能延续？', '盈利增长能否转化为自由现金流？'],
   ['估值与安全边际', '当前价格隐含了怎样的增长假设？', '悲观情景下还有多少安全边际？'],
@@ -24,44 +30,52 @@ const frames = [
   ['风险与反证', '最可能推翻核心假设的事实是什么？', '怎样区分暂时波动与永久损失？'],
 ];
 
-function Materials({ person }: { person: Investor }) {
-  const [sources, setSources] = useState<{ title: string; path: string; text: string }[]>([]);
+function useEdition(person?: Investor) {
+  const [source, setSource] = useState<Published>();
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  async function load() {
-    setLoading(true);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setSource(undefined);
     setError('');
-    try {
-      await authorize(person);
-      const data = await api.capabilityVersion(person.id, person.version);
-      if (!matches(data, person)) throw new Error('材料版本不一致');
-      const labels: Record<string, string> = {
-        'references/casebook.md': '案例与反证',
-        'references/voice.md': '表达样本与出处',
-        'references/a-share-pit-empirical.md': '历史检验',
-      };
-      setSources([
-        { title: '方法与适用边界', path: 'SKILL.md', text: data.instructions },
-        ...data.files.flatMap(f => f.content && Object.hasOwn(labels, f.path)
-          ? [{ title: labels[f.path], path: f.path, text: f.content }] : []),
-      ].filter(s => s.text));
-    } catch (e) { setError(failure(e)); }
-    finally { setLoading(false); }
-  }
-  return <details onToggle={e => {
-    if (e.currentTarget.open && !sources.length && !loading) void load();
-  }}>
+    if (person) api.capabilityVersion(person.id, person.version).then(data => {
+      if (!matches(data, person) || !Array.isArray(data.files) || typeof data.instructions !== 'string' ||
+        data.files.some(f => !f || typeof f.path !== 'string' || (f.content != null && typeof f.content !== 'string'))) throw new Error('材料版本不一致');
+      if (current) setSource(data);
+    }).catch(e => { if (current) setError(failure(e)); });
+    return () => { current = false; };
+  }, [person, attempt]);
+  return { source: source && person && matches(source, person) ? source : undefined,
+    error, reload: () => setAttempt(n => n + 1) };
+}
+
+function Materials({ person, edition }: { person: Investor; edition: ReturnType<typeof useEdition> }) {
+  const { source, error, reload } = edition;
+  const labels: Record<string, string> = {
+    'references/casebook.md': '案例与反证',
+    'references/voice.md': '表达样本与出处',
+    'references/a-share-pit-empirical.md': '历史检验',
+  };
+  const sources = source ? [
+    { title: '方法与适用边界', path: 'SKILL.md', text: source.instructions },
+    ...source.files.flatMap(f => f.content && Object.hasOwn(labels, f.path)
+      ? [{ title: labels[f.path], path: f.path, text: f.content }] : []),
+  ].filter(s => s.text) : [];
+  if (error) return <p role="alert">{error} · 仅保留草稿<Button onClick={reload}>重试</Button></p>;
+  if (!source) return <small role="status">读取发布版本…</small>;
+  return <details>
     <summary>研究依据 · v{person.version}</summary>
     <small>{person.id} · 版本资料仅供查阅，不代表模型已读。表达样本不可直接作为本人原话。</small>
-    {loading && <p role="status">读取发布版本…</p>}
-    {error && <p role="alert">{error}<Button onClick={load}>重试</Button></p>}
-    {!sources.length && !loading && !error && <small>此版本暂无可展示的材料。</small>}
     {sources.map(source => <SourceText key={source.path} title={source.title + ' · ' + source.path} text={source.text} />)}
   </details>;
 }
 
-type Task = { text: string; token: string };
-function Side({ person, task, recover, reserved }: {
+type Task = { text: string; token: string; draft: string; selected: string };
+function makeTask(prompt: string, selected: string): Task {
+  return { text: withEvidence(prompt, selected), token: crypto.randomUUID(), draft: prompt, selected };
+}
+function Side({ person, task, recover, reserved, edition, preview }: {
+  edition: ReturnType<typeof useEdition>; preview: string;
   person: Investor; task?: Task; recover?: string; reserved: Set<string>;
 }) {
   const [row, setRow] = useState<Conversation>();
@@ -69,11 +83,16 @@ function Side({ person, task, recover, reserved }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Task>();
+  const selected = React.useMemo(() => {
+    if (pending) return pending.selected;
+    if (draft) return edition.source ? excerpts(person, edition.source, draft) : '';
+    return task?.selected || preview;
+  }, [draft, edition.source, pending, person, preview, task]);
   const session = useRef(recover);
   const started = useRef('');
   const lock = useRef(false);
   const retryable = row && ['failed', 'cancelled', 'interrupted'].includes(row.status);
-  const lastQuestion = row?.messages.filter(m => m.role === 'user').at(-1)?.text || task?.text;
+  const lastQuestion = row?.messages.filter(m => m.role === 'user').at(-1)?.text.split('分列历史依据、当前事实')[0].trim() || task?.draft;
   const running = row?.status === 'running' || row?.can_cancel;
   async function run(action: 'send' | 'cancel' | 'read', request?: Task) {
     if (lock.current) return;
@@ -81,7 +100,7 @@ function Side({ person, task, recover, reserved }: {
     setBusy(true);
     setError('');
     try {
-      if (action !== 'read' || !row) await authorize(person);
+      if (action === 'send' || (action === 'read' && !row)) await authorize(person);
       if (action === 'send' && request) {
         if (!session.current) {
           const created = await api.create({ mode: 'claw', title: sessionTitle(person) });
@@ -108,7 +127,7 @@ function Side({ person, task, recover, reserved }: {
       setPending(undefined);
     } catch (e) {
       if (request) {
-        setDraft(request.text);
+        setDraft(request.draft);
         // Only allow edits on a definitive rejection. Unknown results retain the original key.
         const status = (e as { status?: number })?.status;
         if (status && [400, 403, 422].includes(status)) setPending(undefined);
@@ -137,11 +156,19 @@ function Side({ person, task, recover, reserved }: {
   return <section aria-label={person.name}>
     <strong>{person.name}</strong>
     <p>{person.description.split('用户说')[0]}</p>
-    <Materials person={person} />
+    <Materials person={person} edition={edition} />
+    {!task && !recover && !draft && !selected && edition.source && <small>缺少可用方法选段，仅保留草稿。</small>}
+    {selected && ((!task && !recover) || draft || pending) && <details className="rwb-investor-preview">
+      <summary>{pending ? '待核对材料' : draft ? '追问随附材料' : '随问题发送的材料'} · {selected.length} 字符</summary>
+      <div className="rwb-investor-text" tabIndex={0}>{selected}</div>
+    </details>}
     {row?.messages.map((m, i) => ['assistant', 'user'].includes(m.role) &&
       <div className="rwb-investor-turn" key={i}>
         <small>{m.role === 'user' ? '我的提问' : '模拟分析 · 引用待核实'}</small>
-        <div className="rwb-investor-text">{m.text}</div>
+        {m.role === 'user' && m.text.includes('【材料开始】') ? <>
+          <div className="rwb-investor-text">{m.text.split('分列历史依据、当前事实')[0].split('仅按本会话绑定的投资方法')[0].trim()}</div>
+          <details><summary>完整提问与材料</summary><div className="rwb-investor-text">{m.text}</div></details>
+        </> : <Answer text={m.text} />}
       </div>)}
     {(task || recover) && <>
       <div className="rwb-action-row">
@@ -155,11 +182,12 @@ function Side({ person, task, recover, reserved }: {
       </div>
       {error && <p role="alert">{error} 请先核对站内历史，未自动重发。</p>}
       <Field label={row ? '单独追问' : '提问草稿'}>{attrs =>
-        <textarea {...attrs} rows={2} disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />
+        <textarea {...attrs} rows={2} maxLength={24000} disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />
       }</Field>
-      <Button disabled={busy || running || !draft.trim() || Boolean(recover && !row) ||
-        Boolean(pending && draft !== pending.text)}
-        onClick={() => run('send', pending || { text: draft, token: crypto.randomUUID() })}>
+      {unsafeText(draft) && <small>请移除联系方式、链接或疑似凭据。</small>}
+      <Button disabled={busy || running || !selected || unsafeText(draft) || !draft.trim() || Boolean(recover && !row) ||
+        Boolean(pending && draft !== pending.draft)}
+        onClick={() => run('send', pending || makeTask(draft, selected))}>
         {pending ? '重试原请求' : row ? '追问' : '重试'}
       </Button>
     </>}
@@ -184,6 +212,14 @@ export function InvestorDialog({ entry, compare, onClose, renderGuide }: {
   const reserved = useRef(new Set<string>());
   const primary = people.find(p => p.id === entry.id && p.version === Number(entry.version));
   const other = people.find(p => pair && p.id === second && p.id !== entry.id);
+  const left = useEdition(primary);
+  const right = useEdition(other);
+  const query = [target, frames[frame][0], draft].join(' ');
+  const selections = React.useMemo(() => [
+    primary && left.source ? excerpts(primary, left.source, query) : '',
+    other && right.source ? excerpts(other, right.source, query) : '',
+  ], [primary, other, left.source, right.source, query]);
+  const invalid = unsafeText(query) || !selections[0] || (pair && !selections[1]);
   const active = Boolean(tasks.length || recover);
   useEffect(() => {
     roster().then(setPeople).catch(e => setError(failure(e))).finally(() => setLoading(false));
@@ -197,10 +233,10 @@ export function InvestorDialog({ entry, compare, onClose, renderGuide }: {
     } catch (e) { setError(failure(e)); }
   }
   function submit() {
-    if (!primary || (pair && !other) || active) return;
+    if (invalid || !primary || (pair && !other) || active) return;
     if (pair && !window.confirm('将分别创建两个独立会话，发送两次相同提问，可能产生两次模型费用。确认发送？')) return;
     const text = question(target, frames[frame][0], draft);
-    setTasks([primary, other].filter(Boolean).map(() => ({ text, token: crypto.randomUUID() })));
+    setTasks(selections.slice(0, pair ? 2 : 1).map(selected => makeTask(text, selected)));
   }
   return <GlassModal open size="lg" title={pair ? '面对面 · 双人对比' : '面对面 · ' + entry.name}
     onClose={onClose} closeOnBackdrop={false} className="rwb-investor-dialog">
@@ -238,14 +274,15 @@ export function InvestorDialog({ entry, compare, onClose, renderGuide }: {
           <Button key={q} size="sm" onClick={() => setDraft(q)}>{q}</Button>)}</div>
         <div className="rwb-action-row">
           <small>看多与看空依据 · 反证 · 验证条件{pair && ' · 两次独立请求，可能分别计费'}</small>
-          <Button variant="primary" disabled={!primary || (pair && !other) || !draft.trim() || !target.trim()}
+          {unsafeText(query) && <small>请移除联系方式、链接或疑似凭据。</small>}
+          <Button variant="primary" disabled={invalid || !primary || (pair && !other) || !draft.trim() || !target.trim()}
             onClick={submit}>{pair ? '确认双人提问' : '提问'}</Button>
         </div>
       </>}
-      {active && <small>{tasks.length ? target + ' · ' + draft : '恢复站内会话'} · 关闭窗口不会取消任务，可按单侧恢复历史。</small>}
+      {active && <small>{tasks.length ? '各侧独立处理，请核对受理状态' : '恢复站内会话'} · 关闭窗口不会取消任务，可按单侧恢复历史。</small>}
       <Guide.Provider value={renderGuide}><div className="rwb-investor-columns">
-        {primary && <Side person={primary} task={tasks[0]} recover={recover} reserved={reserved.current} />}
-        {other && <Side key={other.id} person={other} task={tasks[1]} reserved={reserved.current} />}
+        {primary && <Side edition={left} preview={selections[0]} person={primary} task={tasks[0]} recover={recover} reserved={reserved.current} />}
+        {other && <Side edition={right} preview={selections[1]} key={other.id} person={other} task={tasks[1]} reserved={reserved.current} />}
       </div></Guide.Provider>
     </div>
   </GlassModal>;

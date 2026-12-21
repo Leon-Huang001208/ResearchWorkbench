@@ -4,6 +4,7 @@ import { createAPI, safeLog } from '../../ui/core.mjs';
 
 export type Investor = { id: string; name: string; version: number; category: string; description: string };
 type Row = Investor & {
+  builtin: boolean;
   enabled: boolean; status: string; kind: string; institute_group: string;
   readiness?: { admitted?: boolean };
 };
@@ -31,7 +32,7 @@ export function failure(error: unknown) {
 
 export async function roster() {
   return (await api.capabilities()).items.filter(row =>
-    row.kind === 'skill' && row.institute_group === 'investors' && row.enabled === true &&
+    row.builtin === true && row.kind === 'skill' && row.institute_group === 'investors' && row.enabled === true &&
     row.status === 'enabled' && row.readiness?.admitted === true &&
     Number.isSafeInteger(row.version) && row.version > 0);
 }

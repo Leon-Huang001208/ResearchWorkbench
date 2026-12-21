@@ -40,3 +40,9 @@
 .rwb-investor details .rwb-investor-text { white-space: normal; }
 .rwb-investor .rwb-skill-guide-list { padding-inline-start: 20px; }
 .rwb-investor .rwb-skill-guide-heading { margin-block: 8px; }
+.rwb-investor details.rwb-investor-preview .rwb-investor-text,
+.rwb-investor-turn details .rwb-investor-text {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.rwb-investor-answer { white-space: pre-wrap; }
