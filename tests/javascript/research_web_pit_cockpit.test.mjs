@@ -533,32 +533,32 @@ test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API me
   assert.equal(calls[6].options.headers['X-Research-User-Action'], '?1');
 });
 
-test('navigation-catalog.mjs and module-navigation.mjs activate cockpit cleanly while keeping 4-item marketTabs intact', () => {
-  assert.equal(marketTabs.length, 4);
-  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/market?view=cockpit']);
+test('navigation-catalog.mjs and module-navigation.mjs place cockpit under simulation (6 items) and keep 3-item marketTabs intact', () => {
+  assert.equal(marketTabs.length, 3);
+  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/simulation/cockpit']);
 
-  const regularEntries = secondaryEntries(parseRoute('#/market?view=macro'));
-  assert.equal(regularEntries.length, 4);
+  const regularEntries = secondaryEntries(parseRoute('#/market'));
+  assert.equal(regularEntries.length, 3);
   assert.equal(regularEntries.some((x) => x.id === 'cockpit'), false);
 
-  const cockpitRoute = parseRoute('#/market?view=cockpit');
+  const cockpitRoute = parseRoute('#/simulation/cockpit');
   const cockpitEntries = secondaryEntries(cockpitRoute);
-  assert.equal(cockpitEntries.length, 5);
+  assert.equal(cockpitEntries.length, 6);
   assert.deepEqual(
     cockpitEntries.filter((x) => x.active).map((x) => x.id),
     ['cockpit'],
   );
   const sidebarHtml = renderModuleSidebar({ route: cockpitRoute });
-  assert.match(sidebarHtml, /href="#\/market\?view=cockpit" aria-current="page">投研指挥舱<\/a>/);
+  assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">投研指挥舱<\/a>/);
 });
 
 test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, factor/industry filters, and journal CRUD', async () => {
   assert.deepEqual(MARKET_COCKPIT_VIEW, {
     id: 'cockpit',
     label: '投研指挥舱',
-    href: '#/market?view=cockpit',
+    href: '#/simulation/cockpit',
   });
-  assert.equal(MARKET_HUB_VIEWS.length, 4);
+  assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.equal(resolveHubView('cockpit'), 'cockpit');
 
   const apiLog = [];

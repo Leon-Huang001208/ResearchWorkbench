@@ -2083,3 +2083,136 @@ def test_local_data_reader_unified_lake_multi_asset_and_pit(tmp_path: Path) -> N
         )
     )
     assert p_nav_past is None
+
+    # Multi-month history queries MUST miss to upstream when lake only has a 1-day closing snapshot
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={
+                    "asset": "00700.HK",
+                    "asset_type": "stock",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={
+                    "asset": "AAPL.US",
+                    "asset_type": "stock",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    # Unbounded K-line query with only 1 local bar must also miss to upstream
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                parameters={"asset": "00700.HK", "asset_type": "stock"},
+            )
+        )
+        is None
+    )
+    # Leading-gap guard also covers convertible bonds, futures, global commodities, and dated fund NAV
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="bond_data",
+                source="auto",
+                parameters={
+                    "asset": "113052.SH",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="derivatives_data",
+                source="auto",
+                parameters={
+                    "asset": "COMEXGC",
+                    "dataset": "commodity_spot",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+    assert (
+        reader.plan_read_through(
+            BusinessQuery(
+                capability="fund_data",
+                source="auto",
+                parameters={
+                    "code": "510300",
+                    "dataset": "fund_nav",
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-12-18",
+                },
+            )
+        )
+        is None
+    )
+
+    # Multi-week US/HK history with public holidays MUST hit local lake when market has no trading_calendar
+    with sqlite3.connect(lake_root / "lake" / "research.sqlite3") as wconn:
+        # Insert 12 US trading days across 2026-11-23..2026-12-11 (omitting Thanksgiving 2026-11-26 holiday)
+        us_dates = [
+            "2026-11-23",
+            "2026-11-24",
+            "2026-11-25",
+            "2026-11-27",
+            "2026-11-30",
+            "2026-12-01",
+            "2026-12-02",
+            "2026-12-03",
+            "2026-12-04",
+            "2026-12-07",
+            "2026-12-08",
+            "2026-12-09",
+            "2026-12-10",
+            "2026-12-11",
+        ]
+        wconn.executemany(
+            """
+            INSERT OR REPLACE INTO bars_daily_raw (
+                symbol, trade_date, asset_type, open, high, low, close, volume, amount,
+                available_at, pit_basis, source
+            ) VALUES (?, ?, 'us_stock', 140.0, 142.0, 139.0, 141.0, 1000000, NULL, ?, 'exchange_close', 'sina_us_category')
+            """,
+            [("NVDA.US", d, d) for d in us_dates],
+        )
+        wconn.commit()
+    p_nvda_holiday = reader.plan_read_through(
+        BusinessQuery(
+            capability="market_bars",
+            source="auto",
+            parameters={
+                "asset": "NVDA.US",
+                "asset_type": "stock",
+                "start_date": "2026-11-23",
+                "end_date": "2026-12-11",
+            },
+        )
+    )
+    assert p_nvda_holiday is not None and p_nvda_holiday.status == "complete"
+    assert len(p_nvda_holiday.local_result.rows) == len(us_dates)
+    assert p_nvda_holiday.local_result.provider_id == "global_indices"

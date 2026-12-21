@@ -32,7 +32,7 @@ from .external_harness import (
     _validate_webhook_url,
 )
 from .models import WorkflowError
-from .office_edits import OFFICE, OfficeDocument
+from .office_edits import EDITABLE_SUFFIXES, OFFICE, OfficeDocument
 
 log = get_logger(__name__)
 
@@ -731,11 +731,181 @@ def _source_files(manager, workflow_id, source):
     return files
 
 
-def _run(manager, run_id):
+def _read_existing_artifact_bytes(
+    manager, row: dict[str, Any], item: dict[str, Any]
+) -> bytes | None:
+    name = str(item.get("name") or "")
+    if not name:
+        return None
+    try:
+        path, _ = manager.harness.artifact_file(row["id"], name)
+        return _checked(path.read_bytes())
+    except (WorkflowError, OSError):
+        pass
+    session_id = row.get("session_id")
+    item_id = item.get("id")
+    if session_id and item_id:
+        try:
+            path = manager.service.store.file_path(session_id, item_id)
+            if path.is_file():
+                return _checked(path.read_bytes())
+        except (StoreError, WorkflowError, OSError):
+            pass
+    return None
+
+
+def _fallback_workflow_files(manager, row: dict[str, Any]) -> tuple[dict[str, bytes], str]:
+    """Load the project's template/workbooks or synthesize a starter .docx from its outline."""
+    workflow_id = row["workflow_id"]
+    files: dict[str, bytes] = {}
+    try:
+        files = _source_files(manager, workflow_id, None)
+        if files:
+            return files, "template"
+    except (WorkflowError, OSError, KeyError):
+        pass
+
+    wf_row = manager.catalog.data["workflows"].get(workflow_id) or {}
+    draft_dir = manager.catalog._draft(workflow_id)
+    if draft_dir.is_dir():
+        for folder, rename_default in (("templates", True), ("workbooks", False)):
+            subdir = draft_dir / folder
+            if not subdir.is_dir():
+                continue
+            for path in sorted(subdir.iterdir()):
+                if (
+                    not path.is_file()
+                    or path.is_symlink()
+                    or ".before_" in path.name
+                    or path.suffix.lower() not in OFFICE
+                ):
+                    continue
+                name = (
+                    "report" + path.suffix
+                    if rename_default and path.stem == "report_template"
+                    else path.name
+                )
+                if name in files:
+                    continue
+                try:
+                    raw = _checked(path.read_bytes())
+                    OfficeDocument(name, raw)
+                    files[name] = raw
+                except (WorkflowError, OSError):
+                    continue
+        if files:
+            return files, "template"
+
+    manifest_dict = wf_row.get("draft_manifest") or {}
+    title = str(manifest_dict.get("name") or workflow_id)
+    period = str(row.get("period_label") or time.strftime("%Y-%m-%d"))
+    sections = [
+        str(b.get("title") or "").strip()
+        for b in (manifest_dict.get("blocks") or [])
+        if isinstance(b, dict) and str(b.get("title") or "").strip()
+    ]
+    starter = _build_docx_bytes(
+        title=title,
+        period=period,
+        mode="scratch",
+        prompt=str(manifest_dict.get("instructions") or "").strip()[:800],
+        sections=sections or ["核心结论", "正文分析", "风险提示"],
+    )
+    return {"report.docx": starter}, "scratch"
+
+
+def _attach_existing_run(manager, row: dict[str, Any]) -> dict[str, Any]:
+    """Attach an existing report run's artifacts (or project template/outline) into Document Studio."""
+    existing_editor = row.get("editor")
+    if isinstance(existing_editor, dict) and existing_editor.get("versions"):
+        return row
+    if row.get("status") == "cancelled":
+        raise WorkflowError("本期已取消，无法在文档工作室打开", "report_run_cancelled", 409)
+    run_id = row["id"]
+    run_root = manager.catalog.run_path(run_id)
+    versions: dict[str, list[dict[str, Any]]] = {}
+    attach_mode = "attached"
+    for item in row.get("artifacts", []):
+        if not item.get("valid", True):
+            continue
+        name = str(item.get("name") or "")
+        if Path(name).suffix.lower() not in EDITABLE_SUFFIXES:
+            continue
+        raw = _read_existing_artifact_bytes(manager, row, item)
+        if raw is None:
+            continue
+        try:
+            OfficeDocument(name, raw)
+        except WorkflowError as exc:
+            log.warning(
+                "report_editor_attach_skip_invalid",
+                run_id=run_id,
+                doc_name=name,
+                code=exc.code,
+            )
+            continue
+        sha = _digest(raw)
+        output_path = run_root / "outputs" / name
+        if not output_path.is_file() or _digest(output_path.read_bytes()) != sha:
+            _atomic_write(output_path, raw)
+        rev_path = run_root / "revisions" / sha
+        if not rev_path.is_file():
+            _atomic_write(rev_path, raw)
+        versions[name] = [
+            {
+                "sha": sha,
+                "origin": "artifact",
+                "at": float(item.get("uploaded_at") or row.get("updated_at") or time.time()),
+            }
+        ]
+    if not versions:
+        fallback_files, fallback_origin = _fallback_workflow_files(manager, row)
+        attach_mode = fallback_origin
+        ts = float(row.get("updated_at") or time.time())
+        for name, raw in fallback_files.items():
+            sha = _digest(raw)
+            output_path = run_root / "outputs" / name
+            if not output_path.is_file() or _digest(output_path.read_bytes()) != sha:
+                _atomic_write(output_path, raw)
+            rev_path = run_root / "revisions" / sha
+            if not rev_path.is_file():
+                _atomic_write(rev_path, raw)
+            versions[name] = [{"sha": sha, "origin": fallback_origin, "at": ts}]
+    row["editor"] = {
+        "source": None,
+        "versions": versions,
+        "reviews": list((existing_editor or {}).get("reviews") or []),
+        "creation": {"mode": attach_mode},
+    }
+    manager.catalog._save()
+    log.info(
+        "report_editor_attached_existing_run",
+        run_id=run_id,
+        mode=attach_mode,
+        files=list(versions.keys()),
+    )
+    return row
+
+
+def _run(manager, run_id, *, auto_attach: bool = False):
     row = manager.catalog.data["runs"].get(run_id)
-    if not row or not row.get("editor"):
+    if not row:
+        raise WorkflowError("未找到本期编辑稿", "run_not_found", 404)
+    if not row.get("editor"):
+        if auto_attach:
+            return _attach_existing_run(manager, row)
         raise WorkflowError("未找到本期编辑稿", "run_not_found", 404)
     return row
+
+
+def open_run(run_id: str, request: Request):
+    manager = _manager(request)
+    with manager.catalog._exclusive():
+        row = manager.catalog.data["runs"].get(run_id)
+        if not row:
+            raise WorkflowError("未找到该报告期次", "run_not_found", 404)
+        _attach_existing_run(manager, row)
+        return _summary(manager.runtime.public_run(row))
 
 
 def _writable(row):
@@ -753,7 +923,19 @@ def _current(manager, row, name, revision=None):
     return _checked(_checked(path.read_bytes(), expected), revision)
 
 
-def _summary(row):
+def _has_readable_artifact(manager, row: dict[str, Any]) -> bool:
+    if row.get("status") == "cancelled" or row.get("finalization_status") == "invalidated":
+        return False
+    return bool(row.get("workflow_id") in manager.catalog.data["workflows"])
+
+
+def _summary(row, *, editable: bool | None = None):
+    artifacts = [a["name"] for a in row.get("artifacts", []) if a.get("valid", True)]
+    if editable is None:
+        editable = bool(
+            row.get("editor")
+            or any(Path(name).suffix.lower() in EDITABLE_SUFFIXES for name in artifacts)
+        )
     return {
         "id": row["id"],
         "workflow": row["workflow_id"],
@@ -763,7 +945,8 @@ def _summary(row):
         "notes": row.get("review_notes", ""),
         "final": row.get("finalization_status"),
         "editor": row.get("editor"),
-        "artifacts": [a["name"] for a in row.get("artifacts", []) if a.get("valid", True)],
+        "editable": editable,
+        "artifacts": artifacts,
         "missing": row.get("missing", []),
     }
 
@@ -808,7 +991,10 @@ def periods(request: Request):
         rows = manager.catalog.data["runs"].values()
         return {
             "items": [
-                _summary(manager.runtime.public_run(r))
+                _summary(
+                    manager.runtime.public_run(r),
+                    editable=_has_readable_artifact(manager, r),
+                )
                 for r in sorted(rows, key=lambda r: r.get("updated_at", 0), reverse=True)
                 if r.get("id") and r.get("workflow_id") in manager.catalog.data["workflows"]
             ]
@@ -857,7 +1043,7 @@ def begin(workflow_id: str, body: StartDraft, request: Request):
 def document(run_id: str, name: str, request: Request):
     manager = _manager(request)
     with manager.catalog._exclusive():
-        row = _run(manager, run_id)
+        row = _run(manager, run_id, auto_attach=True)
         raw = _current(manager, row, name)
         summary = _summary(manager.runtime.public_run(row))
         target = _project_webhook(manager, row)

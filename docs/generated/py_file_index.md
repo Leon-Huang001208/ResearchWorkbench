@@ -4887,6 +4887,7 @@ Imports:
 - `importlib.metadata`
 - `importlib.util`
 - `os`
+- `pathlib`
 - `pydantic`
 - `typing`
 
@@ -5733,6 +5734,27 @@ Functions:
 - `_chip_turnover`
   - Only one metadata-verified vendor factor, at at most 32 exact trading dates.
 - `structured_query`
+
+
+## `app/research_web/datahub/providers_cnstock.py`
+
+Module docstring:
+> Read Market Pulse's published SQLite archive. Never invoke its collector.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `json`
+- `providers`
+- `sqlite3`
+- `time`
+
+Functions:
+- `_filters`
+- `fetch`
 
 
 ## `app/research_web/datahub/providers_event_sources.py`
@@ -10697,9 +10719,13 @@ Classes:
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `LocalDataReader`
   - Fast, read-only WorkDisk local-store reader with strict PIT, semantics, and TTL gates.
-  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
+  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
+- `_lake_asset_list_date`
+  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
+- `_lake_window_has_coverage_gap`
+  - Return True when lake rows do not cover the requested window and should miss to upstream.
 - `_resolve_global_commodity_lake_candidates`
   - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
 - `_map_lake_source`
@@ -10884,6 +10910,383 @@ Functions:
   - Verify root safety (no symlinks, optional APFS+UUID check, free space gate).
 
 
+## `app/research_web/logic/__init__.py`
+
+Module docstring:
+> Logic OS: active-adjudication research brain for Research Workbench.
+
+Imports:
+- `__future__`
+- `attribution_engine`
+- `radar_engine`
+- `routes`
+- `service`
+
+
+## `app/research_web/logic/attribution_engine.py`
+
+Module docstring:
+> Beta/Alpha Attribution & Source Credit Flywheel for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `json`
+- `math`
+- `models`
+- `pit_bridge`
+- `sqlite3`
+- `storage`
+- `typing`
+
+Functions:
+- `_today_date`
+- `_table_exists`
+- `_to_float`
+- `_safe_json_dict`
+- `_calc_window_return_pct`
+  - Compute percentage return from first bar >= start_date to last bar <= end_date (or horizon).
+- `_resolve_sw1_name`
+- `enrich_cockpit_journal_entries`
+  - Attach `logic_link`, `logic_alert`, and `beta_alpha` onto PIT cockpit journal entries.
+- `recompute_beta_alpha_attribution`
+  - Decompose Alpha = Stock Return - SW1 Sector Beta and update source credit flywheel.
+
+
+## `app/research_web/logic/intake_engine.py`
+
+Module docstring:
+> Stage B deterministic intake dissection, L0 crosscheck, version Diff & conflict engine.
+
+Imports:
+- `__future__`
+- `calendar`
+- `core.observability`
+- `datetime`
+- `intake_parser`
+- `models`
+- `pit_bridge`
+- `re`
+- `storage`
+- `typing`
+- `uuid`
+
+Functions:
+- `_last_day_of_month`
+- `_to_yi`
+- `_split_tagged_segments`
+  - Split document pages into `(page_label, sentence)` tuples preserving slide/page provenance.
+- `_extract_doc_date`
+- `_extract_symbols_and_names`
+  - Return ordered extracted symbols and `{symbol: name}` map.
+- `_infer_theme_slug`
+- `_score_stance`
+- `_extract_metrics_snapshot`
+- `_extract_historical_revenue_claims`
+- `_match_l0_period`
+- `detect_hard_clauses`
+  - Deterministically scan text for Layer-2 forensic hard clauses.
+- `_extract_milestones`
+- `analyze_document_stage_b`
+  - Run Stage B deterministic dissection, L0 crosscheck, Diff, and conflict detection.
+
+
+## `app/research_web/logic/intake_parser.py`
+
+Module docstring:
+> Stage A deterministic document & archive parser for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `io`
+- `pathlib`
+- `posixpath`
+- `re`
+- `stat`
+- `store`
+- `typing`
+- `xml.etree.ElementTree`
+- `zipfile`
+
+Classes:
+- `ParsedDocument`
+
+Functions:
+- `_sha256_bytes`
+- `_is_zip_symlink`
+- `_validate_zip_entry_name`
+  - Validate zip member path against traversal, absolute paths, and null bytes.
+- `_is_junk_entry`
+- `_read_zip_member_bounded`
+  - Stream-read a zip entry while strictly enforcing uncompressed byte limits.
+- `decode_text_bytes`
+- `_extract_xml_paragraphs_and_tables`
+- `_find_notes_target`
+- `parse_pptx_bytes`
+- `parse_pdf_bytes`
+- `parse_docx_bytes`
+- `parse_xlsx_bytes`
+- `parse_plain_bytes`
+- `parse_paste_text`
+- `parse_single_document`
+- `parse_zip_archive`
+  - Safely unpack and parse up to 100 documents / 64 MiB uncompressed from a ZIP archive.
+
+
+## `app/research_web/logic/models.py`
+
+Module docstring:
+> Pydantic v2 contracts and symbol/date helpers for Logic OS.
+
+Imports:
+- `__future__`
+- `datetime`
+- `pydantic`
+- `re`
+- `typing`
+
+Classes:
+- `GlobalAnchorItem`
+- `ThemeNodeItem`
+  - methods: check_deadline
+- `ThemeCreate`
+  - methods: check_slug
+- `ThemePatch`
+- `BusinessPurityItem`
+- `RedTeamQuestionItem`
+- `ResonanceDimOverride`
+- `EntityCreate`
+  - methods: check_symbol
+- `EntityPatch`
+- `ResonanceUpdate`
+  - methods: merge_aliases
+- `ForensicScanRequest`
+- `ClaimCreate`
+  - methods: check_dates
+- `ClaimPatch`
+  - methods: check_deadline
+- `ProposedItemCommit`
+  - methods: check_deadline, check_event_date
+- `IntakeCommitRequest`
+  - methods: check_sym, check_doc_date
+- `HarnessApplyRequest`
+  - methods: require_content
+- `EventWindowCreate`
+  - methods: check_date, check_symbol
+- `EventWindowPatch`
+  - methods: check_date, check_symbol
+- `RadarRefreshRequest`
+- `CockpitLinkCreate`
+  - methods: check_symbol
+- `AttributionRecomputeRequest`
+- `ReportDraftHandoffRequest`
+
+Functions:
+- `_normalize_a_share_code`
+- `_validate_iso_date`
+- `normalize_logic_symbol`
+  - Normalize A-share, HK, US, KR, or synthetic dossier symbols.
+- `validate_optional_date`
+- `parse_iso_date_safe`
+
+
+## `app/research_web/logic/pit_bridge.py`
+
+Module docstring:
+> Read-only PIT lake bridge + global anchor & industry fallback reader for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `json`
+- `math`
+- `models`
+- `pathlib`
+- `plistlib`
+- `sqlite3`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `LogicPitBridge`
+  - Read-only bridge to WorkDisk PIT lake and safe degradation helpers.
+  - methods: __init__, _verify_workdisk_ro, _open_lake_ro, lookup_company_dictionary, get_layer1_forensic, get_global_anchor_quotes, get_industry_metrics, get_pit_diagnose
+
+Functions:
+- `_safe_json_loads`
+- `_table_exists`
+- `_table_columns`
+- `_to_float`
+
+
+## `app/research_web/logic/radar_engine.py`
+
+Module docstring:
+> 4-Source Consensus Migration Radar for Logic OS.
+
+Imports:
+- `__future__`
+- `collections`
+- `core.observability`
+- `datetime`
+- `math`
+- `models`
+- `pit_bridge`
+- `re`
+- `sqlite3`
+- `storage`
+- `typing`
+
+Functions:
+- `_today_date`
+- `_table_exists`
+- `_to_float`
+- `_compute_volume_and_price_metrics`
+  - Compute price change, 5D/20D returns, and 5D volume ratio from DESC-ordered daily bars.
+- `_scan_price_anomalies`
+  - Source 1: Read-only PIT price/volume anomaly & sector divergence attribution.
+- `_collect_optional_local_intel_docs`
+  - Read-only probe of optional local discovery/intel cache without failing if absent.
+- `_scan_keyword_mutations`
+  - Source 2: Compare recent 7D vs prior 30D keyword frequency across intake batches (+ optional local cache).
+- `_scan_overseas_anchors`
+  - Source 3: Evaluate all themes' global anchors, respecting manual_only honesty.
+- `_scan_watchlist_triggers`
+  - Source 4: Auto-evaluate all watchlist_dormant / watchlist_triggered entities.
+- `compute_consensus_radar`
+  - Compute the full 4-source consensus migration radar snapshot (pure read-only).
+- `refresh_consensus_radar`
+  - Compute a fresh radar snapshot, persist it, and optionally sync watchlist hit flags.
+
+
+## `app/research_web/logic/routes.py`
+
+Module docstring:
+> FastAPI routes for Logic OS (`/api/research/logic/*`).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `fastapi`
+- `intake_parser`
+- `models`
+- `store`
+- `typing`
+
+Functions:
+- `_require_user_action`
+- `_svc`
+- `get_pulse`
+- `list_themes`
+- `create_theme`
+- `get_theme`
+- `update_theme`
+- `list_entities`
+- `create_entity`
+- `get_entity`
+- `update_entity`
+- `update_entity_resonance`
+- `run_forensic_scan`
+- `create_claim`
+- `update_claim`
+- `list_intakes`
+- `analyze_intake`
+- `get_intake`
+- `commit_intake`
+- `harness_apply`
+- `list_sources`
+- `list_events`
+- `create_event`
+- `update_event`
+- `get_radar`
+- `refresh_radar`
+- `list_cockpit_links`
+- `upsert_cockpit_link`
+- `recompute_attribution`
+- `handoff_report_draft`
+
+
+## `app/research_web/logic/service.py`
+
+Module docstring:
+> Logic OS business orchestration service.
+
+Imports:
+- `__future__`
+- `attribution_engine`
+- `core.observability`
+- `datetime`
+- `intake_engine`
+- `intake_parser`
+- `json`
+- `models`
+- `pathlib`
+- `pit_bridge`
+- `radar_engine`
+- `re`
+- `storage`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `LogicService`
+  - Core service for Logic OS mounted on `ResearchService.logic`.
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
+
+Functions:
+- `_today_iso`
+- `_today_date`
+- `_stance_to_default_score`
+- `_merge_seven_dim_resonance`
+  - Merge PIT baseline 7D resonance with user Logic OS overrides.
+- `_group_conflicts`
+
+
+## `app/research_web/logic/storage.py`
+
+Module docstring:
+> Account-scoped SQLite WAL storage for Logic OS with RLock + flock and optimistic locking.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `datetime`
+- `errno`
+- `hashlib`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `LogicStore`
+  - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+
+Functions:
+- `utc_now_iso`
+- `_dumps`
+- `_loads`
+- `make_entity_id`
+- `starter_themes_payload`
+
+
 ## `app/research_web/main.py`
 
 Module docstring:
@@ -10920,7 +11323,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 52 more
+- ... 53 more
 
 Classes:
 - `NewSession`
@@ -14827,6 +15230,7 @@ Functions:
 - `report_editor_create`
 - `report_editor_upload`
 - `report_editor_begin`
+- `report_editor_open_run`
 - `report_editor_document`
 - `report_editor_version`
 - `report_editor_save_edits`
@@ -14891,6 +15295,20 @@ Functions:
 - `report_run_deliveries_list`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
+- `report_agents_list`
+- `report_agents_save`
+- `report_agents_delete`
+- `report_agents_set_default`
+- `report_agents_probe`
+- `report_run_agent_execute`
+- `report_run_agent_jobs_list`
+- `report_agent_job_get`
+- `report_agent_job_cancel`
+- `report_agent_job_apply`
+- `report_editor_preview_status`
+- `report_editor_preview_render`
+- `report_editor_preview_pdf`
+- `report_editor_preview_page`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14902,6 +15320,78 @@ Imports:
 - `catalog`
 - `models`
 - `workbook`
+
+
+## `app/research_web/report_workflows/agent_executors.py`
+
+Module docstring:
+> Open pluggable external agent registry and real execution engine for Reports.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `difflib`
+- `fastapi`
+- `httpx`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `shutil`
+- `subprocess`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `SaveAgentProfileRequest`
+- `SetDefaultAgentRequest`
+- `ExecuteAgentRequest`
+- `ApplyAgentJobRequest`
+
+Functions:
+- `_search_path`
+- `resolve_executable`
+- `_root_dir`
+- `_registry_path`
+- `_secrets_path`
+- `_jobs_path`
+- `_atomic_write_json`
+- `_read_json`
+- `_load_registry`
+- `_load_secrets`
+- `_save_secret`
+- `_load_jobs`
+- `_save_job`
+- `_get_job`
+- `_validate_url`
+- `_public_profile`
+- `_all_profiles`
+- `list_agents`
+- `save_agent`
+- `delete_agent`
+- `set_default_agent`
+- `probe_agent`
+- `_resolve_secret_token`
+- `_build_prompt`
+- `_clean_agent_output`
+- `_run_local_cli`
+- `_run_webhook`
+- `_run_openai_compatible`
+- `_compute_diff_summary`
+- `execute_agent_job`
+- `get_agent_job`
+- `list_run_agent_jobs`
+- `cancel_agent_job`
+- `apply_agent_job`
 
 
 ## `app/research_web/report_workflows/catalog.py`
@@ -15062,6 +15552,45 @@ Functions:
   - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
 
 
+## `app/research_web/report_workflows/document_preview.py`
+
+Module docstring:
+> High-fidelity PDF and paginated image preview via headless LibreOffice (soffice) + pdftoppm.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `html`
+- `models`
+- `os`
+- `pathlib`
+- `re`
+- `shutil`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+
+Functions:
+- `find_soffice`
+- `find_pdftoppm`
+- `_cache_dir`
+- `_soffice_env`
+  - Ensure headless LibreOffice on macOS resolves system CJK fonts reliably.
+- `_list_pages`
+- `_inline_md`
+- `_markdown_to_html`
+- `preview_status`
+- `render_preview`
+- `preview_pdf_response`
+- `preview_page_response`
+
+
 ## `app/research_web/report_workflows/editor.py`
 
 Module docstring:
@@ -15116,9 +15645,16 @@ Functions:
 - `_digest`
 - `_checked`
 - `_source_files`
+- `_read_existing_artifact_bytes`
+- `_fallback_workflow_files`
+  - Load the project's template/workbooks or synthesize a starter .docx from its outline.
+- `_attach_existing_run`
+  - Attach an existing report run's artifacts (or project template/outline) into Document Studio.
 - `_run`
+- `open_run`
 - `_writable`
 - `_current`
+- `_has_readable_artifact`
 - `_summary`
 - `_save`
 - `periods`
@@ -15454,13 +15990,14 @@ Imports:
 - `openpyxl.utils.cell`
 - `pathlib`
 - `re`
+- `typing`
 - `urllib.parse`
 - `weekly_workbooks`
 - `zipfile`
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
+  - methods: __init__, _add, _markdown, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`
@@ -17976,7 +18513,7 @@ Imports:
 - `frameworks`
 - `hashlib`
 - `integrations`
-- ... 38 more
+- ... 39 more
 
 Classes:
 - `_SessionOwnedMCPRuntime`

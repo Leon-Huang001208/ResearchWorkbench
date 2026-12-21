@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, cockpitMarketTab } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -67,10 +67,14 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     selected = route.page === 'aihot' ? 'aihot' : (route.intelTab || (route.section === 'hot' ? 'hot' : 'discovery'));
   } else if (key === 'market') {
     const view = route.marketView || 'dashboard';
-    rows = view === 'cockpit' ? [...marketTabs, cockpitMarketTab] : marketTabs;
+    rows = marketTabs;
     selected = view;
+  } else if (key === 'frameworks') {
+    rows = logicTabs;
+    selected = route.logicSubView || (route.frameworkSlug ? 'themes' : 'pulse');
   } else if (key === 'simulation') {
-    rows = [['etf','ETF 模拟','#/simulation/etf'],['strategies','策略验证','#/simulation/strategies'],['events','事件与日历研究','#/simulation/events'],['scores','六维评分','#/simulation/scores']]; selected = route.simulationView || 'etf';
+    rows = simulationTabs;
+    selected = route.simulationView || 'cockpit';
   } else if (key === 'reports') {
     rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
       ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];

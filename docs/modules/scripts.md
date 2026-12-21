@@ -518,3 +518,5 @@ Git管理面新增 closeout-recover：默认预览不fetch；执行绑定预览�
 - 2026-12-18：`scripts/rwb_data_bridge.py` 补齐 `bocha`（博查搜索）凭据配置与 `tushare` / `tavily` / `bocha` 纯 HTTP 本机探测、探活与查询执行，移除 `tushare` 对第三方 Python SDK 的依赖门槛。
 
 - 2026-12-19：`scripts/pit_lake_schedule.py` 在 `run_pre_market` 接入海外港美股与国际商品增量（`research_engine/ingest/multi_asset_sync.py`），`daily_post_close` 同步执行 A 股缺口自动回补、16 个期货主连/现货、全量 ETF/净值与活跃可转债增量。
+- 2026-12-21：`scripts/select_ci_pytest_shard.py`、`scripts/ci_scope.py` 与 `scripts/ci_pytest_weights.json` 登记 `tests/research_web/test_logic_os_backend.py`（全量模块 `325 -> 326`）及 `app/research_web/logic/` 域映射；`scripts/check_ui_route_integrity.mjs`、`scripts/documentation_center.py` 与 `scripts/build_research_web_api_atlas.mjs` 同步 Logic OS 路由与文档指南映射。
+- 2026-12-21（Phase 2）：`scripts/select_ci_pytest_shard.py`、`scripts/ci_scope.py` 与 `scripts/ci_pytest_weights.json` 登记 `tests/research_web/test_logic_os_phase2.py`（全量模块 `326 -> 327`）及 `pit_cockpit_routes.py`/`logic/`/`dossiers/`/`frameworks/` 映射。

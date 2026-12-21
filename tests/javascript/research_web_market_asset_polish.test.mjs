@@ -668,7 +668,7 @@ test('MarketWorkspace.tsx, AssetWorkspace.tsx, and StockResonancePanel.tsx stati
   const resSrc = read('app/research_web/ui_frontend/src/StockResonancePanel.tsx');
   assert.ok(resSrc.includes('normalizeDimensionEntry'));
   assert.ok(resSrc.includes('loadResonanceState'));
-  assert.ok(resSrc.includes('已自动保存至本机'));
+  assert.ok(resSrc.includes('已同步逻辑底座') && resSrc.includes('离线暂存本机'));
   assert.ok(resSrc.includes('data-resonance-reset-confirm=""'));
   assert.ok(resSrc.includes('data-resonance-undo=""'));
 });
@@ -1006,7 +1006,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     // Verify StockResonancePanel survived corrupt localStorage & renders autosave + confirm/undo
     const panel = container.querySelector('[data-stock-resonance-panel]');
     assert.ok(panel, 'StockResonancePanel must render without crashing on corrupt localStorage');
-    assert.match(panel.querySelector('[data-resonance-autosave]').textContent, /已自动保存至本机/);
+    assert.match(panel.querySelector('[data-resonance-autosave]').textContent, /离线暂存本机|已同步至逻辑库/);
     const policyNoteInput = panel.querySelector('[data-resonance-dim="policy"] input.rwb-resonance-note');
     assert.equal(policyNoteInput.value, 'keep-text');
 

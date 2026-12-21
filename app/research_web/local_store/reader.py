@@ -87,6 +87,90 @@ _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
 }
 
 
+def _lake_asset_list_date(conn: sqlite3.Connection, symbol: str) -> str | None:
+    """Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date))."""
+    try:
+        row = conn.execute(
+            "SELECT list_date FROM dim_assets WHERE symbol = ? LIMIT 1",
+            (symbol,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or not row["list_date"]:
+        return None
+    raw = str(row["list_date"]).strip()[:10]
+    try:
+        date.fromisoformat(raw)
+        return raw
+    except ValueError:
+        return None
+
+
+def _lake_window_has_coverage_gap(
+    present_dates: Sequence[str] | set[str],
+    *,
+    start_d: str | None,
+    end_d: str | None,
+    list_date: str | None = None,
+    as_of: Any = None,
+    max_holiday_slack_days: int = 10,
+    min_unbounded_rows: int = 5,
+) -> bool:
+    """Return True when lake rows do not cover the requested window and should miss to upstream.
+
+    Prevents newly-ingested 1-day closing snapshots (e.g. full-market HK/US equities, new ETFs,
+    convertible bonds, or fund NAVs) from short-circuiting multi-week/multi-month history queries.
+    """
+    if not present_dates:
+        return True
+    first_bar = min(present_dates)
+    last_bar = max(present_dates)
+    try:
+        first_dt = date.fromisoformat(first_bar[:10])
+        last_dt = date.fromisoformat(last_bar[:10])
+    except ValueError:
+        return True
+
+    if start_d is not None:
+        effective_start = start_d[:10]
+        if list_date is not None and list_date[:10] > effective_start:
+            effective_start = list_date[:10]
+        try:
+            start_dt = date.fromisoformat(effective_start)
+        except ValueError:
+            return True
+        if (end_d is None or effective_start <= end_d[:10]) and (
+            first_dt - start_dt
+        ).days > max_holiday_slack_days:
+            return True
+
+    if end_d is not None and as_of is None:
+        try:
+            end_dt = date.fromisoformat(end_d[:10])
+        except ValueError:
+            return True
+        if (end_dt - last_dt).days > max_holiday_slack_days:
+            return True
+
+    if (
+        start_d is None
+        and end_d is None
+        and as_of is None
+        and min_unbounded_rows > 1
+        and len(present_dates) < min_unbounded_rows
+    ):
+        if list_date is None:
+            return True
+        try:
+            list_dt = date.fromisoformat(list_date[:10])
+            if (last_dt - list_dt).days > max_holiday_slack_days:
+                return True
+        except ValueError:
+            return True
+
+    return False
+
+
 def _resolve_global_commodity_lake_candidates(
     raw_asset: str,
 ) -> tuple[str, tuple[str, ...]] | None:
@@ -1424,6 +1508,17 @@ class LocalDataReader:
             return None
 
     @staticmethod
+    def _lake_has_market_calendar(conn: sqlite3.Connection, market: str) -> bool:
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM trading_calendar WHERE market = ? AND is_trading_day = 1 LIMIT 1",
+                (market,),
+            ).fetchone()
+            return row is not None
+        except sqlite3.Error:
+            return False
+
+    @staticmethod
     def _lake_calendar_dates(
         conn: sqlite3.Connection,
         start_str: str,
@@ -1606,6 +1701,17 @@ class LocalDataReader:
 
         # Determine expected dates & open gaps using trading_calendar
         present_dates = {str(b["trade_date"]) for b in bars_dicts}
+        list_date = _lake_asset_list_date(conn, matched_lake_symbol)
+        if _lake_window_has_coverage_gap(
+            present_dates,
+            start_d=start_d,
+            end_d=end_d,
+            list_date=list_date,
+            as_of=query.as_of,
+            min_unbounded_rows=5,
+        ):
+            return None
+
         now_utc = _utc_now(self.clock)
         today_sh = now_utc.astimezone(_SHANGHAI_TZ).date().isoformat()
 
@@ -1613,15 +1719,28 @@ class LocalDataReader:
         if expected_dates is not None and len(expected_dates) > 0:
             exp_dates = sorted({normalize_date_str(d) for d in expected_dates})
         elif start_d is not None and end_d is not None:
-            exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market=market_code)
-            # Trim days strictly before stock's earliest known listing date in lake
-            first_row = conn.execute(
-                "SELECT MIN(trade_date) AS mn FROM bars_daily_raw WHERE symbol = ?",
-                (matched_lake_symbol,),
-            ).fetchone()
-            if first_row and first_row["mn"]:
-                first_seen = str(first_row["mn"])
-                exp_dates = [d for d in exp_dates if d >= first_seen]
+            if self._lake_has_market_calendar(conn, market_code):
+                exp_dates = self._lake_calendar_dates(conn, start_d, end_d, market=market_code)
+                # Only trim days strictly before a verified official listing date (never MIN(trade_date))
+                if list_date is not None:
+                    exp_dates = [d for d in exp_dates if d >= list_date]
+                # If the lake has a leading gap and covers less than half the requested range, miss cleanly
+                # to upstream instead of stitching a tiny local tail onto a large upstream backfill.
+                if (
+                    exp_dates
+                    and min(present_dates) > exp_dates[0]
+                    and len(present_dates) * 2 < len(exp_dates)
+                ):
+                    return None
+            else:
+                # Markets without a verified trading_calendar in the lake (e.g. HK/US):
+                # avoid treating public holidays as missing gaps; leading/trailing coverage is
+                # already verified by `_lake_window_has_coverage_gap`, so guard only against sparse history.
+                weekdays = _weekday_dates(start_d, end_d)
+                if list_date is not None:
+                    weekdays = [d for d in weekdays if d >= list_date]
+                if len(weekdays) >= 10 and len(present_dates) * 2 < len(weekdays):
+                    return None
         elif (
             end_d is None
             and query.as_of is None
@@ -1997,6 +2116,15 @@ class LocalDataReader:
                     return None
                 if not c_rows:
                     return None
+                c_dates = {str(r["trade_date"]) for r in c_rows}
+                if _lake_window_has_coverage_gap(
+                    c_dates,
+                    start_d=start_d,
+                    end_d=end_d,
+                    as_of=query.as_of,
+                    min_unbounded_rows=5,
+                ):
+                    return None
                 c_sources = {_map_lake_source(str(r["source"])) for r in c_rows}
                 if exact_source is not None and c_sources != {exact_source}:
                     return None
@@ -2078,6 +2206,15 @@ class LocalDataReader:
             except sqlite3.Error:
                 return None
             if not rows_db:
+                return None
+            fut_dates = {str(r["trade_date"]) for r in rows_db}
+            if _lake_window_has_coverage_gap(
+                fut_dates,
+                start_d=start_d,
+                end_d=end_d,
+                as_of=query.as_of,
+                min_unbounded_rows=5,
+            ):
                 return None
             row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
             if exact_source is not None and row_sources != {exact_source}:
@@ -2168,6 +2305,15 @@ class LocalDataReader:
             except sqlite3.Error:
                 return None
             if not rows_db:
+                return None
+            bond_dates = {str(r["trade_date"]) for r in rows_db}
+            if _lake_window_has_coverage_gap(
+                bond_dates,
+                start_d=start_d,
+                end_d=end_d,
+                as_of=query.as_of,
+                min_unbounded_rows=5,
+            ):
                 return None
             row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
             if exact_source is not None and row_sources != {exact_source}:
@@ -2260,6 +2406,15 @@ class LocalDataReader:
             except sqlite3.Error:
                 return None
             if not rows_db:
+                return None
+            nav_dates = {str(r["business_date"]) for r in rows_db}
+            if (start_d is not None or end_d is not None) and _lake_window_has_coverage_gap(
+                nav_dates,
+                start_d=start_d,
+                end_d=end_d,
+                as_of=query.as_of,
+                min_unbounded_rows=1,
+            ):
                 return None
             row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
             if exact_source is not None and row_sources != {exact_source}:

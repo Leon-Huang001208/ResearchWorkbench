@@ -503,3 +503,7 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 周报引用海外持仓报价时应核对持仓交易日及报价提供方，基金净值来源另行记录。
 
 - 2026-12-19：全市场 A 股 ETF 日线与场内净值已接入统一 PIT 研究湖每日盘后增量（`research_engine/ingest/multi_asset_sync.py`），ETF 周报与 DataHub 读链路共享同一只读湖。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"连接器标题的纯展示调整不改变 ETF 周报的数据链路、任务边界或生产流程。","diagrams":[]} -->
+
+<!-- sync-note 2026-12-21-reports-studio: 定期系列与各期次（含尚未回传成品的 `dispatched` 期次）均支持一键打开文档工作室，优先加载本期产物并回退至项目发布模板与 Excel 底稿，支持行内修改与 LibreOffice 中文 PDF 预览。 -->

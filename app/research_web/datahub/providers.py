@@ -13,7 +13,7 @@ import httpx
 
 from core.observability import get_logger
 
-from .contracts import BusinessQuery
+from .contracts import CNSTOCK_SOURCES, BusinessQuery
 
 log = get_logger(__name__)
 MAX_PAGES = 100
@@ -710,6 +710,10 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
         from .bridge_client import bridge_execute
 
         return await bridge_execute(query)
+    if query.source in CNSTOCK_SOURCES:
+        from .providers_cnstock import fetch as cnstock_fetch
+
+        return await asyncio.to_thread(cnstock_fetch, query)
     if query.source == "openbb":
         from .providers_openbb import fetch as openbb_fetch
 
@@ -1066,10 +1070,10 @@ async def probe(source_id: str, *, transport=None, connections=None):
             source="eastmoney_fund",
             parameters={"dataset": "profile", "code": "000001", "limit": 1},
         )
-    elif source_id == "cls":
+    elif source_id == "cls" or source_id in CNSTOCK_SOURCES:
         query = BusinessQuery(
             capability="search_news",
-            source="cls",
+            source=source_id,
             parameters={"limit": 1},
         )
     else:
@@ -1080,6 +1084,8 @@ async def probe(source_id: str, *, transport=None, connections=None):
             "health": "unavailable",
             "failure_code": result.limitations[-1] if result.limitations else "probe_failed",
         }
+    if source_id in CNSTOCK_SOURCES and result.metadata.get("collector_status") != "ok":
+        return {"health": "degraded", "failure_code": "cnstock_archive_stale"}
     if result.status in {"partial", "empty"}:
         return {"health": "degraded", "failure_code": "partial_or_empty"}
     return {"health": "healthy", "failure_code": None}

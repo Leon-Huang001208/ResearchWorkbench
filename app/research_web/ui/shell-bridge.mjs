@@ -833,7 +833,10 @@ export function marketWorkspaceModel({
   hubState = null,
   callbacks = {},
 } = {}) {
-  const rawView = String(route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
+  const simView = route?.page === 'simulation' && ['cockpit', 'macro'].includes(route?.simulationView)
+    ? route.simulationView
+    : '';
+  const rawView = String(simView || route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
   const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'cockpit'].includes(rawView)
     ? rawView
     : 'dashboard';
@@ -842,6 +845,134 @@ export function marketWorkspaceModel({
     activeView,
     legacyQuotesBanner: rawView === 'quotes',
     ...callbacks,
+  };
+}
+
+export function logicWorkspaceModel({
+  route = {},
+  onNavigate,
+} = {}) {
+  const subView = ['pulse', 'themes', 'entities'].includes(route?.logicSubView)
+    ? route.logicSubView
+    : route?.frameworkSlug
+      ? 'themes'
+      : 'pulse';
+  return {
+    subView,
+    themeSlug: route?.themeSlug ?? route?.frameworkSlug ?? null,
+    themeTab: route?.themeTab ?? null,
+    entityId: route?.entityId ?? null,
+    entityTab: route?.entityTab ?? null,
+    entityStageFilter: route?.entityStageFilter ?? null,
+    onNavigate,
+  };
+}
+
+export function createAssetReorderCallbacks({
+  api,
+  assetBridge,
+  getState,
+  render,
+  workbenchOwner,
+  loadAssetWorkspace,
+  dispatchHarnessOpen,
+  safeLog,
+}) {
+  return {
+    onReorderWatchlists: async (watchlistIds) => {
+      const current = workbenchOwner();
+      const ids = Array.isArray(watchlistIds) ? watchlistIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
+      if (!ids.length) return { ok: false };
+      const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
+      const byId = new Map(existing.map((w) => [String(w?.id || ''), w]));
+      const reordered = [];
+      const seen = new Set();
+      for (const id of ids) {
+        if (byId.has(id) && !seen.has(id)) {
+          reordered.push(byId.get(id));
+          seen.add(id);
+        }
+      }
+      for (const w of existing) {
+        const id = String(w?.id || '');
+        if (!seen.has(id)) reordered.push(w);
+      }
+      assetBridge.state.watchlists = reordered;
+      render();
+      try {
+        await api.request('/watchlists/order', {
+          method: 'PUT',
+          body: { watchlist_ids: ids },
+          userAction: true,
+        });
+        return { ok: true };
+      } catch (error) {
+        safeLog('asset_watchlists_reorder_failed', { code: error?.code || 'request_failed' });
+        if (current()) {
+          await loadAssetWorkspace(workbenchOwner(), { reload: true });
+          render();
+        }
+        return { ok: false, error: error?.message || '调整板块顺序失败。' };
+      }
+    },
+    onReorderWatchlistItems: async (watchlistId, assets) => {
+      const current = workbenchOwner();
+      const listId = String(watchlistId || '').trim();
+      const orderedAssets = Array.isArray(assets) ? assets.map((a) => String(a || '').trim().toUpperCase()).filter(Boolean) : [];
+      if (!listId || !orderedAssets.length) return { ok: false };
+      const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
+      assetBridge.state.watchlists = existing.map((wl) => {
+        if (String(wl?.id || '') !== listId) return wl;
+        const items = Array.isArray(wl.items) ? wl.items : [];
+        const bySym = new Map();
+        for (const entry of items) {
+          const sym = watchlistEditKey(entry);
+          if (!bySym.has(sym)) bySym.set(sym, []);
+          bySym.get(sym).push(entry);
+        }
+        const nextItems = [];
+        const used = new Set();
+        for (const sym of orderedAssets) {
+          if (bySym.has(sym) && !used.has(sym)) {
+            nextItems.push(...bySym.get(sym));
+            used.add(sym);
+          }
+        }
+        for (const entry of items) {
+          const sym = watchlistEditKey(entry);
+          if (!used.has(sym)) nextItems.push(entry);
+        }
+        return { ...wl, items: nextItems };
+      });
+      render();
+      try {
+        await api.request(`/watchlists/${encodeURIComponent(listId)}/items/order`, {
+          method: 'PUT',
+          body: { assets: orderedAssets },
+          userAction: true,
+        });
+        return { ok: true };
+      } catch (error) {
+        safeLog('asset_watchlist_items_reorder_failed', { code: error?.code || 'request_failed' });
+        if (current()) {
+          await loadAssetWorkspace(workbenchOwner(), { reload: true });
+          render();
+        }
+        return { ok: false, error: error?.message || '调整自选顺序失败。' };
+      }
+    },
+    onHandoffToFinGPT: (target) => {
+      const state = getState();
+      const label = String(target || state.route.asset || assetBridge.assetDataHub.state.symbol || '').trim();
+      const isSymbol = Boolean(label) && !['assets', 'indexes', 'funds', 'bonds'].includes(label);
+      dispatchHarnessOpen({
+        groupId: 'strategy',
+        prompt: isSymbol
+          ? `请针对标的「${label}」展开基本面、估值、资金流与风险深度研究：`
+          : '请结合当前资产观察页面展开深度研究：',
+        statusMessage: isSymbol ? `已带入标的：${label}` : '已带入当前资产上下文',
+      });
+    },
   };
 }
 

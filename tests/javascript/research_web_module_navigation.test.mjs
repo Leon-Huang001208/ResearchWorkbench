@@ -29,7 +29,6 @@ test('market sidebar preserves discoverable destinations when duplicate inner ta
     ['dashboard', '市场全景', '#/market'],
     ['ranking', '综合排名', '#/market?view=ranking'],
     ['sectors', '板块与情绪', '#/market?view=sectors'],
-    ['macro', '宏观与择时', '#/market?view=macro'],
   ];
   for (const [id, label, href] of destinations.filter(([, , h]) => h.startsWith('#/market'))) {
     const route = parseRoute(href), items = secondaryEntries(route);

@@ -1,5 +1,9 @@
 # Research Workbench 架构总览
 
+## Logic OS 逻辑底座与全站导航归位（2026-12-21）
+
+新增独立域包 `app/research_web/logic/`，按账号落盘 `<account_store_root>/logic/logic.sqlite3`（WAL、`RLock` + `fcntl.flock`、`revision` 乐观锁），维护 `logic_themes`/`logic_entities`/`logic_claims`/`logic_intake_batches`/`logic_source_credits`/`logic_event_windows` 及 Phase 2 新增的 `logic_radar_snapshots`/`logic_journal_links` 共八表；零 `research_engine` 导入、零新增第三方依赖（`.pptx`/`.zip` 由标准库解析并设路径穿越与 zip-bomb 防护），通过只读 `sqlite3 (mode=ro)` + APFS UUID 校验读穿 WorkDisk PIT 湖并在缺盘时优雅降级 DataHub 或 `L0_UNVERIFIED`。全部 `/api/research/logic/*` 写接口强制核验 `X-Research-User-Action: ?1`。无损承接原 11 框架与 `dossiers` 幂等迁移；资产页 `GET /api/research/assets/pit-insights` 经 `enrich_pit_insights` 填满 `wiki_era_slot` 并与 `StockResonancePanel` 双向同步七维主观修订。Phase 2 新增 `radar_engine.py`（盘面异动/词频突变/海外锚/观察池双触发四源共识迁移雷达）与 `attribution_engine.py`（单点丰富 `GET /api/research/pit-cockpit/journal` 逻辑告警与 Beta/Alpha 归因并反哺 `logic_source_credits`），并打通情报→逻辑投料、逻辑→研报草稿（`POST /api/research/logic/handoff/report-draft`）与反向关联研报闭环。前端全站导航归位为市场 3 项、逻辑 3 项（今日裁决/四源雷达/主线图谱/标的库 + 投料拆解抽屉）、策略 6 项（`#/simulation/cockpit` 与 `#/simulation/macro` 无损迁入，旧链经 `replaceState` 无感重定向），并向后兼容扩展 `rwb:harness-open` 买方投委会预设。
+
 ## 资产页严格分类与商品/期货/可转债取数协议（2026-12-19）
 
 资产页五大类目按机构投研口径严格收口：全部 ETF（含商品 ETF、债券 ETF）统一留在「基金」页签，「商品」与「债券」移除 ETF 占位，过期 2025 期货合约全面改为不退市主力连续标识（`AU0`..`TS0`）。DataHub 在既有 `ext_global_commodity`、`ext_gjresearch` 与 `mysql` 边界内新增 `gjresearch_derivatives.py` 索引化协议（覆盖上金所现货、商品/股指/国债期货主连及在市可转债日线/档案），并由 `providers_public_phase2.py` 免密钥接入 8 项国际贵金属/大宗商品现货实时报价与日 K（`XAUUSD` 支持回退 `goldtiming.gold`），不新增进程、数据库或第三方依赖。详见[数据源清单](DATA_SOURCES.md)。

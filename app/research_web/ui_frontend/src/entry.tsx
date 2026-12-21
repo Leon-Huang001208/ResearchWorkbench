@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import './styles/shell.css';
 import './styles/workspace-polish.css';
 import './styles/pit-cockpit.css';
+import './styles/logic-os.css';
 
 export { createWorkbench } from './workbench';
 export type { WorkbenchProps } from './workbench';
@@ -74,6 +75,7 @@ export {
 } from './AssetSearchBox';
 export { EventLabSection } from './EventLabSection';
 export { IntelWorkspace } from './IntelWorkspace';
+export { LogicWorkspace, type LogicWorkspaceProps } from './LogicWorkspace';
 export {
   SimulationWorkspace,
   type SimulationWorkspaceComponentProps,

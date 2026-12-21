@@ -391,3 +391,5 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 <!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->
 <!-- sync-note 2026-12-13: 同步核对 `mcp_facade/harness.py` 外部客户端接入遥测与能力中心无框视觉精修，既有技能目录、连接器只读契约与插件沙箱边界保持不变。 -->
 <!-- sync-note 2026-12-13-track-c-p1: `capabilities` 架构组内 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`）升级为 V2 防雪崩知识图谱内核并保持 V1 兼容；`app/research_web/research_skills/` 扩展 `kb_classify.py` 31 申万一级 1-Hop 路由并新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`，不改变能力目录生命周期、审批策略、原生投影或插件沙箱拓扑。 -->
+
+<!-- sync-note 2026-12-21-reports-studio: 报告工作流新增可插拔外部 Agent 执行层（`agent_executors.py`，内置 9 类常见 CLI/桌面端/本地模型并支持自定义接入）与无头 LibreOffice PDF/分页图预览（`document_preview.py`），不改变既有技能与能力包边界。 -->

@@ -26,6 +26,10 @@
 
 ### Added
 
+- 2026-12-21：交付 Logic OS Phase 2 四源共识迁移雷达与全站闭环：新增 `radar_engine.py`（盘面异动反查、7D/30D 词频突变、海外龙头定价锚与观察池双触发自动巡检）与 `attribution_engine.py`（单点丰富 `GET /api/research/pit-cockpit/journal` 逻辑红灯告警与 Beta/Alpha 归因拆解，并反哺 `logic_source_credits` 胜率与 60D Alpha）；新增 `LogicRadarPanel.tsx`、今日裁决双页签与可折叠信源信用账本，打通情报 `送入逻辑拆解`、`PitCockpitWorkspace` 逻辑档案绑定/告警/归因重算及 `转报告草稿`→研报工作台预览与反向关联研报，零新增第三方依赖。
+
+- 2026-12-21：交付「逻辑」模块 Logic OS Phase 1 与全站导航轻归位：新增 `app/research_web/logic/` 后端底座（主线图谱、统一标的生命周期与跨界观察池、命题/证伪日历与跨源冲突、三段式投料拆解与 L0 财报/PIT 撞库、跨版本假低估 Diff、信源信用账本与硬事件时间窗）及纯 React `LogicWorkspace` 三大视图与全局投料拆解抽屉；资产页 `StockResonancePanel` 填满 `wiki_era_slot` 并与 Logic OS 双向同步七维主观修订，`HarnessBridgeWidget` 扩展三大买方投委会预设；市场精简为 3 项，投研指挥舱与宏观择时无损迁入策略前两位并保持全部旧链接无感重定向，零新增第三方依赖。
+
 - 2026-12-03：完成 Research Web UI 第三阶段全量组件化改造（M1–M6）：在 `app/research_web/ui_frontend/src/` 新增 `workspace-utils.tsx`（`sanitizeHref`、`SafeMarkdown`、`DataTable`）、`EventLabSection.tsx`、`IntelWorkspace.tsx`、`SimulationWorkspace.tsx`、`SkillsWorkspace.tsx`、`ReportsWorkspace.tsx`、`OperationsWorkspace.tsx`、`ProgressWorkspace.tsx`、`AccountHistoryWorkspace.tsx` 与全局浮层 `OverlaysHost.tsx`，配套四个纯投影桥接模块（`intel-bridge.mjs`、`simulation-bridge.mjs`、`skills-reports-bridge.mjs`、`ops-bridge.mjs`，经 `shell-bridge.mjs` 统一导出）与严格令牌样式模块 `styles/phase3-*.css`；主工作台全面消除业务 `LegacyMarkup` 运行时依赖，同时保留 `LegacyMarkup` 单测兼容回退、WeKnora 原生 `preserveFinGPT` iframe、`[data-plugin-workspace]` 空叶挂点与 `iframe[data-native-framework]` 宿主。
 
 - 2026-12-03：完成 Research Web UI 第二阶段改造（R1–R4）：在 `app/research_web/ui_frontend/src/` 新增 `FinGPTWorkspace.tsx`、`MarketWorkspace.tsx`（含 6 视图与 ECharts 生命周期）与 `AssetWorkspace.tsx`（含 Chart.js 资金流与 `rwb-watchlist-import`），保留原生 WeKnora `preserveFinGPT` iframe、IME 组合安全与全部既有 `.mjs` 导出及测试钩子；补齐设置工作台后端闭环，新增 `DELETE /api/research/delivery-channels/{channel_id}`、`POST /api/research/delivery-channels/{channel_id}/test`（SSRF IP 固定、5 次/60s 限流、幂等键与脱敏错误）、`GET/PUT /api/research/appearance`（账号级外观同步与本机降级）、`ext_finance_mcp` 在线握手校验、`POST /api/research/runtime/refresh`（进程内诊断刷新，受租户门禁）与 `POST /api/server/discovery-tracking/control`（管理员受控操作，主常驻实例保护 `409`）。

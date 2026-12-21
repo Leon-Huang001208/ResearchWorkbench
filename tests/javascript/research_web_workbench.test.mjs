@@ -12,13 +12,17 @@ test('business routes retain backend sections and fall back within their module'
     ['#/assets/unknown', 'assets', 'assets'], ['#/assets/funds/extra', 'assets', 'assets'],
     ['#/intel/search?kind=news', 'intel', 'market'], ['#/intel/search?kind=research', 'intel', 'industry'],
     ['#/intel/search?kind=announcements', 'intel', 'documents'], ['#/intel/search?kind=unknown', 'intel', 'market'],
-    ['#/simulation/etf', 'simulation', 'etf-paper'], ['#/simulation/unknown', 'simulation', 'etf-paper'],
+    ['#/simulation/etf', 'simulation', 'etf-paper'],
   ];
   for (const [hash, page, section] of cases) {
     const route = parseRoute(hash);
     assert.equal(route.page, page, hash); assert.equal(route.section, section, hash);
     assert.equal(isDataWorkspaceRoute(route), true, hash);
   }
+  const simUnknown = parseRoute('#/simulation/unknown');
+  assert.equal(simUnknown.page, 'simulation');
+  assert.equal(simUnknown.section, 'cockpit');
+  assert.equal(isDataWorkspaceRoute(simUnknown), true);
   assert.equal(parseRoute('#/intel/search?kind=research').intelTab, 'search');
   assert.equal(parseRoute('#/intel/search?kind=research').searchKind, 'research');
   assert.equal(parseRoute('#/intel/search/unknown?kind=research').intelTab, 'discovery');
@@ -68,8 +72,8 @@ test('primary navigation exposes one active entry per business module in the agr
     ['#/automations', '#/skills'], ['#/skills?kind=workflow&view=plans', '#/skills'],
     ['#/skills?kind=plugin', '#/skills'],
     ['#/assets', '#/assets'], ['#/assets/indexes', '#/assets'], ['#/assets/funds', '#/assets'], ['#/assets/bonds', '#/assets'], ['#/intel/search?kind=research', '#/intel/discovery'],
-    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/etf'],
-    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/etf'],
+    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/cockpit'],
+    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/cockpit'],
   ]) {
     const html = shell.renderPrimaryRail(parseRoute(hash));
     const active = [...html.matchAll(/href="([^"]+)" class="rail-link active"/g)].map(item => item[1]);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import './styles/reports.css';
 import { ReportDesk } from './ReportDesk';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
+import { ReportNavShell, type ReportNavKey } from './ReportNavShell';
 import { ReportTemplateLibrary } from './ReportTemplateLibrary';
 import { ReportStyleRulesPanel } from './ReportStyleRulesPanel';
 import {
@@ -39,6 +40,7 @@ import {
   Select,
   StateView,
   StatusBanner,
+  Tabs,
   ToggleSwitch,
   notifyToast,
 } from './components';
@@ -3067,6 +3069,7 @@ function ProductionTab({
   const [rejectOpen, setRejectOpen] = useState(false);
   const [briefPrompt, setBriefPrompt] = useState<string>('');
   const [briefLoading, setBriefLoading] = useState(false);
+  const [prodPanel, setProdPanel] = useState<'overview' | 'collab' | 'quality' | 'delivery'>('overview');
 
   const run: ReportRunDetailModel | null = selectedRunId
     ? detail.runs.find((r) => r.id === selectedRunId) || null
@@ -3086,6 +3089,9 @@ function ProductionTab({
   const isExternal = run?.executionMode === 'external_harness';
   const isFinalized = run?.finalizationStatus === 'finalized' && !historical;
   const editorRun = run?.trigger === 'editor';
+  const canOpenStudio = Boolean(
+    run && run.status !== 'cancelled' && run.finalizationStatus !== 'invalidated',
+  );
   const canReview = Boolean(run && !editorRun && isExternal && !isFinalized && run.artifacts.length > 0);
   const canUpload = Boolean(run && !editorRun && isExternal && !isFinalized && run.status !== 'cancelled');
 
@@ -3187,7 +3193,15 @@ function ProductionTab({
       <div className="rwb-rep-period-bar">
         <div className="rwb-action-row">
           <h2 className="rwb-mono-num">{run.periodLabel}</h2>
-          {editorRun && <a href={reportHref(detail.id, 'production', run.id) + '&view=edit'}>打开稿件</a>}
+          {canOpenStudio && (
+            <a
+              className="rwb-button rwb-button--sm rwb-button--primary"
+              href={reportHref(detail.id, 'production', run.id) + '&view=edit'}
+            >
+              <ShellIcon name="edit" />
+              <span>打开文档工作室</span>
+            </a>
+          )}
           <Badge size="sm" tone={runStatusTone(run.status)}>
             {run.statusLabel}
           </Badge>
@@ -3310,15 +3324,6 @@ function ProductionTab({
                 </Button>
               </>
             ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              pending={briefLoading}
-              onClick={() => void loadBrief(true)}
-            >
-              <ShellIcon name="copy" />
-              <span>复制任务包</span>
-            </Button>
             <Button size="sm" variant="ghost" onClick={() => void openInHarnessBridge()}>
               <ShellIcon name="terminal" />
               <span>Harness 派发</span>
@@ -3508,20 +3513,38 @@ function ProductionTab({
         </StatusBanner>
       ) : null}
 
-      <RunCollaborationSection
-        runId={run.id}
-        locked={isFinalized}
-      />
+      <div className="rwb-re-subtab-bar">
+        <SegmentedControl
+          label="生产视图"
+          hideLegend
+          size="sm"
+          value={prodPanel}
+          options={[
+            { value: 'overview', label: '概览' },
+            { value: 'collab', label: '协作与控制' },
+            { value: 'quality', label: '质检审阅' },
+            { value: 'delivery', label: '权限与交付' },
+          ]}
+          onChange={(val) => setProdPanel(val as 'overview' | 'collab' | 'quality' | 'delivery')}
+        />
+      </div>
 
-      <RunProductionControlSection runId={run.id} />
+      {prodPanel === 'collab' && (
+        <div className="rwb-stack-md">
+          <RunCollaborationSection runId={run.id} locked={isFinalized} />
+          <RunProductionControlSection runId={run.id} />
+        </div>
+      )}
 
-      <RunQualityReviewSection runId={run.id} locked={isFinalized} />
+      {prodPanel === 'quality' && <RunQualityReviewSection runId={run.id} locked={isFinalized} />}
 
-      <RunAccessCollabSection runId={run.id} locked={isFinalized} />
-
-      <RunKnowledgeIngestSection runId={run.id} />
-
-      <RunDeliveryExecutionSection runId={run.id} workflowId={detail.id} />
+      {prodPanel === 'delivery' && (
+        <div className="rwb-stack-md">
+          <RunDeliveryExecutionSection runId={run.id} workflowId={detail.id} />
+          <RunAccessCollabSection runId={run.id} locked={isFinalized} />
+          <RunKnowledgeIngestSection runId={run.id} />
+        </div>
+      )}
 
       <details
         className="report-original-evidence"
@@ -3570,6 +3593,7 @@ function ConfigurationTab({
   onUploadTemplate?: ReportsWorkspaceProps['onUploadTemplate'];
 }) {
   const templateInputRef = useRef<HTMLInputElement | null>(null);
+  const [configSection, setConfigSection] = useState<'spec' | 'orchestration' | 'governance' | 'delivery'>('spec');
 
   const [kind, setKind] = useState<'manual' | 'once' | 'daily' | 'weekly' | 'monthly'>(
     detail.schedule.kind,
@@ -3758,6 +3782,50 @@ function ConfigurationTab({
   };
 
   return (
+    <div className="rwb-stack-md">
+      <div className="rwb-re-subtab-bar">
+        <SegmentedControl
+          label="配置分组"
+          hideLegend
+          size="sm"
+          value={configSection}
+          options={[
+            { value: 'spec', label: '基础规范与日程' },
+            { value: 'orchestration', label: '编排与控制' },
+            { value: 'governance', label: '质检与权限' },
+            { value: 'delivery', label: '入库与交付' },
+          ]}
+          onChange={(val) =>
+            setConfigSection(val as 'spec' | 'orchestration' | 'governance' | 'delivery')
+          }
+        />
+      </div>
+
+      {configSection === 'orchestration' && (
+        <div className="rwb-stack-md">
+          <WorkflowOrchestrationSection
+            workflowId={detail.id}
+            blocks={detail.blocks.map((b, i) => ({ id: b.id || `sec_${i + 1}`, title: b.title }))}
+          />
+          <WorkflowProductionControlSection workflowId={detail.id} />
+        </div>
+      )}
+
+      {configSection === 'governance' && (
+        <div className="rwb-stack-md">
+          <WorkflowQualityPolicySection workflowId={detail.id} />
+          <WorkflowAccessPolicySection workflowId={detail.id} />
+        </div>
+      )}
+
+      {configSection === 'delivery' && (
+        <div className="rwb-stack-md">
+          <WorkflowDeliveryPlansSection workflowId={detail.id} />
+          <WorkflowKnowledgePolicySection workflowId={detail.id} />
+        </div>
+      )}
+
+      {configSection === 'spec' && (
     <div className="rwb-rep-config-grid">
       <section className="rwb-rep-pane">
         <header className="rwb-rep-pane-head">
@@ -4174,21 +4242,6 @@ function ConfigurationTab({
           </div>
         </form>
 
-        <WorkflowOrchestrationSection
-          workflowId={detail.id}
-          blocks={detail.blocks.map((b, i) => ({ id: b.id || `sec_${i + 1}`, title: b.title }))}
-        />
-
-        <WorkflowProductionControlSection workflowId={detail.id} />
-
-        <WorkflowQualityPolicySection workflowId={detail.id} />
-
-        <WorkflowAccessPolicySection workflowId={detail.id} />
-
-        <WorkflowKnowledgePolicySection workflowId={detail.id} />
-
-        <WorkflowDeliveryPlansSection workflowId={detail.id} />
-
         <div className="rwb-rep-subblock">
           <header className="rwb-rep-pane-head">
             <h3>不可变版本</h3>
@@ -4210,6 +4263,8 @@ function ConfigurationTab({
           )}
         </div>
       </section>
+    </div>
+      )}
     </div>
   );
 }
@@ -4309,6 +4364,64 @@ function HistoryTab({
   );
 }
 
+const LOGIC_DRAFT_HANDOFF_KEY = 'rwb.reports.logic_draft_handoff.v1';
+
+interface LogicDraftHandoffPayload {
+  draft_id?: string;
+  title: string;
+  target_kind?: string;
+  target_id?: string;
+  symbol?: string;
+  markdown?: string;
+  content?: string;
+  summary?: string;
+  sections?: Array<string | { title?: string; heading?: string }>;
+  created_at?: string;
+}
+
+function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(LOGIC_DRAFT_HANDOFF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const title = String(parsed.title || '').trim();
+    const markdown = String(parsed.markdown ?? parsed.content ?? '').trim();
+    if (!title && !markdown) return null;
+    return {
+      draft_id: parsed.draft_id ? String(parsed.draft_id) : undefined,
+      title: title || '来自 Logic OS 的研报草稿',
+      target_kind: parsed.target_kind ? String(parsed.target_kind) : undefined,
+      target_id: parsed.target_id ? String(parsed.target_id) : undefined,
+      symbol: parsed.symbol ? String(parsed.symbol) : undefined,
+      markdown: markdown || title,
+      summary: parsed.summary ? String(parsed.summary).trim() : undefined,
+      sections: Array.isArray(parsed.sections)
+        ? (parsed.sections as LogicDraftHandoffPayload['sections'])
+        : undefined,
+      created_at: parsed.created_at ? String(parsed.created_at) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
+  if (draft.summary) return draft.summary;
+  const parts: string[] = [];
+  if (draft.symbol) parts.push(`标的 ${draft.symbol}`);
+  if (draft.sections?.length) parts.push(`含 ${draft.sections.length} 个结构化章节`);
+  const firstBodyLine = (draft.markdown || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+    .find((line) => line.length >= 6 && line !== draft.title);
+  if (firstBodyLine) {
+    parts.push(firstBodyLine.length > 90 ? `${firstBodyLine.slice(0, 90)}…` : firstBodyLine);
+  }
+  return parts.join(' · ') || '已从 Logic OS 带入结构化研报草稿，可直接复制或填入新建报告。';
+}
+
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const currentAccount = (
     globalThis as {
@@ -4319,194 +4432,189 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const topView = props.reportView || (props.projectId ? 'workflows' : 'desk');
   const library = ['library', 'local', 'team'].includes(topView);
   const subView = topView === 'library' && !props.allowed ? 'local' : topView;
+  const base = readReportsBasePath();
   const navigateView = (view: string) => {
     window.location.hash = view === 'desk' ? '#/reports' : '#/reports?view=' + view;
   };
   const [dispatchOpen, setDispatchOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ReportProjectSummary | null>(null);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
   const [templateCreatePreset, setTemplateCreatePreset] = useState<ReportCreatePreset | null>(null);
   const [templateSubTab, setTemplateSubTab] = useState<'smart' | 'rules' | 'team'>('smart');
+  const [deskMode, setDeskMode] = useState<'all' | 'todo'>('all');
+  const [deskCounts, setDeskCounts] = useState<{ all?: number; todo?: number }>({});
+  const handleCountsChange = useCallback((next: { all: number; todo: number }) => {
+    setDeskCounts((prev) =>
+      prev.all === next.all && prev.todo === next.todo ? prev : next,
+    );
+  }, []);
+  const [navCreateOpen, setNavCreateOpen] = useState(false);
+  const [deskCreateTick, setDeskCreateTick] = useState(0);
+  const [logicDraft, setLogicDraft] = useState<LogicDraftHandoffPayload | null>(() =>
+    readLogicDraftHandoff(),
+  );
+  const [logicDraftPreviewOpen, setLogicDraftPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    const syncLogicDraft = () => {
+      const next = readLogicDraftHandoff();
+      if (next) setLogicDraft(next);
+    };
+    syncLogicDraft();
+    if (typeof window === 'undefined') return;
+    const onHashChange = () => {
+      if (window.location.hash.includes('from=logic')) {
+        syncLogicDraft();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const dismissLogicDraft = () => {
+    setLogicDraft(null);
+    setLogicDraftPreviewOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(LOGIC_DRAFT_HANDOFF_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  };
+
+  const applyLogicDraftToCreate = () => {
+    if (!logicDraft) return;
+    const draftMarkdown = logicDraft.markdown || logicDraft.content || logicDraft.title;
+    if (props.allowed) {
+      setTemplateCreatePreset({
+        mode: 'template',
+        templateId: logicDraft.draft_id || 'logic-os-draft',
+        templateTitle: logicDraft.title,
+        templateContent: draftMarkdown,
+      });
+    } else {
+      setLogicDraftPreviewOpen(true);
+    }
+  };
 
   const allItems = props.allItems?.length ? props.allItems : props.items;
-  const topSwitcher = (
-    <div className="rwb-rep-top-bar">
-      <SegmentedControl
-        label="报告工作区视图"
-        hideLegend
-        gliding
-        size="sm"
-        value={library ? 'library' : topView}
-        options={[
-          {value: 'desk', label: '工作台'},
-          ...(props.allowed ? [{value: 'workflows', label: '固定报告'}] : []),
-          {value: 'library', label: '报告库'},
-          {value: 'templates', label: '模板库'},
-        ]}
-        onChange={navigateView}
-      />
-      {library && <SegmentedControl label="报告来源" hideLegend size="sm" value={subView}
-        options={[
-          ...(props.allowed ? [{value: 'library', label: '项目报告'}] : []),
-          {value: 'local', label: '本机研报目录'},
-          {value: 'team', label: '团队研报'},
-        ]} onChange={navigateView} />}
-    </div>
-  );
+  const detail = props.detail;
+  const activeId = props.projectId || detail?.id || allItems[0]?.id || '';
+  const tab = props.activeTab;
 
-  if (topView === 'desk' || subView === 'library' || (props.reportEditor && props.allowed)) {
-    return <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true"
-      data-report-workspace="" aria-label={library ? '报告库' : '报告工作台'}>
-      {topSwitcher}
-      {props.allowed ? <>
+  // Full-viewport immersive Document Studio (no outer nav tree; ReportEditor owns left outline + canvas + AI companion)
+  if (props.reportEditor && props.allowed) {
+    return (
+      <section
+        className="report-workspace rwb-reports-workspace rwb-rep-editor-root"
+        data-rwb-react-reports="true"
+        data-report-workspace=""
+        aria-label="研报文档工作室"
+      >
         {props.error && <StatusBanner tone="danger">{props.error}</StatusBanner>}
-        <ReportDesk projects={allItems} library={library} editorId={props.reportEditor ? props.selectedRunId : undefined}
-          projectId={props.projectId} base={readReportsBasePath()} refresh={props.onRefresh} />
-      </> : <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />}
-    </section>;
-  }
-
-  if (subView === 'local') {
-    return (
-      <section
-        className="report-workspace rwb-reports-workspace"
-        data-rwb-react-reports="true"
-        data-report-workspace=""
-        aria-label="本机研报目录"
-      >
-        {topSwitcher}
-        <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
-      </section>
-    );
-  }
-
-  if (topView === 'team') {
-    return (
-      <section
-        className="report-workspace rwb-reports-workspace"
-        data-rwb-react-reports="true"
-        data-report-workspace=""
-        aria-label="团队研报"
-      >
-        {topSwitcher}
-        <TeamReportsSection
-          isAdmin={isAdmin}
-          currentUserId={currentAccount?.id}
-          currentUsername={currentAccount?.username}
+        <ReportDesk
+          projects={allItems}
+          editorId={props.selectedRunId}
+          projectId={props.projectId}
+          base={base}
+          refresh={props.onRefresh}
         />
       </section>
     );
   }
 
-  if (topView === 'templates') {
-    const activeTplTab = props.allowed ? templateSubTab : 'team';
-    return (
-      <section
-        className="report-workspace rwb-reports-workspace"
-        data-rwb-react-reports="true"
-        data-report-workspace=""
-        aria-label="报告模板库"
-      >
-        {topSwitcher}
-        {props.allowed ? (
-          <SegmentedControl
-            label="模板库分类"
-            hideLegend
-            size="sm"
-            value={activeTplTab}
-            options={[
-              { value: 'smart', label: '智能模板库' },
-              { value: 'rules', label: '风格与长期规则' },
-              { value: 'team', label: '团队只读模板' },
-            ]}
-            onChange={(next) => setTemplateSubTab(next as 'smart' | 'rules' | 'team')}
-          />
-        ) : null}
-        {activeTplTab === 'smart' && props.allowed ? (
-          <ReportTemplateLibrary
-            base={readReportsBasePath()}
-            projects={allItems}
-            onCreatedDraft={(created: Period) => {
-              props.onRefresh?.();
-              const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
-              window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
-            }}
-          />
-        ) : activeTplTab === 'rules' && props.allowed ? (
-          <ReportStyleRulesPanel base={readReportsBasePath()} />
-        ) : (
-          <SharedReportTemplatesSection
-            isAdmin={isAdmin}
-            canCreate={props.allowed}
-            onUseTemplate={(tpl) =>
-              setTemplateCreatePreset({
-                mode: 'template',
-                templateId: tpl.id,
-                templateTitle: tpl.title,
-                templateContent: tpl.content,
-              })
-            }
-          />
-        )}
-        {props.allowed ? (
-          <ReportCreateModal
-            open={Boolean(templateCreatePreset)}
-            base={readReportsBasePath()}
-            projects={allItems}
-            runs={[]}
-            preset={templateCreatePreset || undefined}
-            onClose={() => setTemplateCreatePreset(null)}
-            onCreated={(created: Period) => {
-              setTemplateCreatePreset(null);
-              props.onRefresh?.();
-              const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
-              window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
-            }}
-          />
-        ) : null}
-      </section>
-    );
-  }
+  const activeNavKey: ReportNavKey =
+    topView === 'desk'
+      ? deskMode === 'todo'
+        ? 'todo'
+        : 'all'
+      : subView === 'local'
+        ? 'local'
+        : topView === 'team'
+          ? 'team'
+          : library
+            ? 'knowledge'
+            : topView === 'templates'
+              ? templateSubTab === 'rules'
+                ? 'templates_rules'
+                : templateSubTab === 'team' || !props.allowed
+                  ? 'templates_team'
+                  : 'templates_smart'
+              : activeId
+                ? `series:${activeId}`
+                : 'all';
 
-  if (!props.allowed) {
-    return (
-      <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true" data-report-workspace="">
-        <div className="rwb-sticky-page-head">
-          <header className="rwb-section-head">
-            <h1>固定报告</h1>
-          </header>
-        </div>
-        <StateView variant="empty" title="暂无报告工作流管理权限">
-          <p>当前账户没有固定报告工作流权限。</p>
-        </StateView>
-      </section>
-    );
-  }
+  const handleSelectNav = (key: ReportNavKey) => {
+    if (key === 'all') {
+      setDeskMode('all');
+      navigateView('desk');
+      return;
+    }
+    if (key === 'todo') {
+      setDeskMode('todo');
+      navigateView('desk');
+      return;
+    }
+    if (key === 'knowledge') {
+      navigateView('library');
+      return;
+    }
+    if (key === 'local') {
+      navigateView('local');
+      return;
+    }
+    if (key === 'team') {
+      navigateView('team');
+      return;
+    }
+    if (key === 'templates_smart') {
+      setTemplateSubTab('smart');
+      navigateView('templates');
+      return;
+    }
+    if (key === 'templates_rules') {
+      setTemplateSubTab('rules');
+      navigateView('templates');
+      return;
+    }
+    if (key === 'templates_team') {
+      setTemplateSubTab('team');
+      navigateView('templates');
+      return;
+    }
+    if (key.startsWith('series:')) {
+      const id = key.slice('series:'.length);
+      if (props.onSelectProject) {
+        props.onSelectProject(id);
+      } else if (typeof window !== 'undefined') {
+        window.location.hash = reportHref(id, 'production');
+      }
+    }
+  };
 
-  if (props.invalid) {
-    return (
-      <section className="report-workspace rwb-reports-workspace" data-rwb-react-reports="true" data-report-workspace="">
-        <div className="rwb-sticky-page-head">
-          <header className="rwb-section-head">
-            <h1>报告地址无效</h1>
-          </header>
-        </div>
-        <StateView
-          variant="empty"
-          title="报告地址无效"
-          action={
-            <a className="rwb-button" data-variant="secondary" href={workflowsHref}>
-              返回固定报告
-            </a>
-          }
-        >
-          <p>请返回固定报告目录重新选择。</p>
-        </StateView>
-      </section>
-    );
-  }
+  const handleOpenCreate = () => {
+    if (topView === 'desk' || subView === 'library') {
+      setDeskCreateTick((n) => n + 1);
+    } else {
+      setNavCreateOpen(true);
+    }
+  };
+
+  const handleQuickCreateSeries = props.onQuickCreate
+    ? async (name: string) => {
+        const id = slugifyId(name) || `report-${Date.now().toString(36)}`;
+        await props.onQuickCreate?.({ workflow_id: id, name });
+      }
+    : undefined;
+
+  const copyWorkflowBrief = async () => {
+    if (!detail) return;
+    const brief = await props.onFetchBrief?.(detail.id, props.selectedRunId);
+    if (brief?.clipboard_prompt) {
+      await copyText(brief.clipboard_prompt, '报告生产任务包');
+    }
+  };
 
   const noticeNodes = (
     <>
@@ -4530,233 +4638,382 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     </>
   );
 
-  const detail = props.detail;
-  const explicitMissing = Boolean(props.projectId && (!detail || detail.id !== props.projectId));
+  let mainContent: React.ReactNode;
 
-  if (explicitMissing && !props.loading) {
-    return (
-      <section
-        className="report-workspace rwb-reports-workspace"
-        data-rwb-react-reports="true"
-        data-report-workspace=""
-      >
-        <div className="rwb-sticky-page-head">
-          <header className="rwb-section-head">
-            <div className="rwb-report-head-title">
-              <a className="rwb-button" data-size="sm" data-variant="ghost" href={workflowsHref}>
-                <ShellIcon name="chevronLeft" />
-                <span>固定报告</span>
-              </a>
-              <h1>报告不可访问</h1>
+  if (topView === 'desk' || subView === 'library') {
+    mainContent = props.allowed ? (
+      <>
+        {props.error && <StatusBanner tone="danger">{props.error}</StatusBanner>}
+        <ReportDesk
+          projects={allItems}
+          library={library}
+          todoOnly={!library && deskMode === 'todo'}
+          projectId={props.projectId}
+          base={base}
+          refresh={props.onRefresh}
+          externalCreateTrigger={deskCreateTick}
+          onCountsChange={handleCountsChange}
+        />
+      </>
+    ) : (
+      <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
+    );
+  } else if (subView === 'local') {
+    mainContent = (
+      <div className="rwb-rd-shell rwb-stack-md">
+        <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
+      </div>
+    );
+  } else if (topView === 'team') {
+    mainContent = (
+      <div className="rwb-rd-shell rwb-stack-md">
+        <TeamReportsSection
+          isAdmin={isAdmin}
+          currentUserId={currentAccount?.id}
+          currentUsername={currentAccount?.username}
+        />
+      </div>
+    );
+  } else if (topView === 'templates') {
+    const activeTplTab = props.allowed ? templateSubTab : 'team';
+    mainContent =
+      activeTplTab === 'smart' && props.allowed ? (
+        <ReportTemplateLibrary
+          base={base}
+          projects={allItems}
+          onCreatedDraft={(created: Period) => {
+            props.onRefresh?.();
+            const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
+          }}
+        />
+      ) : activeTplTab === 'rules' && props.allowed ? (
+        <div className="rwb-rd-shell rwb-stack-md" aria-label="风格与长期规则">
+          <header className="rwb-rd-page-head">
+            <div className="rwb-rd-page-title">
+              <h1>风格与长期规则</h1>
             </div>
           </header>
+          <ReportStyleRulesPanel base={base} />
         </div>
+      ) : (
+        <div className="rwb-rd-shell rwb-stack-md" aria-label="智能模板库 · 团队只读模板">
+          <SharedReportTemplatesSection
+            isAdmin={isAdmin}
+            canCreate={props.allowed}
+            onUseTemplate={(tpl) =>
+              setTemplateCreatePreset({
+                mode: 'template',
+                templateId: tpl.id,
+                templateTitle: tpl.title,
+                templateContent: tpl.content,
+              })
+            }
+          />
+        </div>
+      );
+  } else if (!props.allowed) {
+    mainContent = (
+      <div className="rwb-sticky-page-head">
+        <StateView variant="empty" title="暂无报告工作流管理权限">
+          <p>当前账户没有固定报告工作流权限。</p>
+        </StateView>
+      </div>
+    );
+  } else if (props.invalid) {
+    mainContent = (
+      <div className="rwb-sticky-page-head">
+        <StateView
+          variant="empty"
+          title="报告地址无效"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
+              返回全部报告
+            </Button>
+          }
+        >
+          <p>请从左侧导航重新选择报告或定期系列。</p>
+        </StateView>
+      </div>
+    );
+  } else if (Boolean(props.projectId && (!detail || detail.id !== props.projectId)) && !props.loading) {
+    mainContent = (
+      <div className="rwb-sticky-page-head rwb-stack-sm">
         {noticeNodes}
         <StateView
           variant="empty"
           title="报告项目不存在或不可访问"
           action={
-            <a className="rwb-button" data-variant="secondary" href={workflowsHref}>
-              返回固定报告
-            </a>
+            <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
+              返回全部报告
+            </Button>
           }
         />
-      </section>
+      </div>
+    );
+  } else if (!allItems.length && !props.loading && !detail) {
+    mainContent = (
+      <div className="rwb-stack-sm">
+        {noticeNodes}
+        <StateView
+          variant="empty"
+          title="尚无定期报告系列"
+          action={
+            <Button variant="primary" size="sm" onClick={() => setNavCreateOpen(true)}>
+              新建报告
+            </Button>
+          }
+        >
+          <p>点击左侧「定期系列 +」创建定期报告，或直接新建一份专题研报。</p>
+        </StateView>
+      </div>
+    );
+  } else if (!detail) {
+    mainContent = <StateView variant="loading" layout="detail" title="正在读取定期系列…" />;
+  } else {
+    const activeSummary = allItems.find((it) => it.id === detail.id) || null;
+    mainContent = (
+      <div className="rwb-rd-shell rwb-stack-md">
+        {noticeNodes}
+        <header className="rwb-sticky-page-head rwb-rd-series-head">
+          <div className="rwb-rd-series-top">
+            <div className="rwb-rd-page-title">
+              <h1>{detail.name}</h1>
+              {detail.currentVersion ? (
+                <span className="rwb-rd-page-count rwb-mono-num">v{detail.currentVersion}</span>
+              ) : null}
+            </div>
+            <div className="rwb-action-row">
+              <Button size="sm" variant="ghost" onClick={() => setMcpGuideOpen(true)}>
+                <ShellIcon name="terminal" />
+                <span>MCP 接入</span>
+              </Button>
+              <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => void copyWorkflowBrief()}>
+                <ShellIcon name="copy" />
+                <span>复制任务包</span>
+              </Button>
+              <RefreshButton
+                size="sm"
+                iconOnly
+                label="刷新状态"
+                loading={Boolean(props.loading)}
+                disabled={props.busy || props.loading}
+                data-refresh-report-workspace=""
+                onClick={props.onRefresh}
+              />
+              {activeSummary && props.onDeleteWorkflow && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="删除系列"
+                  data-tooltip="删除该定期系列"
+                  disabled={props.busy}
+                  onClick={() => setDeleteTarget(activeSummary)}
+                >
+                  <ShellIcon name="trash" />
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant={
+                  tab === 'production' &&
+                  (detail.runs.find((r) => r.id === props.selectedRunId) || detail.runs[0])
+                    ?.status === 'awaiting_review'
+                    ? 'secondary'
+                    : 'primary'
+                }
+                data-report-trigger=""
+                disabled={props.busy || props.loading || !detail.ready}
+                onClick={() => setDispatchOpen(true)}
+              >
+                <span>派发本期</span>
+              </Button>
+            </div>
+          </div>
+
+          <nav className="rwb-rep-detail-tabs" role="tablist" aria-label="报告栏目">
+            {(
+              [
+                ['production', '本期与审阅'],
+                ['configuration', '规范与步骤'],
+                ['history', '历史归档'],
+              ] as const
+            ).map(([key, label]) => {
+              const active = tab === key;
+              return (
+                <a
+                  key={key}
+                  role="tab"
+                  aria-selected={active}
+                  aria-current={active ? 'page' : undefined}
+                  href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
+                  className={`rwb-rep-detail-tab${active ? ' is-active' : ''}`}
+                  onClick={(e) => {
+                    if (props.onTabChange) {
+                      e.preventDefault();
+                      props.onTabChange(key);
+                    }
+                  }}
+                >
+                  <span>{label}</span>
+                  {key === 'history' && detail.runs.length ? (
+                    <span className="rwb-rep-tab-count rwb-mono-num">{detail.runs.length}</span>
+                  ) : null}
+                </a>
+              );
+            })}
+          </nav>
+        </header>
+
+        {tab === 'production' ? (
+          <ProductionTab
+            detail={detail}
+            selectedRunId={props.selectedRunId}
+            busy={props.busy}
+            onSelectRun={props.onSelectRun}
+            onCancelRun={props.onCancelRun}
+            onUploadArtifact={props.onUploadArtifact}
+            onReviewRun={props.onReviewRun}
+            onFetchBrief={props.onFetchBrief}
+            onOpenDispatch={() => setDispatchOpen(true)}
+          />
+        ) : tab === 'configuration' ? (
+          <ConfigurationTab
+            detail={detail}
+            busy={props.busy}
+            onSaveSchedule={props.onSaveSchedule}
+            onSaveSpec={props.onSaveSpec}
+            onUploadTemplate={props.onUploadTemplate}
+          />
+        ) : (
+          <HistoryTab
+            detail={detail}
+            busy={props.busy}
+            onSelectRun={props.onSelectRun}
+            onCancelRun={props.onCancelRun}
+          />
+        )}
+      </div>
     );
   }
 
-  const activeId = props.projectId || detail?.id || allItems[0]?.id || '';
-  const tab = props.activeTab;
-
-  const selectProject = (id: string) => {
-    if (!id) return;
-    if (props.onSelectProject) {
-      props.onSelectProject(id);
-    } else if (typeof window !== 'undefined') {
-      window.location.hash = reportHref(id, 'production');
-    }
-  };
-
-  const copyWorkflowBrief = async () => {
-    if (!detail) return;
-    const brief = await props.onFetchBrief?.(detail.id, props.selectedRunId);
-    if (brief?.clipboard_prompt) {
-      await copyText(brief.clipboard_prompt, '报告生产任务包');
-    }
-  };
+  const logicDraftBanner = logicDraft ? (
+    <StatusBanner
+      tone="info"
+      title={`已带入逻辑草稿：${logicDraft.title}`}
+      data-logic-draft-banner=""
+      onDismiss={dismissLogicDraft}
+      dismissLabel="关闭草稿提示"
+      actions={
+        <div className="rwb-action-row">
+          <Button
+            size="sm"
+            variant="ghost"
+            data-logic-draft-copy=""
+            onClick={() =>
+              void copyText(
+                logicDraft.markdown || logicDraft.content || logicDraft.title,
+                '逻辑草稿全文',
+              )
+            }
+          >
+            <ShellIcon name="copy" />
+            <span>复制草稿全文</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-logic-draft-apply=""
+            onClick={applyLogicDraftToCreate}
+          >
+            <ShellIcon name="document" />
+            <span>填入新建报告</span>
+          </Button>
+        </div>
+      }
+    >
+      {summarizeLogicDraft(logicDraft)}
+    </StatusBanner>
+  ) : null;
 
   return (
     <section
-      className="report-workspace rwb-reports-workspace rwb-rep-studio-root"
+      className="report-workspace rwb-reports-workspace rwb-rep-nav-root"
       data-rwb-react-reports="true"
       data-report-workspace=""
-      aria-label="固定报告生产工作台"
+      aria-label="研报工作空间"
     >
-      {topSwitcher}
-      {noticeNodes}
+      <ReportNavShell
+        activeKey={activeNavKey}
+        projects={allItems}
+        allCount={deskCounts.all}
+        todoCount={deskCounts.todo}
+        allowed={props.allowed}
+        base={base}
+        onSelectNav={handleSelectNav}
+        onOpenCreate={handleOpenCreate}
+        onQuickCreateSeries={handleQuickCreateSeries}
+      >
+        {logicDraftBanner}
+        {mainContent}
+      </ReportNavShell>
 
-      <div className={`rwb-rep-studio${railCollapsed ? ' is-rail-collapsed' : ''}`}>
-        {!railCollapsed ? (
-          <ReportStudioRail
-            allItems={allItems}
-            items={props.items}
-            activeId={activeId}
-            directoryFilters={props.directoryFilters}
-            busy={props.busy}
-            creating={createOpen}
-            onSetCreating={setCreateOpen}
-            onQuickCreate={props.onQuickCreate}
-            onRenameWorkflow={props.onRenameWorkflow}
-            onReorderWorkflows={props.onReorderWorkflows}
-            onRequestDelete={(item) => setDeleteTarget(item)}
-            onSelectProject={selectProject}
-            onFilterChange={props.onDirectoryFilterChange}
-          />
+      <GlassModal
+        title={logicDraft ? logicDraft.title : '逻辑草稿预览'}
+        open={Boolean(logicDraft && logicDraftPreviewOpen)}
+        drawer
+        size="lg"
+        onClose={() => setLogicDraftPreviewOpen(false)}
+        footer={
+          logicDraft ? (
+            <div className="rwb-action-row">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  void copyText(
+                    logicDraft.markdown || logicDraft.content || logicDraft.title,
+                    '逻辑草稿全文',
+                  )
+                }
+              >
+                <ShellIcon name="copy" />
+                <span>复制草稿全文</span>
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLogicDraftPreviewOpen(false)}>
+                关闭
+              </Button>
+            </div>
+          ) : null
+        }
+      >
+        {logicDraft ? (
+          <div className="rwb-rep-tpl-markdown" data-logic-draft-preview="">
+            <SafeMarkdown content={logicDraft.markdown || logicDraft.content || logicDraft.title} />
+          </div>
         ) : null}
+      </GlassModal>
 
-        <div className="rwb-rep-canvas">
-          {!allItems.length && !props.loading && !detail ? (
-            <StateView
-              variant="empty"
-              title="尚无固定报告工作流"
-              action={
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setRailCollapsed(false);
-                    setCreateOpen(true);
-                  }}
-                >
-                  新建固定报告
-                </Button>
-              }
-            >
-              <p>创建固定报告并配置执行步骤与周期后，接入 RWB MCP 的外部 Codex / Harness Agent 将按规范自动拉取并回传交付物。</p>
-            </StateView>
-          ) : !detail ? (
-            <StateView variant="loading" layout="detail" title="正在读取固定报告…" />
-          ) : (
-            <>
-              <div className="rwb-sticky-page-head rwb-rep-detail-head">
-                <header className="rwb-section-head rwb-report-page-head">
-                  <div className="rwb-report-head-title">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-tooltip={railCollapsed ? '展开报告列表' : '收起报告列表'}
-                      aria-label={railCollapsed ? '展开报告列表' : '收起报告列表'}
-                      onClick={() => setRailCollapsed((prev) => !prev)}
-                    >
-                      <ShellIcon name="sidebar" />
-                    </Button>
-                    <h1>{detail.name}</h1>
-                    {detail.currentVersion ? (
-                      <span className="rwb-rep-ver rwb-mono-num">v{detail.currentVersion}</span>
-                    ) : null}
-                  </div>
-                  <div className="rwb-action-row">
-                    <Button size="sm" variant="ghost" onClick={() => setMcpGuideOpen(true)}>
-                      <ShellIcon name="terminal" />
-                      <span>MCP 接入</span>
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => void copyWorkflowBrief()}>
-                      <ShellIcon name="copy" />
-                      <span>复制任务包</span>
-                    </Button>
-                    <RefreshButton
-                      size="sm"
-                      iconOnly
-                      label="刷新状态"
-                      loading={Boolean(props.loading)}
-                      disabled={props.busy || props.loading}
-                      data-refresh-report-workspace=""
-                      onClick={props.onRefresh}
-                    />
-                    <Button
-                      size="sm"
-                      variant={
-                        tab === 'production' &&
-                        (detail.runs.find((r) => r.id === props.selectedRunId) || detail.runs[0])
-                          ?.status === 'awaiting_review'
-                          ? 'secondary'
-                          : 'primary'
-                      }
-                      data-report-trigger=""
-                      disabled={props.busy || props.loading || !detail.ready}
-                      onClick={() => setDispatchOpen(true)}
-                    >
-                      <span>派发本期</span>
-                    </Button>
-                  </div>
-                </header>
-
-                <nav className="rwb-rep-detail-tabs" role="tablist" aria-label="报告栏目">
-                  {(
-                    [
-                      ['production', '本期与审阅'],
-                      ['configuration', '规范与步骤'],
-                      ['history', '历史归档'],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const active = tab === key;
-                    return (
-                      <a
-                        key={key}
-                        role="tab"
-                        aria-selected={active}
-                        aria-current={active ? 'page' : undefined}
-                        href={sanitizeHref(reportHref(detail.id, key, props.selectedRunId))}
-                        className={`rwb-rep-detail-tab${active ? ' is-active' : ''}`}
-                        onClick={(e) => {
-                          if (props.onTabChange) {
-                            e.preventDefault();
-                            props.onTabChange(key);
-                          }
-                        }}
-                      >
-                        <span>{label}</span>
-                        {key === 'history' && detail.runs.length ? (
-                          <span className="rwb-rep-tab-count rwb-mono-num">{detail.runs.length}</span>
-                        ) : null}
-                      </a>
-                    );
-                  })}
-                </nav>
-              </div>
-
-              {tab === 'production' ? (
-                <ProductionTab
-                  detail={detail}
-                  selectedRunId={props.selectedRunId}
-                  busy={props.busy}
-                  onSelectRun={props.onSelectRun}
-                  onCancelRun={props.onCancelRun}
-                  onUploadArtifact={props.onUploadArtifact}
-                  onReviewRun={props.onReviewRun}
-                  onFetchBrief={props.onFetchBrief}
-                  onOpenDispatch={() => setDispatchOpen(true)}
-                />
-              ) : tab === 'configuration' ? (
-                <ConfigurationTab
-                  detail={detail}
-                  busy={props.busy}
-                  onSaveSchedule={props.onSaveSchedule}
-                  onSaveSpec={props.onSaveSpec}
-                  onUploadTemplate={props.onUploadTemplate}
-                />
-              ) : (
-                <HistoryTab
-                  detail={detail}
-                  busy={props.busy}
-                  onSelectRun={props.onSelectRun}
-                  onCancelRun={props.onCancelRun}
-                />
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      {props.allowed && (
+        <ReportCreateModal
+          open={navCreateOpen || Boolean(templateCreatePreset)}
+          base={base}
+          projects={allItems}
+          runs={[]}
+          preset={templateCreatePreset || undefined}
+          onClose={() => {
+            setNavCreateOpen(false);
+            setTemplateCreatePreset(null);
+          }}
+          onCreated={(created: Period) => {
+            setNavCreateOpen(false);
+            setTemplateCreatePreset(null);
+            props.onRefresh?.();
+            const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
+          }}
+        />
+      )}
 
       {detail ? (
         <DispatchModal

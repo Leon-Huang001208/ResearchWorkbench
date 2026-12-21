@@ -14,13 +14,12 @@ export const MARKET_HUB_VIEWS = Object.freeze([
   { id: 'dashboard', label: '市场全景', href: '#/market' },
   { id: 'ranking', label: '综合排名', href: '#/market?view=ranking' },
   { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors' },
-  { id: 'macro', label: '宏观与择时', href: '#/market?view=macro' },
 ]);
 
 export const MARKET_COCKPIT_VIEW = Object.freeze({
   id: 'cockpit',
   label: '投研指挥舱',
-  href: '#/market?view=cockpit',
+  href: '#/simulation/cockpit',
 });
 
 export const SCALE_BAROMETER_INDICES = Object.freeze([
@@ -1150,7 +1149,8 @@ export function createMarketHubAdapter({
 }) {
   const account = () => String(globalThis.__RWB_USER_ID__ || 'single-user');
   let session = null;
-  const current = scope => scope && scope === session && scope.account === account() && getState().route.page === 'market';
+  const isHubRoute = (r) => r?.page === 'market' || (r?.page === 'simulation' && ['cockpit', 'macro'].includes(r?.simulationView));
+  const current = scope => scope && scope === session && scope.account === account() && isHubRoute(getState().route);
   const warn = message => getToastController?.()?.show(message, { tone: 'warning', duration: 3000 });
 
   async function readLists() {
@@ -1188,7 +1188,7 @@ export function createMarketHubAdapter({
 
   const hub = createMarketHubController({
     api,
-    onChange: () => { if (getState().route.page === 'market') render(); },
+    onChange: () => { if (isHubRoute(getState().route)) render(); },
     getWatchlistSymbols: watchedSymbols,
     onToggleWatchlist: async ({ symbol, name }) => {
       const scope = session;
@@ -1280,7 +1280,10 @@ export function createMarketHubAdapter({
   });
 
   function buildModel(route = {}) {
-    const activeView = resolveHubView(route.marketView || hub.state.activeView || 'dashboard');
+    const viewHint = route?.page === 'simulation' && ['cockpit', 'macro'].includes(route?.simulationView)
+      ? route.simulationView
+      : route.marketView;
+    const activeView = resolveHubView(viewHint || hub.state.activeView || 'dashboard');
     return {
       ...hub.state,
       watchedSet: current(session) ? hub.state.watchedSet : new Set(),

@@ -395,6 +395,17 @@ test('reportsWorkspaceModel filters directory, separates historical vs formal ru
   assert.equal(forbidden.allowed, false);
 });
 
+test('connector categories and group headings keep labels and counts without decorative icons', () => {
+  const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const inventory = src.split('key="skills-connector-inventory"')[1].split('key="skills-catalog"')[0];
+  assert.doesNotMatch(inventory, /rwb-skills-(rail|group)-icon/);
+  assert.doesNotMatch(inventory, /dom\.icon|name=\"plug\"/);
+  assert.match(inventory, /setSelectedConnectorSection\(dom.id\)[\s\S]*?{dom.name}[\s\S]*?{count}/);
+  assert.match(inventory, /<h2>{dom.name}<\/h2>[\s\S]*?{items.length}/);
+  assert.match(inventory, /MCP 连接器[\s\S]*?{installedMcp.length}/);
+  assert.match(inventory, /<h2>外部 MCP 工具<\/h2>[\s\S]*?{filteredExternalMcpTools.length}/);
+});
+
 test('connector search header has no MCP creation link while the market remains available', () => {
   const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const header = src.match(/搜索数据接口或连接器[\s\S]*?<\/header>/)?.[0];
@@ -407,8 +418,8 @@ test('skills catalog has only all and mine sources with no team template request
   const src = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   assert.deepEqual([...src.matchAll(/data-rail-source="([^"]+)"/g)].map((m) => m[1]), ['all', 'mine']);
   assert.equal(/is-three-col|shared-templates|团队模板|团队技能模板/.test(src), false);
-  assert.match(src, /data-cap-import=""/);
-  assert.match(src, /接入外部 Harness Agent/);
+  assert.match(src, /data-cap-import=""[\s\S]*?导入技能/);
+  assert.doesNotMatch(src, /接入外部 Harness Agent/);
 });
 
 test('skill categories keep names and counts, favorites stay identifiable without dots', () => {
@@ -436,7 +447,7 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   assert.match(skillsSrc, /data-rwb-react-skills="true"/);
   assert.match(
     skillsSrc,
-    /<PluginsSettingsTab\s+currentAccount=\{currentAccount \|\| null\}\s*\/>/,
+    /<PluginsSettingsTab\s+currentAccount=\{null\}\s*\/>/,
     'SkillsWorkspace plugin view must render native React PluginsSettingsTab',
   );
   assert.doesNotMatch(

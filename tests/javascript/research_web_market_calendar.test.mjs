@@ -17,8 +17,8 @@ test('legacy market calendar routes redirect cleanly to unified #/intel/timeline
   assert.equal(legacyRouteTarget('#/market/calendar'), '#/intel/timeline');
   assert.equal(legacyRouteTarget('#/market/calendar?date=2026-12-16'), '#/intel/timeline');
   assert.equal(legacyRouteTarget('#/market'), null);
-  assert.equal(legacyRouteTarget('#/market?view=macro'), null);
-  assert.equal(legacyRouteTarget('#/market?view=cockpit'), null);
+  assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
 
   // Retired calendar view is no longer parsed as an active marketView
   const parsed = parseRoute('#/market?view=calendar');

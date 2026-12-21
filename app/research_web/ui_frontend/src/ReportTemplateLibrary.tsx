@@ -8,6 +8,7 @@ import {
   Select,
   StateView,
   StatusBanner,
+  TightSelect,
   notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
@@ -346,17 +347,33 @@ export function ReportTemplateLibrary({
   }
 
   return (
-    <div className="rwb-stack-md" data-smart-template-library="">
-      <header className="rwb-section-head">
-        <div className="rwb-stack-xs">
+    <div className="rwb-rd-shell rwb-stack-md" data-smart-template-library="">
+      <header className="rwb-rd-page-head">
+        <div className="rwb-rd-page-title">
           <h1>智能模板库</h1>
-          <p className="rwb-muted-sm">
-            从单份或多期历史报告及配套 Excel 底稿提取固定结构、动态字段与六类复用规则，支持整份与跨项目组合创建。
-          </p>
+          <span className="rwb-rd-page-count">{visibleItems.length}</span>
         </div>
-        <div className="rwb-action-row">
+        <div className="rwb-rd-bar-right">
+          <TightSelect
+            name="template_scope"
+            label="模板粒度"
+            value={scopeFilter}
+            options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
+            onChange={setScopeFilter}
+          />
+          <TightSelect
+            name="template_dimension"
+            label="按复用维度筛选"
+            value={dimensionFilter}
+            options={[
+              ['all', '全部维度'] as [string, string],
+              ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
+            ]}
+            onChange={setDimensionFilter}
+          />
           <input
             type="search"
+            className="rwb-rd-search-input"
             aria-label="搜索智能模板"
             placeholder="搜索模板或章节…"
             value={query}
@@ -375,29 +392,6 @@ export function ReportTemplateLibrary({
           </Button>
         </div>
       </header>
-
-      <div className="rwb-report-toolbar">
-        <SegmentedControl
-          label="模板粒度"
-          hideLegend
-          size="sm"
-          value={scopeFilter}
-          options={SCOPE_OPTIONS}
-          onChange={setScopeFilter}
-        />
-        <Select
-          aria-label="按复用维度筛选"
-          value={dimensionFilter}
-          onChange={(e) => setDimensionFilter(e.target.value)}
-        >
-          <option value="all">全部六类维度</option>
-          {DIMENSION_META.map((dim) => (
-            <option key={dim.id} value={dim.id}>
-              含{dim.label}规则
-            </option>
-          ))}
-        </Select>
-      </div>
 
       {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 

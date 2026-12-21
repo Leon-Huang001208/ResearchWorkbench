@@ -1,5 +1,11 @@
 # Research Workbench Development Map
 
+## Logic OS Phase 1/2 与全站边界归位（2026-12-21）
+
+- 后端域包：`app/research_web/logic/{models,storage,pit_bridge,intake_parser,intake_engine,radar_engine,attribution_engine,service,routes}.py`（八表 SQLite、Stage A/B 投料与 L0 撞库、四源共识迁移雷达 `/radar` & `/radar/refresh`、持仓链路与 Beta/Alpha 归因 `/cockpit-links` & `/attribution/recompute`、报告草稿流转 `/handoff/report-draft` 与反向 `linked_reports`），单点挂接于 `service.py`、`main.py`、`asset_routes.py`（`enrich_pit_insights`）与 `pit_cockpit_routes.py`（`enrich_cockpit_journal`）。
+- 前端工作区与跨模块闭环：`app/research_web/ui_frontend/src/{logic-types.ts,logic-api.ts,LogicWorkspace.tsx,LogicPulseView.tsx,LogicRadarPanel.tsx,LogicThemesView.tsx,LogicEntitiesView.tsx,LogicIntakeDrawer.tsx,styles/logic-os.css}`、`StockResonancePanel.tsx`、`HarnessBridgeWidget.tsx`、`IntelWorkspace.tsx`（`送入逻辑拆解` -> `rwb.logic.intake_handoff.v1`）、`PitCockpitWorkspace.tsx`/`styles/pit-cockpit.css`（逻辑档案绑定、BG-3 告警徽章、Beta/Alpha 拆解与重算归因）与 `ReportsWorkspace.tsx`（`rwb.reports.logic_draft_handoff.v1` 草稿横幅与预览），以及全站导航 3/3/6 归位与旧链重定向。
+- 配套回归与 CI 登记：`tests/research_web/test_logic_os_backend.py`、`tests/research_web/test_logic_os_phase2.py`（均登记于 `select_ci_pytest_shard.py` 327 项、`ci_scope.py`、`ci_pytest_weights.json`）、`tests/javascript/research_web_logic_os.test.mjs`、`tests/javascript/research_web_logic_os_phase2.test.mjs` 与导航/指挥舱合同测试。
+
 ## 商品现货、期货主力、可转债与资产页分类收口（2026-12-19）
 
 - 后端取数与路由：`app/research_web/datahub/gjresearch_derivatives.py`（国金上金所现货 `cn_gold_spot_daily_price`、商品/股指/国债期货主连与可转债 `cn_bond_daily_price`/`cn_bond_description` 显式字段与索引查询）、`providers_public_phase2.py`（`ext_global_commodity` 新浪国际贵金属/原油/LME 铜实时+日 K 与 FRED 商品基准默认源）、`providers_quant_mysql.py`（`goldtiming.gold` 伦敦金现备用链路）、`task_contracts.py`、`broker.py`、`catalog.py` 及 `asset_routes.py`（`WatchlistItem` 支持 `bond`/`futures`/`commodity`）。
@@ -1064,3 +1070,5 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 <!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->
 <!-- sync-note 2026-12-13: 将新增 9 份多用户/共享测试登记至 `scripts/select_ci_pytest_shard.py`（304 → 313）并补齐 `scripts/ci_scope.py` 映射；同步定义 `tokens.css` 的 `--font-sans` 令牌与 `calendar_sources.py` 架构归属。 -->
 <!-- sync-note 2026-12-13-track-c-p1: Track C Phase C1 升级 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`，保留 `vault.py` V1 兼容）为 2 层浅目录/稳定 `node_id`/双区 Era+Snapshot/1-Hop+周度单向 DAG/`wiki_index.sqlite` 双轨索引内核；升级 `app/research_web/research_skills/`（扩展 `kb_classify.py` 至 31 申万一级与 1-Hop 路由，新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`）；新增 `research_engine/knowledge/pdf_batch_intake.py` 离线 L0 批量转档与去重索引流水线；配套单测为 `tests/research_web/test_research_wiki_v2.py` 与 `tests/unit/test_pdf_batch_intake.py`。 -->
+
+<!-- sync-note 2026-12-21-reports-studio: 新增 `agent_executors.py`、`document_preview.py`、`ReportNavShell.tsx`、`ReportExternalAgentsModal.tsx` 及对应回归 `test_report_external_agents_and_preview.py`（已登记分片 324 -> 325）。 -->

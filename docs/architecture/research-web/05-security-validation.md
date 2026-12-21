@@ -1086,3 +1086,5 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 > **2026-12-11-r2（非主租户独立凭据目录）：`multiuser/runtime.py` 为每个非主租户创建 `users/<user_id>/credentials`（`0o700`，位于 `research-web/` 数据目录之外）并注入 `RESEARCH_CREDENTIAL_HOME`，避免多租户后台进程触碰宿主机 macOS Keychain 或跨租户混用凭据。**
 
 > **2026-12-13（V2 Track D M5+M6）：`mcp_facade/pit_research_bridge.py` 维持纯标准库 `mode=ro` 只读查询与缺湖 fail-closed；`mcp_facade/harness.py` 对新增 PIT 工具整数参数实施严格类型校验（拒绝 `null`/`bool`）；`scripts/pit_lake_schedule.py` 硬编码禁止向 `~/Library/LaunchAgents/` 写入或调用 `launchctl`（`MANUAL_REQUIRED`）；`research_engine/ops/decay_monitor.py` 外部推送严格保持 `dry_run / MANUAL_REQUIRED`，零凭据落盘。**
+
+<!-- sync-note 2026-12-21-reports-studio: `agent_executors.py` 外部 CLI 执行强制 `shell=False`，API Key 仅写入 `0600` 本地凭据文件且接口响应永不回显明文；`document_preview.py` 将临时 Fontconfig 隔离在 `TemporaryDirectory` 内，保持 `runs/` 无符号链接安全校验。 -->

@@ -7,6 +7,7 @@ import math
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import unquote
 from zipfile import BadZipFile, ZipFile
 
@@ -24,6 +25,8 @@ A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 NS = {"c": C, "m": M, "a": A, "p": P, "w": W}
 OFFICE = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+EDITABLE_SUFFIXES = set(OFFICE) | MARKDOWN_SUFFIXES
 
 
 def _number(value: str) -> str:
@@ -63,6 +66,11 @@ class OfficeDocument:
         self.dirty: set[str] = set()
         self.cells: dict[tuple[str, str], str] = {}
         self.has_formulas = False
+        self._is_markdown = self.suffix in MARKDOWN_SUFFIXES
+        self._md_blocks: list[dict[str, Any]] = []
+        if self._is_markdown:
+            self._markdown(raw)
+            return
         try:
             self.infos, self.parts = _parts(raw)
             if self.suffix not in OFFICE or OFFICE[self.suffix] not in self.parts:
@@ -95,6 +103,58 @@ class OfficeDocument:
             raise WorkflowError("文件对象过多，请在本机 Office 编辑", "office_object_limit")
         self.items[key] = dict(id=key, group=group, label=label, value=value, kind=kind, **extra)
         self.nodes[key] = part, node
+
+    def _markdown(self, raw: bytes) -> None:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        chunks = re.split(r"\n{2,}", text.strip()) if text.strip() else []
+        if not chunks:
+            chunks = [""]
+        current_group = Path(self.name).stem or "正文"
+        para_idx = 0
+        for idx, chunk in enumerate(chunks):
+            stripped = chunk.strip()
+            heading_match = re.match(r"^(#{1,6})\s+(.+)$", stripped, flags=re.DOTALL)
+            if heading_match and "\n" not in stripped:
+                level = len(heading_match.group(1))
+                prefix = heading_match.group(1) + " "
+                body_text = heading_match.group(2).strip()
+                if level <= 2 and body_text:
+                    current_group = body_text[:48]
+                size = {1: 20.0, 2: 16.0, 3: 14.0}.get(level, 13.0)
+                block = {"prefix": prefix, "value": body_text, "bold": True, "size": size}
+                self._md_blocks.append(block)
+                self._add(
+                    f"md:b:{idx}",
+                    "markdown",
+                    idx,
+                    current_group,
+                    f"标题 H{level}",
+                    body_text,
+                    "text",
+                    bold=True,
+                    size=size,
+                    align="left",
+                )
+            else:
+                para_idx += 1
+                block = {"prefix": "", "value": chunk, "bold": False, "size": 11.5}
+                self._md_blocks.append(block)
+                self._add(
+                    f"md:b:{idx}",
+                    "markdown",
+                    idx,
+                    current_group,
+                    f"第 {para_idx} 段",
+                    chunk,
+                    "text",
+                    bold=False,
+                    size=11.5,
+                    align="left",
+                )
 
     def _workbook(self):
         workbook, sheets = _sheets(self.parts)
@@ -339,6 +399,20 @@ class OfficeDocument:
             raise WorkflowError("请在 Excel 中调整公式或特殊单元格", "office_cell_readonly")
         if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", value):
             raise WorkflowError("内容包含非法控制字符", "office_value_invalid")
+        if self._is_markdown:
+            block_idx = int(node)
+            self._md_blocks[block_idx]["value"] = value
+            if bold is not None:
+                self._md_blocks[block_idx]["bold"] = bool(bold)
+                item["bold"] = bool(bold)
+            if size is not None:
+                self._md_blocks[block_idx]["size"] = float(size)
+                item["size"] = float(size)
+            if align:
+                item["align"] = align
+            item["value"] = value
+            self.dirty.add(part)
+            return
         if kind == "text":
             self._paragraph(node, value, bold, align, size, after)
             item.update(self._style(node))
@@ -419,6 +493,9 @@ class OfficeDocument:
             if item["kind"] != "text":
                 continue
             part, paragraph = self.nodes[key]
+            if self._is_markdown:
+                identities[key] = (part, "text", item["value"])
+                continue
             para_id = paragraph.get("{http://schemas.microsoft.com/office/word/2010/wordml}paraId")
             if para_id:
                 identities[key] = (part, "paragraph", para_id)
@@ -583,6 +660,12 @@ class OfficeDocument:
         return {"matched": updated, "missing": missing}
 
     def render(self) -> bytes:
+        if self._is_markdown:
+            rendered = "\n\n".join(
+                f"{blk['prefix']}{blk['value']}" if blk["prefix"] else str(blk["value"])
+                for blk in self._md_blocks
+            )
+            return (rendered.rstrip() + "\n").encode("utf-8")
         for part in self.dirty:
             self.parts[part] = etree.tostring(
                 self.roots[part], xml_declaration=True, encoding="UTF-8", standalone=True

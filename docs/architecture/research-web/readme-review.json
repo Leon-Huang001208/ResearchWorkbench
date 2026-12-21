@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Extend LocalDataReader unified WorkDisk PIT lake read-through to HK/US stocks, global commodities, domestic futures, convertible bonds, and ETF NAVs alongside P0/P1 multi-asset sync; and wire Feishu Cards V6 DataHub extended index/calendar routes (global-extended-v1, STAR_ALL/HXC, FTSE_A50/USDCNH, china_calendar); root README unchanged.",
-  "reason": "All changes operate strictly within existing DataHub LocalDataReader, global_indices/ext_official_schedule providers, research_engine ingest/ops, and pit_lake_schedule boundaries without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
+  "summary": "Deliver Feishu Cards V6 across all 14 templates (Scheme A mobile-safe tables, 7 portfolio mandates, native index/sector look-through & 4-dim composite rating, mixed watchlist radar, prefixless mobile bot shortcuts, and DataHub extended index/calendar routes); root README unchanged.",
+  "reason": "All changes operate strictly within existing DataHub providers, research_engine ops/attribution, and feishu bot/scheduler scripts without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
 }

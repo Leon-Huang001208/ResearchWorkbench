@@ -4,7 +4,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
-  { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/etf' },
+  { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/cockpit' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
@@ -24,6 +24,7 @@ export const settingsSections = Object.freeze([
   { id: 'hot', label: '热点与事件', group: '连接与数据', icon: 'flame', eyebrow: 'HOT EVENTS', description: '配置持续采集、事件与频道的独立服务。' },
   { id: 'model', label: '模型服务', group: '运行时与协作', icon: 'cpu', eyebrow: 'MODEL & RUNTIME', description: '管理页面内轻量 AI 辅助模型服务商与默认模型。', refreshable: true },
   { id: 'operations', label: '运行与用量', group: '运行时与协作', icon: 'gauge', eyebrow: 'OPERATIONS & USAGE', description: '查看本机服务健康、DataHub 缓存与本地存储占用。' },
+  { id: 'agents', label: '外部 Agent', group: '运行时与协作', icon: 'robot', eyebrow: 'EXTERNAL AGENTS', description: '管理可接入的外部 Agent、默认 Agent 与连接探测。' },
   { id: 'plugins', label: '插件与沙箱', group: '运行时与协作', icon: 'grid', eyebrow: 'PLUGINS & SANDBOX', description: '导入固定版本扩展包，逐项审核权限、指纹与沙箱状态。' },
   { id: 'progress', label: '研发进展', group: '项目', icon: 'milestones', eyebrow: 'PRODUCT PROGRESS', description: '查看项目研发里程碑概览与更新日志。' },
   { id: 'legacy', label: '历史归档', group: '项目', icon: 'archive', eyebrow: 'LEGACY ARCHIVE', description: '集中收纳已退出主流程的旧版工作区与历史记录入口，仅作归档回看与兼容保留。' },
@@ -47,7 +48,21 @@ export const marketTabs = [
   ['dashboard', '市场全景', '#/market'],
   ['ranking', '综合排名', '#/market?view=ranking'],
   ['sectors', '板块与情绪', '#/market?view=sectors'],
-  ['macro', '宏观与择时', '#/market?view=macro'],
 ];
 
-export const cockpitMarketTab = ['cockpit', '投研指挥舱', '#/market?view=cockpit'];
+export const cockpitMarketTab = ['cockpit', '投研指挥舱', '#/simulation/cockpit'];
+
+export const logicTabs = [
+  ['pulse', '今日裁决', '#/frameworks'],
+  ['themes', '主线图谱', '#/frameworks/themes'],
+  ['entities', '标的库', '#/frameworks/entities'],
+];
+
+export const simulationTabs = [
+  ['cockpit', '投研指挥舱', '#/simulation/cockpit'],
+  ['macro', '宏观与择时', '#/simulation/macro'],
+  ['etf', 'ETF 模拟', '#/simulation/etf'],
+  ['strategies', '策略验证', '#/simulation/strategies'],
+  ['events', '事件与日历研究', '#/simulation/events'],
+  ['scores', '六维评分', '#/simulation/scores'],
+];

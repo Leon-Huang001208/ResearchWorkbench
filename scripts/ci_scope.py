@@ -233,6 +233,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_asset_workspace.py",
         "tests/research_web/test_commodity_and_derivatives.py",
         "tests/research_web/test_datahub_cjpy.py",
+        "tests/research_web/test_logic_os_backend.py",
         "tests/research_web/test_mcp_harness_pit_tools.py",
         "tests/research_web/test_v2_lake_dq_and_readthrough.py",
         "tests/research_web/test_watchlist_delete.py",
@@ -241,6 +242,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "app/research_web/asset_research.py": ("tests/research_web/test_asset_research_workspace.py",),
     "app/research_web/pit_cockpit_routes.py": (
         "tests/research_web/test_v3_pit_cockpit_ui.py",
+        "tests/research_web/test_logic_os_phase2.py",
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_documentation.py",
         "tests/research_web/test_documentation_center.py",
@@ -310,6 +312,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_model_profiles.py",
     ),
     "app/research_web/report_workflow_routes.py": (
+        "tests/research_web/test_report_external_agents_and_preview.py",
         "tests/research_web/test_report_workflows.py",
         "tests/research_web/test_report_workflow_external_harness.py",
         "tests/research_web/test_report_workflow_integration.py",
@@ -473,7 +476,26 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_wgc_warehouse_integration.py",
         ),
     ),
-    ("app/research_web/dossiers/", ("test_dossier", "test_model_provider_upgrade.py")),
+    (
+        "app/research_web/dossiers/",
+        (
+            "test_dossier",
+            "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
+            "test_model_provider_upgrade.py",
+        ),
+    ),
+    (
+        "app/research_web/logic/",
+        (
+            "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
+            "test_frameworks.py",
+            "test_dossiers.py",
+            "test_v3_pit_cockpit_ui.py",
+            "test_windows_fcntl_compat.py",
+        ),
+    ),
     (
         "app/research_web/discovery/",
         (
@@ -548,6 +570,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_frameworks.py",
             "test_fixture_credentials.py",
+            "test_logic_os_backend.py",
+            "test_logic_os_phase2.py",
             "test_track_c_p2_skills_frameworks_models.py",
         ),
     ),

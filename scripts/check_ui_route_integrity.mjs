@@ -151,6 +151,10 @@ function expectedGuideIdForHref(href) {
   if (p === 'intel/search') return 'intel-search';
   if (p === 'intel/timeline') return 'intel-timeline';
   if (p === 'frameworks') return 'frameworks';
+  if (p === 'frameworks/themes') return 'frameworks-themes';
+  if (p === 'frameworks/entities') return 'frameworks-entities';
+  if (p === 'simulation/cockpit') return 'simulation-cockpit';
+  if (p === 'simulation/macro') return 'simulation-macro';
   if (p === 'simulation/etf') return 'simulation-etf';
   if (p === 'simulation/strategies') return 'simulation-strategies';
   if (p === 'simulation/events') return 'simulation-events';

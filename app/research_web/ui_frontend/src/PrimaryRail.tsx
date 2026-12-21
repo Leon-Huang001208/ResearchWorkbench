@@ -48,8 +48,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'dashboard', label: '市场全景', href: '#/market', icon: 'gauge' },
       { id: 'ranking', label: '综合排名', href: '#/market?view=ranking', icon: 'candles' },
       { id: 'sectors', label: '板块与情绪', href: '#/market?view=sectors', icon: 'network' },
-      { id: 'macro', label: '宏观与择时', href: '#/market?view=macro', icon: 'globe' },
-      { id: 'cockpit', label: '投研指挥舱', href: '#/market?view=cockpit', icon: 'shield' },
     ],
   },
   {
@@ -79,16 +77,19 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/frameworks',
     icon: 'navLogic',
     items: [
-      { id: 'frameworks', label: '研究框架', href: '#/frameworks', icon: 'network' },
-      { id: 'dossiers', label: '研究档案', href: '#/assets?view=dossiers', icon: 'book' },
+      { id: 'pulse', label: '今日裁决', href: '#/frameworks', icon: 'radar' },
+      { id: 'themes', label: '主线图谱', href: '#/frameworks/themes', icon: 'network' },
+      { id: 'entities', label: '标的库', href: '#/frameworks/entities', icon: 'book' },
     ],
   },
   {
     page: 'simulation',
     title: '策略',
-    href: '#/simulation/etf',
+    href: '#/simulation/cockpit',
     icon: 'navStrategy',
     items: [
+      { id: 'cockpit', label: '投研指挥舱', href: '#/simulation/cockpit', icon: 'shield' },
+      { id: 'macro', label: '宏观与择时', href: '#/simulation/macro', icon: 'globe' },
       { id: 'etf', label: 'ETF 模拟', href: '#/simulation/etf', icon: 'flask' },
       { id: 'strategies', label: '策略验证', href: '#/simulation/strategies', icon: 'slidersHorizontal' },
       { id: 'events', label: '事件与日历研究', href: '#/simulation/events', icon: 'calendarClock' },
@@ -122,10 +123,12 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
 function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = ''): string {
   const h = (currentHash || '').trim();
   if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
+  if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
   if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
-    const match = MODULE_GROUPS.find((g) => activeLink.href.startsWith(g.href.split('?')[0]));
+    const seg = activeLink.href.replace(/^#\/?/, '').split(/[/?]/)[0];
+    const match = MODULE_GROUPS.find((g) => g.page === seg);
     if (match) return match.page;
   }
   if (page === 'aihot') return 'intel';
@@ -150,6 +153,21 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   const h = (currentHash || '#/market').trim();
   if (item.href === '#/market') {
     return h === '#/market' || h === '#/market/' || h === '#/market?view=dashboard' || h === '';
+  }
+  if (item.href === '#/frameworks') {
+    return h === '#/frameworks' || h === '#/frameworks/' || h === '#/frameworks/pulse' || h.startsWith('#/frameworks/pulse?');
+  }
+  if (item.href === '#/frameworks/themes') {
+    return h === '#/frameworks/themes' || h.startsWith('#/frameworks/themes/') || h.startsWith('#/frameworks/themes?');
+  }
+  if (item.href === '#/frameworks/entities') {
+    return h === '#/frameworks/entities' || h.startsWith('#/frameworks/entities/') || h.startsWith('#/frameworks/entities?');
+  }
+  if (item.href === '#/simulation/cockpit') {
+    return h === '#/simulation/cockpit' || h.startsWith('#/simulation/cockpit?');
+  }
+  if (item.href === '#/simulation/macro') {
+    return h === '#/simulation/macro' || h.startsWith('#/simulation/macro?');
   }
   if (item.href === '#/assets/search') {
     return h === '#/assets/search' || h.startsWith('#/assets/search?');

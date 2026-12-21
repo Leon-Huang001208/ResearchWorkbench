@@ -3298,10 +3298,13 @@
     "get_financial_news": {
       "domain": "financial_docs",
       "capability": "search_news",
-      "description": "获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。",
+      "description": "获取实时财经电报与快讯、传 asset 读取个股关联资讯（Golddata），或切换知丘重要新闻与负面舆情筛选。显式选择中国证券网可查本地历史新闻或快讯。",
       "business_fields": [
         "query",
         "asset",
+        "channel",
+        "start_date",
+        "end_date",
         "source",
         "negative_only",
         "top_k",
@@ -3336,17 +3339,58 @@
                 "type": "null"
               }
             ],
-            "description": "传沪深 A 股代码时读取 Golddata 个股关联资讯快照。",
+            "description": "沪深 A 股代码。中国证券网按六位代码匹配文本，其他来源走 Golddata。",
             "title": "Asset",
+            "default": null
+          },
+          "channel": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "中国证券网归档频道全名。",
+            "title": "Channel",
+            "default": null
+          },
+          "start_date": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "中国证券网归档起始日期，含当日。",
+            "title": "Start Date",
+            "default": null
+          },
+          "end_date": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "中国证券网归档截止日期，含当日。",
+            "title": "End Date",
             "default": null
           },
           "source": {
             "default": "auto",
-            "description": "auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。",
+            "description": "auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。cnstock_news、cnstock_flash 分别读取中国证券网本地新闻、快讯归档。",
             "enum": [
               "auto",
               "zhiqiu",
-              "golddata"
+              "golddata",
+              "cnstock_news",
+              "cnstock_flash"
             ],
             "title": "Source",
             "type": "string"

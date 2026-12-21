@@ -60,6 +60,7 @@ from .local_integrations import LocalIntegrationError
 from .local_integrations.routes import router as local_integrations_router
 from .local_store import sync_engine as _local_sync_engine
 from .local_store.routes import router as local_store_router
+from .logic.routes import router as logic_router
 from .market_routes import router as market_router
 from .market_scoring.routes import router as market_scores_router
 from .mcp_facade.pit_routes import router as pit_read_router
@@ -462,6 +463,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(plugin_runtime_router)
     app.include_router(documentation_router)
     app.include_router(frameworks_router)
+    app.include_router(logic_router)
     app.include_router(hot_router)
     app.include_router(hot_private_router)
     app.include_router(local_integrations_router)

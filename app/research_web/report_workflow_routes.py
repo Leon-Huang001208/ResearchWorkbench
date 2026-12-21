@@ -10,8 +10,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .report_workflows import (
+    agent_executors,
     collaboration_acl,
     delivery_plans,
+    document_preview,
     editor,
     knowledge_views,
     orchestration,
@@ -555,6 +557,14 @@ def report_editor_upload(
 @router.post("/report-workflows/{workflow_id}/editor", status_code=201)
 def report_editor_begin(workflow_id: str, body: editor.StartDraft, request: Request):
     return editor.begin(workflow_id, body, request)
+
+
+@router.post("/report-runs/{run_id}/editor/open")
+def report_editor_open_run(
+    run_id: Annotated[str, Path(description="已有报告期次运行 ID")],
+    request: Request,
+):
+    return editor.open_run(run_id, request)
 
 
 @router.get("/report-runs/{run_id}/editor/{name}")
@@ -1234,3 +1244,132 @@ def report_run_deliveries_retry_failed(
     request: Request,
 ):
     return delivery_plans.retry_failed_delivery_targets(run_id, delivery_id, body, request)
+
+
+AgentProfilePathId = Annotated[str, Path(description="外部 Agent 配置 ID")]
+AgentJobPathId = Annotated[str, Path(description="外部 Agent 执行任务 ID")]
+PreviewFilenamePath = Annotated[str, Path(description="编辑稿件文件名")]
+PreviewPageNoPath = Annotated[int, Path(ge=1, description="预览页码（从 1 开始）")]
+
+
+@router.get("/report-agents")
+def report_agents_list(
+    request: Request,
+    workflow_id: str = Query(
+        default="", max_length=80, description="可选报告项目 ID，用于返回项目默认 Agent"
+    ),
+):
+    return agent_executors.list_agents(request, workflow_id=workflow_id)
+
+
+@router.post("/report-agents", status_code=201)
+def report_agents_save(
+    body: agent_executors.SaveAgentProfileRequest,
+    request: Request,
+):
+    return agent_executors.save_agent(body, request)
+
+
+@router.delete("/report-agents/{agent_id}")
+def report_agents_delete(
+    agent_id: AgentProfilePathId,
+    request: Request,
+):
+    return agent_executors.delete_agent(agent_id, request)
+
+
+@router.post("/report-agents/default")
+def report_agents_set_default(
+    body: agent_executors.SetDefaultAgentRequest,
+    request: Request,
+):
+    return agent_executors.set_default_agent(body, request)
+
+
+@router.post("/report-agents/{agent_id}/probe")
+def report_agents_probe(
+    agent_id: AgentProfilePathId,
+    request: Request,
+):
+    return agent_executors.probe_agent(agent_id, request)
+
+
+@router.post("/report-runs/{run_id}/agent-execute", status_code=201)
+def report_run_agent_execute(
+    run_id: RunPathId,
+    body: agent_executors.ExecuteAgentRequest,
+    request: Request,
+):
+    return agent_executors.execute_agent_job(run_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/agent-jobs")
+def report_run_agent_jobs_list(
+    run_id: RunPathId,
+    request: Request,
+):
+    return agent_executors.list_run_agent_jobs(run_id, request)
+
+
+@router.get("/report-agent-jobs/{job_id}")
+def report_agent_job_get(
+    job_id: AgentJobPathId,
+    request: Request,
+):
+    return agent_executors.get_agent_job(job_id, request)
+
+
+@router.post("/report-agent-jobs/{job_id}/cancel")
+def report_agent_job_cancel(
+    job_id: AgentJobPathId,
+    request: Request,
+):
+    return agent_executors.cancel_agent_job(job_id, request)
+
+
+@router.post("/report-agent-jobs/{job_id}/apply")
+def report_agent_job_apply(
+    job_id: AgentJobPathId,
+    body: agent_executors.ApplyAgentJobRequest,
+    request: Request,
+):
+    return agent_executors.apply_agent_job(job_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/editor/{filename}/preview-status")
+def report_editor_preview_status(
+    run_id: RunPathId,
+    filename: PreviewFilenamePath,
+    request: Request,
+):
+    return document_preview.preview_status(run_id, filename, request)
+
+
+@router.post("/report-runs/{run_id}/editor/{filename}/preview-render")
+def report_editor_preview_render(
+    run_id: RunPathId,
+    filename: PreviewFilenamePath,
+    request: Request,
+    force: bool = Query(default=False, description="是否忽略缓存强制重新渲染 PDF 与分页图"),
+):
+    return document_preview.render_preview(run_id, filename, request, force=force)
+
+
+@router.get("/report-runs/{run_id}/editor/{filename}/preview.pdf")
+def report_editor_preview_pdf(
+    run_id: RunPathId,
+    filename: PreviewFilenamePath,
+    request: Request,
+    download: bool = Query(default=False, description="是否作为附件下载 PDF"),
+):
+    return document_preview.preview_pdf_response(run_id, filename, request, download=download)
+
+
+@router.get("/report-runs/{run_id}/editor/{filename}/preview-pages/{page_no}")
+def report_editor_preview_page(
+    run_id: RunPathId,
+    filename: PreviewFilenamePath,
+    page_no: PreviewPageNoPath,
+    request: Request,
+):
+    return document_preview.preview_page_response(run_id, filename, page_no, request)

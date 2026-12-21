@@ -1,0 +1,1137 @@
+"""Comprehensive offline backend tests for Logic OS (S1–S5, parsing, L0, Diff, conflicts, guards)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import stat
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from xml.sax.saxutils import escape as xml_escape
+
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from app.research_web.asset_routes import router as asset_router
+from app.research_web.dossiers import DossierService
+from app.research_web.frameworks import FrameworkService
+from app.research_web.logic import LogicService
+from app.research_web.logic.intake_parser import parse_pptx_bytes, parse_zip_archive
+from app.research_web.logic.routes import router as logic_router
+from app.research_web.store import Store, StoreError
+
+USER_ACTION_HEADERS = {"X-Research-User-Action": "?1"}
+
+
+def _build_pptx_bytes(
+    slides: list[tuple[str, list[list[str]] | None, str | None]],
+) -> bytes:
+    """Create a valid minimal .pptx archive in memory using stdlib zipfile + XML."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        )
+        for idx, (body_text, table_rows, notes_text) in enumerate(slides, start=1):
+            paras = "".join(
+                f"<a:p><a:r><a:t>{xml_escape(line)}</a:t></a:r></a:p>"
+                for line in body_text.splitlines()
+                if line.strip()
+            )
+            tbl_xml = ""
+            if table_rows:
+                rows_xml = "".join(
+                    "<a:tr>"
+                    + "".join(
+                        f"<a:tc><a:txBody><a:p><a:r><a:t>{xml_escape(cell)}</a:t></a:r></a:p></a:txBody></a:tc>"
+                        for cell in row
+                    )
+                    + "</a:tr>"
+                    for row in table_rows
+                )
+                tbl_xml = f"<a:tbl>{rows_xml}</a:tbl>"
+            slide_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                f"<p:cSld><p:spTree><p:sp><p:txBody>{paras}</p:txBody></p:sp>{tbl_xml}</p:spTree></p:cSld>"
+                "</p:sld>"
+            )
+            zf.writestr(f"ppt/slides/slide{idx}.xml", slide_xml.encode("utf-8"))
+            if notes_text:
+                notes_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    f"<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{xml_escape(notes_text)}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>"
+                    "</p:notes>"
+                )
+                zf.writestr(f"ppt/notesSlides/notesSlide{idx}.xml", notes_xml.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _create_mock_pit_lake(root: Path) -> Path:
+    """Create a realistic offline mock PIT SQLite lake matching real WorkDisk schema."""
+    lake_dir = root / "lake"
+    lake_dir.mkdir(parents=True, exist_ok=True)
+    db_path = lake_dir / "research.sqlite3"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE dim_assets (
+            symbol TEXT PRIMARY KEY,
+            code TEXT,
+            name TEXT,
+            asset_type TEXT,
+            exchange TEXT,
+            board_type TEXT,
+            sector_sw1 TEXT,
+            sector_sw2 TEXT,
+            is_st INTEGER DEFAULT 0,
+            tag TEXT
+        );
+        CREATE TABLE veto_flags_daily (
+            symbol TEXT,
+            trade_date TEXT,
+            available_at TEXT,
+            pit_basis TEXT,
+            is_vetoed INTEGER,
+            veto_reasons_json TEXT,
+            source TEXT
+        );
+        CREATE TABLE financial_records_pit (
+            symbol TEXT,
+            business_date TEXT,
+            available_at TEXT,
+            pit_basis TEXT,
+            report_type TEXT,
+            metric_key TEXT,
+            value_num REAL,
+            roe_avg REAL,
+            net_profit REAL,
+            np_margin REAL,
+            gp_margin REAL,
+            eps_ttm REAL,
+            yoy_ni REAL,
+            cash_div_ps REAL,
+            forecast_type TEXT,
+            forecast_chg_up REAL,
+            raw_json TEXT,
+            source TEXT
+        );
+        CREATE TABLE holders_events_pit (
+            symbol TEXT,
+            business_date TEXT,
+            available_at TEXT,
+            record_type TEXT,
+            holder_name TEXT,
+            holder_count REAL,
+            holder_chg_pct REAL,
+            avg_shares REAL,
+            hold_ratio_pct REAL
+        );
+        CREATE TABLE bars_daily_raw (
+            symbol TEXT,
+            trade_date TEXT,
+            asset_type TEXT,
+            open REAL,
+            high REAL,
+            low REAL,
+            close REAL,
+            volume REAL,
+            turnover_rate_pct REAL,
+            pct_chg REAL,
+            pe_ttm REAL,
+            pb_mrq REAL,
+            ps_ttm REAL,
+            is_st INTEGER DEFAULT 0
+        );
+        CREATE TABLE index_daily_bars (
+            symbol TEXT,
+            name TEXT,
+            kind TEXT,
+            trade_date TEXT,
+            close REAL
+        );
+        CREATE TABLE market_regime_daily (
+            trade_date TEXT,
+            regime_label TEXT,
+            trend_score REAL,
+            sentiment_phase TEXT,
+            fan_rotation_speed REAL,
+            bubble_temp_score REAL,
+            erp_spread REAL,
+            growth_vs_value_20d REAL
+        );
+        CREATE TABLE dragon_tiger_pit (
+            symbol TEXT,
+            trade_date TEXT,
+            net_buy REAL,
+            turnover_pct REAL,
+            reason TEXT,
+            interpretation TEXT
+        );
+        CREATE TABLE pattern_events_pit (
+            symbol TEXT,
+            trade_date TEXT,
+            pattern_id TEXT,
+            category TEXT,
+            direction TEXT,
+            chip_profit_frac REAL,
+            chip_conc90 REAL,
+            details_json TEXT
+        );
+        CREATE TABLE pattern_probability_cards (
+            pattern_id TEXT PRIMARY KEY,
+            pattern_name TEXT,
+            sample_count INTEGER,
+            win_rate_20d REAL,
+            win_rate_60d REAL,
+            barrier_success_prob REAL,
+            barrier_fail_prob REAL,
+            oos_stability_pass INTEGER
+        );
+        CREATE TABLE waves_dual_level (
+            symbol TEXT,
+            level TEXT,
+            direction TEXT,
+            t_start TEXT,
+            t_end TEXT,
+            trading_days INTEGER,
+            start_price REAL,
+            end_price REAL,
+            ret_total REAL,
+            ret_market_beta REAL,
+            ret_industry_beta REAL,
+            ret_alpha REAL,
+            regime_at_start TEXT,
+            era_id TEXT,
+            dominant_drivers_json TEXT,
+            capital_type TEXT,
+            is_signal_led INTEGER,
+            confidence REAL
+        );
+        CREATE VIEW stock_universe AS
+            SELECT symbol, name, board_type, sector_sw1, tag FROM dim_assets WHERE asset_type='stock';
+        CREATE VIEW stock_daily_bars AS
+            SELECT symbol, trade_date, open, high, low, close, close AS close_qfq, volume,
+                   turnover_rate_pct, pct_chg, pe_ttm, pb_mrq, ps_ttm, is_st
+            FROM bars_daily_raw WHERE asset_type='stock';
+        CREATE VIEW financials_pit AS
+            SELECT symbol, business_date AS stat_date, available_at, report_type, roe_avg,
+                   yoy_ni, eps_ttm, cash_div_ps, forecast_type, forecast_chg_up
+            FROM financial_records_pit;
+        CREATE VIEW holder_count_pit AS
+            SELECT symbol, business_date AS stat_date, available_at, holder_count,
+                   holder_chg_pct, avg_shares
+            FROM holders_events_pit WHERE record_type='holder_count';
+        """)
+
+    conn.executemany(
+        "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, sector_sw1, sector_sw2, is_st, tag) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            (
+                "002290.SZ",
+                "002290",
+                "禾盛新材",
+                "stock",
+                "SZ",
+                "MAIN",
+                "家用电器",
+                "家电零部件Ⅱ",
+                0,
+                "",
+            ),
+            (
+                "603682.SH",
+                "603682",
+                "锦和商管",
+                "stock",
+                "SH",
+                "MAIN",
+                "商贸零售",
+                "一般零售",
+                0,
+                "",
+            ),
+            (
+                "301529.SZ",
+                "301529",
+                "福赛科技",
+                "stock",
+                "SZ",
+                "CHINEXT",
+                "汽车",
+                "汽车零部件",
+                0,
+                "",
+            ),
+            (
+                "301550.SZ",
+                "301550",
+                "斯菱智驱",
+                "stock",
+                "SZ",
+                "CHINEXT",
+                "汽车",
+                "汽车零部件",
+                0,
+                "",
+            ),
+            (
+                "301575.SZ",
+                "301575",
+                "艾芬达",
+                "stock",
+                "SZ",
+                "CHINEXT",
+                "轻工制造",
+                "家居用品",
+                0,
+                "",
+            ),
+        ],
+    )
+
+    conn.executemany(
+        "INSERT INTO veto_flags_daily(symbol, trade_date, available_at, pit_basis, is_vetoed, veto_reasons_json, source) VALUES (?,?,?,?,?,?,?)",
+        [
+            ("002290.SZ", "2026-12-21", "2026-12-21", "exchange_close", 0, "[]", "mock"),
+            (
+                "603682.SH",
+                "2026-12-21",
+                "2026-12-21",
+                "exchange_close",
+                1,
+                '["商誉及业绩亏损预警"]',
+                "mock",
+            ),
+        ],
+    )
+
+    # S1: 禾盛新材 2025 audited revenue = 7883万 (0.7883亿) to verify 1.5亿 vs 7883万 (1.90x) L0 mismatch!
+    conn.executemany(
+        """
+        INSERT INTO financial_records_pit(
+            symbol, business_date, available_at, pit_basis, report_type, metric_key,
+            value_num, roe_avg, net_profit, yoy_ni, raw_json, source
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        [
+            (
+                "002290.SZ",
+                "2025-12-31",
+                "2026-04-20",
+                "official_release",
+                "profit",
+                "summary",
+                9500000.0,
+                0.082,
+                9500000.0,
+                -0.091,
+                json.dumps(
+                    {
+                        "revenue": 78830000.0,
+                        "parent_netprofit": 9500000.0,
+                        "weightavg_roe_pct": 8.2,
+                        "yoy_ni_pct": -9.1,
+                        "qdate": "2025Q4",
+                    }
+                ),
+                "pit_audited",
+            ),
+            (
+                "603682.SH",
+                "2026-09-30",
+                "2026-10-30",
+                "official_release",
+                "profit",
+                "summary",
+                -42000000.0,
+                -0.065,
+                -42000000.0,
+                -1.85,
+                json.dumps(
+                    {
+                        "revenue": 420000000.0,
+                        "parent_netprofit": -42000000.0,
+                        "weightavg_roe_pct": -6.5,
+                        "yoy_ni_pct": -185.0,
+                        "qdate": "2026Q3",
+                    }
+                ),
+                "pit_audited",
+            ),
+        ],
+    )
+
+    conn.execute(
+        "INSERT INTO holders_events_pit(symbol, business_date, available_at, record_type, holder_name, holder_count, holder_chg_pct, avg_shares, hold_ratio_pct) VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            "002290.SZ",
+            "2026-06-30",
+            "2026-08-25",
+            "holder_count",
+            "__ALL__",
+            26541.0,
+            48.2,
+            9350.0,
+            None,
+        ),
+    )
+
+    conn.execute(
+        "INSERT INTO market_regime_daily VALUES ('2026-12-21', 'range', 55.0, 'neutral', 62.0, 48.0, 3.2, 1.5)"
+    )
+
+    # 30 days of bars for 002290.SZ, 603682.SH, and MU.US + SW1 电子
+    for i in range(30):
+        dt = f"2026-11-{i + 1:02d}"
+        conn.execute(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "002290.SZ",
+                dt,
+                "stock",
+                20.0,
+                21.0,
+                19.5,
+                20.0 + i * 0.1,
+                1e6,
+                2.5,
+                1.2,
+                32.0,
+                3.8,
+                4.1,
+                0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "603682.SH",
+                dt,
+                "stock",
+                5.0,
+                5.2,
+                4.8,
+                5.0 - i * 0.02,
+                5e5,
+                1.1,
+                -0.8,
+                -15.0,
+                2.2,
+                3.1,
+                0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "MU.US",
+                dt,
+                "us_stock",
+                100.0,
+                105.0,
+                99.0,
+                100.0 + i * 0.8,
+                2e7,
+                0.0,
+                4.6 if i == 29 else 0.5,
+                18.0,
+                2.4,
+                3.5,
+                0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO index_daily_bars VALUES ('801080.SI', '电子', 'sw1', ?, ?)",
+            (dt, 4000.0 + i * 25.0),
+        )
+
+    conn.commit()
+    conn.close()
+    return root
+
+
+def _build_test_app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    with_pit_lake: bool = True,
+    seed_legacy_dossier: bool = False,
+) -> tuple[TestClient, SimpleNamespace]:
+    if with_pit_lake:
+        lake_root = _create_mock_pit_lake(tmp_path / "pit_lake")
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(lake_root))
+    else:
+        monkeypatch.setenv("RWB_PIT_LAKE_ROOT", str(tmp_path / "missing_workdisk_lake"))
+
+    store = Store(tmp_path / "account_root")
+    research = SimpleNamespace(store=store)
+    research.dossiers = DossierService(research)
+    research.frameworks = FrameworkService(research, store.root / "frameworks")
+
+    if seed_legacy_dossier:
+        created_dos = research.dossiers.create(
+            {
+                "title": "贵州茅台老档案",
+                "subject": {"kind": "company", "key": "600519.SH", "label": "贵州茅台"},
+                "idempotency_key": "legacy-dos-0001",
+            }
+        )
+        research.dossiers.add_record(
+            created_dos["id"],
+            {
+                "expected_revision": created_dos["revision"],
+                "idempotency_key": "legacy-rec-0001",
+                "kind": "opinion",
+                "title": "批价企稳回升",
+                "body": "飞天散瓶批价稳在2200元以上",
+                "reason": "渠道批价跟踪验证",
+                "state": "open",
+                "watch_until": "2026-06-30T00:00:00Z",
+                "evidence_ids": [],
+            },
+        )
+
+    research.logic = LogicService(research, store.root / "logic")
+
+    app = FastAPI()
+
+    @app.exception_handler(StoreError)
+    async def _store_error(request, exc):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status,
+        )
+
+    app.state.research = research
+    app.include_router(logic_router)
+    app.include_router(asset_router)
+    return TestClient(app), research
+
+
+def test_bootstrap_tables_frameworks_starters_and_legacy_dossier_migration(tmp_path, monkeypatch):
+    client, research = _build_test_app(tmp_path, monkeypatch, seed_legacy_dossier=True)
+
+    # Trigger bootstrap via GET /themes
+    resp = client.get("/api/research/logic/themes")
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    slugs = {item["slug"] for item in items}
+
+    # All 11 builtin frameworks + 2 starter themes mounted
+    assert {
+        "gold",
+        "dollar",
+        "ai-economy",
+        "bond-framework",
+        "elnino",
+        "fund-track-selection",
+        "memory-chips-60",
+        "inference-chips-42",
+        "model-hardware-chain",
+        "gold-cycle",
+        "ainvest",
+        "semi-memory",
+        "humanoid-robot",
+    }.issubset(slugs)
+
+    # Verify all 6 SQLite tables + WAL mode
+    db_path = research.store.root / "logic" / "logic.sqlite3"
+    assert db_path.is_file()
+    conn = sqlite3.connect(str(db_path))
+    journal_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert journal_mode.lower() == "wal"
+    tables = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    conn.close()
+    assert {
+        "logic_themes",
+        "logic_entities",
+        "logic_claims",
+        "logic_intake_batches",
+        "logic_source_credits",
+        "logic_event_windows",
+    }.issubset(tables)
+
+    # Legacy dossier migrated idempotently with watch_until -> verify_deadline
+    ent_resp = client.get("/api/research/logic/entities/600519.SH")
+    assert ent_resp.status_code == 200
+    detail = ent_resp.json()
+    assert detail["entity"]["name"] == "贵州茅台"
+    assert detail["entity"]["legacy_dossier_id"] is not None
+    assert any(c["verify_deadline"] == "2026-06-30" for c in detail["claims"])
+
+    # Re-running bootstrap does not duplicate migrated records or starter themes
+    research.logic._bootstrapped = False
+    research.logic.ensure_bootstrapped()
+    ent_resp2 = client.get("/api/research/logic/entities/600519.SH")
+    assert len(ent_resp2.json()["claims"]) == len(detail["claims"])
+
+
+def test_user_action_header_403_guard_and_optimistic_locking(tmp_path, monkeypatch):
+    client, _ = _build_test_app(tmp_path, monkeypatch)
+
+    # Missing X-Research-User-Action returns 403 on all mutating routes
+    r1 = client.post(
+        "/api/research/logic/themes",
+        json={"slug": "commercial-space", "name": "商业航天", "domain": "industry"},
+    )
+    assert r1.status_code == 403
+    assert r1.json()["error"]["code"] == "explicit_user_action_required"
+
+    r2 = client.post(
+        "/api/research/logic/entities",
+        json={"symbol": "002290", "name": "禾盛新材"},
+    )
+    assert r2.status_code == 403
+
+    r3 = client.put(
+        "/api/research/logic/entities/002290.SZ/resonance",
+        json={"overrides": {"fundamental": {"stance": "bullish", "note": "test"}}},
+    )
+    assert r3.status_code == 403
+
+    r4 = client.post(
+        "/api/research/logic/intake/analyze",
+        data={"text": "测试文本"},
+    )
+    assert r4.status_code == 403
+
+    # With header -> succeeds
+    ok = client.post(
+        "/api/research/logic/themes",
+        headers=USER_ACTION_HEADERS,
+        json={"slug": "commercial-space", "name": "商业航天", "domain": "industry"},
+    )
+    assert ok.status_code == 201
+    rev1 = ok.json()["revision"]
+    assert rev1 == 1
+
+    # Optimistic lock succeeds with matching revision, fails 409 on stale revision
+    patched = client.patch(
+        "/api/research/logic/themes/commercial-space",
+        headers=USER_ACTION_HEADERS,
+        json={"expected_revision": 1, "beta_stage": "startup"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["revision"] == 2
+
+    stale = client.patch(
+        "/api/research/logic/themes/commercial-space",
+        headers=USER_ACTION_HEADERS,
+        json={"expected_revision": 1, "beta_stage": "resonance"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "logic_revision_conflict"
+
+
+def test_pptx_and_zip_parser_and_security_guards():
+    # 1. Valid PPTX with slides, tables, and speaker notes
+    pptx_bytes = _build_pptx_bytes(
+        [
+            (
+                "Agentic AI 算力爆发\n去年营收1.5亿",
+                [["指标", "数值"], ["PE", "30x"]],
+                "备注：8-9月第三次增资并表",
+            ),
+            ("11月大厂意向订单落地", None, None),
+        ]
+    )
+    parsed = parse_pptx_bytes(pptx_bytes, "sample.pptx")
+    assert parsed.page_count == 2
+    assert "[Slide 1]" in parsed.text
+    assert "[Slide 1 Notes]" in parsed.text
+    assert "8-9月第三次增资并表" in parsed.text
+    assert "PE | 30x" in parsed.text
+
+    # 2. Path traversal blocked
+    bad_trav = io.BytesIO()
+    with zipfile.ZipFile(bad_trav, "w") as zf:
+        zf.writestr("../escape.txt", b"boom")
+    with pytest.raises(StoreError) as exc_trav:
+        parse_zip_archive(bad_trav.getvalue(), "evil.zip")
+    assert exc_trav.value.code == "logic_intake_path_traversal"
+
+    # 3. Symlink entry blocked
+    bad_sym = io.BytesIO()
+    with zipfile.ZipFile(bad_sym, "w") as zf:
+        info = zipfile.ZipInfo("link.txt")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(info, b"/etc/passwd")
+    with pytest.raises(StoreError) as exc_sym:
+        parse_zip_archive(bad_sym.getvalue(), "sym.zip")
+    assert exc_sym.value.code == "logic_intake_symlink_blocked"
+
+    # 4. >100 items blocked
+    many_zip = io.BytesIO()
+    with zipfile.ZipFile(many_zip, "w") as zf:
+        for i in range(105):
+            zf.writestr(f"doc_{i}.txt", b"hello")
+    with pytest.raises(StoreError) as exc_many:
+        parse_zip_archive(many_zip.getvalue(), "many.zip")
+    assert exc_many.value.code == "logic_intake_zip_too_many_items"
+
+    # 5. Zip bomb (>20 MiB single entry compressed tiny) blocked
+    bomb_zip = io.BytesIO()
+    with zipfile.ZipFile(bomb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("huge.txt", b"A" * (21 * 1024 * 1024))
+    with pytest.raises(StoreError) as exc_bomb:
+        parse_zip_archive(bomb_zip.getvalue(), "bomb.zip")
+    assert exc_bomb.value.code in {"logic_intake_file_too_large", "logic_intake_zip_bomb"}
+
+
+def test_s1_hesheng_trilogy_l0_mismatch_fake_underval_diff_and_pit_enrichment(
+    tmp_path, monkeypatch
+):
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+
+    # Step 1: 2026-05-20 PPTX for 禾盛新材 (002290.SZ)
+    pptx_v1 = _build_pptx_bytes(
+        [
+            (
+                (
+                    "禾盛新材（002290.SZ）重大&牛股推荐 2026-05-20\n"
+                    "行业趋势：Agentic AI 时代推理算力与硬件需求全面爆发。\n"
+                    "个股测算：子公司去年实现1.5亿收入，尚无意向订单，拟增资持股17%，对标15x PS目标市值。\n"
+                    "现价40元，2027年预计营收10亿。"
+                ),
+                None,
+                "关键节点：8-9月第三次增资并表；11月大厂意向订单落地。",
+            )
+        ]
+    )
+    r_v1 = client.post(
+        "/api/research/logic/intake/analyze",
+        headers=USER_ACTION_HEADERS,
+        files={
+            "file": (
+                "禾盛新材重大&牛股推荐-20260520.pptx",
+                pptx_v1,
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            )
+        },
+        data={
+            "source_label": "某券商电子团队",
+            "evidence_tier": "L2",
+            "target_theme_slug": "ai-economy",
+        },
+    )
+    assert r_v1.status_code == 201
+    b1 = r_v1.json()
+    assert b1["target_symbol"] == "002290.SZ"
+    assert b1["doc_date"] == "2026-05-20"
+    # Industry vs company multiplier separation
+    assert len(b1["separation"]["industry_logic"]) >= 1
+    assert len(b1["separation"]["fragile_multipliers"]) >= 2
+    assert b1["separation"]["multiplier_risk_level"] == "danger"
+    # L0 crosscheck detects 1.5亿 vs 0.7883亿 (~1.90x > 1.35x)
+    danger_l0 = [
+        c
+        for c in b1["l0_crosscheck"]
+        if c["field"].startswith("revenue:") and c["severity"] == "danger"
+    ]
+    assert len(danger_l0) == 1
+    assert danger_l0[0]["ratio"] >= 1.85
+    # Dated milestones extracted (2026-09-30 & 2026-11-30)
+    deadlines = {
+        item.get("verify_deadline") for item in b1["proposed_items"] if item.get("verify_deadline")
+    }
+    assert "2026-09-30" in deadlines
+    assert "2026-11-30" in deadlines
+
+    # Commit v1
+    c1 = client.post(
+        f"/api/research/logic/intake/{b1['id']}/commit",
+        headers=USER_ACTION_HEADERS,
+        json={"target_name": "禾盛新材"},
+    )
+    assert c1.status_code == 200
+    assert c1.json()["review_status"] == "committed"
+
+    # Step 2: 2026-07-29 PPTX — price halved (40 -> 20, -50%) while forward revenue unchanged (10亿, 0%)
+    pptx_v2 = _build_pptx_bytes(
+        [
+            (
+                (
+                    "禾盛新材26H1点评 2026-07-29\n"
+                    "现价20元，股价腰斩后PS不到2x，严重低估进入左侧区间。\n"
+                    "维持2027年预计营收10亿假设不变。"
+                ),
+                None,
+                None,
+            )
+        ]
+    )
+    r_v2 = client.post(
+        "/api/research/logic/intake/analyze",
+        headers=USER_ACTION_HEADERS,
+        files={
+            "file": (
+                "禾盛新材26H1点评-20260729.pptx",
+                pptx_v2,
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            )
+        },
+        data={"source_label": "某券商电子团队"},
+    )
+    assert r_v2.status_code == 201
+    b2 = r_v2.json()
+    assert b2["version_diff"]["fake_undervaluation_flag"] is True
+    assert b2["version_diff"]["price_chg_pct"] == -50.0
+    assert b2["version_diff"]["rev_assumption_chg_pct"] == 0.0
+
+    # Step 3: Set entity verdict & sync 7D resonance, then verify asset pit-insights enrichment
+    patch_ent = client.patch(
+        "/api/research/logic/entities/002290.SZ",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "lifecycle_stage": "beta_trade_only",
+            "verdict_tier": "beta_flawed",
+        },
+    )
+    assert patch_ent.status_code == 200
+
+    res_put = client.put(
+        "/api/research/logic/entities/002290.SZ/resonance",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "overrides": {
+                "fundamental": {
+                    "stance": "bearish",
+                    "note": "主业增速一般，AI业务未并表",
+                    "score": 32,
+                },
+                "sentiment": {"stance": "bullish", "note": "跟随算力主线Beta弹性", "score": 76},
+            }
+        },
+    )
+    assert res_put.status_code == 200
+    assert res_put.json()["seven_dim_resonance"]["dimensions"]["fundamental"]["overridden"] is True
+
+    pit_ins = client.get("/api/research/assets/pit-insights?asset=002290.SZ")
+    assert pit_ins.status_code == 200
+    ins_data = pit_ins.json()
+    assert ins_data["wiki_era_slot"]["status"] == "linked"
+    assert ins_data["wiki_era_slot"]["lifecycle_stage"] == "beta_trade_only"
+    assert ins_data["wiki_era_slot"]["primary_theme_slug"] == "ai-economy"
+    assert ins_data["seven_dim_resonance"]["dimensions"]["fundamental"]["stance"] == "bearish"
+    assert (
+        ins_data["seven_dim_resonance"]["dimensions"]["fundamental"]["source"] == "logic_override"
+    )
+    assert ins_data["logic_resonance_overrides"]["fundamental"]["score"] == 32
+
+
+def test_s2_semi_memory_theme_global_anchors_and_event_window(tmp_path, monkeypatch):
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+
+    resp = client.get("/api/research/logic/themes/semi-memory")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "PB历史分位" in data["theme"]["valuation_anchor"]
+    assert "禁用低PE" in data["theme"]["forbidden_anchor"]
+
+    anchors_by_sym = {a["symbol"]: a for a in data["global_anchor_quotes"]}
+    assert anchors_by_sym["MU.US"]["status"] == "live"
+    assert anchors_by_sym["MU.US"]["source"] == "pit_lake"
+    assert anchors_by_sym["000660.KS"]["status"] == "manual_only"
+    assert anchors_by_sym["000660.KS"]["source"] == "manual_only"
+
+    # SW1 momentum live & gsdatabase honestly degraded
+    assert data["industry_metrics"]["sw1_momentum"][0]["name"] == "电子"
+    assert data["industry_metrics"]["sw1_momentum"][0]["status"] == "live"
+    assert data["industry_metrics"]["gs_crowding"]["status"] == "unavailable"
+
+    # Pulse contains seeded 2027-01-31 inventory event window + MU.US global anchor alert (+4.6%)
+    pulse = client.get("/api/research/logic/pulse").json()
+    assert any("800亿+存货" in ev["title"] for ev in pulse["event_windows"])
+    assert any(
+        a["alert_type"] == "global_anchor_move" and a["symbol"] == "MU.US"
+        for a in pulse["watchlist_alerts"]
+    )
+
+
+def test_s3_humanoid_robot_cross_source_conflict_and_resolution(tmp_path, monkeypatch):
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+
+    # Report 1: 丁柔茵团队 bullish on 福赛科技 (301529.SZ)
+    r1 = client.post(
+        "/api/research/logic/intake/analyze",
+        headers=USER_ACTION_HEADERS,
+        data={
+            "title": "机器人产业链周报-20261213",
+            "text": "强烈推荐福赛科技（301529.SZ），人形机器人定点核心标的，空间大、弹性大，看好主升浪。",
+            "source_label": "丁柔茵团队",
+            "target_theme_slug": "humanoid-robot",
+            "doc_date": "2026-12-13",
+        },
+    )
+    assert r1.status_code == 201
+    b1 = r1.json()
+    c1 = client.post(
+        f"/api/research/logic/intake/{b1['id']}/commit",
+        headers=USER_ACTION_HEADERS,
+        json={"target_name": "福赛科技"},
+    )
+    assert c1.status_code == 200
+
+    # Report 2: 倪文凡团队 bearish on 福赛科技 (301529.SZ)
+    r2 = client.post(
+        "/api/research/logic/intake/analyze",
+        headers=USER_ACTION_HEADERS,
+        data={
+            "title": "机器人降温警示-20261213",
+            "text": "警惕福赛科技（301529.SZ）估值高估无空间，板块顶部确认，建议回避减持排除。",
+            "source_label": "倪文凡团队",
+            "target_theme_slug": "humanoid-robot",
+            "doc_date": "2026-12-13",
+        },
+    )
+    assert r2.status_code == 201
+    b2 = r2.json()
+    assert len(b2["detected_conflicts"]) >= 1
+    assert b2["detected_conflicts"][0]["existing_stance"] == "bullish"
+    assert b2["detected_conflicts"][0]["new_stance"] == "bearish"
+
+    c2 = client.post(
+        f"/api/research/logic/intake/{b2['id']}/commit",
+        headers=USER_ACTION_HEADERS,
+        json={},
+    )
+    assert c2.status_code == 200
+
+    # Appears in pulse.conflicts
+    pulse = client.get("/api/research/logic/pulse").json()
+    assert pulse["kpis"]["conflict_count"] >= 1
+    conflict = pulse["conflicts"][0]
+    assert len(conflict["bullish_claims"]) >= 1
+    assert len(conflict["bearish_claims"]) >= 1
+
+    # Adjudicate conflict -> resolves group & updates source credits
+    bear_claim_id = conflict["bearish_claims"][0]["id"]
+    res_patch = client.patch(
+        f"/api/research/logic/claims/{bear_claim_id}",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "status": "supported",
+            "conflict_resolved": True,
+            "resolution_note": "核验公告与订单进度后采信谨慎视角",
+        },
+    )
+    assert res_patch.status_code == 200
+    assert res_patch.json()["conflict_resolved"] is True
+
+    pulse_after = client.get("/api/research/logic/pulse").json()
+    assert pulse_after["kpis"]["conflict_count"] == 0
+
+    sources = {s["name"]: s for s in client.get("/api/research/logic/sources").json()["items"]}
+    assert sources["倪文凡团队"]["claims_supported"] == 1
+
+
+def test_s4_aifenda_watchlist_dormant_triggered_and_promote(tmp_path, monkeypatch):
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+
+    created = client.post(
+        "/api/research/logic/entities",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "symbol": "301575",
+            "name": "艾芬达",
+            "primary_theme_slug": "humanoid-robot",
+            "lifecycle_stage": "watchlist_dormant",
+            "watchlist_rules": {
+                "footprints": ["跨界机器人概念"],
+                "event_trigger": "大厂合作公告",
+                "volume_trigger": "放量突破年线",
+                "event_hit": False,
+                "volume_hit": False,
+            },
+        },
+    )
+    assert created.status_code == 201
+    ent = created.json()
+    assert ent["symbol"] == "301575.SZ"
+    assert ent["watchlist_rules"]["short_term_only"] is True
+
+    # Add a claim before promotion to prove zero data loss on promotion
+    clm = client.post(
+        "/api/research/logic/claims",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "target_kind": "entity",
+            "target_id": ent["id"],
+            "claim_kind": "catalyst",
+            "evidence_tier": "L2",
+            "stance": "bullish",
+            "title": "跨界合作传闻跟踪",
+        },
+    )
+    assert clm.status_code == 201
+
+    # Hit both event + volume triggers -> auto-awakens to watchlist_triggered & shows in pulse
+    awaken = client.patch(
+        f"/api/research/logic/entities/{ent['id']}",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "expected_revision": ent["revision"],
+            "watchlist_rules": {
+                **ent["watchlist_rules"],
+                "event_hit": True,
+                "volume_hit": True,
+            },
+        },
+    )
+    assert awaken.status_code == 200
+    assert awaken.json()["lifecycle_stage"] == "watchlist_triggered"
+
+    pulse = client.get("/api/research/logic/pulse").json()
+    assert any(
+        a["alert_type"] == "watchlist_entity" and a["symbol"] == "301575.SZ"
+        for a in pulse["watchlist_alerts"]
+    )
+
+    # Promote to tracking -> same entity ID and claim preserved
+    promoted = client.patch(
+        f"/api/research/logic/entities/{ent['id']}",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "expected_revision": awaken.json()["revision"],
+            "lifecycle_stage": "tracking",
+        },
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["id"] == ent["id"]
+    detail = client.get(f"/api/research/logic/entities/{ent['id']}").json()
+    assert len(detail["claims"]) == 1
+
+
+def test_s5_jinhe_forensic_scan_hard_clauses_and_compliance_block(tmp_path, monkeypatch):
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+
+    created = client.post(
+        "/api/research/logic/entities",
+        headers=USER_ACTION_HEADERS,
+        json={"symbol": "603682.SH", "name": "锦和商管"},
+    )
+    assert created.status_code == 201
+
+    scan = client.post(
+        "/api/research/logic/entities/603682.SH/forensic-scan",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "extra_text": (
+                "大股东明确承诺36个月不注入资产；前期存在清仓式分红抽血，"
+                "控股股东将股权质押给小贷公司，同时存在关联方受让老股、关联采购及体外不并表问题。"
+            ),
+            "auto_update_entity": True,
+        },
+    )
+    assert scan.status_code == 200
+    report = scan.json()
+    assert report["compliance_block"] is True
+    assert report["recommended_verdict_tier"] == "high_risk_blocked"
+    assert report["recommended_lifecycle_stage"] == "blocked_refuted"
+    l2 = report["forensic_layer2"]
+    for key in (
+        "no_injection_36m",
+        "cash_dividend_drain",
+        "pledge_microfinance",
+        "old_share_cashout",
+        "related_party_procurement",
+        "non_consolidation",
+        "profit_loss_quality",
+    ):
+        assert l2[key]["status"] == "danger"
+
+    # Switch to blocked_refuted and confirm asset pit-insights reflects compliance block
+    client.patch(
+        "/api/research/logic/entities/603682.SH",
+        headers=USER_ACTION_HEADERS,
+        json={"lifecycle_stage": "blocked_refuted", "verdict_tier": "high_risk_blocked"},
+    )
+    ins = client.get("/api/research/assets/pit-insights?asset=603682.SH").json()
+    assert ins["wiki_era_slot"]["status"] == "linked"
+    assert ins["wiki_era_slot"]["compliance_block"] is True
+    assert ins["wiki_era_slot"]["lifecycle_stage"] == "blocked_refuted"
+
+
+def test_zip_batch_intake_harness_apply_and_workdisk_absent_fallback(tmp_path, monkeypatch):
+    # WorkDisk / PIT lake completely absent -> graceful degradation everywhere
+    client, _ = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+
+    # 1. Theme view degrades honestly without crashing
+    th = client.get("/api/research/logic/themes/semi-memory")
+    assert th.status_code == 200
+    anchors = {a["symbol"]: a for a in th.json()["global_anchor_quotes"]}
+    assert anchors["MU.US"]["status"] == "unavailable"
+    assert anchors["000660.KS"]["status"] == "manual_only"
+
+    # 2. ZIP batch intake with 1 pptx + 1 txt
+    pptx = _build_pptx_bytes(
+        [("禾盛新材 002290.SZ 去年营收1.5亿，存在36个月不注入硬条款", None, None)]
+    )
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("report1.pptx", pptx)
+        zf.writestr("notes.txt", "存储模组厂2027年1月抛售存货窗口，警惕价格回调".encode())
+        zf.writestr("__MACOSX/._report1.pptx", b"junk")
+
+    zresp = client.post(
+        "/api/research/logic/intake/analyze",
+        headers=USER_ACTION_HEADERS,
+        files={"file": ("batch.zip", zbuf.getvalue(), "application/zip")},
+        data={"source_label": "批量投料包"},
+    )
+    assert zresp.status_code == 201
+    zdata = zresp.json()
+    assert zdata["input_type"] == "zip_parent"
+    assert len(zdata["children"]) == 2
+    child_pptx = next(c for c in zdata["children"] if c["input_type"] == "pptx")
+    # Without PIT lake, L0 crosscheck honestly degrades to L0_UNVERIFIED
+    assert any(c.get("status") == "L0_UNVERIFIED" for c in child_pptx["l0_crosscheck"])
+    assert any(i["claim_kind"] == "hard_clause" for i in child_pptx["proposed_items"])
+
+    # 3. Harness structured apply adds proposed items + entity red_team_questions
+    client.post(
+        "/api/research/logic/entities",
+        headers=USER_ACTION_HEADERS,
+        json={"symbol": "002290.SZ", "name": "禾盛新材"},
+    )
+    hresp = client.post(
+        f"/api/research/logic/intake/{child_pptx['id']}/harness-apply",
+        headers=USER_ACTION_HEADERS,
+        json={
+            "perspective": "value-defense",
+            "markdown": (
+                "投委会精拆结果：\n```json\n"
+                + json.dumps(
+                    {
+                        "proposed_items": [
+                            {
+                                "title": "红队做空核查：应收账款周转天数异常",
+                                "claim_kind": "risk",
+                                "stance": "bearish",
+                            }
+                        ],
+                        "red_team_questions": [
+                            {"question": "子公司大客户真实回款周期是多少？", "category": "forensic"}
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n```"
+            ),
+        },
+    )
+    assert hresp.status_code == 200
+    assert hresp.json()["added_items"] == 1
+    assert hresp.json()["added_questions"] == 1
+    ent_detail = client.get("/api/research/logic/entities/002290.SZ").json()
+    assert any("回款周期" in q["question"] for q in ent_detail["red_team_questions"])

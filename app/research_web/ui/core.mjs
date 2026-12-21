@@ -6,7 +6,7 @@ const segment = (value) => encodeURIComponent(value);
 const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
-const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
+const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
 const capabilityViews = new Set(['library', 'mine', 'plans', 'connections', 'market']);
 const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data', 'plugin']);
 const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positioning', 'allocation', 'quantity', 'price', 'fiscal', 'plumbing', 'cross-border', 'evidence']);
@@ -133,12 +133,53 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['events', 'scores', 'strategies'].includes(sectionSegment)) route.simulationView = sectionSegment;
-    route.section = route.simulationView || 'etf-paper';
+    if (!extraSegments.length && ['cockpit', 'macro', 'etf', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+      route.simulationView = sectionSegment;
+    } else if (!sectionSegment && !extraSegments.length) {
+      route.simulationView = 'cockpit';
+    }
+    route.section = route.simulationView === 'etf' ? 'etf-paper' : (route.simulationView || 'cockpit');
   }
   if (page === 'frameworks') {
-    route.frameworkSlug = !extraSegments.length && /^[a-z0-9-]+$/.test(sectionSegment || '') ? sectionSegment : null;
-    route.frameworkTab = frameworkTabs.has(params.get('tab')) ? params.get('tab') : 'overview';
+    const seg = (sectionSegment || '').trim();
+    let sub = '';
+    if (extraSegments.length === 1) {
+      try { sub = decodeURIComponent(extraSegments[0] || '').trim(); } catch { sub = ''; }
+    }
+    const rawTab = (params.get('tab') || '').trim();
+    const safeTab = /^[a-z0-9_-]{1,40}$/i.test(rawTab) ? rawTab : null;
+    const rawStage = (params.get('stage') || '').trim();
+    const safeStage = /^[a-z0-9_-]{1,40}$/i.test(rawStage) ? rawStage : null;
+    route.logicSubView = 'pulse';
+    route.themeSlug = null;
+    route.themeTab = null;
+    route.entityId = null;
+    route.entityTab = null;
+    route.entityStageFilter = null;
+    route.frameworkSlug = null;
+    route.frameworkTab = 'overview';
+    if (!seg || seg === 'pulse') {
+      route.logicSubView = 'pulse';
+    } else if (seg === 'themes') {
+      const slug = sub && /^[a-z0-9][a-z0-9_-]{0,79}$/i.test(sub) ? sub : null;
+      route.logicSubView = 'themes';
+      route.themeSlug = slug;
+      route.themeTab = slug ? safeTab : null;
+      route.frameworkSlug = slug;
+      route.frameworkTab = frameworkTabs.has(rawTab) ? rawTab : 'overview';
+    } else if (seg === 'entities') {
+      const entityId = sub && /^[A-Za-z0-9._-]{1,80}$/.test(sub) ? sub : null;
+      route.logicSubView = 'entities';
+      route.entityId = entityId;
+      route.entityTab = entityId ? safeTab : null;
+      route.entityStageFilter = entityId ? null : safeStage;
+    } else if (!extraSegments.length && /^[a-z0-9-]+$/i.test(seg)) {
+      route.logicSubView = 'themes';
+      route.themeSlug = seg;
+      route.themeTab = safeTab;
+      route.frameworkSlug = seg;
+      route.frameworkTab = frameworkTabs.has(rawTab) ? rawTab : 'overview';
+    }
   }
   return route;
 }
@@ -154,6 +195,28 @@ export function legacyRouteTarget(hash = '') {
   if (/^#\/settings\/account(?:\?|$)/.test(String(hash))) return '#/account';
   if (/^#\/settings\/docs(?:\?|$)/.test(String(hash))) return '#/settings/general';
   if (/^#\/market(?:\/calendar(?:\?|$)|\/?\?(?:[^#]*&)?view=calendar(?:&|$))/i.test(String(hash))) return '#/intel/timeline';
+  if (/^#\/market\/?\?(?:[^#]*&)?view=cockpit(?:&|$)/i.test(String(hash))) return '#/simulation/cockpit';
+  if (/^#\/market\/?\?(?:[^#]*&)?view=macro(?:&|$)/i.test(String(hash))) return '#/simulation/macro';
+  const legacyDossiers = /^#\/assets\/?\?([^#]*)$/i.exec(String(hash));
+  if (legacyDossiers) {
+    const params = new URLSearchParams(legacyDossiers[1]);
+    if (params.get('view') === 'dossiers') {
+      const dossierId = (params.get('dossier') || '').trim();
+      return /^[A-Za-z0-9._-]{1,80}$/.test(dossierId)
+        ? `#/frameworks/entities/${encodeURIComponent(dossierId)}`
+        : '#/frameworks/entities';
+    }
+  }
+  const legacyFramework = /^#\/frameworks\/([a-z0-9-]+)(?:\?([^#]*))?$/i.exec(String(hash));
+  if (legacyFramework && !['pulse', 'themes', 'entities'].includes(legacyFramework[1].toLowerCase())) {
+    const qs = legacyFramework[2] ? `?${legacyFramework[2]}` : '';
+    return `#/frameworks/themes/${encodeURIComponent(legacyFramework[1])}${qs}`;
+  }
+  if (/^#\/simulation\/?(?:\?[^#]*)?$/i.test(String(hash))) {
+    const qIdx = String(hash).indexOf('?');
+    const qs = qIdx >= 0 ? String(hash).slice(qIdx) : '';
+    return `#/simulation/cockpit${qs}`;
+  }
   if (/^#\/workbench(?:\/|\?|$)/.test(String(hash))) {
     const route = parseRoute(hash);
     const params = new URLSearchParams(String(hash).split('?')[1] || '');

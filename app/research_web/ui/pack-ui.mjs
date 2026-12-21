@@ -85,5 +85,5 @@ export function packResults(detail) {
     const match=files.filter(registered=>registered.id===file.id && registered.url===file.url);
     const safe=match.length===1 && /^\/api\/research\/sessions\/[^/]+\/files\/[a-f0-9]{24}\/download$/.test(file.url || '');
     return safe ? `<li><a href="${e(file.url)}" download>${e(file.name)}</a> · ${e(file.bytes)} B<code>${e(file.sha256)}</code></li>` : '<li>文件引用不可核验；请刷新原会话。</li>';
-  }).join('')}</ul>` : ''}</article>`).join('') : '<p>尚无受控计算回执。准备草稿尚未执行模型或计算。</p>'}<div class="button-row"><button class="button small" type="button" data-context-tab="files">查看原会话文件</button><button class="button small" type="button" data-context-tab="report">质量回看</button><a class="button small" href="#/assets?view=dossiers">到资产档案关联此会话（先预览）</a></div><p class="small">归档来源会话 ID：<code>${e(detail.id || "")}</code>。在原档案选择“关联已有研究成果”，预览后确认；保留原质量状态。</p></section>`;
+  }).join('')}</ul>` : ''}</article>`).join('') : '<p>尚无受控计算回执。准备草稿尚未执行模型或计算。</p>'}<div class="button-row"><button class="button small" type="button" data-context-tab="files">查看原会话文件</button><button class="button small" type="button" data-context-tab="report">质量回看</button><a class="button small" href="#/frameworks/entities">到标的库关联此会话（先预览）</a></div><p class="small">归档来源会话 ID：<code>${e(detail.id || "")}</code>。在原档案选择“关联已有研究成果”，预览后确认；保留原质量状态。</p></section>`;
 }

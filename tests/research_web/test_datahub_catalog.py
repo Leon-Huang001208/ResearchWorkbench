@@ -81,9 +81,11 @@ def test_integrated_provider_missing_configuration_is_unavailable():
 
 def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     monkeypatch,
+    tmp_path,
 ):
     import app.research_web.datahub.catalog as module
 
+    monkeypatch.setattr(module, "CNSTOCK_ARCHIVE", tmp_path / "missing.db")
     monkeypatch.setattr(module.os, "environ", {})
     monkeypatch.setattr(module, "find_spec", lambda name: object() if name == "akshare" else None)
     catalog = build_catalog()

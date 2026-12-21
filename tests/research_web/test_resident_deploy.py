@@ -2056,3 +2056,115 @@ def test_deploy_openbb_deferred_retry_and_auto_rollback_preserve_service_config(
         )
     assert start_calls == [str(openbb_v2), str(openbb_v1)]
     assert json.loads(cfg_path.read_text(encoding="utf-8"))["openbb_python"] == str(openbb_v1)
+
+
+def test_resident_local_data_read_persists_plist_runtime_and_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plistlib
+
+    from app.research_web.multiuser.runtime import RuntimeConfig, RuntimePool
+    from research_workbench_entrypoint.resident import controller
+
+    real_start_gateway = deploy._start_gateway
+    repo, sha_a, _sha_b, _ = _init_source_repo(tmp_path)
+    _mock_staging_toolchain(monkeypatch, tmp_path)
+    monkeypatch.delenv("RWB_LOCAL_DATA_READ_ENABLED", raising=False)
+    home = tmp_path / "local-read-home"
+
+    # 1. Default deploy keeps local_data_read_enabled=False
+    res0, code0 = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code0 == 0 and res0["ok"] is True
+    cfg_path = home / "resident" / deploy.SERVICE_CONFIG_FILE
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["local_data_read_enabled"] is False
+    assert deploy.status(home)["local_data_read_enabled"] is False
+
+    # 2. Enabling local_data_read_enabled on same SHA does NOT short-circuit and persists True
+    res1, code1 = deploy.deploy(
+        home,
+        source=repo,
+        ref=sha_a,
+        web_port=48088,
+        runtime_port=43081,
+        gateway_port=48089,
+        local_data_read_enabled=True,
+        no_launchd=True,
+        allow_unpushed=True,
+    )
+    assert code1 == 0 and res1["ok"] is True and not res1.get("unchanged")
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["local_data_read_enabled"] is True
+    assert deploy.status(home)["local_data_read_enabled"] is True
+
+    # 3. LaunchAgent plist receives RWB_LOCAL_DATA_READ_ENABLED="1"
+    fake_user_home = tmp_path / "user-home"
+    (fake_user_home / "Library/LaunchAgents").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_user_home))
+    (home / "server").mkdir(parents=True, exist_ok=True)
+    (home / "server" / "accounts.sqlite3").write_bytes(b"")
+    monkeypatch.setattr(
+        deploy.subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(
+        deploy,
+        "_http_get_json",
+        lambda port, path, **kw: (200, {"status": "ready", "revision": sha_a}),
+    )
+    node_bin = tmp_path / "node-bin"
+    node_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    node_bin.chmod(0o755)
+    real_start_gateway(
+        home,
+        home / "current",
+        node_bin,
+        48089,
+        "http://127.0.0.1:48089",
+        sha_a,
+        no_launchd=False,
+    )
+    plist_file = fake_user_home / "Library/LaunchAgents" / f"{deploy.GATEWAY_LABEL}.plist"
+    plist_data = plistlib.loads(plist_file.read_bytes())
+    assert plist_data["EnvironmentVariables"]["RWB_LOCAL_DATA_READ_ENABLED"] == "1"
+
+    # 4. multiuser runtime passes RWB_LOCAL_DATA_READ_ENABLED only to primary tenant
+    pool_root = tmp_path / "pool-root"
+    pool_root.mkdir(mode=0o700)
+    pool = RuntimePool(
+        RuntimeConfig(
+            root=pool_root,
+            project=tmp_path,
+            source=tmp_path,
+            python=sys.executable,
+            node=str(node_bin),
+            primary_user_id="primary-user",
+        )
+    )
+    tenant_root = pool_root / "users" / "u1" / "research-web"
+    tenant_state = tenant_root / "runtime"
+    monkeypatch.setenv("RWB_LOCAL_DATA_READ_ENABLED", "1")
+    env_primary = pool._environment(tenant_root, tenant_state, 48088, 43081, is_primary=True)
+    env_other = pool._environment(tenant_root, tenant_state, 48088, 43081, is_primary=False)
+    assert env_primary.get("RWB_LOCAL_DATA_READ_ENABLED") == "1"
+    assert "RWB_LOCAL_DATA_READ_ENABLED" not in env_other
+
+    # 5. CLI parser supports --local-data-read / --no-local-data-read / omitted (None)
+    p_default = controller._build_parser().parse_args(["deploy", "--source", str(tmp_path)])
+    p_on = controller._build_parser().parse_args(
+        ["deploy", "--source", str(tmp_path), "--local-data-read"]
+    )
+    p_off = controller._build_parser().parse_args(
+        ["deploy", "--source", str(tmp_path), "--no-local-data-read"]
+    )
+    assert p_default.local_data_read is None
+    assert p_on.local_data_read is True
+    assert p_off.local_data_read is False

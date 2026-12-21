@@ -443,10 +443,20 @@ function ModuleSecondarySidebar(props: ModuleSidebarProps) {
                                             ? 'newspaper'
                                             : hrefLower.includes('/intel')
                                               ? 'radar'
-                                              : hrefLower.includes('/frameworks')
-                                                ? 'network'
-                                                : hrefLower.includes('/simulation/etf')
-                                                  ? 'flask'
+                                              : hrefLower.includes('/frameworks/entities')
+                                                ? 'book'
+                                                : hrefLower.includes('/frameworks/themes')
+                                                  ? 'network'
+                                                  : hrefLower === '#/frameworks' || hrefLower.includes('/frameworks/pulse')
+                                                    ? 'radar'
+                                                    : hrefLower.includes('/frameworks')
+                                                      ? 'network'
+                                                      : hrefLower.includes('/simulation/cockpit')
+                                                        ? 'shield'
+                                                        : hrefLower.includes('/simulation/macro')
+                                                          ? 'globe'
+                                                          : hrefLower.includes('/simulation/etf')
+                                                            ? 'flask'
                                                   : hrefLower.includes('/simulation/strategies')
                                                     ? 'slidersHorizontal'
                                                     : hrefLower.includes('/simulation/events')

@@ -1,0 +1,957 @@
+/* Logic OS (`#/frameworks/*`) — strictly token-compliant (zero bare px > 3, zero raw #hex, zero status dots, zero colored left bars, zero KPI vertical dividers). */
+
+.rwb-logic-root {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+  color: var(--text);
+}
+
+.rwb-logic-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-logic-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-logic-up {
+  color: var(--color-up);
+}
+
+.rwb-logic-down {
+  color: var(--color-down);
+}
+
+.rwb-logic-muted {
+  color: var(--muted);
+}
+
+.rwb-logic-danger {
+  color: var(--color-danger);
+}
+
+.rwb-logic-warning {
+  color: var(--color-warning);
+}
+
+.rwb-logic-success {
+  color: var(--color-success);
+}
+
+.rwb-logic-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwb-logic-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Persistent Workspace Header */
+.rwb-logic-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3-5);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-header-left {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rwb-logic-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-logic-title-row h1 {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.rwb-logic-subtitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rwb-logic-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Flat Hairline KPI Strip — strictly NO vertical dividers */
+.rwb-logic-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-4);
+  padding-block: var(--space-3-5);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-kpi-item {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rwb-logic-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-logic-kpi-value {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+
+.rwb-logic-kpi-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Collapsible High-Signal Sections (flat hairline, no boxy cards) */
+.rwb-logic-section-stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-logic-details {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-logic-details > summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.rwb-logic-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.rwb-logic-details-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-logic-details-title .ui-icon {
+  align-self: center;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rwb-logic-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-logic-details-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-details[open] > summary .rwb-logic-details-chevron {
+  transform: rotate(180deg);
+}
+
+.rwb-logic-details-body {
+  display: grid;
+  gap: var(--space-2-5);
+  padding-top: var(--space-2);
+  min-width: 0;
+}
+
+/* Flat Hairline List Rows */
+.rwb-logic-list {
+  display: grid;
+  min-width: 0;
+}
+
+.rwb-logic-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-row:first-child {
+  border-top: 0;
+}
+
+.rwb-logic-row:hover {
+  background: var(--hover);
+}
+
+.rwb-logic-row-main {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.rwb-logic-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-row-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  margin: 0;
+}
+
+.rwb-logic-row-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rwb-logic-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-logic-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+/* Conflict Comparison Block (flat L1 wells, zero left bars) */
+.rwb-logic-conflict-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rwb-logic-conflict-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-logic-conflict-side {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-conflict-claim {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.rwb-logic-conflict-claim:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* Soft Well Surfaces & Inputs (Plan A) */
+.rwb-logic-well {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-input,
+.rwb-logic-textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--space-8);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-textarea {
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
+.rwb-logic-input::placeholder,
+.rwb-logic-textarea::placeholder {
+  color: var(--placeholder);
+}
+
+.rwb-logic-input:focus-visible,
+.rwb-logic-textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  background: var(--surface);
+  border-color: var(--control-line);
+}
+
+/* Toolbars */
+.rwb-logic-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-logic-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-search-input {
+  width: min(16rem, 100%);
+  min-width: 10rem;
+}
+
+/* Themes Grid */
+.rwb-logic-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-logic-theme-card {
+  display: grid;
+  gap: var(--space-2-5);
+  align-content: start;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-theme-card:hover {
+  background: var(--hover);
+  border-color: var(--control-line);
+}
+
+.rwb-logic-theme-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-logic-theme-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-theme-card-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-logic-anchor-pair {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  font-size: var(--text-xs);
+}
+
+.rwb-logic-anchor-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-logic-anchor-tag {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rwb-logic-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.rwb-logic-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+
+.rwb-logic-theme-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Detail Header & Breadcrumb */
+.rwb-logic-detail-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-detail-title-wrap {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-logic-detail-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-logic-detail-title-line h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-logic-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.rwb-logic-link-btn:hover {
+  text-decoration: underline;
+}
+
+/* Theme Tree & Nodes */
+.rwb-logic-chain-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-block: var(--space-2);
+}
+
+.rwb-logic-chain-sep {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.rwb-logic-node-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-node-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-node-item.is-child {
+  margin-left: var(--space-5);
+}
+
+/* Builtin Embedded Framework Iframe */
+.rwb-logic-embed-wrap {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-embed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-logic-embed-iframe {
+  width: 100%;
+  min-height: 44rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+/* Two-column / Form Grids */
+.rwb-logic-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-logic-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+}
+
+.rwb-logic-form-full {
+  grid-column: 1 / -1;
+}
+
+/* Forensic Layer-2 8-item checklist */
+.rwb-logic-forensic-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-forensic-row {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1.1fr) minmax(8.5rem, 0.5fr) minmax(14rem, 1.4fr);
+  gap: var(--space-2-5);
+  align-items: center;
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-forensic-label {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.rwb-logic-forensic-label strong {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rwb-logic-forensic-label small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Seven-Dim Resonance Grid inside Entity Detail */
+.rwb-logic-res-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-logic-res-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-res-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rwb-logic-stance-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.rwb-logic-stance-btn {
+  height: var(--space-7);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-stance-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-logic-stance-btn.is-selected {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--control-line);
+}
+
+/* Intake Drawer Specifics */
+.rwb-logic-drawer-stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-logic-dropzone {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--control-line);
+  background: var(--color-well);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-logic-dropzone:hover,
+.rwb-logic-dropzone.is-dragover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.rwb-logic-dropzone input[type='file'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rwb-logic-proposed-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  min-width: 0;
+}
+
+.rwb-logic-proposed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-logic-checkbox-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rwb-logic-checkbox {
+  width: var(--space-4);
+  height: var(--space-4);
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Timeline */
+.rwb-logic-timeline-row {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2-5) var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.rwb-logic-timeline-row:first-child {
+  border-top: 0;
+}
+
+.rwb-logic-timeline-row:hover {
+  background: var(--hover);
+}
+
+.rwb-logic-inline-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-logic-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.rwb-logic-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.rwb-logic-section-head h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+/* Phase 2: 4-Source Consensus Migration Radar (flat canvas + hairline dividers) */
+.rwb-logic-radar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-radar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.rwb-logic-radar-channel {
+  display: grid;
+  gap: var(--space-2-5);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-logic-radar-channel:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.rwb-logic-radar-channel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-logic-radar-channel-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-logic-radar-channel-title .ui-icon {
+  align-self: center;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rwb-logic-radar-sublist {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.rwb-logic-radar-metrics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.rwb-logic-source-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Responsive & Reduced Motion */
+@media (max-width: 48rem) {
+  .rwb-logic-forensic-row {
+    grid-template-columns: 1fr;
+  }
+
+  .rwb-logic-timeline-row {
+    grid-template-columns: 1fr;
+    gap: var(--space-1-5);
+  }
+
+  .rwb-logic-node-item.is-child {
+    margin-left: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-logic-details-chevron,
+  .rwb-logic-row,
+  .rwb-logic-theme-card,
+  .rwb-logic-dropzone,
+  .rwb-logic-input,
+  .rwb-logic-textarea,
+  .rwb-logic-stance-btn {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-logic-details-chevron,
+:root[data-motion='reduced'] .rwb-logic-row,
+:root[data-motion='reduced'] .rwb-logic-theme-card,
+:root[data-motion='reduced'] .rwb-logic-dropzone,
+:root[data-motion='reduced'] .rwb-logic-input,
+:root[data-motion='reduced'] .rwb-logic-textarea,
+:root[data-motion='reduced'] .rwb-logic-stance-btn {
+  transition: none;
+}

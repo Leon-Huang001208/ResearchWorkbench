@@ -820,6 +820,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional absolute path to external OpenBB Python interpreter (empty string clears)",
     )
+    p_deploy.add_argument(
+        "--local-data-read",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Persist WorkDisk PIT research lake read-through (RWB_LOCAL_DATA_READ_ENABLED=1)",
+    )
 
     p_rollback = sub.add_parser("rollback", help="Roll back to the previous release slot")
     add_common(p_rollback)
@@ -947,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
                     runtime_port=args.runtime_port,
                     gateway_port=args.gateway_port,
                     openbb_python=args.openbb_python,
+                    local_data_read_enabled=args.local_data_read,
                     no_launchd=args.no_launchd,
                     verify_ci=args.verify_ci,
                     allow_unpushed=args.allow_unpushed,

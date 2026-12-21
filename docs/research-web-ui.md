@@ -24,7 +24,7 @@ DataHub 支持按 `BRK.B.US` 核对单只股票。页面输入联想仍由工作
 
 在页面加载期间打开设置或搜索，原页仍可接收请求结果。关闭浮层无需重新进入原页。若从搜索结果跳转到其他页面，原页的迟到响应不能覆盖目标页。F9 与普通看盘按当前标的的自选状态显示「☆ 加自选」或「★ 已自选」。
 
-技能页只提供「全部技能」和「我的技能」，保留搜索、导入及收藏。分类和分组标题用文字与数量，常用技能通过字重和文字提示标识收藏状态。技能页不加载团队模板，报告模板、账号权限及已有数据保持不变。连接器工具栏只保留「搜索数据接口」，已有 MCP 服务、配置及直接访问地址继续可用。
+技能页只提供「全部技能」和「我的技能」，保留搜索、导入及收藏。分类和分组标题用文字与数量，常用技能通过字重和文字提示标识收藏状态。技能页不加载团队模板，报告模板、账号权限及已有数据保持不变。连接器侧栏分类与正文分组标题（含外部 MCP）只显示文字和数量，不显示装饰图标。连接器工具栏只保留「搜索数据接口」，已有 MCP 服务、配置及直接访问地址继续可用。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"复用顶栏和底栏现有搜索面板、技能目录与连接器路由，调整焦点滚动和局部样式，移除技能页团队模板请求。未引入新的壳层或服务。","diagrams":[]} -->
 
@@ -1216,3 +1216,15 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-18-tushare-tavily-bocha: `SettingsWorkbench.tsx` 新增 `bocha`（博查搜索，`app/research_web/ui/icons/sources/bocha.svg` 图标，经 `/static/icons/sources/bocha.svg` 提供）凭据与元信息，将 `tavily` / `bocha` 明确标注为「联网搜索」，并在前端隐藏已停服的 `bing` 与重复占位的旧 `ifind`（保留已配置历史凭据清理入口），清零「规划中数据源」。 -->
 
 <!-- sync-note 2026-12-19-overseas-f5-f9-unit-freshness: 海外标的（`.HK`/`.US`）在 F5 右栏（`asset-wind-rail.mjs`、`AssetWindRail.tsx`、`shell-bridge.mjs`、`AssetWorkspace.tsx`）与 F9 回退视图（`asset-f9-view.mjs`）统一展示来源原值（千分位）并附带「来源原值，金额单位待核」提示及 `data-tooltip`，不再按基础货币「亿/万」换算；F9 季度明细（`asset-f9-model.ts`、`AssetF9View.tsx`）新增同来源年/季截止日对比提示，季报最新日期早于同源年报时通过 `StatusBanner` 明确提示来源范围差异而不推定发行人未披露。 -->
+
+### 报告工作台 R1–R2（2026-12-20）
+
+报告工作台本轮将报告列表、编辑器、模板库、知识洞察与外部 Agent 协作收口到统一的 React 报告工作区。左侧报告导航与中间编辑画布复用现有 Research Web Shell、同源会话与前端路由，新增的外部 Agent 配置、探活、执行任务和文档预览入口继续通过现有报告运行与编辑 API 访问，任务状态和预览产物仍归属于报告 run 的既有工作目录。此次变更没有引入新的进程、存储根、部署边界或鉴权模型。
+
+对应实现包括 `ReportNavShell`、`ReportExternalAgentsModal`、`ReportDesk`、`ReportEditor` 及 `report_workflows` 的 Agent 执行和文档预览模块。报告模块的布局、编辑、外部协作与预览交互由现有 UI 交付检查和报告工作流测试覆盖。
+
+<!-- sync-note 2026-12-21-reports-universal-studio: 研报工作台全部有效报告期次支持直达文档工作室（含 `.docx/.pptx/.xlsx/.md` 解析及无成品期次自动回退至项目发布模板与底稿），补齐 `POST /api/research/report-runs/{run_id}/editor/open`、macOS LibreOffice 中文 PDF 字体配置及文档工作室行内编辑条与 AI 助手栏排版精修。 -->
+
+<!-- sync-note 2026-12-21-logic-os-phase1: 新增纯 React `LogicWorkspace`（今日裁决/主线图谱/标的库 + 全局投料拆解抽屉）与 `styles/logic-os.css`；全站导航归位为市场 3 项、逻辑 3 项、策略 6 项（`#/simulation/cockpit` 与 `#/simulation/macro` 无损迁入，旧链经 `replaceState` 无感重定向）；资产页 `StockResonancePanel` 接入 `wiki_era_slot` 与 `PUT /api/research/logic/entities/{symbol}/resonance` 双向同步，`HarnessBridgeWidget` 扩展三大买方投委会预设。 -->
+
+<!-- sync-note 2026-12-21-logic-os-phase2: 新增 `LogicRadarPanel.tsx`（四源共识迁移雷达）及 `LogicPulseView` T2 双页签与可折叠信源信用账本；`IntelWorkspace` 新增 `送入逻辑拆解`（`rwb.logic.intake_handoff.v1`）与 `LogicIntakeDrawer` 自动回填；`PitCockpitWorkspace` 新增逻辑档案绑定、BG-3 告警徽章与 Beta/Alpha 拆解；`LogicThemesView`/`LogicEntitiesView` 新增 `转报告草稿`（`rwb.reports.logic_draft_handoff.v1`）与 `ReportsWorkspace` 接入横幅及 `linked_reports` 反向关联。 -->

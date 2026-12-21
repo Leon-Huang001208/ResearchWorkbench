@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
+const SRC = path.join(ROOT, 'app/research_web/ui_frontend/src');
+
+test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external agents and PDF preview', () => {
+  const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(SRC, 'styles/report-editor.css'), 'utf8');
+  const modal = fs.readFileSync(path.join(SRC, 'ReportExternalAgentsModal.tsx'), 'utf8');
+  const ws = fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8');
+  const settings = fs.readFileSync(path.join(SRC, 'SettingsWorkbench.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/navigation-catalog.mjs'), 'utf8');
+  const core = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/core.mjs'), 'utf8');
+  const desk = fs.readFileSync(path.join(SRC, 'ReportDesk.tsx'), 'utf8');
+
+  assert.match(editor, /rwb-re-paper/);
+  assert.match(editor, /rwb-re-prose-view/);
+  assert.match(editor, /PDF 预览/);
+  assert.match(editor, /AI 助手/);
+  assert.match(editor, /label:\s*'审阅'/);
+  assert.match(editor, /label:\s*'交付'/);
+  assert.match(editor, /TightSelect/);
+  assert.match(editor, /ReportExternalAgentsModal/);
+  assert.match(editor, /executeExternalAgentJob/);
+  assert.match(editor, /applyAgentJob/);
+  assert.match(editor, /renderDocumentPreview/);
+
+  assert.match(modal, /ExternalAgentsManager/);
+  assert.match(modal, /local_cli/);
+  assert.match(modal, /desktop_app/);
+  assert.match(modal, /openai_compatible/);
+  assert.match(modal, /webhook/);
+
+  assert.doesNotMatch(ws, /ExternalAgentsManager/);
+  assert.doesNotMatch(ws, /configSection[^\n]*agents/);
+  assert.match(settings, /ExternalAgentsManager/);
+  assert.match(settings, /activeId === 'agents'/);
+  assert.match(nav, /id: 'agents'/);
+  assert.match(core, /settingsSections[^\n]*'agents'/);
+  assert.match(ws, /rwb-re-subtab-bar/);
+  assert.match(desk, /ReportExternalAgentsModal/);
+  assert.match(css, /\.rwb-re-paper/);
+  assert.match(css, /\.rwb-re-pdf-sheet/);
+});

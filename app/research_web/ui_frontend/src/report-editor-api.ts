@@ -229,6 +229,7 @@ export interface Period {
   missing: string[];
   notes: string;
   artifacts: string[];
+  editable?: boolean;
   editor?: {
     assignment?: Assignment;
     source?: string;
@@ -690,18 +691,41 @@ export async function reportRequest<T>(url: string, options: RequestInit = {}): 
   headers.set('Accept', 'application/json');
   const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
   if (user) headers.set('X-RWB-Page-User', user);
-  if (options.body || options.method === 'DELETE') {
+  const method = (options.method || 'GET').toUpperCase();
+  if (options.body || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     headers.set('X-Research-User-Action', '?1');
-    if (!(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+    if (options.body && !(options.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
   }
   const response = await fetch(url, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.error?.message || result.message || (typeof result.detail === 'string' && result.detail) ||
-      (response.status === 409 ? '稿件版本已变化，请重新核对' : '报告请求失败，HTTP ' + response.status));
-    throw Object.assign(error, {code: result.error?.code});
+  const rawText = await response.text();
+  let result: Record<string, unknown> = {};
+  if (rawText.trim()) {
+    try {
+      result = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      if (!response.ok) {
+        throw new Error(`报告请求失败（HTTP ${response.status}），请确认服务端已就绪`);
+      }
+      throw new Error('服务端返回了非 JSON 响应，请刷新页面重试');
+    }
   }
-  return result;
+  if (!response.ok) {
+    const errObj = (result.error && typeof result.error === 'object' ? result.error : null) as
+      | { message?: string; code?: string }
+      | null;
+    const error = new Error(
+      errObj?.message ||
+        (typeof result.message === 'string' && result.message) ||
+        (typeof result.detail === 'string' && result.detail) ||
+        (response.status === 409
+          ? '稿件版本已变化，请重新核对'
+          : `报告请求失败，HTTP ${response.status}`),
+    );
+    throw Object.assign(error, { code: errObj?.code });
+  }
+  return result as T;
 }
 
 export async function fileDigest(file: File) {
@@ -1091,4 +1115,213 @@ export interface RunDeliveriesResponse {
     require_finalized: boolean;
   }>;
   formats: string[];
+}
+
+export type ExternalAgentKind = 'local_cli' | 'desktop_app' | 'webhook' | 'openai_compatible' | 'mcp';
+
+export interface ExternalAgentProfile {
+  id: string;
+  name: string;
+  kind: ExternalAgentKind;
+  builtin?: boolean;
+  description?: string;
+  command?: string;
+  args?: string[];
+  input_mode?: 'arg' | 'stdin';
+  app_path?: string;
+  url_scheme?: string;
+  mcp_config_path?: string;
+  model?: string;
+  model_flag?: string;
+  working_dir?: string;
+  url?: string;
+  base_url?: string;
+  api_key_env?: string;
+  auth_env?: string;
+  system_prompt?: string;
+  headers?: Record<string, string>;
+  timeout_seconds?: number;
+  enabled?: boolean;
+  resolved_command?: string;
+  has_secret?: boolean;
+  available: boolean;
+  status: 'ready' | 'missing_binary' | 'needs_config' | 'unreachable';
+  status_label: string;
+}
+
+export interface ExternalAgentsResponse {
+  items: ExternalAgentProfile[];
+  default_agent_id: string;
+  workflow_default_agent_id: string;
+  effective_default_agent_id: string;
+  ready_count: number;
+}
+
+export interface AgentProbeResult {
+  agent_id: string;
+  status: string;
+  available: boolean;
+  resolved_command: string;
+  version: string;
+  latency_ms: number;
+  message: string;
+}
+
+export interface AgentJobDiff {
+  changed: boolean;
+  original_chars: number;
+  proposed_chars: number;
+  numbers_preserved: boolean;
+  original_numbers: string[];
+  proposed_numbers: string[];
+  unified_diff: string;
+}
+
+export interface AgentExecutionJob {
+  job_id: string;
+  run_id: string;
+  workflow_id: string;
+  filename: string;
+  revision: string;
+  task_kind: 'rewrite_object' | 'section_review' | 'custom_prompt';
+  object_id: string;
+  object_label: string;
+  section_group: string;
+  instruction: string;
+  preserve_numbers: boolean;
+  agent_id: string;
+  agent_name: string;
+  agent_kind: ExternalAgentKind;
+  model: string;
+  status: 'running' | 'completed' | 'handoff' | 'failed' | 'cancelled';
+  original_text: string;
+  proposed_text: string;
+  handoff_prompt?: string;
+  app_launched?: boolean;
+  stderr_excerpt: string;
+  error: string;
+  diff: AgentJobDiff | null;
+  applied: boolean;
+  applied_revision: string;
+  created_at: number;
+  started_at: number;
+  finished_at: number | null;
+  duration_ms: number;
+}
+
+export interface DocumentPreviewStatus {
+  available: boolean;
+  converter: string | null;
+  soffice_path?: string;
+  pdftoppm_available: boolean;
+  revision: string;
+  filename: string;
+  pdf_ready: boolean;
+  page_count: number;
+  cached?: boolean;
+  duration_ms?: number;
+}
+
+export function fetchExternalAgents(api: string, workflowId = '') {
+  const qs = workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : '';
+  return reportRequest<ExternalAgentsResponse>(`${api}/report-agents${qs}`);
+}
+
+export function saveExternalAgent(api: string, payload: Record<string, unknown>) {
+  return reportRequest<ExternalAgentsResponse & { agent: ExternalAgentProfile }>(`${api}/report-agents`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteExternalAgent(api: string, agentId: string) {
+  return reportRequest<ExternalAgentsResponse>(`${api}/report-agents/${encodeURIComponent(agentId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function setDefaultExternalAgent(api: string, agentId: string, workflowId = '') {
+  return reportRequest<ExternalAgentsResponse>(`${api}/report-agents/default`, {
+    method: 'POST',
+    body: JSON.stringify({ agent_id: agentId, workflow_id: workflowId }),
+  });
+}
+
+export function probeExternalAgent(api: string, agentId: string) {
+  return reportRequest<AgentProbeResult>(`${api}/report-agents/${encodeURIComponent(agentId)}/probe`, {
+    method: 'POST',
+  });
+}
+
+export function executeExternalAgentJob(
+  api: string,
+  runId: string,
+  payload: {
+    agent_id: string;
+    filename: string;
+    revision?: string;
+    task_kind: 'rewrite_object' | 'section_review' | 'custom_prompt';
+    object_id?: string;
+    section_group?: string;
+    instruction: string;
+    preserve_numbers?: boolean;
+    model_override?: string;
+    wait_seconds?: number;
+  },
+) {
+  return reportRequest<AgentExecutionJob>(`${api}/report-runs/${encodeURIComponent(runId)}/agent-execute`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAgentJob(api: string, jobId: string) {
+  return reportRequest<AgentExecutionJob>(`${api}/report-agent-jobs/${encodeURIComponent(jobId)}`);
+}
+
+export function listRunAgentJobs(api: string, runId: string) {
+  return reportRequest<{ items: AgentExecutionJob[] }>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/agent-jobs`,
+  );
+}
+
+export function cancelAgentJob(api: string, jobId: string) {
+  return reportRequest<AgentExecutionJob>(`${api}/report-agent-jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export function applyAgentJob(
+  api: string,
+  jobId: string,
+  payload: { revision?: string; override_text?: string; preserve_numbers?: boolean },
+) {
+  return reportRequest<{ job: AgentExecutionJob; revision: string; run: Period }>(
+    `${api}/report-agent-jobs/${encodeURIComponent(jobId)}/apply`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function fetchPreviewStatus(api: string, runId: string, filename: string) {
+  return reportRequest<DocumentPreviewStatus>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/editor/${encodeURIComponent(filename)}/preview-status`,
+  );
+}
+
+export function renderDocumentPreview(api: string, runId: string, filename: string, force = false) {
+  const qs = force ? '?force=true' : '';
+  return reportRequest<DocumentPreviewStatus>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/editor/${encodeURIComponent(filename)}/preview-render${qs}`,
+    { method: 'POST' },
+  );
+}
+
+export function openRunInEditor(api: string, runId: string) {
+  return reportRequest<Period>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/editor/open`,
+    { method: 'POST' },
+  );
 }

@@ -45,6 +45,47 @@ type IntelSearchScope = 'discovery' | 'hot' | 'research' | 'calendar';
 
 const INTEL_SEARCH_HISTORY_STORAGE_KEY = 'rwb.intel.searchHistory.v1';
 const INTEL_SEARCH_HISTORY_MAX = 8;
+const LOGIC_INTAKE_HANDOFF_KEY = 'rwb.logic.intake_handoff.v1';
+
+interface LogicIntakeHandoffPayload {
+  title: string;
+  text: string;
+  source_label?: string;
+  evidence_tier?: 'L0' | 'L1' | 'L2';
+  doc_date?: string;
+  target_symbol?: string;
+  target_theme_slug?: string;
+  origin_href?: string;
+}
+
+function normalizeLogicIntakeDate(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  const matched = s.match(/(\d{4}-\d{2}-\d{2})/);
+  return matched ? matched[1] : new Date().toISOString().slice(0, 10);
+}
+
+function handoffToLogicIntake(payload: LogicIntakeHandoffPayload): void {
+  if (typeof window === 'undefined') return;
+  const title = String(payload.title || '').trim();
+  const text = String(payload.text || title || '').trim();
+  const record = {
+    title,
+    text,
+    source_label: String(payload.source_label || '').trim() || undefined,
+    evidence_tier: payload.evidence_tier || 'L2',
+    doc_date: normalizeLogicIntakeDate(payload.doc_date),
+    target_symbol: String(payload.target_symbol || '').trim() || undefined,
+    ...(payload.target_theme_slug ? { target_theme_slug: payload.target_theme_slug } : {}),
+    origin_href: window.location.hash || '#/intel',
+  };
+  try {
+    window.sessionStorage.setItem(LOGIC_INTAKE_HANDOFF_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+  notifyToast(`已送入逻辑拆解：「${title.slice(0, 22) || '情报内容'}」`, { tone: 'info' });
+  window.location.hash = '#/frameworks?intake=1';
+}
 
 function readIntelSearchStore(): Partial<Record<IntelSearchScope, string[]>> {
   if (typeof window === 'undefined') return {};
@@ -466,6 +507,34 @@ function IntelDetailDrawer({
           {detail.kind === 'report' ? '研报阅读' : '事件与证据'}
         </strong>
         <div className="button-row">
+          <Button
+            variant="ghost"
+            size="sm"
+            data-logic-intake-handoff={detail.id}
+            onClick={() => {
+              const bodyParts = [
+                detail.summary,
+                detail.explanation,
+                detail.fullContentMarkdown,
+                ...(detail.articles || []).slice(0, 3).map((a) => a.content || a.originalContent || ''),
+              ]
+                .map((p) => String(p || '').trim())
+                .filter(Boolean);
+              handoffToLogicIntake({
+                title: detail.title,
+                text: bodyParts.join('\n\n') || detail.title,
+                source_label:
+                  detail.sourceLabel ||
+                  detail.metaTags?.[0] ||
+                  (detail.kind === 'report' ? '研报详情' : '事件情报'),
+                evidence_tier: 'L2',
+                doc_date: detail.timeLabel,
+              });
+            }}
+          >
+            <ShellIcon name="layers" />
+            <span>送入逻辑拆解</span>
+          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -3112,6 +3181,26 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                 原文 ↗
                               </a>
                             ) : null}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              data-logic-intake-handoff={op.id}
+                              onClick={() =>
+                                handoffToLogicIntake({
+                                  title: op.title,
+                                  text: [op.summary, op.title].filter(Boolean).join('\n\n'),
+                                  source_label:
+                                    [op.broker, op.author, op.kind_label].filter(Boolean).join(' · ') ||
+                                    '机构观点',
+                                  evidence_tier: 'L2',
+                                  doc_date: op.published_at || undefined,
+                                  target_symbol: op.stock_code || undefined,
+                                })
+                              }
+                            >
+                              <ShellIcon name="layers" />
+                              <span>送入逻辑拆解</span>
+                            </Button>
                             <button
                               type="button"
                               className="d-text-button is-accent"
@@ -3381,6 +3470,31 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         >
                           全文
                         </button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-logic-intake-handoff={item.id}
+                          onClick={() =>
+                            handoffToLogicIntake({
+                              title: item.title || item.name || '',
+                              text:
+                                [item.description, item.change, item.next, item.materials?.[0]?.note]
+                                  .map((p) => String(p || '').trim())
+                                  .filter(Boolean)
+                                  .join('\n\n') ||
+                                item.title ||
+                                item.name ||
+                                '',
+                              source_label: item.publisher || item.sourceChannel || '实时资讯',
+                              evidence_tier: 'L2',
+                              doc_date: item.publishedAtRaw || item.publishedAt || item.judgmentAsOf,
+                              target_symbol: item.assets?.[0],
+                            })
+                          }
+                        >
+                          <ShellIcon name="layers" />
+                          <span>送入逻辑拆解</span>
+                        </Button>
                         <button
                           type="button"
                           className="d-text-button is-accent"
@@ -3660,6 +3774,34 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   onClick={handleHarnessAnalyze}
                 >
                   {currentIsEnglish ? 'AI 翻译与解读' : 'AI 解读'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-logic-intake-handoff={current.id}
+                  onClick={() => {
+                    setReaderOpen(false);
+                    handoffToLogicIntake({
+                      title: current.title || current.name || '',
+                      text:
+                        [readerBodyRaw, current.next, current.counterPoints?.join('；')]
+                          .map((p) => String(p || '').trim())
+                          .filter(Boolean)
+                          .join('\n\n') ||
+                        current.title ||
+                        '',
+                      source_label: current.publisher || primaryMaterial?.publisher || '实时资讯',
+                      evidence_tier: 'L2',
+                      doc_date:
+                        current.publishedAtRaw ||
+                        current.publishedAt ||
+                        primaryMaterial?.publishedAt,
+                      target_symbol: currentExplicitAssets[0] || currentWlMatches[0]?.asset,
+                    });
+                  }}
+                >
+                  <ShellIcon name="layers" />
+                  <span>送入逻辑拆解</span>
                 </Button>
                 <a
                   className="button"
@@ -3969,6 +4111,32 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     }}
                   >
                     AI 解读 ›
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-logic-intake-handoff={selectedOpinion.id}
+                    onClick={() => {
+                      closeOpinionDetail();
+                      handoffToLogicIntake({
+                        title: activeTitle,
+                        text:
+                          [detail?.content, distinctSummary, detail?.qa]
+                            .map((p) => String(p || '').trim())
+                            .filter(Boolean)
+                            .join('\n\n') || activeTitle,
+                        source_label:
+                          [activeBroker, activeAuthor, selectedOpinion.kind_label]
+                            .filter(Boolean)
+                            .join(' · ') || '机构观点',
+                        evidence_tier: 'L2',
+                        doc_date: detail?.published_at || selectedOpinion.published_at || undefined,
+                        target_symbol: activeStockCode || undefined,
+                      });
+                    }}
+                  >
+                    <ShellIcon name="layers" />
+                    <span>送入逻辑拆解</span>
                   </Button>
                   {activeUrl ? (
                     <a
@@ -6634,6 +6802,35 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                                 >
                                   {tracked ? '★ 已追踪' : '☆ 追踪'}
                                 </button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  data-logic-intake-handoff={c.id}
+                                  onClick={() =>
+                                    handoffToLogicIntake({
+                                      title: c.title || c.name,
+                                      text:
+                                        [
+                                          c.thesis,
+                                          c.recentChange,
+                                          c.chainSteps.length ? `产业链：${c.chainSteps.join(' → ')}` : '',
+                                          ...c.divergences
+                                            .slice(0, 3)
+                                            .map((d) => `${d.thesis}${d.verify ? `（验证：${d.verify}）` : ''}`),
+                                        ]
+                                          .map((p) => String(p || '').trim())
+                                          .filter(Boolean)
+                                          .join('\n\n') || c.name,
+                                      source_label: '热点洞察主线',
+                                      evidence_tier: 'L2',
+                                      doc_date: c.market?.asOf,
+                                      target_symbol: c.beneficiaries[0]?.symbol,
+                                    })
+                                  }
+                                >
+                                  <ShellIcon name="layers" />
+                                  <span>送入逻辑拆解</span>
+                                </Button>
                                 <button
                                   type="button"
                                   className="rwb-hot-inline-act is-accent"
@@ -6935,6 +7132,37 @@ function HotWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     onClick={() => toggleTrackCluster(selectedCluster)}
                   >
                     {trackedMap[selectedCluster.id] ? '✓ 已追踪主线' : '+ 追踪主线'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-logic-intake-handoff={selectedCluster.id}
+                    onClick={() =>
+                      handoffToLogicIntake({
+                        title: selectedCluster.title || selectedCluster.name,
+                        text:
+                          [
+                            selectedCluster.thesis,
+                            selectedCluster.recentChange,
+                            selectedCluster.chainSteps.length
+                              ? `产业链：${selectedCluster.chainSteps.join(' → ')}`
+                              : '',
+                            ...selectedCluster.divergences
+                              .slice(0, 4)
+                              .map((d) => `${d.thesis}${d.verify ? `（验证：${d.verify}）` : ''}`),
+                          ]
+                            .map((p) => String(p || '').trim())
+                            .filter(Boolean)
+                            .join('\n\n') || selectedCluster.name,
+                        source_label: '热点洞察详情',
+                        evidence_tier: 'L2',
+                        doc_date: selectedCluster.market?.asOf,
+                        target_symbol: selectedCluster.beneficiaries[0]?.symbol,
+                      })
+                    }
+                  >
+                    <ShellIcon name="layers" />
+                    <span>送入逻辑拆解</span>
                   </Button>
                   <Button
                     variant="primary"
@@ -9146,7 +9374,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <option value="catalyst">催化剂</option>
               </Select>
             </label>
-            <a className="rwb-button" data-variant="secondary" href="#/assets?view=dossiers">
+            <a className="rwb-button" data-variant="secondary" href="#/frameworks/entities">
               管理研究档案与手动扫描
             </a>
           </div>
@@ -9164,7 +9392,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           ) : null}
           {(dossiers.signals || []).length ? (
             (dossiers.signals || []).map((sig) => {
-              const targetHref = `#/assets?view=dossiers&dossier=${encodeURIComponent(sig.dossierId)}`;
+              const targetHref = `#/frameworks/entities/${encodeURIComponent(sig.dossierId)}`;
               return (
                 <article key={sig.id} className="dossier-record">
                   <header>
@@ -9230,7 +9458,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </label>
             {dossiers.items.length ? (
               dossiers.items.map((item) => {
-                const href = `#/assets?view=dossiers&dossier=${encodeURIComponent(item.id)}`;
+                const href = `#/frameworks/entities/${encodeURIComponent(item.id)}`;
                 const active = item.id === dossiers.selectedId;
                 return (
                   <a
@@ -12001,6 +12229,41 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       <path d="M13.5 3.5H9.25A2.25 2.25 0 0 0 7 5.75v7.75a1.5 1.5 0 0 1 1.5-1.5h5V3.5z" />
                     </svg>
                     <span>深度研读</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="rwb-res-cta-btn"
+                    data-logic-intake-handoff={selectedDoc.id}
+                    onClick={() => {
+                      const detailSections = (activeDetail?.sections || [])
+                        .slice(0, 6)
+                        .map((s) => `${s.title}\n${s.text}`)
+                        .join('\n\n');
+                      handoffToLogicIntake({
+                        title: activeDetail?.title || selectedDoc.title,
+                        text:
+                          [
+                            activeDetail?.body,
+                            detailSections,
+                            selectedDoc.summary,
+                            selectedDoc.body_preview,
+                          ]
+                            .map((p) => String(p || '').trim())
+                            .filter(Boolean)
+                            .join('\n\n') || selectedDoc.title,
+                        source_label:
+                          [selectedDoc.broker || selectedDoc.source, selectedDoc.doc_type]
+                            .filter(Boolean)
+                            .join(' · ') || '研究洞察',
+                        evidence_tier: 'L2',
+                        doc_date: selectedDoc.published_at || undefined,
+                        target_symbol: selectedDoc.stock_code || undefined,
+                      });
+                    }}
+                  >
+                    <ShellIcon name="layers" />
+                    <span>送入逻辑拆解</span>
                   </Button>
                   <Button
                     variant="ghost"

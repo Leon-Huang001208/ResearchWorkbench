@@ -50,6 +50,8 @@ SOURCES = {
     "eastmoney_market": "东方财富公开市场行情",
     "global_indices": "全球指数公开行情",
     "cls": "财联社",
+    "cnstock_news": "中国证券网新闻",
+    "cnstock_flash": "中国证券网快讯",
     "zhiqiu_reports": "知丘研报",
     "zhiqiu_wechat": "知丘公众号",
     "zhiqiu_transcript": "知丘纪要",
@@ -202,6 +204,7 @@ CAPABILITY_PARAMETERS = {
         "board",
     },
     "search_news": {
+        "channel",
         "query",
         "entity",
         "limit",
@@ -405,6 +408,9 @@ class InternalCancel(BaseModel):
     call_id: str = Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_.:-]+$")
 
 
+CNSTOCK_SOURCES = {"cnstock_news": "news", "cnstock_flash": "flash"}
+
+
 class BusinessQuery(BaseModel):
     """Stable DSH-facing request; provider selection stays inside DataHub."""
 
@@ -439,6 +445,12 @@ class BusinessQuery(BaseModel):
                 raise ValueError("规范原始日线合同证券身份非法") from exc
         if self.quality == "allow_stale" and self.purpose != "display":
             raise ValueError("只有展示查询可以显式接受陈旧数据")
+        if (
+            self.capability == "search_news"
+            and "channel" in self.parameters
+            and self.source not in CNSTOCK_SOURCES
+        ):
+            raise ValueError("cnstock_source_required")
         if self.as_of is not None and self.as_of.tzinfo is None:
             raise ValueError("历史时点必须包含时区")
         if self.as_of is not None and self.as_of > datetime.now(UTC):

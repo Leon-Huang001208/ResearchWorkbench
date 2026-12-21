@@ -725,10 +725,9 @@ test('ReportsWorkspace.tsx implements borderless editorial hairline list, MCP gu
     assert.ok(src.includes(attr), `ReportsWorkspace.tsx must preserve ${attr}`);
   }
 
-  // Fallback states (!allowed, invalid, !detail) wrapped in .rwb-sticky-page-head + borderless StateView
+  // Fallback states (!allowed, invalid, !detail) live inside unified ReportNavShell with borderless StateView
   const workspaceFn = src.slice(src.indexOf('export function ReportsWorkspace('));
-  const stickyCount = (workspaceFn.match(/className="rwb-sticky-page-head(?:\s|")/g) || []).length;
-  assert.equal(stickyCount, 4, 'ReportsWorkspace must wrap all 3 fallback views and detail header in .rwb-sticky-page-head');
+  assert.ok(workspaceFn.includes('<ReportNavShell'), 'ReportsWorkspace wraps non-editor views in ReportNavShell');
   assert.match(workspaceFn, /<StateView[\s\S]*?variant="empty"[\s\S]*?暂无报告工作流管理权限/);
   assert.match(workspaceFn, /<StateView[\s\S]*?variant="empty"[\s\S]*?报告地址无效/);
   assert.match(workspaceFn, /<StateView[\s\S]*?variant="empty"[\s\S]*?报告项目不存在或不可访问/);
@@ -945,7 +944,8 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
       }),
     });
     await flush();
-    assert.ok(host.querySelector('[aria-label="报告工作台"]'));
+    assert.ok(host.querySelector('[aria-label="研报工作空间"]'));
+    assert.ok(host.querySelector('[aria-label="报告导航"]'));
     assert.ok(host.querySelector('[aria-label="搜索报告和期次"]'));
     wb.paint({
       ...baseShell('reports', '#/reports?view=workflows'),
@@ -962,10 +962,11 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
       }),
     });
     await flush();
-    assert.ok(host.querySelector('.rwb-rep-studio'));
-    assert.ok(host.querySelector('.rwb-rep-rail-list'));
-    assert.equal(host.querySelectorAll('.rwb-rep-rail-item').length, 2);
-    assert.ok(host.querySelector('[data-create-report-workflow]'));
+    assert.ok(host.querySelector('.rwb-rn-shell'));
+    assert.ok(host.querySelector('.rwb-rn-sidebar'));
+    assert.ok(host.textContent.includes('ETF周报'));
+    assert.ok(host.textContent.includes('宏观月报'));
+    assert.ok(host.querySelector('[data-report-nav-create]'));
 
     wb.paint({
       ...baseShell('reports', '#/reports/huaan-etf-weekly?tab=configuration'),
@@ -1002,10 +1003,9 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
       }),
     });
     await flush();
-    assert.ok(host.querySelector('[data-report-workspace] .rwb-sticky-page-head'));
+    assert.ok(host.querySelector('[data-report-workspace] .rwb-rn-shell'));
     assert.ok(host.querySelector('[data-report-workspace] .rwb-state[data-variant="empty"]'));
-    const backToWorkflows = '[data-report-workspace] a[href="#/reports?view=workflows"]';
-    assert.equal(host.querySelectorAll(backToWorkflows).length, 2);
+    assert.ok(host.textContent.includes('返回全部报告'));
 
     wb.paint({
       ...baseShell('reports', '#/reports/a/b'),
@@ -1016,7 +1016,8 @@ test('compiled shell-dist renders SimulationWorkspace, ThesisSandboxPanel (inclu
       }),
     });
     await flush();
-    assert.equal(host.querySelectorAll(backToWorkflows).length, 1);
+    assert.ok(host.querySelector('[data-report-workspace] .rwb-state[data-variant="empty"]'));
+    assert.ok(host.textContent.includes('返回全部报告'));
   } finally {
     env.restore();
   }

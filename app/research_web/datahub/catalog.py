@@ -6,13 +6,16 @@ import importlib.metadata as importlib_metadata
 import os
 from datetime import datetime
 from importlib.util import find_spec
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .adjustment_contract import SERIES
-from .contracts import DataCapabilityId
+from .contracts import CNSTOCK_SOURCES, DataCapabilityId
 from .external_sources import catalog_entries
+
+CNSTOCK_ARCHIVE = Path("/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3")
 
 IntegrationState = Literal["ready", "blocked_config", "blocked_dependency", "disabled", "error"]
 HealthState = Literal["untested", "checking", "healthy", "degraded", "unavailable"]
@@ -305,7 +308,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         [],
         ["中国市场资讯"],
         "free",
-        "当前仅财联社电报完成 DataHub 适配。",
+        "财联社公开电报。",
     ),
     (
         "cnstock_flash",
@@ -317,7 +320,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         [],
         ["中国市场资讯"],
         "free",
-        "正式 Connector 存在，尚未迁入按需 DataHub。",
+        "显式选源读取 Market Pulse 本地归档，非实时，无需登录。",
     ),
     (
         "cnstock_news",
@@ -329,7 +332,7 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         [],
         ["中国市场资讯"],
         "free",
-        "正式 Connector 存在，尚未迁入按需 DataHub。",
+        "显式选源读取 Market Pulse 本地归档，非实时，无需登录。",
     ),
     (
         "zhiqiu_reports",
@@ -947,6 +950,7 @@ INTEGRATED = {
     "eastmoney_market",
     "global_indices",
     "cls",
+    *CNSTOCK_SOURCES,
     "tinysoft",
     "akshare",
     "mysql",
@@ -1003,6 +1007,7 @@ IMPLEMENTED_BINDINGS = {
     ("global_indices", "market_bars"),
     ("eastmoney_fund", "fund_data"),
     ("cls", "search_news"),
+    *((sid, "search_news") for sid in CNSTOCK_SOURCES),
     ("mysql", "quant_factor_data"),
     ("gsdatabase", "quant_factor_data"),
     ("tushare", "search_assets"),
@@ -1128,6 +1133,10 @@ def _configured(auth: str, keys: list[str], environ: dict[str, str]) -> bool:
 
 
 def _dependency_status(source_id: str, dependencies: list[str]) -> tuple[bool, str | None]:
+    if source_id in CNSTOCK_SOURCES:
+        if not CNSTOCK_ARCHIVE.is_file() or not os.access(CNSTOCK_ARCHIVE, os.R_OK):
+            return False, "cnstock_archive_unavailable"
+        return True, None
     if not dependencies:
         return True, None
     if source_id in {"wind", "tinysoft", "ifind", "akshare", "mysql", "baostock"}:

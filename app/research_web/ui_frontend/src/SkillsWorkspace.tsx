@@ -18,7 +18,6 @@ import {
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
-import { HarnessOnboardingPanel, formatCompactRelative } from './AccountHistoryWorkspace';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { sanitizeHref } from './workspace-utils';
 import type {
@@ -27,7 +26,6 @@ import type {
   DataCatalogCapabilityCard,
   DataCatalogSourceCard,
   MCPServerDialogModel,
-  MCPTokensListResponse,
   SkillsKindFilter,
   SkillsViewFilter,
   SkillsWorkspaceProps,
@@ -100,25 +98,6 @@ function primaryKind(kind: SkillsKindFilter): 'skill' | 'connector' | 'plugin' {
   if (kind === 'method' || kind === 'workflow') return 'skill';
   if (kind === 'tool' || kind === 'data') return 'connector';
   return kind === 'connector' || kind === 'plugin' ? kind : 'skill';
-}
-
-function readSkillsBasePath(): string {
-  const fromGlobal = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__;
-  if (typeof fromGlobal === 'string' && /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(fromGlobal)) {
-    return fromGlobal;
-  }
-  const meta =
-    typeof document !== 'undefined'
-      ? document.querySelector('meta[name="rwb-base-path"]')?.getAttribute('content') || ''
-      : '';
-  return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(meta) ? meta : '';
-}
-
-function withSkillsBase(path: string): string {
-  const base = readSkillsBasePath();
-  if (!base || !path.startsWith('/') || path.startsWith('//')) return path;
-  if (path === base || path.startsWith(`${base}/`)) return path;
-  return `${base}${path}`;
 }
 
 function toTone(tone: WorkspaceNoticeTone): Tone {
@@ -341,20 +320,19 @@ interface DataDomainMeta {
   id: string;
   name: string;
   division: 'assets' | 'research';
-  icon: string;
 }
 
 const DATAHUB_DOMAINS_CATALOG: DataDomainMeta[] = [
-  { id: 'stock_data', name: '股票数据', division: 'assets', icon: 'candles' },
-  { id: 'fund_data', name: '基金数据', division: 'assets', icon: 'chart' },
-  { id: 'index_data', name: '指数与板块', division: 'assets', icon: 'activity' },
-  { id: 'bond_data', name: '债券数据', division: 'assets', icon: 'book' },
-  { id: 'financial_docs', name: '公告、资讯与研报', division: 'research', icon: 'newspaper' },
-  { id: 'economic_data', name: '宏观与配置数据', division: 'research', icon: 'globe' },
-  { id: 'analytics_data', name: '通用结构化取数', division: 'research', icon: 'database' },
-  { id: 'derivatives_data', name: '衍生品与大宗商品', division: 'assets', icon: 'layers' },
-  { id: 'industry_alt_data', name: '产业链与另类数据', division: 'research', icon: 'radar' },
-  { id: 'quant_factor_data', name: '量化因子与风险模型', division: 'research', icon: 'database' },
+  { id: 'stock_data', name: '股票数据', division: 'assets' },
+  { id: 'fund_data', name: '基金数据', division: 'assets' },
+  { id: 'index_data', name: '指数与板块', division: 'assets' },
+  { id: 'bond_data', name: '债券数据', division: 'assets' },
+  { id: 'financial_docs', name: '公告、资讯与研报', division: 'research' },
+  { id: 'economic_data', name: '宏观与配置数据', division: 'research' },
+  { id: 'analytics_data', name: '通用结构化取数', division: 'research' },
+  { id: 'derivatives_data', name: '衍生品与大宗商品', division: 'assets' },
+  { id: 'industry_alt_data', name: '产业链与另类数据', division: 'research' },
+  { id: 'quant_factor_data', name: '量化因子与风险模型', division: 'research' },
 ];
 
 const DATAHUB_DOMAIN_BY_ID = new Map(DATAHUB_DOMAINS_CATALOG.map((d) => [d.id, d]));
@@ -3303,97 +3281,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       ? props.filters.group
       : 'all';
   const [selectedInstituteGroup, setSelectedInstituteGroup] = useState<string>(initialInstituteGroup);
-  const currentAccount = (
-    globalThis as {
-      __RWB_ACCOUNT__?: {
-        username?: string;
-        role?: string;
-        primary?: boolean;
-        permissions?: { allow_mcp_harness?: boolean };
-      };
-    }
-  ).__RWB_ACCOUNT__;
-  const isMultiuserSession = Boolean(currentAccount);
-  const [harnessModalOpen, setHarnessModalOpen] = useState(false);
-  const [harnessStatus, setHarnessStatus] = useState<{
-    loaded: boolean;
-    allowed: boolean;
-    endpointUrl: string;
-    lastConnectedAt: number | null;
-    lastClientHint: string | null;
-  }>(() => ({
-    loaded: false,
-    allowed: currentAccount?.permissions?.allow_mcp_harness ?? true,
-    endpointUrl: '',
-    lastConnectedAt: null,
-    lastClientHint: null,
-  }));
-  const harnessAbortRef = useRef<AbortController | null>(null);
-  const harnessReqGenRef = useRef(0);
-
-  const loadHarnessStatus = useCallback(async () => {
-    if (!isMultiuserSession || typeof fetch !== 'function') return;
-    harnessAbortRef.current?.abort();
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    harnessAbortRef.current = controller;
-    const reqGen = ++harnessReqGenRef.current;
-    try {
-      const res = await fetch(withSkillsBase('/api/server/me/mcp-tokens'), {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (reqGen !== harnessReqGenRef.current || controller?.signal.aborted) return;
-      if (!res.ok) return;
-      const data = (await res.json().catch(() => null)) as MCPTokensListResponse | null;
-      if (reqGen !== harnessReqGenRef.current || controller?.signal.aborted || !data) return;
-      setHarnessStatus({
-        loaded: true,
-        allowed: typeof data.allowed === 'boolean' ? data.allowed : (currentAccount?.permissions?.allow_mcp_harness ?? true),
-        endpointUrl: typeof data.endpoint_url === 'string' ? data.endpoint_url : '',
-        lastConnectedAt:
-          typeof data.last_connected_at === 'number' && Number.isFinite(data.last_connected_at)
-            ? data.last_connected_at
-            : null,
-        lastClientHint:
-          typeof data.last_client_hint === 'string' && data.last_client_hint.trim()
-            ? data.last_client_hint.trim()
-            : null,
-      });
-    } catch {
-      /* silent fallback */
-    } finally {
-      if (reqGen === harnessReqGenRef.current) {
-        harnessAbortRef.current = null;
-      }
-    }
-  }, [isMultiuserSession, currentAccount?.permissions?.allow_mcp_harness]);
-
-  useEffect(() => {
-    if (isMultiuserSession) {
-      void loadHarnessStatus();
-    }
-    return () => {
-      harnessAbortRef.current?.abort();
-      harnessAbortRef.current = null;
-      harnessReqGenRef.current += 1;
-    };
-  }, [isMultiuserSession, loadHarnessStatus]);
-
-  useEffect(() => {
-    if (harnessModalOpen && isMultiuserSession) {
-      void loadHarnessStatus();
-    }
-  }, [harnessModalOpen, isMultiuserSession, loadHarnessStatus]);
-
-  const allowHarness = harnessStatus.loaded
-    ? harnessStatus.allowed
-    : (currentAccount?.permissions?.allow_mcp_harness ?? true);
-  const defaultHarnessEndpoint =
-    typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}${readSkillsBasePath()}/mcp/harness`
-      : '/mcp/harness';
-
   useEffect(() => {
     const synced =
       props.filters.group && INSTITUTE_GROUP_BY_ID.has(props.filters.group)
@@ -4663,7 +4550,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
               </header>
             </div>
             <div className="rwb-sp-plugins-host" data-settings-plugins-group="">
-              <PluginsSettingsTab currentAccount={currentAccount || null} />
+              <PluginsSettingsTab currentAccount={null} />
             </div>
           </div>
         ) : showConnectorInventory ? (() => {
@@ -4885,9 +4772,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="grid" />
-                        </span>
                         <span className="rwb-skills-rail-label">全部数据接口</span>
                       </span>
                       <span className="rwb-skills-rail-count">{queryMatchedDataTools.length}</span>
@@ -4903,9 +4787,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="slidersHorizontal" />
-                        </span>
                         <span className="rwb-skills-rail-label">待配置接口</span>
                       </span>
                       <span className="rwb-skills-rail-count">{pendingDataToolCount}</span>
@@ -4934,9 +4815,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               }}
                             >
                               <span className="rwb-skills-rail-item-main">
-                                <span className="rwb-skills-rail-icon" aria-hidden="true">
-                                  <ShellIcon name={dom.icon} />
-                                </span>
                                 <span className="rwb-skills-rail-label">{dom.name}</span>
                               </span>
                               <span className="rwb-skills-rail-count">{count}</span>
@@ -4961,9 +4839,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       }}
                     >
                       <span className="rwb-skills-rail-item-main">
-                        <span className="rwb-skills-rail-icon" aria-hidden="true">
-                          <ShellIcon name="plug" />
-                        </span>
                         <span className="rwb-skills-rail-label">MCP 连接器</span>
                       </span>
                       <span className="rwb-skills-rail-count">{installedMcp.length}</span>
@@ -5130,9 +5005,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                               <section key={dom.id} className="rwb-skills-group-block">
                                 <header className="rwb-skills-group-head">
                                   <div className="rwb-skills-group-title">
-                                    <span className="rwb-skills-group-icon" aria-hidden="true">
-                                      <ShellIcon name={dom.icon} />
-                                    </span>
                                     <h2>{dom.name}</h2>
                                   </div>
                                   <span className="rwb-skills-group-count">{items.length}</span>
@@ -5147,9 +5019,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                             <section className="rwb-skills-group-block">
                               <header className="rwb-skills-group-head">
                                 <div className="rwb-skills-group-title">
-                                  <span className="rwb-skills-group-icon" aria-hidden="true">
-                                    <ShellIcon name="plug" />
-                                  </span>
                                   <h2>外部 MCP 工具</h2>
                                 </div>
                                 <span className="rwb-skills-group-count">{filteredExternalMcpTools.length}</span>
@@ -5366,6 +5235,28 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       </div>
                     );
                   })}
+
+                  <div className="rwb-skills-rail-foot">
+                    <button
+                      type="button"
+                      className="rwb-skills-rail-item rwb-skills-rail-import"
+                      data-cap-import=""
+                      disabled={props.busy}
+                      onClick={() => {
+                        setImportModalError('');
+                        setImportDragActive(false);
+                        setImportClosing(false);
+                        setImportModalOpen(true);
+                      }}
+                    >
+                      <span className="rwb-skills-rail-item-main">
+                        <span className="rwb-skills-rail-icon" aria-hidden="true">
+                          <ShellIcon name="download" />
+                        </span>
+                        <span className="rwb-skills-rail-label">导入技能</span>
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </aside>
 
@@ -5430,44 +5321,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                         </div>
 
                         <div className="rwb-skills-hero-actions">
-                          {isMultiuserSession ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="rwb-skills-harness-btn"
-                              data-harness-onboarding-trigger=""
-                              data-tooltip={
-                                !allowHarness
-                                  ? '管理员已关闭外部 Harness / MCP 接入'
-                                  : harnessStatus.lastConnectedAt
-                                    ? `Harness MCP 已接入 · 最近 ${formatCompactRelative(harnessStatus.lastConnectedAt)}`
-                                    : '接入外部 Agent（Claude Code / Codex / Cursor）'
-                              }
-                              onClick={() => setHarnessModalOpen(true)}
-                            >
-                              <span
-                                className={`rwb-skills-harness-dot${allowHarness && harnessStatus.lastConnectedAt ? ' is-online' : ''}`}
-                                aria-hidden="true"
-                              />
-                              <span>{allowHarness ? '接入外部 Agent' : 'Harness 已禁用'}</span>
-                            </Button>
-                          ) : null}
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            className="rwb-skills-btn-primary"
-                            data-cap-import=""
-                            disabled={props.busy}
-                            onClick={() => {
-                              setImportModalError('');
-                              setImportDragActive(false);
-                              setImportClosing(false);
-                              setImportModalOpen(true);
-                            }}
-                          >
-                            <ShellIcon name="download" />
-                            <span>导入技能</span>
-                          </Button>
                           <input
                             ref={fileInputRef}
                             id="cap-import-file"
@@ -7161,28 +7014,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       ) : null}
 
       {showConnectorMarket ? <MCPMarketSection key="skills-connector-market" props={props} /> : null}
-
-      <GlassModal
-        title="接入外部 Harness Agent"
-        open={harnessModalOpen}
-        size="md"
-        onClose={() => setHarnessModalOpen(false)}
-        footer={
-          <div className="rwb-action-row">
-            <Button size="sm" variant="ghost" onClick={() => setHarnessModalOpen(false)}>
-              关闭
-            </Button>
-          </div>
-        }
-      >
-        <HarnessOnboardingPanel
-          allowed={allowHarness}
-          endpointUrl={harnessStatus.endpointUrl || defaultHarnessEndpoint}
-          lastConnectedAt={harnessStatus.lastConnectedAt}
-          lastClientHint={harnessStatus.lastClientHint}
-          showTokenLink
-        />
-      </GlassModal>
 
       {formOverlay}
     </section>

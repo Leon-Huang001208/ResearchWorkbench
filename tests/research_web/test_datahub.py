@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import json
 import os
+import sqlite3
 import threading
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -22,7 +23,10 @@ def test_datahub_module_exists():
 
 
 @pytest.fixture
-def hub_module():
+def hub_module(monkeypatch, tmp_path):
+    from app.research_web.datahub import catalog
+
+    monkeypatch.setattr(catalog, "CNSTOCK_ARCHIVE", tmp_path / "archive.db")
     path = Path(__file__).parents[2] / "app/research_web/datahub/__init__.py"
     assert path.exists(), "DataHub implementation missing"
     return importlib.import_module("app.research_web.datahub")
@@ -1265,3 +1269,127 @@ async def test_old_akshare_semantics_digest_blocks_receipt_and_refreshes_new_cal
     assert (await hub.query(sid, "fresh", q))["cache_hit"] is False
     assert len(calls) == 1
     await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_cnstock_archive_snapshot(hub_module, tmp_path):
+    from app.research_web.datahub import bridge_client, catalog, providers
+    from app.research_web.datahub.broker import resolve
+    from app.research_web.datahub.task_contracts import business_query
+    from scripts.rwb_data_bridge import LocalExecutor
+
+    db = sqlite3.connect(catalog.CNSTOCK_ARCHIVE)
+    try:
+        db.executescript("""
+            CREATE TABLE sources_registry(source_id,status,last_ok_at,updated_at);
+            INSERT INTO sources_registry VALUES('cnstock_depth','error',NULL,NULL);
+            CREATE TABLE kol_posts(platform,kol_id,url_hash,title,url,ingested_at,body_coverage,published_at,content_md);
+        """)
+        for i, channel in enumerate(("公司", "快讯", "盯盘", "快讯·公司", "公司快讯")):
+            url = f"https://www.cnstock.com/commonDetail/{i}"
+            db.execute(
+                "INSERT INTO kol_posts VALUES('cnstock','direct_cnstock',?,'公司动态',?,'2026-12-20T16:01:00Z','full',?,?)",
+                (
+                    str(i),
+                    url,
+                    "刚刚" if not i else "2026-12-19T08:00:00Z",
+                    f"# 公司动态\n\n- 频道：上海证券报·{channel}\n- 链接：{url}\n\n浦发银行 600000",
+                ),
+            )
+        db.commit()
+    finally:
+        db.close()
+    before = catalog.CNSTOCK_ARCHIVE.read_bytes()
+    hub, _, sid = make_hub(hub_module, tmp_path, lambda _: pytest.fail("unexpected network"))
+
+    def news(source, **kwargs):
+        return business_query(
+            "get_financial_news", dict(request_id="news", source=source, **kwargs)
+        )[1]
+
+    try:
+        assert resolve(news("auto")).provider_id == "cls"
+        q = news(
+            "cnstock_news",
+            asset="600000.SH",
+            query="浦发",
+            channel="公司",
+            start_date="20261221",
+            end_date="2026-12-21",
+        )
+        assert not q.allow_fallback and q.source == "cnstock_news"
+        executor = LocalExecutor(
+            mode="rwb", data_home=tmp_path / "data", rwb_home=tmp_path / "bridge"
+        )
+        payload = await asyncio.to_thread(executor.execute, q.model_dump(mode="json"))
+        decoded = bridge_client._decode_result(payload, q)
+        assert decoded.status == "snapshot" and decoded.rows[0]["source"] == q.source
+        assert decoded.metadata["via_local_data_bridge"]
+        assert decoded.metadata["collector_status"] == "error"
+        with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
+            bridge_client._decode_result(payload, news("cnstock_flash"))
+        for invalid in (
+            {"rows": []},
+            {"rows": [*payload["rows"], {"source": "cnstock_flash"}]},
+            {"provider_id": "cls"},
+        ):
+            with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
+                bridge_client._decode_result({**payload, **invalid}, q)
+        result = await hub.execute_tool(
+            sid,
+            "archive",
+            "get_financial_news",
+            {
+                "source": "cnstock_news",
+                "asset": "600000.SH",
+                "query": "浦发",
+                "channel": "公司",
+                "start_date": "20261221",
+                "end_date": "2026-12-21",
+            },
+        )
+        assert (
+            result["status"] == "snapshot"
+            and result["provider_metadata"]["collector_status"] == "error"
+        )
+        rows = hub.rows(sid, result["dataset_id"])["items"]
+        assert len(rows) == 1 and rows[0]["content"] == "浦发银行 600000"
+        assert rows[0]["published_at"] is None and rows[0]["date_basis"] == "ingested_at"
+        assert rows[0]["publication_label"] == "刚刚"
+        assert (await hub.run_probe("cnstock_news", "local-probe"))["health"] == "degraded"
+        flash = await hub.query(sid, "flash", news("cnstock_flash", end_date="20261219"))
+        assert {r["channel"] for r in flash["sample"]} == {"快讯", "盯盘", "快讯·公司"}
+        empty = await hub.query(sid, "none", news("cnstock_flash", query="%' OR 1=1 --"))
+        assert empty["status"] == "empty" and empty["data_success"] and not empty["sample"]
+        assert catalog.CNSTOCK_ARCHIVE.read_bytes() == before
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_cnstock_missing_archive_and_bridge(hub_module, monkeypatch):
+    from app.research_web import tenant_policy
+    from app.research_web.datahub import bridge_client, catalog, providers
+    from app.research_web.datahub.broker import resolve
+    from app.research_web.datahub.task_contracts import business_query
+
+    q = hub_module.BusinessQuery(
+        capability="search_news", source="cnstock_news", allow_fallback=True
+    )
+    with pytest.raises(StoreError):
+        resolve(q)
+    assert (await providers.fetch(q)).status == "failed"
+    assert not catalog.CNSTOCK_ARCHIVE.exists()
+    with pytest.raises(ValueError, match="cnstock_negative_only_unsupported"):
+        business_query(
+            "get_financial_news",
+            {"request_id": "bad", "source": "cnstock_news", "negative_only": True},
+        )
+
+    async def bridge(query):
+        assert query == q
+        return providers.Result(status="empty")
+
+    monkeypatch.setattr(tenant_policy, "local_data_bridge_required", lambda: True)
+    monkeypatch.setattr(bridge_client, "bridge_execute", bridge)
+    assert (await providers.fetch(q)).status == "empty"
