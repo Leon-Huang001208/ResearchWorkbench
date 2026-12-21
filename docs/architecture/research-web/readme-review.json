@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Avoid false holiday-gap misses for HK/US multi-year bars in LocalDataReader when trading_calendar only holds CN dates; root README unchanged.",
-  "reason": "Localized read-through fix in app/research_web/local_store/reader.py without altering public APIs, dependencies, installation contracts, or runtime topology."
+  "summary": "统一报告工作台、编辑器、模板与外部 Agent 协作入口，并补充报告运行与文档预览路由，根 README 无需更新。",
+  "reason": "本候选仅扩展 app/research_web 内既有 Research Web 报告工作区与报告 run 工作流，复用现有同源会话、安装入口、运行目录和鉴权边界，不改变根 README 所述产品入口、安装合同或部署拓扑。"
 }
