@@ -6154,7 +6154,7 @@ def build_index_diagnosis_card(
         if is_weak and erp_val >= 4.5:
             advice = (
                 f"估值性价比偏高（ERP {erp_val:+.1f}%），但趋势仍弱于牛熊线，"
-                f"待放量收复 20 日线再右侧介入"
+                f"待收复 20 日线再右侧介入"
             )
         elif (not is_weak) and pe_v is not None and pe_v >= 35.0 and erp_val < 2.0:
             advice = f"趋势偏强但估值偏高（PE {pe_v:.1f}x），顺势跟踪不追高，严守 20 日均线"
