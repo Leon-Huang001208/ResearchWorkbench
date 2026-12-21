@@ -813,3 +813,5 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 > **2026-12-13（Track C Phase C1）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_research_wiki_v2.py`（`FULL_CI_SELECTORS` 314 → 315），`scripts/ci_scope.py` 补充 `llm_wiki/`、`research_skills/`、`pdf_batch_intake.py` 与 `tests/unit/test_pdf_batch_intake.py` 映射，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 
 > **2026-12-13（V2 Track D M5+M6）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_v2_track_d_skills_mcp_and_ops.py`（`FULL_CI_SELECTORS` 318 → 319），`scripts/ci_scope.py` 补充量化/框架/运维模块映射，全部新增单测支持 `RWB_RESEARCH_LAKE_ROOT=/dev/null/no-workdisk` 离线秒跑，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
+
+> **2026-12-21（研报文档工作室、开放外部 Agent 与 PDF 预览）：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（12.0s）与 `scripts/ci_scope.py` 登记 `tests/research_web/test_report_external_agents_and_preview.py`（`FULL_CI_SELECTORS` 324 → 325），不新增 job、runner、依赖或超时。**

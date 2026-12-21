@@ -1216,3 +1216,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-18-tushare-tavily-bocha: `SettingsWorkbench.tsx` 新增 `bocha`（博查搜索，`app/research_web/ui/icons/sources/bocha.svg` 图标，经 `/static/icons/sources/bocha.svg` 提供）凭据与元信息，将 `tavily` / `bocha` 明确标注为「联网搜索」，并在前端隐藏已停服的 `bing` 与重复占位的旧 `ifind`（保留已配置历史凭据清理入口），清零「规划中数据源」。 -->
 
 <!-- sync-note 2026-12-19-overseas-f5-f9-unit-freshness: 海外标的（`.HK`/`.US`）在 F5 右栏（`asset-wind-rail.mjs`、`AssetWindRail.tsx`、`shell-bridge.mjs`、`AssetWorkspace.tsx`）与 F9 回退视图（`asset-f9-view.mjs`）统一展示来源原值（千分位）并附带「来源原值，金额单位待核」提示及 `data-tooltip`，不再按基础货币「亿/万」换算；F9 季度明细（`asset-f9-model.ts`、`AssetF9View.tsx`）新增同来源年/季截止日对比提示，季报最新日期早于同源年报时通过 `StatusBanner` 明确提示来源范围差异而不推定发行人未披露。 -->
+
+<!-- sync-note 2026-12-21-reports-studio: 研报模块统一采用左树导航 `ReportNavShell.tsx`（含 H-1a 边栏收折）与居中纸面三栏文档工作室 `ReportEditor.tsx`；全部有效报告期次支持直达文档工作室（含 `.docx/.pptx/.xlsx/.md` 与模板/大纲回退）、行内排版、LibreOffice 分页 PDF 预览及右侧可插拔外部 Agent 助手。 -->

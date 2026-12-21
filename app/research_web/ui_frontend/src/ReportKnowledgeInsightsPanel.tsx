@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Badge,
   Button,
-  SegmentedControl,
-  Select,
   StatusBanner,
+  Tabs,
+  TightSelect,
   ToggleSwitch,
   notifyToast,
 } from './components';
@@ -252,8 +252,15 @@ export function RunKnowledgeIngestSection({
   );
 }
 
-export function ReportLibraryInsightsSection() {
-  const [tab, setTab] = useState<'search' | 'viewpoints'>('search');
+export function ReportLibraryInsightsSection({
+  mode,
+  projectNames,
+}: {
+  mode?: 'search' | 'viewpoints';
+  projectNames?: Map<string, string>;
+} = {}) {
+  const [innerTab, setInnerTab] = useState<'search' | 'viewpoints'>(mode || 'search');
+  const tab = mode || innerTab;
   const [query, setQuery] = useState('');
   const [space, setSpace] = useState('all');
   const [symbol, setSymbol] = useState('');
@@ -359,61 +366,64 @@ export function ReportLibraryInsightsSection() {
   }
 
   return (
-    <section className="rwb-rep-subblock rwb-stack-sm" data-report-library-insights="">
-      <header className="rwb-rep-pane-head">
-        <h3>统一报告库、知识库检索与跨期观点验证</h3>
-        <SegmentedControl
-          label="报告库与观点视图"
-          hideLegend
-          size="sm"
-          value={tab}
-          onChange={(v) => setTab(v as 'search' | 'viewpoints')}
-          options={[
-            { value: 'search', label: '多维报告库检索' },
-            { value: 'viewpoints', label: '观点验证与最早溯源' },
-          ]}
-        />
-      </header>
+    <section className="rwb-rd-insights rwb-stack-sm" data-report-library-insights="">
+      {!mode && (
+        <header className="rwb-rd-bar">
+          <Tabs
+            label="报告库与观点视图"
+            gliding
+            value={tab}
+            onChange={(v) => setInnerTab(v as 'search' | 'viewpoints')}
+            items={[
+              { value: 'search', label: '知识库多维检索' },
+              { value: 'viewpoints', label: '跨期观点与溯源' },
+            ]}
+          />
+        </header>
+      )}
       {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
 
       {tab === 'search' ? (
         <div className="rwb-stack-sm">
-          <div className="rwb-action-row">
+          <div className="rwb-rd-insights-filters">
             <input
-              className="rwb-input"
+              type="search"
+              className="rwb-rd-search-input"
               aria-label="报告库关键词"
-              placeholder="自然语言或关键词检索（标题/正文/观点）"
+              placeholder="检索标题、正文或观点…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <Select
-              aria-label="空间范围"
+            <TightSelect
+              name="library_space"
+              label="空间范围"
               value={space}
-              onChange={(e) => setSpace(e.target.value)}
-            >
-              <option value="all">全部空间</option>
-              <option value="personal">个人空间</option>
-              <option value="team">团队空间</option>
-              <option value="project">项目空间</option>
-            </Select>
+              options={[
+                ['all', '全部空间'],
+                ['personal', '个人空间'],
+                ['team', '团队空间'],
+                ['project', '项目空间'],
+              ]}
+              onChange={setSpace}
+            />
             <input
-              className="rwb-input"
+              className="rwb-rd-search-input"
               aria-label="标的筛选"
               placeholder="标的（如 510300.SH）"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value)}
             />
             <input
-              className="rwb-input"
+              className="rwb-rd-search-input"
               aria-label="行业筛选"
-              placeholder="行业/主题"
+              placeholder="行业 / 主题"
               value={sector}
               onChange={(e) => setSector(e.target.value)}
             />
             <input
-              className="rwb-input"
+              className="rwb-rd-search-input"
               aria-label="按主体权限过滤"
-              placeholder="校验主体（可选）"
+              placeholder="主体（可选）"
               value={principalId}
               onChange={(e) => setPrincipalId(e.target.value)}
             />
@@ -422,21 +432,24 @@ export function ReportLibraryInsightsSection() {
             </Button>
           </div>
           {searchData?.items.length ? (
-            <div className="rwb-stack-xs">
+            <div className="rwb-rd-list-wrap">
               {searchData.items.map((item) => (
-                <div key={item.run_id} className="rwb-list-row rwb-report-hairline-row">
-                  <div className="rwb-stack-xs">
-                    <strong>
-                      {item.workflow_name} · {item.period || item.run_id.slice(0, 8)}{' '}
-                      <Badge tone={item.kb_ingested ? 'success' : 'neutral'}>
-                        {item.kb_ingested ? `已入库 · ${item.viewpoint_count} 观点` : '未入库'}
-                      </Badge>
+                <div key={item.run_id} className="rwb-rd-kb-row">
+                  <div className="rwb-rd-kb-main">
+                    <strong className="rwb-rd-kb-title">
+                      {projectNames?.get(item.workflow_id) || item.workflow_name}
                     </strong>
-                    <span className="rwb-muted-sm">
-                      空间：{item.space_type} · 标的：{item.symbols.join('、') || '—'} · 文件：
-                      {item.artifacts.join('、') || '—'}
+                    <span className="rwb-rd-cell-period">
+                      {item.period || item.run_id.slice(0, 8)}
                     </span>
+                    <Badge size="sm" tone={item.kb_ingested ? 'success' : 'neutral'}>
+                      {item.kb_ingested ? `已入库 · ${item.viewpoint_count} 观点` : '未入库'}
+                    </Badge>
                   </div>
+                  <span className="rwb-muted-sm">
+                    空间：{item.space_type} · 标的：{item.symbols.join('、') || '—'} · 文件：
+                    {item.artifacts.join('、') || '—'}
+                  </span>
                 </div>
               ))}
             </div>

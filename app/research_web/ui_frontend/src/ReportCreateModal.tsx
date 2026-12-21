@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
+  Field,
   GlassModal,
   SegmentedControl,
-  Select,
   StateView,
   StatusBanner,
+  Tabs,
+  TightSelect,
   notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
@@ -41,7 +43,7 @@ interface ReportCreateModalProps {
 }
 
 const MODE_OPTIONS: Array<{ value: ReportCreateMode; label: string }> = [
-  { value: 'scratch', label: '从零创建' },
+  { value: 'scratch', label: '从零起草' },
   { value: 'upload', label: '上传旧稿' },
   { value: 'template', label: '使用模板' },
   { value: 'research', label: '研究成果' },
@@ -49,11 +51,11 @@ const MODE_OPTIONS: Array<{ value: ReportCreateMode; label: string }> = [
 ];
 
 const SOURCE_KIND_FILTERS = [
-  { value: 'all', label: '全部来源' },
-  { value: 'observation', label: '资产观察' },
-  { value: 'dossier', label: '研究档案' },
-  { value: 'strategy_run', label: '策略回测' },
-  { value: 'framework', label: '研究框架' },
+  { value: 'all', label: '全部' },
+  { value: 'observation', label: '观察' },
+  { value: 'dossier', label: '档案' },
+  { value: 'strategy_run', label: '回测' },
+  { value: 'framework', label: '框架' },
 ] as const;
 
 function todayPeriod(): string {
@@ -87,6 +89,7 @@ export function ReportCreateModal({
   const [deliveryNote, setDeliveryNote] = useState('');
   const [sectionsText, setSectionsText] = useState('');
   const [sourceRunId, setSourceRunId] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   // Upload state
   const [mainFile, setMainFile] = useState<File | null>(null);
@@ -134,6 +137,7 @@ export function ReportCreateModal({
     setSelectedKeys([]);
     setSourceKindFilter('all');
     setSourceQuery('');
+    setShowAdvanced(false);
 
     if (preset?.smartTemplateId) {
       setPresetTemplate(null);
@@ -281,6 +285,14 @@ export function ReportCreateModal({
     [smartTemplates, selectedSmartTemplateId],
   );
 
+  const projectSelectOptions = useMemo<Array<[string, string]>>(
+    () => [
+      ['', '自动新建独立专题项目'],
+      ...available.map((p): [string, string] => [p.id, p.name]),
+    ],
+    [available],
+  );
+
   function toggleSource(item: ResearchSourceItem) {
     const key = `${item.kind}:${item.id}`;
     setSelectedKeys((prev) =>
@@ -414,99 +426,124 @@ export function ReportCreateModal({
         </>
       }
     >
-      <div className="rwb-stack-md rwb-report-form" data-report-create-modal="">
-        <SegmentedControl
+      <div className="rwb-stack-md" data-report-create-modal="">
+        <Tabs
           label="创建方式"
-          hideLegend
-          size="sm"
+          gliding
           value={mode}
-          options={MODE_OPTIONS}
           onChange={(next) => {
             setMode(next as ReportCreateMode);
             setError('');
+            setShowAdvanced(false);
           }}
+          items={MODE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
         />
 
         {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 
         {mode === 'scratch' && (
           <div className="rwb-stack-sm">
-            <label>
-              报告标题
-              <input
-                className="rwb-input"
-                placeholder="例如：2026 年四季度半导体产业链专题分析"
-                maxLength={160}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label>
-              研究问题与核心要求
-              <textarea
-                rows={3}
-                maxLength={4000}
-                placeholder="描述想回答的核心问题、重点维度或观点验证方向（可选）"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-            </label>
             <div className="rwb-report-form-grid">
-              <label>
-                报告期
-                <input
-                  className="rwb-input"
-                  value={period}
-                  maxLength={80}
-                  onChange={(e) => setPeriod(e.target.value)}
-                />
-              </label>
-              <label>
-                目标读者
-                <input
-                  className="rwb-input"
-                  placeholder="例如：投委会 / 机构客户 / 内部投研"
-                  maxLength={120}
-                  value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
-                />
-              </label>
-            </div>
-            <details className="rwb-report-advanced">
-              <summary>高级选项（归属项目、大纲章节、交付要求）</summary>
-              <div className="rwb-stack-sm">
-                <label>
-                  归属项目
-                  <Select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
-                    <option value="">自动新建独立专题项目</option>
-                    {available.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label>
-                  初始大纲章节（每行一节，留空使用默认结构）
-                  <textarea
-                    rows={3}
-                    placeholder={'核心结论\n市场与行业复盘\n核心驱动拆解\n风险提示'}
-                    value={sectionsText}
-                    onChange={(e) => setSectionsText(e.target.value)}
-                  />
-                </label>
-                <label>
-                  交付要求
+              <Field label="报告标题" required>
+                {(attrs) => (
                   <input
-                    className="rwb-input"
-                    placeholder="例如：控制 3 页以内，保留核心指标口径"
-                    maxLength={1000}
-                    value={deliveryNote}
-                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    {...attrs}
+                    placeholder="如 2026Q4 半导体产业链专题"
+                    maxLength={160}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
                   />
-                </label>
-              </div>
-            </details>
+                )}
+              </Field>
+              <Field label="报告期" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    value={period}
+                    maxLength={80}
+                    onChange={(e) => setPeriod(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+
+            <Field label="写作要求">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="rwb-re-well-area"
+                  rows={3}
+                  maxLength={4000}
+                  placeholder="核心问题、重点维度或结论方向（可选）"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+              )}
+            </Field>
+
+            <div className="rwb-re-adv-section">
+              <button
+                type="button"
+                className="rwb-re-adv-toggle"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((v) => !v)}
+              >
+                <span>高级选项</span>
+                <ShellIcon name={showAdvanced ? 'chevronUp' : 'chevronDown'} />
+              </button>
+
+              {showAdvanced && (
+                <div className="rwb-stack-sm rwb-re-details-body">
+                  <div className="rwb-report-form-grid">
+                    <Field label="归属项目">
+                      {() => (
+                        <TightSelect
+                          name="create_workflow"
+                          label="归属项目"
+                          value={workflowId}
+                          options={projectSelectOptions}
+                          onChange={setWorkflowId}
+                        />
+                      )}
+                    </Field>
+                    <Field label="目标读者">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          placeholder="如 投委会 / 机构客户"
+                          maxLength={120}
+                          value={audience}
+                          onChange={(e) => setAudience(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <Field label="初始大纲（每行一节）">
+                    {(attrs) => (
+                      <textarea
+                        {...attrs}
+                        className="rwb-re-well-area"
+                        rows={2}
+                        placeholder={'核心结论\n行业复盘\n驱动拆解\n风险提示'}
+                        value={sectionsText}
+                        onChange={(e) => setSectionsText(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label="交付要求">
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        placeholder="如 控制 3 页以内，保留核心指标口径"
+                        maxLength={1000}
+                        value={deliveryNote}
+                        onChange={(e) => setDeliveryNote(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -526,14 +563,14 @@ export function ReportCreateModal({
                   }
                 }}
               />
-              <Button size="sm" variant="secondary" onClick={() => mainFileRef.current?.click()}>
+              <Button size="sm" variant="primary" onClick={() => mainFileRef.current?.click()}>
                 <ShellIcon name="upload" />
-                <span>{mainFile ? '更换原稿文件' : '选择 Word / PPT / Excel 原稿'}</span>
+                <span>{mainFile ? '更换原稿' : '选择原稿'}</span>
               </Button>
-              <span className="rwb-muted-sm">
+              <span className="rwb-muted-sm rwb-ellipsis">
                 {mainFile
                   ? `${mainFile.name}（${(mainFile.size / 1024).toFixed(1)} KB）`
-                  : '支持 .docx / .pptx / .xlsx，上传后自动识别章节、图表与底稿'}
+                  : '支持 .docx / .pptx / .xlsx，自动识别章节与图表'}
               </span>
             </div>
 
@@ -547,61 +584,77 @@ export function ReportCreateModal({
               />
               <Button size="sm" variant="ghost" onClick={() => workbookFileRef.current?.click()}>
                 <ShellIcon name="table" />
-                <span>{workbookFile ? '更换配套底稿' : '附加配套 Excel 底稿（可选）'}</span>
+                <span>{workbookFile ? '更换底稿' : '附加 Excel 底稿'}</span>
               </Button>
-              <span className="rwb-muted-sm">
-                {workbookFile ? workbookFile.name : '可选：同时附带 .xlsx 底稿用于图表刷新'}
+              <span className="rwb-muted-sm rwb-ellipsis">
+                {workbookFile ? workbookFile.name : '可选 · 用于图表联动刷新'}
               </span>
             </div>
 
             <div className="rwb-report-form-grid">
-              <label>
-                报告标题
-                <input
-                  className="rwb-input"
-                  placeholder="默认取上传文件名"
-                  maxLength={160}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </label>
-              <label>
-                报告期
-                <input
-                  className="rwb-input"
-                  value={period}
-                  maxLength={80}
-                  onChange={(e) => setPeriod(e.target.value)}
-                />
-              </label>
+              <Field label="报告标题">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    placeholder="默认取文件名"
+                    maxLength={160}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="报告期" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    value={period}
+                    maxLength={80}
+                    onChange={(e) => setPeriod(e.target.value)}
+                  />
+                )}
+              </Field>
             </div>
 
-            <details className="rwb-report-advanced">
-              <summary>高级选项（归属已有项目、编辑说明）</summary>
-              <div className="rwb-stack-sm">
-                <label>
-                  归属项目
-                  <Select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
-                    <option value="">自动新建独立专题项目</option>
-                    {available.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label>
-                  编辑或改稿说明
-                  <textarea
-                    rows={2}
-                    maxLength={4000}
-                    placeholder="记录本次导入后的重点修改目标（可选）"
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                  />
-                </label>
-              </div>
-            </details>
+            <div className="rwb-re-adv-section">
+              <button
+                type="button"
+                className="rwb-re-adv-toggle"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((v) => !v)}
+              >
+                <span>高级选项</span>
+                <ShellIcon name={showAdvanced ? 'chevronUp' : 'chevronDown'} />
+              </button>
+
+              {showAdvanced && (
+                <div className="rwb-stack-sm rwb-re-details-body">
+                  <Field label="归属项目">
+                    {() => (
+                      <TightSelect
+                        name="upload_workflow"
+                        label="归属项目"
+                        value={workflowId}
+                        options={projectSelectOptions}
+                        onChange={setWorkflowId}
+                      />
+                    )}
+                  </Field>
+                  <Field label="改稿说明">
+                    {(attrs) => (
+                      <textarea
+                        {...attrs}
+                        className="rwb-re-well-area"
+                        rows={2}
+                        maxLength={4000}
+                        placeholder="重点修改目标（可选）"
+                        value={prompt}
+                        onChange={(e) => setPrompt(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -613,35 +666,39 @@ export function ReportCreateModal({
               size="sm"
               value={templateKind}
               options={[
-                { value: 'project', label: `项目模板 (${available.length})` },
-                { value: 'smart', label: `智能模板 (${smartTemplates.length})` },
-                { value: 'shared', label: `团队模板 (${sharedTemplates.length})` },
+                { value: 'project', label: `项目 (${available.length})` },
+                { value: 'smart', label: `智能 (${smartTemplates.length})` },
+                { value: 'shared', label: `团队 (${sharedTemplates.length})` },
               ]}
               onChange={(next) => setTemplateKind(next as 'project' | 'smart' | 'shared')}
             />
 
             {templateKind === 'project' ? (
-              <>
-                {!available.length ? (
-                  <StateView
-                    variant="empty"
-                    title="暂无已发布的固定报告项目模板"
-                    action={<a href="#/reports?view=workflows">前往固定报告创建</a>}
-                  />
-                ) : (
-                  <label>
-                    选择项目模板
-                    <Select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
-                      <option value="">请选择报告项目</option>
-                      {available.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}（v{p.currentVersion}）
-                        </option>
-                      ))}
-                    </Select>
-                  </label>
-                )}
-              </>
+              !available.length ? (
+                <StateView
+                  variant="empty"
+                  title="暂无固定报告项目模板"
+                  action={<a href="#/reports?view=workflows">前往固定报告</a>}
+                />
+              ) : (
+                <Field label="项目模板" required>
+                  {() => (
+                    <TightSelect
+                      name="tpl_project"
+                      label="项目模板"
+                      value={workflowId}
+                      options={[
+                        ['', '请选择项目'] as [string, string],
+                        ...available.map((p): [string, string] => [
+                          p.id,
+                          `${p.name}（v${p.currentVersion}）`,
+                        ]),
+                      ]}
+                      onChange={setWorkflowId}
+                    />
+                  )}
+                </Field>
+              )
             ) : templateKind === 'smart' ? (
               <>
                 {templatesError && <StatusBanner tone="warning">{templatesError}</StatusBanner>}
@@ -650,48 +707,41 @@ export function ReportCreateModal({
                 ) : !smartTemplates.length ? (
                   <StateView
                     variant="empty"
-                    title="暂无已保存的智能模板"
+                    title="暂无智能模板"
                     action={<a href="#/reports?view=templates">前往模板库提取</a>}
-                  >
-                    <p className="rwb-muted-sm">
-                      可在模板库上传单期或多期历史报告，一键提取结构、数据绑定与写作规范。
-                    </p>
-                  </StateView>
+                  />
                 ) : (
-                  <>
-                    <label>
-                      选择智能模板
-                      <Select
-                        value={selectedSmartTemplateId}
-                        onChange={(e) => {
-                          setSelectedSmartTemplateId(e.target.value);
-                          const picked = smartTemplates.find((t) => t.id === e.target.value);
-                          if (picked && !title.trim()) setTitle(picked.name);
-                        }}
-                      >
-                        {smartTemplates.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}（{t.scope_label} · {t.sections.length} 节）
-                          </option>
-                        ))}
-                      </Select>
-                    </label>
-                    {activeSmartTemplate && (
-                      <div className="rwb-muted-sm">
-                        {activeSmartTemplate.summary} · 可复用维度 {activeSmartTemplate.dimensions.length} 项
-                      </div>
-                    )}
-                    <label>
-                      报告标题
-                      <input
-                        className="rwb-input"
-                        placeholder="默认沿用模板名称"
-                        maxLength={160}
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                      />
-                    </label>
-                  </>
+                  <div className="rwb-report-form-grid">
+                    <Field label="智能模板" required>
+                      {() => (
+                        <TightSelect
+                          name="tpl_smart"
+                          label="智能模板"
+                          value={selectedSmartTemplateId}
+                          options={smartTemplates.map((t): [string, string] => [
+                            t.id,
+                            `${t.name}（${t.sections.length} 节）`,
+                          ])}
+                          onChange={(val) => {
+                            setSelectedSmartTemplateId(val);
+                            const picked = smartTemplates.find((t) => t.id === val);
+                            if (picked && !title.trim()) setTitle(picked.name);
+                          }}
+                        />
+                      )}
+                    </Field>
+                    <Field label="报告标题">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          placeholder="默认沿用模板名"
+                          maxLength={160}
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
                 )}
               </>
             ) : (
@@ -702,84 +752,94 @@ export function ReportCreateModal({
                 ) : !sharedTemplates.length && !presetTemplate ? (
                   <StateView
                     variant="empty"
-                    title="暂无团队报告模板"
+                    title="暂无团队模板"
                     action={<a href="#/reports?view=templates">查看模板库</a>}
                   />
                 ) : (
-                  <label>
-                    选择团队模板
-                    <Select
-                      value={selectedTemplateId}
-                      onChange={(e) => {
-                        setSelectedTemplateId(e.target.value);
-                        const picked = sharedTemplates.find((t) => t.id === e.target.value);
-                        if (picked && !title.trim()) setTitle(picked.title);
-                      }}
-                    >
-                      {presetTemplate && (
-                        <option value={presetTemplate.id}>{presetTemplate.title}</option>
+                  <div className="rwb-report-form-grid">
+                    <Field label="团队模板" required>
+                      {() => (
+                        <TightSelect
+                          name="tpl_shared"
+                          label="团队模板"
+                          value={selectedTemplateId}
+                          options={[
+                            ...(presetTemplate
+                              ? ([[presetTemplate.id, presetTemplate.title]] as Array<[string, string]>)
+                              : []),
+                            ...sharedTemplates
+                              .filter((t) => t.id !== presetTemplate?.id)
+                              .map((t): [string, string] => [
+                                t.id,
+                                t.category ? `${t.title} · ${t.category}` : t.title,
+                              ]),
+                          ]}
+                          onChange={(val) => {
+                            setSelectedTemplateId(val);
+                            const picked = sharedTemplates.find((t) => t.id === val);
+                            if (picked && !title.trim()) setTitle(picked.title);
+                          }}
+                        />
                       )}
-                      {sharedTemplates
-                        .filter((t) => t.id !== presetTemplate?.id)
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.title}
-                            {t.category ? ` · ${t.category}` : ''}
-                          </option>
-                        ))}
-                    </Select>
-                  </label>
+                    </Field>
+                    <Field label="报告标题">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          placeholder="默认沿用模板名"
+                          maxLength={160}
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
                 )}
-                <label>
-                  报告标题
-                  <input
-                    className="rwb-input"
-                    placeholder="默认沿用模板名称"
-                    maxLength={160}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                </label>
               </>
             )}
 
             <div className="rwb-report-form-grid">
-              <label>
-                报告期
-                <input
-                  className="rwb-input"
-                  value={period}
-                  maxLength={80}
-                  onChange={(e) => setPeriod(e.target.value)}
-                />
-              </label>
-              <label>
-                目标读者
-                <input
-                  className="rwb-input"
-                  placeholder="可选"
-                  maxLength={120}
-                  value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
-                />
-              </label>
+              <Field label="报告期" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    value={period}
+                    maxLength={80}
+                    onChange={(e) => setPeriod(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="目标读者">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    placeholder="可选"
+                    maxLength={120}
+                    value={audience}
+                    onChange={(e) => setAudience(e.target.value)}
+                  />
+                )}
+              </Field>
             </div>
-            <label>
-              本期补充要求
-              <textarea
-                rows={2}
-                maxLength={4000}
-                placeholder="例如：重点突出本周资金流向和行业轮动（可选）"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-            </label>
+            <Field label="补充要求">
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="rwb-re-well-area"
+                  rows={2}
+                  maxLength={4000}
+                  placeholder="如 重点突出资金流向和行业轮动（可选）"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+              )}
+            </Field>
           </div>
         )}
 
         {mode === 'research' && (
           <div className="rwb-stack-sm">
-            <div className="rwb-report-toolbar">
+            <div className="rwb-rd-bar">
               <SegmentedControl
                 label="成果类型"
                 hideLegend
@@ -790,8 +850,9 @@ export function ReportCreateModal({
               />
               <input
                 type="search"
+                className="rwb-rd-search-input"
                 aria-label="搜索研究成果"
-                placeholder="搜索观察、档案、回测或框架"
+                placeholder="搜索观察、档案、回测…"
                 value={sourceQuery}
                 onChange={(e) => setSourceQuery(e.target.value)}
               />
@@ -804,11 +865,7 @@ export function ReportCreateModal({
               <StateView
                 variant="empty"
                 title={sourceQuery || sourceKindFilter !== 'all' ? '没有匹配的研究成果' : '暂无可引用的研究成果'}
-              >
-                <p className="rwb-muted-sm">
-                  可先在资产观察、研究档案、策略验证或研究框架中沉淀成果，再一键带入报告草稿。
-                </p>
-              </StateView>
+              />
             ) : (
               <div className="rwb-report-source-list" role="listbox" aria-label="研究成果清单">
                 {visibleResearch.map((item) => {
@@ -840,36 +897,41 @@ export function ReportCreateModal({
             )}
 
             <div className="rwb-report-form-grid">
-              <label>
-                报告标题
-                <input
-                  className="rwb-input"
-                  placeholder="留空则按首条成果自动命名"
-                  maxLength={160}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </label>
-              <label>
-                报告期
-                <input
-                  className="rwb-input"
-                  value={period}
-                  maxLength={80}
-                  onChange={(e) => setPeriod(e.target.value)}
-                />
-              </label>
+              <Field label="报告标题">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    placeholder="留空按首条成果命名"
+                    maxLength={160}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="报告期" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    value={period}
+                    maxLength={80}
+                    onChange={(e) => setPeriod(e.target.value)}
+                  />
+                )}
+              </Field>
             </div>
-            <label>
-              写作焦点与整理要求（已选 {selectedKeys.length} 项成果）
-              <textarea
-                rows={2}
-                maxLength={4000}
-                placeholder="例如：综合对比上述资产与回测表现，提炼核心投资建议（可选）"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-            </label>
+            <Field label={`整理要求（已选 ${selectedKeys.length} 项）`}>
+              {(attrs) => (
+                <textarea
+                  {...attrs}
+                  className="rwb-re-well-area"
+                  rows={2}
+                  maxLength={4000}
+                  placeholder="可选"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+              )}
+            </Field>
           </div>
         )}
 
@@ -883,53 +945,63 @@ export function ReportCreateModal({
               />
             ) : (
               <>
-                <label>
-                  报告项目
-                  <Select
-                    value={workflowId}
-                    onChange={(e) => {
-                      setWorkflowId(e.target.value);
-                      setSourceRunId('');
-                    }}
-                  >
-                    {available.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label>
-                  来源历史期次
-                  <Select value={sourceRunId} onChange={(e) => setSourceRunId(e.target.value)}>
-                    {!reusableRuns.length && <option value="">该项目暂无可续写的 Office 历史稿</option>}
-                    {reusableRuns.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.period || new Date(r.updated * 1000).toLocaleString('zh-CN')} ·{' '}
-                        {r.final === 'finalized' ? '已定稿' : r.status}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label>
-                  新报告期
-                  <input
-                    className="rwb-input"
-                    value={period}
-                    maxLength={80}
-                    onChange={(e) => setPeriod(e.target.value)}
-                  />
-                </label>
-                <label>
-                  本期更新重点（可选）
-                  <textarea
-                    rows={2}
-                    maxLength={4000}
-                    placeholder="例如：沿用上期版式，更新本周数据和资金流向判断"
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                  />
-                </label>
+                <div className="rwb-report-form-grid">
+                  <Field label="报告项目" required>
+                    {() => (
+                      <TightSelect
+                        name="hist_workflow"
+                        label="报告项目"
+                        value={workflowId}
+                        options={available.map((p): [string, string] => [p.id, p.name])}
+                        onChange={(val) => {
+                          setWorkflowId(val);
+                          setSourceRunId('');
+                        }}
+                      />
+                    )}
+                  </Field>
+                  <Field label="新报告期" required>
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        value={period}
+                        maxLength={80}
+                        onChange={(e) => setPeriod(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <Field label="来源历史期次" required>
+                  {() => (
+                    <TightSelect
+                      name="hist_source_run"
+                      label="来源历史期次"
+                      value={sourceRunId}
+                      options={
+                        reusableRuns.length
+                          ? reusableRuns.map((r): [string, string] => [
+                              r.id,
+                              `${r.period || new Date(r.updated * 1000).toLocaleDateString('zh-CN')} · ${r.final === 'finalized' ? '已定稿' : r.status}`,
+                            ])
+                          : [['', '暂无可续写的 Office 历史稿']]
+                      }
+                      onChange={setSourceRunId}
+                    />
+                  )}
+                </Field>
+                <Field label="本期更新重点">
+                  {(attrs) => (
+                    <textarea
+                      {...attrs}
+                      className="rwb-re-well-area"
+                      rows={2}
+                      maxLength={4000}
+                      placeholder="如 沿用上期版式，更新本周数据与判断（可选）"
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                    />
+                  )}
+                </Field>
               </>
             )}
           </div>

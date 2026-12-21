@@ -355,3 +355,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-13（Track C Phase C1 CI 分片同步）：将新增 `test_research_wiki_v2.py` 与 `test_pdf_batch_intake.py` 纳入 `scripts/select_ci_pytest_shard.py`（314 → 315）与 `scripts/ci_scope.py`，不改变 FinGPT 对比基线、模型预算或安全边界。**
 
 > **2026-12-13（V2 Track D M5+M6 CI 分片与百级原子 Skill 同步）：将新增 `test_v2_track_d_skills_mcp_and_ops.py` 与 `test_v2_track_d_quant_and_frameworks.py` 纳入 `scripts/select_ci_pytest_shard.py`（318 → 319）与 `scripts/ci_scope.py`，公开原子 Skill 扩展至 143 项（仍严格维持单 Agent `<= 3` Skill 路由隔离），不改变 FinGPT 对比基线、模型预算或安全边界。**
+
+> **2026-12-21（研报文档工作室与 CI 分片同步）：新增 `test_report_external_agents_and_preview.py` 登记至既有 4 路分片（324 → 325），不改变 FinGPT 对比基线、模型预算或安全边界。**
