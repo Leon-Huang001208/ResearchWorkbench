@@ -91,6 +91,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'macro', label: '宏观与配置', href: '#/simulation/macro', icon: 'globe' },
       { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit', icon: 'shield' },
       { id: 'journal', label: '持仓与风控', href: '#/simulation/journal', icon: 'listChecks' },
+      { id: 'etf', label: 'ETF 组合模拟', href: '#/simulation/etf', icon: 'pieChart' },
     ],
   },
   {
@@ -168,6 +169,9 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   }
   if (item.href === '#/simulation/journal') {
     return h === '#/simulation/journal' || h.startsWith('#/simulation/journal?');
+  }
+  if (item.href === '#/simulation/etf') {
+    return h === '#/simulation/etf' || h.startsWith('#/simulation/etf?');
   }
   if (item.href === '#/assets/search') {
     return h === '#/assets/search' || h.startsWith('#/assets/search?');

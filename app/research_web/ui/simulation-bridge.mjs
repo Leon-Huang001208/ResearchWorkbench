@@ -225,6 +225,7 @@ function resolveSimulationMode(route = {}) {
     if (route.simulationView === 'strategies') return 'strategies';
     if (route.simulationView === 'events') return 'events';
     if (route.simulationView === 'scores') return 'scores';
+    if (route.simulationView === 'etf-legacy') return 'etf-paper';
     return 'etf-paper';
   }
   if (route?.page === 'workbench' && route?.section === 'etf-paper') return 'etf-paper';

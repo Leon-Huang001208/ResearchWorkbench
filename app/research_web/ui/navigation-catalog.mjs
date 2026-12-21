@@ -62,4 +62,5 @@ export const simulationTabs = [
   ['macro', '宏观与配置', '#/simulation/macro'],
   ['cockpit', '框架与轮动', '#/simulation/cockpit'],
   ['journal', '持仓与风控', '#/simulation/journal'],
+  ['etf', 'ETF 组合模拟', '#/simulation/etf'],
 ];

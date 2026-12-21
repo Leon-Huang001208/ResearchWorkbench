@@ -74,7 +74,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     selected = route.logicSubView || (route.frameworkSlug ? 'themes' : 'pulse');
   } else if (key === 'simulation') {
     const legacySimTabs = {
-      etf: ['etf', '旧版 ETF 模拟', '#/simulation/etf'],
+      'etf-legacy': ['etf-legacy', '旧版 ETF 模拟', '#/simulation/etf-legacy'],
       strategies: ['strategies', '策略验证', '#/simulation/strategies'],
       events: ['events', '事件与日历研究', '#/simulation/events'],
       scores: ['scores', '六维评分', '#/simulation/scores'],

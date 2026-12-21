@@ -33,6 +33,10 @@ import {
   StrategyJournalWorkspace,
   type StrategyJournalWorkspaceProps,
 } from './StrategyJournalWorkspace';
+import {
+  StrategyEtfSimWorkspace,
+  type StrategyEtfSimWorkspaceProps,
+} from './StrategyEtfSimWorkspace';
 import { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
 import type {
   AccountHistoryWorkspaceProps,
@@ -70,6 +74,7 @@ export interface WorkbenchProps {
   strategyMacro?: StrategyMacroWorkspaceProps | null;
   strategyFrameworks?: StrategyFrameworksWorkspaceProps | null;
   strategyJournal?: StrategyJournalWorkspaceProps | null;
+  strategyEtf?: StrategyEtfSimWorkspaceProps | null;
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
   reports?: ReportsWorkspaceProps | null;
@@ -178,6 +183,7 @@ function Workbench({
   strategyMacro = null,
   strategyFrameworks = null,
   strategyJournal = null,
+  strategyEtf = null,
   simulation = null,
   skills = null,
   reports = null,
@@ -208,6 +214,7 @@ function Workbench({
       strategyMacro ||
       strategyFrameworks ||
       strategyJournal ||
+      strategyEtf ||
       simulation ||
       skills ||
       reports ||
@@ -265,6 +272,10 @@ function Workbench({
   ) : strategyJournal ? (
     <div className="page-content" key="rwb-strategy-journal-page" data-rwb-react-strategy="1">
       <StrategyJournalWorkspace {...strategyJournal} />
+    </div>
+  ) : strategyEtf ? (
+    <div className="page-content" key="rwb-strategy-etf-page" data-rwb-react-strategy="1">
+      <StrategyEtfSimWorkspace {...strategyEtf} />
     </div>
   ) : simulation ? (
     <div className="page-content" key="rwb-simulation-page">

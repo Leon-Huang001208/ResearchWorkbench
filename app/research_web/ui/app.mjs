@@ -423,7 +423,7 @@ const eventResearch = {
   strategy: strategyController,
   isActiveRoute: () => Boolean(currentEventResearchView()),
   owns: event => Boolean(event.target?.closest?.('.strategy-validation') || event.target?.closest?.('.event-lab')),
-  showsEtfErrors: () => state.route.page === 'simulation' && state.route.simulationView === 'etf',
+  showsEtfErrors: () => state.route.page === 'simulation' && state.route.simulationView === 'etf-legacy',
   render() {
     const view = currentEventResearchView();
     if (view === 'strategies') return strategyController.render();
@@ -512,6 +512,10 @@ const strategyHub = createStrategyHubAdapter({
     const type = detectAssetType(normalized);
     assetBridge.requestOpenF9(normalized, 'overview');
     location.hash = assetHref(normalized, type, 'overview');
+  },
+  onNavigate: (hash) => {
+    const next = String(hash || '').trim();
+    if (next) location.hash = next.startsWith('#') ? next : `#${next}`;
   },
 });
 const assetBridge = createAssetPageBridge({
@@ -2116,7 +2120,7 @@ function render() {
           : null,
         ...(isReactStrategyPage
           ? strategyWorkspaceModel({ route: state.route, strategyHub })
-          : { strategyMacro: null, strategyFrameworks: null, strategyJournal: null }),
+          : { strategyMacro: null, strategyFrameworks: null, strategyJournal: null, strategyEtf: null }),
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
@@ -2965,7 +2969,7 @@ async function showRoute() {
   if (page === 'market') {
     await marketHub.activate(route);
   }
-  if (page === 'simulation' && ['macro', 'cockpit', 'journal'].includes(route.simulationView)) {
+  if (page === 'simulation' && ['macro', 'cockpit', 'journal', 'etf'].includes(route.simulationView)) {
     await strategyHub.activate(route);
   }
   if (page === 'aihot') await aihotController.activate(route);

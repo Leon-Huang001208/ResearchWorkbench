@@ -355,6 +355,7 @@ const QUICK_COMMANDS: Array<{
   { id: 'simulation-macro', label: '宏观与配置', group: '策略', href: '#/simulation/macro', icon: 'globe', keywords: '策略 宏观 配置 风险预算 土壤 六周期 隐含周期 宽基 利率曲线 美元流动性 CDS 黄金择时' },
   { id: 'simulation-cockpit', label: '框架与轮动', group: '策略', href: '#/simulation/cockpit', icon: 'shield', keywords: '策略 框架 轮动 投研指挥舱 衰减 形态卡 Barra CNE6 申万行业 排雷 因子货架' },
   { id: 'simulation-journal', label: '持仓与风控', group: '策略', href: '#/simulation/journal', icon: 'listChecks', keywords: '策略 持仓 风控 止损 账本 集中度 复盘 卖飞 扛单 排雷 铁律' },
+  { id: 'simulation-etf', label: 'ETF 组合模拟', group: '策略', href: '#/simulation/etf', icon: 'pieChart', keywords: '策略 ETF 组合 模拟 回测 再平衡 压力测试 基准 净值' },
   { id: 'reports', label: '工作台', group: '报告', href: '#/reports', icon: 'navReports', keywords: '报告工作台 期次 待办 编辑 审阅 定稿' },
   { id: 'reports-workflows', label: '固定报告', group: '报告', href: '#/reports?view=workflows', icon: 'clock', keywords: '工作流 周报 日报 月报 MCP 定时 Harness' },
   { id: 'reports-library', label: '报告库', group: '报告', href: '#/reports?view=library', icon: 'folder', keywords: '项目稿件 本机研报 团队研报 历史报告' },

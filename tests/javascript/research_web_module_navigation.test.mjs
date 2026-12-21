@@ -93,17 +93,19 @@ test('Research Bot is removed from primary rail while secondary intel hides unco
   assert.equal(intelEnabled.some(x => x.id === 'aihot'), true);
 });
 
-test('strategy module exposes 3 canonical seats with macro default while preserving legacy archive routes', () => {
+test('strategy module exposes 4 canonical seats with macro default while preserving legacy archive routes', () => {
   const simNav = PRIMARY_NAVIGATION.find(item => item.page === 'simulation');
   assert.equal(simNav?.href, '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
+  assert.equal(legacyRouteTarget('#/workbench/etf-paper'), '#/simulation/etf-legacy');
 
   const expected = [
     ['macro', '宏观与配置', '#/simulation/macro'],
     ['cockpit', '框架与轮动', '#/simulation/cockpit'],
     ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
   ];
   for (const [id, label, href] of expected) {
     const route = parseRoute(href);
@@ -114,7 +116,7 @@ test('strategy module exposes 3 canonical seats with macro default while preserv
     assert.match(renderModuleSidebar({ route }), new RegExp(`href="${href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" aria-current="page">${label}</a>`));
   }
 
-  for (const legacyView of ['etf', 'strategies', 'events', 'scores']) {
+  for (const legacyView of ['etf-legacy', 'strategies', 'events', 'scores']) {
     const route = parseRoute(`#/simulation/${legacyView}`);
     assert.equal(route.simulationView, legacyView);
     const active = secondaryEntries(route).filter(item => item.active);
