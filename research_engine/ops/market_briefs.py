@@ -1731,11 +1731,14 @@ def select_strategy_candidates(
     bar_cols = _table_columns(conn, "bars_daily_raw")
     low_expr = "low" if "low" in bar_cols else "close AS low"
     amt_expr = "amount" if "amount" in bar_cols else "NULL AS amount"
+    turn_expr = (
+        "turnover_rate_pct" if "turnover_rate_pct" in bar_cols else "NULL AS turnover_rate_pct"
+    )
     pe_expr = "pe_ttm" if "pe_ttm" in bar_cols else "NULL AS pe_ttm"
     pb_expr = "pb_mrq" if "pb_mrq" in bar_cols else "NULL AS pb_mrq"
     rows = conn.execute(
         f"""
-        SELECT symbol, trade_date, close, {low_expr}, {amt_expr}, {pe_expr}, {pb_expr}
+        SELECT symbol, trade_date, close, {low_expr}, {amt_expr}, {turn_expr}, {pe_expr}, {pb_expr}
         FROM bars_daily_raw
         WHERE asset_type = 'stock' AND trade_date >= ? AND trade_date <= ? AND close IS NOT NULL
         ORDER BY symbol, trade_date ASC
@@ -1759,14 +1762,16 @@ def select_strategy_candidates(
         closes = [_f(x["close"]) for x in lst]
         lows = [_f(x["low"]) for x in lst]
         amts = [_f(x["amount"]) or 0.0 for x in lst]
+        turns = [v for v in (_f(x["turnover_rate_pct"]) for x in lst) if v is not None and v >= 0.0]
         if any(c is None or c <= 0 for c in closes):
             continue
         c_list = [float(c) for c in closes if c is not None]
         avg_amt = sum(amts) / len(amts)
-        # Allow smaller synthetic test datasets while enforcing 50M CNY on real full market
+        # Absolute turnover floor prevents illiquid micro-cap slippage traps
         min_amt = 5e7 if len(by_sym) > 500 else 1e5
         if avg_amt < min_amt:
             continue
+        avg_turn = (sum(turns) / len(turns)) if turns else None
         c0 = c_list[-1]
         c_first = c_list[0]
         ret20 = (c0 / c_first - 1.0) * 100.0
@@ -1794,7 +1799,16 @@ def select_strategy_candidates(
         s_mom = min(92, max(35, int(60 + ret20 * 1.1)))
         s_trend = 80 if c0 >= ma20 * 1.01 else (62 if c0 >= ma20 * 0.98 else 45)
         s_vol = 82 if vol20 <= 2.2 else (68 if vol20 <= 3.5 else 52)
-        s_liq = 80 if avg_amt >= 3e8 else (70 if avg_amt >= 1e8 else 58)
+        # Activity score normalized by float market cap via 20D turnover rate (fallback to amount)
+        if avg_turn is not None:
+            if 0.8 <= avg_turn <= 6.0:
+                s_liq = 82
+            elif (0.4 <= avg_turn < 0.8) or (6.0 < avg_turn <= 10.0):
+                s_liq = 68
+            else:
+                s_liq = 52
+        else:
+            s_liq = 80 if avg_amt >= 3e8 else (70 if avg_amt >= 1e8 else 58)
         s_rr = 85 if rr_ratio >= 3.0 else (72 if rr_ratio >= 2.0 else 56)
         s_veto = 80  # Already passed Hard Veto + non-ST gate
         res_score = round((s_val + s_mom + s_trend + s_vol + s_liq + s_rr + s_veto) / 7.0)
@@ -1808,6 +1822,7 @@ def select_strategy_candidates(
                 "ret20_pct": round(ret20, 2),
                 "vol20_pct": round(vol20, 2),
                 "avg_amt_mn": round(avg_amt / 1e6, 1),
+                "avg_turnover_pct": round(avg_turn, 2) if avg_turn is not None else None,
                 "pe_ttm": pe,
                 "pb_mrq": pb,
                 "ref_stop_loss": stop_px,
@@ -1821,10 +1836,39 @@ def select_strategy_candidates(
 
     selected: list[dict[str, Any]] = []
     seen: set[str] = set()
+    seen_sectors: set[str] = set()
     want_value = any("value" in f or "dividend" in f for f in eq_fws)
     want_right = any(
         "rightside" in f or "lgbm" in f or "mainline" in f or "breakout" in f for f in eq_fws
     )
+
+    def _try_pick(
+        pool: list[dict[str, Any]], limit: int, strategy_tag: str, fallback_sec: str
+    ) -> None:
+        """Pick up to `limit` unique-sector candidates first; relax sector cap only if pool too small."""
+        picked = 0
+        for enforce_sector_cap in (True, False):
+            for s in pool:
+                if picked >= limit or len(selected) >= top_n:
+                    return
+                if s["symbol"] in seen:
+                    continue
+                sec_full = str(s.get("sector") or "").strip()
+                if enforce_sector_cap and sec_full and sec_full in seen_sectors:
+                    continue
+                seen.add(s["symbol"])
+                if sec_full:
+                    seen_sectors.add(sec_full)
+                sec = (sec_full or fallback_sec)[:4]
+                if strategy_tag == "低波价值红利":
+                    pe_txt = (
+                        f"PE {s['pe_ttm']:.0f}" if s["pe_ttm"] else f"盈亏{s['rr_ratio']:.1f}:1"
+                    )
+                    hl = f"{sec}·共振{s['resonance_score']}·{pe_txt}"
+                else:
+                    hl = f"{sec}·共振{s['resonance_score']}·盈亏{s['rr_ratio']:.1f}:1"
+                selected.append({**s, "strategy_tag": strategy_tag, "highlight": hl})
+                picked += 1
 
     if want_value:
         val_pool = [
@@ -1835,18 +1879,7 @@ def select_strategy_candidates(
             and (s["pe_ttm"] is None or (0 < s["pe_ttm"] <= 18.0))
         ]
         val_pool.sort(key=lambda x: (x["resonance_score"], -x["vol20_pct"]), reverse=True)
-        for s in val_pool[:3]:
-            if s["symbol"] not in seen:
-                seen.add(s["symbol"])
-                sec = (s["sector"] or "价值")[:4]
-                pe_txt = f"PE {s['pe_ttm']:.0f}" if s["pe_ttm"] else f"盈亏{s['rr_ratio']:.1f}:1"
-                selected.append(
-                    {
-                        **s,
-                        "strategy_tag": "低波价值红利",
-                        "highlight": f"{sec}·共振{s['resonance_score']}·{pe_txt}",
-                    }
-                )
+        _try_pick(val_pool, 3, "低波价值红利", "价值")
 
     if want_right or len(selected) < top_n:
         mom_pool = [
@@ -1858,19 +1891,9 @@ def select_strategy_candidates(
             key=lambda x: (x["resonance_score"], x["ret20_pct"] / max(x["vol20_pct"], 0.8)),
             reverse=True,
         )
-        for s in mom_pool:
-            if len(selected) >= top_n:
-                break
-            if s["symbol"] not in seen:
-                seen.add(s["symbol"])
-                sec = (s["sector"] or "成长")[:4]
-                selected.append(
-                    {
-                        **s,
-                        "strategy_tag": "右侧高弹性" if want_right else "动量精选",
-                        "highlight": f"{sec}·共振{s['resonance_score']}·盈亏{s['rr_ratio']:.1f}:1",
-                    }
-                )
+        _try_pick(
+            mom_pool, top_n - len(selected), "右侧高弹性" if want_right else "动量精选", "成长"
+        )
 
     return selected[:top_n]
 
