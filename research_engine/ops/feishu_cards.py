@@ -6198,6 +6198,8 @@ def _clean_mandate_copy(raw: str) -> str:
         .replace("电风扇轮动", "板块轮动")
         .replace("电风扇", "板块轮动")
         .replace("泡沫温度", "估值温度")
+        .replace("泡沫 ≥", "估值 ≥")
+        .replace("泡沫>=", "估值 ≥")
         .replace("CN, HK, US", "A股/港股/美股")
         .replace("（CN, HK, US）", "（A股/港股/美股）")
         .replace(">=", "≥")
@@ -6244,6 +6246,8 @@ def _analyze_mandate_allocation(
     shield = bd_i + gd_i
     if bd_i == 0 and gd_i == 0 and cs_i == 0:
         base = "纯权益 100% 轮动配置，无债金缓冲"
+    elif shield > 0 and cs_i == 0:
+        base = f"股/债/金按 {eq_i}/{bd_i}/{gd_i} 配比（债金防御占 {shield}%）"
     elif shield > 0:
         base = f"股/债/金/现按 {eq_i}/{bd_i}/{gd_i}/{cs_i} 配比（债金防御占 {shield}%）"
     else:
@@ -6269,6 +6273,9 @@ def _analyze_mandate_allocation(
         tail = "、".join(moves) if moves else "按目标权重小幅微调"
         return f"{base}；本期单边换手 {turnover:.1f}%，{tail}"
     if diff_items:
+        ws = [_f(x.get("curr_weight_pct")) or 0.0 for x in diff_items]
+        if len(ws) >= 2 and (max(ws) - min(ws)) < 0.5:
+            return f"{base}；等权配置 {len(ws)} 个标的（各 {ws[0]:.1f}%），维持当前配置节奏"
         top_it = max(diff_items, key=lambda x: _f(x.get("curr_weight_pct")) or 0.0)
         top_nm = str(top_it.get("name") or top_it.get("symbol") or "核心资产")
         top_w = _f(top_it.get("curr_weight_pct")) or 0.0
@@ -6418,7 +6425,7 @@ def build_mandate_allocation_card(
     prev_mmdd = str(prev_dt)[5:] if prev_dt and len(str(prev_dt)) >= 10 else str(prev_dt or "")
     elements.append(
         _section_title(
-            "一、当前权重与下期调仓",
+            "当前权重与下期调仓",
             (
                 f"当前({prev_mmdd}) → 下期目标 · 原生指数口径"
                 if has_prev and prev_mmdd
@@ -6508,8 +6515,18 @@ def build_mandate_allocation_card(
             )
         )
 
-    # Quick-diagnose buttons for top-3 underlying native indices/sectors
-    underlyings = data.get("diagnosable_underlyings") or []
+    # Quick-diagnose buttons: prioritize largest rebalance movers (|delta|), then target weight
+    delta_by_sym = {
+        str(it.get("symbol") or ""): abs(_f(it.get("delta_pct")) or 0.0) for it in diff_items
+    }
+    underlyings = sorted(
+        data.get("diagnosable_underlyings") or [],
+        key=lambda u: (
+            delta_by_sym.get(str(u.get("symbol") or ""), 0.0),
+            _f(u.get("weight_pct")) or 0.0,
+        ),
+        reverse=True,
+    )
     u_btns: list[dict[str, Any]] = []
     for u in underlyings[:3]:
         usym = str(u.get("symbol") or "")
