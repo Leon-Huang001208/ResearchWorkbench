@@ -14794,6 +14794,7 @@ Functions:
 - `report_editor_create`
 - `report_editor_upload`
 - `report_editor_begin`
+- `report_editor_open_run`
 - `report_editor_document`
 - `report_editor_version`
 - `report_editor_save_edits`
@@ -14858,6 +14859,20 @@ Functions:
 - `report_run_deliveries_list`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
+- `report_agents_list`
+- `report_agents_save`
+- `report_agents_delete`
+- `report_agents_set_default`
+- `report_agents_probe`
+- `report_run_agent_execute`
+- `report_run_agent_jobs_list`
+- `report_agent_job_get`
+- `report_agent_job_cancel`
+- `report_agent_job_apply`
+- `report_editor_preview_status`
+- `report_editor_preview_render`
+- `report_editor_preview_pdf`
+- `report_editor_preview_page`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -14869,6 +14884,78 @@ Imports:
 - `catalog`
 - `models`
 - `workbook`
+
+
+## `app/research_web/report_workflows/agent_executors.py`
+
+Module docstring:
+> Open pluggable external agent registry and real execution engine for Reports.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `difflib`
+- `fastapi`
+- `httpx`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `shutil`
+- `subprocess`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `SaveAgentProfileRequest`
+- `SetDefaultAgentRequest`
+- `ExecuteAgentRequest`
+- `ApplyAgentJobRequest`
+
+Functions:
+- `_search_path`
+- `resolve_executable`
+- `_root_dir`
+- `_registry_path`
+- `_secrets_path`
+- `_jobs_path`
+- `_atomic_write_json`
+- `_read_json`
+- `_load_registry`
+- `_load_secrets`
+- `_save_secret`
+- `_load_jobs`
+- `_save_job`
+- `_get_job`
+- `_validate_url`
+- `_public_profile`
+- `_all_profiles`
+- `list_agents`
+- `save_agent`
+- `delete_agent`
+- `set_default_agent`
+- `probe_agent`
+- `_resolve_secret_token`
+- `_build_prompt`
+- `_clean_agent_output`
+- `_run_local_cli`
+- `_run_webhook`
+- `_run_openai_compatible`
+- `_compute_diff_summary`
+- `execute_agent_job`
+- `get_agent_job`
+- `list_run_agent_jobs`
+- `cancel_agent_job`
+- `apply_agent_job`
 
 
 ## `app/research_web/report_workflows/catalog.py`
@@ -15029,6 +15116,45 @@ Functions:
   - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
 
 
+## `app/research_web/report_workflows/document_preview.py`
+
+Module docstring:
+> High-fidelity PDF and paginated image preview via headless LibreOffice (soffice) + pdftoppm.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `html`
+- `models`
+- `os`
+- `pathlib`
+- `re`
+- `shutil`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+
+Functions:
+- `find_soffice`
+- `find_pdftoppm`
+- `_cache_dir`
+- `_soffice_env`
+  - Ensure headless LibreOffice on macOS resolves system CJK fonts reliably.
+- `_list_pages`
+- `_inline_md`
+- `_markdown_to_html`
+- `preview_status`
+- `render_preview`
+- `preview_pdf_response`
+- `preview_page_response`
+
+
 ## `app/research_web/report_workflows/editor.py`
 
 Module docstring:
@@ -15083,9 +15209,16 @@ Functions:
 - `_digest`
 - `_checked`
 - `_source_files`
+- `_read_existing_artifact_bytes`
+- `_fallback_workflow_files`
+  - Load the project's template/workbooks or synthesize a starter .docx from its outline.
+- `_attach_existing_run`
+  - Attach an existing report run's artifacts (or project template/outline) into Document Studio.
 - `_run`
+- `open_run`
 - `_writable`
 - `_current`
+- `_has_readable_artifact`
 - `_summary`
 - `_save`
 - `periods`
@@ -15421,13 +15554,14 @@ Imports:
 - `openpyxl.utils.cell`
 - `pathlib`
 - `re`
+- `typing`
 - `urllib.parse`
 - `weekly_workbooks`
 - `zipfile`
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
+  - methods: __init__, _add, _markdown, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`

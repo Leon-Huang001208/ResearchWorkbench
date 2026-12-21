@@ -6728,6 +6728,111 @@
       "prefix": "/api/research"
     },
     {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/editor/open",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/editor/open",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-agents",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agents",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-agents",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agents",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/report-agents/{agent_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agents/{agent_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-agents/default",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agents/default",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-agents/{agent_id}/probe",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agents/{agent_id}/probe",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/agent-execute",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/agent-execute",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/agent-jobs",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/agent-jobs",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-agent-jobs/{job_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agent-jobs/{job_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-agent-jobs/{job_id}/cancel",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agent-jobs/{job_id}/cancel",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-agent-jobs/{job_id}/apply",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-agent-jobs/{job_id}/apply",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/editor/{filename}/preview-status",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/editor/{filename}/preview-status",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/editor/{filename}/preview-render",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/editor/{filename}/preview-render",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/editor/{filename}/preview.pdf",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/editor/{filename}/preview.pdf",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/editor/{filename}/preview-pages/{page_no}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/editor/{filename}/preview-pages/{page_no}",
+      "prefix": "/api/research"
+    },
+    {
       "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",

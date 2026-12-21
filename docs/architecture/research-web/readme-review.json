@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Avoid false holiday-gap misses for HK/US multi-year bars in LocalDataReader when trading_calendar only holds CN dates; root README unchanged.",
-  "reason": "Localized read-through fix in app/research_web/local_store/reader.py without altering public APIs, dependencies, installation contracts, or runtime topology."
+  "summary": "Redesign Research Web Reports module with Notion-style left-tree ReportNavShell, universal Document Studio (.docx/.pptx/.xlsx/.md) with template fallback, open external agent executors, and LibreOffice PDF/page preview; root README unchanged.",
+  "reason": "UI and report-workflows feature iteration within existing Research Web runtime, dependencies, and installation entrypoints; no change to public setup scripts or top-level README quickstart."
 }
