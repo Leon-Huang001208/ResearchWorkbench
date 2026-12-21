@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Strategy Workspace Phase 1A (3-seat React redesign: Macro & Allocation, Frameworks & Rotation, Journal & Risk; dedicated strategy-hub.mjs decoupled from MarketWorkspace; 4 legacy labs archived under Settings; pure-stdlib PIT endpoints /patterns, /vetoes, /veto-check and enriched /overview, /industries, /journal); root README unchanged.",
-  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
+  "summary": "Deliver Strategy Workspace Phase 2 (4th Strategy seat ETF Portfolio Simulation #/simulation/etf, Macro-to-ETF handoff, legacy engineering JSON simulator archived at #/simulation/etf-legacy, pure-stdlib read-only PIT endpoints GET /etf-universe and POST /etf-backtest); root README unchanged.",
+  "reason": "Feature iteration inside existing Research Web runtime, pure-stdlib SQLite mode=ro boundary, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }

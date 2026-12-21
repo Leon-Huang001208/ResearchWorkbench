@@ -1,8 +1,8 @@
 # Research Workbench 架构总览
 
-## 策略模块三席位重构 Phase 1A（2026-12-21）
+## 策略模块四席位重构 Phase 1A/2（2026-12-21）
 
-策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）」三席位并由独立控制器 `strategy-hub.mjs` 驱动，彻底与 `MarketWorkspace` / `market-hub.mjs` 解耦；旧版实验路由（`etf`/`strategies`/`events`/`scores`）归档至「设置 → 旧版存档」并保持深链直达兼容。后端 `app/research_web/pit_cockpit_routes.py` 严守纯标准库只读 `sqlite3 (mode=ro)` 与零 `research_engine` 导入边界，新增 `/patterns`、`/vetoes`、`/veto-check` 三条只读端点并无损增强 `/overview`（宏观 9 序列脉冲、Barra CNE6 风格脉冲、宽基趋势与剪刀差、Kill-Switch 空仓比/Calmar）、`/industries`（申万三维赔率/趋势/拥挤度象限与行业内分化雷达）及 `/journal`（组合风险预算、双维集中度、行为审计与框架归因，严格在 `enrich_cockpit_journal` 之后聚合），零新增进程或第三方依赖。
+策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）/ ETF 组合模拟（`#/simulation/etf`）」四席位并由独立控制器 `strategy-hub.mjs` 驱动，彻底与 `MarketWorkspace` / `market-hub.mjs` 解耦；旧版工程 JSON 纸面回测迁至 `#/simulation/etf-legacy` 并与 `strategies`/`events`/`scores` 共同归档至「设置 → 旧版存档」保持深链直达兼容。后端 `app/research_web/pit_cockpit_routes.py` 严守纯标准库只读 `sqlite3 (mode=ro)` 与零 `research_engine` 导入边界，Phase 1A 新增 `/patterns`、`/vetoes`、`/veto-check` 并无损增强 `/overview`、`/industries` 与 `/journal`，Phase 2 新增 `/etf-universe`（1,750+ 只 PIT 湖 ETF 与虚拟 `CASH_CN` 中债 1Y 收益、快捷预设与国盛 18 条映射规则）及 `POST /etf-backtest`（纯只读三层总回报复权、严格内连接对齐、再平衡与费率拖累及六大历史危机压力测试），零新增进程、磁盘写入或第三方依赖。
 
 ## Logic OS 逻辑底座与全站导航归位（2026-12-21）
 

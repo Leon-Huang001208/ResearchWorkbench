@@ -14227,6 +14227,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `bisect`
 - `collections.abc`
 - `contextlib`
 - `core.observability`
@@ -14240,6 +14241,7 @@ Imports:
 - `plistlib`
 - `pydantic`
 - `sqlite3`
+- `statistics`
 - `subprocess`
 - `time`
 - `typing`
@@ -14252,6 +14254,12 @@ Classes:
 - `UpdateJournalEntryRequest`
   - Strict payload for adjusting stop-loss, closing a trade, or recording post-mortem lessons.
   - methods: _check_exit_date
+- `EtfHoldingInput`
+  - Single ETF (or virtual CASH_CN) allocation leg for portfolio simulation.
+  - methods: _check_etf_symbol
+- `EtfBacktestRequest`
+  - Strict read-only request payload for PIT ETF portfolio backtest.
+  - methods: _check_iso_dates, _validate_portfolio_constraints
 
 Functions:
 - `_utc_now_iso`
@@ -14315,6 +14323,20 @@ Functions:
   - Update stop-loss, target price, close status, or post-mortem lesson on an existing journal entry.
 - `delete_pit_cockpit_journal_entry`
   - Delete a journal entry under POSIX flock and explicit user action.
+- `_classify_etf_category`
+- `_etf_universe_warnings`
+- `get_pit_cockpit_etf_universe`
+  - Return in-lake ETF universe (plus virtual CASH_CN), presets, and GS multi-asset mapping rules.
+- `_build_etf_tr_series`
+  - Build deterministic 3-tier Total Return NAV series for one ETF or virtual CASH_CN.
+- `_compute_series_drawdown`
+  - Return `(dd_series_pct, max_dd_pct, peak_date, trough_date, recovery_days, peak_idx, trough_idx)`.
+- `_simulate_portfolio`
+  - Run deterministic daily portfolio simulation with rebalance turnover & fee drag.
+- `_build_benchmark_nav`
+- `_downsample_curve`
+- `run_pit_cockpit_etf_backtest`
+  - Run pure read-only PIT ETF portfolio backtest with 3-tier TR, rebalancing, fee drag, and crisis stress tests.
 
 
 ## `app/research_web/pit_lake.py`
