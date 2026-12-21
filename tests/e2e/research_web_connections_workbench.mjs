@@ -15,7 +15,7 @@ const viewports = [[1440, 1000], [768, 1024], [390, 844]];
 const groups = [
   { id: 'professional', label: '专业数据源', source_ids: ['wind', 'tinysoft', 'ifind', 'mysql'] },
   { id: 'api', label: 'API 数据源', source_ids: ['tushare', 'tavily', 'bing', 'zhiqiu_reports', 'zhiqiu_wechat', 'zhiqiu_transcript'] },
-  { id: 'public', label: '公开来源', source_ids: ['akshare', 'baostock', 'yahoo', 'chinastock', 'csindex', 'szse', 'cninfo', 'cls', 'cnstock_flash', 'cnstock_news', 'eastmoney_fund'] },
+  { id: 'public', label: '公开来源', source_ids: ['akshare', 'baostock', 'yahoo', 'chinastock', 'csindex', 'szse', 'cninfo', 'cls', 'cnstock', 'eastmoney_fund'] },
   { id: 'local', label: '本机集成', source_ids: ['local_cache'] },
 ];
 const names = {
@@ -23,7 +23,7 @@ const names = {
   tavily: 'Tavily', bing: 'Bing Search', zhiqiu_reports: '知丘研报', zhiqiu_wechat: '知丘公众号',
   zhiqiu_transcript: '知丘纪要', akshare: 'AKShare', baostock: 'BaoStock', yahoo: 'Yahoo Finance',
   chinastock: 'ChinaStock', csindex: '中证指数', szse: '深交所', cninfo: '巨潮资讯', cls: '财联社电报',
-  cnstock_flash: '中国证券网快讯', cnstock_news: '中国证券网新闻', eastmoney_fund: '东方财富基金净值',
+  cnstock: '中国证券网', eastmoney_fund: '东方财富基金净值',
   local_cache: '本地数据 / 缓存',
 };
 const sources = groups.flatMap((group) => group.source_ids.map((id) => ({

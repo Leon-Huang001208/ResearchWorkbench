@@ -1556,7 +1556,8 @@ get_financial_news(
     channel: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
-    source: Literal['auto', 'zhiqiu', 'golddata', 'cnstock_news', 'cnstock_flash'] = 'auto',
+    content_type: Literal['all', 'news', 'flash'] = 'all',
+    source: Literal['auto', 'zhiqiu', 'golddata', 'cnstock'] = 'auto',
     negative_only: bool = False,
     top_k: int | None = None,
     limit: int = 30,
@@ -1575,7 +1576,8 @@ get_financial_news(
 | `channel` | `string \| null` | 可选 | 1 至 64 字 | 中国证券网归档频道全名，例如公司。 |
 | `start_date` | `string \| null` | 可选 | YYYY-MM-DD 或 YYYYMMDD | 中国证券网归档起始日，含当日。 |
 | `end_date` | `string \| null` | 可选 | YYYY-MM-DD 或 YYYYMMDD | 中国证券网归档截止日，含当日。 |
-| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'golddata', 'cnstock_news', 'cnstock_flash']` | auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。中国证券网仅显式选源，无法与负面筛选组合。 |
+| `content_type` | `string` | 可选，默认 `'all'` | `Literal['all', 'news', 'flash']` | 中国证券网默认合并新闻和快讯，按时间倒序取前 N 条。news 仅新闻，flash 仅快讯。可叠加频道筛选。 |
+| `source` | `string` | 可选，默认 `'auto'` | `Literal['auto', 'zhiqiu', 'golddata', 'cnstock']` | auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。中国证券网仅显式选源，无法与负面筛选组合。 |
 | `negative_only` | `boolean` | 可选，默认 `False` | `bool` | 仅筛选负面舆情（路由至知丘）。 |
 | `top_k` | `integer \| null` | 可选，默认 `None` | `int \| None` | `top_k` 查询参数。 |
 | `limit` | `integer` | 可选，默认 `30` | `int` | 返回条数（1–100）。 |
@@ -1588,6 +1590,7 @@ get_financial_news(
 | `manifest.fields` | `object` | 依源声明 | 返回字段单位、币种与口径字典，未知项保持 `null`。 |
 | `as_of` / `retrieved_at` | `string \| null` | ISO 8601 | 源观测截止时间与实际采集时间（不自动代表 PIT）。 |
 | `limitations` / `missing` | `list[str]` | 状态清单 | 如实记录采样限制、缺口或凭据约束。 |
+| `content_type` | `string` | 中国证券网 | 每条为 `news` 或 `flash`，快讯包含快讯、快讯·公司和盯盘频道。 |
 | `channel` / `title` / `content` / `source_url` / `body_coverage` | `string` | 中国证券网 | 频道、标题、内容、原文链接和全文或预览标记。 |
 | `published_at` / `publication_label` / `ingested_at` / `date_basis` | `string 或 null` | 上海日期 | 缺少绝对发布时间时保留原标签，使用入库时间筛选。 |
 | `provider_metadata` | `object` | 中国证券网 | 采集状态、最近成功和尝试时间。结果为空只表示本地无匹配。 |
@@ -1599,7 +1602,8 @@ get_financial_news(
   "name": "get_financial_news",
   "arguments": {
     "request_id": "fin-news-001",
-    "source": "cnstock_news",
+    "source": "cnstock",
+    "content_type": "news",
     "channel": "公司",
     "limit": 20
   }
@@ -1616,8 +1620,7 @@ get_financial_news(
 | 4 | `ext_golddata` | 免凭据（`available`） | 按沪深 A 股代码查询当前关联资讯 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 5 | `ext_rss_feeds` | 免凭据（`available`） | 收编受白名单 HTTPS 主机约束的公开财经/央行 RSS 订阅流至 DataHub。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 6 | `zhiqiu_wechat` | 需配置凭据（`credential_required`，`account`） | 已接入投研公众号检索与全文、财经快讯、财经新闻、重要舆情/负面排雷、事件预警、交易所互动易问答、焦点资讯及全站热搜；共享知丘多账号池轮动。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 7 | `cnstock_news` | 免凭据，需本机归档 | 中国证券网历史新闻 | 标题、正文或摘要、频道、时间及链接 | 仅显式选源，非实时。 |
-| 8 | `cnstock_flash` | 免凭据，需本机归档 | 快讯、快讯·公司、盯盘 | 同上 | 仅显式选源，允许空快照。 |
+| 7 | `cnstock` | 免凭据，需本机归档 | 中国证券网历史新闻与快讯 | 类型、频道、标题、正文或摘要、时间及链接 | 仅显式选源，非实时，允许空结果。 |
 
 ---
 

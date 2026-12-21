@@ -50,8 +50,7 @@ SOURCES = {
     "eastmoney_market": "东方财富公开市场行情",
     "global_indices": "全球指数公开行情",
     "cls": "财联社",
-    "cnstock_news": "中国证券网新闻",
-    "cnstock_flash": "中国证券网快讯",
+    "cnstock": "中国证券网",
     "zhiqiu_reports": "知丘研报",
     "zhiqiu_wechat": "知丘公众号",
     "zhiqiu_transcript": "知丘纪要",
@@ -408,7 +407,7 @@ class InternalCancel(BaseModel):
     call_id: str = Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_.:-]+$")
 
 
-CNSTOCK_SOURCES = {"cnstock_news": "news", "cnstock_flash": "flash"}
+CNSTOCK_SOURCE = "cnstock"
 
 
 class BusinessQuery(BaseModel):
@@ -448,7 +447,7 @@ class BusinessQuery(BaseModel):
         if (
             self.capability == "search_news"
             and "channel" in self.parameters
-            and self.source not in CNSTOCK_SOURCES
+            and self.source != CNSTOCK_SOURCE
         ):
             raise ValueError("cnstock_source_required")
         if self.as_of is not None and self.as_of.tzinfo is None:

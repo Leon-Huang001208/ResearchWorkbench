@@ -15,14 +15,14 @@ const ids = [
   'wind', 'tinysoft', 'ifind', 'mysql',
   'tushare', 'tavily', 'bing', 'zhiqiu_reports', 'zhiqiu_wechat', 'zhiqiu_transcript',
   'akshare', 'baostock', 'yahoo', 'chinastock', 'csindex', 'szse', 'cninfo',
-  'cls', 'cnstock_flash', 'cnstock_news', 'eastmoney_fund', 'local_cache',
+  'cls', 'cnstock', 'eastmoney_fund', 'local_cache',
 ];
 
 const groups = [
   { id: 'professional', label: '专业数据源', source_ids: ids.slice(0, 4) },
   { id: 'api', label: 'API 数据源', source_ids: ids.slice(4, 10) },
-  { id: 'public', label: '公开来源', source_ids: ids.slice(10, 21) },
-  { id: 'local', label: '本机集成', source_ids: ids.slice(21) },
+  { id: 'public', label: '公开来源', source_ids: ids.slice(10, 20) },
+  { id: 'local', label: '本机集成', source_ids: ids.slice(20) },
 ];
 
 const sources = ids.map((id) => ({
@@ -39,8 +39,8 @@ const sources = ids.map((id) => ({
   configuration_supported: ['mysql', 'wind', 'ifind', 'tinysoft', 'tushare', 'tavily', 'bing', 'zhiqiu_reports'].includes(id),
   description: `${id} 说明`,
   actions: ['probe'],
-  bucket: id === 'mysql' ? 'available' : ['cnstock_news', 'local_cache'].includes(id) ? 'not_delivered' : 'user_action',
-  responsibility: id === 'mysql' ? null : ['cnstock_news', 'local_cache'].includes(id) ? 'developer' : 'user',
+  bucket: id === 'mysql' ? 'available' : ['cnstock', 'local_cache'].includes(id) ? 'not_delivered' : 'user_action',
+  responsibility: id === 'mysql' ? null : ['cnstock', 'local_cache'].includes(id) ? 'developer' : 'user',
   stages: {
     registration: { state: 'complete' },
     authorization: { state: id === 'mysql' ? 'complete' : 'blocked' },
@@ -242,7 +242,7 @@ test('enabling and disabling auto-probe both require distinct explicit confirmat
 
 test('connection center renders a categorized workbench without mixing groups in the first view', () => {
   const html = renderConnectionCenter({ connections: model, selectedId: 'mysql', configuration: { configured: true, secret_configured: true, label: '因子库', host: 'db.internal', port: 3306, user: 'reader', charset: 'gbk', tls_mode: 'required_no_verify' }, scope: 'data' });
-  assert.equal((html.match(/data-connection-select=/g) || []).length, 21);
+  assert.equal((html.match(/data-connection-select=/g) || []).length, 20);
   for (const label of ['专业数据源', 'API 数据源', '公开来源']) assert.match(html, new RegExp(label));
   assert.doesNotMatch(html, /data-connection-select="local_cache"|本机集成/);
   for (const label of ['登记', '授权', '探测', '适配', '可调用']) assert.match(html, new RegExp(label));
@@ -261,7 +261,7 @@ test('data workbench exposes summaries, discovery controls, category tabs and a 
   assert.match(html, /data-connection-drawer/);
   assert.match(html, /data-connection-detail-close/);
   assert.match(html, /href="#\/skills\?kind=data"[^>]*>添加数据源</);
-  assert.equal((html.match(/data-connection-card/g) || []).length, 21);
+  assert.equal((html.match(/data-connection-card/g) || []).length, 20);
   assert.match(html, /data-connection-card[^>]*data-connection-group-name="api"[^>]*hidden/);
   assert.match(html, /data-connection-card[^>]*data-connection-group-name="public"[^>]*hidden/);
   const closed = renderConnectionCenter({ connections: model, selectedId: 'wind', configuration: {}, scope: 'data', detailOpen: false });
@@ -298,7 +298,7 @@ test('iFinD and token source details expose real configuration without secret va
 });
 
 test('unadapted and no-auth sources show diagnostics without a fake form', () => {
-  const html = renderConnectionCenter({ connections: model, selectedId: 'cnstock_news', configuration: null });
+  const html = renderConnectionCenter({ connections: model, selectedId: 'cnstock', configuration: null });
   assert.match(html, /尚未适配/);
   assert.doesNotMatch(html, /<form/);
   assert.match(html, /检测/);
@@ -423,7 +423,7 @@ test('configuration payloads are strict per source and never retain empty secret
   assert.deepEqual(token, { token: 'once' });
   const zhiqiu = buildConfigurationPayload('zhiqiu_reports', new Map([['accounts.0.id', 'team'], ['accounts.0.username', 'reader'], ['accounts.0.password', 'one-shot']]));
   assert.deepEqual(zhiqiu, { accounts: [{ id: 'team', username: 'reader', password: 'one-shot' }] });
-  assert.throws(() => buildConfigurationPayload('cnstock_news', new Map()), /不支持配置/);
+  assert.throws(() => buildConfigurationPayload('cnstock', new Map()), /不支持配置/);
 });
 
 test('settings deep link accepts only known safe source identifiers', () => {

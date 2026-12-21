@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .adjustment_contract import SERIES
-from .contracts import CNSTOCK_SOURCES, DataCapabilityId
+from .contracts import CNSTOCK_SOURCE, DataCapabilityId
 from .external_sources import catalog_entries
 
 CNSTOCK_ARCHIVE = Path("/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3")
@@ -311,20 +311,8 @@ SOURCE_SPECS: tuple[SourceSpec, ...] = (
         "财联社公开电报。",
     ),
     (
-        "cnstock_flash",
-        "中国证券网快讯",
-        "formal",
-        "public",
-        "none",
-        [],
-        [],
-        ["中国市场资讯"],
-        "free",
-        "显式选源读取 Market Pulse 本地归档，非实时，无需登录。",
-    ),
-    (
-        "cnstock_news",
-        "中国证券网新闻",
+        CNSTOCK_SOURCE,
+        "中国证券网",
         "formal",
         "public",
         "none",
@@ -845,8 +833,7 @@ BINDING_SPECS = {
     ],
     "search_news": [
         ("cls", ["telegram"]),
-        ("cnstock_flash", ["flash"]),
-        ("cnstock_news", ["news"]),
+        (CNSTOCK_SOURCE, ["all", "news", "flash"]),
         (
             "zhiqiu_wechat",
             [
@@ -950,7 +937,7 @@ INTEGRATED = {
     "eastmoney_market",
     "global_indices",
     "cls",
-    *CNSTOCK_SOURCES,
+    CNSTOCK_SOURCE,
     "tinysoft",
     "akshare",
     "mysql",
@@ -1007,7 +994,7 @@ IMPLEMENTED_BINDINGS = {
     ("global_indices", "market_bars"),
     ("eastmoney_fund", "fund_data"),
     ("cls", "search_news"),
-    *((sid, "search_news") for sid in CNSTOCK_SOURCES),
+    (CNSTOCK_SOURCE, "search_news"),
     ("mysql", "quant_factor_data"),
     ("gsdatabase", "quant_factor_data"),
     ("tushare", "search_assets"),
@@ -1133,7 +1120,7 @@ def _configured(auth: str, keys: list[str], environ: dict[str, str]) -> bool:
 
 
 def _dependency_status(source_id: str, dependencies: list[str]) -> tuple[bool, str | None]:
-    if source_id in CNSTOCK_SOURCES:
+    if source_id == CNSTOCK_SOURCE:
         if not CNSTOCK_ARCHIVE.is_file() or not os.access(CNSTOCK_ARCHIVE, os.R_OK):
             return False, "cnstock_archive_unavailable"
         return True, None
