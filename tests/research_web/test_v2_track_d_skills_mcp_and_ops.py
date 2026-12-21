@@ -3429,7 +3429,7 @@ def test_command_hub_card_v6_mobile_2x3_grid_and_no_chief():
     assert card["header"]["title"]["content"] == "投研快捷入口"
     assert card["header"]["subtitle"]["content"] == "主组合 偏股混合 · 在持 4 只 · 自选 6 只"
     tag_texts = [t["text"]["content"] for t in (card["header"].get("text_tag_list") or [])]
-    assert tag_texts == ["/rwb"]
+    assert tag_texts == ["发 m 呼出"]
 
     els = (card.get("body") or {}).get("elements") or []
     btn_rows = [
@@ -3441,9 +3441,10 @@ def test_command_hub_card_v6_mobile_2x3_grid_and_no_chief():
     ]
     assert len(btn_rows) == 2
     panels = [e for e in els if e.get("tag") == "collapsible_panel"]
-    assert len(panels) == 1
+    assert len(panels) == 1 and panels[0].get("expanded") is False
 
     raw = json.dumps(card, ensure_ascii=False)
     for forbidden in ("chief", "RWB 快捷指挥入口", "6 枚直达", "RWB 个人投研助手"):
         assert forbidden not in raw.lower() if forbidden == "chief" else forbidden not in raw
-    assert "发送 /rwb 随时呼出 · 仅响应 /rwb 指令" in raw
+    assert "发 m / ? 随时呼出 · 直发代码即诊断 · 兼容 /rwb" in raw
+    assert "600519" in raw and "b 300308 445 100 410" in raw

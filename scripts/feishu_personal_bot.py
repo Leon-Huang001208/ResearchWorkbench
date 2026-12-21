@@ -93,17 +93,21 @@ _CODE_6_RE = re.compile(
 _URL_RE = re.compile(r"https?://[^\s<>\"'）】]+", re.IGNORECASE)
 _CONTROL_CHAR_RE = re.compile(r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]")
 _ACTION_SPLIT_RE = re.compile(r"^(\S+)(?:[\s]+([\s\S]*))?$")
-_INLINE_STOP_RE = re.compile(r"^(?:--stop|-s|止损价|止损)[=:](.+)$", re.IGNORECASE)
+_INLINE_STOP_RE = re.compile(r"^(?:--stop|-s|sl|stop|止损价|止损)[=:](.+)$", re.IGNORECASE)
 
 _ACTION_ALIASES: dict[str, str] = {
     "help": "help",
     "h": "help",
+    "m": "help",
+    "menu": "help",
     "?": "help",
+    "？": "help",
     "帮助": "help",
     "菜单": "help",
+    "入口": "help",
     "指令": "help",
     "stock": "stock",
-    "s": "stock",
+    "q": "stock",
     "查": "stock",
     "查询": "stock",
     "个股": "stock",
@@ -121,12 +125,19 @@ _ACTION_ALIASES: dict[str, str] = {
     "自选": "watch",
     "观察": "watch",
     "加自选": "watch_add",
+    "w+": "watch_add",
+    "+": "watch_add",
     "删自选": "watch_del",
+    "w-": "watch_del",
+    "-": "watch_del",
     "mandate": "mandate",
     "portfolio": "mandate",
+    "pf": "mandate",
     "组合": "mandate",
     "模型": "mandate",
     "brief": "brief",
+    "wk": "brief",
+    "week": "brief",
     "alloc": "brief",
     "allocation": "brief",
     "周报": "brief",
@@ -135,6 +146,7 @@ _ACTION_ALIASES: dict[str, str] = {
     "框架": "brief",
     "土壤": "brief",
     "pre": "pre_market",
+    "am": "pre_market",
     "pre_market": "pre_market",
     "盘前": "pre_market",
     "早参": "pre_market",
@@ -142,12 +154,14 @@ _ACTION_ALIASES: dict[str, str] = {
     "midday": "midday",
     "午盘": "midday",
     "post": "daily_post_close",
+    "pm": "daily_post_close",
     "post_close": "daily_post_close",
     "daily_post_close": "daily_post_close",
     "盘后": "daily_post_close",
     "复盘": "daily_post_close",
     "positions": "positions",
     "pos": "positions",
+    "p": "positions",
     "journal": "positions",
     "list": "positions",
     "持仓": "positions",
@@ -165,6 +179,7 @@ _ACTION_ALIASES: dict[str, str] = {
     "调整止损": "stop",
     "更新止损": "stop",
     "sell": "sell",
+    "s": "sell",
     "卖": "sell",
     "卖出": "sell",
     "平仓": "sell",
@@ -266,22 +281,17 @@ _FALLBACK_MANDATE_ALIASES: dict[str, str] = {
     "7": "sector_rotation",
 }
 
-_STOP_FLAG_TOKENS = {"--stop", "-s", "止损", "止损价"}
+_STOP_FLAG_TOKENS = {"--stop", "-s", "sl", "stop", "止损", "止损价"}
 
 RWB_HELP_TEXT = (
-    "【RWB 个人投研助手指令（固定 `/rwb <动作>` 前缀）】\n"
-    "1. 智能诊断：`/rwb stock 300308` 或 `/rwb 查 贵州茅台 / 科创综指 / COMEX黄金 / 通信`\n"
-    "2. 时段简报：`/rwb 盘前` | `/rwb 午盘` | `/rwb 盘后` | `/rwb 周报` (`/rwb brief`)\n"
-    "3. 行业诊断：`/rwb sector 通信` 或 `/rwb 行业 通信`\n"
-    "4. 自选雷达：`/rwb watch` (`/rwb 自选`) | `/rwb 加自选 <标的>` | `/rwb 删自选 <标的>`\n"
-    "5. 7大组合：`/rwb 组合 <类型>` | `/rwb 组合 默认 <类型>`\n"
-    "6. 实时持仓：`/rwb positions` 或 `/rwb 持仓`\n"
-    "7. 买入建仓：`/rwb buy 300308 120 [100股|5万] [--stop 108]` 或 `/rwb 买 300308 120 100股 止损 108`\n"
-    "8. 修改止损：`/rwb stop 600519 1450` 或 `/rwb 改止损 600519 1450`\n"
-    "9. 卖出平仓：`/rwb sell 600519 1580` 或 `/rwb 卖 600519`\n"
-    "10. 研报入库：`/rwb intake <链接或研报正文>` 或直接发送 PDF 文件\n"
-    "11. 快捷入口：`/rwb` 或 `/rwb help`\n"
-    "提示：仅响应 `/rwb` 开头的投研指令，普通聊天消息会自动静默忽略。"
+    "【个人投研助手快捷指令（支持直发，同时兼容 `/rwb`）】\n"
+    "1. 直发诊断：`600519` | `贵州茅台` | `沪深300` | `电子` | `黄金`\n"
+    "2. 快捷看板：`m` 入口 | `p` 持仓 | `w` 自选 | `am` 盘前 | `mid` 午盘 | `pm` 盘后 | `wk` 周报\n"
+    "3. 自选管理：`+ 600519` 加自选 | `- 600519` 删自选\n"
+    "4. 7大组合：`组合 全天候` | `组合 默认 大类战术`\n"
+    "5. 交易记账：`b 300308 445 100 410` | `sl 600519 1450` | `s 600519 1580`\n"
+    "6. 投研入库：直接转发 `https://...` 链接或 PDF 文件\n"
+    "提示：普通聊天消息会自动静默忽略，原有 `/rwb ...` 全部兼容。"
 )
 
 
@@ -901,50 +911,110 @@ def parse_bot_command(
         return ParsedCommand(intent="ignored", raw_text="")
 
     # Normalize leading command prefix (supports full-width `／rwb` & case-insensitive `/RWB`)
-    # while keeping the remaining payload verbatim for URLs/research notes.
+    # while also supporting direct mobile-first shortcuts (e.g., `600519`, `m`, `p`, `w`, `b ...`, URL).
     trimmed_orig = raw_input.lstrip()
     prefix_nfkc = unicodedata.normalize("NFKC", trimmed_orig[: len(COMMAND_NAMESPACE)]).lower()
     has_prefix_boundary = len(trimmed_orig) == len(COMMAND_NAMESPACE) or (
         len(trimmed_orig) > len(COMMAND_NAMESPACE)
         and trimmed_orig[len(COMMAND_NAMESPACE)].isspace()
     )
-    if prefix_nfkc != COMMAND_NAMESPACE or not has_prefix_boundary:
-        return ParsedCommand(intent="ignored", raw_text=raw_stripped)
+    has_rwb_prefix = prefix_nfkc == COMMAND_NAMESPACE and has_prefix_boundary
 
-    if len(raw_input) > MAX_MESSAGE_TEXT_LENGTH:
-        return _invalid_command(
-            raw_stripped[:200],
-            error_code="RWB_FEISHU_MESSAGE_TOO_LONG",
-            error_message=f"指令长度超过上限（最多 {MAX_MESSAGE_TEXT_LENGTH} 字符）。",
-        )
-    if _CONTROL_CHAR_RE.search(raw_input):
-        return _invalid_command(
-            raw_stripped[:200],
-            error_code="RWB_FEISHU_CONTROL_CHAR_REJECTED",
-            error_message="指令包含非法控制字符，已拒绝执行。",
-        )
-
-    rest = trimmed_orig[len(COMMAND_NAMESPACE) :].strip()
-    if not rest:
-        return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+    if not has_rwb_prefix:
+        # Ignore unknown slash commands (e.g., `/任务`, `/other`) silently
+        if trimmed_orig.startswith(("/", "／")):
+            return ParsedCommand(intent="ignored", raw_text=raw_stripped)
+        if len(raw_input) > MAX_MESSAGE_TEXT_LENGTH or _CONTROL_CHAR_RE.search(raw_input):
+            return ParsedCommand(intent="ignored", raw_text=raw_stripped[:200])
+        # Direct standalone URL -> research intake
+        if re.fullmatch(r"https?://\S+", raw_stripped, re.IGNORECASE):
+            return ParsedCommand(
+                intent="research_intake",
+                raw_text=raw_stripped,
+                action="intake",
+                intake_kind="url",
+                content_text=raw_stripped,
+            )
+        rest = raw_stripped
+    else:
+        if len(raw_input) > MAX_MESSAGE_TEXT_LENGTH:
+            return _invalid_command(
+                raw_stripped[:200],
+                error_code="RWB_FEISHU_MESSAGE_TOO_LONG",
+                error_message=f"指令长度超过上限（最多 {MAX_MESSAGE_TEXT_LENGTH} 字符）。",
+            )
+        if _CONTROL_CHAR_RE.search(raw_input):
+            return _invalid_command(
+                raw_stripped[:200],
+                error_code="RWB_FEISHU_CONTROL_CHAR_REJECTED",
+                error_message="指令包含非法控制字符，已拒绝执行。",
+            )
+        rest = trimmed_orig[len(COMMAND_NAMESPACE) :].strip()
+        if not rest:
+            return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
 
     m_action = _ACTION_SPLIT_RE.match(rest)
     if not m_action:
-        return ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+        return (
+            ParsedCommand(intent="help", raw_text=raw_stripped, action="help")
+            if has_rwb_prefix
+            else ParsedCommand(intent="ignored", raw_text=raw_stripped)
+        )
 
     raw_action = m_action.group(1)
     body = (m_action.group(2) or "").strip()
     action_key = unicodedata.normalize("NFKC", raw_action).lower()
     canonical = _ACTION_ALIASES.get(action_key)
 
+    # Guard against accidental English chat starting with `in ...` when no `/rwb` prefix
+    if (
+        not has_rwb_prefix
+        and canonical == "intake"
+        and action_key == "in"
+        and not _URL_RE.search(body)
+    ):
+        canonical = None
+
     if canonical is None:
+        # Support direct single-token asset diagnosis (e.g., `600519`, `贵州茅台`, `沪深300`, `电子`, `黄金`, `/rwb 600519`)
+        if not body and len(raw_action) <= 24:
+            kind, cid, disp = _smart_classify_query(raw_action, db_path)
+            if kind in {"index", "benchmark"} and cid:
+                return ParsedCommand(
+                    intent="index_diagnose",
+                    raw_text=raw_stripped,
+                    action="index",
+                    symbol=cid,
+                    display_name=disp,
+                    asset_type=kind,
+                )
+            if kind == "sector" and cid:
+                return ParsedCommand(
+                    intent="sector_diagnose",
+                    raw_text=raw_stripped,
+                    action="sector",
+                    symbol=cid,
+                    display_name=disp,
+                    asset_type="sector",
+                )
+            if kind == "stock" and cid:
+                return ParsedCommand(
+                    intent="stock_diagnose",
+                    raw_text=raw_stripped,
+                    action="stock",
+                    symbol=cid,
+                    display_name=disp,
+                    asset_type="stock",
+                )
+        if not has_rwb_prefix:
+            return ParsedCommand(intent="ignored", raw_text=raw_stripped)
         return _invalid_command(
             raw_stripped,
             action=action_key,
             error_code="RWB_COMMAND_UNKNOWN_ACTION",
             error_message=(
                 f"未知动作 `{raw_action}`。\n"
-                "可用动作：`stock/查`、`盘前/午盘/盘后/周报`、`sector/行业`、`watch/自选/加自选/删自选`、`组合`、`positions/持仓`、`buy/买`、`stop/改止损`、`sell/卖`、`intake/入库`、`help/帮助`。"
+                "可用快捷指令：直发代码/简称（如 `600519`）、`m`、`p`、`w`、`am/mid/pm/wk`、`b/sl/s` 或 `/rwb help`。"
             ),
         )
 
@@ -1299,7 +1369,7 @@ def parse_bot_command(
                     )
                 idx += 2
                 continue
-            # Optional shares/amount token (only accept explicit unit tokens like `100股`, `5万`, `20000元`)
+            # Optional shares/amount token (explicit unit tokens like `100股`, `5万`, `20000元`)
             if (
                 shares is None
                 and amount is None
@@ -1310,13 +1380,32 @@ def parse_bot_command(
                     shares, amount = sh, amt
                     idx += 1
                     continue
+            # Mobile positional shortcut: `b 300308 445 100 410` (shares + stop_loss_price)
+            num_cur = _parse_positive_float(tok_norm)
+            if num_cur is not None:
+                if (
+                    shares is None
+                    and amount is None
+                    and stop_loss_price is None
+                    and idx + 1 < len(extra)
+                ):
+                    num_next = _parse_positive_float(unicodedata.normalize("NFKC", extra[idx + 1]))
+                    if num_next is not None:
+                        shares = num_cur
+                        stop_loss_price = num_next
+                        idx += 2
+                        continue
+                if (shares is not None or amount is not None) and stop_loss_price is None:
+                    stop_loss_price = num_cur
+                    idx += 1
+                    continue
             return _invalid_command(
                 raw_stripped,
                 action="buy",
                 error_code="RWB_COMMAND_INVALID_ARGS",
                 error_message=(
-                    f"无法解析附加参数 `{tok}`。用法：`/rwb buy 300308 120 [100股|5万] --stop 108` "
-                    "或 `/rwb 买 300308 120 100股 止损 108`。"
+                    f"无法解析附加参数 `{tok}`。用法：`b 300308 445 100 410` 或 `b 300308 445 sl 410` "
+                    "（也支持 `/rwb 买 300308 445 100股 止损 410`）。"
                 ),
             )
         return ParsedCommand(

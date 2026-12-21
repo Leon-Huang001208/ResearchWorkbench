@@ -396,14 +396,13 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
     assert res_group["handled"] is False
     assert sent_replies == []
 
-    # 1c. Non-/rwb messages (e.g. Super Agent `/chief`, `/任务`, plain chat, long text) are silently ignored
+    # 1c. Plain chat & unknown slash commands are silently ignored (while direct mobile shortcuts are supported)
     for idx, non_rwb_text in enumerate(
         (
-            "/chief new 修复登录接口",
+            "/other new 修复登录接口",
             "/任务 帮我总结今天会议",
-            "300308",
-            "周报",
-            "这是一段超过四十个字的普通聊天内容，不应该在没有显式 /rwb intake 前缀时被误触发入库，避免与日常对话和 Super Agent 冲突。",
+            "明天几点开会",
+            "这是一段超过四十个字的普通聊天内容，不应该在没有显式 /rwb intake 前缀时被误触发入库，避免与日常对话冲突。",
         ),
         start=1,
     ):
@@ -418,6 +417,31 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
         assert res_ign["intent"] == "ignored"
         assert res_ign["handled"] is False
     assert sent_replies == []
+
+    # 1d. Direct mobile shortcuts (prefixless code, single-letter shortcuts, positional buy, direct URL)
+    from scripts.feishu_personal_bot import parse_bot_command
+
+    db_path = lake / "lake" / "research.sqlite3"
+    assert parse_bot_command("m", db_path=db_path).intent == "help"
+    assert parse_bot_command("?", db_path=db_path).intent == "help"
+    assert parse_bot_command("p", db_path=db_path).intent == "journal_list"
+    assert parse_bot_command("w", db_path=db_path).intent == "watchlist_show"
+    assert parse_bot_command("am", db_path=db_path).brief_tier == "pre_market"
+    assert parse_bot_command("mid", db_path=db_path).brief_tier == "midday"
+    assert parse_bot_command("pm", db_path=db_path).brief_tier == "daily_post_close"
+    assert parse_bot_command("wk", db_path=db_path).intent == "allocation_brief"
+    assert parse_bot_command("300308", db_path=db_path).intent == "stock_diagnose"
+    assert parse_bot_command("/rwb 300308", db_path=db_path).intent == "stock_diagnose"
+    assert parse_bot_command("+ 300308", db_path=db_path).intent == "watchlist_add"
+    assert parse_bot_command("- 300308", db_path=db_path).intent == "watchlist_del"
+    buy_cmd = parse_bot_command("b 300308 445 100 410", db_path=db_path)
+    assert buy_cmd.intent == "journal_buy" and buy_cmd.price == 445.0
+    assert buy_cmd.shares == 100.0 and buy_cmd.stop_loss_price == 410.0
+    assert parse_bot_command("sl 300308 420", db_path=db_path).intent == "journal_update_stop"
+    assert parse_bot_command("s 300308 480", db_path=db_path).intent == "journal_sell"
+    url_cmd = parse_bot_command("https://example.com/research/16t", db_path=db_path)
+    assert url_cmd.intent == "research_intake" and url_cmd.intake_kind == "url"
+    assert parse_bot_command("in my opinion this is good", db_path=db_path).intent == "ignored"
 
     # 2. Authorized owner executes once, duplicate event_id & duplicate message_id are skipped
     owner_evt = _make_feishu_event(
@@ -535,11 +559,11 @@ def test_four_natural_language_commands_and_sqlite_hotfolder_persistence(tmp_pat
         assert "深度价值低波红利左侧框架" in alloc_res["reply_text"]
         assert "range" in alloc_res["reply_text"]
 
-    # 2b. Help menu (`/rwb` and `/rwb help` / `/rwb 帮助`)
-    for help_phrase in ("/rwb", "/rwb help", "/rwb 帮助"):
+    # 2b. Help menu (`/rwb`, `m`, `/rwb help`, `/rwb 帮助`)
+    for help_phrase in ("/rwb", "m", "/rwb help", "/rwb 帮助"):
         help_res = bot.handle_owner_message(text=help_phrase, ctx=ctx_fallback)
         assert help_res["intent"] == "help"
-        assert "/rwb stock" in help_res["reply_text"]
+        assert "600519" in help_res["reply_text"] and "/rwb" in help_res["reply_text"]
 
     # 3. Position & stop-loss CRUD (`buy` -> `stop` -> `positions` -> `sell`, bilingual aliases)
     buy_res = bot.handle_owner_message(

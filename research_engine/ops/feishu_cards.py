@@ -8096,12 +8096,12 @@ def build_command_hub_card(
     ]
 
     full_cheatsheet = (
-        "• **智能诊断**：/rwb 查 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ COMEX黄金\n"
-        "• **时段简报**：/rwb 盘前 ｜ /rwb 午盘 ｜ /rwb 盘后 ｜ /rwb 周报\n"
-        "• **自选管理**：/rwb 自选 ｜ /rwb 加自选 标的 ｜ /rwb 删自选 标的\n"
-        "• **7 大组合**：/rwb 组合 全天候 ｜ /rwb 组合 默认 大类战术\n"
-        "• **持仓记账**：/rwb 买 代码 价格 股数 止损 价 ｜ /rwb 改止损 代码 价 ｜ /rwb 卖 代码 价\n"
-        "• **研报入库**：/rwb 入库 链接或正文（或直接发送 PDF 文件）"
+        "• **直发诊断**：600519 ｜ 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ 黄金\n"
+        "• **单键看板**：m 入口 ｜ p 持仓 ｜ w 自选 ｜ am 盘前 ｜ mid 午盘 ｜ pm 盘后 ｜ wk 周报\n"
+        "• **自选管理**：+ 600519 加自选 ｜ - 600519 删自选\n"
+        "• **7 大组合**：组合 全天候 ｜ 组合 默认 大类战术\n"
+        "• **纯英文记账**：b 代码 价 [股数 止损价] ｜ sl 代码 止损价 ｜ s 代码 [价]\n"
+        "• **投研入库**：直接转发链接或 PDF 文件（原 /rwb 指令全兼容）"
     )
 
     elements: list[dict[str, Any]] = [
@@ -8113,8 +8113,8 @@ def build_command_hub_card(
                 _col(
                     [
                         _md(
-                            "<font color='blue'>**诊股**</font>  /rwb 查 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ COMEX黄金\n"
-                            "<font color='blue'>**记账**</font>  /rwb 买 300308 445 100股 止损 410 ｜ /rwb 卖 标的 价"
+                            "<font color='blue'>**诊断**</font>  直发代码或简称：600519 ｜ 沪深300 ｜ 电子 ｜ 黄金\n"
+                            "<font color='blue'>**记账**</font>  b 300308 445 100 410 ｜ sl 600519 1450 ｜ s 600519 1580"
                         )
                     ]
                 )
@@ -8123,13 +8123,13 @@ def build_command_hub_card(
             flex_mode="none",
         ),
         _collapsible(
-            "展开查看：完整 /rwb 指令速查",
+            "展开查看：完整快捷指令速查",
             [_md(full_cheatsheet)],
             expanded=False,
         ),
         *_footer_actions(
             cockpit_url,
-            "发送 /rwb 随时呼出 · 仅响应 /rwb 指令",
+            "发 m / ? 随时呼出 · 直发代码即诊断 · 兼容 /rwb",
             extra_buttons=[],
         ),
     ]
@@ -8137,7 +8137,7 @@ def build_command_hub_card(
         title="投研快捷入口",
         subtitle=f"主组合 {mandate_lbl} · 在持 {open_positions_count} 只 · 自选 {watchlist_count} 只",
         template="blue",
-        tags=[("/rwb", "neutral")],
+        tags=[("发 m 呼出", "neutral")],
         elements=elements,
     )
 
