@@ -8051,43 +8051,70 @@ def build_command_hub_card(
     watchlist_count: int = 0,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 5 `/rwb` 6-Button Quick Command Hub Card (2 rows x 3 buttons)."""
+    """Build Topic 5 `/rwb` 6-Button Quick Command Hub Card (v6 / mobile 2x3 grid + collapsible manual)."""
+    mandate_lbl = str(default_mandate_name or "偏股混合").strip()
     row1 = [
         _button(
             "盘前早参",
             callback_value={"rwb_action": "refresh_brief", "tier": "pre_market"},
             btn_type="primary",
+            size="small",
+            weight=1,
         ),
-        _button("午盘快报", callback_value={"rwb_action": "refresh_brief", "tier": "midday"}),
         _button(
-            "盘后复盘", callback_value={"rwb_action": "refresh_brief", "tier": "daily_post_close"}
+            "午盘快报",
+            callback_value={"rwb_action": "refresh_brief", "tier": "midday"},
+            size="small",
+            weight=1,
+        ),
+        _button(
+            "盘后复盘",
+            callback_value={"rwb_action": "refresh_brief", "tier": "daily_post_close"},
+            size="small",
+            weight=1,
         ),
     ]
     row2 = [
-        _button("周报总控", callback_value={"rwb_action": "refresh_brief", "tier": "weekly"}),
-        _button("实时持仓", callback_value={"rwb_action": "positions"}),
-        _button("自选雷达", callback_value={"rwb_action": "watch"}),
+        _button(
+            "周报总控",
+            callback_value={"rwb_action": "refresh_brief", "tier": "weekly"},
+            size="small",
+            weight=1,
+        ),
+        _button(
+            "实时持仓",
+            callback_value={"rwb_action": "positions"},
+            size="small",
+            weight=1,
+        ),
+        _button(
+            "自选雷达",
+            callback_value={"rwb_action": "watch"},
+            size="small",
+            weight=1,
+        ),
     ]
 
-    cheatsheet = (
-        "**常用指令速查（固定 /rwb 前缀）**\n"
-        "• **智能诊断**：/rwb 查 贵州茅台 ｜ 科创综指 ｜ COMEX黄金 ｜ 通信\n"
+    full_cheatsheet = (
+        "• **智能诊断**：/rwb 查 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ COMEX黄金\n"
         "• **时段简报**：/rwb 盘前 ｜ /rwb 午盘 ｜ /rwb 盘后 ｜ /rwb 周报\n"
-        "• **行业与自选**：/rwb 行业 通信 ｜ /rwb 自选 ｜ /rwb 加自选 标的 ｜ /rwb 删自选 标的\n"
+        "• **自选管理**：/rwb 自选 ｜ /rwb 加自选 标的 ｜ /rwb 删自选 标的\n"
         "• **7 大组合**：/rwb 组合 全天候 ｜ /rwb 组合 默认 大类战术\n"
-        "• **持仓记账**：/rwb 买 300308 120 100股 止损 108 ｜ /rwb 改止损 600519 1450 ｜ /rwb 卖 600519 1580\n"
+        "• **持仓记账**：/rwb 买 代码 价格 股数 止损 价 ｜ /rwb 改止损 代码 价 ｜ /rwb 卖 代码 价\n"
         "• **研报入库**：/rwb 入库 链接或正文（或直接发送 PDF 文件）"
     )
 
     elements: list[dict[str, Any]] = [
+        _section_title("一键直达", "点击秒推最新卡片"),
+        _column_set(row1, background_style="default", flex_mode="none"),
+        _column_set(row2, background_style="default", flex_mode="none"),
         _column_set(
             [
                 _col(
                     [
                         _md(
-                            f"<font color='grey'>当前主组合锚：</font>**{default_mandate_name or '偏股混合'}**  ｜  "
-                            f"<font color='grey'>在持：</font>**{open_positions_count} 只**  ｜  "
-                            f"<font color='grey'>自选：</font>**{watchlist_count} 只**"
+                            "<font color='blue'>**诊股**</font>  /rwb 查 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ COMEX黄金\n"
+                            "<font color='blue'>**记账**</font>  /rwb 买 300308 445 100股 止损 410 ｜ /rwb 卖 标的 价"
                         )
                     ]
                 )
@@ -8095,22 +8122,22 @@ def build_command_hub_card(
             background_style="grey",
             flex_mode="none",
         ),
-        _section_title("一键快捷入口", "点击秒推最新卡片"),
-        *_button_rows(row1, max_per_row=3),
-        *_button_rows(row2, max_per_row=3),
-        _hr(),
-        _md(cheatsheet),
+        _collapsible(
+            "展开查看：完整 /rwb 指令速查",
+            [_md(full_cheatsheet)],
+            expanded=False,
+        ),
         *_footer_actions(
             cockpit_url,
-            "RWB 个人投研助手 · 非 /rwb 聊天消息静默忽略，不与 /chief 冲突",
+            "发送 /rwb 随时呼出 · 仅响应 /rwb 指令",
             extra_buttons=[],
         ),
     ]
     return _card_shell(
-        title="RWB 快捷指挥入口",
-        subtitle="全资产诊断 · 7 大组合 · 实时持仓与风控闭环",
+        title="投研快捷入口",
+        subtitle=f"主组合 {mandate_lbl} · 在持 {open_positions_count} 只 · 自选 {watchlist_count} 只",
         template="blue",
-        tags=[("快捷指挥", "indigo"), ("6 枚直达", "blue")],
+        tags=[("/rwb", "neutral")],
         elements=elements,
     )
 

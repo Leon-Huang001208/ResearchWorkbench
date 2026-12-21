@@ -3411,3 +3411,39 @@ def test_research_intake_card_v6_scheme_a_and_no_jargon():
     )
     assert noise_card["header"]["template"] == "grey"
     assert "已过滤噪声" in json.dumps(noise_card, ensure_ascii=False)
+
+
+def test_command_hub_card_v6_mobile_2x3_grid_and_no_chief():
+    """Verify Card #13 (command hub): strict 2x3 flex_mode=none grid, collapsible manual, zero /chief/RWB."""
+    from research_engine.ops.feishu_cards import (
+        build_command_hub_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_command_hub_card(
+        default_mandate_name="偏股混合",
+        open_positions_count=4,
+        watchlist_count=6,
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "投研快捷入口"
+    assert card["header"]["subtitle"]["content"] == "主组合 偏股混合 · 在持 4 只 · 自选 6 只"
+    tag_texts = [t["text"]["content"] for t in (card["header"].get("text_tag_list") or [])]
+    assert tag_texts == ["/rwb"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    btn_rows = [
+        e
+        for e in els
+        if e.get("tag") == "column_set"
+        and len(e.get("columns") or []) == 3
+        and e.get("flex_mode") == "none"
+    ]
+    assert len(btn_rows) == 2
+    panels = [e for e in els if e.get("tag") == "collapsible_panel"]
+    assert len(panels) == 1
+
+    raw = json.dumps(card, ensure_ascii=False)
+    for forbidden in ("chief", "RWB 快捷指挥入口", "6 枚直达", "RWB 个人投研助手"):
+        assert forbidden not in raw.lower() if forbidden == "chief" else forbidden not in raw
+    assert "发送 /rwb 随时呼出 · 仅响应 /rwb 指令" in raw
