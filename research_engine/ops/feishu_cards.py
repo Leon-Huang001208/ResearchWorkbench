@@ -3325,10 +3325,7 @@ def build_weekly_allocation_card(
                 if "跨资产" in grp_raw
                 else ("偏股结构" if "偏股" in grp_raw or "权益" in grp_raw else grp_raw[:4])
             )
-            if mr.get("is_default"):
-                sub_mandate = f"<font color='blue'>{grp_short or '跨资产'}</font>"
-            else:
-                sub_mandate = f"<font color='grey'>{grp_short or '标准组合'}</font>"
+            sub_mandate = f"<font color='grey'>{grp_short or '标准组合'}</font>"
 
             m_eq = _f(mr.get("equity_pct"))
             m_bond = _f(mr.get("bond_pct"))
