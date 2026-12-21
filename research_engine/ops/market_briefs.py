@@ -1402,7 +1402,7 @@ def synthesize_cio_verdict(
         if sent.get("available")
         else (f"炸板率 {bbr_pct:.1f}%" if bbr_pct is not None else "")
     )
-    tension = f"{up_txt}且前期强势的{bot_s}回吐" + (f"，{sent_txt}" if sent_txt else "")
+    tension = f"{up_txt}，前期强势的{bot_s}回吐" + (f"，{sent_txt}" if sent_txt else "")
 
     eq_cap = _f(ctx.get("default_mandate_equity_cap"))
     if eq_cap is None:

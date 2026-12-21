@@ -2385,11 +2385,29 @@ def test_post_close_card_v6_mobile_polish_and_takeaways():
             ],
             "portfolio_check": {"positions": []},
             "personal_risk_events": [],
+            "soil_trend_20d": [
+                {"date": "11-23", "score": 20.1},
+                {"date": "11-25", "score": 17.6},
+                {"date": "12-03", "score": 43.8},
+                {"date": "12-11", "score": 39.5},
+                {"date": "12-15", "score": 36.2},
+                {"date": "12-18", "score": 36.9},
+            ],
         }
     )
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["template"] == "indigo"
     els = (card.get("body") or {}).get("elements") or []
+    charts = [e for e in els if e.get("tag") == "chart"]
+    assert len(charts) == 1
+    spec = charts[0]["chart_spec"]
+    assert spec["title"]["text"] == "近 20 日大盘趋势走势（最新 36.9）"
+    assert spec["axes"][0]["min"] == 10
+    ml_labels = [m["label"]["text"] for m in spec["markLine"]]
+    assert ml_labels == ["防御线 28", "震荡中轴 40", "主升线 55"]
+    assert all(m["endSymbol"]["visible"] is False for m in spec["markLine"])
+    mp_labels = [m["itemContent"]["text"]["text"] for m in spec["markPoint"]]
+    assert mp_labels == ["高 43.8", "低 17.6", "36.9"]
     tables = [e for e in els if e.get("tag") == "table"]
     assert len(tables) == 4
     # Every table strictly 3 cols summing to 300px (all >= 80px)
@@ -2404,5 +2422,6 @@ def test_post_close_card_v6_mobile_polish_and_takeaways():
     assert "进攻参考" not in raw and "均衡参考" not in raw
     assert "梅雁吉祥\\n大连热电" in raw
     assert "**ETF流入**" in raw and "**ETF流出**" in raw and "　" not in raw
-    assert raw.count("↳") >= 5
+    assert "近20日自 20.1 修复至 36.9" in raw
+    assert raw.count("↳") >= 6
     assert "盘后复盘 12-18 · PIT 研究湖 · 仅供参考" in raw

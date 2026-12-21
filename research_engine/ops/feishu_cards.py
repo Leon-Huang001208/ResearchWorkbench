@@ -955,23 +955,91 @@ def _footer_actions(
 # ---------------------------------------------------------------------------
 
 
+def _analyze_soil_trend_20d(values: list[dict[str, Any]]) -> str:
+    """Deterministic 1-line 20D trend takeaway aligned with 28/40/55 regime thresholds."""
+    scores = [float(v["score"]) for v in values]
+    first_val, last_val = scores[0], scores[-1]
+    hi_val, lo_val = max(scores), min(scores)
+    diff_20d = last_val - first_val
+    recent = scores[-5:] if len(scores) >= 5 else scores
+    recent_delta = last_val - recent[0]
+    recent_range = max(recent) - min(recent)
+
+    if last_val >= 55.0:
+        zone_msg = "站稳主升线 55 上方，多头趋势延续"
+    elif last_val >= 40.0:
+        if recent_delta >= 3.0:
+            zone_msg = "突破震荡中轴 40 并向上试探主升区"
+        elif recent_delta <= -3.0:
+            zone_msg = "自高位回落至中轴 40 附近，留意承接"
+        else:
+            zone_msg = "在震荡中轴 40 上方稳步整固"
+    elif last_val >= 28.0:
+        if recent_range <= 4.5:
+            zone_msg = "当前在震荡中轴 40 下方横盘蓄势"
+        elif recent_delta >= 3.0:
+            zone_msg = "自低位持续修复，逼近震荡中轴 40"
+        elif recent_delta <= -3.0:
+            zone_msg = "承压回落至防御区上方，控仓防回撤"
+        else:
+            zone_msg = "在防御线 28 与中轴 40 之间偏弱震荡"
+    else:
+        zone_msg = "仍处防御线 28 下方防御区，以债金防守为主"
+
+    if diff_20d >= 3.0:
+        return (
+            f"近20日自 {first_val:.1f} 修复至 {last_val:.1f}"
+            f"（高 {hi_val:.1f} / 低 {lo_val:.1f}），{zone_msg}"
+        )
+    if diff_20d <= -3.0:
+        return (
+            f"近20日自 {first_val:.1f} 回落至 {last_val:.1f}"
+            f"（高 {hi_val:.1f} / 低 {lo_val:.1f}），{zone_msg}"
+        )
+    return f"近20日在 {lo_val:.1f}–{hi_val:.1f} 区间窄幅拉锯" f"（最新 {last_val:.1f}），{zone_msg}"
+
+
 def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Bloomberg-style smooth gradient area VChart for trailing 20D market soil score."""
+    """Bloomberg-style smooth gradient area VChart for trailing 20D market trend score."""
     pts = [p for p in (soil_trend_20d or []) if p.get("date") and _f(p.get("score")) is not None]
     if len(pts) < 4:
         return []
     sliced = pts[-20:]
     values = [{"date": str(p["date"]), "score": round(float(p["score"]), 1)} for p in sliced]
     scores = [v["score"] for v in values]
-    y_min = max(0, int((min(scores) - 8) // 10) * 10)
-    y_max = min(100, max(60, int((max(scores) + 12) // 10 + 1) * 10))
+    y_min = max(0, int((min(scores) - 5) // 10) * 10)
+    y_max = min(100, max(60, int((max(scores) + 8) // 10 + 1) * 10))
     last_val = scores[-1]
 
     mark_lines: list[dict[str, Any]] = []
+    if y_min < 28 < y_max:
+        mark_lines.append(
+            {
+                "y": 28,
+                "startSymbol": {"visible": False},
+                "endSymbol": {"visible": False},
+                "label": {
+                    "text": "防御线 28",
+                    "position": "insideEndTop",
+                    "style": {"fill": "#F59E0B", "fontSize": 10, "lineWidth": 0},
+                    "labelBackground": {"visible": False},
+                },
+                "line": {
+                    "style": {
+                        "stroke": "#F59E0B",
+                        "lineDash": [4, 4],
+                        "lineWidth": 1,
+                        "strokeOpacity": 0.65,
+                    }
+                },
+            }
+        )
     if y_min < 40 < y_max:
         mark_lines.append(
             {
                 "y": 40,
+                "startSymbol": {"visible": False},
+                "endSymbol": {"visible": False},
                 "label": {
                     "text": "震荡中轴 40",
                     "position": "insideEndTop",
@@ -985,6 +1053,8 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
         mark_lines.append(
             {
                 "y": 55,
+                "startSymbol": {"visible": False},
+                "endSymbol": {"visible": False},
                 "label": {
                     "text": "主升线 55",
                     "position": "insideEndTop",
@@ -1002,6 +1072,90 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
             }
         )
 
+    # Key wave anchors: 20D high, 20D low, and latest point (guard edge clipping)
+    n_pts = len(values)
+    hi_val, lo_val = max(scores), min(scores)
+    hi_idx = max(i for i, s in enumerate(scores) if s == hi_val)
+    lo_idx = max(i for i, s in enumerate(scores) if s == lo_val)
+    last_idx = n_pts - 1
+
+    def _edge_offset_x(idx: int) -> int:
+        if idx >= n_pts - 2:
+            return -18
+        if idx <= 1:
+            return 16
+        return 0
+
+    mark_points: list[dict[str, Any]] = []
+    if hi_val - lo_val >= 2.0:
+        hi_pt = values[hi_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": hi_pt["date"], "score": hi_pt["score"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": _edge_offset_x(hi_idx),
+                    "offsetY": -12,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"高 {hi_pt['score']:.1f}",
+                        "style": {
+                            "fill": "#F87171",
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+        lo_pt = values[lo_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": lo_pt["date"], "score": lo_pt["score"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": _edge_offset_x(lo_idx),
+                    "offsetY": 12 if lo_pt["score"] - y_min >= 4.0 else -12,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"低 {lo_pt['score']:.1f}",
+                        "style": {
+                            "fill": "#F59E0B" if lo_pt["score"] < 28.0 else "#94A3B8",
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+    if last_idx not in {hi_idx, lo_idx} or hi_val - lo_val < 2.0:
+        last_pt = values[last_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": last_pt["date"], "score": last_pt["score"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": -16,
+                    "offsetY": -12,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"{last_pt['score']:.1f}",
+                        "style": {
+                            "fill": "#38BDF8",
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+
     return [
         {
             "tag": "chart",
@@ -1010,10 +1164,10 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
             "chart_spec": {
                 "type": "area",
                 "color": [CARD_THEME["semantic"]["neutral_cyan"]["hex"]],
-                "padding": {"top": 12, "right": 14, "bottom": 8, "left": 8},
+                "padding": {"top": 12, "right": 16, "bottom": 8, "left": 8},
                 "title": {
                     "visible": True,
-                    "text": f"近 20 日市场土壤分走势（最新 {last_val:.1f}）",
+                    "text": f"近 20 日大盘趋势走势（最新 {last_val:.1f}）",
                     "textStyle": {"fontSize": 13, "fontWeight": "normal"},
                 },
                 "data": {"values": values},
@@ -1052,6 +1206,7 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                     "yField": {"visible": False},
                 },
                 "markLine": mark_lines,
+                "markPoint": mark_points,
                 "axes": [
                     {
                         "orient": "left",
@@ -1077,7 +1232,8 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                     },
                 ],
             },
-        }
+        },
+        _insight_md(_analyze_soil_trend_20d(values)),
     ]
 
 
@@ -1767,9 +1923,9 @@ def _render_executive_box(
     has_cio = bool(cio.get("mainline") and cio.get("core_tension") and cio.get("risk_and_action"))
     lines: list[str] = []
     if has_cio:
-        mainline = str(cio["mainline"]).strip()
-        tension = str(cio["core_tension"]).strip()
-        action = str(cio["risk_and_action"]).strip()
+        mainline = str(cio["mainline"]).strip().replace(";", "；")
+        tension = str(cio["core_tension"]).strip().replace(";", "；")
+        action = str(cio["risk_and_action"]).strip().replace(";", "；")
         lines.append(f"<font color='blue'>**主线**</font>  {mainline}")
         lines.append(f"<font color='orange'>**矛盾**</font>  {tension}")
         lines.append(f"<font color='red'>**策略**</font>  {action}")
