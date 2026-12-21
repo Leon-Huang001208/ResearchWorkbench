@@ -2590,3 +2590,83 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     assert "周度配置 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert "扫雷" in raw and "近45日~未来14日" in raw
     assert raw.count("↳") >= 3
+
+
+def test_mandate_allocation_card_v6_polish_and_scheme_a():
+    """Verify Card #6 (mandate): badge_color fix, 300px 3-col table, flow KPI, no bar chart, Scheme A."""
+    from research_engine.ops.feishu_cards import (
+        build_mandate_allocation_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_mandate_allocation_card(
+        {
+            "available": True,
+            "mandate_id": "dividend_barbell",
+            "name": "红利低波 + 科技成长哑铃",
+            "short_name": "红利哑铃",
+            "group_zh": "偏股与权益结构层",
+            "positioning": "震荡市经典结构",
+            "formula_summary": "市场土壤分动态配比，电风扇过快时切防御",
+            "as_of_date": "2026-12-18",
+            "regime_zh": "箱体震荡",
+            "soil_score": 36.9,
+            "wind_light": {"code": "tailwind", "label": "顺风进攻", "badge_color": "red"},
+            "asset_class_weights": {"equity": 78.0, "bond": 12.1, "gold": 6.6, "cash": 3.3},
+            "rebalance_diff": {
+                "has_prev_snapshot": False,
+                "one_way_turnover_pct": 0.0,
+                "summary_direction": "首次建仓基准",
+                "items": [
+                    {
+                        "symbol": "000922.CSI",
+                        "name": "中证红利",
+                        "prev_weight_pct": 56.0,
+                        "curr_weight_pct": 56.0,
+                        "delta_pct": 0.0,
+                        "action": "维持",
+                    },
+                    {
+                        "symbol": "CN_BOND_10Y",
+                        "name": "10Y中国国债",
+                        "prev_weight_pct": 12.1,
+                        "curr_weight_pct": 12.1,
+                        "delta_pct": 0.0,
+                        "action": "维持",
+                    },
+                ],
+            },
+            "kill_switch": {
+                "triggered": False,
+                "rule": "电风扇 >=75 或泡沫温度 >=85 时右翼收至 20%",
+                "reason": "宏观测度与土壤均在常态运行区间",
+            },
+            "diagnosable_underlyings": [
+                {"symbol": "000922.CSI", "name": "中证红利", "asset_type": "index"},
+                {"symbol": "CN_BOND_10Y", "name": "10Y中国国债", "asset_type": "benchmark"},
+            ],
+        },
+        is_default=True,
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "violet"
+    assert card["header"]["title"]["content"] == "RWB 组合 · 红利哑铃"
+    assert "偏股结构 · 权益 78% / 防御 22% · 建仓基准" == card["header"]["subtitle"]["content"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    assert not any(e.get("tag") == "chart" for e in els)
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 1
+    widths = [int(str(c["width"]).replace("px", "")) for c in tables[0]["columns"]]
+    assert len(widths) == 3 and sum(widths) == 300 and all(w >= 80 for w in widths)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "<font color='red'>**顺风进攻**</font>" in raw
+    assert "<font color='blue'>**常态运行**</font>" in raw
+    assert "<font color='green'>**常态运行**</font>" not in raw
+    assert "默认" not in raw and "●" not in raw and "Kill-Switch" not in raw and "Diff" not in raw
+    assert "土壤" not in raw and "电风扇" not in raw and "泡沫温度" not in raw
+    assert "维持 +0.0%" not in raw
+    assert "诊·10Y国债" in raw and "持仓账本" in raw
+    assert "组合配置 12-18 · PIT 研究湖 · 仅供参考" in raw
+    assert "↳" in raw

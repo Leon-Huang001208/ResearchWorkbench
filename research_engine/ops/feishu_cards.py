@@ -6177,13 +6177,110 @@ def build_watchlist_radar_card(
 # ---------------------------------------------------------------------------
 
 
+def _clean_mandate_copy(raw: str) -> str:
+    """Normalize legacy mandate wording (土壤/电风扇/泡沫/EN codes) to unified plain Chinese."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    txt = (
+        txt.replace("市场土壤分", "大盘趋势")
+        .replace("宏观测度与土壤均在常态运行区间", "大盘趋势与估值均处常态区间")
+        .replace("土壤允许轮动", "大盘趋势允许轮动")
+        .replace("土壤", "大盘趋势")
+        .replace("电风扇轮动", "板块轮动")
+        .replace("电风扇", "板块轮动")
+        .replace("泡沫温度", "估值温度")
+        .replace("CN, HK, US", "A股/港股/美股")
+        .replace("（CN, HK, US）", "（A股/港股/美股）")
+        .replace(">=", "≥")
+        .replace("<=", "≤")
+    )
+    return txt
+
+
+def _mandate_asset_class_zh(symbol: str, name: str) -> str:
+    """Short Chinese asset-class sub-label for mandate allocation rows."""
+    sym = str(symbol or "").upper()
+    nm = str(name or "")
+    if "CASH" in sym or "现金" in nm or "货币" in nm:
+        return "现金缓冲"
+    if "BOND" in sym or "国债" in nm or "债" in nm:
+        return "美债防御" if ("US_" in sym or "美" in nm) else "利率债"
+    if "GC." in sym or "GOLD" in sym or "黄金" in nm:
+        return "黄金避险"
+    if sym.endswith(".SI"):
+        return "申万行业"
+    if sym.endswith(".HK") or "恒生" in nm:
+        return "港股宽基"
+    if sym.endswith(".US") or "纳斯达克" in nm or "标普" in nm:
+        return "美股宽基"
+    if "红利" in nm:
+        return "红利价值"
+    if "科创" in nm or "创业" in nm:
+        return "双创成长"
+    return "A股宽基"
+
+
+def _analyze_mandate_allocation(
+    *,
+    eq_i: int,
+    bd_i: int,
+    gd_i: int,
+    cs_i: int,
+    diff_items: list[dict[str, Any]],
+    has_prev: bool,
+    turnover: float,
+    ks_trig: bool,
+) -> str:
+    """Deterministic 1-line takeaway for the mandate target-weights table."""
+    shield = bd_i + gd_i
+    if bd_i == 0 and gd_i == 0 and cs_i == 0:
+        base = "纯权益 100% 轮动配置，无债金缓冲"
+    elif shield > 0:
+        base = f"股/债/金/现按 {eq_i}/{bd_i}/{gd_i}/{cs_i} 配比（债金防御占 {shield}%）"
+    else:
+        base = f"权益 {eq_i}% 配现金缓冲 {cs_i}%"
+
+    if ks_trig:
+        return f"{base}；风控红线已触发，自动向防御资产倾斜"
+    if has_prev and turnover > 0.05:
+        adds = [it for it in diff_items if str(it.get("action") or "") == "加仓"]
+        cuts = [it for it in diff_items if str(it.get("action") or "") == "减仓"]
+        moves: list[str] = []
+        if adds:
+            top_add = max(adds, key=lambda x: _f(x.get("delta_pct")) or 0.0)
+            moves.append(
+                f"重点加仓「{top_add.get('name')}」{_f(top_add.get('delta_pct')) or 0.0:+.1f}%"
+            )
+        if cuts:
+            top_cut = min(cuts, key=lambda x: _f(x.get("delta_pct")) or 0.0)
+            moves.append(
+                f"减仓「{top_cut.get('name')}」{_f(top_cut.get('delta_pct')) or 0.0:+.1f}%"
+            )
+        tail = "、".join(moves) if moves else "按目标权重小幅微调"
+        return f"{base}；本期单边换手 {turnover:.1f}%，{tail}"
+    if diff_items:
+        top_it = max(diff_items, key=lambda x: _f(x.get("curr_weight_pct")) or 0.0)
+        top_nm = str(top_it.get("name") or top_it.get("symbol") or "核心资产")
+        top_w = _f(top_it.get("curr_weight_pct")) or 0.0
+        return f"{base}；「{top_nm}」居首占 {top_w:.1f}%，首次建仓建议分批介入"
+    return base
+
+
 def build_mandate_allocation_card(
     data: dict[str, Any],
     *,
     is_default: bool = False,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 7 Independent 7-Mandate Allocation & Weekly Rebalance Diff Card."""
+    """Build executive Feishu Card 2.0 for Independent 7-Mandate Allocation & Rebalance Diff.
+
+    Unified v6 / Scheme A standard:
+    - Fixes wind_light `badge_color` read bug (red tailwind, blue neutral).
+    - Removes '默认' text, '●' dots, green safety colors, and 16:9 empty single-bar chart.
+    - Single-row 4-col flow KPI + 300px 3-col mobile-safe table + ↳ takeaway + single-line footer.
+    """
+    _ = is_default  # Kept in signature for caller compatibility; card stays clean of '默认' text.
     if not data.get("available"):
         return _card_shell(
             title="组合配置深度卡暂不可用",
@@ -6200,79 +6297,140 @@ def build_mandate_allocation_card(
     mid = str(data.get("mandate_id") or "equity_mixed")
     name = str(data.get("name") or _MANDATE_SHORT_ZH.get(mid, mid))
     short_name = str(data.get("short_name") or _MANDATE_SHORT_ZH.get(mid, name))
-    group_zh = str(data.get("group_zh") or "标准模型组合")
+    group_raw = str(data.get("group_zh") or "标准模型组合")
+    grp_short = (
+        "跨资产"
+        if "跨资产" in group_raw
+        else ("偏股结构" if ("偏股" in group_raw or "权益" in group_raw) else group_raw[:4])
+    )
     as_of = str(data.get("as_of_date") or "最新")
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
     reg_zh = str(data.get("regime_zh") or "箱体震荡")
-    positioning = str(data.get("positioning") or "")
-    formula_summary = str(data.get("formula_summary") or "")
+    positioning = str(data.get("positioning") or grp_short).strip()
+    formula_clean = _clean_mandate_copy(
+        str(data.get("formula_summary") or "原生指数确定性量化配权")
+    )
 
     wl = data.get("wind_light") or {}
-    wl_label = str(wl.get("label") or "中性")
-    wl_color = str(wl.get("text_color") or "blue")
-    badge_clr = str(wl.get("badge_color") or "blue")
+    wl_label = str(wl.get("label") or "中性均衡")
+    wl_color = str(wl.get("badge_color") or wl.get("text_color") or "blue")
+    if wl_color == "green":
+        wl_color = "blue"
+    badge_clr = wl_color
 
     ac = data.get("asset_class_weights") or {}
-    eq_pct = _f(ac.get("equity")) or 0.0
-    def_pct = round(100.0 - eq_pct, 1)
+    eq_i, bd_i, gd_i, cs_i = _round_alloc_to_100(
+        _f(ac.get("equity")) or 0.0,
+        _f(ac.get("bond")) or 0.0,
+        _f(ac.get("gold")) or 0.0,
+        _f(ac.get("cash")) or 0.0,
+    )
+    def_i = 100 - eq_i if (eq_i + bd_i + gd_i + cs_i) == 100 else (bd_i + gd_i + cs_i)
+
     diff = data.get("rebalance_diff") or {}
     diff_items = diff.get("items") or []
+    prev_dt = diff.get("prev_snapshot_date")
+    has_prev = bool(diff.get("has_prev_snapshot") or prev_dt)
+    turnover = _f(diff.get("one_way_turnover_pct")) or 0.0
+    raw_dir = str(diff.get("summary_direction") or "维持").strip()
+    rebal_short = "建仓基准" if raw_dir == "首次建仓基准" else raw_dir[:6]
+
     ks = data.get("kill_switch") or {}
     ks_trig = bool(ks.get("triggered"))
+    ks_rule = _clean_mandate_copy(str(ks.get("rule") or "严守最大回撤与高轮动降仓底线"))
+    ks_reason = _clean_mandate_copy(str(ks.get("reason") or "当前处于常态运行区间"))
     hdev = data.get("holdings_deviation") or {}
 
-    def_badge = " [当前默认主组合]" if is_default else ""
-    elements: list[dict[str, Any]] = [
-        _column_set(
-            [
-                _col(
-                    [
-                        _md(
-                            f"<font color='{wl_color}'>●</font> **{name}**{def_badge}  ｜  <font color='{wl_color}'>**{wl_label}**</font>\n"
-                            f"**组合定位**：{positioning or group_zh}\n"
-                            f"**量化规则**：{formula_summary or '100% 原生指数确定性量化配权'}"
-                        )
-                    ]
-                )
-            ],
-            background_style="grey",
-            flex_mode="none",
+    # Top 3-line CIO Executive Box (Positioning / Quant Logic / Risk Status & Redline)
+    ks_tag_clr = "red" if ks_trig else "blue"
+    ks_prefix = "<font color='red'>**触发防守**</font> — " if ks_trig else ""
+    exec_lines = [
+        f"<font color='blue'>**定位**</font>  **{name}** · {positioning}（<font color='{wl_color}'>**{wl_label}**</font>）",
+        f"<font color='orange'>**逻辑**</font>  {formula_clean}",
+        f"<font color='{ks_tag_clr}'>**风控**</font>  {ks_prefix}{ks_reason} <font color='grey'>｜ 红线：{ks_rule}</font>",
+    ]
+
+    # Single-row 4-col Flow KPI (Scheme A: blue for normal/safe, red for high-beta/triggered)
+    eq_clr = "red" if eq_i >= 60 else "blue"
+    def_sub = f"债{bd_i}·金{gd_i}·现{cs_i}" if def_i > 0 else "纯权益配置"
+    rebal_clr = "orange" if (has_prev and turnover >= 5.0) else "blue"
+    rebal_sub = f"换手 {turnover:.1f}%" if has_prev else "首次建仓"
+    soil_v = _f(data.get("soil_score"))
+    ks_sub = f"趋势 {soil_v:.1f}" if soil_v is not None else wl_label
+
+    kpi_cells = [
+        (
+            f"<font color='grey'>股票权益</font>\n"
+            f"{_kpi_hero(f'{eq_i}%', eq_clr)}\n"
+            f"<font color='grey'>{reg_zh}</font>"
         ),
-        *_kpi_grid_2x2(
-            [
-                f"<font color='grey'>目标权益占比</font>\n**{eq_pct:.1f}%**\n<font color='grey'>当前土壤：{reg_zh}</font>",
-                f"<font color='grey'>债 / 金 / 现防御</font>\n**{def_pct:.1f}%**\n<font color='grey'>债 {ac.get('bond', 0):.0f}% · 金 {ac.get('gold', 0):.0f}% · 现 {ac.get('cash', 0):.0f}%</font>",
-                f"<font color='grey'>本周调仓方向</font>\n**{diff.get('summary_direction') or '维持'}**\n<font color='grey'>单边换手 {_fmt_num(diff.get('one_way_turnover_pct'), 1, '%')}</font>",
-                (
-                    f"<font color='grey'>Kill-Switch 风控</font>\n"
-                    f"<font color='{'red' if ks_trig else 'green'}'>**{'● 已触发防守' if ks_trig else '● 常态运行'}**</font>\n"
-                    f"<font color='grey'>土壤 {_fmt_num(data.get('soil_score'), 1)} · 电风扇 {_fmt_num(data.get('fan_speed'), 0)}</font>"
-                ),
-            ],
-            background_style="default",
+        (
+            f"<font color='grey'>防御缓冲</font>\n"
+            f"{_kpi_hero(f'{def_i}%', 'blue')}\n"
+            f"<font color='grey'>{def_sub}</font>"
+        ),
+        (
+            f"<font color='grey'>本周调仓</font>\n"
+            f"{_kpi_hero(rebal_short, rebal_clr)}\n"
+            f"<font color='grey'>{rebal_sub}</font>"
+        ),
+        (
+            f"<font color='grey'>风控状态</font>\n"
+            f"{_kpi_hero('触发防守' if ks_trig else '常态运行', ks_tag_clr)}\n"
+            f"<font color='grey'>{ks_sub}</font>"
         ),
     ]
 
-    # Weekly Rebalance Diff Table (Table 1/1)
+    elements: list[dict[str, Any]] = [
+        _column_set(
+            [_col([_md("\n".join(exec_lines))])], background_style="grey", flex_mode="none"
+        ),
+        _column_set(
+            [_col([_md(c)], weight=1) for c in kpi_cells],
+            background_style="grey",
+            flex_mode="flow",
+        ),
+    ]
+
+    # Section 1: 300px 3-col Target Weights & Rebalance Action Table + ↳ Takeaway
     elements.append(_hr())
-    prev_dt = diff.get("prev_snapshot_date")
+    prev_mmdd = str(prev_dt)[5:] if prev_dt and len(str(prev_dt)) >= 10 else str(prev_dt or "")
     elements.append(
         _section_title(
-            "一、本周调仓 Diff（100% 原生指数口径）",
-            f"对比上期快照 {prev_dt}" if prev_dt else "首次建仓基准权重",
+            "一、目标配置与本周调仓",
+            (
+                f"对比 {prev_mmdd} 快照 · 原生指数口径"
+                if has_prev and prev_mmdd
+                else "首次建仓基准 · 原生指数口径"
+            ),
         )
     )
     if diff_items:
-        t_rows = []
+        t_rows: list[dict[str, Any]] = []
         for it in diff_items[:10]:
-            act = str(it.get("action") or "维持")
-            a_clr = "red" if act == "加仓" else ("green" if act == "减仓" else "grey")
+            sym = str(it.get("symbol") or "")
+            raw_nm = str(it.get("name") or sym)
+            disp_nm = "现金货币" if raw_nm == "现金/货币基准" else raw_nm[:8]
+            cls_zh = _mandate_asset_class_zh(sym, raw_nm)
+            curr_w = _f(it.get("curr_weight_pct"))
+            prev_w = _f(it.get("prev_weight_pct"))
+            act = str(it.get("action") or "维持").strip()
             delta_v = _f(it.get("delta_pct")) or 0.0
+            delta_r = round(delta_v, 1)
+
+            if act == "加仓" or delta_r > 0.0:
+                act_md = f"<font color='red'>**加仓 {delta_r:+.1f}%**</font>"
+            elif act == "减仓" or delta_r < 0.0:
+                act_md = f"<font color='green'>**减仓 {delta_r:+.1f}%**</font>"
+            else:
+                act_md = "<font color='grey'>维持</font>"
+
+            wt_sub = f"上周 {_fmt_num(prev_w, 1, '%')}" if has_prev else "建仓基准"
             t_rows.append(
                 {
-                    "asset": f"**{it.get('name') or it.get('symbol')}**",
-                    "prev": f"{_fmt_num(it.get('prev_weight_pct'), 1, '%')}",
-                    "curr": f"**{_fmt_num(it.get('curr_weight_pct'), 1, '%')}**",
-                    "delta": f"<font color='{a_clr}'>**{act} {delta_v:+.1f}%**</font>",
+                    "asset": f"**{disp_nm}**\n<font color='grey'>{cls_zh}</font>",
+                    "weight": f"**{_fmt_num(curr_w, 1, '%')}**\n<font color='grey'>{wt_sub}</font>",
+                    "action": act_md,
                 }
             )
         elements.append(
@@ -6280,78 +6438,77 @@ def build_mandate_allocation_card(
                 columns=[
                     {
                         "name": "asset",
-                        "display_name": "原生指数 / 基准",
+                        "display_name": "配置标的",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "128px",
                     },
                     {
-                        "name": "prev",
-                        "display_name": "上周",
-                        "data_type": "text",
-                        "horizontal_align": "right",
-                        "width": "auto",
-                    },
-                    {
-                        "name": "curr",
-                        "display_name": "本周",
+                        "name": "weight",
+                        "display_name": "目标权重",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "80px",
                     },
                     {
-                        "name": "delta",
+                        "name": "action",
                         "display_name": "调仓动作",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "92px",
                     },
                 ],
                 rows=t_rows,
                 page_size=10,
+                row_height="middle",
             )
         )
-
-    # 100% Native Index Penetration Chart
-    elements.extend(_render_mandate_penetration_bar_chart(data.get("weights")))
-
-    # Kill-Switch & Personal Holdings Deviation Reconciliation
-    elements.append(_hr())
-    ks_rule = str(ks.get("rule") or "严守组合最大回撤与电风扇/熊市降仓底线")
-    ks_reason = str(ks.get("reason") or "当前处于常态运行区间")
-    reconcile_lines = [
-        f"**Kill-Switch 风控底线**：{ks_rule}",
-        f"<font color='{'red' if ks_trig else 'grey'}'>当前状态：{ks_reason}</font>",
-    ]
-    if hdev and hdev.get("summary_text"):
-        reconcile_lines.append(f"**与个人实盘持仓偏离**：{hdev['summary_text']}")
-        for warn in (hdev.get("concentration_warnings") or [])[:2]:
-            reconcile_lines.append(f"<font color='orange'>[集中度] {warn}</font>")
-    elements.append(
-        _column_set(
-            [_col([_md("\n".join(reconcile_lines))])], background_style="grey", flex_mode="none"
+        m_take = _analyze_mandate_allocation(
+            eq_i=eq_i,
+            bd_i=bd_i,
+            gd_i=gd_i,
+            cs_i=cs_i,
+            diff_items=diff_items,
+            has_prev=has_prev,
+            turnover=turnover,
+            ks_trig=ks_trig,
         )
-    )
+        if m_take:
+            elements.append(_insight_md(m_take))
+
+    # Optional Personal Holdings Deviation Box (shown only when real holdings comparison exists)
+    if hdev and hdev.get("summary_text"):
+        h_lines = [f"<font color='grey'>持仓对账</font>  {hdev['summary_text']}"]
+        for warn in (hdev.get("concentration_warnings") or [])[:2]:
+            h_lines.append(f"<font color='orange'>集中度提醒：{warn}</font>")
+        elements.append(
+            _column_set(
+                [_col([_md("\n".join(h_lines))])], background_style="grey", flex_mode="none"
+            )
+        )
 
     # Quick-diagnose buttons for top-3 underlying native indices/sectors
     underlyings = data.get("diagnosable_underlyings") or []
     u_btns: list[dict[str, Any]] = []
     for u in underlyings[:3]:
         usym = str(u.get("symbol") or "")
-        unm = str(u.get("name") or usym)[:6]
+        unm = str(u.get("name") or usym)
+        short_u = unm.replace("10Y中国国债", "10Y国债").replace("10Y美国国债", "10Y美债")[:6]
         utype = str(u.get("asset_type") or "index")
         cb = (
             {"rwb_action": "sector", "sector": unm}
             if utype == "sector"
             else {"rwb_action": "index", "symbol": usym}
         )
-        u_btns.append(_button(f"诊断 · {unm}", callback_value=cb))
-    elements.extend(_button_rows(u_btns, max_per_row=3))
+        u_btns.append(_button(f"诊·{short_u}", callback_value=cb, size="small", weight=1))
+    if u_btns:
+        elements.append(_column_set(u_btns, background_style="default", flex_mode="none"))
 
+    footer_note = f"组合配置 {as_of_mmdd} · PIT 研究湖 · 仅供参考"
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"7 大标准组合体系 · {short_name}  ｜  截至 {as_of}  ｜  发送 /rwb 组合 默认 {short_name} 设为主锚",
+            footer_note,
             extra_buttons=[
                 _button(
                     "刷新组合",
@@ -6361,20 +6518,19 @@ def build_mandate_allocation_card(
                 _button(
                     "周报总控台", callback_value={"rwb_action": "refresh_brief", "tier": "weekly"}
                 ),
-                _button("实时持仓", callback_value={"rwb_action": "positions"}),
+                _button("持仓账本", callback_value={"rwb_action": "positions"}),
             ],
         )
     )
     is_degraded = bool(data.get("data_degraded"))
+    hdr_tags: list[tuple[str, str]] = [(grp_short, "purple"), (wl_label, badge_clr)]
+    if ks_trig:
+        hdr_tags.append(("触风控线", "orange"))
     return _card_shell(
-        title=f"RWB 组合配置 · {name}",
-        subtitle=f"{group_zh} · 权益 {eq_pct:.0f}% / 防御 {def_pct:.0f}% · {diff.get('summary_direction') or '维持'}",
+        title=f"RWB 组合 · {short_name}",
+        subtitle=f"{grp_short} · 权益 {eq_i}% / 防御 {def_i}% · {rebal_short}",
         template="red" if (ks_trig or is_degraded) else "violet",
-        tags=[
-            (short_name, "blue"),
-            (wl_label, badge_clr),
-        ]
-        + ([("默认主组合", "green")] if is_default else []),
+        tags=hdr_tags,
         elements=elements,
     )
 
