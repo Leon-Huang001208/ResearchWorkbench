@@ -3313,7 +3313,8 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
     assert sum(widths) == 300 and all(w >= 80 for w in widths)
 
     raw = json.dumps(card, ensure_ascii=False)
-    assert "浮亏 -7.6%" in raw and "浮盈 -7.6%" not in raw
+    assert "<font color='green'>**-1.4%**</font>" in raw
+    assert "<font color='green'>浮亏 -7.6%</font>" in raw and "浮盈 -7.6%" not in raw
     assert "·18%" in raw
     assert "优先关注 宁德时代" in raw and "另有 1 条同级告警在 60 分钟静默中" in raw
     assert "L0 盘中风控巡检" not in raw and "[告警]" not in raw

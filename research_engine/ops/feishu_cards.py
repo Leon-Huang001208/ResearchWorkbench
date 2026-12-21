@@ -5244,10 +5244,16 @@ def build_intraday_alert_card(
             veto_notes.append(f"{nm}（{v_brief}）" if v_brief else f"{nm}（触发一票否决）")
         elif atype == "STOP_LOSS_BREACHED":
             lvl = f"<font color='red'>**跌破止损**</font>{w_suf}"
-            stat_top = f"<font color='red'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+            cush_col = "green" if (cush_v is None or cush_v < 0) else "orange"
+            stat_top = (
+                f"<font color='{cush_col}'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+            )
         else:
             lvl = f"<font color='orange'>**临近止损**</font>{w_suf}"
-            stat_top = f"<font color='orange'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+            cush_col = "green" if (cush_v is not None and cush_v < 0) else "orange"
+            stat_top = (
+                f"<font color='{cush_col}'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+            )
 
         if not urgent_note and atype != "VETO_TRIGGERED":
             act_verb = (
@@ -5267,8 +5273,13 @@ def build_intraday_alert_card(
             urgent_note = f"优先关注 {nm}（{'、'.join(extra_bits)}）"
 
         if pnl_v is not None:
-            pnl_lbl = "浮盈" if pnl_v >= 0 else "浮亏"
-            stat_txt = f"{stat_top}\n<font color='grey'>{pnl_lbl} {pnl_v:+.1f}%</font>"
+            if pnl_v > 0:
+                pnl_col, pnl_lbl = "red", "浮盈"
+            elif pnl_v < 0:
+                pnl_col, pnl_lbl = "green", "浮亏"
+            else:
+                pnl_col, pnl_lbl = "grey", "持平"
+            stat_txt = f"{stat_top}\n<font color='{pnl_col}'>{pnl_lbl} {pnl_v:+.1f}%</font>"
         elif cost_v is not None:
             stat_txt = f"{stat_top}\n<font color='grey'>本 {cost_v:.2f}</font>"
         else:
@@ -5300,7 +5311,7 @@ def build_intraday_alert_card(
                 _col(
                     [
                         _md(
-                            f"<font color='{trig_color}'>**触发**</font>  监控在持 **{checked}** 只，命中 **{len(alerts)}** 条（{cnt_summary}）\n"
+                            f"<font color='{trig_color}'>**触发**</font>  在持 **{checked}** 只，命中 **{len(alerts)}** 条（{cnt_summary}）\n"
                             f"<font color='blue'>**纪律**</font>  {discipline}"
                         )
                     ]
