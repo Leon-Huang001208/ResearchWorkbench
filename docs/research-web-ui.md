@@ -1228,3 +1228,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-21-logic-os-phase1: 新增纯 React `LogicWorkspace`（今日裁决/主线图谱/标的库 + 全局投料拆解抽屉）与 `styles/logic-os.css`；全站导航归位为市场 3 项、逻辑 3 项、策略 6 项（`#/simulation/cockpit` 与 `#/simulation/macro` 无损迁入，旧链经 `replaceState` 无感重定向）；资产页 `StockResonancePanel` 接入 `wiki_era_slot` 与 `PUT /api/research/logic/entities/{symbol}/resonance` 双向同步，`HarnessBridgeWidget` 扩展三大买方投委会预设。 -->
 
 <!-- sync-note 2026-12-21-logic-os-phase2: 新增 `LogicRadarPanel.tsx`（四源共识迁移雷达）及 `LogicPulseView` T2 双页签与可折叠信源信用账本；`IntelWorkspace` 新增 `送入逻辑拆解`（`rwb.logic.intake_handoff.v1`）与 `LogicIntakeDrawer` 自动回填；`PitCockpitWorkspace` 新增逻辑档案绑定、BG-3 告警徽章与 Beta/Alpha 拆解；`LogicThemesView`/`LogicEntitiesView` 新增 `转报告草稿`（`rwb.reports.logic_draft_handoff.v1`）与 `ReportsWorkspace` 接入横幅及 `linked_reports` 反向关联。 -->
+
+<!-- sync-note 2026-12-21-strategy-phase1a: 策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）」三席位，新增 `Strategy{Macro,Frameworks,Journal}Workspace.tsx`、`styles/strategy-workspace.css` 与独立控制器 `strategy-hub.mjs`；`MarketWorkspace.tsx`/`market-hub.mjs` 回归纯市场三视图，旧版 4 项策略实验工具归档至 `SettingsWorkbench` 旧版存档并保留直达深链。 -->

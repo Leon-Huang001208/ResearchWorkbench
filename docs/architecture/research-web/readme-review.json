@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Logic OS Phase 2 (4-source consensus migration radar, Beta/Alpha attribution & source credit flywheel, PitCockpit logic alerts, Intel->Logic intake handoff, and Logic->Reports draft handoff with reverse linked reports); root README unchanged.",
+  "summary": "Deliver Strategy Workspace Phase 1A (3-seat React redesign: Macro & Allocation, Frameworks & Rotation, Journal & Risk; dedicated strategy-hub.mjs decoupled from MarketWorkspace; 4 legacy labs archived under Settings; pure-stdlib PIT endpoints /patterns, /vetoes, /veto-check and enriched /overview, /industries, /journal); root README unchanged.",
   "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }
