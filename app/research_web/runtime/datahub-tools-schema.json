@@ -1975,7 +1975,7 @@
                 "type": "null"
               }
             ],
-            "description": "沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH）或目录中的 .HI/.GI 指数。",
+            "description": "沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH/STAR_ALL/HXC/FTSE_A50/USDCNH）或目录中的 .HI/.GI 指数。",
             "title": "Index",
             "default": null
           },
@@ -2012,7 +2012,8 @@
                 "enum": [
                   "core-v1",
                   "terminal-v2",
-                  "global-v1"
+                  "global-v1",
+                  "global-extended-v1"
                 ],
                 "type": "string"
               },
@@ -2020,7 +2021,7 @@
                 "type": "null"
               }
             ],
-            "description": "批量指数看板集合（core-v1/terminal-v2/global-v1）。",
+            "description": "批量指数看板集合（core-v1/terminal-v2/global-v1/global-extended-v1）。",
             "title": "Index Set",
             "default": null
           },
@@ -4419,7 +4420,8 @@
             "enum": [
               "forexfactory",
               "official_schedule",
-              "trading_economics"
+              "trading_economics",
+              "china_calendar"
             ],
             "title": "Scope",
             "type": "string"
@@ -4430,7 +4432,10 @@
                 "enum": [
                   "fed_fomc",
                   "bls_cpi",
-                  "bls_jobs"
+                  "bls_jobs",
+                  "cn_macro_lpr",
+                  "cn_industry_summit",
+                  "cn_ipo_schedule"
                 ],
                 "type": "string"
               },

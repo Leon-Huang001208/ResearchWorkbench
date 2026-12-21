@@ -217,6 +217,139 @@ def sync_shenwan_l1_membership(
     }
 
 
+BROAD_INDEX_WEIGHT_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    # (canonical_index_code, bare_code, display_name, provider: csindex | cni)
+    ("000300.SH", "000300", "沪深300", "csindex"),
+    ("000905.SH", "000905", "中证500", "csindex"),
+    ("000852.SH", "000852", "中证1000", "csindex"),
+    ("000016.SH", "000016", "上证50", "csindex"),
+    ("000688.SH", "000688", "科创50", "csindex"),
+    ("000680.SH", "000680", "科创综指", "csindex"),
+    ("000922.CSI", "000922", "中证红利", "csindex"),
+    ("399006.SZ", "399006", "创业板指", "cni"),
+    ("399673.SZ", "399673", "创业板50", "cni"),
+)
+
+
+def sync_broad_index_constituents(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    indices: Sequence[tuple[str, str, str, str]] = BROAD_INDEX_WEIGHT_SPECS,
+    polite_delay: float = 0.08,
+) -> dict[str, Any]:
+    """Fetch official broad-index constituent weights (CSIndex / CNI) into `industry_membership_pit`.
+
+    Uses distinct taxonomies (`CSI_INDEX` / `CNI_INDEX`) so SW2021 industry membership rows remain untouched.
+    """
+    import akshare as ak
+
+    strip_proxies()
+    ensure_databases(db_path=db_path)
+    today_str = datetime.now(UTC).date().isoformat()
+
+    with connect_research(db_path=db_path, readonly=True) as ro:
+        valid_stocks = {
+            str(r[0])
+            for r in ro.execute(
+                "SELECT symbol FROM dim_assets WHERE asset_type = 'stock'"
+            ).fetchall()
+        }
+
+    member_rows: list[tuple[Any, ...]] = []
+    per_index_counts: dict[str, int] = {}
+    errors: list[str] = []
+
+    for index_code, bare_code, index_name, provider in indices:
+        try:
+            if provider == "csindex":
+                df = ak.index_stock_cons_weight_csindex(symbol=bare_code)
+                code_col, date_col, weight_col = "成分券代码", "日期", "权重"
+                taxonomy, src = "CSI_INDEX", "akshare_csindex_weight"
+            elif provider == "cni":
+                df = ak.index_detail_cni(symbol=bare_code)
+                code_col, date_col, weight_col = "样本代码", "日期", "权重"
+                taxonomy, src = "CNI_INDEX", "akshare_cni_weight"
+            else:
+                continue
+
+            if df is None or df.empty:
+                errors.append(f"{index_code}:empty")
+                continue
+
+            idx_rows: list[tuple[Any, ...]] = []
+            for _, r in df.iterrows():
+                raw_code = str(r.get(code_col) or "").strip().zfill(6)
+                try:
+                    sym = normalize_canonical_symbol(raw_code)
+                except ValueError:
+                    continue
+                if valid_stocks and sym not in valid_stocks:
+                    continue
+                eff_raw = str(r.get(date_col) or today_str).strip()[:10]
+                try:
+                    date.fromisoformat(eff_raw)
+                except ValueError:
+                    eff_raw = today_str
+                eff_raw = min(eff_raw, today_str)
+                wt = _f(r.get(weight_col))
+                if wt is None or wt <= 0:
+                    continue
+                idx_rows.append(
+                    (
+                        index_code,
+                        sym,
+                        eff_raw,
+                        None,
+                        eff_raw,
+                        eff_raw,
+                        "official_release",
+                        taxonomy,
+                        index_name,
+                        round(float(wt), 4),
+                        src,
+                    )
+                )
+            if idx_rows:
+                member_rows.extend(idx_rows)
+                per_index_counts[index_code] = len(idx_rows)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            log.warning("broad_index_weight_failed code=%s err=%s", index_code, exc)
+            errors.append(f"{index_code}:{type(exc).__name__}")
+        if polite_delay > 0:
+            time.sleep(polite_delay)
+
+    if member_rows:
+        with lake_write_lock(lake_root), connect_research(db_path=db_path) as conn:
+            upsert_many(
+                conn,
+                "industry_membership_pit",
+                [
+                    "index_code",
+                    "symbol",
+                    "effective_from",
+                    "effective_to",
+                    "business_date",
+                    "available_at",
+                    "pit_basis",
+                    "taxonomy",
+                    "industry_name",
+                    "weight",
+                    "source",
+                ],
+                member_rows,
+            )
+            refresh_data_catalog_stats(conn, tables=["industry_membership_pit"])
+
+    return {
+        "indices_attempted": len(indices),
+        "indices_synced": len(per_index_counts),
+        "membership_rows_written": len(member_rows),
+        "per_index_counts": per_index_counts,
+        "errors": errors,
+    }
+
+
 def build_major_event_timeline_pit(
     *,
     db_path: Path = DB_PATH,

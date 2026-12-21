@@ -5369,6 +5369,10 @@ Functions:
 - `supplement_rows`
 - `supplement`
 - `_fetch_cls`
+- `_fetch_china_calendar_result`
+  - Route scope=china_calendar queries to bounded China macro/summit/IPO parsers.
+- `_fetch_sina_macro_result`
+  - Route FTSE_A50 / USDCNH quotes to bounded Sina macro quote fetcher.
 - `fetch`
 - `probe`
   - Minimal public read used only after an explicit per-source probe request.
@@ -6008,11 +6012,21 @@ Classes:
   - methods: __init__
 
 Functions:
+- `resolve_global_index_id`
+  - Resolve a canonical index_id across both frozen global-v1 and extended identities.
 - `_number`
 - `_stamp`
 - `empty_row`
 - `parse_chart`
   - Validate provider identity, ascending local dates and genuine unadjusted OHLCV.
+- `fetch_single_global_index`
+  - Fetch one native price index from Tencent across frozen or extended identities.
+- `fetch_extended_global_indices`
+  - Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC).
+- `parse_sina_macro_quotes`
+  - Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH.
+- `fetch_sina_macro_quotes`
+  - Bounded async fetch for FTSE A50, COMEX Gold, and Offshore USD/CNH via Sina.
 - `fetch_global_indices`
   - One bounded Tencent native price-index request per fixed identity.
 - `_tencent_number`
@@ -6175,20 +6189,43 @@ Module docstring:
 > Fixed public economic schedules projected from reviewed official parsers.
 
 Imports:
+- `__future__`
+- `asyncio`
 - `core.observability`
 - `dataclasses`
 - `datetime`
 - `event_timeline`
 - `hashlib`
+- `httpx`
+- `json`
+- `math`
 - `providers`
 - `providers_event_sources`
+- `re`
 - `store`
+- `typing`
+- `urllib.parse`
 
 Classes:
 - `CalendarEvent`
 - `CalendarCapture`
 
 Functions:
+- `_safe_float`
+- `_clean_summit_title`
+- `_decode_json_payload`
+- `parse_china_macro_calendar`
+  - Parse China/global key macro calendar: merge same-day 1Y/5Y LPR and strip drilling noise.
+- `parse_cls_summit_calendar`
+  - Parse CLS investment/summit calendar into deduplicated ``CalendarEvent`` items.
+- `parse_eastmoney_ipo_schedule`
+  - Parse Eastmoney upcoming A-share IPO subscription rows into ``CalendarEvent`` items.
+- `parse_midday_sina_sectors`
+  - Parse Sina intraday sector summary payload into top gainers and losers.
+- `parse_tencent_index_turnover`
+  - Parse Tencent ``qt.gtimg.cn`` SH+SZ index quotes to compute turnover & full-day estimate.
+- `fetch_china_calendar`
+  - Bounded async fetch for China macro LPR, CLS summit, and Eastmoney IPO calendars.
 - `fetch_official_schedule`
 
 
@@ -31787,6 +31824,9 @@ Classes:
 - `BoundedIdCache`
   - Bounded FIFO deduplication set for Feishu event_id / message_id.
   - methods: __init__, seen_or_add
+- `CallbackDebounceLock`
+  - 3-second per-(open_id, action, target) debounce lock to prevent rapid double-click floods.
+  - methods: __init__, allow_or_debounce
 - `ParsedCommand`
 - `_ScopedLakeEnv`
   - Temporarily align `RWB_RESEARCH_LAKE_ROOT` for pure-stdlib `pit_*` helpers when overridden.
@@ -31798,7 +31838,7 @@ Classes:
   - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, reply_card, download_message_file
 - `FeishuPersonalWsBot`
   - Async Feishu WebSocket client processing owner-only `im.message.receive_v1` events.
-  - methods: __init__, _assemble_payload, process_event_payload, _generate_tier_brief_card, handle_ws_frame, _ping_loop, run_forever
+  - methods: __init__, _assemble_payload, process_event_payload, _handle_watch_toggle, _generate_tier_brief_card, handle_ws_frame, _ping_loop, run_forever
 
 Functions:
 - `_encode_varint`
@@ -31815,6 +31855,11 @@ Functions:
 - `extract_sender_open_id`
 - `is_authorized_owner`
   - Fail-closed constant-time verification that sender open_id equals bound_open_id.
+- `_parse_size_token`
+  - Parse optional shares/amount token (e.g. '100股', '5万', '20000元') -> (shares, amount).
+- `_smart_classify_query`
+  - Classify query across stock | index | benchmark | sector | unknown.
+- `_resolve_mandate_token`
 - `_resolve_symbol_from_token`
 - `_parse_positive_float`
 - `_invalid_command`
@@ -31826,8 +31871,18 @@ Functions:
 - `_update_stop_loss_direct`
   - Update `stop_loss_price` on the latest open `buy` position under `lake_write_lock`.
 - `_atomic_drop_hotfolder_file`
+- `_persist_trade_size_fields`
+  - Attach optional `shares` / `amount` at top-level of `snapshot_7d_json` for personal_state accounting.
+- `_lookup_prior_open_cost`
+- `_is_symbol_in_watchlist`
+- `_extract_intake_key_points`
+- `_extract_intake_symbols`
+- `_build_watchlist_radar_response`
+  - Evaluate mixed watchlist and build Topic 4B Watchlist Radar Card.
+- `_generate_tier_brief_for_ctx`
+  - Generate a brief card for pre_market / midday / daily_post_close / weekly.
 - `handle_owner_message`
-  - Execute one already-owner-verified command and return structured result + reply text.
+  - Execute one already-owner-verified command and return structured result + reply text + card.
 - `_extract_message_text`
   - Return (msg_type, text, file_key_or_name).
 - `run_self_check`
@@ -32126,6 +32181,8 @@ Functions:
 - `resolve_wiki_root`
 - `run_intraday_l0`
   - Tier 1 (0 Token): Check open trade_decision_journal positions against latest stop-loss & veto flags.
+- `run_portfolio_1430`
+  - Trading-day 14:30 tail-session Live Portfolio P&L & Safety Cushion push (silent skip when empty).
 - `run_pre_market`
   - Trading-day 08:30 pre-market overnight overseas sync, briefing & opportunity radar.
 - `run_midday_brief`
