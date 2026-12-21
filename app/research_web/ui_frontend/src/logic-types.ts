@@ -271,6 +271,40 @@ export interface LogicThemeSummary {
   overdue_count?: number;
 }
 
+export interface LogicLinkedReport {
+  id: string;
+  title: string;
+  report_type?: string | null;
+  status?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  summary?: string | null;
+  href?: string | null;
+}
+
+export interface LogicIntakeHandoffPayload {
+  title: string;
+  text: string;
+  source_label?: string;
+  evidence_tier?: EvidenceTier;
+  doc_date?: string;
+  target_symbol?: string;
+  target_theme_slug?: string;
+  origin_href?: string;
+}
+
+export interface LogicReportDraftHandoff {
+  draft_id: string;
+  title: string;
+  target_kind: 'theme' | 'entity';
+  target_id: string;
+  symbol?: string | null;
+  markdown: string;
+  sections: Array<string | { heading?: string; title?: string; content?: string }>;
+  created_at: string;
+  suggested_route?: string;
+}
+
 export interface LogicThemeDetail {
   theme: LogicThemeSummary;
   nodes: ThemeNodeItem[];
@@ -282,6 +316,7 @@ export interface LogicThemeDetail {
   industry_metrics_status?: string;
   embedded_framework?: EmbeddedFrameworkInfo | null;
   intakes: LogicIntakeBatch[];
+  linked_reports?: LogicLinkedReport[];
 }
 
 export interface BusinessPurityItem {
@@ -388,6 +423,31 @@ export interface LogicEntitySummary {
   red_flag_count?: number;
 }
 
+export interface LogicCockpitLink {
+  entry_id: string;
+  symbol: string;
+  theme_slug?: string | null;
+  entity_id?: string | null;
+  claim_id?: string | null;
+  source_id?: string | null;
+  stock_return_pct?: number | null;
+  sector_beta_pct?: number | null;
+  alpha_return_pct?: number | null;
+  computed_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface LogicAttributionSummary {
+  linked_count?: number;
+  computed_count?: number;
+  avg_stock_return_pct?: number | null;
+  avg_sector_beta_pct?: number | null;
+  avg_alpha_return_pct?: number | null;
+  win_rate_pct?: number | null;
+  computed_at?: string | null;
+}
+
 export interface LogicEntityDetail {
   entity: LogicEntitySummary;
   pit_layer1: PitForensicSnapshot;
@@ -396,6 +456,9 @@ export interface LogicEntityDetail {
   merged_seven_dim: Record<ResonanceDimensionId, SevenDimEntry & { pit_score?: number | null; pit_evidence?: string }>;
   intakes: LogicIntakeBatch[];
   sources: LogicSourceCredit[];
+  linked_reports?: LogicLinkedReport[];
+  journal_links?: LogicCockpitLink[];
+  attribution_summary?: LogicAttributionSummary | null;
 }
 
 export interface ForensicScanResult {
@@ -555,6 +618,14 @@ export interface LogicIntakeBatch {
   updated_at?: string;
 }
 
+export const SOURCE_TYPE_LABELS: Record<string, string> = {
+  sellside: '卖方研报',
+  buyside_private: '买方/私募',
+  internal: '内部投研',
+  media: '财经媒体',
+  official: '官方公告',
+};
+
 export interface LogicSourceCredit {
   id: string;
   name: string;
@@ -564,6 +635,7 @@ export interface LogicSourceCredit {
   l0_mismatch_count: number;
   claims_supported: number;
   claims_refuted: number;
+  win_rate_pct?: number | null;
   avg_alpha_60d_pct?: number | null;
   notes?: string;
   updated_at?: string;
@@ -617,6 +689,123 @@ export interface PulseWatchlistAlertItem {
   volume_trigger?: string;
 }
 
+export interface RadarPriceAnomalyItem {
+  id: string;
+  symbol: string;
+  name: string;
+  entity_id?: string | null;
+  trade_date?: string | null;
+  anomaly_type?: string;
+  anomaly_label?: string;
+  change_pct?: number | null;
+  volume_ratio?: number | null;
+  theme_slug?: string | null;
+  theme_name?: string | null;
+  attributed_claims?: Array<{
+    id?: string;
+    title: string;
+    source_label?: string;
+    stance?: string;
+  }>;
+  summary?: string;
+  severity?: 'danger' | 'warning' | 'info' | string;
+}
+
+export interface RadarKeywordMutationItem {
+  keyword: string;
+  count_7d: number;
+  count_30d: number;
+  velocity_ratio?: number | null;
+  theme_slug?: string | null;
+  theme_name?: string | null;
+  sample_docs?: Array<{
+    id?: string;
+    title: string;
+    date?: string | null;
+    source?: string | null;
+  }>;
+  is_surging?: boolean;
+}
+
+export interface RadarOverseasAnchorItem {
+  symbol: string;
+  name: string;
+  market?: string;
+  theme_slug: string;
+  theme_name?: string;
+  status: string;
+  manual_only: boolean;
+  price?: number | null;
+  change_pct?: number | null;
+  drawdown_pct?: number | null;
+  trend?: string | null;
+  manual_trend?: string | null;
+  manual_note?: string | null;
+  overseas_suppressed: boolean;
+  reason?: string | null;
+  as_of?: string | null;
+}
+
+export interface RadarWatchlistTriggerItem {
+  entity_id: string;
+  symbol: string;
+  name: string;
+  theme_slug?: string | null;
+  theme_name?: string | null;
+  trigger_status: 'dormant' | 'single_warn' | 'dual_triggered' | string;
+  event_hit: boolean;
+  volume_hit: boolean;
+  event_detail?: string | null;
+  volume_detail?: string | null;
+  volume_ratio?: number | null;
+  change_pct?: number | null;
+  lifecycle_stage?: LifecycleStage | string;
+}
+
+export interface LogicRadarSummary {
+  price_anomaly_count: number;
+  keyword_surge_count: number;
+  overseas_suppressed_count: number;
+  dual_triggered_count: number;
+  single_warn_count: number;
+  total_alerts: number;
+  computed_at?: string | null;
+}
+
+export interface LogicRadarSnapshot {
+  id?: string | null;
+  computed_at?: string | null;
+  cached?: boolean;
+  coverage: {
+    pit_available: boolean;
+    pit_reason?: string | null;
+    sources_ready?: number;
+    sources_total?: number;
+    note?: string | null;
+  };
+  summary: LogicRadarSummary;
+  price_anomalies: RadarPriceAnomalyItem[];
+  price_anomalies_status?: string;
+  price_anomalies_note?: string | null;
+  keyword_mutations: RadarKeywordMutationItem[];
+  keyword_mutations_status?: string;
+  keyword_mutations_note?: string | null;
+  overseas_anchors: RadarOverseasAnchorItem[];
+  overseas_anchors_status?: string;
+  overseas_anchors_note?: string | null;
+  watchlist_triggers: RadarWatchlistTriggerItem[];
+  watchlist_triggers_status?: string;
+  watchlist_triggers_note?: string | null;
+}
+
+export interface LogicAttributionRecomputeResult {
+  computed_at?: string | null;
+  links_updated: number;
+  sources_updated: number;
+  pit_available?: boolean;
+  note?: string | null;
+}
+
 export interface LogicPulseData {
   as_of?: string;
   kpis: {
@@ -628,10 +817,12 @@ export interface LogicPulseData {
     upcoming_events_count: number;
     themes_count?: number;
     entities_count?: number;
+    radar_alert_count?: number;
   };
   overdue_and_redflags: PulseOverdueOrRedflagItem[];
   conflicts: ConflictGroup[];
   watchlist_alerts: PulseWatchlistAlertItem[];
   pending_intakes: LogicIntakeBatch[];
   event_windows: LogicEventWindow[];
+  radar_summary?: LogicRadarSummary | null;
 }

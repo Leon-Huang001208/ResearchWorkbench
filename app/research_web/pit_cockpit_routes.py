@@ -1237,6 +1237,7 @@ def _evaluate_journal_entries(
 
 @router.get("/journal")
 async def list_pit_cockpit_journal(
+    request: fastapi.Request,
     symbol: str | None = Query(
         None, description="Optional security symbol filter (6-digit code or canonical symbol)."
     ),
@@ -1317,6 +1318,10 @@ async def list_pit_cockpit_journal(
                 "framework_red_violation_count": 0,
             },
         }
+
+    logic_svc = getattr(getattr(request.app.state, "research", None), "logic", None)
+    if logic_svc is not None and callable(getattr(logic_svc, "enrich_cockpit_journal", None)):
+        entries = logic_svc.enrich_cockpit_journal(entries)
 
     return {"available": True, "entries": entries, "stats": stats}
 

@@ -13,6 +13,10 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from ..store import StoreError
+from .attribution_engine import (
+    enrich_cockpit_journal_entries,
+    recompute_beta_alpha_attribution,
+)
 from .intake_engine import analyze_document_stage_b, detect_hard_clauses
 from .intake_parser import (
     MAX_SINGLE_FILE_BYTES,
@@ -23,8 +27,10 @@ from .intake_parser import (
 )
 from .models import (
     RESONANCE_DIM_IDS,
+    AttributionRecomputeRequest,
     ClaimCreate,
     ClaimPatch,
+    CockpitLinkCreate,
     EntityCreate,
     EntityPatch,
     EventWindowCreate,
@@ -32,6 +38,8 @@ from .models import (
     ForensicScanRequest,
     HarnessApplyRequest,
     IntakeCommitRequest,
+    RadarRefreshRequest,
+    ReportDraftHandoffRequest,
     ResonanceUpdate,
     ThemeCreate,
     ThemePatch,
@@ -39,6 +47,7 @@ from .models import (
     parse_iso_date_safe,
 )
 from .pit_bridge import LogicPitBridge
+from .radar_engine import compute_consensus_radar, refresh_consensus_radar
 from .storage import LogicStore, utc_now_iso
 
 log = get_logger(__name__)
@@ -420,6 +429,9 @@ class LogicService:
                     )
         event_windows.sort(key=lambda x: str(x.get("event_date") or "9999-12-31"))
 
+        radar_payload = self.get_radar(refresh=False)
+        radar_summary = radar_payload.get("summary") or {}
+
         kpis = {
             "as_of_date": today_str,
             "overdue_and_redflag_count": len(overdue_and_redflags),
@@ -429,6 +441,7 @@ class LogicService:
             "upcoming_event_count": len(event_windows),
             "theme_count": len(themes),
             "entity_count": len(entities),
+            "radar_signal_count": int(radar_summary.get("total_signals") or 0),
         }
 
         return {
@@ -439,6 +452,8 @@ class LogicService:
             "watchlist_alerts": watchlist_alerts,
             "pending_intakes": pending_intakes,
             "event_windows": event_windows,
+            "radar_summary": radar_summary,
+            "radar_highlights": radar_summary.get("highlights") or [],
         }
 
     # ---------- Themes ----------
@@ -547,6 +562,14 @@ class LogicService:
             except Exception:  # noqa: BLE001 - custom themes are not in builtin registry
                 embedded_framework = None
 
+        linked_reports = self._discover_linked_reports(
+            keywords=[
+                theme["slug"],
+                theme["name"],
+                *(theme.get("sw1_industries") or []),
+            ]
+        )
+
         return {
             "theme": theme,
             "nodes": theme.get("nodes") or [],
@@ -559,6 +582,7 @@ class LogicService:
             "embedded_framework": embedded_framework,
             "intakes": intakes,
             "events": events,
+            "linked_reports": linked_reports,
         }
 
     def update_theme(self, slug: str, body: ThemePatch) -> dict[str, Any]:
@@ -672,6 +696,17 @@ class LogicService:
         all_sources = self.store.list_sources()
         linked_sources = [s for s in all_sources if s["name"] in source_names]
 
+        sym_code = entity["symbol"].split(".", 1)[0]
+        linked_reports = self._discover_linked_reports(
+            keywords=[
+                entity["symbol"],
+                sym_code,
+                entity["name"],
+                *([primary_theme["slug"], primary_theme["name"]] if primary_theme else []),
+            ]
+        )
+        journal_links = self.store.list_journal_links(entity_id=entity["id"])
+
         return {
             "entity": entity,
             "primary_theme": primary_theme,
@@ -683,6 +718,8 @@ class LogicService:
             "seven_dim_resonance": merged_resonance,
             "red_team_questions": entity.get("red_team_questions") or [],
             "linked_sources": linked_sources,
+            "linked_reports": linked_reports,
+            "journal_links": journal_links,
         }
 
     def update_entity(self, id_or_symbol: str, body: EntityPatch) -> dict[str, Any]:
@@ -1348,3 +1385,501 @@ class LogicService:
             )
 
         return payload
+
+    # ---------- Phase 2: 4-Source Consensus Migration Radar ----------
+
+    def get_radar(self, *, refresh: bool = False) -> dict[str, Any]:
+        self.ensure_bootstrapped()
+        if not refresh:
+            cached = self.store.get_latest_radar_snapshot()
+            if cached is not None:
+                payload = dict(cached["payload"])
+                payload["snapshot_id"] = cached["id"]
+                payload["computed_at"] = cached["computed_at"]
+                payload["cached"] = True
+                return payload
+        return compute_consensus_radar(
+            store=self.store,
+            pit=self.pit,
+            research=self.research,
+        )
+
+    def refresh_radar(self, body: RadarRefreshRequest | None = None) -> dict[str, Any]:
+        self.ensure_bootstrapped()
+        req = body or RadarRefreshRequest()
+        return refresh_consensus_radar(
+            store=self.store,
+            pit=self.pit,
+            research=self.research,
+            update_watchlist_flags=req.update_watchlist_flags,
+            lookback_days=req.lookback_days,
+        )
+
+    # ---------- Phase 2: Cockpit Links & Beta/Alpha Attribution ----------
+
+    def upsert_cockpit_link(self, body: CockpitLinkCreate) -> dict[str, Any]:
+        self.ensure_bootstrapped()
+        link = self.store.upsert_journal_link(body.model_dump(mode="json"))
+        log.info(
+            "logic_cockpit_link_upserted",
+            entry_id=link["entry_id"],
+            symbol=link["symbol"],
+            entity_id=link["entity_id"],
+            theme_slug=link["theme_slug"],
+        )
+        return link
+
+    def list_cockpit_links(
+        self,
+        *,
+        symbol: str | None = None,
+        entity_id: str | None = None,
+        theme_slug: str | None = None,
+    ) -> dict[str, Any]:
+        self.ensure_bootstrapped()
+        items = self.store.list_journal_links(
+            symbol=symbol,
+            entity_id=entity_id,
+            theme_slug=theme_slug,
+        )
+        return {"items": items, "total": len(items)}
+
+    def enrich_cockpit_journal(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Single-point enrichment called by `GET /api/research/pit-cockpit/journal`."""
+        try:
+            self.ensure_bootstrapped()
+            return enrich_cockpit_journal_entries(store=self.store, entries=entries)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("logic_enrich_cockpit_journal_failed", error_type=type(exc).__name__)
+            return entries
+
+    def recompute_attribution(
+        self, body: AttributionRecomputeRequest | None = None
+    ) -> dict[str, Any]:
+        self.ensure_bootstrapped()
+        req = body or AttributionRecomputeRequest()
+        return recompute_beta_alpha_attribution(
+            store=self.store,
+            pit=self.pit,
+            entry_ids=req.entry_ids,
+            include_claims=req.include_claims,
+            horizon_days=req.horizon_days,
+            snapshot_overrides=req.snapshot_overrides,
+        )
+
+    # ---------- Phase 2: Report Draft Handoff & Reverse Linked Reports ----------
+
+    def _discover_linked_reports(self, *, keywords: list[str]) -> list[dict[str, Any]]:
+        """Read-only discovery of linked reports from report_workflows / report_studio / reports."""
+        clean_terms = [str(k).strip().lower() for k in keywords if k and len(str(k).strip()) >= 2]
+        if not clean_terms:
+            return []
+
+        candidates: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        def _check_and_add(
+            *,
+            rid: str,
+            title: str,
+            description: str,
+            source: str,
+            status: str,
+            updated_at: Any,
+            route: str,
+        ) -> None:
+            if not rid or rid in seen_ids:
+                return
+            haystack = f"{rid} {title} {description}".lower()
+            matched = next((t for t in clean_terms if t in haystack), None)
+            if not matched:
+                return
+            seen_ids.add(rid)
+            candidates.append(
+                {
+                    "id": rid,
+                    "title": title or rid,
+                    "source": source,
+                    "status": status,
+                    "updated_at": updated_at,
+                    "route": route,
+                    "match_reason": matched,
+                }
+            )
+
+        # 1. report_workflows
+        wf_mgr = getattr(self.research, "report_workflows", None)
+        if wf_mgr is not None and callable(getattr(wf_mgr, "list", None)):
+            try:
+                for wf in wf_mgr.list() or []:
+                    if not isinstance(wf, dict):
+                        continue
+                    wid = str(wf.get("id") or "")
+                    _check_and_add(
+                        rid=wid,
+                        title=str(wf.get("name") or wid),
+                        description=str(wf.get("description") or ""),
+                        source="report_workflow",
+                        status=str(wf.get("status") or "active"),
+                        updated_at=wf.get("updated_at"),
+                        route="#/reports",
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log.debug("logic_linked_reports_workflows_skipped", error_type=type(exc).__name__)
+
+        # 2. report_studio
+        studio = getattr(self.research, "report_studio", None)
+        if studio is not None and callable(getattr(studio, "list_projects", None)):
+            try:
+                for proj in studio.list_projects() or []:
+                    if not isinstance(proj, dict):
+                        continue
+                    pid = str(proj.get("id") or "")
+                    _check_and_add(
+                        rid=pid,
+                        title=str(proj.get("title") or proj.get("name") or pid),
+                        description=str(proj.get("description") or ""),
+                        source="report_studio",
+                        status=str(proj.get("status") or "active"),
+                        updated_at=proj.get("updated_at"),
+                        route="#/reports",
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log.debug("logic_linked_reports_studio_skipped", error_type=type(exc).__name__)
+
+        # 3. optional self.research.reports facade (runtime or tests)
+        reports_svc = getattr(self.research, "reports", None)
+        if reports_svc is not None:
+            raw_list: list[Any] = []
+            try:
+                if callable(getattr(reports_svc, "list", None)):
+                    res = reports_svc.list()
+                    raw_list = res.get("items", []) if isinstance(res, dict) else list(res or [])
+                elif callable(getattr(reports_svc, "list_reports", None)):
+                    res = reports_svc.list_reports()
+                    raw_list = res.get("items", []) if isinstance(res, dict) else list(res or [])
+                elif callable(getattr(reports_svc, "list_projects", None)):
+                    res = reports_svc.list_projects()
+                    raw_list = res.get("items", []) if isinstance(res, dict) else list(res or [])
+            except Exception as exc:  # noqa: BLE001
+                log.debug("logic_linked_reports_facade_skipped", error_type=type(exc).__name__)
+                raw_list = []
+
+            for rep in raw_list:
+                if not isinstance(rep, dict):
+                    continue
+                rid = str(rep.get("id") or rep.get("report_id") or "")
+                _check_and_add(
+                    rid=rid,
+                    title=str(rep.get("title") or rep.get("name") or rid),
+                    description=str(
+                        rep.get("description")
+                        or rep.get("summary")
+                        or rep.get("symbol")
+                        or rep.get("theme_slug")
+                        or ""
+                    ),
+                    source="reports",
+                    status=str(rep.get("status") or "ready"),
+                    updated_at=rep.get("updated_at") or rep.get("created_at"),
+                    route=str(rep.get("route") or "#/reports"),
+                )
+
+        return candidates[:12]
+
+    def build_report_draft_handoff(self, body: ReportDraftHandoffRequest) -> dict[str, Any]:
+        """Build a rich structured Markdown research report draft from a Logic Theme or Entity."""
+        self.ensure_bootstrapped()
+        draft_id = f"drf_{uuid4().hex[:16]}"
+        created_at = utc_now_iso()
+        sections: list[dict[str, str]] = []
+
+        if body.target_kind == "theme":
+            detail = self.get_theme(body.target_id)
+            theme = detail["theme"]
+            title = body.title or f"{theme['name']} · 主线深度研究草稿"
+
+            thesis_lines = [
+                f"- **主线标识**：`{theme['slug']}`（域：{theme['domain']}）",
+                f"- **核心问题**：{theme['question'] or '待补充'}",
+                f"- **周期阶段 (Beta Stage)**：`{theme['beta_stage']}`",
+                f"- **定价权结构**：`{theme['pricing_power_stage']}`",
+                f"- **周期研判笔记**：{theme['beta_note'] or '暂无'}",
+            ]
+            sections.append(
+                {
+                    "id": "thesis",
+                    "title": "一、核心研究问题与周期定位",
+                    "content": "\n".join(thesis_lines),
+                }
+            )
+
+            anchor_lines = [
+                f"- **正确估值锚**：{theme['valuation_anchor'] or '待设定'}",
+                f"- **估值禁忌清单**：{theme['forbidden_anchor'] or '待设定'}",
+                f"- **传导链条**：{' → '.join(theme.get('chain') or []) or '待补充'}",
+                f"- **对应申万一级行业**：{'、'.join(theme.get('sw1_industries') or []) or '未映射'}",
+            ]
+            for q in detail.get("global_anchor_quotes") or []:
+                status_tag = (
+                    "手工跟踪 (manual_only)"
+                    if q.get("status") == "manual_only"
+                    else (
+                        f"最新 {q.get('close')} ({q.get('pct_chg'):+.1f}%)"
+                        if q.get("status") == "live" and q.get("pct_chg") is not None
+                        else "暂不可用"
+                    )
+                )
+                anchor_lines.append(
+                    f"- **海外锚 {q.get('name')} ({q.get('symbol')})**：{status_tag} · {q.get('role') or ''}"
+                )
+            sections.append(
+                {
+                    "id": "valuation_and_anchors",
+                    "title": "二、估值锚、禁忌与海外定价锚",
+                    "content": "\n".join(anchor_lines),
+                }
+            )
+
+            node_lines = [
+                f"- **[{n['level']}][{n['stance']}/{n['status']}] {n['title']}**：{n['thesis']}"
+                + (f"（截止 {n['verify_deadline']}）" if n.get("verify_deadline") else "")
+                for n in (detail.get("nodes") or [])
+            ]
+            sections.append(
+                {
+                    "id": "logic_tree",
+                    "title": "三、核心逻辑推演树",
+                    "content": "\n".join(node_lines) or "- 暂未拆解逻辑节点",
+                }
+            )
+
+            ent_lines = [
+                f"- **{e['name']} ({e['symbol']})**：阶段 `{e['lifecycle_stage']}` · 定性 `{e['verdict_tier']}`"
+                for e in (detail.get("entities") or [])
+            ]
+            sections.append(
+                {
+                    "id": "entities",
+                    "title": "四、主线核心与边缘标的矩阵",
+                    "content": "\n".join(ent_lines) or "- 暂未挂接标的",
+                }
+            )
+
+            cal_lines: list[str] = []
+            for ev in detail.get("events") or []:
+                cal_lines.append(
+                    f"- [{ev['event_date']}][{ev['severity']}] {ev['title']}：{ev['summary']}"
+                )
+            for c in detail.get("claims") or []:
+                if c.get("verify_deadline"):
+                    cal_lines.append(
+                        f"- [{c['verify_deadline']}][{c['status']}] {c['title']}（指标：{c['verify_metric'] or '待补充'}）"
+                    )
+            sections.append(
+                {
+                    "id": "falsification_calendar",
+                    "title": "五、证伪日历与硬事件窗口",
+                    "content": "\n".join(cal_lines) or "- 暂无已登记证伪日历",
+                }
+            )
+
+            conf_lines = [
+                f"- **{cg['target_label']}**：多方 {len(cg['bullish_claims'])} 条 vs 空方 {len(cg['bearish_claims'])} 条"
+                for cg in (detail.get("conflict_groups") or [])
+            ]
+            sections.append(
+                {
+                    "id": "conflicts",
+                    "title": "六、未解决多空分歧",
+                    "content": "\n".join(conf_lines) or "- 当前无未解决多空冲突",
+                }
+            )
+
+            markdown_parts = [f"# {title}", ""]
+            for sec in sections:
+                markdown_parts.extend([f"## {sec['title']}", "", sec["content"], ""])
+
+            log.info(
+                "logic_report_draft_generated",
+                draft_id=draft_id,
+                target_kind="theme",
+                target_id=theme["slug"],
+            )
+            return {
+                "draft_id": draft_id,
+                "title": title,
+                "target_kind": "theme",
+                "target_id": theme["slug"],
+                "symbol": None,
+                "theme_slug": theme["slug"],
+                "markdown": "\n".join(markdown_parts).strip(),
+                "sections": sections,
+                "suggested_route": "#/reports?from=logic",
+                "created_at": created_at,
+            }
+
+        # target_kind == "entity"
+        detail = self.get_entity(body.target_id)
+        ent = detail["entity"]
+        theme = detail.get("primary_theme")
+        l1 = detail.get("layer1_pit") or {}
+        l2 = detail.get("forensic_layer2") or {}
+        res7 = detail.get("seven_dim_resonance") or {}
+        title = body.title or f"{ent['name']} ({ent['symbol']}) · 个股逻辑与排雷研究草稿"
+
+        thesis_lines = [
+            f"- **标的**：{ent['name']} (`{ent['symbol']}`)",
+            f"- **归属主线**：{theme['name'] + ' (' + theme['beta_stage'] + ')' if theme else '未归属主线'}",
+            f"- **生命周期阶段**：`{ent['lifecycle_stage']}` · **定性分层**：`{ent['verdict_tier']}`",
+        ]
+        if theme:
+            thesis_lines.append(f"- **主线估值锚**：{theme.get('valuation_anchor') or '待设定'}")
+            thesis_lines.append(f"- **主线估值禁忌**：{theme.get('forbidden_anchor') or '待设定'}")
+        for bp in ent.get("business_purity") or []:
+            pct_str = f"{bp['revenue_pct']}%" if bp.get("revenue_pct") is not None else "待核实"
+            thesis_lines.append(
+                f"- **业务纯度·{bp['segment']}**：占比 {pct_str}（{bp['direction']}）{bp.get('note') or ''}"
+            )
+        sections.append(
+            {
+                "id": "thesis",
+                "title": "一、核心定性与估值锚",
+                "content": "\n".join(thesis_lines),
+            }
+        )
+
+        # L0 crosscheck + Layer-1 financial snapshot
+        l0_lines = [
+            f"- **L0 财报核验状态**：`{l1.get('l0_status', 'L0_UNVERIFIED')}`（来源：{l1.get('source', 'unavailable')}）"
+        ]
+        latest_fin = l1.get("latest_financial")
+        if isinstance(latest_fin, dict):
+            l0_lines.append(
+                f"- **最新 PIT 报告期 ({latest_fin.get('business_date')})**：营收 {latest_fin.get('revenue_yi')} 亿，归母净利 {latest_fin.get('net_profit_yi')} 亿，ROE {latest_fin.get('roe_pct')}%，毛利率 {latest_fin.get('gross_margin_pct')}%"
+            )
+        for batch in (detail.get("intakes") or [])[:3]:
+            checks = batch.get("l0_crosscheck") or []
+            if checks:
+                mismatch = sum(1 for x in checks if x.get("status") == "mismatch")
+                l0_lines.append(
+                    f"- **投料《{batch['title']}》L0 撞库**：共核验 {len(checks)} 项，偏离/注水 {mismatch} 项"
+                )
+        sections.append(
+            {
+                "id": "l0_crosscheck",
+                "title": "二、L0 财报底盘与投料撞库核验",
+                "content": "\n".join(l0_lines),
+            }
+        )
+
+        # Forensic summary (Layer 1 + Layer 2)
+        forensic_lines: list[str] = []
+        veto = l1.get("veto") or {}
+        forensic_lines.append(
+            f"- **一层 PIT 一票否决**：{'已触发：' + ' / '.join(veto.get('reasons') or []) if veto.get('is_vetoed') else '未触发'}"
+        )
+        for rf in l1.get("red_flags") or []:
+            forensic_lines.append(
+                f"- **[一层红旗/{rf.get('severity')}] {rf.get('label')}**：{rf.get('detail')}"
+            )
+        for code, item in l2.items():
+            if isinstance(item, dict) and item.get("status") in {"danger", "warn"}:
+                forensic_lines.append(
+                    f"- **[二层法证/{item['status']}] {item.get('label') or code}**：{item.get('note') or item.get('evidence') or ''}"
+                )
+        rule = ent.get("beta_alpha_rule") or {}
+        if rule.get("compliance_block"):
+            forensic_lines.append(
+                f"- **合规/硬条款拦截**：{rule.get('compliance_reason') or '触发硬条款拦截'}"
+            )
+        if len(forensic_lines) == 1:
+            forensic_lines.append("- 二层法证清单暂未检出红灯项")
+        sections.append(
+            {
+                "id": "forensic",
+                "title": "三、两层法证排雷摘要",
+                "content": "\n".join(forensic_lines),
+            }
+        )
+
+        # 7D resonance
+        res_lines = [f"- **七维共振综合分**：{res7.get('composite_score')}"]
+        for dim_id, dim in (res7.get("dimensions") or {}).items():
+            if isinstance(dim, dict):
+                res_lines.append(
+                    f"- **{dim_id}**：{dim.get('stance')}（分数 {dim.get('score')}，来源 {dim.get('source')}）{(' · ' + dim['evidence']) if dim.get('evidence') else ''}"
+                )
+        sections.append(
+            {
+                "id": "resonance",
+                "title": "四、七维共振结构",
+                "content": "\n".join(res_lines),
+            }
+        )
+
+        # Falsification calendar / claims
+        claim_lines = [
+            f"- **[{c['claim_kind']}][{c['stance']}/{c['status']}] {c['title']}**"
+            + (f"（证伪指标：{c['verify_metric']}）" if c.get("verify_metric") else "")
+            + (f"（截止：{c['verify_deadline']}）" if c.get("verify_deadline") else "")
+            for c in (detail.get("claims") or [])
+        ]
+        sections.append(
+            {
+                "id": "falsification_calendar",
+                "title": "五、核心命题与证伪日历",
+                "content": "\n".join(claim_lines) or "- 暂无挂钩命题",
+            }
+        )
+
+        # Conflicts
+        conf_lines = [
+            f"- **冲突组 `{cg['conflict_group_id']}`**：多方 {len(cg['bullish_claims'])} 条 vs 空方 {len(cg['bearish_claims'])} 条"
+            for cg in (detail.get("conflict_groups") or [])
+        ]
+        sections.append(
+            {
+                "id": "conflicts",
+                "title": "六、多空冲突与裁决记录",
+                "content": "\n".join(conf_lines) or "- 当前无未解决多空分歧",
+            }
+        )
+
+        # Red-team questions
+        rtq_lines = [
+            f"- [{'x' if q.get('asked') else ' '}] {q['question']}"
+            + (f" — 答复：{q['answer']}" if q.get("answer") else "")
+            for q in (detail.get("red_team_questions") or [])
+        ]
+        sections.append(
+            {
+                "id": "red_team",
+                "title": "七、红队反方质询清单",
+                "content": "\n".join(rtq_lines) or "- 暂无红队问题",
+            }
+        )
+
+        markdown_parts = [f"# {title}", ""]
+        for sec in sections:
+            markdown_parts.extend([f"## {sec['title']}", "", sec["content"], ""])
+
+        log.info(
+            "logic_report_draft_generated",
+            draft_id=draft_id,
+            target_kind="entity",
+            target_id=ent["id"],
+            symbol=ent["symbol"],
+        )
+        return {
+            "draft_id": draft_id,
+            "title": title,
+            "target_kind": "entity",
+            "target_id": ent["id"],
+            "symbol": ent["symbol"],
+            "theme_slug": theme["slug"] if theme else ent.get("primary_theme_slug"),
+            "markdown": "\n".join(markdown_parts).strip(),
+            "sections": sections,
+            "suggested_route": "#/reports?from=logic",
+            "created_at": created_at,
+        }

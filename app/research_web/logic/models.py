@@ -506,3 +506,46 @@ class EventWindowPatch(BaseModel):
         if value is None or not value.strip():
             return None
         return normalize_logic_symbol(value)
+
+
+class RadarRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    update_watchlist_flags: bool = True
+    lookback_days: int = Field(default=7, ge=3, le=30)
+
+
+class CockpitLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_id: str = Field(min_length=1, max_length=64)
+    symbol: str = Field(min_length=2, max_length=24)
+    theme_slug: str | None = Field(default=None, max_length=64)
+    entity_id: str | None = Field(default=None, max_length=64)
+    claim_id: str | None = Field(default=None, max_length=64)
+    source_id: str | None = Field(default=None, max_length=64)
+    stock_return_pct: float | None = None
+    sector_beta_pct: float | None = None
+    alpha_return_pct: float | None = None
+
+    @field_validator("symbol")
+    @classmethod
+    def check_symbol(cls, value: str) -> str:
+        return normalize_logic_symbol(value)
+
+
+class AttributionRecomputeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_ids: list[str] | None = Field(default=None, max_length=200)
+    include_claims: bool = True
+    horizon_days: int = Field(default=60, ge=5, le=250)
+    snapshot_overrides: dict[str, dict[str, Any]] | None = None
+
+
+class ReportDraftHandoffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_kind: TargetKind
+    target_id: str = Field(min_length=1, max_length=64)
+    title: str | None = Field(default=None, max_length=200)

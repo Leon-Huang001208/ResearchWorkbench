@@ -5,8 +5,8 @@ import { LogicEntitiesView } from './LogicEntitiesView';
 import { LogicIntakeDrawer } from './LogicIntakeDrawer';
 import { LogicPulseView } from './LogicPulseView';
 import { LogicThemesView } from './LogicThemesView';
-import { createLogicClaim, createLogicTheme, fetchLogicThemes } from './logic-api';
-import type { LogicSubView, LogicThemeSummary } from './logic-types';
+import { consumeLogicIntakeHandoff, createLogicClaim, createLogicTheme, fetchLogicThemes } from './logic-api';
+import type { LogicIntakeHandoffPayload, LogicSubView, LogicThemeSummary } from './logic-types';
 import './styles/logic-os.css';
 
 export interface LogicWorkspaceProps {
@@ -83,11 +83,13 @@ export function LogicWorkspace({
     batchId: string | null;
     themeSlug: string | null;
     symbol: string | null;
+    handoffDraft: LogicIntakeHandoffPayload | null;
   }>({
     open: false,
     batchId: null,
     themeSlug: null,
     symbol: null,
+    handoffDraft: null,
   });
 
   const [legacyDrafts, setLegacyDrafts] = useState<LegacyThesisDraft[]>(() => readLegacySandboxDrafts());
@@ -118,19 +120,54 @@ export function LogicWorkspace({
   }, [refreshTick]);
 
   const openIntakeDrawer = useCallback(
-    (opts?: { batchId?: string | null; themeSlug?: string | null; symbol?: string | null }) => {
+    (opts?: {
+      batchId?: string | null;
+      themeSlug?: string | null;
+      symbol?: string | null;
+      handoffDraft?: LogicIntakeHandoffPayload | null;
+    }) => {
       setIntakeState({
         open: true,
         batchId: opts?.batchId ?? null,
-        themeSlug: opts?.themeSlug ?? themeSlug ?? null,
-        symbol: opts?.symbol ?? null,
+        themeSlug: opts?.themeSlug ?? opts?.handoffDraft?.target_theme_slug ?? themeSlug ?? null,
+        symbol: opts?.symbol ?? opts?.handoffDraft?.target_symbol ?? null,
+        handoffDraft: opts?.handoffDraft ?? null,
       });
     },
     [themeSlug],
   );
 
+  // Consume Intel -> Logic Intake sessionStorage handoff on mount and when hash enters ?intake=1
+  const tryConsumeIntakeHandoff = useCallback(() => {
+    const payload = consumeLogicIntakeHandoff();
+    if (!payload) return;
+    setIntakeState({
+      open: true,
+      batchId: null,
+      themeSlug: payload.target_theme_slug ?? themeSlug ?? null,
+      symbol: payload.target_symbol ?? null,
+      handoffDraft: payload,
+    });
+  }, [themeSlug]);
+
+  useEffect(() => {
+    tryConsumeIntakeHandoff();
+  }, [tryConsumeIntakeHandoff]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onHashChange = () => {
+      const hash = window.location?.hash || '';
+      if (hash.includes('intake=1')) {
+        tryConsumeIntakeHandoff();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [tryConsumeIntakeHandoff]);
+
   const closeIntakeDrawer = useCallback(() => {
-    setIntakeState((prev) => ({ ...prev, open: false }));
+    setIntakeState((prev) => ({ ...prev, open: false, handoffDraft: null }));
   }, []);
 
   const handleIntakeCommitted = useCallback(() => {
@@ -285,6 +322,7 @@ export function LogicWorkspace({
         batchId={intakeState.batchId}
         defaultThemeSlug={intakeState.themeSlug}
         defaultSymbol={intakeState.symbol}
+        handoffDraft={intakeState.handoffDraft}
         themes={themesCache}
         onCommitted={handleIntakeCommitted}
       />

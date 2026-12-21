@@ -9,16 +9,28 @@ import type {
   HarnessPresetId,
   IntakeProposedItem,
   LifecycleStage,
+  LogicAttributionRecomputeResult,
+  LogicAttributionSummary,
   LogicClaim,
+  LogicCockpitLink,
   LogicEntityDetail,
   LogicEntitySummary,
   LogicEventWindow,
   LogicIntakeBatch,
+  LogicIntakeHandoffPayload,
+  LogicLinkedReport,
   LogicPulseData,
+  LogicRadarSnapshot,
+  LogicRadarSummary,
+  LogicReportDraftHandoff,
   LogicSourceCredit,
   LogicThemeDetail,
   LogicThemeSummary,
   PricingPowerStage,
+  RadarKeywordMutationItem,
+  RadarOverseasAnchorItem,
+  RadarPriceAnomalyItem,
+  RadarWatchlistTriggerItem,
   SevenDimOverrides,
   ThemeDomain,
   ThemeNodeItem,
@@ -26,6 +38,57 @@ import type {
 } from './logic-types';
 
 const USER_ACTION_HEADER = { 'X-Research-User-Action': '?1' } as const;
+
+export const LOGIC_INTAKE_HANDOFF_KEY = 'rwb.logic.intake_handoff.v1';
+export const LOGIC_REPORT_DRAFT_HANDOFF_KEY = 'rwb.reports.logic_draft_handoff.v1';
+
+export function consumeLogicIntakeHandoff(): LogicIntakeHandoffPayload | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(LOGIC_INTAKE_HANDOFF_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(LOGIC_INTAKE_HANDOFF_KEY);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const title = typeof parsed.title === 'string' ? parsed.title : '';
+    const text = typeof parsed.text === 'string' ? parsed.text : '';
+    if (!title.trim() && !text.trim()) return null;
+    const tier = parsed.evidence_tier === 'L0' || parsed.evidence_tier === 'L1' || parsed.evidence_tier === 'L2'
+      ? parsed.evidence_tier
+      : 'L2';
+    return {
+      title,
+      text,
+      source_label: typeof parsed.source_label === 'string' ? parsed.source_label : undefined,
+      evidence_tier: tier,
+      doc_date: typeof parsed.doc_date === 'string' ? parsed.doc_date : undefined,
+      target_symbol: typeof parsed.target_symbol === 'string' ? parsed.target_symbol : undefined,
+      target_theme_slug: typeof parsed.target_theme_slug === 'string' ? parsed.target_theme_slug : undefined,
+      origin_href: typeof parsed.origin_href === 'string' ? parsed.origin_href : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLogicReportDraftHandoff(draft: LogicReportDraftHandoff): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const payload: LogicReportDraftHandoff = {
+      draft_id: draft.draft_id,
+      title: draft.title,
+      target_kind: draft.target_kind,
+      target_id: draft.target_id,
+      symbol: draft.symbol ?? null,
+      markdown: draft.markdown,
+      sections: draft.sections || [],
+      created_at: draft.created_at,
+    };
+    window.sessionStorage.setItem(LOGIC_REPORT_DRAFT_HANDOFF_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage write errors in restricted environments
+  }
+}
 
 export class LogicApiError extends Error {
   status: number;
@@ -111,6 +174,453 @@ async function requestJson<T>(
     throw new LogicApiError(message, resp.status, code, data);
   }
   return data as T;
+}
+
+function normalizeLinkedReports(raw: unknown): LogicLinkedReport[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item.id ?? item.report_id ?? `report-${idx}`),
+      title: String(item.title ?? item.name ?? item.id ?? '未命名报告'),
+      report_type: item.report_type
+        ? String(item.report_type)
+        : item.kind
+          ? String(item.kind)
+          : item.source
+            ? String(item.source)
+            : null,
+      status: item.status ? String(item.status) : null,
+      created_at: item.created_at ? String(item.created_at) : null,
+      updated_at: item.updated_at ? String(item.updated_at) : null,
+      summary: item.summary
+        ? String(item.summary)
+        : item.match_reason
+          ? `匹配关键词：${String(item.match_reason)}`
+          : null,
+      href: item.href ? String(item.href) : item.route ? String(item.route) : '#/reports',
+    }));
+}
+
+function normalizeRadarSummary(raw: unknown): LogicRadarSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const priceAnomalyCount = Number(obj.price_anomaly_count ?? obj.price_anomalies_count ?? 0);
+  const keywordSurgeCount = Number(
+    obj.keyword_mutation_count ?? obj.keyword_surge_count ?? obj.keyword_mutations_count ?? 0,
+  );
+  const overseasSuppressedCount = Number(obj.overseas_suppressed_count ?? 0);
+  const dualTriggeredCount = Number(
+    obj.watchlist_dual_triggered_count ?? obj.dual_triggered_count ?? 0,
+  );
+  const singleWarnCount = Number(
+    obj.watchlist_single_warn_count ?? obj.single_warn_count ?? 0,
+  );
+  const totalAlerts = Number(
+    obj.total_signals ??
+      obj.total_alerts ??
+      priceAnomalyCount + keywordSurgeCount + overseasSuppressedCount + dualTriggeredCount + singleWarnCount,
+  );
+  return {
+    price_anomaly_count: priceAnomalyCount,
+    keyword_surge_count: keywordSurgeCount,
+    overseas_suppressed_count: overseasSuppressedCount,
+    dual_triggered_count: dualTriggeredCount,
+    single_warn_count: singleWarnCount,
+    total_alerts: totalAlerts,
+    computed_at: obj.computed_at ? String(obj.computed_at) : null,
+  };
+}
+
+function normalizeRadarPayload(raw: Record<string, unknown>): LogicRadarSnapshot {
+  const payload =
+    raw.snapshot && typeof raw.snapshot === 'object'
+      ? (raw.snapshot as Record<string, unknown>)
+      : raw.radar && typeof raw.radar === 'object'
+        ? (raw.radar as Record<string, unknown>)
+        : raw;
+
+  const paChannel =
+    payload.price_anomalies && !Array.isArray(payload.price_anomalies) && typeof payload.price_anomalies === 'object'
+      ? (payload.price_anomalies as Record<string, unknown>)
+      : null;
+  const rawPriceAnomalies = Array.isArray(payload.price_anomalies)
+    ? payload.price_anomalies
+    : Array.isArray(paChannel?.items)
+      ? paChannel.items
+      : [];
+
+  const kwChannel =
+    payload.keyword_mutations && !Array.isArray(payload.keyword_mutations) && typeof payload.keyword_mutations === 'object'
+      ? (payload.keyword_mutations as Record<string, unknown>)
+      : null;
+  const rawKeywords = Array.isArray(payload.keyword_mutations)
+    ? payload.keyword_mutations
+    : Array.isArray(kwChannel?.items)
+      ? kwChannel.items
+      : [];
+
+  const oaChannel =
+    payload.overseas_anchors && !Array.isArray(payload.overseas_anchors) && typeof payload.overseas_anchors === 'object'
+      ? (payload.overseas_anchors as Record<string, unknown>)
+      : null;
+  const rawAnchors = Array.isArray(payload.overseas_anchors)
+    ? payload.overseas_anchors
+    : Array.isArray(oaChannel?.items)
+      ? oaChannel.items
+      : [];
+
+  const wlChannel =
+    payload.watchlist_triggers && !Array.isArray(payload.watchlist_triggers) && typeof payload.watchlist_triggers === 'object'
+      ? (payload.watchlist_triggers as Record<string, unknown>)
+      : null;
+  const rawWatchlist = Array.isArray(payload.watchlist_triggers)
+    ? payload.watchlist_triggers
+    : Array.isArray(wlChannel?.items)
+      ? wlChannel.items
+      : [];
+
+  const price_anomalies: RadarPriceAnomalyItem[] = (rawPriceAnomalies as Array<Record<string, unknown>>).map(
+    (item, idx) => {
+      const attr =
+        item.attribution && typeof item.attribution === 'object'
+          ? (item.attribution as Record<string, unknown>)
+          : null;
+      const rawClaims = Array.isArray(item.attributed_claims)
+        ? item.attributed_claims
+        : Array.isArray(attr?.recent_claims)
+          ? attr.recent_claims
+          : Array.isArray(item.claims)
+            ? item.claims
+            : [];
+      const anomalyTypes = Array.isArray(item.anomaly_types)
+        ? (item.anomaly_types as string[])
+        : [];
+      const firstAnomalyType =
+        anomalyTypes[0] ||
+        (item.anomaly_type ? String(item.anomaly_type) : item.kind ? String(item.kind) : 'anomaly');
+      return {
+        id: String(item.id ?? `${item.symbol || 'pa'}-${idx}`),
+        symbol: String(item.symbol ?? ''),
+        name: String(item.name ?? item.symbol ?? ''),
+        entity_id: item.entity_id ? String(item.entity_id) : null,
+        trade_date: item.trade_date ? String(item.trade_date) : item.as_of_date ? String(item.as_of_date) : null,
+        anomaly_type: firstAnomalyType,
+        anomaly_label: item.anomaly_label
+          ? String(item.anomaly_label)
+          : anomalyTypes.length > 1
+            ? anomalyTypes.join(' · ')
+            : undefined,
+        change_pct:
+          typeof item.change_pct === 'number'
+            ? item.change_pct
+            : typeof item.pct_chg === 'number'
+              ? item.pct_chg
+              : typeof item.ret_5d_pct === 'number'
+                ? item.ret_5d_pct
+                : null,
+        volume_ratio:
+          typeof item.volume_ratio === 'number'
+            ? item.volume_ratio
+            : typeof item.volume_ratio_5d === 'number'
+              ? item.volume_ratio_5d
+              : null,
+        theme_slug: item.theme_slug
+          ? String(item.theme_slug)
+          : item.primary_theme_slug
+            ? String(item.primary_theme_slug)
+            : attr?.theme_slug
+              ? String(attr.theme_slug)
+              : null,
+        theme_name: item.theme_name
+          ? String(item.theme_name)
+          : item.primary_theme_name
+            ? String(item.primary_theme_name)
+            : attr?.theme_name
+              ? String(attr.theme_name)
+              : null,
+        attributed_claims: (rawClaims as Array<Record<string, unknown> | string>).map((c) =>
+          typeof c === 'string'
+            ? { title: c }
+            : {
+                id: c.id ? String(c.id) : undefined,
+                title: String(c.title ?? c.summary ?? ''),
+                source_label: c.source_label ? String(c.source_label) : undefined,
+                stance: c.stance ? String(c.stance) : undefined,
+              },
+        ),
+        summary: item.summary
+          ? String(item.summary)
+          : attr?.summary
+            ? String(attr.summary)
+            : item.reason
+              ? String(item.reason)
+              : undefined,
+        severity: item.severity ? String(item.severity) : 'warning',
+      };
+    },
+  );
+
+  const keyword_mutations: RadarKeywordMutationItem[] = (rawKeywords as Array<Record<string, unknown>>).map(
+    (item) => {
+      const rawDocs = Array.isArray(item.sample_docs)
+        ? item.sample_docs
+        : Array.isArray(item.samples)
+          ? item.samples
+          : [];
+      const count7d = Number(item.recent_7d_count ?? item.count_7d ?? item.recent_7d ?? 0);
+      const count30d = Number(item.prior_30d_count ?? item.count_30d ?? item.prior_30d ?? 0);
+      const velocityRatio =
+        typeof item.velocity_ratio === 'number'
+          ? item.velocity_ratio
+          : typeof item.ratio === 'number'
+            ? item.ratio
+            : null;
+      return {
+        keyword: String(item.keyword ?? item.term ?? ''),
+        count_7d: count7d,
+        count_30d: count30d,
+        velocity_ratio: velocityRatio,
+        theme_slug: item.mapped_theme_slug
+          ? String(item.mapped_theme_slug)
+          : item.theme_slug
+            ? String(item.theme_slug)
+            : null,
+        theme_name: item.mapped_theme_name
+          ? String(item.mapped_theme_name)
+          : item.theme_name
+            ? String(item.theme_name)
+            : null,
+        sample_docs: (rawDocs as Array<Record<string, unknown> | string>).map((doc) =>
+          typeof doc === 'string'
+            ? { title: doc }
+            : {
+                id: doc.batch_id ? String(doc.batch_id) : doc.id ? String(doc.id) : undefined,
+                title: String(doc.title ?? doc.name ?? ''),
+                date: doc.doc_date ? String(doc.doc_date) : doc.date ? String(doc.date) : null,
+                source: doc.source_label ? String(doc.source_label) : doc.source ? String(doc.source) : null,
+              },
+        ),
+        is_surging:
+          typeof item.is_surging === 'boolean'
+            ? item.is_surging
+            : Boolean(item.is_new_spike ?? item.surging ?? (velocityRatio !== null && velocityRatio >= 1.5)),
+      };
+    },
+  );
+
+  const overseas_anchors: RadarOverseasAnchorItem[] = (rawAnchors as Array<Record<string, unknown>>).map(
+    (item) => {
+      const status = String(item.status ?? (item.manual_only ? 'manual_only' : 'unavailable'));
+      const manualOnly = Boolean(item.manual_only ?? status === 'manual_only');
+      const inferredTrend =
+        item.trend
+          ? String(item.trend)
+          : item.manual_trend
+            ? String(item.manual_trend)
+            : typeof item.above_ma60 === 'boolean'
+              ? item.above_ma60
+                ? 'up'
+                : 'down'
+              : null;
+      return {
+        symbol: String(item.symbol ?? ''),
+        name: String(item.name ?? item.symbol ?? ''),
+        market: item.market ? String(item.market) : undefined,
+        theme_slug: String(item.theme_slug ?? ''),
+        theme_name: item.theme_name ? String(item.theme_name) : undefined,
+        status,
+        manual_only: manualOnly,
+        price: typeof item.price === 'number' ? item.price : typeof item.close === 'number' ? item.close : null,
+        change_pct:
+          typeof item.change_pct === 'number'
+            ? item.change_pct
+            : typeof item.pct_chg === 'number'
+              ? item.pct_chg
+              : typeof item.ret20_pct === 'number'
+                ? item.ret20_pct
+                : null,
+        drawdown_pct:
+          typeof item.drawdown_pct === 'number'
+            ? item.drawdown_pct
+            : typeof item.drawdown_60d_pct === 'number'
+              ? item.drawdown_60d_pct
+              : null,
+        trend: inferredTrend,
+        manual_trend: item.manual_trend ? String(item.manual_trend) : null,
+        manual_note: item.manual_note ? String(item.manual_note) : null,
+        overseas_suppressed: Boolean(item.overseas_suppressed ?? item.suppressed),
+        reason: item.alert_reason
+          ? String(item.alert_reason)
+          : item.reason
+            ? String(item.reason)
+            : item.note
+              ? String(item.note)
+              : null,
+        as_of: item.as_of ? String(item.as_of) : item.as_of_date ? String(item.as_of_date) : null,
+      };
+    },
+  );
+
+  const watchlist_triggers: RadarWatchlistTriggerItem[] = (rawWatchlist as Array<Record<string, unknown>>).map(
+    (item, idx) => {
+      const eventHit = Boolean(item.event_hit);
+      const volumeHit = Boolean(item.volume_hit);
+      const derivedStatus = eventHit && volumeHit ? 'dual_triggered' : eventHit || volumeHit ? 'single_warn' : 'dormant';
+      const eventEvidence = Array.isArray(item.event_evidence)
+        ? (item.event_evidence as string[]).filter(Boolean).join('；')
+        : '';
+      return {
+        entity_id: String(item.entity_id ?? item.id ?? `wl-${idx}`),
+        symbol: String(item.symbol ?? ''),
+        name: String(item.name ?? item.symbol ?? ''),
+        theme_slug: item.theme_slug
+          ? String(item.theme_slug)
+          : item.primary_theme_slug
+            ? String(item.primary_theme_slug)
+            : null,
+        theme_name: item.theme_name
+          ? String(item.theme_name)
+          : item.primary_theme_name
+            ? String(item.primary_theme_name)
+            : null,
+        trigger_status: String(item.trigger_state ?? item.trigger_status ?? item.status ?? derivedStatus),
+        event_hit: eventHit,
+        volume_hit: volumeHit,
+        event_detail:
+          eventEvidence ||
+          (item.event_detail
+            ? String(item.event_detail)
+            : item.event_trigger_rule
+              ? String(item.event_trigger_rule)
+              : item.event_trigger
+                ? String(item.event_trigger)
+                : null),
+        volume_detail: item.volume_evidence
+          ? String(item.volume_evidence)
+          : item.volume_detail
+            ? String(item.volume_detail)
+            : item.volume_trigger_rule
+              ? String(item.volume_trigger_rule)
+              : item.volume_trigger
+                ? String(item.volume_trigger)
+                : null,
+        volume_ratio:
+          typeof item.volume_ratio === 'number'
+            ? item.volume_ratio
+            : typeof item.volume_ratio_5d === 'number'
+              ? item.volume_ratio_5d
+              : null,
+        change_pct:
+          typeof item.change_pct === 'number'
+            ? item.change_pct
+            : typeof item.ret_5d_pct === 'number'
+              ? item.ret_5d_pct
+              : null,
+        lifecycle_stage: item.lifecycle_stage ? String(item.lifecycle_stage) : undefined,
+      };
+    },
+  );
+
+  const rawCov = (payload.coverage || {}) as Record<string, unknown>;
+  const rawSum = normalizeRadarSummary(payload.summary);
+  const computedSummary: LogicRadarSummary = rawSum ?? {
+    price_anomaly_count: price_anomalies.length,
+    keyword_surge_count: keyword_mutations.filter((k) => k.is_surging).length || keyword_mutations.length,
+    overseas_suppressed_count: overseas_anchors.filter((a) => a.overseas_suppressed).length,
+    dual_triggered_count: watchlist_triggers.filter((w) => w.trigger_status === 'dual_triggered').length,
+    single_warn_count: watchlist_triggers.filter((w) => w.trigger_status === 'single_warn').length,
+    total_alerts:
+      price_anomalies.length +
+      keyword_mutations.filter((k) => k.is_surging).length +
+      overseas_anchors.filter((a) => a.overseas_suppressed).length +
+      watchlist_triggers.filter((w) => w.trigger_status === 'dual_triggered').length,
+    computed_at: payload.computed_at ? String(payload.computed_at) : null,
+  };
+
+  return {
+    id: payload.snapshot_id
+      ? String(payload.snapshot_id)
+      : payload.id
+        ? String(payload.id)
+        : raw.id
+          ? String(raw.id)
+          : null,
+    computed_at: payload.computed_at ? String(payload.computed_at) : raw.computed_at ? String(raw.computed_at) : null,
+    cached: Boolean(payload.cached ?? raw.cached),
+    coverage: {
+      pit_available: Boolean(
+        rawCov.pit_lake_available ?? rawCov.pit_available ?? (paChannel?.status !== 'unavailable'),
+      ),
+      pit_reason: rawCov.pit_reason
+        ? String(rawCov.pit_reason)
+        : paChannel?.reason
+          ? String(paChannel.reason)
+          : paChannel?.note
+            ? String(paChannel.note)
+            : null,
+      sources_ready: typeof rawCov.sources_ready === 'number' ? rawCov.sources_ready : undefined,
+      sources_total: typeof rawCov.sources_total === 'number' ? rawCov.sources_total : undefined,
+      note: rawCov.honesty_note
+        ? String(rawCov.honesty_note)
+        : rawCov.note
+          ? String(rawCov.note)
+          : null,
+    },
+    summary: computedSummary,
+    price_anomalies,
+    price_anomalies_status:
+      typeof payload.price_anomalies_status === 'string'
+        ? payload.price_anomalies_status
+        : typeof paChannel?.status === 'string'
+          ? paChannel.status
+          : undefined,
+    price_anomalies_note:
+      typeof payload.price_anomalies_note === 'string'
+        ? payload.price_anomalies_note
+        : typeof paChannel?.note === 'string'
+          ? paChannel.note
+          : null,
+    keyword_mutations,
+    keyword_mutations_status:
+      typeof payload.keyword_mutations_status === 'string'
+        ? payload.keyword_mutations_status
+        : typeof kwChannel?.status === 'string'
+          ? kwChannel.status
+          : undefined,
+    keyword_mutations_note:
+      typeof payload.keyword_mutations_note === 'string'
+        ? payload.keyword_mutations_note
+        : typeof kwChannel?.note === 'string'
+          ? kwChannel.note
+          : null,
+    overseas_anchors,
+    overseas_anchors_status:
+      typeof payload.overseas_anchors_status === 'string'
+        ? payload.overseas_anchors_status
+        : typeof oaChannel?.status === 'string'
+          ? oaChannel.status
+          : undefined,
+    overseas_anchors_note:
+      typeof payload.overseas_anchors_note === 'string'
+        ? payload.overseas_anchors_note
+        : typeof oaChannel?.note === 'string'
+          ? oaChannel.note
+          : null,
+    watchlist_triggers,
+    watchlist_triggers_status:
+      typeof payload.watchlist_triggers_status === 'string'
+        ? payload.watchlist_triggers_status
+        : typeof wlChannel?.status === 'string'
+          ? wlChannel.status
+          : undefined,
+    watchlist_triggers_note:
+      typeof payload.watchlist_triggers_note === 'string'
+        ? payload.watchlist_triggers_note
+        : typeof wlChannel?.note === 'string'
+          ? wlChannel.note
+          : null,
+  };
 }
 
 function normalizePulsePayload(raw: Record<string, unknown>): LogicPulseData {
@@ -214,6 +724,8 @@ function normalizePulsePayload(raw: Record<string, unknown>): LogicPulseData {
     };
   });
 
+  const radar_summary = normalizeRadarSummary(raw.radar_summary ?? raw.radar_highlights ?? raw.radar);
+
   return {
     as_of: String(rawKpis.as_of_date || raw.as_of || raw.generated_at || ''),
     kpis: {
@@ -225,12 +737,16 @@ function normalizePulsePayload(raw: Record<string, unknown>): LogicPulseData {
       upcoming_events_count: Number(rawKpis.upcoming_event_count ?? rawKpis.upcoming_events_count ?? rawEvents.length),
       themes_count: Number(rawKpis.theme_count ?? rawKpis.themes_count ?? 0),
       entities_count: Number(rawKpis.entity_count ?? rawKpis.entities_count ?? 0),
+      radar_alert_count: Number(
+        rawKpis.radar_signal_count ?? rawKpis.radar_alert_count ?? radar_summary?.total_alerts ?? 0,
+      ),
     },
     overdue_and_redflags,
     conflicts,
     watchlist_alerts,
     pending_intakes: rawIntakes,
     event_windows: rawEvents,
+    radar_summary,
   };
 }
 
@@ -344,6 +860,7 @@ export async function fetchLogicThemeDetail(slug: string, signal?: AbortSignal):
     industry_metrics_status,
     embedded_framework: (raw.embedded_framework ?? null) as LogicThemeDetail['embedded_framework'],
     intakes: (raw.intakes ?? []) as LogicIntakeBatch[],
+    linked_reports: normalizeLinkedReports(raw.linked_reports),
   };
 }
 
@@ -548,6 +1065,31 @@ export async function fetchLogicEntityDetail(
     };
   }
 
+  const journalLinks = Array.isArray(raw.journal_links) ? (raw.journal_links as LogicCockpitLink[]) : [];
+  let attributionSummary: LogicAttributionSummary | null =
+    raw.attribution_summary && typeof raw.attribution_summary === 'object'
+      ? (raw.attribution_summary as LogicAttributionSummary)
+      : null;
+  if (!attributionSummary && journalLinks.length > 0) {
+    const stockVals = journalLinks
+      .map((l) => l.stock_return_pct)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const betaVals = journalLinks
+      .map((l) => l.sector_beta_pct)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const alphaVals = journalLinks
+      .map((l) => l.alpha_return_pct)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const avg = (arr: number[]) => (arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+    attributionSummary = {
+      linked_count: journalLinks.length,
+      computed_count: alphaVals.length,
+      avg_stock_return_pct: avg(stockVals),
+      avg_sector_beta_pct: avg(betaVals),
+      avg_alpha_return_pct: avg(alphaVals),
+    };
+  }
+
   return {
     entity,
     pit_layer1: normalizeLayer1Pit(raw.layer1_pit ?? raw.pit_layer1 ?? raw.pit_snapshot),
@@ -556,6 +1098,9 @@ export async function fetchLogicEntityDetail(
     merged_seven_dim,
     intakes,
     sources: (raw.linked_sources ?? raw.sources ?? []) as LogicSourceCredit[],
+    linked_reports: normalizeLinkedReports(raw.linked_reports),
+    journal_links: journalLinks,
+    attribution_summary: attributionSummary,
   };
 }
 
@@ -811,6 +1356,80 @@ export async function fetchLogicSources(signal?: AbortSignal): Promise<{ items: 
   const data = await requestJson<Record<string, unknown>>('/api/research/logic/sources', { signal });
   const items = (data.items ?? data.sources ?? []) as LogicSourceCredit[];
   return { items };
+}
+
+export async function fetchLogicRadar(signal?: AbortSignal): Promise<LogicRadarSnapshot> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/radar', { signal });
+  return normalizeRadarPayload(raw);
+}
+
+export async function refreshLogicRadar(): Promise<LogicRadarSnapshot> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/radar/refresh', {
+    method: 'POST',
+    body: {},
+  });
+  return normalizeRadarPayload(raw);
+}
+
+export async function recomputeLogicAttribution(): Promise<LogicAttributionRecomputeResult> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/attribution/recompute', {
+    method: 'POST',
+    body: {},
+  });
+  return {
+    computed_at: raw.computed_at ? String(raw.computed_at) : null,
+    links_updated: Number(
+      raw.updated_links_count ?? raw.links_updated ?? raw.journal_links_updated ?? raw.updated_links ?? 0,
+    ),
+    sources_updated: Number(
+      raw.updated_sources_count ?? raw.sources_updated ?? raw.updated_sources ?? 0,
+    ),
+    pit_available: typeof raw.pit_available === 'boolean' ? raw.pit_available : undefined,
+    note: raw.note ? String(raw.note) : null,
+  };
+}
+
+export async function createLogicReportDraft(payload: {
+  target_kind: 'theme' | 'entity';
+  target_id: string;
+}): Promise<LogicReportDraftHandoff> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/handoff/report-draft', {
+    method: 'POST',
+    body: payload,
+  });
+  const src = (raw.draft && typeof raw.draft === 'object' ? raw.draft : raw) as Record<string, unknown>;
+  return {
+    draft_id: String(src.draft_id ?? `draft-${Date.now()}`),
+    title: String(src.title ?? '逻辑底座研究草稿'),
+    target_kind: src.target_kind === 'theme' ? 'theme' : payload.target_kind,
+    target_id: String(src.target_id ?? payload.target_id),
+    symbol: src.symbol ? String(src.symbol) : null,
+    markdown: String(src.markdown ?? ''),
+    sections: Array.isArray(src.sections) ? (src.sections as LogicReportDraftHandoff['sections']) : [],
+    created_at: String(src.created_at ?? new Date().toISOString()),
+    suggested_route: src.suggested_route ? String(src.suggested_route) : '#/reports?from=logic',
+  };
+}
+
+export async function fetchLogicCockpitLinks(signal?: AbortSignal): Promise<{ items: LogicCockpitLink[] }> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/cockpit-links', { signal });
+  const items = (raw.items ?? raw.links ?? []) as LogicCockpitLink[];
+  return { items };
+}
+
+export async function upsertLogicCockpitLink(payload: {
+  entry_id: string;
+  symbol: string;
+  theme_slug?: string | null;
+  entity_id?: string | null;
+  claim_id?: string | null;
+  source_id?: string | null;
+}): Promise<LogicCockpitLink> {
+  const raw = await requestJson<Record<string, unknown>>('/api/research/logic/cockpit-links', {
+    method: 'POST',
+    body: payload,
+  });
+  return (raw.link ?? raw) as LogicCockpitLink;
 }
 
 export interface CreateEventWindowPayload {

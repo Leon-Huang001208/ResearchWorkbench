@@ -4364,6 +4364,64 @@ function HistoryTab({
   );
 }
 
+const LOGIC_DRAFT_HANDOFF_KEY = 'rwb.reports.logic_draft_handoff.v1';
+
+interface LogicDraftHandoffPayload {
+  draft_id?: string;
+  title: string;
+  target_kind?: string;
+  target_id?: string;
+  symbol?: string;
+  markdown?: string;
+  content?: string;
+  summary?: string;
+  sections?: Array<string | { title?: string; heading?: string }>;
+  created_at?: string;
+}
+
+function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(LOGIC_DRAFT_HANDOFF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const title = String(parsed.title || '').trim();
+    const markdown = String(parsed.markdown ?? parsed.content ?? '').trim();
+    if (!title && !markdown) return null;
+    return {
+      draft_id: parsed.draft_id ? String(parsed.draft_id) : undefined,
+      title: title || '来自 Logic OS 的研报草稿',
+      target_kind: parsed.target_kind ? String(parsed.target_kind) : undefined,
+      target_id: parsed.target_id ? String(parsed.target_id) : undefined,
+      symbol: parsed.symbol ? String(parsed.symbol) : undefined,
+      markdown: markdown || title,
+      summary: parsed.summary ? String(parsed.summary).trim() : undefined,
+      sections: Array.isArray(parsed.sections)
+        ? (parsed.sections as LogicDraftHandoffPayload['sections'])
+        : undefined,
+      created_at: parsed.created_at ? String(parsed.created_at) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
+  if (draft.summary) return draft.summary;
+  const parts: string[] = [];
+  if (draft.symbol) parts.push(`标的 ${draft.symbol}`);
+  if (draft.sections?.length) parts.push(`含 ${draft.sections.length} 个结构化章节`);
+  const firstBodyLine = (draft.markdown || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+    .find((line) => line.length >= 6 && line !== draft.title);
+  if (firstBodyLine) {
+    parts.push(firstBodyLine.length > 90 ? `${firstBodyLine.slice(0, 90)}…` : firstBodyLine);
+  }
+  return parts.join(' · ') || '已从 Logic OS 带入结构化研报草稿，可直接复制或填入新建报告。';
+}
+
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const currentAccount = (
     globalThis as {
@@ -4392,6 +4450,53 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   }, []);
   const [navCreateOpen, setNavCreateOpen] = useState(false);
   const [deskCreateTick, setDeskCreateTick] = useState(0);
+  const [logicDraft, setLogicDraft] = useState<LogicDraftHandoffPayload | null>(() =>
+    readLogicDraftHandoff(),
+  );
+  const [logicDraftPreviewOpen, setLogicDraftPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    const syncLogicDraft = () => {
+      const next = readLogicDraftHandoff();
+      if (next) setLogicDraft(next);
+    };
+    syncLogicDraft();
+    if (typeof window === 'undefined') return;
+    const onHashChange = () => {
+      if (window.location.hash.includes('from=logic')) {
+        syncLogicDraft();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const dismissLogicDraft = () => {
+    setLogicDraft(null);
+    setLogicDraftPreviewOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(LOGIC_DRAFT_HANDOFF_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  };
+
+  const applyLogicDraftToCreate = () => {
+    if (!logicDraft) return;
+    const draftMarkdown = logicDraft.markdown || logicDraft.content || logicDraft.title;
+    if (props.allowed) {
+      setTemplateCreatePreset({
+        mode: 'template',
+        templateId: logicDraft.draft_id || 'logic-os-draft',
+        templateTitle: logicDraft.title,
+        templateContent: draftMarkdown,
+      });
+    } else {
+      setLogicDraftPreviewOpen(true);
+    }
+  };
 
   const allItems = props.allItems?.length ? props.allItems : props.items;
   const detail = props.detail;
@@ -4792,6 +4897,45 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     );
   }
 
+  const logicDraftBanner = logicDraft ? (
+    <StatusBanner
+      tone="info"
+      title={`已带入逻辑草稿：${logicDraft.title}`}
+      data-logic-draft-banner=""
+      onDismiss={dismissLogicDraft}
+      dismissLabel="关闭草稿提示"
+      actions={
+        <div className="rwb-action-row">
+          <Button
+            size="sm"
+            variant="ghost"
+            data-logic-draft-copy=""
+            onClick={() =>
+              void copyText(
+                logicDraft.markdown || logicDraft.content || logicDraft.title,
+                '逻辑草稿全文',
+              )
+            }
+          >
+            <ShellIcon name="copy" />
+            <span>复制草稿全文</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-logic-draft-apply=""
+            onClick={applyLogicDraftToCreate}
+          >
+            <ShellIcon name="document" />
+            <span>填入新建报告</span>
+          </Button>
+        </div>
+      }
+    >
+      {summarizeLogicDraft(logicDraft)}
+    </StatusBanner>
+  ) : null;
+
   return (
     <section
       className="report-workspace rwb-reports-workspace rwb-rep-nav-root"
@@ -4810,8 +4954,45 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         onOpenCreate={handleOpenCreate}
         onQuickCreateSeries={handleQuickCreateSeries}
       >
+        {logicDraftBanner}
         {mainContent}
       </ReportNavShell>
+
+      <GlassModal
+        title={logicDraft ? logicDraft.title : '逻辑草稿预览'}
+        open={Boolean(logicDraft && logicDraftPreviewOpen)}
+        drawer
+        size="lg"
+        onClose={() => setLogicDraftPreviewOpen(false)}
+        footer={
+          logicDraft ? (
+            <div className="rwb-action-row">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  void copyText(
+                    logicDraft.markdown || logicDraft.content || logicDraft.title,
+                    '逻辑草稿全文',
+                  )
+                }
+              >
+                <ShellIcon name="copy" />
+                <span>复制草稿全文</span>
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLogicDraftPreviewOpen(false)}>
+                关闭
+              </Button>
+            </div>
+          ) : null
+        }
+      >
+        {logicDraft ? (
+          <div className="rwb-rep-tpl-markdown" data-logic-draft-preview="">
+            <SafeMarkdown content={logicDraft.markdown || logicDraft.content || logicDraft.title} />
+          </div>
+        ) : null}
+      </GlassModal>
 
       {props.allowed && (
         <ReportCreateModal

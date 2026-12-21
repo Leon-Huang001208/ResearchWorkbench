@@ -31,6 +31,7 @@ import {
   type EvidenceTier,
   type IntakeProposedItem,
   type LogicIntakeBatch,
+  type LogicIntakeHandoffPayload,
   type LogicThemeSummary,
 } from './logic-types';
 
@@ -40,6 +41,7 @@ export interface LogicIntakeDrawerProps {
   batchId?: string | null;
   defaultThemeSlug?: string | null;
   defaultSymbol?: string | null;
+  handoffDraft?: LogicIntakeHandoffPayload | null;
   themes?: LogicThemeSummary[];
   onCommitted?: (result?: { batchId?: string; refs?: Record<string, unknown> }) => void;
 }
@@ -94,6 +96,7 @@ export function LogicIntakeDrawer({
   batchId = null,
   defaultThemeSlug = null,
   defaultSymbol = null,
+  handoffDraft = null,
   themes = [],
   onCommitted,
 }: LogicIntakeDrawerProps) {
@@ -121,17 +124,35 @@ export function LogicIntakeDrawer({
   const [proposedItems, setProposedItems] = useState<IntakeProposedItem[]>([]);
   const [showHarnessApply, setShowHarnessApply] = useState(false);
   const [harnessJsonInput, setHarnessJsonInput] = useState('');
+  const [handoffBannerVisible, setHandoffBannerVisible] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHandoffBannerVisible(false);
+      return;
+    }
     setError('');
     setShowHarnessApply(false);
     setHarnessJsonInput('');
     if (!batchId) {
       setBatch(null);
       setProposedItems([]);
-      setTargetThemeSlug(defaultThemeSlug || '');
-      setTargetSymbol(defaultSymbol || '');
+      if (handoffDraft) {
+        setInputMode('paste');
+        setSelectedFile(null);
+        setTitleInput(handoffDraft.title || '');
+        setPasteText(handoffDraft.text || '');
+        setSourceLabel(handoffDraft.source_label || '');
+        setEvidenceTier(handoffDraft.evidence_tier || 'L2');
+        setDocDate(handoffDraft.doc_date || '');
+        setTargetThemeSlug(handoffDraft.target_theme_slug || defaultThemeSlug || '');
+        setTargetSymbol(handoffDraft.target_symbol || defaultSymbol || '');
+        setHandoffBannerVisible(true);
+      } else {
+        setTargetThemeSlug(defaultThemeSlug || '');
+        setTargetSymbol(defaultSymbol || '');
+        setHandoffBannerVisible(false);
+      }
       return;
     }
 
@@ -163,7 +184,7 @@ export function LogicIntakeDrawer({
       });
 
     return () => controller.abort();
-  }, [open, batchId, defaultThemeSlug, defaultSymbol]);
+  }, [open, batchId, defaultThemeSlug, defaultSymbol, handoffDraft]);
 
   const resetToInputMode = () => {
     setBatch(null);
@@ -174,6 +195,7 @@ export function LogicIntakeDrawer({
     setError('');
     setShowHarnessApply(false);
     setHarnessJsonInput('');
+    setHandoffBannerVisible(false);
   };
 
   const handleFilePick = (file: File | null) => {
@@ -468,6 +490,16 @@ export function LogicIntakeDrawer({
         {error ? (
           <StatusBanner tone="danger" title="操作提示" onDismiss={() => setError('')}>
             {error}
+          </StatusBanner>
+        ) : null}
+
+      {!batch && handoffBannerVisible ? (
+          <StatusBanner
+            tone="info"
+            data-logic-intake-handoff-banner="true"
+            onDismiss={() => setHandoffBannerVisible(false)}
+          >
+            已从情报载入原文，点击开始拆解即可执行 L0 撞库
           </StatusBanner>
         ) : null}
 

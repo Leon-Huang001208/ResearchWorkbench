@@ -17,12 +17,14 @@ import { DataTable, type DataTableColumn, type DataTableRow } from './workspace-
 import {
   createLogicClaim,
   createLogicEntity,
+  createLogicReportDraft,
   createLogicTheme,
   dispatchHarnessCommittee,
   fetchLogicThemeDetail,
   fetchLogicThemes,
   fmtNumber,
   fmtSignedPct,
+  saveLogicReportDraftHandoff,
   updateLogicClaim,
   updateLogicTheme,
 } from './logic-api';
@@ -213,6 +215,9 @@ export function LogicThemesView({
   const [editingAnchorSymbol, setEditingAnchorSymbol] = useState<string | null>(null);
   const [manualTrendDraft, setManualTrendDraft] = useState<'up' | 'flat' | 'down' | 'unknown'>('unknown');
   const [manualNoteDraft, setManualNoteDraft] = useState('');
+
+  // Report draft handoff state
+  const [creatingDraft, setCreatingDraft] = useState(false);
 
   useEffect(() => {
     setActiveTab(resolvedTab);
@@ -485,6 +490,24 @@ export function LogicThemesView({
     }
   };
 
+  const handleHandoffReportDraft = async () => {
+    if (!detail) return;
+    setCreatingDraft(true);
+    try {
+      const draft = await createLogicReportDraft({
+        target_kind: 'theme',
+        target_id: detail.theme.slug,
+      });
+      saveLogicReportDraftHandoff(draft);
+      notifyToast(`已生成主线草稿《${draft.title}》，正在移交报告中心`, { tone: 'success' });
+      onNavigate('#/reports?from=logic');
+    } catch (err: unknown) {
+      notifyToast(err instanceof Error ? err.message : '生成报告草稿失败', { tone: 'error' });
+    } finally {
+      setCreatingDraft(false);
+    }
+  };
+
   const handleDispatchCycleCommittee = () => {
     if (!detail) return;
     const t = detail.theme;
@@ -650,6 +673,16 @@ export function LogicThemesView({
             {theme.question ? <p className="rwb-logic-subtitle">{theme.question}</p> : null}
           </div>
           <div className="rwb-logic-header-actions">
+            <Button
+              variant="secondary"
+              size="sm"
+              pending={creatingDraft}
+              data-logic-handoff-report="theme"
+              onClick={() => { void handleHandoffReportDraft(); }}
+            >
+              <ShellIcon name="document" className="ui-icon" />
+              转报告草稿
+            </Button>
             <Button variant="secondary" size="sm" onClick={handleDispatchCycleCommittee}>
               <ShellIcon name="spark" className="ui-icon" />
               周期赔率投委会
@@ -1124,9 +1157,68 @@ export function LogicThemesView({
             {
               value: 'materials',
               label: '资料与演变',
-              badge: detail.intakes?.length || 0,
+              badge: (detail.intakes?.length || 0) + (detail.linked_reports?.length || 0),
               panel: (
                 <div className="rwb-logic-section-stack" style={{ paddingTop: 'var(--space-3)' }}>
+                  {/* Linked Reports reverse links */}
+                  <div data-logic-linked-reports="theme">
+                    <div className="rwb-logic-section-head">
+                      <h3>关联研究报告</h3>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        pending={creatingDraft}
+                        onClick={() => { void handleHandoffReportDraft(); }}
+                      >
+                        <ShellIcon name="document" className="ui-icon" />
+                        转报告草稿
+                      </Button>
+                    </div>
+                    {(detail.linked_reports || []).length === 0 ? (
+                      <p className="rwb-logic-row-desc">
+                        暂无已生成的关联研究报告，点击右上角「转报告草稿」可一键移交至报告中心。
+                      </p>
+                    ) : (
+                      <div className="rwb-logic-list">
+                        {(detail.linked_reports || []).map((rep) => (
+                          <div key={rep.id} className="rwb-logic-row">
+                            <div className="rwb-logic-row-main">
+                              <div className="rwb-logic-row-head">
+                                {rep.report_type ? (
+                                  <Badge tone="neutral" size="sm">{rep.report_type}</Badge>
+                                ) : null}
+                                {rep.status ? (
+                                  <Badge tone="info" size="sm">{rep.status}</Badge>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="rwb-logic-link-btn"
+                                  onClick={() => onNavigate(rep.href || '#/reports')}
+                                >
+                                  {rep.title}
+                                </button>
+                              </div>
+                              {rep.summary ? <p className="rwb-logic-row-desc">{rep.summary}</p> : null}
+                              <div className="rwb-logic-row-meta">
+                                <span className="rwb-logic-num">
+                                  {(rep.updated_at || rep.created_at || '').slice(0, 10) || '--'}
+                                </span>
+                              </div>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onNavigate(rep.href || '#/reports')}
+                            >
+                              <ShellIcon name="externalLink" className="ui-icon" />
+                              打开报告
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="rwb-logic-section-head">
                     <h3>历史投料拆解与逻辑演变</h3>
                     <Button variant="primary" size="sm" onClick={() => onOpenIntake({ themeSlug: theme.slug })}>
