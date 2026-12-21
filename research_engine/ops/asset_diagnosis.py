@@ -1016,49 +1016,80 @@ def _compute_stock_7dim_quick(
     unique_syms = sorted(set(symbols))
     placeholders = ",".join("?" for _ in unique_syms)
 
-    # Latest veto flags
+    # Latest veto flags (use single-symbol MAX(trade_date) index seek instead of full-table scan)
     vetoed: set[str] = set()
-    if _table_exists(conn, "veto_flags_daily"):
+    if _table_exists(conn, "veto_flags_daily") and unique_syms:
         try:
-            vrows = conn.execute(
-                f"""
-                SELECT symbol FROM veto_flags_daily
-                WHERE is_vetoed = 1
-                  AND symbol IN ({placeholders})
-                  AND trade_date = (SELECT MAX(trade_date) FROM veto_flags_daily)
-                """,
-                tuple(unique_syms),
-            ).fetchall()
-            vetoed = {str(r[0]) for r in vrows}
+            v_dt_row = conn.execute(
+                "SELECT MAX(trade_date) FROM veto_flags_daily WHERE symbol = ?",
+                (unique_syms[0],),
+            ).fetchone()
+            v_dt = str(v_dt_row[0]) if (v_dt_row and v_dt_row[0]) else None
+            if not v_dt:
+                v_dt_row = conn.execute("SELECT MAX(trade_date) FROM veto_flags_daily").fetchone()
+                v_dt = str(v_dt_row[0]) if (v_dt_row and v_dt_row[0]) else None
+            if v_dt:
+                vrows = conn.execute(
+                    f"""
+                    SELECT symbol FROM veto_flags_daily
+                    WHERE is_vetoed = 1
+                      AND symbol IN ({placeholders})
+                      AND trade_date = ?
+                    """,
+                    (*unique_syms, v_dt),
+                ).fetchall()
+                vetoed = {str(r[0]) for r in vrows}
         except sqlite3.Error:
             vetoed = set()
 
-    # Latest ROE / YoY net profit from financial_records_pit (if populated)
+    # Latest ROE / YoY net profit from financial_records_pit (supports both V2 wide columns & legacy EAV rows)
     fin_by_sym: dict[str, dict[str, float]] = {}
     if _table_exists(conn, "financial_records_pit"):
         try:
-            frows = conn.execute(
-                f"""
-                SELECT symbol, metric_key, value_num
-                FROM financial_records_pit
-                WHERE symbol IN ({placeholders})
-                  AND metric_key IN ('roe', 'roe_ttm', 'net_profit_yoy', 'yoy_ni')
-                  AND value_num IS NOT NULL
-                ORDER BY available_at DESC, business_date DESC
-                """,
-                tuple(unique_syms),
-            ).fetchall()
-            for r in frows:
-                s = str(r[0])
-                mk = str(r[1])
-                val = _f(r[2])
-                if val is None:
-                    continue
-                bucket = fin_by_sym.setdefault(s, {})
-                if mk in {"roe", "roe_ttm"} and "roe" not in bucket:
-                    bucket["roe"] = val
-                elif mk in {"net_profit_yoy", "yoy_ni"} and "yoy_ni" not in bucket:
-                    bucket["yoy_ni"] = val
+            fcols = _table_columns(conn, "financial_records_pit")
+            if "roe_avg" in fcols and "yoy_ni" in fcols:
+                frows_w = conn.execute(
+                    f"""
+                    SELECT symbol, roe_avg, yoy_ni
+                    FROM financial_records_pit
+                    WHERE symbol IN ({placeholders})
+                      AND (roe_avg IS NOT NULL OR yoy_ni IS NOT NULL)
+                    ORDER BY business_date DESC, available_at DESC
+                    """,
+                    tuple(unique_syms),
+                ).fetchall()
+                for r in frows_w:
+                    s = str(r[0])
+                    bucket = fin_by_sym.setdefault(s, {})
+                    r_v = _f(r[1])
+                    y_v = _f(r[2])
+                    if r_v is not None and "roe" not in bucket:
+                        bucket["roe"] = r_v * 100.0 if abs(r_v) <= 2.5 else r_v
+                    if y_v is not None and "yoy_ni" not in bucket:
+                        bucket["yoy_ni"] = y_v * 100.0 if abs(y_v) <= 10.0 else y_v
+            if "metric_key" in fcols and "value_num" in fcols:
+                frows = conn.execute(
+                    f"""
+                    SELECT symbol, metric_key, value_num
+                    FROM financial_records_pit
+                    WHERE symbol IN ({placeholders})
+                      AND metric_key IN ('roe', 'roe_ttm', 'net_profit_yoy', 'yoy_ni')
+                      AND value_num IS NOT NULL
+                    ORDER BY available_at DESC, business_date DESC
+                    """,
+                    tuple(unique_syms),
+                ).fetchall()
+                for r in frows:
+                    s = str(r[0])
+                    mk = str(r[1])
+                    val = _f(r[2])
+                    if val is None:
+                        continue
+                    bucket = fin_by_sym.setdefault(s, {})
+                    if mk in {"roe", "roe_ttm"} and "roe" not in bucket:
+                        bucket["roe"] = val
+                    elif mk in {"net_profit_yoy", "yoy_ni"} and "yoy_ni" not in bucket:
+                        bucket["yoy_ni"] = val
         except sqlite3.Error:
             fin_by_sym = {}
 
@@ -2324,6 +2355,222 @@ def _crowding_zh_label(crowding: float) -> str:
     return "拥挤中性"
 
 
+def _clean_sw2_name(raw: str) -> str:
+    txt = str(raw or "").strip()
+    for suf in ("Ⅲ", "Ⅱ", "II", "III"):
+        if txt.endswith(suf):
+            txt = txt[: -len(suf)].strip()
+    return txt
+
+
+def _compute_sw1_lookthrough(
+    conn: sqlite3.Connection,
+    member_meta: dict[str, tuple[str, str]],
+    *,
+    as_of_date: str,
+) -> dict[str, Any]:
+    """Bottom-up SW2 sub-sector breakdown and full-sector constituent health check."""
+    if not member_meta:
+        return {}
+    try:
+        syms = list(member_meta.keys())
+        ph = ",".join("?" for _ in syms)
+        try:
+            as_of_dt = date.fromisoformat(as_of_date[:10])
+        except ValueError:
+            as_of_dt = date.today()
+        cutoff_bars = (as_of_dt - timedelta(days=115)).isoformat()
+        cutoff_fin = (as_of_dt - timedelta(days=540)).isoformat()
+
+        bars_by_sym: dict[str, list[tuple[float, float | None, float | None]]] = {}
+        if _table_exists(conn, "bars_daily_raw"):
+            bcols = _table_columns(conn, "bars_daily_raw")
+            pe_expr = "pe_ttm" if "pe_ttm" in bcols else "NULL"
+            pb_expr = "pb_mrq" if "pb_mrq" in bcols else "NULL"
+            brows = conn.execute(
+                f"""
+                SELECT symbol, close, {pe_expr} AS pe_ttm, {pb_expr} AS pb_mrq
+                FROM bars_daily_raw
+                WHERE symbol IN ({ph}) AND trade_date >= ? AND close IS NOT NULL AND close > 0
+                ORDER BY symbol ASC, trade_date ASC
+                """,
+                [*syms, cutoff_bars],
+            ).fetchall()
+            for r in brows:
+                bars_by_sym.setdefault(str(r["symbol"]), []).append(
+                    (float(r["close"]), _f(r["pe_ttm"]), _f(r["pb_mrq"]))
+                )
+
+        fin_by_sym: dict[str, tuple[float | None, float | None]] = {}
+        if _table_exists(conn, "financial_records_pit"):
+            fcols = _table_columns(conn, "financial_records_pit")
+            if "roe_avg" in fcols and "yoy_ni" in fcols:
+                frows = conn.execute(
+                    f"""
+                    SELECT symbol, roe_avg, yoy_ni
+                    FROM financial_records_pit
+                    WHERE symbol IN ({ph}) AND business_date >= ?
+                      AND (roe_avg IS NOT NULL OR yoy_ni IS NOT NULL)
+                    ORDER BY symbol ASC, business_date DESC
+                    """,
+                    [*syms, cutoff_fin],
+                ).fetchall()
+                for r in frows:
+                    s = str(r["symbol"])
+                    pr, py = fin_by_sym.get(s, (None, None))
+                    fin_by_sym[s] = (
+                        pr if pr is not None else _f(r["roe_avg"]),
+                        py if py is not None else _f(r["yoy_ni"]),
+                    )
+
+        vetoed_syms: set[str] = set()
+        if _table_exists(conn, "veto_flags_daily") and syms:
+            v_dt_row = conn.execute(
+                "SELECT MAX(trade_date) FROM veto_flags_daily WHERE symbol = ?",
+                (syms[0],),
+            ).fetchone()
+            v_dt = str(v_dt_row[0]) if (v_dt_row and v_dt_row[0]) else None
+            if v_dt:
+                vrows = conn.execute(
+                    f"SELECT symbol FROM veto_flags_daily WHERE trade_date = ? AND is_vetoed = 1 AND symbol IN ({ph})",
+                    [v_dt, *syms],
+                ).fetchall()
+                vetoed_syms = {str(r["symbol"]) for r in vrows}
+
+        bar_valid = 0
+        above20 = 0
+        above60 = 0
+        pe_vals: list[float] = []
+        pb_vals: list[float] = []
+        roe_vals: list[float] = []
+        yoy_vals: list[float] = []
+        sub_agg: dict[str, dict[str, Any]] = {}
+
+        for sym, (nm, raw_sw2) in member_meta.items():
+            sw2 = _clean_sw2_name(raw_sw2) or "综合细分"
+            series = bars_by_sym.get(sym) or []
+            ret20: float | None = None
+            is_abv20 = False
+            pe_v: float | None = None
+            pb_v: float | None = None
+            if series:
+                bar_valid += 1
+                closes = [pt[0] for pt in series]
+                c_last = closes[-1]
+                pe_v = series[-1][1]
+                pb_v = series[-1][2]
+                if len(closes) >= 2:
+                    b20 = closes[-21] if len(closes) > 20 else closes[0]
+                    if b20 > 0:
+                        ret20 = (c_last / b20 - 1.0) * 100.0
+                ma20_s = sum(closes[-20:]) / min(20, len(closes))
+                ma60_s = sum(closes[-60:]) / min(60, len(closes))
+                if c_last >= ma20_s:
+                    above20 += 1
+                    is_abv20 = True
+                if c_last >= ma60_s:
+                    above60 += 1
+                if pe_v is not None and 0 < pe_v < 500:
+                    pe_vals.append(pe_v)
+                if pb_v is not None and 0 < pb_v < 100:
+                    pb_vals.append(pb_v)
+
+            rr_raw, yy_raw = fin_by_sym.get(sym, (None, None))
+            if rr_raw is not None:
+                rv = rr_raw * 100.0 if abs(rr_raw) <= 2.5 else rr_raw
+                if -80.0 < rv < 150.0:
+                    roe_vals.append(rv)
+            if yy_raw is not None:
+                yv = yy_raw * 100.0 if abs(yy_raw) <= 10.0 else yy_raw
+                if -500.0 < yv < 1000.0:
+                    yoy_vals.append(yv)
+
+            sa = sub_agg.setdefault(
+                sw2,
+                {
+                    "subsector_name": sw2,
+                    "member_count": 0,
+                    "valid_count": 0,
+                    "above20_count": 0,
+                    "ret20_vals": [],
+                    "pe_vals": [],
+                    "best_stock": None,
+                    "best_ret20": -9999.0,
+                },
+            )
+            sa["member_count"] += 1
+            if series:
+                sa["valid_count"] += 1
+                if is_abv20:
+                    sa["above20_count"] += 1
+            if ret20 is not None:
+                sa["ret20_vals"].append(ret20)
+                if ret20 > sa["best_ret20"]:
+                    sa["best_ret20"] = ret20
+                    sa["best_stock"] = nm
+            if pe_v is not None and 0 < pe_v < 500:
+                sa["pe_vals"].append(pe_v)
+
+        # Keep meaningful subsectors (>= 3 stocks when sector has >= 15 stocks, else keep all)
+        min_cnt = 3 if len(member_meta) >= 15 else 1
+        subsector_breakdown: list[dict[str, Any]] = []
+        for sa in sorted(sub_agg.values(), key=lambda x: x["member_count"], reverse=True):
+            if sa["member_count"] < min_cnt:
+                continue
+            r20_med = round(statistics.median(sa["ret20_vals"]), 1) if sa["ret20_vals"] else None
+            pe_med = round(statistics.median(sa["pe_vals"]), 1) if sa["pe_vals"] else None
+            abv_pct = (
+                round(sa["above20_count"] * 100.0 / sa["valid_count"], 1)
+                if sa["valid_count"] > 0
+                else None
+            )
+            subsector_breakdown.append(
+                {
+                    "subsector_name": sa["subsector_name"],
+                    "member_count": sa["member_count"],
+                    "ret_20d_pct": r20_med,
+                    "pct_above_ma20": abv_pct,
+                    "median_pe_ttm": pe_med,
+                    "lead_stock": sa["best_stock"],
+                }
+            )
+
+        # Concise 1-line subsector takeaway
+        valid_subs = [s for s in subsector_breakdown if s.get("ret_20d_pct") is not None]
+        sub_summary = ""
+        if len(valid_subs) >= 2:
+            by_r = sorted(valid_subs, key=lambda x: float(x["ret_20d_pct"]), reverse=True)
+            best = by_r[0]
+            worst = by_r[-1]
+            sub_summary = (
+                f"细分强弱：{best['subsector_name']}({best['ret_20d_pct']:+.1f}%，{best['member_count']}只)领涨；"
+                f"{worst['subsector_name']}({worst['ret_20d_pct']:+.1f}%)相对偏弱"
+            )
+        elif len(valid_subs) == 1:
+            only = valid_subs[0]
+            sub_summary = f"细分集中于 {only['subsector_name']}（{only['member_count']}只，中位20日 {only['ret_20d_pct']:+.1f}%）"
+
+        sector_health = {
+            "total_count": len(member_meta),
+            "bar_valid_count": bar_valid,
+            "pct_above_ma20": round(above20 * 100.0 / bar_valid, 1) if bar_valid > 0 else None,
+            "pct_above_ma60": round(above60 * 100.0 / bar_valid, 1) if bar_valid > 0 else None,
+            "median_pe_ttm": round(statistics.median(pe_vals), 1) if pe_vals else None,
+            "median_pb_mrq": round(statistics.median(pb_vals), 2) if pb_vals else None,
+            "median_roe_pct": round(statistics.median(roe_vals), 1) if roe_vals else None,
+            "median_yoy_ni_pct": round(statistics.median(yoy_vals), 1) if yoy_vals else None,
+            "vetoed_count": len(vetoed_syms),
+        }
+        return {
+            "sector_health": sector_health,
+            "subsector_breakdown": subsector_breakdown,
+            "subsector_summary": sub_summary,
+        }
+    except sqlite3.Error as exc:
+        log.warning("sw1_lookthrough_failed err=%s", exc)
+        return {}
+
+
 def diagnose_sw1_sector(
     sector_name: str,
     *,
@@ -2483,23 +2730,31 @@ def diagnose_sw1_sector(
             above_ma60=c0 >= ma60,
         )
 
-        # Find non-ST constituent stocks in this SW1 sector and score Top-5 7-dim resonance leaders
+        # Find non-ST constituent stocks (with SW2 subsector) and score Top-10 7-dim resonance leaders
         member_syms: dict[str, str] = {}
+        member_meta: dict[str, tuple[str, str]] = {}
         if _table_exists(conn, "dim_assets"):
             dcols = _table_columns(conn, "dim_assets")
             st_where = "AND COALESCE(is_st, 0) = 0" if "is_st" in dcols else ""
+            sw2_expr = "sector_sw2" if "sector_sw2" in dcols else "''"
             if "sector_sw1" in dcols:
                 for r in conn.execute(
-                    f"SELECT symbol, name FROM dim_assets WHERE asset_type = 'stock' AND sector_sw1 = ? {st_where}",
+                    f"SELECT symbol, name, {sw2_expr} FROM dim_assets WHERE asset_type = 'stock' AND sector_sw1 = ? {st_where}",
                     (spec.name,),
                 ).fetchall():
                     nm = str(r[1] or r[0])
                     if "ST" not in nm.upper() and "退" not in nm:
-                        member_syms[str(r[0])] = nm
+                        sym_k = str(r[0])
+                        member_syms[sym_k] = nm
+                        member_meta[sym_k] = (nm, str(r[2] or ""))
         if not member_syms and _table_exists(conn, "industry_membership_pit"):
+            has_dim_sw2 = _table_exists(conn, "dim_assets") and "sector_sw2" in _table_columns(
+                conn, "dim_assets"
+            )
+            sw2_sel = "COALESCE(d.sector_sw2, '')" if has_dim_sw2 else "''"
             for r in conn.execute(
-                """
-                SELECT m.symbol, COALESCE(d.name, m.symbol) AS name
+                f"""
+                SELECT m.symbol, COALESCE(d.name, m.symbol) AS name, {sw2_sel} AS sector_sw2
                 FROM industry_membership_pit m
                 LEFT JOIN dim_assets d ON d.symbol = m.symbol
                 WHERE m.index_code = ? OR m.industry_name = ?
@@ -2508,7 +2763,14 @@ def diagnose_sw1_sector(
             ).fetchall():
                 nm = str(r[1] or r[0])
                 if "ST" not in nm.upper() and "退" not in nm:
-                    member_syms[str(r[0])] = nm
+                    sym_k = str(r[0])
+                    member_syms[sym_k] = nm
+                    member_meta[sym_k] = (nm, str(r[2] or ""))
+
+        sw_lookthrough = _compute_sw1_lookthrough(conn, member_meta, as_of_date=as_of)
+        sec_health = sw_lookthrough.get("sector_health") or {}
+        if sector_pe is None and sec_health.get("median_pe_ttm") is not None:
+            sector_pe = _f(sec_health.get("median_pe_ttm"))
 
         # Pre-filter to top 80 most liquid symbols in sector for fast deterministic scoring
         scored_leaders: list[dict[str, Any]] = []
@@ -2540,10 +2802,12 @@ def diagnose_sw1_sector(
             for sym, st in quick.items():
                 if st["is_vetoed"]:
                     continue
+                sw2_lbl = _clean_sw2_name((member_meta.get(sym) or ("", ""))[1])
                 scored_leaders.append(
                     {
                         "symbol": sym,
                         "name": member_syms.get(sym, sym),
+                        "sector_sw2": sw2_lbl,
                         "close": st["close"],
                         "pct_chg_1d": st["pct_chg_1d"],
                         "ret_20d_pct": st["ret_20d_pct"],
@@ -2564,7 +2828,7 @@ def diagnose_sw1_sector(
                 reverse=True,
             )
 
-        top5_leaders = scored_leaders[:5]
+        top_leaders = scored_leaders[:10]
 
         # 60D smooth area chart series
         series_60d: list[dict[str, Any]] = []
@@ -2579,6 +2843,12 @@ def diagnose_sw1_sector(
                 }
             )
 
+        rel_ma20 = ((c0 / ma20) - 1.0) * 100.0 if ma20 > 0 else 0.0
+        ma20_pos_str = (
+            f"高于20日线 {abs(rel_ma20):.1f}%"
+            if rel_ma20 >= 0
+            else f"低于20日线 {abs(rel_ma20):.1f}%"
+        )
         kpis = [
             {
                 "label": "20日涨跌与排名",
@@ -2597,16 +2867,12 @@ def diagnose_sw1_sector(
                 "value": crowding_label,
                 "sub": f"拥挤分 {crowding_score:+.2f}"
                 + (f" · PE {sector_pe:.1f}x" if sector_pe is not None else ""),
-                "color": (
-                    "orange"
-                    if crowding_score >= 0.8
-                    else ("green" if crowding_score <= -0.3 else "blue")
-                ),
+                "color": "orange" if crowding_score >= 0.8 else "blue",
             },
             {
-                "label": "PIT 周期阶段",
+                "label": "行业周期阶段",
                 "value": cycle_stage,
-                "sub": f"距 MA20 {ladder['ma20_dist_pct']:+.1f}% · 龙头 {len(top5_leaders)} 只",
+                "sub": f"{ma20_pos_str} · 龙头 {len(top_leaders)} 只",
                 "color": theme["text_color"],
             },
         ]
@@ -2638,7 +2904,10 @@ def diagnose_sw1_sector(
             "price_ladder": ladder,
             "risk_reward": rr,
             "series_60d": series_60d,
-            "top_leaders": top5_leaders,
+            "top_leaders": top_leaders,
+            "sector_health": sec_health,
+            "subsector_breakdown": sw_lookthrough.get("subsector_breakdown") or [],
+            "subsector_summary": sw_lookthrough.get("subsector_summary") or "",
             "cycle_playbook": {
                 "core_drivers": spec.core_drivers,
                 "big_cycle": spec.big_cycle,

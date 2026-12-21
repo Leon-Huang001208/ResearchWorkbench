@@ -6557,16 +6557,16 @@ def build_sector_diagnosis_card(
     in_watchlist: bool = False,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 4A SW1 Industry / Sector Deep Diagnosis Card."""
+    """Build executive Feishu Card 2.0 for SW1 Industry / Sector Deep Diagnosis (v6 / Scheme A)."""
     if not data.get("available"):
         return _card_shell(
-            title="申万行业深度诊断暂不可用",
+            title="行业诊断暂不可用",
             subtitle=str(data.get("reason") or "未匹配到申万一级行业"),
             template="orange",
             tags=[("数据未就绪", "orange")],
             elements=[
                 _md(
-                    f"未识别到行业 {data.get('sector_name', '目标行业')}，请使用申万一级行业标准名称（如 通信、食品饮料、有色金属）。"
+                    f"未识别到行业 {data.get('sector_name', '目标行业')}，请使用申万一级行业标准名称（如 电子、通信、食品饮料、有色金属）。"
                 )
             ],
         )
@@ -6574,64 +6574,242 @@ def build_sector_diagnosis_card(
     sec_name = str(data.get("sector_name") or "行业")
     idx_code = str(data.get("index_code") or sec_name)
     as_of = str(data.get("as_of_date") or "最新")
-    cycle_stage = str(data.get("cycle_stage") or "震荡观察")
-    cycle_reason = str(data.get("cycle_stage_reason") or "结合 20/60 日动量与交易拥挤度定位")
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
+    cycle_stage = str(data.get("cycle_stage") or "震荡轮动期")
+    cycle_reason = _clean_stock_copy(
+        str(data.get("cycle_stage_reason") or "结合 20/60 日动量与交易拥挤度定位")
+    )
     theme = dict(data.get("theme") or CARD_THEME["semantic"]["neutral_cyan"])
-    t_color = str(theme.get("text_color") or "blue")
-    hex_color = str(theme.get("hex") or theme.get("chart_color") or "#38BDF8")
+    crowd_score = _f(data.get("crowding_score"))
+    crowd_lbl = str(data.get("crowding_label") or "拥挤中性")
+    is_overheat = (crowd_score is not None and crowd_score >= 1.0) or "过热" in cycle_stage
+    is_weak_stage = any(k in cycle_stage for k in ("下行", "出清", "弱势", "磨底"))
 
-    kpis = data.get("kpis") or []
-    if len(kpis) >= 4:
-        kpi_cells = [
-            f"<font color='grey'>{k.get('label', '指标')}</font>\n"
-            f"<font color='{k.get('color', 'blue')}'>**{k.get('value', '暂无')}**</font>\n"
-            f"<font color='grey'>{k.get('sub', '')}</font>"
-            for k in kpis[:4]
-        ]
+    if is_weak_stage:
+        t_color = "green"
+        tag_clr = "grey"
+        hex_color = "#64748B"
+    elif is_overheat:
+        t_color = "orange"
+        tag_clr = "orange"
+        hex_color = "#F59E0B"
+    elif "主升" in cycle_stage:
+        t_color = "red"
+        tag_clr = "red"
+        hex_color = "#EF4444"
     else:
-        kpi_cells = [
-            f"<font color='grey'>20日涨跌</font>\n**{_fmt_pct_colored(data.get('ret_20d_pct'), 1)}**\n<font color='grey'>排名第 {data.get('rank_20d', 1)}/{data.get('total_sectors', 31)}</font>",
-            f"<font color='grey'>60日趋势</font>\n**{_fmt_pct_colored(data.get('ret_60d_pct'), 1)}**\n<font color='grey'>5日 {_fmt_num(data.get('ret_5d_pct'), 1, '%', signed=True)}</font>",
-            f"<font color='grey'>交易拥挤度</font>\n**{data.get('crowding_label', '中性')}**\n<font color='grey'>拥挤分 {_fmt_num(data.get('crowding_score'), 2, signed=True)}</font>",
-            f"<font color='grey'>PIT 周期阶段</font>\n<font color='{t_color}'>**{cycle_stage}**</font>\n<font color='grey'>PE {_fmt_num(data.get('pe_ttm'), 1, 'x')}</font>",
-        ]
+        t_color = str(theme.get("text_color") or "blue")
+        if t_color == "green":
+            t_color = "blue"
+        tag_clr = str(theme.get("badge_color") or "blue")
+        hex_color = str(theme.get("hex") or theme.get("chart_color") or "#38BDF8")
+
+    close_v = _f(data.get("close"))
+    pct_1d = _f(data.get("pct_chg_1d"))
+    ret20 = _f(data.get("ret_20d_pct"))
+    ret60 = _f(data.get("ret_60d_pct"))
+    rank20 = data.get("rank_20d")
+    tot_sec = int(data.get("total_sectors") or 31)
+    pe_v = _f(data.get("pe_ttm"))
+    health = data.get("sector_health") or {}
+    subsectors = [
+        s
+        for s in (data.get("subsector_breakdown") or [])
+        if isinstance(s, dict) and s.get("subsector_name")
+    ]
+    sub_summary = str(data.get("subsector_summary") or "").strip()
+
+    ladder = data.get("price_ladder") or {}
+    boll_up = _f(ladder.get("boll_upper"))
+    ma20 = _f(ladder.get("ma20"))
+    boll_lo = _f(ladder.get("boll_lower"))
+    ma60 = _f(ladder.get("ma60"))
+
+    # Fuse cycle stage + crowding risk into crisp 1-line strategy copy
+    if is_overheat and "修复" in cycle_stage:
+        strategy_line = "短期反弹修复但交易拥挤偏热，不追高，逢回踩低吸细分强龙头"
+    elif is_overheat:
+        strategy_line = "短期交易拥挤过热，防高位分化与获利回吐，仅留高胜率龙头"
+    elif is_weak_stage:
+        strategy_line = "中期承压于均线下方，防守观望为主，待放量收复 20 日线再介入"
+    elif "主升" in cycle_stage:
+        strategy_line = "双均线多头且拥挤度可控，顺势持有细分龙头，严守 20 日线止损"
+    else:
+        strategy_line = cycle_reason
+
+    crowd_str = f"{crowd_lbl} ({crowd_score:+.2f})" if crowd_score is not None else crowd_lbl
+    cio_lines = [
+        f"<font color='{t_color}'>**定调**</font>  <font color='{t_color}'>**{cycle_stage}**</font> · {crowd_str}",
+        f"<font color='blue'>**策略**</font>  {strategy_line}",
+    ]
+
+    # Top single-row 4-col Flow KPI: 20D Return/Rank | Valuation/Growth | Internal Breadth | Crowding/MA20
+    r20_clr = "red" if (ret20 or 0) > 0 else ("green" if (ret20 or 0) < 0 else "grey")
+    c1_hero = _kpi_hero(_fmt_num(ret20, 1, "%", signed=True), r20_clr)
+    rank_s = f"第{rank20}/{tot_sec}" if rank20 is not None else "申万一级"
+    day_s = f" · 日 {_fmt_pct_colored(pct_1d, 1)}" if pct_1d is not None else ""
+    c1_sub = f"<font color='grey'>{rank_s}</font>{day_s}"
+
+    eff_pe = pe_v if pe_v is not None else _f(health.get("median_pe_ttm"))
+    med_pb = _f(health.get("median_pb_mrq"))
+    med_yoy = _f(health.get("median_yoy_ni_pct"))
+    if eff_pe is not None:
+        c2_lbl = "行业估值"
+        c2_clr = "orange" if eff_pe >= 55.0 else "blue"
+        c2_hero = _kpi_hero(f"PE {eff_pe:.1f}x", c2_clr)
+        v_parts: list[str] = []
+        if med_pb is not None:
+            v_parts.append(f"PB {med_pb:.1f}")
+        if med_yoy is not None:
+            v_parts.append(f"净利{med_yoy:+.1f}%")
+        c2_sub = f"<font color='grey'>{'·'.join(v_parts) if v_parts else '行业估值'}</font>"
+    else:
+        c2_lbl = "60日趋势"
+        r60_clr = "red" if (ret60 or 0) > 0 else ("green" if (ret60 or 0) < 0 else "grey")
+        c2_hero = _kpi_hero(_fmt_num(ret60, 1, "%", signed=True), r60_clr)
+        c2_sub = (
+            f"<font color='grey'>5日 {_fmt_num(data.get('ret_5d_pct'), 1, '%', signed=True)}</font>"
+        )
+
+    abv20 = _f(health.get("pct_above_ma20"))
+    abv60 = _f(health.get("pct_above_ma60"))
+    med_roe = _f(health.get("median_roe_pct"))
+    if abv20 is not None:
+        c3_lbl = "内部宽度"
+        b_clr = "red" if abv20 >= 65.0 else ("green" if abv20 < 35.0 else "blue")
+        c3_hero = _kpi_hero(f"{abv20:.0f}% 站20日", b_clr)
+        b_parts: list[str] = []
+        if abv60 is not None:
+            b_parts.append(f"60日{abv60:.0f}%")
+        if med_roe is not None:
+            b_parts.append(f"ROE{med_roe:.1f}%")
+        c3_sub = f"<font color='grey'>{'·'.join(b_parts) if b_parts else '成分宽度'}</font>"
+    else:
+        c3_lbl = "60日趋势"
+        r60_clr = "red" if (ret60 or 0) > 0 else ("green" if (ret60 or 0) < 0 else "grey")
+        c3_hero = _kpi_hero(_fmt_num(ret60, 1, "%", signed=True), r60_clr)
+        c3_sub = (
+            f"<font color='grey'>5日 {_fmt_num(data.get('ret_5d_pct'), 1, '%', signed=True)}</font>"
+        )
+
+    c4_lbl = "交易拥挤"
+    c4_clr = "orange" if is_overheat else "blue"
+    c4_hero = _kpi_hero(crowd_lbl, c4_clr)
+    if close_v is not None and ma20 is not None and ma20 > 0:
+        rel_ma20 = ((close_v / ma20) - 1.0) * 100.0
+        c4_sub = (
+            f"<font color='grey'>高于20日线 {abs(rel_ma20):.1f}%</font>"
+            if rel_ma20 >= 0
+            else f"<font color='grey'>低于20日线 {abs(rel_ma20):.1f}%</font>"
+        )
+    else:
+        c4_sub = f"<font color='grey'>拥挤分 {_fmt_num(crowd_score, 2, signed=True)}</font>"
+
+    kpi_cells = [
+        f"<font color='grey'>20日涨跌</font>\n{c1_hero}\n{c1_sub}",
+        f"<font color='grey'>{c2_lbl}</font>\n{c2_hero}\n{c2_sub}",
+        f"<font color='grey'>{c3_lbl}</font>\n{c3_hero}\n{c3_sub}",
+        f"<font color='grey'>{c4_lbl}</font>\n{c4_hero}\n{c4_sub}",
+    ]
 
     elements: list[dict[str, Any]] = [
         _column_set(
-            [
-                _col(
-                    [
-                        _md(
-                            f"<font color='{t_color}'>●</font> **PIT 行业周期定位**：<font color='{t_color}'>**{cycle_stage}**</font>\n"
-                            f"**景气与拥挤判断**：{cycle_reason}"
-                        )
-                    ]
-                )
-            ],
+            [_col([_md("\n".join(cio_lines))])],
             background_style="grey",
             flex_mode="none",
         ),
-        *_kpi_grid_2x2(kpi_cells, background_style="default"),
-        *_render_price_trend_60d_chart(
-            data.get("series_60d"),
-            title=f"申万{sec_name}近 60 日行业指数走势",
-            color=hex_color,
+        _column_set(
+            [_col([_md(c)], weight=1) for c in kpi_cells],
+            background_style="grey",
+            flex_mode="flow",
         ),
     ]
 
-    # Top-5 7-dim resonance leaders table (Table 1/1)
-    leaders = data.get("top_leaders") or []
+    # Section 1: SW2 Sub-sector Look-through (300px 3-col table, every col >= 84px)
+    if subsectors:
+        tot_cnt = int(
+            health.get("total_count") or sum(int(s.get("member_count") or 0) for s in subsectors)
+        )
+        veto_cnt = int(health.get("vetoed_count") or 0)
+        sub_sec_sub = f"申万二级 · 共 {tot_cnt} 股 · 排雷触发 {veto_cnt} 股"
+        sub_rows: list[dict[str, Any]] = []
+        for s in subsectors[:10]:
+            abv_s = _f(s.get("pct_above_ma20"))
+            abv_txt = f" · 站20日{abv_s:.0f}%" if abv_s is not None else ""
+            pe_s = _f(s.get("median_pe_ttm"))
+            pe_md = f"PE {pe_s:.0f}x" if pe_s is not None else "<font color='grey'>暂无</font>"
+            sub_rows.append(
+                {
+                    "sub": f"**{str(s['subsector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)}只{abv_txt}</font>",
+                    "r20": _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无"),
+                    "pe": pe_md,
+                }
+            )
+        elements.extend(
+            [
+                _hr(),
+                _section_title("细分赛道穿透", sub_sec_sub),
+                _table(
+                    columns=[
+                        {
+                            "name": "sub",
+                            "display_name": "细分赛道",
+                            "data_type": "lark_md",
+                            "horizontal_align": "left",
+                            "width": "132px",
+                        },
+                        {
+                            "name": "r20",
+                            "display_name": "近20日",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "84px",
+                        },
+                        {
+                            "name": "pe",
+                            "display_name": "中位PE",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "84px",
+                        },
+                    ],
+                    rows=sub_rows,
+                    page_size=10,
+                    row_height="middle",
+                ),
+            ]
+        )
+        if sub_summary:
+            elements.append(_insight_md(sub_summary))
+
+    # Section 2: Top 10 7-dim Resonance Leaders (directly visible, 300px 3-col table, every col >= 84px)
+    leaders = [
+        ld for ld in (data.get("top_leaders") or []) if isinstance(ld, dict) and ld.get("symbol")
+    ]
     elements.append(_hr())
-    elements.append(_section_title(f"{sec_name} · 7 维共振龙头 Top 5", "已过滤 ST 与排雷一票否决"))
+    top_n_lbl = min(10, len(leaders)) if leaders else 10
+    elements.append(
+        _section_title(f"{sec_name} · 7 维共振龙头 Top {top_n_lbl}", "已剔除 ST 与排雷一票否决")
+    )
     if leaders:
         l_rows = []
-        for ld in leaders[:5]:
+        for ld in leaders[:10]:
             sym_s = str(ld.get("symbol") or "").split(".")[0]
+            sw2_s = str(ld.get("sector_sw2") or "").strip()[:5]
+            tag_s = str(ld.get("rating_tag") or "").strip()[:4]
+            meta_s = f"{sw2_s} · {tag_s}" if (sw2_s and tag_s) else (sw2_s or tag_s or sym_s)
+            roe_l = _f(ld.get("roe_pct"))
+            stop_s = f"止损 {_fmt_num(ld.get('ref_stop_loss'), 2)}"
+            sc_sub = (
+                f"ROE {roe_l:.0f}% · {stop_s}"
+                if (roe_l is not None and len(stop_s) <= 8)
+                else stop_s
+            )
             l_rows.append(
                 {
-                    "stock": f"**{ld.get('name', sym_s)}** <font color='grey'>{sym_s}</font>\n<font color='blue'>{ld.get('rating_tag', '关注')}</font>",
+                    "stock": f"**{str(ld.get('name') or sym_s)[:5]}**\n<font color='grey'>{meta_s}</font>",
                     "perf": f"**{_fmt_num(ld.get('close'), 2)}**\n{_fmt_pct_colored(ld.get('ret_20d_pct'), 1)}",
-                    "score": f"**{_fmt_num(ld.get('resonance_score'), 0)} 分**\n<font color='grey'>止损 {_fmt_num(ld.get('ref_stop_loss'), 2)}</font>",
+                    "score": f"**{_fmt_num(ld.get('resonance_score'), 0)} 分**\n<font color='grey'>{sc_sub}</font>",
                 }
             )
         elements.append(
@@ -6642,25 +6820,25 @@ def build_sector_diagnosis_card(
                         "display_name": "龙头标的",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "120px",
                     },
                     {
                         "name": "perf",
                         "display_name": "现价 / 20日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "84px",
                     },
                     {
                         "name": "score",
-                        "display_name": "7维分 / 止损",
+                        "display_name": "7维 / 止损",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "96px",
                     },
                 ],
                 rows=l_rows,
-                page_size=5,
+                page_size=10,
                 row_height="middle",
             )
         )
@@ -6670,16 +6848,56 @@ def build_sector_diagnosis_card(
             _md("<font color='grey'>当前行业暂无满足流动性与排雷条件的龙头样本。</font>")
         )
 
+    # Section 3: 60D smooth area chart with wave anchors + 4-col Price Ladder
+    elements.append(_hr())
+    elements.extend(
+        _render_price_trend_60d_chart(
+            data.get("series_60d"),
+            title=f"{sec_name}指数近 60 日走势",
+            color=hex_color,
+            ma20=ma20,
+            ma60=ma60,
+        )
+    )
+    if close_v is not None and any(x is not None for x in (boll_up, ma20, boll_lo, ma60)):
+
+        def _s_dist(lvl: float | None, lbl: str) -> str:
+            if lvl is None or close_v <= 0:
+                return f"<font color='grey'>{lbl}</font>"
+            return f"{_fmt_level_dist(lvl, close_v)} <font color='grey'>{lbl}</font>"
+
+        ladder_cells = [
+            f"<font color='grey'>压力位</font>\n**{_fmt_num(boll_up, 2)}**\n{_s_dist(boll_up, '上轨')}",
+            f"<font color='grey'>20日均线</font>\n**{_fmt_num(ma20, 2)}**\n{_s_dist(ma20, '生命线')}",
+            f"<font color='grey'>防守位</font>\n**{_fmt_num(boll_lo, 2)}**\n{_s_dist(boll_lo, '下轨')}",
+            f"<font color='grey'>60日均线</font>\n**{_fmt_num(ma60, 2)}**\n{_s_dist(ma60, '牛熊线')}",
+        ]
+        elements.extend(
+            [
+                _section_title("关键点位标尺", "压力 · 均线 · 防守底线（距现价）"),
+                _column_set(
+                    [_col([_md(c)], weight=1) for c in ladder_cells],
+                    background_style="grey",
+                    flex_mode="flow",
+                ),
+            ]
+        )
+        rr_text = str((data.get("risk_reward") or {}).get("summary_text") or "").strip()
+        if rr_text:
+            elements.append(_insight_md(rr_text))
+
     # Optional collapsible cycle playbook
     pb = data.get("cycle_playbook") or {}
     if pb.get("core_drivers") or pb.get("stage_stock_selection"):
         pb_lines = []
         if pb.get("core_drivers"):
-            pb_lines.append(f"**核心驱动**：{pb['core_drivers']}")
+            pb_lines.append(f"<font color='blue'>▪</font> **核心驱动**：{pb['core_drivers']}")
         if pb.get("big_cycle"):
-            pb_lines.append(f"**大周期**：{pb['big_cycle']}")
+            pb_lines.append(f"<font color='blue'>▪</font> **大周期**：{pb['big_cycle']}")
         if pb.get("stage_stock_selection"):
-            pb_lines.append(f"**阶段选股**：{pb['stage_stock_selection']}")
+            pb_lines.append(
+                f"<font color='blue'>▪</font> **阶段选股**：{pb['stage_stock_selection']}"
+            )
         elements.append(
             _collapsible(
                 "展开查看：行业周期研究框架与选股要点", [_md("\n".join(pb_lines))], expanded=False
@@ -6690,7 +6908,7 @@ def build_sector_diagnosis_card(
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"申万一级行业 · {idx_code}  ｜  截至 {as_of}",
+            f"行业诊断 {as_of_mmdd} · PIT 研究湖 · 仅供参考",
             extra_buttons=[
                 _button(
                     "刷新行业",
@@ -6710,14 +6928,22 @@ def build_sector_diagnosis_card(
             ],
         )
     )
+
+    r_sub_parts: list[str] = []
+    if ret20 is not None:
+        rk_s = f"(第{rank20}/{tot_sec})" if rank20 is not None else ""
+        r_sub_parts.append(f"20日 {ret20:+.1f}%{rk_s}")
+    if ret60 is not None:
+        r_sub_parts.append(f"60日 {ret60:+.1f}%")
+    sub_str = " / ".join(r_sub_parts) if r_sub_parts else cycle_stage
     return _card_shell(
-        title=f"申万{sec_name} ({idx_code}) · 行业深度诊断",
-        subtitle=f"{cycle_stage} · 20日 {_fmt_num(data.get('ret_20d_pct'), 1, '%', signed=True)} · 拥挤度 {data.get('crowding_label', '中性')}",
+        title=f"{sec_name} · 行业诊断",
+        subtitle=f"{idx_code} · {sub_str}",
         template=_diagnosis_score_template(
             _sector_diagnosis_score(data),
             fallback=str(theme.get("header_template") or "blue"),
         ),
-        tags=[("申万行业", "blue"), (cycle_stage[:12], str(theme.get("badge_color") or "blue"))],
+        tags=[("申万行业", "blue"), (cycle_stage[:12], tag_clr)],
         elements=elements,
     )
 

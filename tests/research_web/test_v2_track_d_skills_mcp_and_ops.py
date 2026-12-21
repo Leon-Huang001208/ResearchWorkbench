@@ -1003,7 +1003,7 @@ def test_v4_feishu_cards_design_system_all_types_portfolio_1430_and_degraded_gua
             }
         )
     )
-    assert "申万通信" in sec_raw and "中际旭创" in sec_raw
+    assert "通信 · 行业诊断" in sec_raw and "中际旭创" in sec_raw
 
     wl_empty_raw = _assert_card_strict(build_watchlist_radar_card({"is_empty": True, "items": []}))
     assert (
@@ -2980,4 +2980,108 @@ def test_index_diagnosis_card_bottom_up_lookthrough_and_macro():
     assert "前5大行业合计占 53.1%；" not in raw and "近20日主要拉动" in raw
     assert len(tables[0]["rows"]) == 6
     assert "展开查看：其余行业分布与宏观估值明细" in raw
+    assert raw.count("↳") >= 3
+
+
+def test_sector_diagnosis_card_v6_subsector_and_top10():
+    """Verify Card #9 (SW1 sector): SW2 look-through, Top 10 leaders, 300px >=80px tables, Scheme A."""
+    from research_engine.ops.feishu_cards import (
+        build_sector_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    leaders = [
+        {
+            "symbol": f"00200{i}.SZ",
+            "name": f"电子龙头{i}",
+            "sector_sw2": "半导体" if i % 2 == 0 else "消费电子",
+            "close": 25.0 + i,
+            "ret_20d_pct": 12.5 - i * 0.8,
+            "resonance_score": 76.0 - i,
+            "ref_stop_loss": 21.0 + i,
+            "roe_pct": 18.5,
+            "rating_tag": "逢低可买",
+        }
+        for i in range(10)
+    ]
+    card = build_sector_diagnosis_card(
+        {
+            "available": True,
+            "index_code": "801080.SI",
+            "sector_name": "电子",
+            "as_of_date": "2026-12-18",
+            "close": 6424.47,
+            "pct_chg_1d": -0.73,
+            "ret_5d_pct": 0.73,
+            "ret_20d_pct": 6.18,
+            "ret_60d_pct": -24.78,
+            "rank_20d": 2,
+            "total_sectors": 31,
+            "crowding_score": 1.41,
+            "crowding_label": "拥挤过热",
+            "pe_ttm": 56.7,
+            "cycle_stage": "左侧筑底修复期",
+            "cycle_stage_reason": "短期企稳站回 20日线",
+            "price_ladder": {
+                "boll_upper": 6800.0,
+                "ma20": 6350.0,
+                "boll_lower": 5900.0,
+                "ma60": 7200.0,
+            },
+            "risk_reward": {"summary_text": "现价盈亏比 1.2:1，防守止损参考 5900.00"},
+            "series_60d": [
+                {"date": "2026-11-01", "close": 7500.0},
+                {"date": "2026-11-15", "close": 6900.0},
+                {"date": "2026-12-01", "close": 6200.0},
+                {"date": "2026-12-10", "close": 6300.0},
+                {"date": "2026-12-18", "close": 6424.47},
+            ],
+            "sector_health": {
+                "total_count": 488,
+                "pct_above_ma20": 55.1,
+                "pct_above_ma60": 22.7,
+                "median_pe_ttm": 65.9,
+                "median_pb_mrq": 3.91,
+                "median_roe_pct": 4.6,
+                "median_yoy_ni_pct": 16.6,
+                "vetoed_count": 2,
+            },
+            "subsector_breakdown": [
+                {
+                    "subsector_name": "半导体",
+                    "member_count": 177,
+                    "ret_20d_pct": 12.5,
+                    "pct_above_ma20": 62.7,
+                    "median_pe_ttm": 80.1,
+                },
+                {
+                    "subsector_name": "消费电子",
+                    "member_count": 85,
+                    "ret_20d_pct": 11.7,
+                    "pct_above_ma20": 68.2,
+                    "median_pe_ttm": 43.7,
+                },
+            ],
+            "subsector_summary": "细分强弱：半导体(+12.5%，177只)领涨；消费电子(+11.7%)跟涨",
+            "top_leaders": leaders,
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "电子 · 行业诊断"
+    assert "801080.SI · 20日 +6.2%(第2/31) / 60日 -24.8%" == card["header"]["subtitle"]["content"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 2
+    assert len(tables[1]["rows"]) == 10
+    for tb in tables:
+        widths = [int(str(c["width"]).replace("px", "")) for c in tb["columns"]]
+        assert sum(widths) == 300
+        assert all(w >= 80 for w in widths)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "细分赛道穿透" in raw and "7 维共振龙头 Top 10" in raw
+    assert "高于20日线 1.2%" in raw and "距 MA20 -1.2%" not in raw
+    assert "●" not in raw and "拥挤度 拥挤过热" not in raw
+    assert "行业诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert raw.count("↳") >= 3
