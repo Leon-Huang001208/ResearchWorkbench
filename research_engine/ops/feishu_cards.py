@@ -6224,16 +6224,17 @@ def build_index_diagnosis_card(
         ),
     ]
 
-    # Section 1: Bottom-up SW1 Sector Composition & 20D Attribution (for broad equity indices)
+    # Section 1: Bottom-up SW1 Sector Composition & 20D Attribution (Top 10 directly visible)
     if sector_breakdown:
-        top5_wt = _f(sector_attr.get("top5_weight_pct"))
+        top_n = min(10, len(sector_breakdown))
+        topn_wt = round(sum(float(s.get("weight_pct") or 0.0) for s in sector_breakdown[:top_n]), 1)
         sec_sub = (
-            f"申万一级前5大合计占 {top5_wt:.1f}% · 权重截至 {str(health.get('weight_as_of') or '')[5:]}"
-            if top5_wt is not None
+            f"申万一级前{top_n}大合计占 {topn_wt:.1f}% · 权重截至 {str(health.get('weight_as_of') or '')[5:]}"
+            if topn_wt > 0
             else "申万一级行业权重与近20日表现"
         )
         sec_rows: list[dict[str, Any]] = []
-        for s in sector_breakdown[:5]:
+        for s in sector_breakdown[:10]:
             contrib = _f(s.get("contrib_20d_pp"))
             if contrib is None:
                 contrib_md = "<font color='grey'>持平</font>"
@@ -6279,7 +6280,7 @@ def build_index_diagnosis_card(
                         },
                     ],
                     rows=sec_rows,
-                    page_size=5,
+                    page_size=10,
                     row_height="middle",
                 ),
             ]
@@ -6309,7 +6310,7 @@ def build_index_diagnosis_card(
             elements.append(_section_title("权重龙头与成分体检", " · ".join(sub_h_parts)))
 
             c_rows = []
-            for c in constituents[:5]:
+            for c in constituents[:10]:
                 sec_lbl = str(c.get("sector_sw1") or str(c["symbol"]).split(".")[0])[:6]
                 pe_c = _f(c.get("pe_ttm"))
                 roe_c = _f(c.get("roe_pct"))
@@ -6361,7 +6362,7 @@ def build_index_diagnosis_card(
                         },
                     ],
                     rows=c_rows,
-                    page_size=5,
+                    page_size=10,
                     row_height="middle",
                 )
             )
@@ -6433,11 +6434,14 @@ def build_index_diagnosis_card(
     if rr_text:
         elements.append(_insight_md(rr_text))
 
-    # Optional collapsible drill-down for sectors #6-#10, weights #6-#10, and full macro/valuation context
+    # Optional collapsible drill-down for remaining sectors (#11+) and full macro/valuation context
     detail_lines: list[str] = []
-    if len(sector_breakdown) > 5:
-        detail_lines.append("**行业构成补充（第 6–10 大权重行业）**")
-        for s in sector_breakdown[5:10]:
+    if len(sector_breakdown) > 10:
+        rest_wt = round(sum(float(s.get("weight_pct") or 0.0) for s in sector_breakdown[10:]), 1)
+        detail_lines.append(
+            f"**其余行业分布（第 11–{len(sector_breakdown)} 位，合计占 {rest_wt:.1f}%）**"
+        )
+        for s in sector_breakdown[10:18]:
             r20_s = _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无")
             contrib_s = (
                 f"{float(s['contrib_20d_pp']):+.2f}pp"
@@ -6446,17 +6450,6 @@ def build_index_diagnosis_card(
             )
             detail_lines.append(
                 f"<font color='blue'>▪</font> **{s['sector_name']}** {float(s['weight_pct']):.1f}%（{int(s.get('member_count') or 0)}只）· 20日 {r20_s} · 贡献 {contrib_s}"
-            )
-    if len(constituents) > 5:
-        if detail_lines:
-            detail_lines.append("")
-        detail_lines.append("**权重龙头补充（第 6–10 大成分股）**")
-        for c in constituents[5:10]:
-            r20_c = _fmt_pct_colored(c.get("ret_20d_pct"), 1, missing="暂无")
-            pe_s = f" · PE {float(c['pe_ttm']):.0f}x" if _f(c.get("pe_ttm")) is not None else ""
-            sec_s = f"（{c['sector_sw1']}）" if c.get("sector_sw1") else ""
-            detail_lines.append(
-                f"<font color='blue'>▪</font> **{c.get('name', c['symbol'])}**{sec_s} {float(c.get('weight_pct') or 0):.2f}% · 20日 {r20_c}{pe_s}"
             )
     if has_lookthrough:
         if detail_lines:
@@ -6485,7 +6478,7 @@ def build_index_diagnosis_card(
     if detail_lines:
         elements.append(
             _collapsible(
-                "展开查看：第 6–10 大行业/权重股与宏观估值明细",
+                "展开查看：其余行业分布与宏观估值明细",
                 [_md("\n".join(detail_lines))],
                 expanded=False,
             )
