@@ -10,6 +10,7 @@ import { AccountHistoryWorkspace } from './AccountHistoryWorkspace';
 import { FinGPTWorkspace } from './FinGPTWorkspace';
 import { HarnessBridgeWidget } from './HarnessBridgeWidget';
 import { IntelWorkspace } from './IntelWorkspace';
+import { LogicWorkspace, type LogicWorkspaceProps } from './LogicWorkspace';
 import { MarketWorkspace } from './MarketWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
@@ -53,6 +54,7 @@ export interface WorkbenchProps {
   market?: MarketWorkspaceProps | null;
   assets?: AssetWorkspaceProps | null;
   intel?: IntelWorkspaceProps | null;
+  logic?: LogicWorkspaceProps | null;
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
   reports?: ReportsWorkspaceProps | null;
@@ -157,6 +159,7 @@ function Workbench({
   market = null,
   assets = null,
   intel = null,
+  logic = null,
   simulation = null,
   skills = null,
   reports = null,
@@ -183,6 +186,7 @@ function Workbench({
       market ||
       assets ||
       intel ||
+      logic ||
       simulation ||
       skills ||
       reports ||
@@ -224,6 +228,10 @@ function Workbench({
   ) : intel ? (
     <div className="page-content" key="rwb-intel-page">
       <IntelWorkspace {...intel} notices={[...notices, ...(intel.notices || [])]} />
+    </div>
+  ) : logic ? (
+    <div className="page-content" key="rwb-logic-page" data-rwb-react-logic="1">
+      <LogicWorkspace {...logic} />
     </div>
   ) : simulation ? (
     <div className="page-content" key="rwb-simulation-page">

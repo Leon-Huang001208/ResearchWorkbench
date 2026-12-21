@@ -9146,7 +9146,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <option value="catalyst">催化剂</option>
               </Select>
             </label>
-            <a className="rwb-button" data-variant="secondary" href="#/assets?view=dossiers">
+            <a className="rwb-button" data-variant="secondary" href="#/frameworks/entities">
               管理研究档案与手动扫描
             </a>
           </div>
@@ -9164,7 +9164,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           ) : null}
           {(dossiers.signals || []).length ? (
             (dossiers.signals || []).map((sig) => {
-              const targetHref = `#/assets?view=dossiers&dossier=${encodeURIComponent(sig.dossierId)}`;
+              const targetHref = `#/frameworks/entities/${encodeURIComponent(sig.dossierId)}`;
               return (
                 <article key={sig.id} className="dossier-record">
                   <header>
@@ -9230,7 +9230,7 @@ function DossierWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </label>
             {dossiers.items.length ? (
               dossiers.items.map((item) => {
-                const href = `#/assets?view=dossiers&dossier=${encodeURIComponent(item.id)}`;
+                const href = `#/frameworks/entities/${encodeURIComponent(item.id)}`;
                 const active = item.id === dossiers.selectedId;
                 return (
                   <a

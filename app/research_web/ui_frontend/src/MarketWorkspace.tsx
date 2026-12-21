@@ -1016,19 +1016,19 @@ const CrossAssetTapeSection = memo(function CrossAssetTapeSection({
         );
       })}
       {sixLatest?.money_dr007_smoothed != null ? (
-        <a className="rwb-mkt-tape-item" href="#/market?view=macro">
+        <a className="rwb-mkt-tape-item" href="#/simulation/macro">
           <span className="rwb-mkt-tape-lbl">DR007</span>
           <strong className="rwb-mkt-tape-val">{Number(sixLatest.money_dr007_smoothed).toFixed(2)}%</strong>
         </a>
       ) : null}
       {usdLatest?.total != null ? (
-        <a className="rwb-mkt-tape-item" href="#/market?view=macro">
+        <a className="rwb-mkt-tape-item" href="#/simulation/macro">
           <span className="rwb-mkt-tape-lbl">美元流动性</span>
           <strong className={`rwb-mkt-tape-val tone-${toneOf(usdLatest.total)}`}>{fmtSignedNum(usdLatest.total)}</strong>
         </a>
       ) : null}
       {foreignLatest?.china_cds != null ? (
-        <a className="rwb-mkt-tape-item" href="#/market?view=macro">
+        <a className="rwb-mkt-tape-item" href="#/simulation/macro">
           <span className="rwb-mkt-tape-lbl">中国 5Y CDS</span>
           <strong className="rwb-mkt-tape-val">{Number(foreignLatest.china_cds).toFixed(1)}bp</strong>
         </a>
@@ -1237,7 +1237,7 @@ const SectorFlowsCard = memo(function SectorFlowsCard({
         )}
       </div>
       {sixLatest ? (
-        <a className="rwb-mkt-macro-strip" href="#/market?view=macro">
+        <a className="rwb-mkt-macro-strip" href="#/simulation/macro">
           <span className="rwb-mkt-macro-pill">
             宏观六周期 · Stage {String(sixLatest.stage ?? '—')} {sixLatest.stage_name || STAGE_NAMES[Number(sixLatest.stage)] || ''}
           </span>

@@ -233,6 +233,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_asset_workspace.py",
         "tests/research_web/test_commodity_and_derivatives.py",
         "tests/research_web/test_datahub_cjpy.py",
+        "tests/research_web/test_logic_os_backend.py",
         "tests/research_web/test_mcp_harness_pit_tools.py",
         "tests/research_web/test_v2_lake_dq_and_readthrough.py",
         "tests/research_web/test_watchlist_delete.py",
@@ -474,7 +475,19 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_wgc_warehouse_integration.py",
         ),
     ),
-    ("app/research_web/dossiers/", ("test_dossier", "test_model_provider_upgrade.py")),
+    (
+        "app/research_web/dossiers/",
+        ("test_dossier", "test_logic_os_backend.py", "test_model_provider_upgrade.py"),
+    ),
+    (
+        "app/research_web/logic/",
+        (
+            "test_logic_os_backend.py",
+            "test_frameworks.py",
+            "test_dossiers.py",
+            "test_windows_fcntl_compat.py",
+        ),
+    ),
     (
         "app/research_web/discovery/",
         (
@@ -549,6 +562,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_frameworks.py",
             "test_fixture_credentials.py",
+            "test_logic_os_backend.py",
             "test_track_c_p2_skills_frameworks_models.py",
         ),
     ),

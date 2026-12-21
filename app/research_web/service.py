@@ -48,6 +48,7 @@ from .discovery.tracking import DiscoveryTracking
 from .frameworks import FrameworkService
 from .integrations import IntegrationCoordinator
 from .local_integrations import LocalIntegrationManager
+from .logic import LogicService
 from .maintenance import MaintenanceGate, task_admission
 from .market_financial_calendar import MarketFinancialCalendar
 from .market_service import MarketService
@@ -444,6 +445,7 @@ class ResearchService(ModelProfilesMixin):
         self.frameworks = FrameworkService(self, store.root / "frameworks")
         self.frameworks.scheduler.gold.datahub = self.datahub
         self.frameworks.scheduler.dollar.datahub = self.datahub
+        self.logic = LogicService(self, store.root / "logic")
         self.report_studio = ReportStudio(self)
         self.report_workflows = ReportWorkflowManager(self)
         self.delivery_channels = DeliveryChannelStore(

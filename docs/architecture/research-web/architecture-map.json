@@ -245,7 +245,8 @@
         "tests/javascript/research_web_phase3_ops.test.mjs",
         "tests/javascript/research_web_phase3_pages.test.mjs",
         "tests/e2e/research_web_phase3_pages.mjs",
-        "tests/javascript/research_web_pit_cockpit.test.mjs"
+        "tests/javascript/research_web_pit_cockpit.test.mjs",
+        "tests/javascript/research_web_logic_os.test.mjs"
       ]
     },
     {
@@ -281,7 +282,8 @@
         "app/research_web/pit_cockpit_routes.py",
         "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
-        "app/research_web/maintenance.py"
+        "app/research_web/maintenance.py",
+        "app/research_web/logic/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -326,7 +328,8 @@
         "tests/research_web/test_market_reader_live_postgres.py",
         "tests/research_web/test_market_terminal.py",
         "tests/research_web/test_market_indices.py",
-        "tests/research_web/test_v3_pit_cockpit_ui.py"
+        "tests/research_web/test_v3_pit_cockpit_ui.py",
+        "tests/research_web/test_logic_os_backend.py"
       ]
     },
     {
@@ -8158,6 +8161,160 @@
       "source": "app/research_web/report_workflow_routes.py",
       "declaredPath": "/report-runs/{run_id}/editor/{filename}/preview-pages/{page_no}",
       "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/claims",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/claims"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/logic/claims/{claim_id}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/claims/{claim_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/entities",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/entities",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/entities/{id_or_symbol}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities/{id_or_symbol}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/logic/entities/{id_or_symbol}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities/{id_or_symbol}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/entities/{id_or_symbol}/forensic-scan",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities/{id_or_symbol}/forensic-scan"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/logic/entities/{id_or_symbol}/resonance",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/entities/{id_or_symbol}/resonance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/events",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/events",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/events"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/logic/events/{event_id}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/events/{event_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/intake/analyze",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/intake/analyze"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/intake/{batch_id}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/intake/{batch_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/intake/{batch_id}/commit",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/intake/{batch_id}/commit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/intake/{batch_id}/harness-apply",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/intake/{batch_id}/harness-apply"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/intakes",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/intakes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/pulse",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/pulse"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/sources",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/sources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/themes",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/themes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/themes",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/themes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/logic/themes/{slug}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/logic/themes/{slug}",
+      "source": "app/research_web/logic/routes.py",
+      "prefix": "/api/research/logic",
+      "declaredPath": "/themes/{slug}"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

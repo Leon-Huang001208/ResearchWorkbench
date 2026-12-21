@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub 的 get_financial_news 新增中国证券网新闻与快讯只读归档来源，已同步数据源清单和工具手册。",
-  "reason": "沿用现有 48 项业务工具与来源依赖检查，归档为可选本地数据，不影响 README 的安装入口、依赖和快速开始。"
+  "summary": "Deliver Logic OS Phase 1 (app/research_web/logic/ + LogicWorkspace React views + 3-stage intake/L0 crosscheck engine + bidirectional StockResonancePanel sync + Harness committee presets) and lightweight site navigation realignment (market 3 items, logic 3 items, simulation 6 items with legacy redirects); root README unchanged.",
+  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }
