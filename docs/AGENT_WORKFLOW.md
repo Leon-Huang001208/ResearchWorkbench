@@ -667,6 +667,8 @@ node scripts/summarize_verification_delivery.mjs --project . \
 只保留项目兼容 CLI 和导出接口。项目策略、业务映射和平台支持仍由本仓拥有，
 不得从开发者 home 或浮动 `main` 导入。
 
+> **2026-12-21 报告工作流测试登记**：报告外部 Agent 与文档预览合同 `tests/research_web/test_report_external_agents_and_preview.py` 已登记至 `scripts/select_ci_pytest_shard.py`，随既有 Research Web Checks Python 分片执行，保持四路合同作业、超时与取消策略不变。
+
 ## 现行 CI 门禁分层与分片调度（2026-12-01 更新）
 
 - `Research Web Checks`（`.github/workflows/research-web-checks.yml`）在 PR 上由 `scripts/ci_scope.py` 输出 `mode`、`lanes`、`targeted_tests`、`unit_tests`、`run_js`、`run_editorial` 与 `fetch_fixtures`，自动分类为 `docs_only`（纯文档/报告/索引，含退役说明 `docs/desktop_packaging.md`）、`js_only`（纯前端 JS/编辑引擎 JS/前端测试；`app/research_web/ui/**/*.css` 变更走 `scoped` 运行 `test_static_delivery.py` 与 JS）、`scoped`（按改动精确映射到 `primary` 单个作业，最多 45 个 Web 模块 + 对应 unit/JS）或 `full`（共享核心/能力目录/DataHub/服务管理/CI 自身/安装链/高风险变更或无法读取差异，触发四路 LPT 加权分片全量回归）。`checks` 汇总作业在所有 PR 总是上报，并对 `docs_only` 以外的任何跳过或失败门严格 fail-closed；`master` `push` 与 `workflow_dispatch` 始终执行 `full`。（原桌面专属 `skip` 模式与 `desktop-{verify,release}.yml` 已于 2026-12-03 Phase 4 退役移除。）

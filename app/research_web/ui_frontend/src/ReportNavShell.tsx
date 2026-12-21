@@ -1,13 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, notifyToast } from './components';
 import { ShellIcon } from './icons';
 import type { ReportProjectSummary } from './workspace-types';
-import {
-  fetchExternalAgents,
-  type ExternalAgentProfile,
-  type Period,
-} from './report-editor-api';
-import { ReportExternalAgentsModal } from './ReportExternalAgentsModal';
+import type { Period } from './report-editor-api';
 
 export type ReportNavKey =
   | 'all'
@@ -54,28 +49,10 @@ export function ReportNavShell({
   onQuickCreateSeries,
   children,
 }: ReportNavShellProps) {
-  const api = base + '/api/research';
   const [collapsed, setCollapsed] = useState(false);
-  const [agents, setAgents] = useState<ExternalAgentProfile[]>([]);
-  const [agentsOpen, setAgentsOpen] = useState(false);
   const [addingSeries, setAddingSeries] = useState(false);
   const [seriesName, setSeriesName] = useState('');
   const [creatingSeries, setCreatingSeries] = useState(false);
-
-  const loadAgents = useCallback(async () => {
-    try {
-      const res = await fetchExternalAgents(api);
-      setAgents(res.items || []);
-    } catch {
-      // Non-blocking
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
-
-  const readyCount = agents.filter((a) => a.available).length;
 
   async function submitNewSeries() {
     const trimmed = seriesName.trim();
@@ -280,24 +257,7 @@ export function ReportNavShell({
               </div>
             </nav>
 
-            {allowed && (
-              <div className="rwb-rn-foot">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="rwb-rn-agent-btn"
-                  aria-label="管理外部 Agent"
-                  data-tooltip="切换、探活或新增任意外部 Agent"
-                  onClick={() => setAgentsOpen(true)}
-                >
-                  <ShellIcon name="robot" />
-                  <span className="rwb-rn-label">外部 Agent</span>
-                  <span className="rwb-rn-count">
-                    {agents.length ? `${readyCount}/${agents.length}` : '—'}
-                  </span>
-                </Button>
-              </div>
-            )}
+
           </>
         )}
       </aside>
@@ -320,12 +280,6 @@ export function ReportNavShell({
 
       <div className="rwb-rn-main">{children}</div>
 
-      <ReportExternalAgentsModal
-        open={agentsOpen}
-        api={api}
-        onClose={() => setAgentsOpen(false)}
-        onChanged={(res) => setAgents(res.items)}
-      />
     </div>
   );
 }
