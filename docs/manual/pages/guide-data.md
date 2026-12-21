@@ -20,6 +20,12 @@
 
 来源状态随账号、配置和依赖变化。完整字段与工具四态模型见[数据字段与口径](../../../outputs/research-web-architecture/reference-data.html)，具体取数参数见[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)。
 
+## 查中国证券网新闻与快讯
+
+在「设置 → 数据源 → 内置公开来源 → 资讯与舆情」找到「中国证券网」。它只读取本机归档，无需登录或配置密钥。检测来源不会触发采集。
+
+调用 `get_financial_news` 时指定 `source="cnstock"`。默认合并新闻和快讯，按发布时间倒序排列，缺少发布时间时使用入库时间。用 `content_type="news"` 只查新闻，或用 `content_type="flash"` 只查快讯。`channel` 可进一步限定频道。每条结果保留 `content_type` 和 `channel`。采集异常时请核对 `provider_metadata.last_ok_at`，空结果仅表示归档中没有匹配记录。
+
 ## 查港美股与指数
 
 在顶栏或资产页输入“阿里巴巴”，按市场选 `09988.HK` 或 `BABA.US`。`89988.HK` 是人民币柜台。自选按完整代码区分，`AAPL.US` 可与两地阿里同时保存。F5 查看最近收盘日期和不复权日线。F9 的财务页可展开年度或季度三表与指标，报告币种和交易币种分开看。金额单位待核时不要跨源换算。
