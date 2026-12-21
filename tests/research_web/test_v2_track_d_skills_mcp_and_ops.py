@@ -2674,3 +2674,78 @@ def test_mandate_allocation_card_v6_polish_and_scheme_a():
     assert "诊·10Y国债" in raw and "持仓账本" in raw
     assert "组合配置 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert "↳" in raw
+
+
+def test_stock_diagnosis_card_v6_polish_and_scheme_a():
+    """Verify Card #7 (stock): no http_8088 leak, flow KPIs, Scheme A blue veto, radar ↳, clean terms."""
+    from research_engine.ops.feishu_cards import (
+        build_stock_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_stock_diagnosis_card(
+        {
+            "available": True,
+            "symbol": "600519.SH",
+            "name": "贵州茅台",
+            "sector": "食品饮料",
+            "as_of_date": "2026-12-18",
+            "close": 1516.44,
+            "headline_status": "超买过热/筹码拥挤（警惕卖点或移动止盈）",
+            "headline_tone": "warning",
+            "key_pit_metrics": {
+                "close": 1516.44,
+                "pe_ttm": 23.1,
+                "pb_mrq": 6.99,
+                "latest_pit_roe_pct": 24.5,
+                "latest_pit_yoy_ni_pct": -0.2,
+                "ma20": 1498.71,
+                "ma60": 1401.32,
+                "boll": {"upper": 1556.62, "lower": 1440.80},
+                "chip_profit_pct": 97.6,
+                "chip_conc90_pct": 8.7,
+            },
+            "verdict": {
+                "execution_plan": {
+                    "suggested_action": "分批锁利，推荐执行 -10% 移动止盈（历史实证盈亏比 2.77）",
+                    "position_cap": "降仓至轻仓",
+                }
+            },
+            "seven_dim_resonance": {
+                "composite_score": 68.0,
+                "scored_count": 7,
+                "dimensions": {
+                    "fundamental": {"score": 69, "evidence": "PIT ROE 24.5%"},
+                    "prosperity": {"score": 73, "evidence": "食品饮料20日 +3.9%"},
+                    "capital": {"score": 72, "evidence": "获利筹码 97.6%"},
+                    "policy": {"score": 60, "evidence": "PIT 财报窗口 2026-10-31"},
+                    "sentiment": {"score": 55, "evidence": "电风扇 66"},
+                    "technical": {"score": 68, "evidence": "站稳 MA20/MA60"},
+                    "macro_risk": {"score": 80, "evidence": "泡沫温度 28"},
+                },
+            },
+            "three_horizon_verdict": {
+                "short_term_1_15d": "短期偏强",
+                "medium_term_1_6m": "中期站稳 MA60",
+                "long_term_6m_2y": "长期估值有锚",
+            },
+            "veto_gate": {"is_vetoed": False},
+        },
+        source="http_8088",
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "贵州茅台 · 个股诊断"
+    tags = card["header"]["text_tag_list"]
+    assert tags[1]["text"]["content"] == "排雷通过" and tags[1]["color"] == "blue"
+
+    els = (card.get("body") or {}).get("elements") or []
+    flow_sets = [e for e in els if e.get("tag") == "column_set" and e.get("flex_mode") == "flow"]
+    assert len(flow_sets) == 2
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "http_8088" not in raw and "●" not in raw
+    assert "电风扇" not in raw and "泡沫温度" not in raw and "MA60" not in raw
+    assert "历史实证盈亏比" not in raw
+    assert "强项：宏观(80)、景气(73)、资金(72)；短板：情绪(55)偏弱" in raw
+    assert "个股诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
+    assert raw.count("↳") >= 2

@@ -5298,6 +5298,53 @@ def _compute_stock_rr_summary(
     return "  ｜  ".join(parts), stop_px, support_px
 
 
+def _clean_stock_copy(raw: str) -> str:
+    """Normalize legacy quant wording inside stock diagnosis text to clean plain Chinese."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    txt = (
+        txt.replace("电风扇", "板块轮动")
+        .replace("泡沫温度", "估值温度")
+        .replace("MA20", "20日线")
+        .replace("MA60", "60日线")
+        .replace(" 60日线 ", "60日线")
+        .replace(" 20日线 ", "20日线")
+        .replace("PIT ROE", "ROE")
+        .replace("PIT 净利同比", "净利同比")
+        .replace("PIT 财报窗口", "最新财报")
+    )
+    return txt
+
+
+def _analyze_stock_7dim(dims: dict[str, Any] | None) -> str:
+    """Deterministic 1-line strong/weak dimension takeaway below the 7-dim radar chart."""
+    if not isinstance(dims, dict):
+        return ""
+    dim_zh = (
+        ("fundamental", "基本面"),
+        ("prosperity", "景气"),
+        ("capital", "资金"),
+        ("policy", "政策"),
+        ("sentiment", "情绪"),
+        ("technical", "技术"),
+        ("macro_risk", "宏观"),
+    )
+    scored: list[tuple[str, float]] = []
+    for k, zh in dim_zh:
+        d_obj = dims.get(k)
+        sc = _f(d_obj.get("score")) if isinstance(d_obj, dict) else None
+        if sc is not None:
+            scored.append((zh, sc))
+    if len(scored) < 3:
+        return ""
+    scored.sort(key=lambda x: x[1], reverse=True)
+    top_s = "、".join(f"{zh}({sc:.0f})" for zh, sc in scored[:3])
+    weak_zh, weak_sc = scored[-1]
+    weak_lbl = "偏弱" if weak_sc < 58.0 else ("偏低" if weak_sc < 65.0 else "相对居后")
+    return f"强项：{top_s}；短板：{weak_zh}({weak_sc:.0f}){weak_lbl}"
+
+
 def build_stock_diagnosis_card(
     data: dict[str, Any],
     *,
@@ -5305,15 +5352,17 @@ def build_stock_diagnosis_card(
     in_watchlist: bool = False,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
+    """Build executive Feishu Card 2.0 for individual stock 7-dim PIT diagnosis (v6 / Scheme A)."""
+    _ = source  # Never leak internal endpoints (e.g. http_8088) into user-facing card footer.
     if not data.get("available"):
         return _card_shell(
-            title="个股 PIT 诊断暂不可用",
+            title="个股诊断暂不可用",
             subtitle=str(data.get("reason") or "研究湖未就绪"),
             template="orange",
             tags=[("数据未就绪", "orange")],
             elements=[
                 _md(
-                    f"当前无法获取 {data.get('symbol', '目标标的')} 的 PIT 诊断（原因：{data.get('reason', '未知')}）。"
+                    f"当前无法获取 {data.get('symbol', '目标标的')} 的诊断数据（原因：{data.get('reason', '未知')}）。"
                 )
             ],
         )
@@ -5322,6 +5371,7 @@ def build_stock_diagnosis_card(
     name = str(data.get("name") or sym)
     sector = str(data.get("sector") or "").strip()
     as_of = str(data.get("as_of_date") or "最新")
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
     metrics = data.get("key_pit_metrics") or data.get("latest_metrics") or {}
     verdict = data.get("verdict") or {}
     horizons = data.get("three_horizon_verdict") or verdict.get("horizons") or {}
@@ -5344,11 +5394,13 @@ def build_stock_diagnosis_card(
     overhead_pct = _f(metrics.get("chip_overhead_pressure_pct"))
     conc90_pct = _f(metrics.get("chip_conc90_pct"))
 
-    headline = str(
-        data.get("headline_status")
-        or verdict.get("headline")
-        or res7.get("summary_label")
-        or "中性观察"
+    headline = _clean_stock_copy(
+        str(
+            data.get("headline_status")
+            or verdict.get("headline")
+            or res7.get("summary_label")
+            or "中性观察"
+        )
     )
     tone = str(data.get("headline_tone") or res7.get("summary_tone") or "neutral").lower()
 
@@ -5362,7 +5414,11 @@ def build_stock_diagnosis_card(
         ma20=ma20,
         boll_lower=boll_lower,
     )
-    suggested_action = str(plan.get("suggested_action") or "").strip() or theme["action"]
+    raw_action = str(plan.get("suggested_action") or "").strip() or theme["action"]
+    # Strip backtest-historical R/R parenthetical so it never clashes with live R/R below
+    suggested_action = _clean_stock_copy(
+        re.sub(r"[（(]历史实证盈亏比[^）)]*[）)]", "", raw_action).strip()
+    )
     position_cap = str(plan.get("position_cap") or "").strip() or theme["position_cap"]
 
     pe_val = _f(metrics.get("pe_ttm"))
@@ -5387,37 +5443,97 @@ def build_stock_diagnosis_card(
 
     roe_val = _f(metrics.get("latest_pit_roe_pct"))
     yoy_val = _f(metrics.get("latest_pit_yoy_ni_pct"))
-    veto_cell = (
-        "<font color='red'>**● 一票否决**</font>"
-        if is_vetoed
-        else "<font color='green'>**● 通过**</font>"
-    )
 
+    # Top 4-col Flow KPI cells (Scheme A: blue for safe/normal, red for strong, orange for crowded/warn)
     if pe_val is not None and pe_pctile is not None:
-        val_sub = f"PE {pe_val:.1f}（2年分位 {pe_pctile}%）"
+        val_sub = f"PE{pe_val:.1f}·2年分位{pe_pctile}%"
+    elif pe_val is not None:
+        val_sub = f"PE{pe_val:.1f}·PB{_fmt_num(pb_val, 1)}"
     else:
-        val_sub = f"PE {_fmt_num(pe_val, 1)} · PB {_fmt_num(pb_val, 2)}"
+        val_sub = "估值待更新"
 
-    roe_sub = (
-        f"ROE {roe_val:.1f}% · 净利 {yoy_val:+.1f}%"
-        if roe_val is not None and yoy_val is not None
-        else (f"ROE {roe_val:.1f}%" if roe_val is not None else "PIT 实证评分")
+    score_clr = (
+        "red"
+        if (comp_score is not None and comp_score >= 72)
+        else (
+            "orange"
+            if (comp_score is not None and comp_score >= 60)
+            else ("blue" if (comp_score is not None and comp_score >= 48) else "grey")
+        )
     )
-    chip_main = f"**获利 {profit_pct:.1f}%**" if profit_pct is not None else "**正常**"
-    chip_parts: list[str] = []
+    if roe_val is not None and yoy_val is not None:
+        roe_sub = f"ROE{roe_val:.1f}%·净{yoy_val:+.0f}%"
+    elif roe_val is not None:
+        roe_sub = f"ROE {roe_val:.1f}%"
+    else:
+        roe_sub = f"覆盖 {res7.get('scored_count', 0)}/7 维"
+
+    chip_clr = "orange" if (profit_pct is not None and profit_pct >= 88.0) else "blue"
+    chip_hero = f"{profit_pct:.1f}%" if profit_pct is not None else "正常"
     if holder_chg is not None:
         h_hint = "集中" if holder_chg <= -3 else ("分散" if holder_chg >= 5 else "")
-        chip_parts.append(f"股东 {holder_chg:+.1f}%{h_hint}")
-    if overhead_pct is not None:
-        chip_parts.append(f"套牢 {overhead_pct:.1f}%")
+        chip_sub = f"股东 {holder_chg:+.1f}%{h_hint}"
+    elif overhead_pct is not None:
+        chip_sub = f"套牢 {overhead_pct:.1f}%"
     elif conc90_pct is not None:
-        chip_parts.append(f"集中度 {conc90_pct:.1f}%")
-    chip_sub = " · ".join(chip_parts) if chip_parts else "筹码分布正常"
+        chip_sub = f"集中度 {conc90_pct:.1f}%"
+    else:
+        chip_sub = "筹码正常"
+
+    veto_clr = "red" if is_vetoed else "blue"
+    veto_hero = "否决" if is_vetoed else "通过"
     veto_sub = (
-        f"90%集中度 {conc90_pct:.1f}%"
+        f"集中度 {conc90_pct:.1f}%"
         if (not is_vetoed and conc90_pct is not None)
-        else ("五大红线全绿" if not is_vetoed else "命中硬排雷红线")
+        else ("红线全过" if not is_vetoed else "命中排雷红线")
     )
+
+    top_kpi_cells = [
+        (
+            f"<font color='grey'>最新收盘</font>\n"
+            f"{_kpi_hero(_fmt_num(close_val, 2), 'blue')}\n"
+            f"<font color='grey'>{val_sub}</font>"
+        ),
+        (
+            f"<font color='grey'>共振评分</font>\n"
+            f"{_kpi_hero(_fmt_num(comp_score, 1), score_clr)}\n"
+            f"<font color='grey'>{roe_sub}</font>"
+        ),
+        (
+            f"<font color='grey'>获利筹码</font>\n"
+            f"{_kpi_hero(chip_hero, chip_clr)}\n"
+            f"<font color='grey'>{chip_sub}</font>"
+        ),
+        (
+            f"<font color='grey'>排雷体检</font>\n"
+            f"{_kpi_hero(veto_hero, veto_clr)}\n"
+            f"<font color='grey'>{veto_sub}</font>"
+        ),
+    ]
+
+    # Single-row 4-col Price Ruler (Resistance / Support / Stop / MA60)
+    ruler_cells = [
+        (
+            f"<font color='grey'>压力止盈</font>\n"
+            f"**{_fmt_num(boll_upper, 2)}**\n"
+            f"{_fmt_level_dist(boll_upper, close_val)} <font color='grey'>上轨</font>"
+        ),
+        (
+            f"<font color='grey'>回踩支撑</font>\n"
+            f"**{_fmt_num(ma20, 2)}**\n"
+            f"{_fmt_level_dist(ma20, close_val)} <font color='grey'>20日</font>"
+        ),
+        (
+            f"<font color='grey'>防守止损</font>\n"
+            f"**{_fmt_num(boll_lower, 2)}**\n"
+            f"{_fmt_level_dist(boll_lower, close_val)} <font color='grey'>下轨</font>"
+        ),
+        (
+            f"<font color='grey'>中线生命</font>\n"
+            f"**{_fmt_num(ma60, 2)}**\n"
+            f"{_fmt_level_dist(ma60, close_val)} <font color='grey'>60日</font>"
+        ),
+    ]
 
     rr_line, _, _ = _compute_stock_rr_summary(
         close_val=close_val,
@@ -5427,55 +5543,60 @@ def build_stock_diagnosis_card(
         boll_lower=boll_lower,
     )
 
+    exec_lines = [
+        f"<font color='{theme['text_color']}'>**评级**</font>  <font color='{theme['text_color']}'>**{theme['rating']}**</font>  ·  仓位建议：**{position_cap}**",
+        f"<font color='blue'>**定调**</font>  {headline}",
+        f"<font color='red'>**策略**</font>  {suggested_action}；理想买点：**{theme['buy_zone']}**",
+    ]
+
     elements: list[dict[str, Any]] = [
         _column_set(
-            [
-                _col(
-                    [
-                        _md(
-                            f"<font color='{theme['text_color']}'>●</font> **操作评级**：<font color='{theme['text_color']}'>**{theme['rating']}**</font>  ｜  **仓位上限**：**{position_cap}**\n"
-                            f"**核心定调**：{headline}\n"
-                            f"**执行计划**：{suggested_action}  ｜  **理想买点**：{theme['buy_zone']}"
-                        )
-                    ]
-                )
-            ],
-            background_style="grey",
-            flex_mode="none",
+            [_col([_md("\n".join(exec_lines))])], background_style="grey", flex_mode="none"
         ),
-        *_kpi_grid_2x2(
-            [
-                f"<font color='grey'>最新收盘</font>\n**{_fmt_num(close_val, 2)}**\n<font color='grey'>{val_sub}</font>",
-                f"<font color='grey'>7维共振分</font>\n**{_fmt_num(comp_score, 1)}** <font color='grey'>({res7.get('scored_count', 0)}/7)</font>\n<font color='grey'>{roe_sub}</font>",
-                f"<font color='grey'>筹码与股东</font>\n{chip_main}\n<font color='grey'>{chip_sub}</font>",
-                f"<font color='grey'>排雷门</font>\n{veto_cell}\n<font color='grey'>{veto_sub}</font>",
-            ],
-            background_style="default",
+        _column_set(
+            [_col([_md(c)], weight=1) for c in top_kpi_cells],
+            background_style="grey",
+            flex_mode="flow",
         ),
         _hr(),
-        _section_title("实战价位标尺", "压力 · 支撑 · 止损（含距现价幅度）"),
-        *_kpi_grid_2x2(
-            [
-                f"<font color='grey'>压力 / 止盈位</font>\n**{_fmt_num(boll_upper, 2)}**\n{_fmt_level_dist(boll_upper, close_val)} <font color='grey'>BOLL上轨</font>",
-                f"<font color='grey'>支撑 / 低吸位</font>\n**{_fmt_num(ma20, 2)}**\n{_fmt_level_dist(ma20, close_val)} <font color='grey'>MA20</font>",
-                f"<font color='grey'>防守 / 硬止损</font>\n**{_fmt_num(boll_lower, 2)}**\n{_fmt_level_dist(boll_lower, close_val)} <font color='grey'>BOLL下轨</font>",
-                f"<font color='grey'>中线生命线</font>\n**{_fmt_num(ma60, 2)}**\n{_fmt_level_dist(ma60, close_val)} <font color='grey'>MA60</font>",
-            ],
+        _section_title("实战价位标尺", "压力 · 支撑 · 止损（距现价）"),
+        _column_set(
+            [_col([_md(c)], weight=1) for c in ruler_cells],
             background_style="grey",
+            flex_mode="flow",
         ),
     ]
     if rr_line:
-        elements.append(_md(rr_line))
+        elements.append(_insight_md(rr_line))
 
+    radar_els = _render_stock_7dim_radar_chart(res7, color=theme["radar_color"])
+    elements.extend(radar_els)
+    radar_take = _analyze_stock_7dim(dims)
+    if radar_els and radar_take:
+        elements.append(_insight_md(radar_take))
+
+    short_h = _clean_stock_copy(str(horizons.get("short_term_1_15d") or "暂无数据"))
+    med_h = _clean_stock_copy(str(horizons.get("medium_term_1_6m") or "暂无数据"))
+    long_h = _clean_stock_copy(str(horizons.get("long_term_6m_2y") or "暂无数据"))
     elements.extend(
         [
-            *_render_stock_7dim_radar_chart(res7, color=theme["radar_color"]),
             _hr(),
-            _section_title("三维度周期推演"),
-            _md(
-                f"<font color='blue'>[短期 1-15日]</font> {horizons.get('short_term_1_15d', '暂无数据')}\n"
-                f"<font color='blue'>[中期 1-6月]</font> {horizons.get('medium_term_1_6m', '暂无数据')}\n"
-                f"<font color='blue'>[长期 6月-2年]</font> {horizons.get('long_term_6m_2y', '暂无数据')}"
+            _section_title("三维度周期推演", "短期 · 中期 · 长期"),
+            _column_set(
+                [
+                    _col(
+                        [
+                            _md(
+                                f"<font color='blue'>**短期**</font> <font color='grey'>1-15日</font>  {short_h}\n"
+                                f"<font color='blue'>**中期**</font> <font color='grey'>1-6月</font>  {med_h}\n"
+                                f"<font color='blue'>**长期**</font> <font color='grey'>6月-2年</font>  {long_h}"
+                            )
+                        ],
+                        weight=1,
+                    )
+                ],
+                background_style="grey",
+                flex_mode="none",
             ),
         ]
     )
@@ -5494,12 +5615,12 @@ def build_stock_diagnosis_card(
         d_obj = dims.get(k) if isinstance(dims, dict) else None
         if isinstance(d_obj, dict) and d_obj.get("score") is not None:
             sc_v = float(d_obj["score"])
-            ev = _sanitize_text(str(d_obj.get("evidence") or "").strip())
+            ev = _clean_stock_copy(_sanitize_text(str(d_obj.get("evidence") or "").strip()))
             dot_c = "red" if sc_v >= 70 else ("blue" if sc_v >= 55 else "orange")
             detail_lines.append(
-                f"<font color='{dot_c}'>●</font> **{zh} {sc_v:.0f}** — {ev}"
+                f"<font color='{dot_c}'>▪</font> **{zh} {sc_v:.0f}** — {ev}"
                 if ev
-                else f"<font color='{dot_c}'>●</font> **{zh} {sc_v:.0f}**"
+                else f"<font color='{dot_c}'>▪</font> **{zh} {sc_v:.0f}**"
             )
     patterns = [p for p in (data.get("recent_patterns") or []) if isinstance(p, dict)][:4]
     if patterns:
@@ -5509,13 +5630,15 @@ def build_stock_diagnosis_card(
             dt_short = str(p.get("trade_date") or "")[-5:]
             p_dir = str(p.get("direction") or "")
             p_tag = (
-                "<font color='orange'>[预警]</font>"
+                "<font color='orange'>**预警**</font>"
                 if p_dir == "warning"
-                else ("<font color='red'>[多头]</font>" if p_dir == "bullish" else "[信号]")
+                else ("<font color='red'>**多头**</font>" if p_dir == "bullish" else "**信号**")
             )
             w60 = _f(p.get("hist_60d_win_pct"))
             w_str = f"（60日胜率 {w60:.1f}%）" if w60 is not None else ""
-            detail_lines.append(f"{p_tag} {p.get('name', '形态信号')} · {dt_short}{w_str}")
+            detail_lines.append(
+                f"{p_tag} {p.get('name', '形态信号')} · <font color='grey'>{dt_short}</font>{w_str}"
+            )
     if detail_lines:
         elements.append(
             _collapsible(
@@ -5538,7 +5661,7 @@ def build_stock_diagnosis_card(
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"截至 {as_of}  ｜  数据源：{source or 'PIT研究湖'}",
+            f"个股诊断 {as_of_mmdd} · PIT 研究湖 · 仅供参考",
             extra_buttons=[
                 _button(
                     "刷新诊断",
@@ -5558,13 +5681,13 @@ def build_stock_diagnosis_card(
             ],
         )
     )
-    sub_parts = [p for p in (sector, f"收盘 {_fmt_num(close_val, 2)}", f"截至 {as_of}") if p]
+    sub_parts = [p for p in (sym, sector, f"收盘 {_fmt_num(close_val, 2)}") if p]
     header_tags: list[tuple[str, str]] = [
         (theme["short_tag"], theme["badge_color"]),
-        ("排雷否决", "red") if is_vetoed else ("排雷通过", "green"),
+        ("排雷否决", "red") if is_vetoed else ("排雷通过", "blue"),
     ]
     return _card_shell(
-        title=f"{name} ({sym}) · PIT 综合诊断",
+        title=f"{name} · 个股诊断",
         subtitle=" · ".join(sub_parts),
         template=_diagnosis_score_template(comp_score, fallback=theme["header_template"]),
         tags=header_tags,
