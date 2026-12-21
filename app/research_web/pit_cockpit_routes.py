@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover - POSIX
 
 import errno
 import json
+import math
 import os
 import plistlib
 import sqlite3
@@ -239,6 +240,587 @@ def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
         (table_name,),
     ).fetchone()
     return row is not None
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    if not _table_exists(conn, table_name):
+        return set()
+    return {str(c["name"]) for c in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+
+
+def _to_float(val: Any) -> float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _round_float(val: Any, digits: int = 2) -> float | None:
+    num = _to_float(val)
+    return round(num, digits) if num is not None else None
+
+
+_MACRO_PULSE_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("CN_BOND_10Y", "中债10Y收益率", "rates", "%"),
+    ("CN_BOND_30Y", "中债30Y收益率", "rates", "%"),
+    ("CN_BOND_10Y_2Y", "中债10Y-2Y利差", "rates", "%"),
+    ("CN_US_10Y_SPREAD", "中美10Y利差", "rates", "%"),
+    ("US_HY_CREDIT_OAS", "美高收益信用利差", "risk", "%"),
+    ("US_VIX_INDEX", "VIX恐慌指数", "risk", ""),
+    ("CN_M1_M2_SCISSORS", "M1-M2剪刀差", "liquidity", "%"),
+    ("CN_MARGIN_BALANCE_TOTAL_YI", "两融余额", "liquidity", "亿元"),
+    ("HK_SOUTHBOUND_NET_BUY", "南向资金净买入", "liquidity", "亿元"),
+)
+
+_CNE6_CORE_STYLES: tuple[tuple[str, str], ...] = (
+    ("size", "市值 (Size)"),
+    ("midcap", "中盘 (MidCap)"),
+    ("momentum", "动量 (Momentum)"),
+    ("btop", "价值 (BTOP)"),
+    ("value", "价值 (Value)"),
+    ("earnyild", "盈利收益 (EarnYield)"),
+    ("dividend_yield", "股息率 (Dividend)"),
+    ("growth", "成长 (Growth)"),
+    ("profitability", "盈利质量 (Profit)"),
+    ("beta", "贝塔 (Beta)"),
+    ("resvol", "波动率 (ResVol)"),
+    ("volatility", "波动率 (Volatility)"),
+    ("liquidity", "流动性 (Liquidity)"),
+    ("leverage", "杠杆 (Leverage)"),
+    ("short_term_reversal", "短期反转 (STRev)"),
+)
+
+_REGIME_TO_LEGACY: dict[str, str] = {
+    "bull_main_wave": "bull",
+    "bubble_overheat": "bull",
+    "bull": "bull",
+    "rebound_rotation": "range",
+    "range_chop": "range",
+    "sideways_rotation": "range",
+    "range": "range",
+    "bear_defensive": "bear",
+    "bear": "bear",
+}
+
+_SW1_TO_CITIC_NAME: dict[str, str] = {
+    "家用电器": "家电",
+    "纺织服饰": "纺织服装",
+    "医药生物": "医药",
+    "公用事业": "电力及公用事业",
+    "房地产": "地产",
+    "社会服务": "消费者服务",
+    "建筑材料": "建材",
+    "建筑装饰": "建筑",
+    "电力设备": "电力设备及新能源",
+    "非银金融": "非银",
+    "机械设备": "机械",
+}
+
+
+def _compound_return_pct(daily_returns: list[float]) -> float | None:
+    if not daily_returns:
+        return None
+    acc = 1.0
+    for r in daily_returns:
+        acc *= 1.0 + r
+    if not math.isfinite(acc):
+        return None
+    return round((acc - 1.0) * 100.0, 2)
+
+
+def _read_macro_pit_pulse(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Read local PIT macro pulse series (latest value, deltas, 60D/250D series)."""
+    if not _table_exists(conn, "macro_series_pit"):
+        return {"available": False, "as_of_date": None, "series": {}}
+    cols = _table_columns(conn, "macro_series_pit")
+    has_freq = "frequency" in cols
+    select_sql = (
+        "SELECT business_date, value, frequency FROM macro_series_pit"
+        if has_freq
+        else "SELECT business_date, value, NULL AS frequency FROM macro_series_pit"
+    )
+    series: dict[str, dict[str, Any]] = {}
+    as_of_date: str | None = None
+    for sid, label, group, unit in _MACRO_PULSE_SPECS:
+        rows = conn.execute(
+            f"{select_sql} WHERE series_id = ? AND value IS NOT NULL ORDER BY business_date DESC LIMIT 250",
+            (sid,),
+        ).fetchall()
+        if not rows:
+            continue
+        pts: list[dict[str, Any]] = []
+        freq = "daily"
+        for r in reversed(rows):
+            fv = _to_float(r["value"])
+            if fv is None:
+                continue
+            pts.append({"date": str(r["business_date"]), "value": round(fv, 4)})
+            if r["frequency"]:
+                freq = str(r["frequency"])
+        if not pts:
+            continue
+        latest_dt = pts[-1]["date"]
+        latest_val = pts[-1]["value"]
+        if as_of_date is None or latest_dt > as_of_date:
+            as_of_date = latest_dt
+        prev_val = pts[-2]["value"] if len(pts) >= 2 else None
+        delta_1p = round(latest_val - prev_val, 4) if prev_val is not None else None
+        delta_20p = round(latest_val - pts[-21]["value"], 4) if len(pts) > 20 else None
+        series[sid] = {
+            "series_id": sid,
+            "label": label,
+            "group": group,
+            "unit": unit,
+            "frequency": freq,
+            "latest_date": latest_dt,
+            "latest_value": latest_val,
+            "prev_value": prev_val,
+            "delta": delta_1p,
+            "delta_20d": delta_20p,
+            "series_60d": pts[-60:],
+            "series_250d": pts,
+        }
+    return {
+        "available": bool(series),
+        "as_of_date": as_of_date,
+        "series": series,
+    }
+
+
+def _read_cne6_style_pulse(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns."""
+    if not _table_exists(conn, "cne6_risk_daily"):
+        return {"available": False, "as_of_date": None, "factors": []}
+    date_rows = conn.execute(
+        "SELECT DISTINCT trade_date FROM cne6_risk_daily ORDER BY trade_date DESC LIMIT 60"
+    ).fetchall()
+    if not date_rows:
+        return {"available": False, "as_of_date": None, "factors": []}
+    latest_dt = str(date_rows[0]["trade_date"])
+    min_dt = str(date_rows[-1]["trade_date"])
+    rows = conn.execute(
+        """
+        SELECT trade_date, factor_name, factor_return
+        FROM cne6_risk_daily
+        WHERE trade_date >= ?
+          AND factor_name NOT LIKE 'ind_%'
+          AND factor_name != 'country'
+        ORDER BY trade_date ASC
+        """,
+        (min_dt,),
+    ).fetchall()
+    by_factor: dict[str, list[float]] = {}
+    for r in rows:
+        fname = str(r["factor_name"] or "").strip()
+        fval = _to_float(r["factor_return"])
+        if not fname or fval is None:
+            continue
+        by_factor.setdefault(fname, []).append(fval)
+
+    if not by_factor:
+        return {"available": False, "as_of_date": None, "factors": []}
+
+    core_map = dict(_CNE6_CORE_STYLES)
+    selected_names = [name for name, _ in _CNE6_CORE_STYLES if name in by_factor]
+    if not selected_names:
+        selected_names = sorted(by_factor.keys())
+
+    factors: list[dict[str, Any]] = []
+    for fname in selected_names:
+        rets = by_factor[fname]
+        factors.append(
+            {
+                "factor_name": fname,
+                "label": core_map.get(fname, fname),
+                "ret_5d_pct": _compound_return_pct(rets[-5:]) if len(rets) >= 5 else None,
+                "ret_20d_pct": _compound_return_pct(rets[-20:]) if len(rets) >= 20 else None,
+                "ret_60d_pct": _compound_return_pct(rets[-60:]) if len(rets) >= 60 else None,
+            }
+        )
+    return {
+        "available": bool(factors),
+        "as_of_date": latest_dt,
+        "factors": factors,
+    }
+
+
+def _compute_pattern_status(
+    *,
+    oos_is_win_rate: float | None,
+    oos_out_win_rate: float | None,
+    oos_stability_pass: bool,
+) -> Literal["GREEN", "YELLOW", "RED"]:
+    delta = (
+        (oos_out_win_rate - oos_is_win_rate)
+        if (oos_is_win_rate is not None and oos_out_win_rate is not None)
+        else 0.0
+    )
+    if not oos_stability_pass and delta <= -0.10:
+        return "RED"
+    if not oos_stability_pass:
+        return "YELLOW"
+    return "GREEN"
+
+
+def _extract_regime_win_rate(
+    regime_matrix: dict[str, Any],
+    *,
+    current_regime: str | None,
+    legacy_regime: str | None,
+) -> float | None:
+    if not regime_matrix:
+        return None
+    candidates: list[str] = []
+    for raw in (
+        current_regime,
+        legacy_regime,
+        _REGIME_TO_LEGACY.get((current_regime or "").lower()),
+    ):
+        if raw and raw not in candidates:
+            candidates.append(raw)
+    lower_map = {str(k).lower(): v for k, v in regime_matrix.items()}
+    for key in candidates:
+        entry = regime_matrix.get(key)
+        if entry is None:
+            entry = lower_map.get(key.lower())
+        if entry is None:
+            continue
+        direct = _to_float(entry)
+        if direct is not None:
+            return round(direct, 4)
+        if isinstance(entry, dict):
+            for field in ("win_20d", "win_rate_20d", "win_60d", "win_rate_60d", "win_rate"):
+                fv = _to_float(entry.get(field))
+                if fv is not None:
+                    return round(fv, 4)
+    return None
+
+
+def _compute_industry_quadrant(
+    ret_20d: float | None,
+    ret_60d: float | None,
+) -> str | None:
+    if ret_20d is None or ret_60d is None:
+        return None
+    if ret_20d > 0 and ret_60d > 0:
+        return "主升强势"
+    if ret_20d > 0 and ret_60d <= 0:
+        return "超跌反弹"
+    if ret_20d <= 0 and ret_60d > 0:
+        return "高位回撤"
+    return "弱势寻底"
+
+
+def _resolve_stock_sw1_industry(
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    has_ind_member: bool,
+    has_dim_sector_sw1: bool,
+    ind_member_cols: set[str] | None = None,
+) -> str | None:
+    if has_ind_member:
+        cols = (
+            ind_member_cols
+            if ind_member_cols is not None
+            else _table_columns(conn, "industry_membership_pit")
+        )
+        row = None
+        if "taxonomy" in cols and "index_code" in cols:
+            row = conn.execute(
+                """
+                SELECT industry_name
+                FROM industry_membership_pit
+                WHERE symbol = ?
+                  AND industry_name IS NOT NULL AND industry_name != ''
+                  AND (UPPER(COALESCE(taxonomy, '')) LIKE 'SW%' OR index_code LIKE '801%')
+                ORDER BY effective_from DESC
+                LIMIT 1
+                """,
+                (symbol,),
+            ).fetchone()
+        elif "taxonomy" in cols:
+            row = conn.execute(
+                """
+                SELECT industry_name
+                FROM industry_membership_pit
+                WHERE symbol = ?
+                  AND industry_name IS NOT NULL AND industry_name != ''
+                  AND UPPER(COALESCE(taxonomy, '')) LIKE 'SW%'
+                ORDER BY effective_from DESC
+                LIMIT 1
+                """,
+                (symbol,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT industry_name
+                FROM industry_membership_pit
+                WHERE symbol = ? AND industry_name IS NOT NULL AND industry_name != ''
+                ORDER BY effective_from DESC
+                LIMIT 1
+                """,
+                (symbol,),
+            ).fetchone()
+        if row and row["industry_name"]:
+            return str(row["industry_name"]).strip()
+    if has_dim_sector_sw1:
+        row = conn.execute(
+            "SELECT sector_sw1 FROM dim_assets WHERE symbol = ? AND asset_type = 'stock' LIMIT 1",
+            (symbol,),
+        ).fetchone()
+        if row and row["sector_sw1"]:
+            val = str(row["sector_sw1"]).strip()
+            if val:
+                return val
+    return None
+
+
+def _empty_portfolio_summary() -> dict[str, Any]:
+    return {
+        "open_total_position_pct": 0.0,
+        "target_equity_budget_pct": None,
+        "budget_gap_pct": None,
+        "total_stop_risk_pct": 0.0,
+        "near_stop_count": 0,
+        "logic_alert_count": 0,
+        "veto_open_count": 0,
+        "max_single_position_pct": 0.0,
+        "top_industries": [],
+        "top_themes": [],
+        "behavior_audit": {
+            "avg_post_exit_20d_pct": None,
+            "missed_gain_count": 0,
+            "avg_stop_breach_extra_dd_pct": None,
+            "stop_breach_count": 0,
+            "skip_count": 0,
+            "skip_avg_20d_ret_pct": None,
+        },
+        "framework_attribution": [],
+    }
+
+
+def _read_target_equity_budget_pct(conn: sqlite3.Connection) -> float | None:
+    if not _table_exists(conn, "macro_allocation_signals"):
+        return None
+    sig_cols = _table_columns(conn, "macro_allocation_signals")
+    select_cols = ["trade_date"]
+    for col in (
+        "signals_json",
+        "regime_label",
+        "equity_weight",
+        "bond_weight",
+        "gold_weight",
+        "cash_weight",
+    ):
+        if col in sig_cols:
+            select_cols.append(col)
+    sig = conn.execute(
+        f"SELECT {', '.join(select_cols)} FROM macro_allocation_signals ORDER BY trade_date DESC LIMIT 1"
+    ).fetchone()
+    if sig is None:
+        return None
+    meta_schedule = _safe_json_dict(sig["signals_json"]) if "signals_json" in sig_cols else {}
+    db_weights = {
+        "equity_weight": sig["equity_weight"] if "equity_weight" in sig_cols else None,
+        "bond_weight": sig["bond_weight"] if "bond_weight" in sig_cols else None,
+        "gold_weight": sig["gold_weight"] if "gold_weight" in sig_cols else None,
+        "cash_weight": sig["cash_weight"] if "cash_weight" in sig_cols else None,
+    }
+    alloc = _derive_asset_allocation(
+        profile="aggressive",
+        meta_schedule=meta_schedule,
+        db_weights=db_weights,
+    )
+    return _round_float(alloc.get("equity_pct"), 1)
+
+
+def _compute_portfolio_summary(
+    entries: list[dict[str, Any]],
+    *,
+    target_equity_budget_pct: float | None,
+    latest_vetoed_symbols: set[str],
+) -> dict[str, Any]:
+    if not entries:
+        summary = _empty_portfolio_summary()
+        summary["target_equity_budget_pct"] = target_equity_budget_pct
+        if target_equity_budget_pct is not None:
+            summary["budget_gap_pct"] = round(0.0 - target_equity_budget_pct, 2)
+        return summary
+
+    open_entries = [e for e in entries if str(e.get("status") or "").upper() != "CLOSED"]
+    open_positions = [
+        float(e["position_size_pct"])
+        for e in open_entries
+        if _to_float(e.get("position_size_pct")) is not None
+    ]
+    open_total_position_pct = round(float(sum(open_positions)), 2)
+    max_single_position_pct = round(float(max(open_positions)), 2) if open_positions else 0.0
+    budget_gap_pct = (
+        round(open_total_position_pct - target_equity_budget_pct, 2)
+        if target_equity_budget_pct is not None
+        else None
+    )
+
+    stop_risks = [
+        float(e["single_trade_risk_pct"])
+        for e in open_entries
+        if _to_float(e.get("single_trade_risk_pct")) is not None
+    ]
+    total_stop_risk_pct = round(float(sum(stop_risks)), 2)
+
+    near_stop_count = sum(
+        1
+        for e in open_entries
+        if _to_float(e.get("distance_to_stop_pct")) is not None
+        and float(e["distance_to_stop_pct"]) <= 3.0
+    )
+    logic_alert_count = sum(
+        1
+        for e in open_entries
+        if isinstance(e.get("logic_alert"), dict)
+        and str(e["logic_alert"].get("tone") or "").lower() in {"danger", "warning"}
+    )
+    veto_open_count = sum(
+        1
+        for e in open_entries
+        if bool(e.get("veto_triggered_at_entry"))
+        or str(e.get("symbol") or "") in latest_vetoed_symbols
+    )
+
+    ind_agg: dict[str, dict[str, Any]] = {}
+    theme_agg: dict[str, dict[str, Any]] = {}
+    for e in open_entries:
+        pos = _to_float(e.get("position_size_pct")) or 0.0
+        risk = _to_float(e.get("single_trade_risk_pct")) or 0.0
+        ind_name = str(e.get("sw1_industry") or "").strip()
+        if ind_name:
+            bucket = ind_agg.setdefault(ind_name, {"name": ind_name, "weight_pct": 0.0, "count": 0})
+            bucket["weight_pct"] = round(bucket["weight_pct"] + pos, 2)
+            bucket["count"] += 1
+
+        ll = e.get("logic_link")
+        if isinstance(ll, dict) and ll.get("theme_slug"):
+            tslug = str(ll["theme_slug"]).strip()
+            tname = str(ll.get("theme_name") or tslug).strip()
+            tb = theme_agg.setdefault(
+                tslug,
+                {
+                    "theme_slug": tslug,
+                    "theme_name": tname,
+                    "weight_pct": 0.0,
+                    "stop_risk_pct": 0.0,
+                    "count": 0,
+                    "alert": False,
+                },
+            )
+            tb["weight_pct"] = round(tb["weight_pct"] + pos, 2)
+            tb["stop_risk_pct"] = round(tb["stop_risk_pct"] + risk, 2)
+            tb["count"] += 1
+            tb["alert"] = tb["weight_pct"] > 30.0 or tb["stop_risk_pct"] > 4.0
+
+    top_industries = sorted(
+        ind_agg.values(),
+        key=lambda x: (-x["weight_pct"], -x["count"], x["name"]),
+    )[:3]
+    top_themes = sorted(
+        theme_agg.values(),
+        key=lambda x: (-x["weight_pct"], -x["stop_risk_pct"], -x["count"], x["theme_slug"]),
+    )[:5]
+
+    post_exit_vals = [
+        float(e["post_exit_20d_ret_pct"])
+        for e in entries
+        if str(e.get("status") or "").upper() == "CLOSED"
+        and _to_float(e.get("post_exit_20d_ret_pct")) is not None
+    ]
+    stop_breach_vals = [
+        float(e["stop_breach_extra_dd_pct"])
+        for e in entries
+        if _to_float(e.get("stop_breach_extra_dd_pct")) is not None
+    ]
+    skip_entries = [e for e in entries if str(e.get("action") or "").lower() == "skip"]
+    skip_20d_vals = [
+        float(e["subsequent_ret_20d_pct"])
+        for e in skip_entries
+        if _to_float(e.get("subsequent_ret_20d_pct")) is not None
+    ]
+    behavior_audit = {
+        "avg_post_exit_20d_pct": (
+            round(sum(post_exit_vals) / len(post_exit_vals), 2) if post_exit_vals else None
+        ),
+        "missed_gain_count": sum(1 for v in post_exit_vals if v > 0.0),
+        "avg_stop_breach_extra_dd_pct": (
+            round(sum(stop_breach_vals) / len(stop_breach_vals), 2) if stop_breach_vals else None
+        ),
+        "stop_breach_count": len(stop_breach_vals),
+        "skip_count": len(skip_entries),
+        "skip_avg_20d_ret_pct": (
+            round(sum(skip_20d_vals) / len(skip_20d_vals), 2) if skip_20d_vals else None
+        ),
+    }
+
+    fw_buckets: dict[str, dict[str, Any]] = {}
+    for e in entries:
+        fid = str(e.get("framework_id") or "").strip() or "unassigned"
+        b = fw_buckets.setdefault(
+            fid,
+            {
+                "framework_id": fid,
+                "count": 0,
+                "closed_count": 0,
+                "pnls": [],
+                "alphas": [],
+            },
+        )
+        b["count"] += 1
+        if str(e.get("status") or "").upper() == "CLOSED":
+            b["closed_count"] += 1
+            pnl = _to_float(e.get("realized_pnl_pct"))
+            if pnl is not None:
+                b["pnls"].append(pnl)
+        ba = e.get("beta_alpha")
+        if isinstance(ba, dict):
+            alpha = _to_float(ba.get("alpha_return_pct"))
+            if alpha is not None:
+                b["alphas"].append(alpha)
+
+    framework_attribution: list[dict[str, Any]] = []
+    for fid, b in fw_buckets.items():
+        pnls: list[float] = b["pnls"]
+        alphas: list[float] = b["alphas"]
+        framework_attribution.append(
+            {
+                "framework_id": fid,
+                "count": b["count"],
+                "closed_count": b["closed_count"],
+                "win_rate_pct": (
+                    round(sum(1 for p in pnls if p > 0.0) / len(pnls) * 100.0, 1) if pnls else None
+                ),
+                "avg_pnl_pct": round(sum(pnls) / len(pnls), 2) if pnls else None,
+                "avg_alpha_pct": round(sum(alphas) / len(alphas), 2) if alphas else None,
+            }
+        )
+    framework_attribution.sort(key=lambda x: (-x["count"], x["framework_id"]))
+
+    return {
+        "open_total_position_pct": open_total_position_pct,
+        "target_equity_budget_pct": target_equity_budget_pct,
+        "budget_gap_pct": budget_gap_pct,
+        "total_stop_risk_pct": total_stop_risk_pct,
+        "near_stop_count": near_stop_count,
+        "logic_alert_count": logic_alert_count,
+        "veto_open_count": veto_open_count,
+        "max_single_position_pct": max_single_position_pct,
+        "top_industries": top_industries,
+        "top_themes": top_themes,
+        "behavior_audit": behavior_audit,
+        "framework_attribution": framework_attribution,
+    }
 
 
 _DEFENSIVE_SHIELD_KEYWORDS = (
@@ -480,6 +1062,8 @@ async def get_pit_cockpit_overview(
     veto_summary: dict[str, Any] = {"trade_date": None, "veto_count": 0, "items": []}
     frameworks: list[dict[str, Any]] = []
     patterns_summary = {"total": 0, "green": 0, "yellow": 0, "red": 0}
+    macro_pit_pulse: dict[str, Any] = {"available": False, "as_of_date": None, "series": {}}
+    cne6_style_pulse: dict[str, Any] = {"available": False, "as_of_date": None, "factors": []}
 
     try:
         with _open_ro(db_path) as conn:
@@ -488,6 +1072,34 @@ async def get_pit_cockpit_overview(
                     "SELECT * FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
                 ).fetchone()
                 if reg is not None:
+                    reg_cols = set(reg.keys())
+                    reg_det = (
+                        _safe_json_dict(reg["details_json"]) if "details_json" in reg_cols else {}
+                    )
+                    raw_idx_scores = reg_det.get("index_trend_scores")
+                    index_trend_scores: dict[str, float] = {}
+                    if isinstance(raw_idx_scores, dict):
+                        for sym_k, score_v in raw_idx_scores.items():
+                            fv = _to_float(score_v)
+                            if fv is not None:
+                                index_trend_scores[str(sym_k)] = round(fv, 2)
+
+                    def _pick_reg_float(
+                        col_name: str, det_key: str, digits: int = 2
+                    ) -> float | None:
+                        raw_v = (
+                            reg[col_name]
+                            if col_name in reg_cols and reg[col_name] is not None
+                            else reg_det.get(det_key)
+                        )
+                        return _round_float(raw_v, digits)
+
+                    hyst_raw = reg_det.get("hysteresis_confirm_days")
+                    if hyst_raw is None and "hysteresis_confirm_days" in reg_cols:
+                        hyst_raw = reg["hysteresis_confirm_days"]
+                    hyst_f = _to_float(hyst_raw)
+                    hysteresis_confirm_days = int(hyst_f) if hyst_f is not None else None
+
                     market_state = {
                         "as_of_date": str(reg["trade_date"]),
                         "regime_label": str(reg["regime_label"]),
@@ -496,6 +1108,21 @@ async def get_pit_cockpit_overview(
                         "bubble_temp_score": reg["bubble_temp_score"],
                         "growth_vs_value_20d": reg["growth_vs_value_20d"],
                         "sentiment_phase": reg["sentiment_phase"],
+                        "breadth_score": _pick_reg_float("breadth_score", "breadth_score", 2),
+                        "money_effect_score": _pick_reg_float(
+                            "money_effect_score", "money_effect_score", 2
+                        ),
+                        "large_vs_small_20d": _pick_reg_float(
+                            "large_vs_small_20d", "large_vs_small_20d", 2
+                        ),
+                        "multi_idx_above_ma20_ratio": _pick_reg_float(
+                            "multi_idx_above_ma20_ratio", "multi_idx_above_ma20_ratio", 4
+                        ),
+                        "multi_idx_above_ma60_ratio": _pick_reg_float(
+                            "multi_idx_above_ma60_ratio", "multi_idx_above_ma60_ratio", 4
+                        ),
+                        "hysteresis_confirm_days": hysteresis_confirm_days,
+                        "index_trend_scores": index_trend_scores,
                     }
 
             if _table_exists(conn, "macro_allocation_signals"):
@@ -632,6 +1259,26 @@ async def get_pit_cockpit_overview(
                         else (oos_dd if oos_dd is not None else -10.0)
                     )
                     dd_ratio = round(abs(oos_dd or 0.0) / max(abs(dd_ref), 5.0), 2)
+                    cash_ratio_raw = det.get("cash_period_ratio_pct")
+                    if cash_ratio_raw is None:
+                        cash_ratio_raw = with_ks.get("cash_period_ratio_pct")
+                    if cash_ratio_raw is None:
+                        cash_ratio_raw = ab.get("cash_period_ratio_pct")
+                    cash_period_ratio_pct = _round_float(cash_ratio_raw, 2)
+
+                    ks_cagr = _to_float(with_ks.get("cagr_pct"))
+                    ks_dd = _to_float(with_ks.get("max_dd_pct"))
+                    ks_calmar = _to_float(with_ks.get("calmar"))
+                    if (
+                        ks_calmar is None
+                        and ks_cagr is not None
+                        and ks_dd is not None
+                        and abs(ks_dd) > 0
+                    ):
+                        ks_calmar = round(ks_cagr / abs(ks_dd), 2)
+                    elif ks_calmar is not None:
+                        ks_calmar = round(ks_calmar, 2)
+
                     frameworks.append(
                         {
                             "framework_id": fid,
@@ -648,12 +1295,12 @@ async def get_pit_cockpit_overview(
                             "is_max_dd_pct": round(float(is_dd), 2) if is_dd is not None else None,
                             "dd_breach_ratio": dd_ratio,
                             "kill_switch_rule": det.get("kill_switch_rule") or "",
-                            "cash_period_ratio_pct": det.get("cash_period_ratio_pct"),
+                            "cash_period_ratio_pct": cash_period_ratio_pct,
                             "with_kill_switch": {
                                 "cagr_pct": with_ks.get("cagr_pct"),
                                 "sharpe": with_ks.get("sharpe"),
                                 "max_dd_pct": with_ks.get("max_dd_pct"),
-                                "calmar": with_ks.get("calmar"),
+                                "calmar": ks_calmar,
                             },
                             "always_invested": {
                                 "cagr_pct": always_in.get("cagr_pct"),
@@ -692,6 +1339,9 @@ async def get_pit_cockpit_overview(
                     "yellow": p_yellow,
                     "red": p_red,
                 }
+
+            macro_pit_pulse = _read_macro_pit_pulse(conn)
+            cne6_style_pulse = _read_cne6_style_pulse(conn)
     except sqlite3.Error as exc:
         log.warning("pit_cockpit_overview_failed error_type=%s", type(exc).__name__)
         return {
@@ -754,7 +1404,179 @@ async def get_pit_cockpit_overview(
             "frameworks": frameworks,
             "patterns_summary": patterns_summary,
         },
+        "macro_pit_pulse": macro_pit_pulse,
+        "cne6_style_pulse": cne6_style_pulse,
         "intake_summary": _read_intake_summary(lake_root),
+    }
+
+
+@router.get("/patterns")
+async def get_pit_cockpit_patterns(
+    status: Literal["GREEN", "YELLOW", "RED"] | None = Query(
+        None,
+        description="Optional stability status filter for pattern probability cards ('GREEN', 'YELLOW', or 'RED').",
+    ),
+    q: str | None = Query(
+        None,
+        description="Optional case-insensitive substring filter on pattern ID, pattern name, or category.",
+    ),
+) -> dict[str, Any]:
+    """Return PIT pattern probability cards with dynamic conditional win rates for the current market regime."""
+    _, db_path = resolve_lake_db_path()
+    empty_summary = {"total": 0, "green": 0, "yellow": 0, "red": 0}
+    if not db_path.is_file():
+        return {
+            "available": False,
+            "reason": "pit_lake_not_found",
+            "current_regime_label": None,
+            "summary": empty_summary,
+            "total": 0,
+            "patterns": [],
+        }
+
+    current_regime_label: str | None = None
+    legacy_regime: str | None = None
+    all_patterns: list[dict[str, Any]] = []
+
+    try:
+        with _open_ro(db_path) as conn:
+            if _table_exists(conn, "market_regime_daily"):
+                reg_cols = _table_columns(conn, "market_regime_daily")
+                reg_sql = (
+                    "SELECT regime_label, details_json FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
+                    if "details_json" in reg_cols
+                    else "SELECT regime_label, NULL AS details_json FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"
+                )
+                reg = conn.execute(reg_sql).fetchone()
+                if reg is not None and reg["regime_label"]:
+                    current_regime_label = str(reg["regime_label"])
+                    reg_det = _safe_json_dict(reg["details_json"])
+                    if reg_det.get("legacy_regime"):
+                        legacy_regime = str(reg_det["legacy_regime"])
+
+            if not _table_exists(conn, "pattern_probability_cards"):
+                return {
+                    "available": True,
+                    "current_regime_label": current_regime_label,
+                    "summary": empty_summary,
+                    "total": 0,
+                    "patterns": [],
+                }
+
+            pat_cols = _table_columns(conn, "pattern_probability_cards")
+            desired_cols = (
+                "pattern_id",
+                "pattern_name",
+                "category",
+                "direction",
+                "sample_count",
+                "win_rate_5d",
+                "win_rate_20d",
+                "win_rate_60d",
+                "payoff_ratio",
+                "expectancy",
+                "barrier_success_prob",
+                "oos_is_win_rate",
+                "oos_out_win_rate",
+                "oos_stability_pass",
+                "regime_matrix_json",
+            )
+            select_exprs = [col if col in pat_cols else f"NULL AS {col}" for col in desired_cols]
+            rows = conn.execute(
+                f"SELECT {', '.join(select_exprs)} FROM pattern_probability_cards"
+            ).fetchall()
+
+            for r in rows:
+                pid = str(r["pattern_id"])
+                pname = str(r["pattern_name"] or pid)
+                cat = str(r["category"] or "")
+                direction = str(r["direction"] or "")
+                sample_f = _to_float(r["sample_count"])
+                sample_count = int(sample_f) if sample_f is not None else 0
+                is_w = _to_float(r["oos_is_win_rate"])
+                out_w = _to_float(r["oos_out_win_rate"])
+                stable = bool(r["oos_stability_pass"])
+                st = _compute_pattern_status(
+                    oos_is_win_rate=is_w,
+                    oos_out_win_rate=out_w,
+                    oos_stability_pass=stable,
+                )
+                reg_matrix = _safe_json_dict(r["regime_matrix_json"])
+                curr_reg_win = _extract_regime_win_rate(
+                    reg_matrix,
+                    current_regime=current_regime_label,
+                    legacy_regime=legacy_regime,
+                )
+                all_patterns.append(
+                    {
+                        "pattern_id": pid,
+                        "pattern_name": pname,
+                        "category": cat,
+                        "direction": direction,
+                        "sample_count": sample_count,
+                        "is_small_sample": sample_count < 30,
+                        "win_rate_5d": _round_float(r["win_rate_5d"], 4),
+                        "win_rate_20d": _round_float(r["win_rate_20d"], 4),
+                        "win_rate_60d": _round_float(r["win_rate_60d"], 4),
+                        "payoff_ratio": _round_float(r["payoff_ratio"], 3),
+                        "expectancy": _round_float(r["expectancy"], 4),
+                        "barrier_success_prob": _round_float(r["barrier_success_prob"], 4),
+                        "oos_is_win_rate": round(is_w, 4) if is_w is not None else None,
+                        "oos_out_win_rate": round(out_w, 4) if out_w is not None else None,
+                        "oos_stability_pass": stable,
+                        "current_regime_label": current_regime_label,
+                        "current_regime_win_rate": curr_reg_win,
+                        "status": st,
+                    }
+                )
+    except sqlite3.Error as exc:
+        log.warning("pit_cockpit_patterns_failed error_type=%s", type(exc).__name__)
+        return {
+            "available": False,
+            "reason": "pit_lake_read_error",
+            "current_regime_label": None,
+            "summary": empty_summary,
+            "total": 0,
+            "patterns": [],
+        }
+
+    summary = {
+        "total": len(all_patterns),
+        "green": sum(1 for x in all_patterns if x["status"] == "GREEN"),
+        "yellow": sum(1 for x in all_patterns if x["status"] == "YELLOW"),
+        "red": sum(1 for x in all_patterns if x["status"] == "RED"),
+    }
+
+    q_norm = (q or "").strip().lower()
+    filtered = [
+        item
+        for item in all_patterns
+        if (not status or item["status"] == status)
+        and (
+            not q_norm
+            or q_norm in item["pattern_id"].lower()
+            or q_norm in item["pattern_name"].lower()
+            or q_norm in item["category"].lower()
+        )
+    ]
+    status_order = {"GREEN": 0, "YELLOW": 1, "RED": 2}
+    filtered.sort(
+        key=lambda item: (
+            status_order.get(item["status"], 3),
+            (
+                -_num_sort_key(item.get("expectancy"))[1]
+                if _num_sort_key(item.get("expectancy"))[0]
+                else 1e9
+            ),
+            item["pattern_id"],
+        )
+    )
+    return {
+        "available": True,
+        "current_regime_label": current_regime_label,
+        "summary": summary,
+        "total": len(filtered),
+        "patterns": filtered,
     }
 
 
@@ -878,7 +1700,16 @@ async def get_pit_cockpit_factors(
 
 @router.get("/industries")
 async def get_pit_cockpit_industries(
-    sort_by: Literal["ret_20d", "ret_5d", "ret_60d", "max_dd_60d", "name"] = Query(
+    sort_by: Literal[
+        "ret_20d",
+        "ret_5d",
+        "ret_60d",
+        "max_dd_60d",
+        "name",
+        "odds_score",
+        "trend_score",
+        "crowding_score",
+    ] = Query(
         "ret_20d",
         description="Sort field for Shenwan Level-1 industry cycle matrix.",
     ),
@@ -886,23 +1717,88 @@ async def get_pit_cockpit_industries(
         31, ge=1, le=100, description="Maximum number of SW1 industry rows to return."
     ),
 ) -> dict[str, Any]:
-    """Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix plus PIT alt-series."""
+    """Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix, 3D rotation signals, divergences, and PIT alt-series."""
     _, db_path = resolve_lake_db_path()
     if not db_path.is_file():
         return {
             "available": False,
             "reason": "pit_lake_not_found",
             "industries": [],
+            "divergences": [],
             "alt_series": [],
             "total": 0,
         }
 
     industries: list[dict[str, Any]] = []
+    divergences: list[dict[str, Any]] = []
     alt_series: list[dict[str, Any]] = []
     as_of_date: str | None = None
 
     try:
         with _open_ro(db_path) as conn:
+            rotation_by_code: dict[str, dict[str, Any]] = {}
+            rotation_by_name: dict[str, dict[str, Any]] = {}
+            if _table_exists(conn, "rotation_signals_daily"):
+                rot_cols = _table_columns(conn, "rotation_signals_daily")
+                comp_expr = (
+                    "composite_score"
+                    if "composite_score" in rot_cols
+                    else "NULL AS composite_score"
+                )
+                extra_expr = "extra_json" if "extra_json" in rot_cols else "NULL AS extra_json"
+                type_expr = (
+                    "target_type" if "target_type" in rot_cols else "'industry' AS target_type"
+                )
+                rot_rows = conn.execute(f"""
+                    SELECT trade_date, target_code, {type_expr},
+                           odds_score, trend_score, crowding_score,
+                           {comp_expr}, {extra_expr}
+                    FROM rotation_signals_daily
+                    ORDER BY trade_date DESC
+                    """).fetchall()
+                type_priority = {
+                    "sw1": 0,
+                    "sw1_industry": 1,
+                    "industry": 2,
+                    "citic_industry": 3,
+                }
+                latest_date_by_type: dict[str, str] = {}
+                for r in rot_rows:
+                    tt = str(r["target_type"] or "industry").lower()
+                    if tt in {"style", "etf"}:
+                        continue
+                    dt = str(r["trade_date"])
+                    if tt not in latest_date_by_type:
+                        latest_date_by_type[tt] = dt
+                    elif dt < latest_date_by_type[tt]:
+                        continue
+                    rec = {
+                        "trade_date": dt,
+                        "priority": type_priority.get(tt, 4),
+                        "odds_score": _round_float(r["odds_score"], 2),
+                        "trend_score": _round_float(r["trend_score"], 2),
+                        "crowding_score": _round_float(r["crowding_score"], 2),
+                        "composite_score": _round_float(r["composite_score"], 2),
+                    }
+                    code = str(r["target_code"] or "").strip()
+                    if code:
+                        prev_c = rotation_by_code.get(code)
+                        if prev_c is None or rec["priority"] < prev_c["priority"]:
+                            rotation_by_code[code] = rec
+                    ex = _safe_json_dict(r["extra_json"])
+                    disp_name = str(
+                        ex.get("display_name")
+                        or ex.get("industry_name")
+                        or ex.get("sector_name")
+                        or ex.get("name")
+                        or ""
+                    ).strip()
+                    if disp_name:
+                        prev_n = rotation_by_name.get(disp_name)
+                        if prev_n is None or rec["priority"] < prev_n["priority"]:
+                            rotation_by_name[disp_name] = rec
+
+            sw1_name_by_code: dict[str, str] = {}
             if _table_exists(conn, "index_daily_bars"):
                 rows = conn.execute("""
                     SELECT symbol, name, trade_date, close
@@ -923,6 +1819,8 @@ async def get_pit_cockpit_industries(
                     latest_dt = str(lst[0]["trade_date"])
                     if as_of_date is None or latest_dt > as_of_date:
                         as_of_date = latest_dt
+                    ind_name = str(lst[0]["name"] or sym)
+                    sw1_name_by_code[sym] = ind_name
                     c0 = closes[0]
                     ret_5d = (
                         round((c0 / closes[5] - 1.0) * 100.0, 2)
@@ -946,16 +1844,97 @@ async def get_pit_cockpit_industries(
                         peak = max(peak, px)
                         dd = (px / peak - 1.0) * 100.0 if peak > 0 else 0.0
                         max_dd = min(max_dd, dd)
+
+                    rot = (
+                        rotation_by_code.get(sym)
+                        or rotation_by_name.get(ind_name)
+                        or rotation_by_name.get(_SW1_TO_CITIC_NAME.get(ind_name, ""))
+                    )
                     industries.append(
                         {
                             "symbol": sym,
-                            "name": str(lst[0]["name"] or sym),
+                            "name": ind_name,
                             "trade_date": latest_dt,
                             "latest_close": round(c0, 2),
                             "ret_5d_pct": ret_5d,
                             "ret_20d_pct": ret_20d,
                             "ret_60d_pct": ret_60d,
                             "max_dd_60d_pct": round(max_dd, 2),
+                            "odds_score": rot["odds_score"] if rot else None,
+                            "trend_score": rot["trend_score"] if rot else None,
+                            "crowding_score": rot["crowding_score"] if rot else None,
+                            "composite_score": rot["composite_score"] if rot else None,
+                            "rotation_trade_date": rot["trade_date"] if rot else None,
+                            "quadrant": _compute_industry_quadrant(ret_20d, ret_60d),
+                        }
+                    )
+
+            if _table_exists(conn, "sector_divergence_events"):
+                div_cols = _table_columns(conn, "sector_divergence_events")
+                has_dim = _table_exists(conn, "dim_assets")
+                det_expr = (
+                    "e.details_json" if "details_json" in div_cols else "NULL AS details_json"
+                )
+                if has_dim:
+                    div_rows = conn.execute(f"""
+                        SELECT e.event_id, e.sector_code, e.trade_date,
+                               e.leader_symbol, e.laggard_symbol, e.spread_20d,
+                               {det_expr},
+                               COALESCE(dl.name, e.leader_symbol) AS leader_name,
+                               COALESCE(dg.name, e.laggard_symbol) AS laggard_name
+                        FROM sector_divergence_events e
+                        LEFT JOIN dim_assets dl ON dl.symbol = e.leader_symbol AND dl.asset_type = 'stock'
+                        LEFT JOIN dim_assets dg ON dg.symbol = e.laggard_symbol AND dg.asset_type = 'stock'
+                        ORDER BY e.trade_date DESC, ABS(COALESCE(e.spread_20d, 0.0)) DESC
+                        LIMIT 20
+                        """).fetchall()
+                else:
+                    div_rows = conn.execute(f"""
+                        SELECT e.event_id, e.sector_code, e.trade_date,
+                               e.leader_symbol, e.laggard_symbol, e.spread_20d,
+                               {det_expr},
+                               e.leader_symbol AS leader_name,
+                               e.laggard_symbol AS laggard_name
+                        FROM sector_divergence_events e
+                        ORDER BY e.trade_date DESC, ABS(COALESCE(e.spread_20d, 0.0)) DESC
+                        LIMIT 20
+                        """).fetchall()
+                for r in div_rows:
+                    det = _safe_json_dict(r["details_json"])
+                    sec_code = str(r["sector_code"] or "")
+                    sec_name = str(
+                        det.get("sector_name") or sw1_name_by_code.get(sec_code) or sec_code
+                    )
+                    sp20 = _to_float(r["spread_20d"])
+                    sp20_pct = (
+                        round(sp20 * 100.0, 2)
+                        if (sp20 is not None and abs(sp20) <= 5.0)
+                        else (round(sp20, 2) if sp20 is not None else None)
+                    )
+                    sp60 = _to_float(det.get("spread_60d"))
+                    sp60_pct = (
+                        round(sp60 * 100.0, 2)
+                        if (sp60 is not None and abs(sp60) <= 5.0)
+                        else (round(sp60, 2) if sp60 is not None else None)
+                    )
+                    divergences.append(
+                        {
+                            "event_id": str(r["event_id"]),
+                            "sector_code": sec_code,
+                            "sector_name": sec_name,
+                            "trade_date": str(r["trade_date"]),
+                            "leader_symbol": str(r["leader_symbol"] or ""),
+                            "leader_name": str(r["leader_name"] or r["leader_symbol"] or ""),
+                            "laggard_symbol": str(r["laggard_symbol"] or ""),
+                            "laggard_name": str(r["laggard_name"] or r["laggard_symbol"] or ""),
+                            "spread_20d": round(sp20, 4) if sp20 is not None else None,
+                            "spread_20d_pct": sp20_pct,
+                            "spread_60d_pct": sp60_pct,
+                            "laggard_vetoed": (
+                                bool(det.get("laggard_vetoed"))
+                                if det.get("laggard_vetoed") is not None
+                                else None
+                            ),
                         }
                     )
 
@@ -987,6 +1966,7 @@ async def get_pit_cockpit_industries(
             "available": False,
             "reason": "pit_lake_read_error",
             "industries": [],
+            "divergences": [],
             "alt_series": [],
             "total": 0,
         }
@@ -999,6 +1979,12 @@ async def get_pit_cockpit_industries(
         industries.sort(key=lambda x: _num_sort_key(x.get("ret_60d_pct")), reverse=True)
     elif sort_by == "max_dd_60d":
         industries.sort(key=lambda x: _num_sort_key(x.get("max_dd_60d_pct")), reverse=True)
+    elif sort_by == "odds_score":
+        industries.sort(key=lambda x: _num_sort_key(x.get("odds_score")), reverse=True)
+    elif sort_by == "trend_score":
+        industries.sort(key=lambda x: _num_sort_key(x.get("trend_score")), reverse=True)
+    elif sort_by == "crowding_score":
+        industries.sort(key=lambda x: _num_sort_key(x.get("crowding_score")), reverse=True)
     else:
         industries.sort(key=lambda x: _num_sort_key(x.get("ret_20d_pct")), reverse=True)
 
@@ -1007,8 +1993,296 @@ async def get_pit_cockpit_industries(
         "available": True,
         "as_of_date": as_of_date,
         "industries": industries[:limit],
+        "divergences": divergences,
         "alt_series": alt_series,
         "total": total,
+    }
+
+
+@router.get("/vetoes")
+async def get_pit_cockpit_vetoes(
+    q: str | None = Query(
+        None,
+        description="Optional case-insensitive substring filter on symbol or security name.",
+    ),
+    reason: str | None = Query(
+        None,
+        description="Optional hard-veto redline reason filter.",
+    ),
+    limit: int = Query(
+        50, ge=1, le=200, description="Maximum number of vetoed securities to return per page."
+    ),
+    offset: int = Query(0, ge=0, description="Zero-based pagination offset for vetoed securities."),
+) -> dict[str, Any]:
+    """Return full latest-date hard-veto radar with search, reason counts, pagination, and open journal overlap."""
+    _, db_path = resolve_lake_db_path()
+    if not db_path.is_file():
+        return {
+            "available": False,
+            "reason": "pit_lake_not_found",
+            "trade_date": None,
+            "total": 0,
+            "all_vetoed_count": 0,
+            "limit": limit,
+            "offset": offset,
+            "reason_counts": {},
+            "journal_overlap_symbols": [],
+            "items": [],
+        }
+
+    latest_dt: str | None = None
+    all_items: list[dict[str, Any]] = []
+    reason_counts: dict[str, int] = {}
+    open_journal_symbols: set[str] = set()
+
+    try:
+        with _open_ro(db_path) as conn:
+            if not _table_exists(conn, "veto_flags_daily"):
+                return {
+                    "available": True,
+                    "trade_date": None,
+                    "total": 0,
+                    "all_vetoed_count": 0,
+                    "limit": limit,
+                    "offset": offset,
+                    "reason_counts": {},
+                    "journal_overlap_symbols": [],
+                    "items": [],
+                }
+            dt_row = conn.execute("SELECT MAX(trade_date) AS dt FROM veto_flags_daily").fetchone()
+            latest_dt = str(dt_row["dt"]) if dt_row and dt_row["dt"] else None
+
+            if _table_exists(conn, "trade_decision_journal"):
+                j_rows = conn.execute(
+                    "SELECT symbol, snapshot_7d_json FROM trade_decision_journal"
+                ).fetchall()
+                for jr in j_rows:
+                    env = _safe_json_dict(jr["snapshot_7d_json"])
+                    st = str(
+                        env.get("status")
+                        or ("CLOSED" if env.get("exit_price") is not None else "OPEN")
+                    ).upper()
+                    if st != "CLOSED":
+                        open_journal_symbols.add(str(jr["symbol"]))
+
+            if latest_dt:
+                dim_cols = _table_columns(conn, "dim_assets")
+                has_dim = bool(dim_cols)
+                has_sw1 = "sector_sw1" in dim_cols
+                if has_dim:
+                    sw1_expr = "d.sector_sw1" if has_sw1 else "NULL AS sector_sw1"
+                    rows = conn.execute(
+                        f"""
+                        SELECT v.symbol, COALESCE(d.name, v.symbol) AS name,
+                               v.trade_date, v.veto_reasons_json, {sw1_expr}
+                        FROM veto_flags_daily v
+                        LEFT JOIN dim_assets d ON d.symbol = v.symbol AND d.asset_type = 'stock'
+                        WHERE v.trade_date = ? AND v.is_vetoed = 1
+                        ORDER BY v.symbol ASC
+                        """,
+                        (latest_dt,),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT symbol, symbol AS name, trade_date,
+                               veto_reasons_json, NULL AS sector_sw1
+                        FROM veto_flags_daily
+                        WHERE trade_date = ? AND is_vetoed = 1
+                        ORDER BY symbol ASC
+                        """,
+                        (latest_dt,),
+                    ).fetchall()
+
+                for r in rows:
+                    sym = str(r["symbol"])
+                    parsed_reasons = _safe_json_loads(r["veto_reasons_json"], [])
+                    reasons_list = (
+                        [str(x) for x in parsed_reasons if x is not None and str(x).strip()]
+                        if isinstance(parsed_reasons, list)
+                        else ([str(parsed_reasons)] if parsed_reasons else [])
+                    )
+                    for rsn in reasons_list:
+                        reason_counts[rsn] = reason_counts.get(rsn, 0) + 1
+                    sw1_val = str(r["sector_sw1"]).strip() if r["sector_sw1"] else None
+                    all_items.append(
+                        {
+                            "symbol": sym,
+                            "name": str(r["name"] or sym),
+                            "trade_date": str(r["trade_date"]),
+                            "reasons": reasons_list,
+                            "sw1_industry": sw1_val,
+                            "in_open_journal": sym in open_journal_symbols,
+                        }
+                    )
+    except sqlite3.Error as exc:
+        log.warning("pit_cockpit_vetoes_failed error_type=%s", type(exc).__name__)
+        return {
+            "available": False,
+            "reason": "pit_lake_read_error",
+            "trade_date": None,
+            "total": 0,
+            "all_vetoed_count": 0,
+            "limit": limit,
+            "offset": offset,
+            "reason_counts": {},
+            "journal_overlap_symbols": [],
+            "items": [],
+        }
+
+    vetoed_symbol_set = {item["symbol"] for item in all_items}
+    journal_overlap_symbols = sorted(vetoed_symbol_set & open_journal_symbols)
+
+    q_norm = (q or "").strip().lower()
+    reason_norm = (reason or "").strip().lower()
+    filtered = [
+        item
+        for item in all_items
+        if (not q_norm or q_norm in item["symbol"].lower() or q_norm in item["name"].lower())
+        and (not reason_norm or any(r.lower() == reason_norm for r in item["reasons"]))
+    ]
+
+    return {
+        "available": True,
+        "trade_date": latest_dt,
+        "total": len(filtered),
+        "all_vetoed_count": len(all_items),
+        "limit": limit,
+        "offset": offset,
+        "reason_counts": reason_counts,
+        "journal_overlap_symbols": journal_overlap_symbols,
+        "items": filtered[offset : offset + limit],
+    }
+
+
+@router.get("/veto-check")
+async def check_pit_cockpit_veto(
+    symbol: str = Query(
+        ...,
+        min_length=2,
+        max_length=20,
+        description="Security symbol to verify against PIT hard-veto flags and latest price (6-digit code or canonical symbol).",
+    ),
+) -> dict[str, Any]:
+    """Check single-symbol hard-veto status, latest close, and SW1 industry for pre-trade gating."""
+    try:
+        sym = _normalize_symbol(symbol, strict=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid_symbol") from exc
+
+    _, db_path = resolve_lake_db_path()
+    if not db_path.is_file():
+        return {
+            "available": False,
+            "reason": "pit_lake_not_found",
+            "symbol": sym,
+            "name": sym,
+            "is_vetoed": False,
+            "veto_reasons": [],
+            "veto_trade_date": None,
+            "latest_close": None,
+            "latest_trade_date": None,
+            "sw1_industry": None,
+        }
+
+    name = sym
+    is_vetoed = False
+    veto_reasons: list[str] = []
+    veto_trade_date: str | None = None
+    latest_close: float | None = None
+    latest_trade_date: str | None = None
+    sw1_industry: str | None = None
+
+    try:
+        with _open_ro(db_path) as conn:
+            dim_cols = _table_columns(conn, "dim_assets")
+            if dim_cols:
+                drow = conn.execute(
+                    "SELECT name FROM dim_assets WHERE symbol = ? ORDER BY CASE WHEN asset_type = 'stock' THEN 0 ELSE 1 END LIMIT 1",
+                    (sym,),
+                ).fetchone()
+                if drow and drow["name"]:
+                    name = str(drow["name"])
+
+            if _table_exists(conn, "veto_flags_daily"):
+                vrow = conn.execute(
+                    """
+                    SELECT trade_date, is_vetoed, veto_reasons_json
+                    FROM veto_flags_daily
+                    WHERE symbol = ?
+                    ORDER BY trade_date DESC
+                    LIMIT 1
+                    """,
+                    (sym,),
+                ).fetchone()
+                if vrow is not None:
+                    veto_trade_date = str(vrow["trade_date"])
+                    is_vetoed = int(vrow["is_vetoed"] or 0) == 1
+                    if is_vetoed:
+                        parsed = _safe_json_loads(vrow["veto_reasons_json"], [])
+                        veto_reasons = (
+                            [str(x) for x in parsed if x is not None and str(x).strip()]
+                            if isinstance(parsed, list)
+                            else ([str(parsed)] if parsed else [])
+                        )
+
+            if _table_exists(conn, "bars_daily_raw"):
+                brow = conn.execute(
+                    """
+                    SELECT trade_date, close
+                    FROM bars_daily_raw
+                    WHERE symbol = ? AND asset_type = 'stock'
+                    ORDER BY trade_date DESC
+                    LIMIT 1
+                    """,
+                    (sym,),
+                ).fetchone()
+                if brow is None:
+                    brow = conn.execute(
+                        """
+                        SELECT trade_date, close
+                        FROM bars_daily_raw
+                        WHERE symbol = ?
+                        ORDER BY trade_date DESC
+                        LIMIT 1
+                        """,
+                        (sym,),
+                    ).fetchone()
+                if brow is not None:
+                    latest_trade_date = str(brow["trade_date"])
+                    latest_close = _round_float(brow["close"], 4)
+
+            sw1_industry = _resolve_stock_sw1_industry(
+                conn,
+                sym,
+                has_ind_member=_table_exists(conn, "industry_membership_pit"),
+                has_dim_sector_sw1="sector_sw1" in dim_cols,
+            )
+    except sqlite3.Error as exc:
+        log.warning("pit_cockpit_veto_check_failed error_type=%s", type(exc).__name__)
+        return {
+            "available": False,
+            "reason": "pit_lake_read_error",
+            "symbol": sym,
+            "name": sym,
+            "is_vetoed": False,
+            "veto_reasons": [],
+            "veto_trade_date": None,
+            "latest_close": None,
+            "latest_trade_date": None,
+            "sw1_industry": None,
+        }
+
+    return {
+        "available": True,
+        "symbol": sym,
+        "name": name,
+        "is_vetoed": is_vetoed,
+        "veto_reasons": veto_reasons,
+        "veto_trade_date": veto_trade_date,
+        "latest_close": latest_close,
+        "latest_trade_date": latest_trade_date,
+        "sw1_industry": sw1_industry,
     }
 
 
@@ -1017,7 +2291,11 @@ def _evaluate_journal_entries(
     rows: list[sqlite3.Row],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     has_bars = _table_exists(conn, "bars_daily_raw")
-    has_dim = _table_exists(conn, "dim_assets")
+    dim_cols = _table_columns(conn, "dim_assets")
+    has_dim = bool(dim_cols)
+    has_dim_sector_sw1 = "sector_sw1" in dim_cols
+    ind_member_cols = _table_columns(conn, "industry_membership_pit")
+    has_ind_member = bool(ind_member_cols)
 
     slippages: list[float] = []
     logic_hits: list[bool] = []
@@ -1176,11 +2454,75 @@ def _evaluate_journal_entries(
         if violations:
             discipline_violation_count += 1
 
+        pos_pct_f = _to_float(position_size_pct)
+        single_trade_risk_pct: float | None = None
+        if status_val == "OPEN" and pos_pct_f is not None and distance_to_stop_pct is not None:
+            single_trade_risk_pct = round(pos_pct_f * max(0.0, distance_to_stop_pct) / 100.0, 2)
+
+        sw1_industry = _resolve_stock_sw1_industry(
+            conn,
+            sym,
+            has_ind_member=has_ind_member,
+            has_dim_sector_sw1=has_dim_sector_sw1,
+            ind_member_cols=ind_member_cols,
+        )
+
+        post_exit_20d_ret_pct: float | None = None
+        if status_val == "CLOSED" and exit_date and has_bars:
+            exit_bars = conn.execute(
+                """
+                SELECT trade_date, close
+                FROM bars_daily_raw
+                WHERE symbol = ? AND asset_type = 'stock' AND trade_date >= ?
+                ORDER BY trade_date ASC
+                LIMIT 22
+                """,
+                (sym, str(exit_date)),
+            ).fetchall()
+            exit_ref = (
+                float(exit_price)
+                if exit_price is not None and float(exit_price) > 0
+                else (
+                    float(exit_bars[0]["close"])
+                    if exit_bars and exit_bars[0]["close"] is not None
+                    else None
+                )
+            )
+            if exit_bars and exit_ref and exit_ref > 0:
+                target_bar = (
+                    exit_bars[20]
+                    if len(exit_bars) > 20
+                    else (exit_bars[-1] if len(exit_bars) > 1 else None)
+                )
+                if target_bar is not None and target_bar["close"] is not None:
+                    post_exit_20d_ret_pct = round(
+                        (float(target_bar["close"]) / exit_ref - 1.0) * 100.0, 2
+                    )
+
+        stop_breach_extra_dd_pct: float | None = None
+        if (
+            action == "buy"
+            and stop_px is not None
+            and stop_px > 0
+            and entry_ref is not None
+            and entry_ref > 0
+            and min_low_20d is not None
+            and min_low_20d < stop_px
+            and eval_ret is not None
+            and eval_ret < 0.0
+        ):
+            stop_ret_pct = (stop_px / entry_ref - 1.0) * 100.0
+            if eval_ret < stop_ret_pct:
+                stop_breach_extra_dd_pct = round(eval_ret - stop_ret_pct, 2)
+            else:
+                stop_breach_extra_dd_pct = round((min_low_20d / stop_px - 1.0) * 100.0, 2)
+
         entries.append(
             {
                 "entry_id": str(r["entry_id"]),
                 "symbol": sym,
                 "name": name,
+                "sw1_industry": sw1_industry,
                 "action": action,
                 "trade_date": trade_date,
                 "framework_id": r["framework_id"],
@@ -1189,6 +2531,7 @@ def _evaluate_journal_entries(
                 "position_size_pct": (
                     float(position_size_pct) if position_size_pct is not None else None
                 ),
+                "single_trade_risk_pct": single_trade_risk_pct,
                 "planned_price": float(planned) if planned is not None else None,
                 "fill_price": float(filled) if filled is not None else None,
                 "slippage_bps": slip_bps,
@@ -1199,6 +2542,8 @@ def _evaluate_journal_entries(
                 "exit_date": exit_date,
                 "exit_price": float(exit_price) if exit_price is not None else None,
                 "realized_pnl_pct": realized_pnl_pct,
+                "post_exit_20d_ret_pct": post_exit_20d_ret_pct,
+                "stop_breach_extra_dd_pct": stop_breach_extra_dd_pct,
                 "lesson_learned": lesson_learned,
                 "subsequent_ret_5d_pct": ret_5d,
                 "subsequent_ret_20d_pct": ret_20d,
@@ -1245,43 +2590,55 @@ async def list_pit_cockpit_journal(
         50, ge=1, le=200, description="Maximum number of journal entries to return."
     ),
 ) -> dict[str, Any]:
-    """Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs."""
+    """Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs and portfolio risk summary."""
     _, db_path = resolve_lake_db_path()
+    empty_stats = {
+        "total_decisions": 0,
+        "open_count": 0,
+        "closed_count": 0,
+        "avg_slippage_bps": None,
+        "logic_accuracy_pct": None,
+        "avg_closed_pnl_pct": None,
+        "discipline_violation_count": 0,
+        "veto_violation_count": 0,
+        "framework_red_violation_count": 0,
+    }
     if not db_path.is_file():
         return {
             "available": False,
             "reason": "pit_lake_not_found",
             "entries": [],
-            "stats": {
-                "total_decisions": 0,
-                "open_count": 0,
-                "closed_count": 0,
-                "avg_slippage_bps": None,
-                "logic_accuracy_pct": None,
-                "avg_closed_pnl_pct": None,
-                "discipline_violation_count": 0,
-                "veto_violation_count": 0,
-                "framework_red_violation_count": 0,
-            },
+            "stats": empty_stats,
+            "portfolio_summary": _empty_portfolio_summary(),
         }
 
+    target_equity_budget_pct: float | None = None
+    latest_vetoed_symbols: set[str] = set()
     try:
         with _open_ro(db_path) as conn:
+            target_equity_budget_pct = _read_target_equity_budget_pct(conn)
+            if _table_exists(conn, "veto_flags_daily"):
+                dt_row = conn.execute(
+                    "SELECT MAX(trade_date) AS dt FROM veto_flags_daily"
+                ).fetchone()
+                latest_vdt = str(dt_row["dt"]) if dt_row and dt_row["dt"] else None
+                if latest_vdt:
+                    v_rows = conn.execute(
+                        "SELECT symbol FROM veto_flags_daily WHERE trade_date = ? AND is_vetoed = 1",
+                        (latest_vdt,),
+                    ).fetchall()
+                    latest_vetoed_symbols = {str(r["symbol"]) for r in v_rows}
+
             if not _table_exists(conn, "trade_decision_journal"):
+                empty_summary = _empty_portfolio_summary()
+                empty_summary["target_equity_budget_pct"] = target_equity_budget_pct
+                if target_equity_budget_pct is not None:
+                    empty_summary["budget_gap_pct"] = round(0.0 - target_equity_budget_pct, 2)
                 return {
                     "available": True,
                     "entries": [],
-                    "stats": {
-                        "total_decisions": 0,
-                        "open_count": 0,
-                        "closed_count": 0,
-                        "avg_slippage_bps": None,
-                        "logic_accuracy_pct": None,
-                        "avg_closed_pnl_pct": None,
-                        "discipline_violation_count": 0,
-                        "veto_violation_count": 0,
-                        "framework_red_violation_count": 0,
-                    },
+                    "stats": empty_stats,
+                    "portfolio_summary": empty_summary,
                 }
             clauses = ["1=1"]
             params: list[Any] = []
@@ -1306,24 +2663,26 @@ async def list_pit_cockpit_journal(
             "available": False,
             "reason": "pit_lake_read_error",
             "entries": [],
-            "stats": {
-                "total_decisions": 0,
-                "open_count": 0,
-                "closed_count": 0,
-                "avg_slippage_bps": None,
-                "logic_accuracy_pct": None,
-                "avg_closed_pnl_pct": None,
-                "discipline_violation_count": 0,
-                "veto_violation_count": 0,
-                "framework_red_violation_count": 0,
-            },
+            "stats": empty_stats,
+            "portfolio_summary": _empty_portfolio_summary(),
         }
 
     logic_svc = getattr(getattr(request.app.state, "research", None), "logic", None)
     if logic_svc is not None and callable(getattr(logic_svc, "enrich_cockpit_journal", None)):
         entries = logic_svc.enrich_cockpit_journal(entries)
 
-    return {"available": True, "entries": entries, "stats": stats}
+    portfolio_summary = _compute_portfolio_summary(
+        entries,
+        target_equity_budget_pct=target_equity_budget_pct,
+        latest_vetoed_symbols=latest_vetoed_symbols,
+    )
+
+    return {
+        "available": True,
+        "entries": entries,
+        "stats": stats,
+        "portfolio_summary": portfolio_summary,
+    }
 
 
 class CreateJournalEntryRequest(BaseModel):

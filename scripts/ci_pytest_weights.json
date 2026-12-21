@@ -385,6 +385,7 @@
     "tests/research_web/test_store.py": 0.084,
     "tests/research_web/test_strategy_validation_api.py": 0.326,
     "tests/research_web/test_strategy_validation_engine.py": 0.019,
+    "tests/research_web/test_strategy_workspace_v2.py": 1.2,
     "tests/research_web/test_team_watchlists_and_groups.py": 0.5,
     "tests/research_web/test_test_artifact_retention.py": 2.257,
     "tests/research_web/test_track_c_p2_skills_frameworks_models.py": 0.5,
