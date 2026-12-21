@@ -6022,7 +6022,7 @@ Functions:
 - `fetch_single_global_index`
   - Fetch one native price index from Tencent across frozen or extended identities.
 - `fetch_extended_global_indices`
-  - Fetch extended native price indices (STAR_ALL / sh000680, HXC / usHXC).
+  - Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC).
 - `parse_sina_macro_quotes`
   - Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH.
 - `fetch_sina_macro_quotes`
