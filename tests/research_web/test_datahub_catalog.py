@@ -873,9 +873,11 @@ def test_catalog_api_and_manual_probe_are_idempotent_and_sanitized(tmp_path, mon
         catalog = client.get("/api/research/data/catalog")
         assert catalog.status_code == 200
         assert external == []
-        assert (
-            client.get("/api/research/data/capabilities/search_news").json()["source_count"] == 10
-        )
+        news = client.get("/api/research/data/capabilities/search_news").json()
+        assert news["source_count"] == 9
+        assert [
+            item["datasets"] for item in news["bindings"] if item["source_id"] == "cnstock"
+        ] == [["all", "news", "flash"]]
         assert client.get("/api/research/data/sources/cls").json()["bindings"]
         headers = {"Idempotency-Key": "probe-cls-0001"}
         first = client.post("/api/research/data/sources/cls/probes", headers=headers)
