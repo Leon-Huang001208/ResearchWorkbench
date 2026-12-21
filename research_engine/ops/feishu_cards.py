@@ -8095,13 +8095,57 @@ def build_command_hub_card(
         ),
     ]
 
-    full_cheatsheet = (
-        "• **直发诊断**：600519 ｜ 贵州茅台 ｜ 沪深300 ｜ 电子 ｜ 黄金\n"
-        "• **单键看板**：m 入口 ｜ p 持仓 ｜ w 自选 ｜ am 盘前 ｜ mid 午盘 ｜ pm 盘后 ｜ wk 周报\n"
-        "• **自选管理**：+ 600519 加自选 ｜ - 600519 删自选\n"
-        "• **7 大组合**：组合 全天候 ｜ 组合 默认 大类战术\n"
-        "• **纯英文记账**：b 代码 价 [股数 止损价] ｜ sl 代码 止损价 ｜ s 代码 [价]\n"
-        "• **投研入库**：直接转发链接或 PDF 文件（原 /rwb 指令全兼容）"
+    manual_rows = [
+        {
+            "cmd": "**600519** / **沪深300**\n<font color='grey'>电子 / 黄金</font>",
+            "desc": "直发代码或简称\n<font color='grey'>自动识别全资产诊断</font>",
+        },
+        {
+            "cmd": "**m** / **p** / **w**\n<font color='grey'>am · mid · pm · wk</font>",
+            "desc": "入口 / 持仓 / 自选\n<font color='grey'>盘前 · 午盘 · 盘后 · 周报</font>",
+        },
+        {
+            "cmd": "**+ 600519**\n<font color='grey'>- 600519</font>",
+            "desc": "加入自选监控\n<font color='grey'>移出自选监控</font>",
+        },
+        {
+            "cmd": "**组合 全天候**\n<font color='grey'>组合 默认 大类战术</font>",
+            "desc": "查看组合调仓\n<font color='grey'>切换默认主组合</font>",
+        },
+        {
+            "cmd": "**b** 300308 445\n<font color='grey'>100 410（股数 止损）</font>",
+            "desc": "买入记账（股数可省）\n<font color='grey'>或用 sl 410 设止损</font>",
+        },
+        {
+            "cmd": "**sl** 600519 1450\n<font color='grey'>**s** 600519 1580</font>",
+            "desc": "修改止损价\n<font color='grey'>卖出平仓（价可省）</font>",
+        },
+        {
+            "cmd": "**转发链接 / PDF**\n<font color='grey'>https://... 或文件</font>",
+            "desc": "自动投研入库\n<font color='grey'>抽取要点归档知识库</font>",
+        },
+    ]
+
+    manual_table = _table(
+        columns=[
+            {
+                "name": "cmd",
+                "display_name": "快捷指令（免前缀）",
+                "data_type": "lark_md",
+                "horizontal_align": "left",
+                "width": "148px",
+            },
+            {
+                "name": "desc",
+                "display_name": "用途与参数说明",
+                "data_type": "lark_md",
+                "horizontal_align": "left",
+                "width": "152px",
+            },
+        ],
+        rows=manual_rows,
+        page_size=10,
+        row_height="middle",
     )
 
     elements: list[dict[str, Any]] = [
@@ -8113,8 +8157,9 @@ def build_command_hub_card(
                 _col(
                     [
                         _md(
-                            "<font color='blue'>**诊断**</font>  直发代码或简称：600519 ｜ 沪深300 ｜ 电子 ｜ 黄金\n"
-                            "<font color='blue'>**记账**</font>  b 300308 445 100 410 ｜ sl 600519 1450 ｜ s 600519 1580"
+                            "<font color='blue'>**诊断**</font>  直发代码或简称（600519 / 沪深300 / 电子）\n"
+                            "<font color='blue'>**记账**</font>  b 买入 · sl 改止损 · s 卖出（详看下方）\n"
+                            "<font color='blue'>**入库**</font>  直接转发研报链接或 PDF 文件自动归档"
                         )
                     ]
                 )
@@ -8123,8 +8168,14 @@ def build_command_hub_card(
             flex_mode="none",
         ),
         _collapsible(
-            "展开查看：完整快捷指令速查",
-            [_md(full_cheatsheet)],
+            "展开查看：完整指令手册与示例",
+            [
+                manual_table,
+                _md(
+                    "<font color='grey'>↳ 7 大组合：大类战术 · 全天候 · 全球配置 · 固收+ · 偏股混合 · 红利哑铃 · 行业轮动</font>\n"
+                    "<font color='grey'>↳ 原有 /rwb 中文指令（如 /rwb 买 300308 445 100股 止损 410）全部兼容</font>"
+                ),
+            ],
             expanded=False,
         ),
         *_footer_actions(
