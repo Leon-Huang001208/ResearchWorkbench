@@ -1514,7 +1514,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
                 "portfolio_check": {"positions": []},
             }
         ),
-        expected_count=2,
+        expected_count=1,
     )
     wk_txt = json.dumps(wk_kpi, ensure_ascii=False)
     for token in (
@@ -2409,6 +2409,8 @@ def test_post_close_card_v6_mobile_polish_and_takeaways():
     assert all(m["endSymbol"]["visible"] is False for m in spec["markLine"])
     mp_labels = [m["itemContent"]["text"]["text"] for m in spec["markPoint"]]
     assert mp_labels == ["高 43.8", "低 17.6", "36.9"]
+    # Latest 36.9 sits just below 震荡中轴 40 -> shifted below dot to prevent overlap
+    assert spec["markPoint"][-1]["itemContent"]["offsetY"] == 14
     tables = [e for e in els if e.get("tag") == "table"]
     assert len(tables) == 4
     # Every table strictly 3 cols summing to 300px (all >= 80px)
@@ -2508,6 +2510,7 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
                     "oos_cagr_pct": 5.39,
                     "oos_sharpe": 0.24,
                     "oos_max_dd_pct": -20.73,
+                    "kill_switch_rule": "熊市（regime=bear）、电风扇高速期（fan >= 80）或泡沫温度 >= 85 强制空仓切防御。",
                 },
             ],
             "decay_summary": {
@@ -2551,20 +2554,33 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     assert "默认大类战术 · 权益上限 37%" in card["header"]["subtitle"]["content"]
 
     els = (card.get("body") or {}).get("elements") or []
-    # Redundant allocation bar chart removed
+    # Redundant allocation bar chart removed; only 1 compact 300px 7-mandate table on main viewport
     assert not any(
         e.get("tag") == "chart" and (e.get("chart_spec") or {}).get("type") == "bar" for e in els
     )
     tables = [e for e in els if e.get("tag") == "table"]
-    assert len(tables) == 3
-    for tbl in tables:
-        widths = [int(str(c["width"]).replace("px", "")) for c in tbl["columns"]]
-        assert len(widths) == 3 and sum(widths) == 300 and all(w >= 80 for w in widths)
+    assert len(tables) == 1
+    widths = [int(str(c["width"]).replace("px", "")) for c in tables[0]["columns"]]
+    assert len(widths) == 3 and sum(widths) == 300 and all(w >= 80 for w in widths)
 
     raw = json.dumps(card, ensure_ascii=False)
+    # Weekly executive voice (no single-day 3-board noise), compact 2-line stock/bond + gold/cash
+    assert "**定调**" in raw and "大盘趋势 36.9" in raw
+    assert "**股37 债30**" in raw and "金19 现14" in raw
     assert "<font color='red'>**顺风进攻**</font>" in raw
+    # Valuation temp < 40 uses Scheme A blue (never green)
+    assert "<font color='blue'>低位安全</font>" in raw
+    assert "<font color='green'>低位安全</font>" not in raw
+    # Dynamic section numbering (no skipped 四、 or 五、) and watchlist cut from weekly
+    assert "二、中期行业主线、风格与资金" in raw
+    assert "五、下周策略观察池" not in raw
+    assert "策略库健康汇总" not in raw
+    assert "展开查看：量化策略引擎（2运行·1暂休·4熔断）与风控底线" in raw
+    assert "国债黄金盾" in raw and "七维共振" in raw
+    assert "regime=bear" not in raw and "fan >= 80" not in raw
+    assert "轮动速度 ≥ 80" in raw
     assert "●" not in raw
     assert "<font color='green'>健康</font>" not in raw
     assert "周度配置 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert "扫雷" in raw and "近45日~未来14日" in raw
-    assert raw.count("↳") >= 5
+    assert raw.count("↳") >= 3

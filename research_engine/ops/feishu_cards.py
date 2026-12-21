@@ -349,7 +349,7 @@ def _bubble_band(temp: float | None) -> tuple[str, str]:
         return "偏热警惕", "orange"
     if temp >= 40:
         return "中性健康", "blue"
-    return "低位安全", "green"
+    return "低位安全", "blue"
 
 
 def _turnover_band(
@@ -1134,6 +1134,8 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
         )
     if last_idx not in {hi_idx, lo_idx} or hi_val - lo_val < 2.0:
         last_pt = values[last_idx]
+        near_ref_below = any(0.0 <= ref - last_pt["score"] <= 5.5 for ref in (28.0, 40.0, 55.0))
+        last_offset_y = 14 if (near_ref_below and last_pt["score"] - y_min >= 4.0) else -12
         mark_points.append(
             {
                 "coordinate": {"date": last_pt["date"], "score": last_pt["score"]},
@@ -1141,7 +1143,7 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                 "itemContent": {
                     "type": "text",
                     "offsetX": -16,
-                    "offsetY": -12,
+                    "offsetY": last_offset_y,
                     "autoRotate": False,
                     "text": {
                         "text": f"{last_pt['score']:.1f}",
@@ -2514,8 +2516,10 @@ def _render_hot_themes_table(hot_themes: list[dict[str, Any]] | None) -> list[di
 def _render_style_rotation_block(
     styles: list[dict[str, Any]] | None,
     ms: dict[str, Any] | None = None,
+    *,
+    margin: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compact style seesaw with intuitive positive winner spreads + 1-line takeaway."""
+    """Compact style seesaw (with optional weekly margin pulse) + 1-line takeaway."""
     ms = ms or {}
     gvv = _f(ms.get("growth_vs_value_20d"))
     lvs = _f(ms.get("large_vs_small_20d"))
@@ -2545,6 +2549,32 @@ def _render_style_rotation_block(
         lines.append(
             f"<font color='grey'>红利/微盘</font>  **{d_lbl}** <font color='{d_clr}'>**+{abs(dvm):.1f}%**</font>"
         )
+
+    margin_note = ""
+    if margin and margin.get("available"):
+        pts_5d = (margin.get("trend_10d") or [])[-5:]
+        wk_sum = (
+            sum(float(p["chg"]) for p in pts_5d if _f(p.get("chg")) is not None) if pts_5d else None
+        )
+        m_bal = _fmt_yi_smart(margin.get("balance_bn"))
+        chg_val = wk_sum if wk_sum is not None else _f(margin.get("change_bn"))
+        chg_lbl = "近5日" if wk_sum is not None else "单日"
+        chg_clr = (
+            "red"
+            if (chg_val is not None and chg_val > 0)
+            else ("green" if (chg_val is not None and chg_val < 0) else "grey")
+        )
+        chg_s = _fmt_yi_smart(chg_val, signed=True)
+        lines.append(
+            f"<font color='grey'>沪深两融</font>  **{m_bal}** · {chg_lbl} <font color='{chg_clr}'>**{chg_s}**</font>"
+        )
+        if chg_val is not None and abs(chg_val) >= 5.0:
+            margin_note = (
+                f"；杠杆资金{chg_lbl}净流入 {chg_s}"
+                if chg_val > 0
+                else f"；杠杆资金{chg_lbl}净流出 {chg_s}"
+            )
+
     if lines:
         els.append(
             _column_set(
@@ -2556,12 +2586,14 @@ def _render_style_rotation_block(
         if winners:
             style_desc = "、".join(winners)
             if "中小盘" in winners and "成长" in winners:
-                take = f"近20日偏{style_desc}弹性风格，若日内防御回流需谨防高低切换"
+                take = f"近20日偏{style_desc}弹性风格，周内谨防高位拥挤轮切{margin_note}"
             elif "大盘" in winners and "红利" in winners:
-                take = f"近20日偏{style_desc}防御风格，市场风险偏好趋保守"
+                take = f"近20日偏{style_desc}防御风格，市场风险偏好趋保守{margin_note}"
             else:
-                take = f"近20日风格偏向{style_desc}，顺应主线回踩布局"
+                take = f"近20日风格偏向{style_desc}，顺应主线回踩布局{margin_note}"
             els.append(_insight_md(take))
+        elif margin_note:
+            els.append(_insight_md(margin_note.lstrip("；")))
 
     if styles:
         st_dt = str(styles[0].get("trade_date") or "")
@@ -3003,6 +3035,168 @@ def _analyze_sector_rotation_20d(
     return "；".join(parts)
 
 
+_FW_SHORT_ALIAS: tuple[tuple[str, str], ...] = (
+    ("国债 + 黄金危机避险盾", "国债黄金盾"),
+    ("深度价值低波红利左侧", "低波红利"),
+    ("成长高弹性波段顺势", "成长波段"),
+    ("宏观全天候股债金动态平价", "全天候平价"),
+    ("七维共振右侧趋势", "七维共振"),
+    ("滚动多因子右侧高弹性主升浪", "多因子右侧主升"),
+    ("双创/科技主线高弹性 ETF 右侧主升浪", "双创科技主升"),
+    ("极端恐慌冰点左侧反击", "冰点左侧反击"),
+    ("中小盘低波非流动性反转", "中小盘低波反转"),
+    ("低波收口 + 量价背离启动", "低波收口启动"),
+)
+
+
+def _short_fw_display_name(raw: str) -> str:
+    """Shorten evergreen/dormant framework names to clean 4–7 char Chinese labels."""
+    txt = str(raw or "").strip()
+    for pat, short in _FW_SHORT_ALIAS:
+        if pat in txt:
+            return short
+    cleaned = (
+        txt.replace("V3 ", "")
+        .replace("LightGBM ", "")
+        .replace(" + 5:1 盈亏比", "")
+        .replace("股债金动态", "")
+        .replace("危机避险盾", "避险盾")
+        .replace("框架", "")
+        .replace(" + ", "")
+        .strip()
+    )
+    return cleaned[:7] or "策略框架"
+
+
+def _humanize_kill_switch(raw: str) -> str:
+    """Translate raw kill-switch strings to clean Chinese without English tokens/operators."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    txt = re.sub(r"[（(]\s*regime\s*=\s*bear\s*[）)]", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(
+        r"[（(]\s*fan\s*>=\s*(\d+)\s*[）)]",
+        r"（轮动速度 ≥ \1）",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    txt = txt.replace("电风扇", "板块轮动").replace("泡沫温度", "估值温度")
+    txt = txt.replace("MA60", "60日线").replace("MA20", "20日线")
+    txt = txt.replace(">=", "≥").replace("<=", "≤")
+    txt = re.sub(r"\s{2,}", " ", txt).strip()
+    return txt
+
+
+def _render_weekly_executive_box(
+    *,
+    ms: dict[str, Any],
+    delta: dict[str, Any],
+    switch_note: str,
+    matrix_rows: list[dict[str, Any]],
+    default_mandate_name: str,
+    target_eq: float | None,
+    sw1_top5: list[dict[str, Any]],
+    margin: dict[str, Any],
+    fallback_discipline: str = "",
+) -> dict[str, Any]:
+    """Build a true macro/weekly CIO 3-line executive verdict (free of single-day limit-up noise)."""
+    soil = _f(ms.get("trend_score"))
+    soil_wow = _f(delta.get("trend_score"))
+    bub = _f(ms.get("bubble_temp_score"))
+    erp = _f(ms.get("erp_spread"))
+    med_pe = _f(ms.get("median_pe"))
+
+    # Line 1: Weekly Regime & Valuation Stance
+    tone_parts = [switch_note]
+    if soil is not None:
+        wow_s = f"（较上周 {soil_wow:+.1f}）" if soil_wow is not None else ""
+        tone_parts.append(f"大盘趋势 {soil:.1f}{wow_s}")
+    val_parts: list[str] = []
+    if bub is not None:
+        bub_lbl, _ = _bubble_band(bub)
+        val_parts.append(f"估值温度 {bub:.1f} {bub_lbl}")
+    if erp is not None:
+        val_parts.append(f"股债ERP {erp:.2f}% {'权益偏优' if erp >= 1.5 else '股债中性'}")
+    elif med_pe is not None and med_pe > 0:
+        val_parts.append(f"全A中位PE {med_pe:.1f}x")
+    line1 = "，".join(tone_parts) + (f"；{' · '.join(val_parts)}" if val_parts else "")
+
+    # Line 2: Medium-Term Sector & Style + Margin Pulse
+    lead_parts: list[str] = []
+    top_nms = [str(x.get("name") or "") for x in (sw1_top5 or [])[:2] if x.get("name")]
+    if top_nms:
+        pullback = any((_f(x.get("ret5_pct")) or 0.0) < 0.0 for x in (sw1_top5 or [])[:2])
+        lead_parts.append(
+            f"近20日{'、'.join(top_nms)}领涨" + ("（近5日现回踩分化）" if pullback else "延续强势")
+        )
+    winners: list[str] = []
+    gvv = _f(ms.get("growth_vs_value_20d"))
+    lvs = _f(ms.get("large_vs_small_20d"))
+    dvm = _f(ms.get("dividend_vs_micro_20d"))
+    if gvv is not None:
+        winners.append("成长" if gvv >= 0 else "价值")
+    if lvs is not None:
+        winners.append("大盘" if lvs >= 0 else "中小盘")
+    if dvm is not None:
+        winners.append("红利" if dvm >= 0 else "微盘")
+    if winners:
+        lead_parts.append(f"风格偏{'·'.join(winners)}")
+    if margin and margin.get("available"):
+        pts_5d = (margin.get("trend_10d") or [])[-5:]
+        wk_sum = (
+            sum(float(p["chg"]) for p in pts_5d if _f(p.get("chg")) is not None) if pts_5d else None
+        )
+        chg_v = wk_sum if wk_sum is not None else _f(margin.get("change_bn"))
+        chg_tag = "近5日两融" if wk_sum is not None else "两融"
+        if chg_v is not None and abs(chg_v) >= 5.0:
+            dir_s = "净流入" if chg_v > 0 else "净流出"
+            lead_parts.append(f"{chg_tag}{dir_s} {_fmt_yi_smart(chg_v, signed=True)}")
+    line2 = "；".join(lead_parts) if lead_parts else "板块中期轮动延续，留意主线承接与高低切换"
+
+    # Line 3: Weekly Allocation Cap & Action Discipline
+    def_row = next((r for r in matrix_rows if r.get("is_default")), None)
+    cfg_parts: list[str] = []
+    if def_row:
+        d_nm = str(def_row.get("short_name") or default_mandate_name or "默认组合")
+        d_eq = _f(def_row.get("equity_pct"))
+        d_shield = (_f(def_row.get("bond_pct")) or 0.0) + (_f(def_row.get("gold_pct")) or 0.0)
+        if d_eq is not None and d_shield > 0:
+            cfg_parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%·债金缓冲 {d_shield:.0f}%")
+        elif d_eq is not None:
+            cfg_parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%")
+    elif target_eq is not None:
+        cfg_parts.append(f"权益上限控至 {target_eq:.0f}%")
+
+    tailwinds = [
+        str(r.get("short_name") or "")
+        for r in matrix_rows
+        if str((r.get("wind_light") or {}).get("code") or "") == "tailwind"
+        or "顺风" in str((r.get("wind_light") or {}).get("label") or "")
+    ]
+    if tailwinds:
+        cfg_parts.append(f"仅「{'、'.join(tailwinds[:2])}」顺风进攻")
+
+    regime = str(ms.get("regime") or "range_chop")
+    if regime in {"bull_main_wave", "bull"}:
+        disc = "顺势持有核心主线，回踩均线加仓并上移止损"
+    elif regime in {"bear", "panic_ice"}:
+        disc = "债金压舱防守为主，严禁逆势抄底博反弹"
+    else:
+        disc = "周内逢主线回踩低吸，严控单票回撤与追高节奏"
+    line3 = (
+        "，".join(cfg_parts) + f"；{disc}"
+        if cfg_parts
+        else (fallback_discipline.replace(";", "；") or disc)
+    )
+
+    lines = [
+        f"<font color='blue'>**定调**</font>  {line1}",
+        f"<font color='orange'>**主线**</font>  {line2}",
+        f"<font color='red'>**配置**</font>  {line3}",
+    ]
+    return _column_set([_col([_md("\n".join(lines))])], background_style="grey", flex_mode="none")
+
+
 # ---------------------------------------------------------------------------
 # 1. Weekly Allocation & 7-Mandate Switchboard Card (Sunday 19:30)
 # ---------------------------------------------------------------------------
@@ -3015,10 +3209,13 @@ def build_weekly_allocation_card(
 ) -> dict[str, Any]:
     """Build slimmed executive Feishu Card 2.0 for weekly CIO 7-mandate switchboard & frameworks.
 
-    Topic 1 & Topic 7:
-    - Removes Friday single-day limit-up table, Friday full LHB table, and single-day streak bar.
-    - Adds 7-Mandate compact 300px switchboard matrix + 4 quick-drilldown buttons (2x2).
-    - Uses unified 2-line grey portfolio + risk sweep panel and Scheme A color decoupling.
+    Ultimate slim weekly structure:
+    - Main viewport: Weekly Macro Verdict + 4-col Macro KPI + 20D Trend ->
+      (1) 7-Mandate Switchboard (compact 2-line stock/bond & gold/cash, 300px) + 4 drilldown buttons ->
+      (2) 20D/5D Sectors + Style & Margin Pulse ->
+      (3) Next-7D Calendar (shown when non-empty, dynamic numbering).
+    - Collapsible bottom drawer: Active Evergreen Frameworks + Strategy Health + Dormant/Suspended + Kill-Switch + Audit.
+    - Unified 2-line grey Portfolio + Risk Sweep box + single-line footer.
     """
     as_of = str(brief.get("as_of_date") or "最新")
     as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
@@ -3046,6 +3243,7 @@ def build_weekly_allocation_card(
     agg = dual.get("aggressive") or {}
     bal = dual.get("balanced") or {}
     seven_mandates = brief.get("seven_mandates") or brief.get("mandates_switchboard") or {}
+    matrix_rows = seven_mandates.get("matrix_rows") or []
     default_mandate_obj = seven_mandates.get("default_mandate") or {}
     default_mandate_name = str(
         default_mandate_obj.get("short_name")
@@ -3053,7 +3251,7 @@ def build_weekly_allocation_card(
     )
     target_eq = _f(default_mandate_obj.get("equity_cap_pct"))
     if target_eq is None:
-        for mr in seven_mandates.get("matrix_rows") or []:
+        for mr in matrix_rows:
             if mr.get("is_default"):
                 target_eq = _f(mr.get("equity_pct"))
                 if not default_mandate_name:
@@ -3068,6 +3266,9 @@ def build_weekly_allocation_card(
         default_mandate_name=default_mandate_name,
         target_equity_pct=target_eq,
     )
+    sw1_top_20d = brief.get("sw1_top5") or []
+    sw1_bot_20d = brief.get("sw1_bottom5") or []
+    margin = (brief.get("capital_flow") or {}).get("margin") or {}
 
     elements: list[dict[str, Any]] = []
     elements.extend(degraded_els)
@@ -3079,25 +3280,39 @@ def build_weekly_allocation_card(
             )
         )
 
-    # Top Executive Box + 4-col Flow KPI (WoW) + 20D Trend Chart (with ↳ takeaway)
+    # Top Weekly Executive Verdict + 4-col Macro KPI (WoW) + 20D Trend Chart (with ↳ takeaway)
     elements.append(
-        _render_executive_box(
-            brief.get("narrative"),
+        _render_weekly_executive_box(
+            ms=ms,
+            delta=delta,
             switch_note=switch_note,
+            matrix_rows=matrix_rows,
+            default_mandate_name=default_mandate_name,
+            target_eq=target_eq,
+            sw1_top5=sw1_top_20d,
+            margin=margin,
             fallback_discipline=str(brief.get("action_discipline") or ""),
-            cio_verdict=brief.get("cio_verdict"),
-            anomaly_radar=brief.get("anomaly_radar"),
         )
     )
     elements.extend(_render_soil_kpi_columns(ms, delta, include_breadth_bar=False, mode="weekly"))
     elements.extend(_render_soil_trend_chart(brief.get("soil_trend_20d")))
 
-    # Section 1: CIO 7-Mandate Switchboard (300px 3-col table) + ↳ takeaway + 4 Pinned Quick Buttons (2x2)
+    cn_nums = ("一", "二", "三", "四", "五", "六")
+    sec_i = 0
+
+    def _next_sec() -> str:
+        nonlocal sec_i
+        label = cn_nums[sec_i] if sec_i < len(cn_nums) else str(sec_i + 1)
+        sec_i += 1
+        return label
+
+    # Section 1: CIO 7-Mandate Switchboard (300px 3-col table, zero truncation) + ↳ takeaway + 4 Buttons (2x2)
     elements.append(_hr())
-    matrix_rows = seven_mandates.get("matrix_rows") or []
     if matrix_rows:
         elements.append(
-            _section_title("一、CIO 7 大标准模型组合总控台", "原生指数口径 · 点下方按钮下钻调仓")
+            _section_title(
+                f"{_next_sec()}、CIO 7 大标准模型组合总控台", "原生指数口径 · 点按钮下钻调仓"
+            )
         )
         m_rows: list[dict[str, Any]] = []
         for mr in matrix_rows[:7]:
@@ -3113,7 +3328,7 @@ def build_weekly_allocation_card(
                 else ("偏股结构" if "偏股" in grp_raw or "权益" in grp_raw else grp_raw[:4])
             )
             if mr.get("is_default"):
-                sub_mandate = f"<font color='blue'>默认</font> <font color='grey'>· {grp_short or '主组合'}</font>"
+                sub_mandate = f"<font color='blue'>默认</font><font color='grey'>·{grp_short or '主组合'}</font>"
             else:
                 sub_mandate = f"<font color='grey'>{grp_short or '标准组合'}</font>"
 
@@ -3125,11 +3340,11 @@ def build_weekly_allocation_card(
                 g_v = round(m_gold or 0.0)
                 c_v = round(m_cash or 0.0)
                 if m_bond <= 0.1 and g_v == 0 and c_v == 0:
-                    alloc_md = f"**股 {round(m_eq)}%**\n<font color='grey'>纯权益轮动</font>"
+                    alloc_md = f"**股{round(m_eq)}%**\n<font color='grey'>纯权益轮动</font>"
                 else:
                     alloc_md = (
-                        f"**股 {round(m_eq)}%** · 债 {round(m_bond)}%\n"
-                        f"<font color='grey'>金 {g_v}% · 现 {c_v}%</font>"
+                        f"**股{round(m_eq)} 债{round(m_bond)}**\n"
+                        f"<font color='grey'>金{g_v} 现{c_v}</font>"
                     )
             else:
                 alloc_md = str(mr.get("allocation_summary") or "均衡配置")
@@ -3163,7 +3378,7 @@ def build_weekly_allocation_card(
                     },
                     {
                         "name": "alloc",
-                        "display_name": "股·债·金·现",
+                        "display_name": "股·债·金·现(%)",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
                         "width": "116px",
@@ -3201,7 +3416,9 @@ def build_weekly_allocation_card(
         elements.extend(_button_rows(pin_btns, max_per_row=2, balanced_four=True))
     else:
         elements.append(
-            _section_title("一、下周大类资产配置（穿透大类敞口）", "进攻主档 vs 稳健均衡档")
+            _section_title(
+                f"{_next_sec()}、下周大类资产配置（穿透大类敞口）", "进攻主档 vs 稳健均衡档"
+            )
         )
         alloc_rows = [
             {
@@ -3255,144 +3472,30 @@ def build_weekly_allocation_card(
             )
         )
 
-    # Section 2: Active Evergreen Frameworks Matrix (300px 3-col table) + ↳ takeaway
+    # Section 2: Medium-Term Sectors (20D/5D), Style Seesaw & Weekly Margin Pulse
     elements.append(_hr())
-    active_matrix = brief.get("active_frameworks_matrix") or []
     elements.append(
-        _section_title(
-            f"二、激活常胜框架矩阵（运行 {len(active_matrix)} 套）",
-            "样本外 OOS 年化 · 夏普 · 回撤",
-        )
+        _section_title(f"{_next_sec()}、中期行业主线、风格与资金", "近20日涨跌 · 近5日累计")
     )
-    fw_rows: list[dict[str, Any]] = []
-    kill_lines: list[str] = []
-    for item in active_matrix:
-        light = DECAY_LIGHT_BADGE.get(
-            str(item.get("decay_status") or "GREEN_HEALTHY"),
-            "<font color='blue'>健康</font>",
-        )
-        raw_nm = str(item.get("short_name") or item.get("name") or "常胜框架")
-        compact_nm = (
-            raw_nm.replace(" + 5:1 盈亏比", "")
-            .replace("股债金动态", "")
-            .replace("危机避险盾", "避险盾")
-            .replace("低波红利左侧", "低波红利")
-            .replace("高弹性波段顺势", "弹性波段")
-            .replace("右侧趋势", "趋势")
-            .replace(" + ", "")
-            .strip()[:8]
-        )
-        cagr_val = _f(item.get("oos_cagr_pct"))
-        cagr_md = (
-            _fmt_pct_colored(cagr_val, 1)
-            if cagr_val is not None
-            else "<font color='grey'>--</font>"
-        )
-        oos_txt = (
-            f"{cagr_md}\n"
-            f"<font color='grey'>SR{_fmt_num(item.get('oos_sharpe'), 2)}·DD{_fmt_num(item.get('oos_max_dd_pct'), 0, '%')}</font>"
-        )
-        fw_rows.append(
-            {
-                "name": f"**{compact_nm}**\n{light}",
-                "weights": f"**{_fmt_num(item.get('agg_weight_pct'), 1, '%')}**\n<font color='grey'>均{_fmt_num(item.get('bal_weight_pct'), 1, '%')}</font>",
-                "oos": oos_txt,
-            }
-        )
-        ks = str(item.get("kill_switch_rule") or "").strip()
-        if ks:
-            kill_lines.append(f"· **{compact_nm}**：{ks}")
-
-    agg_buf = float(agg.get("cash_and_shield_weight") or 0.0) * 100.0
-    bal_buf = float(bal.get("cash_and_shield_weight") or 0.0) * 100.0
-    fw_rows.append(
-        {
-            "name": "**防御缓冲**\n<font color='grey'>合计 100%</font>",
-            "weights": f"**{agg_buf:.1f}%**\n<font color='grey'>均{bal_buf:.1f}%</font>",
-            "oos": "<font color='grey'>无回撤垫</font>",
-        }
-    )
-    elements.append(
-        _table(
-            columns=[
-                {
-                    "name": "name",
-                    "display_name": "策略/状态",
-                    "data_type": "lark_md",
-                    "horizontal_align": "left",
-                    "width": "114px",
-                },
-                {
-                    "name": "weights",
-                    "display_name": "进攻/均衡",
-                    "data_type": "lark_md",
-                    "horizontal_align": "right",
-                    "width": "82px",
-                },
-                {
-                    "name": "oos",
-                    "display_name": "OOS绩效",
-                    "data_type": "lark_md",
-                    "horizontal_align": "right",
-                    "width": "104px",
-                },
-            ],
-            rows=fw_rows,
-            page_size=8,
-            row_height="middle",
-        )
-    )
-    fw_insight = _analyze_active_frameworks(active_matrix, agg_buf)
-    if fw_insight:
-        elements.append(_insight_md(fw_insight))
-
-    # Section 3: 20D/5D SW1 Sectors & Style + Margin Pulse
-    elements.append(_hr())
-    elements.append(_section_title("三、行业轮动与中期风格", "近20日涨跌 · 近5日累计"))
-    sw1_top_20d = brief.get("sw1_top5") or []
-    sw1_bot_20d = brief.get("sw1_bottom5") or []
     elements.extend(_render_sector_dual_columns(sw1_top_20d, sw1_bot_20d, mode="20d"))
     sec20_insight = _analyze_sector_rotation_20d(sw1_top_20d, sw1_bot_20d)
     if sec20_insight:
         elements.append(_insight_md(sec20_insight))
-    elements.extend(_render_style_rotation_block(brief.get("style_rotation_top5"), ms))
+    elements.extend(
+        _render_style_rotation_block(brief.get("style_rotation_top5"), ms, margin=margin)
+    )
 
-    margin = (brief.get("capital_flow") or {}).get("margin") or {}
-    if margin.get("available"):
-        pts_5d = (margin.get("trend_10d") or [])[-5:]
-        wk_sum = (
-            sum(float(p["chg"]) for p in pts_5d if _f(p.get("chg")) is not None) if pts_5d else None
-        )
-        m_bal = _fmt_yi_smart(margin.get("balance_bn"))
-        chg_val = wk_sum if wk_sum is not None else _f(margin.get("change_bn"))
-        chg_lbl = "近5日" if wk_sum is not None else "最新单日"
-        chg_clr = (
-            "red"
-            if (chg_val is not None and chg_val > 0)
-            else ("green" if (chg_val is not None and chg_val < 0) else "grey")
-        )
-        chg_md = f"<font color='{chg_clr}'>{_fmt_yi_smart(chg_val, signed=True)}</font>"
-        elements.append(
-            _md(f"<font color='blue'>**两融**</font>  余额 **{m_bal}** · {chg_lbl} {chg_md}")
-        )
-
+    # Section 3 (Optional, dynamic numbering): Upcoming 7-Day Themes & Macro Calendar
     up_cal = brief.get("upcoming_calendar") or {}
     if any(up_cal.get(k) for k in ("themes", "macro", "corporate")):
         elements.append(_hr())
-        elements.append(_section_title("四、下周定期热点与重磅财经日历", "未来 7 日前瞻"))
+        elements.append(
+            _section_title(f"{_next_sec()}、下周定期热点与重磅财经日历", "未来 7 日前瞻")
+        )
         elements.extend(_render_calendar_columns(up_cal))
 
-    # Section 5: Next Week Watchlist Candidates (300px PE·止损 table) + ↳ takeaway + 3 Quick Buttons
-    elements.append(_hr())
-    elements.append(_section_title("五、下周策略观察池（Top 5）", "7维共振 · 已排雷"))
-    elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
-    cand_insight = _analyze_strategy_candidates(brief.get("strategy_candidates"))
-    if cand_insight:
-        elements.append(_insight_md(cand_insight))
-    elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
-
-    # Section 6: Strategy Decay & Health (Single-row 4-col flow KPI, Scheme A) + Collapsible Details
-    elements.append(_hr())
+    # Collapsible Engine Drawer: Active Frameworks + Strategy Health + Dormant/Suspended + Kill-Switch + Audit
+    active_matrix = brief.get("active_frameworks_matrix") or []
     dec_sum = brief.get("decay_summary") or {}
     dormant_groups = brief.get("dormant_breakdown") or {}
     env_sleep = dormant_groups.get("env_dormant") or []
@@ -3401,117 +3504,128 @@ def build_weekly_allocation_card(
         dec_sum.get("frameworks_total") or (len(active_matrix) + len(env_sleep) + len(red_suspend))
     )
     verified = bool((brief.get("decay_meta_consistency") or {}).get("verified"))
-    elements.append(
-        _section_title(
-            f"六、策略库健康汇总（共 {total_fw} 套）",
-            f"闭环校验 {'PASS · 0矛盾' if verified else 'FAIL'}",
-        )
-    )
     act_green = sum(
         1 for x in active_matrix if str(x.get("decay_status") or "GREEN_HEALTHY") == "GREEN_HEALTHY"
     )
     act_yellow = len(active_matrix) - act_green
-    act_sub = (
-        f"<font color='blue'>{act_green}健康</font>·<font color='orange'>{act_yellow}降权</font>"
-        if act_yellow
-        else "<font color='blue'>全部健康</font>"
-    )
-    red_cnt = len(red_suspend)
-    red_clr = "red" if red_cnt > 0 else "blue"
-    red_sub = "强制归零" if red_cnt > 0 else "无熔断"
     pat_tot = int(dec_sum.get("patterns_total") or 0)
     pat_grn = int(dec_sum.get("patterns_green") or 0)
     pat_yel = int(dec_sum.get("patterns_yellow") or 0)
     pat_red = int(dec_sum.get("patterns_red") or 0)
-    pat_hero = f"{pat_grn}/{pat_tot}" if pat_tot else f"{pat_grn} 张"
-    health_cells = [
-        (
-            f"<font color='grey'>激活运行</font>\n"
-            f"{_kpi_hero(f'{len(active_matrix)} 套', 'blue')}\n"
-            f"{act_sub}"
-        ),
-        (
-            f"<font color='grey'>环境暂休</font>\n"
-            f"{_kpi_hero(f'{len(env_sleep)} 套', 'blue')}\n"
-            f"<font color='grey'>健康待顺风</font>"
-        ),
-        (
-            f"<font color='grey'>衰减熔断</font>\n"
-            f"{_kpi_hero(f'{red_cnt} 套', red_clr)}\n"
-            f"<font color='{red_clr}'>{red_sub}</font>"
-        ),
-        (
-            f"<font color='grey'>形态健康</font>\n"
-            f"{_kpi_hero(pat_hero, 'blue')}\n"
-            f"<font color='grey'>降{pat_yel} · 停{pat_red}</font>"
-        ),
-    ]
-    elements.append(
-        _column_set(
-            [_col([_md(c)], weight=1) for c in health_cells],
-            background_style="grey",
-            flex_mode="flow",
+    agg_buf = float(agg.get("cash_and_shield_weight") or 0.0) * 100.0
+    bal_buf = float(bal.get("cash_and_shield_weight") or 0.0) * 100.0
+
+    engine_els: list[dict[str, Any]] = []
+    # Health 1-line summary
+    pat_part = f" · 形态健康 {pat_grn}/{pat_tot}（降{pat_yel}/停{pat_red}）" if pat_tot else ""
+    verify_clr = "blue" if verified else "red"
+    verify_txt = "PASS" if verified else "FAIL"
+    engine_els.append(
+        _md(
+            f"<font color='grey'>引擎总览</font>  常胜库 **{total_fw}** 套"
+            f"（<font color='blue'>{act_green}健康</font>"
+            + (f"·<font color='orange'>{act_yellow}降权</font>" if act_yellow else "")
+            + f"·{len(env_sleep)}暂休·<font color='red'>{len(red_suspend)}熔断</font>）"
+            f"{pat_part} · 闭环 <font color='{verify_clr}'>**{verify_txt}**</font>"
         )
     )
 
-    panel_a_els: list[dict[str, Any]] = []
+    kill_lines: list[str] = []
+    if active_matrix:
+        engine_els.append(_hr())
+        act_lines = [
+            f"**A. 激活运行框架（{len(active_matrix)} 套 · 缓冲 进{agg_buf:.0f}%/均{bal_buf:.0f}%）**"
+        ]
+        for item in active_matrix:
+            d_st = str(item.get("decay_status") or "GREEN_HEALTHY")
+            dot_clr = "orange" if d_st == "YELLOW_DECAY_WATCH" else "blue"
+            light = DECAY_LIGHT_BADGE.get(d_st, "<font color='blue'>健康</font>")
+            short_nm = _short_fw_display_name(
+                str(item.get("short_name") or item.get("name") or "常胜框架")
+            )
+            dd_v = _f(item.get("oos_max_dd_pct"))
+            dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
+            act_lines.append(
+                f"<font color='{dot_clr}'>▪</font> **{short_nm}** {light} · "
+                f"进 **{_fmt_num(item.get('agg_weight_pct'), 1, '%')}** / 均 {_fmt_num(item.get('bal_weight_pct'), 1, '%')}\n"
+                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>"
+            )
+            ks_clean = _humanize_kill_switch(str(item.get("kill_switch_rule") or ""))
+            if ks_clean:
+                kill_lines.append(f"· **{short_nm}**：{ks_clean}")
+        engine_els.append(_md("\n".join(act_lines)))
+        fw_insight = _analyze_active_frameworks(active_matrix, agg_buf)
+        if fw_insight:
+            engine_els.append(_insight_md(fw_insight))
+
     if env_sleep:
-        env_lines = ["**A. 环境暂休**  <font color='grey'>策略健康，待顺风档自动复出</font>"]
+        engine_els.append(_hr())
+        env_lines = ["**B. 环境暂休**  <font color='grey'>策略健康，待顺风档自动复出</font>"]
         for item in env_sleep:
-            nm = str(item.get("short_name") or item.get("name") or "休眠策略")
+            nm = _short_fw_display_name(
+                str(item.get("short_name") or item.get("name") or "休眠策略")
+            )
             reason_zh = _humanize_sleep_reason(str(item.get("sleep_reason") or ""))
+            dd_v = _f(item.get("oos_max_dd_pct"))
+            dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             env_lines.append(
                 f"<font color='blue'>▪</font> **{nm}**\n"
-                f"　<font color='grey'>OOS 年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
-                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 回撤 {_fmt_num(item.get('oos_max_dd_pct'), 1, '%')}</font>\n"
+                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>\n"
                 f"　<font color='grey'>暂休原因：{reason_zh}</font>"
             )
-        panel_a_els.append(_md("\n".join(env_lines)))
+        engine_els.append(_md("\n".join(env_lines)))
+
     if red_suspend:
-        if panel_a_els:
-            panel_a_els.append(_hr())
+        engine_els.append(_hr())
         red_lines = [
-            "**B. 样本外衰减熔断**  <font color='grey'>夏普 < 0.05 或回撤 > 35% 归零</font>",
+            "**C. 样本外衰减熔断**  <font color='grey'>夏普 < 0.05 或回撤 > 35% 归零</font>",
         ]
         for item in red_suspend:
-            nm = str(item.get("short_name") or item.get("name") or "熔断策略")
+            nm = _short_fw_display_name(
+                str(item.get("short_name") or item.get("name") or "熔断策略")
+            )
+            dd_v = _f(item.get("oos_max_dd_pct"))
+            dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             red_lines.append(
                 f"<font color='red'>▪</font> **{nm}**\n"
-                f"　<font color='grey'>OOS 年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
-                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 回撤 {_fmt_num(item.get('oos_max_dd_pct'), 1, '%')}</font>"
+                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>"
             )
-        panel_a_els.append(_md("\n".join(red_lines)))
+        engine_els.append(_md("\n".join(red_lines)))
+
     if kill_lines:
-        if panel_a_els:
-            panel_a_els.append(_hr())
-        panel_a_els.append(_md("**C. 激活策略风控底线（Kill-Switch）**\n" + "\n".join(kill_lines)))
-    if panel_a_els:
+        engine_els.append(_hr())
+        engine_els.append(_md("**D. 激活策略风控底线**\n" + "\n".join(kill_lines)))
+
+    wiki_audit = brief.get("wiki_audit") or {}
+    if wiki_audit or brief.get("written_file"):
+        engine_els.append(_hr())
+        audit_lines: list[str] = []
+        if wiki_audit:
+            audit_lines.append(
+                f"**研究湖巡检**：SQLite {wiki_audit.get('sqlite_quick_check', '正常')} · "
+                f"节点 {wiki_audit.get('nodes_count', 0)} / 边 {wiki_audit.get('edges_count', 0)}"
+            )
+        if brief.get("written_file"):
+            audit_lines.append(f"<font color='grey'>Markdown 留档：{brief['written_file']}</font>")
+        engine_els.append(_md("\n".join(audit_lines)))
+
+    elements.append(_hr())
+    if active_matrix or env_sleep or red_suspend or kill_lines or wiki_audit:
         elements.append(
             _collapsible(
-                f"展开查看：休眠与熔断明细（{len(env_sleep) + len(red_suspend)} 套）与风控底线",
-                panel_a_els,
+                f"展开查看：量化策略引擎（{len(active_matrix)}运行·{len(env_sleep)}暂休·{len(red_suspend)}熔断）与风控底线",
+                engine_els,
                 expanded=False,
             )
         )
 
     # Unified 2-line Grey Bottom Panel (Portfolio + Risk Sweep) & Compact Single-Line Footer
-    elements.append(_hr())
     elements.extend(
         _render_bottom_portfolio_panel(bottom_port_line, brief.get("personal_risk_events"))
     )
-    audit_els: list[dict[str, Any]] = []
-    wiki_audit = brief.get("wiki_audit") or {}
-    if wiki_audit:
-        audit_els.append(
-            _md(
-                f"**研究湖巡检**：SQLite {wiki_audit.get('sqlite_quick_check', '正常')} · "
-                f"节点 {wiki_audit.get('nodes_count', 0)} / 边 {wiki_audit.get('edges_count', 0)}"
-            )
-        )
-    if brief.get("written_file"):
-        audit_els.append(_md(f"<font color='grey'>Markdown 留档：{brief['written_file']}</font>"))
-    if audit_els:
-        elements.append(_collapsible("展开查看：研究湖巡检与归档", audit_els, expanded=False))
 
     footer_note = f"周度配置 {as_of_mmdd} · PIT 研究湖 · 仅供参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="weekly"))
