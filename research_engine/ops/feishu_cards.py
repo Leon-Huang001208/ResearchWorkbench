@@ -6772,14 +6772,16 @@ def build_sector_diagnosis_card(
         sub_rows: list[dict[str, Any]] = []
         for s in subsectors[:10]:
             abv_s = _f(s.get("pct_above_ma20"))
-            abv_txt = f" · 站20日{abv_s:.0f}%" if abv_s is not None else ""
             pe_s = _f(s.get("median_pe_ttm"))
-            pe_md = f"PE {pe_s:.0f}x" if pe_s is not None else "<font color='grey'>暂无</font>"
+            pe_line = f"PE {pe_s:.0f}x" if pe_s is not None else "PE 暂无"
+            abv_line = (
+                f"\n<font color='grey'>站20日 {abv_s:.0f}%</font>" if abv_s is not None else ""
+            )
             sub_rows.append(
                 {
-                    "sub": f"**{str(s['subsector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)}只{abv_txt}</font>",
+                    "sub": f"**{str(s['subsector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)} 只</font>",
                     "r20": _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无"),
-                    "pe": pe_md,
+                    "pe": f"{pe_line}{abv_line}",
                 }
             )
         elements.extend(
@@ -6793,7 +6795,7 @@ def build_sector_diagnosis_card(
                             "display_name": "细分赛道",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "132px",
+                            "width": "120px",
                         },
                         {
                             "name": "r20",
@@ -6804,10 +6806,10 @@ def build_sector_diagnosis_card(
                         },
                         {
                             "name": "pe",
-                            "display_name": "中位PE",
+                            "display_name": "PE / 宽度",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "84px",
+                            "width": "96px",
                         },
                     ],
                     rows=sub_rows,
@@ -6832,21 +6834,15 @@ def build_sector_diagnosis_card(
         l_rows = []
         for ld in leaders[:10]:
             sym_s = str(ld.get("symbol") or "").split(".")[0]
-            sw2_s = str(ld.get("sector_sw2") or "").strip()[:5]
+            sw2_s = str(ld.get("sector_sw2") or "").strip()[:6]
             tag_s = str(ld.get("rating_tag") or "").strip()[:4]
-            meta_s = f"{sw2_s} · {tag_s}" if (sw2_s and tag_s) else (sw2_s or tag_s or sym_s)
-            roe_l = _f(ld.get("roe_pct"))
+            meta_s = sw2_s or tag_s or sym_s
             stop_s = f"止损 {_fmt_num(ld.get('ref_stop_loss'), 2)}"
-            sc_sub = (
-                f"ROE {roe_l:.0f}% · {stop_s}"
-                if (roe_l is not None and len(stop_s) <= 8)
-                else stop_s
-            )
             l_rows.append(
                 {
                     "stock": f"**{str(ld.get('name') or sym_s)[:5]}**\n<font color='grey'>{meta_s}</font>",
                     "perf": f"**{_fmt_num(ld.get('close'), 2)}**\n{_fmt_pct_colored(ld.get('ret_20d_pct'), 1)}",
-                    "score": f"**{_fmt_num(ld.get('resonance_score'), 0)} 分**\n<font color='grey'>{sc_sub}</font>",
+                    "score": f"**{_fmt_num(ld.get('resonance_score'), 0)} 分**\n<font color='grey'>{stop_s}</font>",
                 }
             )
         elements.append(
@@ -6857,14 +6853,14 @@ def build_sector_diagnosis_card(
                         "display_name": "龙头标的",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "120px",
+                        "width": "116px",
                     },
                     {
                         "name": "perf",
                         "display_name": "现价 / 20日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "84px",
+                        "width": "88px",
                     },
                     {
                         "name": "score",
@@ -6973,13 +6969,18 @@ def build_sector_diagnosis_card(
     if ret60 is not None:
         r_sub_parts.append(f"60日 {ret60:+.1f}%")
     sub_str = " / ".join(r_sub_parts) if r_sub_parts else cycle_stage
+    hdr_tpl = (
+        "orange"
+        if is_overheat
+        else _diagnosis_score_template(
+            _sector_diagnosis_score(data),
+            fallback=str(theme.get("header_template") or "blue"),
+        )
+    )
     return _card_shell(
         title=f"{sec_name} · 行业诊断",
         subtitle=f"{idx_code} · {sub_str}",
-        template=_diagnosis_score_template(
-            _sector_diagnosis_score(data),
-            fallback=str(theme.get("header_template") or "blue"),
-        ),
+        template=hdr_tpl,
         tags=[("申万行业", "blue"), (cycle_stage[:12], tag_clr)],
         elements=elements,
     )
