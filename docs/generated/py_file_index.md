@@ -10952,8 +10952,6 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `core.pit_time`
-- `core.symbols`
 - `datetime`
 - `pydantic`
 - `re`
@@ -10991,6 +10989,8 @@ Classes:
   - methods: check_date, check_symbol
 
 Functions:
+- `_normalize_a_share_code`
+- `_validate_iso_date`
 - `normalize_logic_symbol`
   - Normalize A-share, HK, US, KR, or synthetic dossier symbols.
 - `validate_optional_date`
