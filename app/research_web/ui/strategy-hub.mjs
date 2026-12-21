@@ -1,8 +1,9 @@
 /**
- * Strategy Hub — Dedicated data controller & React adapter for the 3-seat Strategy Workspace:
+ * Strategy Hub — Dedicated data controller & React adapter for the 4-seat Strategy Workspace:
  * 1. macro   : 宏观与配置 (Dual-source PIT Soil & Risk Budget + GS/Huayuan Macro Signals)
  * 2. cockpit : 框架与轮动 (Frameworks & Decay + Patterns + 3D SW1 Industries + Vetoes + Factors)
  * 3. journal : 持仓与风控 (Portfolio Budget & Dual-Concentration + 4-Rule Pre-Trade Gate + Journal)
+ * 4. etf     : ETF 组合模拟 (PIT-Lake ETF Universe + Total-Return Backtest + Crisis Stress Windows)
  */
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
@@ -11,18 +12,19 @@ export const STRATEGY_HUB_VIEWS = Object.freeze([
   { id: 'macro', label: '宏观与配置', href: '#/simulation/macro' },
   { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit' },
   { id: 'journal', label: '持仓与风控', href: '#/simulation/journal' },
+  { id: 'etf', label: 'ETF 组合模拟', href: '#/simulation/etf' },
 ]);
 
 export function isStrategyHubRoute(route = {}) {
-  return route?.page === 'simulation' && ['macro', 'cockpit', 'journal'].includes(route?.simulationView);
+  return route?.page === 'simulation' && ['macro', 'cockpit', 'journal', 'etf'].includes(route?.simulationView);
 }
 
 export function resolveStrategyView(rawView = 'macro') {
-  if (rawView === 'cockpit' || rawView === 'journal') return rawView;
+  if (rawView === 'cockpit' || rawView === 'journal' || rawView === 'etf') return rawView;
   return 'macro';
 }
 
-export function createStrategyHubController({ api, onChange = () => {} } = {}) {
+export function createStrategyHubController({ api, onChange = () => {}, onNavigate = null } = {}) {
   const state = {
     activeView: 'macro',
     loading: false,
@@ -56,7 +58,13 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
     macroTiming: [],
     gsStyleRotation: [],
     gsIndustryEtfRotation: [],
-    loaded: { macro: false, cockpit: false, journal: false },
+    etfUniverse: null,
+    etfLoading: false,
+    etfRunning: false,
+    etfError: '',
+    etfResult: null,
+    etfInitialDraft: null,
+    loaded: { macro: false, cockpit: false, journal: false, etf: false },
   };
 
   let generation = 0;
@@ -64,6 +72,7 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
   let factorsSeq = 0;
   let industriesSeq = 0;
   let vetoesSeq = 0;
+  let etfSeq = 0;
 
   async function safeTool(tool, args, { scope = 'market', refresh = false } = {}) {
     try {
@@ -219,6 +228,76 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
     state.loading = false;
     state.loaded.journal = true;
     onChange();
+  }
+
+  async function loadEtf({ refresh = false } = {}) {
+    const ticket = ++generation;
+    const seq = ++etfSeq;
+    state.etfLoading = true;
+    state.etfError = '';
+    onChange();
+
+    const needsOverview = refresh || !state.overview || state.overviewProfile !== state.profile;
+    const needsMultiAsset = refresh || !state.macroMultiAsset.length;
+    const fetchUniverse = async () => {
+      if (typeof api.pitCockpitEtfUniverse !== 'function') return null;
+      try {
+        return await api.pitCockpitEtfUniverse({ limit: 200 });
+      } catch (err) {
+        if (seq === etfSeq) state.etfError = err?.message || 'ETF 资产目录读取失败';
+        safeLog('strategy_hub_etf_universe_failed', { status: err?.code || 'failed' });
+        return null;
+      }
+    };
+
+    const [universe] = await Promise.all([
+      fetchUniverse(),
+      needsOverview ? fetchOverview(state.profile, ticket) : Promise.resolve(),
+      needsMultiAsset
+        ? safeTool('get_macro_allocation_signals', { view: 'multi_asset' }, { scope: 'market', refresh }).then((r) => {
+            if (ticket === generation && r.ok && r.rows.length) {
+              state.macroMultiAsset = r.rows;
+            }
+          })
+        : Promise.resolve(),
+    ]);
+
+    if (ticket !== generation || seq !== etfSeq) return;
+    if (universe !== null) state.etfUniverse = universe;
+    state.etfLoading = false;
+    state.loaded.etf = true;
+    onChange();
+  }
+
+  async function runEtfBacktest(payload) {
+    if (typeof api.pitCockpitEtfBacktest !== 'function') return null;
+    state.etfRunning = true;
+    state.etfError = '';
+    onChange();
+    try {
+      const res = await api.pitCockpitEtfBacktest(payload);
+      state.etfResult = res;
+      return res;
+    } catch (err) {
+      state.etfError = err?.message || 'ETF 组合回测计算失败';
+      safeLog('strategy_hub_etf_backtest_failed', { status: err?.code || 'failed' });
+      throw err;
+    } finally {
+      state.etfRunning = false;
+      onChange();
+    }
+  }
+
+  function sendToEtfSim(draft) {
+    if (draft && typeof draft === 'object') {
+      state.etfInitialDraft = { ...draft, _ts: Date.now() };
+    }
+    onChange();
+    if (typeof onNavigate === 'function') {
+      onNavigate('#/simulation/etf');
+    } else if (globalThis.location) {
+      globalThis.location.hash = '#/simulation/etf';
+    }
   }
 
   async function setProfile(profile) {
@@ -423,6 +502,11 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
       else onChange();
       return;
     }
+    if (view === 'etf') {
+      if (refresh || !state.loaded.etf) await loadEtf({ refresh });
+      else onChange();
+      return;
+    }
     if (refresh || !state.loaded.macro) await loadMacro({ refresh });
     else onChange();
   }
@@ -431,6 +515,7 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
     generation += 1;
     state.loading = false;
     state.macroLoading = false;
+    state.etfLoading = false;
   }
 
   return {
@@ -445,6 +530,9 @@ export function createStrategyHubController({ api, onChange = () => {} } = {}) {
     createJournal,
     updateJournal,
     deleteJournal,
+    loadEtf,
+    runEtfBacktest,
+    sendToEtfSim,
   };
 }
 
@@ -453,12 +541,14 @@ export function createStrategyHubAdapter({
   getState,
   render,
   onOpenAsset,
+  onNavigate,
 } = {}) {
   const hub = createStrategyHubController({
     api,
     onChange: () => {
       if (isStrategyHubRoute(getState?.().route)) render?.();
     },
+    onNavigate,
   });
 
   const callbacks = Object.freeze({
@@ -471,6 +561,9 @@ export function createStrategyHubAdapter({
     onUpdateJournal: (entryId, payload) => hub.updateJournal(entryId, payload),
     onDeleteJournal: (entryId) => hub.deleteJournal(entryId),
     onVetoCheck: (symbol) => hub.vetoCheck(symbol),
+    onSendToEtfSim: (draft) => { hub.sendToEtfSim(draft); },
+    onRunEtfBacktest: (payload) => hub.runEtfBacktest(payload),
+    onRefreshEtfUniverse: () => { void hub.loadEtf({ refresh: true }); },
     onOpenAsset,
   });
 
@@ -493,6 +586,7 @@ export function createStrategyHubAdapter({
       onProfileChange: callbacks.onProfileChange,
       onRefresh: callbacks.onRefresh,
       onOpenAsset: callbacks.onOpenAsset,
+      onSendToEtfSim: callbacks.onSendToEtfSim,
     };
   }
 
@@ -539,10 +633,27 @@ export function createStrategyHubAdapter({
     };
   }
 
+  function buildEtfModel() {
+    return {
+      loading: hub.state.etfLoading,
+      running: hub.state.etfRunning,
+      error: hub.state.etfError,
+      universe: hub.state.etfUniverse,
+      result: hub.state.etfResult,
+      overview: hub.state.overview,
+      macroMultiAsset: hub.state.macroMultiAsset,
+      initialDraft: hub.state.etfInitialDraft,
+      onRunBacktest: callbacks.onRunEtfBacktest,
+      onRefreshUniverse: callbacks.onRefreshEtfUniverse,
+      onOpenAsset: callbacks.onOpenAsset,
+    };
+  }
+
   function buildModel(route = {}) {
     const view = resolveStrategyView(route?.simulationView || hub.state.activeView);
     if (view === 'cockpit') return buildFrameworksModel();
     if (view === 'journal') return buildJournalModel();
+    if (view === 'etf') return buildEtfModel();
     return buildMacroModel();
   }
 
@@ -550,6 +661,7 @@ export function createStrategyHubAdapter({
     buildMacroModel,
     buildFrameworksModel,
     buildJournalModel,
+    buildEtfModel,
     buildModel,
   });
 }

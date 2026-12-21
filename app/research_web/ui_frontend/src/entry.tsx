@@ -56,6 +56,13 @@ export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpit
 export { StrategyMacroWorkspace, type StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';
 export { StrategyFrameworksWorkspace, type StrategyFrameworksWorkspaceProps } from './StrategyFrameworksWorkspace';
 export { StrategyJournalWorkspace, type StrategyJournalWorkspaceProps } from './StrategyJournalWorkspace';
+export {
+  StrategyEtfSimWorkspace,
+  type StrategyEtfSimWorkspaceProps,
+  type StrategyEtfSimDraft,
+  type StrategyEtfSimHoldingDraft,
+  type StrategyEtfSimRunPayload,
+} from './StrategyEtfSimWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
 export { AssetChartTerminal } from './AssetChartTerminal';
 export type { AssetChartTerminalProps } from './AssetChartTerminal';

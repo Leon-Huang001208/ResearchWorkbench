@@ -43,11 +43,11 @@ test('strategy route selects its navigation and leaves simulation siblings indep
   assert.equal(isDataWorkspaceRoute(route), false);
   assert.deepEqual(secondaryEntries(route).filter(row => row.active).map(row => row.href), ['#/simulation/strategies']);
   assert.equal(parseRoute('#/simulation/events').simulationView, 'events');
-  assert.equal(isDataWorkspaceRoute(parseRoute('#/simulation/etf')), true);
+  assert.equal(isDataWorkspaceRoute(parseRoute('#/simulation/etf-legacy')), true);
 });
 
 test('research workspace visits the correct controller and leaves ETF requests to its page', async () => {
-  let route = parseRoute('#/simulation/etf');
+  let route = parseRoute('#/simulation/etf-legacy');
   const reads = [];
   const workspace = createEventResearchWorkspace({
     getRoute: () => route,

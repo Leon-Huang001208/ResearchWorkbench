@@ -9514,7 +9514,7 @@ export function SettingsWorkbench({
                         {
                           title: '旧版 ETF 模拟（工程 JSON）',
                           desc: '仅接受手工上传工程验证 JSON 的旧版 ETF 纸面模拟工具，保留历史运行回看。',
-                          href: '#/simulation/etf',
+                          href: '#/simulation/etf-legacy',
                         },
                         {
                           title: '旧版策略验证（卖点规则 ZIP）',

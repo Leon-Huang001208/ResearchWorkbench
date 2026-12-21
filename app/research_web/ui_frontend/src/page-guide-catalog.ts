@@ -355,16 +355,28 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'simulation-etf': {
     id: 'simulation-etf',
     module: '策略',
-    title: 'ETF 模拟与策略回测',
-    tagline: '面向 ETF 组合与量化轮动策略的模拟验证台，透明评估收益、回撤、夏普与调仓明细。',
+    title: 'ETF 组合模拟',
+    tagline: '直连本地 WorkDisk PIT 研究湖 1,750+ 只 ETF 与国债/黄金/现金日线，一键回测配置权重、再平衡与六大危机压力测试。',
     modules: [
-      { name: '策略参数与组合配置', summary: '自定义标的池、调仓频率、权重方案与风控约束，快速构建实验方案。' },
-      { name: '净值曲线与绩效指标', summary: '直观对比策略净值与基准走势，量化年化收益、最大回撤、胜率与波动率。' },
-      { name: '调仓与持仓明细', summary: '逐期查看历史调仓记录与仓位变化，核验策略真实可执行性。' },
+      { name: '快捷配置预设与成分构建', summary: '支持 2–8 只 ETF 自由组合或一键带入 PIT 股债金现风险预算与国盛多资产权重，自动标示 NAV 总回报与原始价格层级。' },
+      { name: '净值回撤曲线与年度对比', summary: '按严格内连接对齐样本起点（绝不前向填充），同屏展示组合 vs 基准净值、最大回撤及分年度超额收益。' },
+      { name: '六大危机压力测试与方案对比', summary: '内置 2015/2018/2020/2022/2024/2025 六大危机窗口检验，并支持本地保存最多 3 套方案并排对照。' },
     ],
     steps: [
-      '选择或配置 ETF 标的池与回测区间，设定调仓规则后启动模拟。',
-      '先看最大回撤与超额收益稳定性，再逐笔复核调仓记录排查过拟合。',
+      '点选顶部快捷预设，或在「宏观与配置」点击「带入 ETF 组合模拟 →」直接载入目标权重。',
+      '设定观察窗口、再平衡频率、基准与交易摩擦后运行回测，重点核查数据诚实提示、回撤修复天数与危机窗口表现。',
+    ],
+  },
+  'simulation-etf-legacy': {
+    id: 'simulation-etf-legacy',
+    module: '策略',
+    title: '旧版 ETF 模拟（工程 JSON）',
+    tagline: '仅接受手工上传工程验证 JSON 的旧版纸面回测工具，已收纳至设置历史归档。',
+    modules: [
+      { name: '历史工程回测回看', summary: '保留既有 `/api/research/portfolio-decisions/*` 历史运行记录、委托与对账明细。' },
+    ],
+    steps: [
+      '如需基于 PIT 湖真实日线进行组合回测，请前往现役「策略 → ETF 组合模拟」。',
     ],
   },
   'simulation-strategies': {
@@ -622,6 +634,7 @@ export function resolvePageGuide(
     if (path === 'simulation' || path === 'simulation/macro') return PAGE_GUIDE_CATALOG['simulation-macro'];
     if (path === 'simulation/cockpit') return PAGE_GUIDE_CATALOG['simulation-cockpit'];
     if (path === 'simulation/journal') return PAGE_GUIDE_CATALOG['simulation-journal'];
+    if (path === 'simulation/etf-legacy') return PAGE_GUIDE_CATALOG['simulation-etf-legacy'];
     if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
     if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
     if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];

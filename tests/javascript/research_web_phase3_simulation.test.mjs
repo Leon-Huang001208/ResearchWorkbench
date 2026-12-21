@@ -137,8 +137,8 @@ test('simulationWorkspaceModel prevents cross-framework snapshot leaks during ro
   }
 });
 
-test('simulationWorkspaceModel maps #/simulation and #/simulation/etf exclusively to etf-paper', () => {
-  for (const hash of ['#/simulation', '#/simulation/etf', '#/workbench/etf-paper']) {
+test('simulationWorkspaceModel maps #/simulation/etf-legacy and #/workbench/etf-paper exclusively to etf-paper', () => {
+  for (const hash of ['#/simulation/etf-legacy', '#/workbench/etf-paper']) {
     const model = simulationWorkspaceModel({
       route: parseRoute(hash),
       etfState: {

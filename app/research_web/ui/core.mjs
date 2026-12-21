@@ -133,12 +133,12 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
       route.simulationView = 'macro';
     }
-    route.section = route.simulationView === 'etf' ? 'etf-paper' : (route.simulationView || 'macro');
+    route.section = route.simulationView === 'etf-legacy' ? 'etf-paper' : (route.simulationView || 'macro');
   }
   if (page === 'frameworks') {
     const seg = (sectionSegment || '').trim();
@@ -221,7 +221,7 @@ export function legacyRouteTarget(hash = '') {
     const route = parseRoute(hash);
     const params = new URLSearchParams(String(hash).split('?')[1] || '');
     params.delete('section');
-    const targets = { assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf', hot: '#/intel/hot' };
+    const targets = { assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot' };
     const kind = Object.keys(searchSections).find(key => searchSections[key] === route.section);
     if (kind) {
       params.delete('kind');
@@ -235,7 +235,7 @@ export function legacyRouteTarget(hash = '') {
 }
 
 export function isDataWorkspaceRoute(route) {
-  return ['assets', 'workbench'].includes(route?.page) || (route?.page === 'simulation' && (!route.simulationView || route.simulationView === 'etf')) || (route?.page === 'intel' && route?.intelTab === 'search');
+  return ['assets', 'workbench'].includes(route?.page) || (route?.page === 'simulation' && (!route.simulationView || route.simulationView === 'etf-legacy')) || (route?.page === 'intel' && route?.intelTab === 'search');
 }
 export async function prepareClawExampleDraft(controller, prompt, { navigate, currentGeneration }) {
   const pending = navigate();
@@ -529,6 +529,15 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       return request(`/pit-cockpit/vetoes${qs ? `?${qs}` : ''}`, options);
     },
     pitCockpitVetoCheck: (symbol, options = {}) => request(`/pit-cockpit/veto-check?symbol=${segment(symbol)}`, options),
+    pitCockpitEtfUniverse: ({ q = '', category = '', limit = 200 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      if (category) p.set('category', category);
+      if (limit) p.set('limit', String(limit));
+      const qs = p.toString();
+      return request(`/pit-cockpit/etf-universe${qs ? `?${qs}` : ''}`, options);
+    },
+    pitCockpitEtfBacktest: (body, options = {}) => request('/pit-cockpit/etf-backtest', { ...options, method: 'POST', body }),
     pitCockpitJournal: ({ symbol = '', limit = 50 } = {}, options = {}) => {
       const p = new URLSearchParams();
       if (symbol) p.set('symbol', symbol);

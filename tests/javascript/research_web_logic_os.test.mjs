@@ -528,7 +528,7 @@ test('legacyRouteTarget seamlessly redirects legacy framework, dossier, market c
   assert.equal(legacyRouteTarget('#/simulation/journal'), null);
 });
 
-test('navigation realignment sets market=3, logic=3, simulation=3 (default macro) and updates Market/Intel internal links', () => {
+test('navigation realignment sets market=3, logic=3, simulation=4 (default macro) and updates Market/Intel internal links', () => {
   assert.equal(marketTabs.length, 3);
   assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.deepEqual(logicTabs, [
@@ -540,6 +540,7 @@ test('navigation realignment sets market=3, logic=3, simulation=3 (default macro
     ['macro', '宏观与配置', '#/simulation/macro'],
     ['cockpit', '框架与轮动', '#/simulation/cockpit'],
     ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
   ]);
   assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
 
@@ -551,7 +552,7 @@ test('navigation realignment sets market=3, logic=3, simulation=3 (default macro
   assert.deepEqual(logicEntries.filter((x) => x.active).map((x) => x.id), ['entities']);
 
   const simEntries = secondaryEntries(parseRoute('#/simulation/macro'));
-  assert.equal(simEntries.length, 3);
+  assert.equal(simEntries.length, 4);
   assert.deepEqual(simEntries.filter((x) => x.active).map((x) => x.id), ['macro']);
   assert.match(renderModuleSidebar({ route: parseRoute('#/simulation/macro') }), /href="#\/simulation\/macro" aria-current="page">宏观与配置<\/a>/);
 

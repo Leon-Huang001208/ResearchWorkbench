@@ -5536,6 +5536,20 @@
       "prefix": "/api/research/operations"
     },
     {
+      "method": "POST",
+      "path": "/api/research/pit-cockpit/etf-backtest",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/etf-backtest",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/etf-universe",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/etf-universe",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
       "method": "GET",
       "path": "/api/research/pit-cockpit/factors",
       "source": "app/research_web/pit_cockpit_routes.py",

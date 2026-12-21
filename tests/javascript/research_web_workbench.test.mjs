@@ -12,7 +12,7 @@ test('business routes retain backend sections and fall back within their module'
     ['#/assets/unknown', 'assets', 'assets'], ['#/assets/funds/extra', 'assets', 'assets'],
     ['#/intel/search?kind=news', 'intel', 'market'], ['#/intel/search?kind=research', 'intel', 'industry'],
     ['#/intel/search?kind=announcements', 'intel', 'documents'], ['#/intel/search?kind=unknown', 'intel', 'market'],
-    ['#/simulation/etf', 'simulation', 'etf-paper'],
+    ['#/simulation/etf-legacy', 'simulation', 'etf-paper'],
   ];
   for (const [hash, page, section] of cases) {
     const route = parseRoute(hash);
@@ -40,7 +40,7 @@ test('legacy research desk URLs redirect with unrelated parameters and hot ident
   const targets = {
     assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search?kind=news',
     industry: '#/intel/search?kind=research', documents: '#/intel/search?kind=announcements',
-    'etf-paper': '#/simulation/etf', hot: '#/intel/hot',
+    'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot',
   };
   assert.equal(legacyRouteTarget('#/workbench'), '#/assets');
   assert.equal(legacyRouteTarget('#/workbench/'), '#/assets');

@@ -1169,3 +1169,164 @@
 :root[data-motion='reduced'] .rwb-strat-filter-pill {
   transition: none;
 }
+
+/* Phase 2: ETF Portfolio Simulation (`#/simulation/etf`) — 100% design-token compliant */
+.rwb-strat-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-3);
+}
+
+.rwb-strat-holding-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.rwb-strat-holding-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+.rwb-strat-holding-info {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.rwb-strat-holding-weight {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-strat-holding-weight .rwb-strat-input {
+  width: 5.5rem;
+  text-align: right;
+  background: var(--surface);
+}
+
+.rwb-strat-etf-adder {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2-5);
+}
+
+.rwb-strat-etf-results {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-1);
+  border-radius: var(--radius-menu);
+  background: var(--glass-overlay);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-menu-shadow);
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.rwb-strat-etf-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  text-align: left;
+}
+
+.rwb-strat-etf-option:hover,
+.rwb-strat-etf-option:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.rwb-strat-params-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-strat-date-input {
+  width: 9rem;
+}
+
+.rwb-strat-fee-field {
+  width: 6.5rem;
+}
+
+.rwb-strat-plan-input {
+  width: 11rem;
+  height: var(--space-7);
+}
+
+/* Dual-Track NAV + Drawdown Chart */
+.rwb-strat-dual-chart {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-strat-dual-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-strat-swatch-dd {
+  background: var(--color-danger);
+  opacity: 0.6;
+}
+
+.rwb-strat-dual-interactive {
+  position: relative;
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-strat-nav-canvas {
+  width: 100%;
+  height: 9.5rem;
+}
+
+.rwb-strat-dd-canvas {
+  width: 100%;
+  height: 4.5rem;
+}
+
+.rwb-strat-bench-line {
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+
+.rwb-strat-dd-line {
+  stroke: var(--color-danger);
+  stroke-width: 1.25;
+}
+
+.rwb-strat-dd-area {
+  fill: color-mix(in srgb, var(--color-danger) 14%, transparent);
+}

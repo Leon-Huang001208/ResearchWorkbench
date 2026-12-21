@@ -851,24 +851,27 @@ export function strategyWorkspaceModel({
   hubState = null,
   callbacks = {},
 } = {}) {
-  const view = route?.page === 'simulation' && ['macro', 'cockpit', 'journal'].includes(route?.simulationView)
+  const view = route?.page === 'simulation' && ['macro', 'cockpit', 'journal', 'etf'].includes(route?.simulationView)
     ? route.simulationView
     : '';
   if (!view) {
-    return { strategyMacro: null, strategyFrameworks: null, strategyJournal: null };
+    return { strategyMacro: null, strategyFrameworks: null, strategyJournal: null, strategyEtf: null };
   }
   const base = strategyHub
     ? view === 'cockpit'
       ? strategyHub.buildFrameworksModel()
       : view === 'journal'
         ? strategyHub.buildJournalModel()
-        : strategyHub.buildMacroModel()
+        : view === 'etf'
+          ? strategyHub.buildEtfModel()
+          : strategyHub.buildMacroModel()
     : (hubState && typeof hubState === 'object' ? hubState : {});
   const payload = { ...base, ...callbacks };
   return {
     strategyMacro: view === 'macro' ? payload : null,
     strategyFrameworks: view === 'cockpit' ? payload : null,
     strategyJournal: view === 'journal' ? payload : null,
+    strategyEtf: view === 'etf' ? payload : null,
   };
 }
 

@@ -1,10 +1,10 @@
 # Research Workbench Development Map
 
-## 策略模块三席位重构 Phase 1A（2026-12-21）
+## 策略模块四席位重构 Phase 1A/2（2026-12-21）
 
-- 后端只读/加锁增强：`app/research_web/pit_cockpit_routes.py` 扩展 `/overview`（`macro_pit_pulse`/`cne6_style_pulse`/宽基趋势分/空仓比与 Calmar）、`/industries`（申万 3D 轮动象限与 `divergences`）与 `/journal`（单笔风险与 `portfolio_summary`），新增 `/patterns`、`/vetoes`、`/veto-check`；配套 `tests/research_web/test_strategy_workspace_v2.py` 已登记至 `select_ci_pytest_shard.py`（`327 → 328`）、`ci_scope.py` 与 `ci_pytest_weights.json`。
-- 前端三席位与解耦：`app/research_web/ui/strategy-hub.mjs` 独立承载策略三席位状态、`core.mjs`/`shell-bridge.mjs`/`app.mjs`/`workbench.tsx`/`entry.tsx` 完成路由与壳层接线；新增 React 工作区 `StrategyMacroWorkspace.tsx`、`StrategyFrameworksWorkspace.tsx`、`StrategyJournalWorkspace.tsx` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）；`MarketWorkspace.tsx`/`market-hub.mjs` 回归纯市场三视图，`SettingsWorkbench.tsx` 旧版存档收纳 4 条历史策略路由。
-- 文档与回归：同步 `docs/manual/api-reference.json`、`outputs/research-web-architecture/*.html`、`docs/generated/py_file_index.md`、`progress-data.json`/`docs/CHANGELOG.md` 及 `tests/javascript/research_web_{pit_cockpit,module_navigation,market_hub,logic_os,workbench,settings_overlay}.test.mjs`。
+- 后端只读/加锁增强：`app/research_web/pit_cockpit_routes.py` Phase 1A 扩展 `/overview`、`/industries` 与 `/journal` 并新增 `/patterns`、`/vetoes`、`/veto-check`；Phase 2 新增纯只读 `GET /etf-universe`（`bars_daily_raw` + `fund_records_pit` + `bond_daily_raw` 虚拟 `CASH_CN`）与 `POST /etf-backtest`（三层复权总回报、严格内连接对齐、再平衡/费率拖累与 6 大危机压力测试）；配套 `tests/research_web/test_strategy_workspace_v2.py` 已登记至 `select_ci_pytest_shard.py`（`327 → 328`）、`ci_scope.py` 与 `ci_pytest_weights.json`。
+- 前端四席位与解耦：`app/research_web/ui/strategy-hub.mjs` 独立承载策略四席位状态，`core.mjs`/`shell-bridge.mjs`/`simulation-bridge.mjs`/`app.mjs`/`workbench.tsx`/`entry.tsx` 完成路由与壳层接线；新增 React 工作区 `StrategyMacroWorkspace.tsx`（含 PIT/国盛一键带入模拟）、`StrategyFrameworksWorkspace.tsx`、`StrategyJournalWorkspace.tsx`、`StrategyEtfSimWorkspace.tsx` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）；`MarketWorkspace.tsx`/`market-hub.mjs` 回归纯市场三视图，`SettingsWorkbench.tsx` 旧版存档收纳 `#/simulation/etf-legacy` 等 4 条历史策略路由。
+- 文档与回归：同步 `docs/manual/api-reference.json`、`outputs/research-web-architecture/*.html`、`docs/generated/py_file_index.md`、`progress-data.json`/`docs/CHANGELOG.md`、`architecture-map.json`、`readme-review.json` 及 `tests/javascript/research_web_{pit_cockpit,module_navigation,market_hub,logic_os,workbench,settings_overlay,phase3_simulation,phase3_pages,strategy_validation}.test.mjs`。
 
 ## Logic OS Phase 1/2 与全站边界归位（2026-12-21）
 

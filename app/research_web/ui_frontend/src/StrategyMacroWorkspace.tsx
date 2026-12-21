@@ -33,6 +33,10 @@ export interface StrategyMacroWorkspaceProps {
   onProfileChange?: (profile: 'aggressive' | 'balanced') => void;
   onRefresh?: () => void;
   onOpenAsset?: (symbol: string) => void;
+  onSendToEtfSim?: (draft: {
+    name: string;
+    holdings: Array<{ symbol: string; name?: string; weight_pct: number }>;
+  }) => void;
 }
 
 const NOOP = () => {};
@@ -481,6 +485,7 @@ export function StrategyMacroWorkspace({
   onProfileChange = NOOP,
   onRefresh = NOOP,
   onOpenAsset,
+  onSendToEtfSim,
 }: StrategyMacroWorkspaceProps) {
   const [sixSeriesId, setSixSeriesId] = useState<'dr007' | 'money' | 'credit' | 'growth'>('dr007');
   const [pulseSeriesKey, setPulseSeriesKey] = useState<string>('CN_BOND_10Y');
@@ -733,6 +738,88 @@ export function StrategyMacroWorkspace({
       .slice(0, 8);
   }, [gsStyleRotation]);
 
+  const normalizeDraftWeights = (
+    items: Array<{ symbol: string; name?: string; weight_pct: number }>,
+  ) => {
+    const sum = items.reduce((acc, item) => acc + Math.max(0, item.weight_pct), 0);
+    if (sum <= 0) return [];
+    const scaled = items.map((item) => ({
+      ...item,
+      weight_pct: Number(((Math.max(0, item.weight_pct) / sum) * 100).toFixed(1)),
+    }));
+    const roundedSum = scaled.reduce((acc, item) => acc + item.weight_pct, 0);
+    const diff = Number((100 - roundedSum).toFixed(1));
+    if (scaled.length && Math.abs(diff) >= 0.05) {
+      scaled[0].weight_pct = Number(Math.max(0.1, scaled[0].weight_pct + diff).toFixed(1));
+    }
+    return scaled;
+  };
+
+  const handleSendPitBudgetToSim = () => {
+    if (!onSendToEtfSim) return;
+    const raw = [
+      { symbol: '510300.SH', name: '沪深300ETF', weight_pct: toNum(assetBar.equity_pct) ?? 0 },
+      { symbol: '511260.SH', name: '十年国债ETF', weight_pct: toNum(assetBar.bond_pct) ?? 0 },
+      { symbol: '518880.SH', name: '黄金ETF', weight_pct: toNum(assetBar.gold_pct) ?? 0 },
+      { symbol: 'CASH_CN', name: '现金(中债1Y)', weight_pct: toNum(assetBar.cash_pct) ?? 0 },
+    ].filter((item) => item.weight_pct > 0);
+    if (raw.length < 2) return;
+    onSendToEtfSim({
+      name: `PIT ${profile === 'balanced' ? '均衡' : '进攻'}风险预算`,
+      holdings: normalizeDraftWeights(raw),
+    });
+  };
+
+  const handleSendGsMultiToSim = () => {
+    if (!onSendToEtfSim || !multiWeights.length) return;
+    const buckets = new Map<string, { symbol: string; name: string; weight: number }>();
+    const add = (symbol: string, name: string, weight: number) => {
+      if (weight <= 0) return;
+      const prev = buckets.get(symbol);
+      if (prev) prev.weight += weight;
+      else buckets.set(symbol, { symbol, name, weight });
+    };
+    for (const r of multiWeights) {
+      const w = toNum(r.weight);
+      if (w === null || w <= 0) continue;
+      const wPct = w <= 1.0001 ? w * 100 : w;
+      const rawCode = String(r.code || r.symbol || '').trim().toUpperCase();
+      if (/^((51|56|58|15)\d{4}\.(SH|SZ)|CASH_CN)$/.test(rawCode)) {
+        add(rawCode, String(r.display_name || rawCode), wPct);
+        continue;
+      }
+      const text = `${r.entity_key || ''} ${r.display_name || ''} ${r.category || ''}`.toLowerCase();
+      if (/恒生科技|hstech/.test(text)) add('513180.SH', '恒生科技指数ETF', wPct);
+      else if (/港股|恒生|hsi/.test(text)) add('159920.SZ', '恒生ETF', wPct);
+      else if (/纳指|纳斯达克|nasdaq/.test(text)) add('513100.SH', '纳指ETF', wPct);
+      else if (/标普|美股|spx|us/.test(text)) add('513500.SH', '标普500ETF', wPct);
+      else if (/日经|日股|nikkei/.test(text)) add('513520.SH', '日经ETF', wPct);
+      else if (/可转债|转债/.test(text)) add('511380.SH', '可转债ETF', wPct);
+      else if (/30年|超长债/.test(text)) add('511090.SH', '30年国债ETF', wPct);
+      else if (/国债|长债|固收|利率债|bond/.test(text)) add('511260.SH', '十年国债ETF', wPct);
+      else if (/黄金|gold|xau/.test(text)) add('518880.SH', '黄金ETF', wPct);
+      else if (/商品|能源|原油|有色|commodity/.test(text)) add('159981.SZ', '能源化工ETF', wPct);
+      else if (/现金|货基|短债|cash|短融/.test(text)) add('CASH_CN', '现金(中债1Y)', wPct);
+      else if (/红利|高股息|dividend/.test(text)) add('510880.SH', '红利ETF', wPct);
+      else if (/中证1000|小盘/.test(text)) add('512100.SH', '中证1000ETF', wPct);
+      else if (/中证500|中盘/.test(text)) add('510500.SH', '中证500ETF', wPct);
+      else if (/创业板|成长/.test(text)) add('159915.SZ', '创业板ETF', wPct);
+      else add('510300.SH', '沪深300ETF', wPct);
+    }
+    const sorted = [...buckets.values()].sort((a, b) => b.weight - a.weight).slice(0, 8);
+    if (sorted.length < 2) return;
+    onSendToEtfSim({
+      name: '国盛多资产权重配置',
+      holdings: normalizeDraftWeights(
+        sorted.map((item) => ({
+          symbol: item.symbol,
+          name: item.name,
+          weight_pct: item.weight,
+        })),
+      ),
+    });
+  };
+
   return (
     <div className="rwb-strat-root" data-strategy-macro-workspace="true">
       <header className="rwb-strat-header rwb-sticky-page-head">
@@ -795,11 +882,18 @@ export function StrategyMacroWorkspace({
                     : '本地 WorkDisk PIT 研究湖状态'
                 }
                 actions={
-                  marketState.hysteresis_confirm_days != null ? (
-                    <Badge tone="neutral" size="sm">
-                      滞回确认 <span className="rwb-strat-num">{marketState.hysteresis_confirm_days}D</span>
-                    </Badge>
-                  ) : null
+                  <div className="rwb-strat-toolbar-group">
+                    {marketState.hysteresis_confirm_days != null ? (
+                      <Badge tone="neutral" size="sm">
+                        滞回确认 <span className="rwb-strat-num">{marketState.hysteresis_confirm_days}D</span>
+                      </Badge>
+                    ) : null}
+                    {onSendToEtfSim && pitAvailable ? (
+                      <Button size="sm" variant="ghost" onClick={handleSendPitBudgetToSim}>
+                        带入 ETF 组合模拟 →
+                      </Button>
+                    ) : null}
+                  </div>
                 }
               >
                 {pitAvailable ? (
@@ -1154,6 +1248,13 @@ export function StrategyMacroWorkspace({
                     : macroLoading
                       ? '同步中…'
                       : '国盛多资产权重模型'
+                }
+                actions={
+                  onSendToEtfSim && multiWeights.length > 0 ? (
+                    <Button size="sm" variant="ghost" onClick={handleSendGsMultiToSim}>
+                      带入 ETF 组合模拟 →
+                    </Button>
+                  ) : null
                 }
               >
                 {multiStrategies.length > 0 ? (

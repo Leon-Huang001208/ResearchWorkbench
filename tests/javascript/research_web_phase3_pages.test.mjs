@@ -600,7 +600,7 @@ test('Phase 3 routing covers all Domain 1-4 routes and legacy redirects', () => 
   assert.equal(parseRoute('#/aihot/daily').aihotTab, 'daily');
   assert.equal(parseRoute('#/frameworks').page, 'frameworks');
   assert.equal(parseRoute('#/frameworks/gold').frameworkSlug, 'gold');
-  assert.equal(parseRoute('#/simulation/etf').section, 'etf-paper');
+  assert.equal(parseRoute('#/simulation/etf-legacy').section, 'etf-paper');
   assert.equal(parseRoute('#/simulation/strategies').simulationView, 'strategies');
   assert.equal(parseRoute('#/simulation/events').simulationView, 'events');
   assert.equal(parseRoute('#/simulation/scores').simulationView, 'scores');
@@ -1049,7 +1049,7 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
     assert.equal(container.querySelector('iframe[data-native-framework]'), iframeBefore);
 
     for (const [hash, selector] of [
-      ['#/simulation/etf', '[data-etf-workspace]'],
+      ['#/simulation/etf-legacy', '[data-etf-workspace]'],
       ['#/simulation/strategies', '[data-strategy-validation]'],
       ['#/simulation/events', '[data-event-lab]'],
       ['#/simulation/scores', '[data-event-score]'],

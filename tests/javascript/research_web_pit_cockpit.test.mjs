@@ -473,7 +473,7 @@ async function flushReact() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* API methods with userAction guards', async () => {
+test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* API methods with userAction guards', async () => {
   assert.deepEqual(parseRoute('#/market?view=cockpit'), {
     page: 'market',
     sessionId: null,
@@ -482,9 +482,13 @@ test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* A
   });
   assert.equal(parseRoute('#/simulation').simulationView, 'macro');
   assert.equal(parseRoute('#/simulation/journal').simulationView, 'journal');
+  assert.equal(parseRoute('#/simulation/etf').simulationView, 'etf');
+  assert.equal(parseRoute('#/simulation/etf-legacy').simulationView, 'etf-legacy');
+  assert.equal(parseRoute('#/simulation/etf-legacy').section, 'etf-paper');
   assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
+  assert.equal(legacyRouteTarget('#/workbench/etf-paper'), '#/simulation/etf-legacy');
 
   const calls = [];
   const api = createAPI({
@@ -502,6 +506,8 @@ test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* A
     'pitCockpitIndustries',
     'pitCockpitVetoes',
     'pitCockpitVetoCheck',
+    'pitCockpitEtfUniverse',
+    'pitCockpitEtfBacktest',
     'pitCockpitJournal',
     'pitCockpitCreateJournal',
     'pitCockpitUpdateJournal',
@@ -516,12 +522,14 @@ test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* A
   await api.pitCockpitIndustries({ sort_by: 'ret_5d', limit: 31 });
   await api.pitCockpitVetoes({ q: 'ST', reason: 'st_flag', limit: 50, offset: 10 });
   await api.pitCockpitVetoCheck('600519.SH');
+  await api.pitCockpitEtfUniverse({ q: '510300', category: 'etf', limit: 100 });
+  await api.pitCockpitEtfBacktest({ holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }], rebalance_freq: 'quarterly', benchmark: '000300.SH', fee_bps: 5 });
   await api.pitCockpitJournal({ symbol: '600519.SH', limit: 20 });
   await api.pitCockpitCreateJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12' });
   await api.pitCockpitUpdateJournal('tdj_1', { stop_loss_price: 1450 });
   await api.pitCockpitDeleteJournal('tdj_1');
 
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 12);
   assert.equal(calls[0].url, '/api/research/pit-cockpit/overview?profile=balanced');
   assert.equal(calls[0].options.method, 'GET');
 
@@ -537,28 +545,32 @@ test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* A
   assert.equal(calls[3].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
   assert.equal(calls[4].url, '/api/research/pit-cockpit/vetoes?q=ST&reason=st_flag&limit=50&offset=10');
   assert.equal(calls[5].url, '/api/research/pit-cockpit/veto-check?symbol=600519.SH');
-  assert.equal(calls[6].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
-
-  assert.equal(calls[7].url, '/api/research/pit-cockpit/journal');
+  assert.equal(calls[6].url, '/api/research/pit-cockpit/etf-universe?q=510300&category=etf&limit=100');
+  assert.equal(calls[7].url, '/api/research/pit-cockpit/etf-backtest');
   assert.equal(calls[7].options.method, 'POST');
-  assert.equal(calls[7].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[8].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
 
-  assert.equal(calls[8].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[8].options.method, 'PATCH');
-  assert.equal(calls[8].options.headers['X-Research-User-Action'], '?1');
-
-  assert.equal(calls[9].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[9].options.method, 'DELETE');
+  assert.equal(calls[9].url, '/api/research/pit-cockpit/journal');
+  assert.equal(calls[9].options.method, 'POST');
   assert.equal(calls[9].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[10].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[10].options.method, 'PATCH');
+  assert.equal(calls[10].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[11].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[11].options.method, 'DELETE');
+  assert.equal(calls[11].options.headers['X-Research-User-Action'], '?1');
 });
 
-test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 3 seats and keep 3-item marketTabs intact', () => {
+test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 4 seats and keep 3-item marketTabs intact', () => {
   assert.equal(marketTabs.length, 3);
   assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
   assert.deepEqual(simulationTabs, [
     ['macro', '宏观与配置', '#/simulation/macro'],
     ['cockpit', '框架与轮动', '#/simulation/cockpit'],
     ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
   ]);
 
   const regularEntries = secondaryEntries(parseRoute('#/market'));
@@ -567,7 +579,7 @@ test('navigation-catalog.mjs and module-navigation.mjs structure simulation into
 
   const cockpitRoute = parseRoute('#/simulation/cockpit');
   const cockpitEntries = secondaryEntries(cockpitRoute);
-  assert.equal(cockpitEntries.length, 3);
+  assert.equal(cockpitEntries.length, 4);
   assert.deepEqual(
     cockpitEntries.filter((x) => x.active).map((x) => x.id),
     ['cockpit'],
@@ -576,7 +588,7 @@ test('navigation-catalog.mjs and module-navigation.mjs structure simulation into
   assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">框架与轮动<\/a>/);
 });
 
-test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, GS fallback, filters, veto check, and journal CRUD', async () => {
+test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal/etf loads, GS fallback, filters, veto check, backtest, and journal CRUD', async () => {
   assert.deepEqual(MARKET_COCKPIT_VIEW, {
     id: 'cockpit',
     label: '框架与轮动',
@@ -584,14 +596,16 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, 
   });
   assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.equal(resolveHubView('cockpit'), 'dashboard');
-  assert.equal(STRATEGY_HUB_VIEWS.length, 3);
+  assert.equal(STRATEGY_HUB_VIEWS.length, 4);
   assert.equal(resolveStrategyView('cockpit'), 'cockpit');
   assert.equal(resolveStrategyView('journal'), 'journal');
+  assert.equal(resolveStrategyView('etf'), 'etf');
   assert.equal(resolveStrategyView('unknown'), 'macro');
   assert.equal(isStrategyHubRoute(parseRoute('#/simulation/macro')), true);
   assert.equal(isStrategyHubRoute(parseRoute('#/simulation/cockpit')), true);
   assert.equal(isStrategyHubRoute(parseRoute('#/simulation/journal')), true);
-  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf')), false);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf-legacy')), false);
 
   const apiLog = [];
   let journalEntries = [];
@@ -643,6 +657,14 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, 
       apiLog.push(['veto_check', symbol]);
       return { available: true, symbol, is_vetoed: false, veto_reasons: [], latest_close: 1500 };
     },
+    async pitCockpitEtfUniverse(params) {
+      apiLog.push(['etf_universe', params]);
+      return { available: true, total: 2, items: [{ symbol: '510300.SH', name: '沪深300ETF', return_tier: 'nav_tr' }, { symbol: '511260.SH', name: '十年国债ETF', return_tier: 'nav_tr' }] };
+    },
+    async pitCockpitEtfBacktest(payload) {
+      apiLog.push(['etf_backtest', payload]);
+      return { available: true, effective_start_date: '2021-01-04', effective_end_date: '2026-12-21', metrics: { cagr_pct: 6.8, sharpe: 0.92, max_drawdown_pct: -11.4 }, curve: [], annual_returns: [], holding_contributions: [], stress_windows: [] };
+    },
     async pitCockpitJournal() {
       apiLog.push(['journal_list']);
       return { available: true, entries: [...journalEntries], stats: { total_decisions: journalEntries.length, open_count: journalEntries.length, closed_count: 0, discipline_violation_count: 0, veto_violation_count: 0, framework_red_violation_count: 0 } };
@@ -668,11 +690,13 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, 
   let renders = 0;
   let currentRoute = parseRoute('#/simulation/macro');
   const openedAssets = [];
+  const navigated = [];
   const adapter = createStrategyHubAdapter({
     api,
     getState: () => ({ route: currentRoute }),
     render: () => { renders += 1; },
     onOpenAsset: (sym) => openedAssets.push(sym),
+    onNavigate: (hash) => navigated.push(hash),
   });
 
   // 1. Macro seat load + silent GS fallback
@@ -730,8 +754,35 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, 
   assert.ok(macroSlots.strategyMacro);
   assert.equal(macroSlots.strategyFrameworks, null);
   assert.equal(macroSlots.strategyJournal, null);
+  assert.equal(macroSlots.strategyEtf, null);
   macroSlots.strategyMacro.onOpenAsset('600519.SH');
   assert.deepEqual(openedAssets, ['600519.SH']);
+
+  // Macro -> ETF Simulation handoff
+  macroSlots.strategyMacro.onSendToEtfSim({
+    name: 'PIT 当前配置',
+    holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }],
+  });
+  assert.deepEqual(navigated, ['#/simulation/etf']);
+  assert.equal(adapter.state.etfInitialDraft.name, 'PIT 当前配置');
+
+  // 4. ETF Simulation seat load + backtest
+  currentRoute = parseRoute('#/simulation/etf');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.etf, true);
+  assert.equal(adapter.state.etfUniverse.total, 2);
+
+  const etfSlots = strategyWorkspaceModel({ route: currentRoute, strategyHub: adapter });
+  assert.ok(etfSlots.strategyEtf);
+  assert.equal(etfSlots.strategyEtf.initialDraft.name, 'PIT 当前配置');
+  const btRes = await etfSlots.strategyEtf.onRunBacktest({
+    holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }],
+    rebalance_freq: 'quarterly',
+    benchmark: '000300.SH',
+    fee_bps: 5,
+  });
+  assert.equal(btRes.metrics.cagr_pct, 6.8);
+  assert.equal(adapter.state.etfResult.metrics.sharpe, 0.92);
 
   const fwSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/cockpit'), strategyHub: adapter });
   assert.equal(fwSlots.strategyMacro, null);
@@ -747,7 +798,7 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, 
 test('Settings legacy archive includes 4 retired strategy entries and Intel/MarketWorkspace decouple legacy links/cards', () => {
   const settingsTsx = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
   assert.ok(settingsTsx.includes('旧版策略与实验研究'));
-  assert.ok(settingsTsx.includes("href: '#/simulation/etf'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/etf-legacy'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/strategies'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/events'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/scores'"));
@@ -1094,4 +1145,160 @@ test('strategy-hub setProfile ignores stale out-of-order responses when switchin
   assert.equal(adapter.state.profile, 'aggressive');
   assert.equal(adapter.state.overview.profile, 'aggressive');
   adapter.cancel();
+});
+
+test('StrategyEtfSimWorkspace DOM contract renders stress portfolio_max_dd_pct, formatted warnings, adj_qfq tier, and unavailable banner', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const dom = createMinimalDom();
+  const prevGlobals = {};
+  for (const key of [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'KeyboardEvent', 'MouseEvent', 'FocusEvent',
+    'requestAnimationFrame', 'cancelAnimationFrame',
+  ]) {
+    prevGlobals[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  }
+
+  const container = dom.document.createElement('div');
+  dom.document.body.appendChild(container);
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+  assert.equal(typeof shell.StrategyEtfSimWorkspace, 'function');
+
+  let handle = null;
+  try {
+    handle = shell.mountResearchShell(container, { marker: 'strategy-etf-test' });
+    await flushReact();
+    const runs = [];
+
+    const universe = {
+      available: true,
+      as_of_date: '2026-12-21',
+      total: 1755,
+      items: [
+        { symbol: '510300.SH', name: '沪深300ETF', category: 'core', earliest_date: '2012-05-28', return_tier: 'nav_tr', has_nav_tr: true, warnings: [] },
+        { symbol: '511260.SH', name: '十年国债ETF', category: 'bond', earliest_date: '2017-08-24', return_tier: 'adj_qfq', has_nav_tr: true, warnings: [] },
+        { symbol: '513100.SH', name: '纳指ETF', category: 'overseas', earliest_date: '2013-05-15', return_tier: 'raw_close', has_nav_tr: false, warnings: ['unadjusted_raw_price_only'] },
+        { symbol: 'CASH_CN', name: '现金货币（中债1Y收益）', category: 'cash', earliest_date: '2015-01-04', return_tier: 'cash_1y', has_nav_tr: true, warnings: [] },
+      ],
+    };
+
+    const result = {
+      available: true,
+      effective_start_date: '2017-08-24',
+      effective_end_date: '2026-12-18',
+      trading_days: 2261,
+      limiting_symbol: '511260.SH',
+      missing_dates_dropped: 3,
+      rebalance_freq: 'quarterly',
+      benchmark: '60_40_CN',
+      fee_bps: 5,
+      data_warnings: [
+        '513100.SH:unadjusted_raw_price_only',
+        'window_clamped_to_inception:511260.SH@2017-08-24',
+        'benchmark_60_40_fallback_to_000300',
+      ],
+      metrics: {
+        total_return_pct: 61.55,
+        cagr_pct: 5.28,
+        annualized_vol_pct: 7.51,
+        sharpe: 0.75,
+        calmar: 0.41,
+        max_drawdown_pct: -13.02,
+        max_dd_peak_date: '2026-01-29',
+        max_dd_trough_date: '2026-11-25',
+        max_dd_recovery_days: null,
+        benchmark_total_return_pct: 6.86,
+        benchmark_cagr_pct: 0.71,
+        benchmark_max_drawdown_pct: -45.6,
+        excess_return_pct: 54.69,
+        total_turnover_pct: 81.05,
+        total_fee_drag_pct: 0.08,
+      },
+      curve: [
+        { date: '2017-08-24', portfolio_nav: 1.0, benchmark_nav: 1.0, drawdown_pct: 0.0 },
+        { date: '2026-12-18', portfolio_nav: 1.6155, benchmark_nav: 1.0686, drawdown_pct: -4.2 },
+      ],
+      annual_returns: [
+        { year: '2025', portfolio_pct: 8.4, benchmark_pct: 4.1, excess_pct: 4.3 },
+      ],
+      holding_contributions: [
+        { symbol: '510300.SH', name: '沪深300ETF', weight_pct: 50, total_return_pct: 25.0, contribution_pct: 12.5, return_tier: 'nav_tr', warnings: [] },
+        { symbol: '511260.SH', name: '十年国债ETF', weight_pct: 50, total_return_pct: 18.0, contribution_pct: 9.0, return_tier: 'adj_qfq', warnings: [] },
+      ],
+      stress_windows: [
+        { window_id: '2015_crash', label: '2015 股灾去杠杆', start_date: '2015-06-12', end_date: '2016-01-28', status: 'unavailable_before_inception', limiting_symbol: '511260.SH', portfolio_return_pct: null, portfolio_max_dd_pct: null, benchmark_return_pct: null, excess_return_pct: null },
+        { window_id: '2018_bear', label: '2018 贸易战与去杠杆熊市', start_date: '2018-01-24', end_date: '2019-01-03', status: 'evaluated', limiting_symbol: null, portfolio_return_pct: -8.61, portfolio_max_dd_pct: -9.79, benchmark_return_pct: -32.46, excess_return_pct: 23.85 },
+        { window_id: '2020_covid', label: '2020 疫情流动性冲击', start_date: '2020-01-20', end_date: '2020-03-23', status: 'outside_selected_lookback', limiting_symbol: null, portfolio_return_pct: null, portfolio_max_dd_pct: null, benchmark_return_pct: null, excess_return_pct: null },
+      ],
+    };
+
+    handle.render({
+      children: h(shell.StrategyEtfSimWorkspace, {
+        loading: false,
+        running: false,
+        error: '',
+        universe,
+        result,
+        onRunBacktest: (payload) => { runs.push(payload); },
+      }),
+    });
+    await flushReact();
+
+    const text = container.textContent;
+    assert.match(text, /ETF 组合模拟/);
+    assert.match(text, /1755/);
+    assert.match(text, /复权总回报/);
+    assert.match(text, /-9\.79%/, 'stress window portfolio_max_dd_pct must render');
+    assert.match(text, /早于起始日（受限于 511260\.SH）/);
+    assert.match(text, /超出当前回测窗口/);
+    assert.match(text, /513100\.SH：仅使用原始未复权收盘价/);
+    assert.match(text, /回测起点受限于 511260\.SH 上市日（已对齐至 2017-08-24）/);
+    assert.match(text, /股债 60\/40 基准数据不足，已回退为沪深300/);
+    assert.equal(container.querySelectorAll('.tiny-dot, .status-dot, .pulse-dot').length, 0);
+
+    // Click run button and verify strict payload shape
+    const runBtn = container.querySelector('[data-etf-sim-run]');
+    assert.ok(runBtn);
+    runBtn.click();
+    await flushReact();
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].lookback, '5Y');
+    assert.equal(runs[0].rebalance_freq, 'quarterly');
+    assert.equal(runs[0].benchmark, '000300.SH');
+    assert.equal(runs[0].fee_bps, 5);
+
+    // Render available=false backtest response and verify explicit warning banner
+    handle.render({
+      children: h(shell.StrategyEtfSimWorkspace, {
+        loading: false,
+        running: false,
+        error: '',
+        universe,
+        result: {
+          available: false,
+          reason: 'insufficient_holding_data',
+          missing_symbols: ['599999.SH'],
+          data_warnings: ['599999.SH:missing_bars'],
+        },
+      }),
+    });
+    await flushReact();
+    assert.match(container.textContent, /本次组合回测未能生成结果/);
+    assert.match(container.textContent, /599999\.SH：缺少历史日线数据/);
+  } finally {
+    handle?.dispose();
+    for (const [key, desc] of Object.entries(prevGlobals)) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  }
 });
