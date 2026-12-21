@@ -2265,8 +2265,10 @@ def test_live_portfolio_card_v6_mobile_polish_and_playbook():
         "↳" in raw and "今日反弹 +2.0% 修复" in raw and "距最近止损 1420 仍有 +6.8% 安全垫" in raw
     )
     assert "二、尾盘风控与仓位纪律" in raw
-    assert "**止损**" in raw and "**仓位**" in raw and "**扫雷**" in raw
+    assert "**操作**" in raw and "**仓位**" in raw and "**扫雷**" in raw
+    assert "跌破 **1420** 按纪律止损，反弹突破成本 **1542** 可上移止损至保本位" in raw
+    assert "建议单票控在 **20%** 以内" in raw
+    assert "近45日~未来14日无解禁、质押爆仓及业绩变脸雷" in raw
     assert "权益超配 +63.2%" not in raw
-    assert "未录总资金（等权追踪）" in raw
     assert "持仓风控 12-21 01:02 · 1 只在持 · 仅供参考" in raw
     assert "刷新持仓" in raw and "自选雷达" in raw and "午盘快报" in raw

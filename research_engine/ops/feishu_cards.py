@@ -4047,9 +4047,10 @@ def build_journal_list_card(
             return f"{val:.1f}"
         return f"{val:.2f}"
 
-    # Section 1: Open Positions & Stop-Loss Cushion Table (3-col 100/96/104px = 300px mobile-safe)
+    # Section 1: Open Positions & Stop-Loss Cushion Table (3-col 114/84/102px = 300px mobile-safe)
     rows: list[dict[str, Any]] = []
     worst_pos: dict[str, Any] | None = None
+    trail_cand: dict[str, Any] | None = None
     for p in open_positions[:10]:
         sym = str(p.get("symbol") or "")
         sym_short = sym.split(".")[0]
@@ -4074,9 +4075,20 @@ def build_journal_list_card(
                 "name": nm,
                 "cush": cush_v,
                 "stop": stop_v,
+                "cost": cost_px,
+                "pnl": pnl_v,
                 "vetoed": bool(p.get("is_vetoed")),
                 "breached": bool(p.get("stop_breached") or (cush_v is not None and cush_v <= 0.0)),
             }
+        if (
+            trail_cand is None
+            and pnl_v is not None
+            and pnl_v >= 8.0
+            and cost_px is not None
+            and stop_v is not None
+            and stop_v < cost_px
+        ):
+            trail_cand = {"name": nm, "pnl": pnl_v, "cost": cost_px}
 
         if p.get("is_vetoed"):
             cush_top = "<font color='red'>**排雷否决**</font>"
@@ -4172,46 +4184,81 @@ def build_journal_list_card(
         port_insight = f"持仓{pnl_desc}{day_desc}{cush_desc}"
     elements.append(_insight_md(port_insight))
 
-    # Section 2: Tail-Session Risk & Position Playbook (unified 3-line If-Then grey box)
+    # Section 2: Tail-Session Risk & Position Playbook (dual-trigger If-Then grey box)
     elements.append(_hr())
     elements.append(_section_title("二、尾盘风控与仓位纪律"))
     if has_red:
-        stop_line = "已触及预设硬止损或排雷红线，尾盘按纪律减仓/离场，严禁向下摊平"
+        action_line = "已触及硬止损或排雷红线，14:50 前按纪律减仓离场，严禁向下摊平"
     elif has_amber:
-        stop_line = "存在止损安全垫不足 3% 的持仓，尾盘跌破止损价即执行纪律，不抱侥幸"
+        w_stop_s = _px_compact(worst_pos.get("stop")) if worst_pos else "预设止损位"
+        w_nm = worst_pos["name"] if worst_pos else "预警持仓"
+        action_line = f"盯防 {w_nm} 尾盘承接；若 14:45 后有效跌破 **{w_stop_s}** 即按纪律止损"
+    elif trail_cand is not None:
+        action_line = (
+            f"{trail_cand['name']} 浮盈 {trail_cand['pnl']:+.1f}%，建议尾盘将止损上移至成本 "
+            f"**{_px_compact(trail_cand['cost'])}** 附近锁定利润"
+        )
+    elif (
+        worst_pos
+        and worst_pos.get("stop") is not None
+        and worst_pos.get("cost") is not None
+        and (worst_pos.get("pnl") or 0.0) < 0.0
+    ):
+        action_line = (
+            f"尾盘持有不动；跌破 **{_px_compact(worst_pos['stop'])}** 按纪律止损，"
+            f"反弹突破成本 **{_px_compact(worst_pos['cost'])}** 可上移止损至保本位"
+        )
+    elif worst_pos and worst_pos.get("stop") is not None:
+        action_line = (
+            f"尾盘持有不动；守住 **{_px_compact(worst_pos['stop'])}** 防守线即可，"
+            "勿情绪化频繁调仓"
+        )
     else:
-        cush_hint = f"（最近 {min_cush:+.1f}%）" if min_cush is not None else ""
-        stop_line = f"全部持仓安全垫充裕{cush_hint}，维持预设止损线观察，无需情绪化调仓"
+        action_line = "部分持仓尚未设置硬止损，建议及时补设防守线"
 
     conc_warns = [str(w).strip() for w in (summary.get("concentration_warnings") or []) if w]
-    cap_ref = f"大类权益上限 {cap_val:.0f}%" if cap_val is not None else "大类模型权益上限"
+    cap_bold = f"**{cap_val:.0f}%**" if cap_val is not None else "模型上限"
+    single_cap = min(20, int(cap_val)) if cap_val is not None else 20
     if eq_mode:
-        if len(open_positions) <= 2:
-            pos_line = (
-                f"未录总资金（等权追踪）；参考{cap_ref}，当前持仓较少注意单票集中度与现金缓冲"
-            )
-        else:
-            pos_line = f"未录总资金（等权追踪）；参考{cap_ref}，加减仓严守总仓位与单票上限"
+        pos_line = (
+            f"大类权益上限 {cap_bold}（当前 {len(open_positions)} 只等权追踪，"
+            f"建议单票控在 **{single_cap}%** 以内，留足现金缓冲）"
+        )
     elif mandate_reconcile and mandate_reconcile.get("summary_text"):
         pos_line = str(mandate_reconcile["summary_text"])
     elif conc_warns:
         pos_line = conc_warns[0]
     else:
-        pos_line = f"实盘按市值加权追踪；参考{cap_ref}，未触及集中度红线"
+        pos_line = f"大类权益上限 {cap_bold}（实盘按市值加权追踪，未触及单票集中度红线）"
 
-    high_ev = [e for e in (risk_events or []) if str(e.get("severity") or "").lower() == "high"]
-    if high_ev:
-        ev_names = "、".join(str(e.get("name") or e.get("symbol") or "持仓") for e in high_ev[:2])
-        ev_line = f"<font color='red'>预警</font> {ev_names} 存在未来7日高风险公告事件，请优先核查"
-    elif risk_events:
-        ev_line = f"<font color='orange'>留意</font> 未来7日有 {len(risk_events)} 条持仓相关事件，盘后复核"
+    risk_evs = [
+        e
+        for e in (risk_events or [])
+        if e.get("is_risk") or str(e.get("severity") or "").lower() == "high"
+    ]
+    cat_evs = [e for e in (risk_events or []) if e not in risk_evs]
+    if risk_evs:
+        ev_names = "、".join(
+            f"{e.get('name') or e.get('symbol')}({e.get('event_zh') or '风险'})"
+            for e in risk_evs[:2]
+        )
+        ev_line = f"<font color='red'>预警</font> {ev_names} 触发近期排雷风险，请优先核查公告"
+    elif cat_evs:
+        cat_names = "、".join(
+            f"{e.get('name') or e.get('symbol')}{e.get('event_zh') or '催化'}" for e in cat_evs[:2]
+        )
+        ev_line = (
+            f"<font color='blue'>通过</font> 无解禁/质押/业绩雷；"
+            f"另有 <font color='blue'>{cat_names}</font>"
+        )
     else:
         ev_line = (
-            "<font color='blue'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+            "<font color='blue'>通过</font> "
+            "<font color='grey'>近45日~未来14日无解禁、质押爆仓及业绩变脸雷</font>"
         )
 
     risk_box_lines = [
-        f"<font color='blue'>**止损**</font>  {stop_line}",
+        f"<font color='blue'>**操作**</font>  {action_line}",
         f"<font color='red'>**仓位**</font>  {pos_line}",
         f"<font color='orange'>**扫雷**</font>  {ev_line}",
     ]
