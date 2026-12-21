@@ -953,8 +953,8 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
     container.querySelector('.rwb-mkt-close-btn').click();
     assert.deepEqual(actions, ['tab:timeshare', 'close']);
 
-    // 2. Remaining 4 views
-    for (const view of ['ranking', 'sectors', 'macro', 'cockpit']) {
+    // 2. Remaining 2 Market views (macro & cockpit moved to Strategy workspaces in Phase 1A)
+    for (const view of ['ranking', 'sectors']) {
       wb.paint({
         ...base,
         page: '',
@@ -969,14 +969,11 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
           limitUpRows: [
             { symbol: '600519.SH', name: '贵州茅台', industry: '白酒', price: 1520, change_pct: 10.0, limit_up_days: 1 },
           ],
-          macroMultiAsset: [
-            { entity_key: 'CN_EQ', display_name: 'A股', category: '权益', weight: 0.35, cycle_weight: 0.3, weight_chg_1w: 0.02 },
-          ],
         },
       });
       await flush();
       assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), view);
-      if (view === 'sectors' || view === 'macro') {
+      if (view === 'sectors') {
         const scrollWrap = container.querySelector('.rwb-mkt-table-wrap');
         assert.ok(scrollWrap, `${view} must render .rwb-mkt-table-wrap`);
         assert.equal(scrollWrap.getAttribute('tabindex'), '0');
@@ -987,6 +984,21 @@ test('MarketWorkspace renders all 5 native React views, handles preview drawer a
           assert.equal(th.getAttribute('scope'), 'col');
         }
       }
+    }
+
+    // 3. Decoupled Strategy workspaces mount cleanly on workbench
+    for (const key of ['strategyMacro', 'strategyFrameworks', 'strategyJournal']) {
+      wb.paint({
+        ...base,
+        page: '',
+        [key]: {
+          macroMultiAsset: [
+            { entity_key: 'CN_EQ', display_name: 'A股', category: '权益', weight: 0.35, cycle_weight: 0.3, weight_chg_1w: 0.02 },
+          ],
+        },
+      });
+      await flush();
+      assert.ok(container.querySelector('[data-rwb-react-strategy="1"]'), `${key} must mount under [data-rwb-react-strategy="1"]`);
     }
   } finally {
     env.cleanup();
