@@ -1496,13 +1496,14 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         el for el in (post_card.get("body") or {}).get("elements") or [] if el.get("tag") == "table"
     ]
     assert post_tables and [c["width"] for c in post_tables[0]["columns"]] == [
-        "96px",
-        "80px",
-        "80px",
-        "80px",
+        "116px",
+        "92px",
+        "92px",
     ]
     post_full = json.dumps(post_card, ensure_ascii=False)
     assert "连板" in post_full and "跌停" in post_full
+    assert "盘后复盘 12-18 · PIT 研究湖 · 仅供参考" in post_full
+    assert "近45日~未来14日无解禁、质押爆仓及业绩变脸雷" in post_full
 
     wk_kpi = _find_flow_kpi(
         build_weekly_allocation_card(
@@ -1705,7 +1706,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
     assert len(port_boxes) == 1
     port_box_txt = port_boxes[0]["columns"][0]["elements"][0]["content"]
     assert "盈亏" in port_box_txt and "上限 **37%**" in port_box_txt
-    assert "正常" in port_box_txt and "｜" not in port_box_txt
+    assert "通过" in port_box_txt and "｜" not in port_box_txt
     assert "35%" not in pre_full
 
     # Verify ZERO cockpit web URL button, compact 1-line footer, tag-led news
@@ -2272,3 +2273,134 @@ def test_live_portfolio_card_v6_mobile_polish_and_playbook():
     assert "权益超配 +63.2%" not in raw
     assert "持仓风控 12-21 01:02 · 1 只在持 · 仅供参考" in raw
     assert "刷新持仓" in raw and "自选雷达" in raw and "午盘快报" in raw
+
+
+def test_post_close_card_v6_mobile_polish_and_takeaways():
+    """Verify Card #4 post-close upgrades: 300px 3-col tables, 2-line breadth/emotion box, intuitive style spreads & per-block takeaways."""
+    from research_engine.ops.feishu_cards import (
+        build_daily_post_close_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_daily_post_close_card(
+        {
+            "as_of_date": "2026-12-18",
+            "default_mandate_name": "大类战术",
+            "default_mandate_equity_cap": 37.0,
+            "dual_profiles": {"aggressive": {"equity_pct": 35.0}, "balanced": {"equity_pct": 18.0}},
+            "market_state": {
+                "as_of_date": "2026-12-18",
+                "regime": "range_chop",
+                "trend_score": 36.9,
+                "fan_rotation_speed": 66.0,
+                "volume_expansion_ratio": 1.0,
+                "limit_up_count": 52,
+                "limit_down_count": 34,
+                "consec_limit_up_count": 10,
+                "broken_board_rate": 0.395,
+                "breadth_up_ratio": 0.292,
+                "pct_above_ma20": 0.588,
+                "pct_above_ma60": 0.217,
+                "growth_vs_value_20d": 5.1,
+                "large_vs_small_20d": -7.6,
+                "dividend_vs_micro_20d": -4.6,
+            },
+            "sentiment_cycle": {
+                "available": True,
+                "cycle_phase": "发酵",
+                "max_streak": 3,
+                "streak_leaders": ["国光电器", "汇源通信"],
+                "promotion_rate_pct": 21.3,
+                "broken_board_rate_pct": 39.5,
+                "prev_lu_premium_pct": 1.95,
+            },
+            "cross_asset_perf": [
+                {"name": "上证指数", "close": 3619.74, "pct_chg": 0.10, "ret5_pct": -0.26},
+                {"name": "创业板指", "close": 2338.39, "pct_chg": -1.19, "ret5_pct": 0.92},
+                {"name": "恒生指数", "close": 22006.64, "pct_chg": 0.61, "ret5_pct": -0.99},
+            ],
+            "sw1_top5_1d": [
+                {"name": "交通运输", "ret1_pct": 1.0, "ret5_pct": 0.2},
+                {"name": "石油石化", "ret1_pct": 0.7, "ret5_pct": 1.3},
+                {"name": "煤炭", "ret1_pct": 0.5, "ret5_pct": 1.7},
+            ],
+            "sw1_bottom5_1d": [
+                {"name": "通信", "ret1_pct": -1.7, "ret5_pct": 3.8},
+                {"name": "房地产", "ret1_pct": -1.3, "ret5_pct": -3.5},
+            ],
+            "hot_themes": [
+                {
+                    "theme": "电力",
+                    "limit_up": 4,
+                    "strong_cnt": 9,
+                    "leaders": ["梅雁吉祥", "大连热电"],
+                },
+                {
+                    "theme": "IT服务",
+                    "limit_up": 4,
+                    "strong_cnt": 5,
+                    "leaders": ["思创智联", "捷顺科技"],
+                },
+            ],
+            "capital_flow": {
+                "margin": {
+                    "available": True,
+                    "as_of_date": "2026-12-17",
+                    "balance_bn": 22300.0,
+                    "change_bn": 28.5,
+                },
+                "lhb": {
+                    "available": True,
+                    "as_of_date": "2026-12-18",
+                    "row_count": 83,
+                    "net_buy_total_mn": 1254.0,
+                    "top_net_buy": [
+                        {
+                            "name": "荣联科技",
+                            "net_buy_mn": 364.0,
+                            "pct_chg": 10.0,
+                            "tag": "机构净买",
+                        }
+                    ],
+                    "top_net_sell": [{"name": "冰轮环境", "net_buy_mn": -258.0}],
+                },
+                "etf_flow": {
+                    "available": True,
+                    "top_inflow": [{"name": "沪深300ETF", "vol_ratio": 2.1, "amount_yi": 147.0}],
+                    "top_outflow": [{"name": "中证500ETF", "vol_ratio": 6.7, "amount_yi": 34.0}],
+                },
+            },
+            "strategy_candidates": [
+                {
+                    "symbol": "601766.SH",
+                    "name": "中国中车",
+                    "strategy_tag": "低波价值红利",
+                    "close": 6.83,
+                    "ret20_pct": 1.0,
+                    "sector": "机械设备",
+                    "pe_ttm": 15.0,
+                    "ref_stop_loss": 6.28,
+                    "rr_ratio": 2.3,
+                }
+            ],
+            "portfolio_check": {"positions": []},
+            "personal_risk_events": [],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "indigo"
+    els = (card.get("body") or {}).get("elements") or []
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 4
+    # Every table strictly 3 cols summing to 300px (all >= 80px)
+    for tbl in tables:
+        widths = [int(str(c["width"]).replace("px", "")) for c in tbl["columns"]]
+        assert len(widths) == 3 and sum(widths) == 300 and all(w >= 80 for w in widths)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "**广度**" in raw and "**短线**" in raw
+    assert "成长跑赢价值" in raw and "小盘跑赢大盘" in raw and "微盘跑赢红利" in raw
+    assert "(-7.6%)" not in raw and "(-4.6%)" not in raw
+    assert "进攻参考" not in raw and "均衡参考" not in raw
+    assert raw.count("↳") >= 5
+    assert "盘后复盘 12-18 · PIT 研究湖 · 仅供参考" in raw

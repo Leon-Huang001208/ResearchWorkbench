@@ -602,6 +602,58 @@ def _analyze_sector_rotation(
     }
 
 
+def _analyze_hot_themes(hot_themes: list[dict[str, Any]] | None) -> str:
+    """Synthesize a crisp 1-line concentration takeaway under Top 5 hot limit-up themes."""
+    items = [x for x in (hot_themes or [])[:5] if isinstance(x, dict) and x.get("theme")]
+    if not items:
+        return ""
+    top_names = [str(x["theme"]) for x in items[:2]]
+    top_lu = sum(int(x.get("limit_up") or 0) for x in items[:2])
+    total_lu = sum(int(x.get("limit_up") or 0) for x in items)
+    if len(top_names) >= 2:
+        focus = f"涨停主线聚焦{top_names[0]}与{top_names[1]}（前二合计 {top_lu} 板）"
+    else:
+        focus = f"涨停主线聚焦{top_names[0]}（{top_lu} 板）"
+    if top_lu >= 10 and total_lu > 0 and (top_lu / total_lu) >= 0.55:
+        tail = "主线辨识度高，聚焦核心前排"
+    else:
+        tail = "题材热点偏分散，只看前排承接不追后排"
+    return f"{focus}，{tail}"
+
+
+def _analyze_capital_flow(capital_flow: dict[str, Any] | None) -> str:
+    """Synthesize a crisp 1-line capital-flow takeaway (margin + LHB + ETF volume)."""
+    cf = capital_flow or {}
+    margin = cf.get("margin") or {}
+    lhb = cf.get("lhb") or {}
+    etf_flow = cf.get("etf_flow") or {}
+
+    parts: list[str] = []
+    if margin.get("available"):
+        m_chg = _f(margin.get("change_bn"))
+        if m_chg is not None:
+            m_dir = "稳增" if m_chg >= 5.0 else ("回落" if m_chg <= -5.0 else "平稳")
+            parts.append(f"两融{m_dir} {_fmt_yi_smart(m_chg, signed=True)}")
+    if lhb.get("available"):
+        l_net = _f(lhb.get("net_buy_total_mn"))
+        top_buys = lhb.get("top_net_buy") or []
+        inst_cnt = sum(1 for x in top_buys[:5] if "机构" in str(x.get("tag") or ""))
+        if l_net is not None:
+            inst_note = f"（前五含 {inst_cnt} 席机构）" if inst_cnt > 0 else ""
+            l_dir = "净买" if l_net >= 0 else "净卖"
+            parts.append(f"龙虎榜{l_dir} {_fmt_wan_smart(l_net, signed=True)}{inst_note}")
+    if etf_flow.get("available"):
+        in_list = etf_flow.get("top_inflow") or []
+        out_list = etf_flow.get("top_outflow") or []
+        if in_list and not out_list:
+            parts.append("核心宽基ETF放量流入")
+        elif in_list and out_list:
+            parts.append("宽基ETF资金有进有出、调仓分化")
+        elif out_list:
+            parts.append("宽基ETF呈放量流出")
+    return "，".join(parts) if parts else ""
+
+
 def _analyze_strategy_candidates(candidates: list[dict[str, Any]] | None) -> str:
     """Synthesize a crisp 1-line style & risk/reward takeaway under Top 5 strategy candidates."""
     items = [x for x in (candidates or [])[:5] if isinstance(x, dict)]
@@ -1781,12 +1833,13 @@ def _render_sentiment_cycle_strip(sent_cycle: dict[str, Any] | None) -> list[dic
 
 
 def _render_personal_risk_events(events: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Bound personal holding + watchlist risk/catalyst scanner (emoji-free, compact)."""
+    """Bound personal holding + watchlist risk/catalyst scanner (emoji-free, plain-language)."""
     evs = events or []
     if not evs:
         return [
             _md(
-                "<font color='grey'>扫雷</font>  <font color='blue'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+                "<font color='grey'>扫雷</font>  <font color='blue'>通过</font> "
+                "<font color='grey'>近45日~未来14日无解禁、质押爆仓及业绩变脸雷</font>"
             )
         ]
     lines = ["<font color='grey'>扫雷</font>"]
@@ -2248,18 +2301,18 @@ def _render_sector_dual_columns(
 
 
 def _render_hot_themes_table(hot_themes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Native Card 2.0 table for top limit-up / hot themes."""
+    """Native Card 2.0 table for top limit-up / hot themes (300px mobile-safe)."""
     if not hot_themes:
         return [_md("<font color='grey'>当日暂无显著涨停聚集板块。</font>")]
     rows = []
     for item in hot_themes[:5]:
-        leaders = "、".join(item.get("leaders") or []) or "暂无"
+        leaders = "、".join((item.get("leaders") or [])[:2]) or "暂无"
         lu = int(item.get("limit_up") or 0)
         st = int(item.get("strong_cnt") or 0)
         rows.append(
             {
-                "theme": f"**{item['theme']}**",
-                "heat": f"<font color='red'>**{lu} 涨停**</font> / {st} 强股",
+                "theme": f"**{str(item['theme'])[:5]}**",
+                "heat": f"<font color='red'>**{lu}板**</font> / {st}强",
                 "leaders": leaders,
             }
         )
@@ -2271,21 +2324,21 @@ def _render_hot_themes_table(hot_themes: list[dict[str, Any]] | None) -> list[di
                     "display_name": "热门主线",
                     "data_type": "lark_md",
                     "horizontal_align": "left",
-                    "width": "auto",
+                    "width": "84px",
                 },
                 {
                     "name": "heat",
-                    "display_name": "热度结构",
+                    "display_name": "涨停/强股",
                     "data_type": "lark_md",
                     "horizontal_align": "right",
-                    "width": "auto",
+                    "width": "96px",
                 },
                 {
                     "name": "leaders",
-                    "display_name": "领涨龙头（已排雷/剔ST）",
+                    "display_name": "领涨龙头",
                     "data_type": "text",
                     "horizontal_align": "left",
-                    "width": "auto",
+                    "width": "120px",
                 },
             ],
             rows=rows,
@@ -2298,31 +2351,53 @@ def _render_style_rotation_block(
     styles: list[dict[str, Any]] | None,
     ms: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compact style seesaw (Growth/Value, Large/Small, Dividend/Micro) without 3-col iPhone wrap."""
+    """Compact style seesaw with intuitive positive winner spreads + 1-line takeaway."""
     ms = ms or {}
     gvv = _f(ms.get("growth_vs_value_20d"))
     lvs = _f(ms.get("large_vs_small_20d"))
     dvm = _f(ms.get("dividend_vs_micro_20d"))
     els: list[dict[str, Any]] = []
 
-    parts: list[str] = []
+    lines: list[str] = []
+    winners: list[str] = []
     if gvv is not None:
-        g_win = "成长占优" if gvv >= 0 else "价值红利占优"
-        parts.append(f"成长/价值：**{g_win}** ({_fmt_pct_colored(gvv, 1)})")
+        g_lbl = "成长跑赢价值" if gvv >= 0 else "价值跑赢成长"
+        g_clr = "red" if gvv >= 0 else "blue"
+        winners.append("成长" if gvv >= 0 else "价值")
+        lines.append(
+            f"<font color='grey'>成长/价值</font>  **{g_lbl}** <font color='{g_clr}'>**+{abs(gvv):.1f}%**</font>"
+        )
     if lvs is not None:
-        l_win = "大盘蓝筹" if lvs >= 0 else "中小盘"
-        parts.append(f"大盘/小盘：**{l_win}** ({_fmt_pct_colored(lvs, 1)})")
+        l_lbl = "大盘跑赢小盘" if lvs >= 0 else "小盘跑赢大盘"
+        l_clr = "blue" if lvs >= 0 else "red"
+        winners.append("大盘" if lvs >= 0 else "中小盘")
+        lines.append(
+            f"<font color='grey'>大盘/小盘</font>  **{l_lbl}** <font color='{l_clr}'>**+{abs(lvs):.1f}%**</font>"
+        )
     if dvm is not None:
-        d_win = "红利防御" if dvm >= 0 else "微盘弹力"
-        parts.append(f"红利/微盘：**{d_win}** ({_fmt_pct_colored(dvm, 1)})")
-    if parts:
+        d_lbl = "红利跑赢微盘" if dvm >= 0 else "微盘跑赢红利"
+        d_clr = "blue" if dvm >= 0 else "red"
+        winners.append("红利" if dvm >= 0 else "微盘")
+        lines.append(
+            f"<font color='grey'>红利/微盘</font>  **{d_lbl}** <font color='{d_clr}'>**+{abs(dvm):.1f}%**</font>"
+        )
+    if lines:
         els.append(
             _column_set(
-                [_col([_md("<font color='grey'>20日风格跷跷板：</font>" + "  ｜  ".join(parts))])],
+                [_col([_md("\n".join(lines))], weight=1)],
                 background_style="grey",
                 flex_mode="none",
             )
         )
+        if winners:
+            style_desc = "、".join(winners)
+            if "中小盘" in winners and "成长" in winners:
+                take = f"近20日偏{style_desc}弹性风格，若日内防御回流需谨防高低切换"
+            elif "大盘" in winners and "红利" in winners:
+                take = f"近20日偏{style_desc}防御风格，市场风险偏好趋保守"
+            else:
+                take = f"近20日风格偏向{style_desc}，顺应主线回踩布局"
+            els.append(_insight_md(take))
 
     if styles:
         st_dt = str(styles[0].get("trade_date") or "")
@@ -2336,14 +2411,14 @@ def _render_style_rotation_block(
             except ValueError:
                 is_fresh = True
         if is_fresh:
-            lines = [f"<font color='grey'>高胜率风格因子 Top 5（截至 {st_dt}）：</font>"]
+            s_lines = [f"<font color='grey'>高胜率风格因子 Top 5（截至 {st_dt}）：</font>"]
             for idx, s in enumerate(styles[:5], 1):
-                lines.append(
+                s_lines.append(
                     f"{idx}. **{s['style_name']}**  ·  {_style_rating(s.get('composite_score'))}"
                     f"  ·  {_crowd_badge(s.get('crowding_score'))}"
                     f"  <font color='grey'>(综合分 {_fmt_num(s.get('composite_score'), 1)})</font>"
                 )
-            els.append(_md("\n".join(lines)))
+            els.append(_md("\n".join(s_lines)))
     return els
 
 
@@ -2353,7 +2428,7 @@ def _render_capital_flow_blocks(
     include_lhb_table: bool = True,
     margin_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Margin & optional LHB summary + native LHB table with human units (亿元)."""
+    """Margin & optional LHB summary + 300px 3-col native LHB table + 1-line takeaway."""
     cf = capital_flow or {}
     margin = cf.get("margin") or {}
     lhb = cf.get("lhb") or {}
@@ -2402,10 +2477,9 @@ def _render_capital_flow_blocks(
         for x in top_buys[:5]:
             rows.append(
                 {
-                    "name": f"**{x['name']}**",
+                    "name": f"**{str(x['name'])[:5]}**\n{_fmt_pct_colored(x.get('pct_chg'), 1)}",
                     "net": f"<font color='red'>**{_fmt_wan_smart(x.get('net_buy_mn'), signed=True)}**</font>",
-                    "chg": _fmt_pct_colored(x.get("pct_chg"), 1),
-                    "tag": str(x.get("tag") or "资金上榜"),
+                    "tag": str(x.get("tag") or "资金上榜")[:6],
                 }
             )
         els.append(
@@ -2413,35 +2487,29 @@ def _render_capital_flow_blocks(
                 columns=[
                     {
                         "name": "name",
-                        "display_name": "龙虎榜净买前五",
+                        "display_name": "龙虎榜净买",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "104px",
                     },
                     {
                         "name": "net",
                         "display_name": "净买额",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
-                    },
-                    {
-                        "name": "chg",
-                        "display_name": "当日涨跌",
-                        "data_type": "lark_md",
-                        "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "96px",
                     },
                     {
                         "name": "tag",
-                        "display_name": "资金/上榜亮点",
+                        "display_name": "上榜亮点",
                         "data_type": "text",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "100px",
                     },
                 ],
                 rows=rows,
                 page_size=5,
+                row_height="middle",
             )
         )
         top_sells = lhb.get("top_net_sell") or []
@@ -2450,7 +2518,7 @@ def _render_capital_flow_blocks(
                 f"{x['name']} <font color='green'>{_fmt_wan_smart(x.get('net_buy_mn'), signed=True)}</font>"
                 for x in top_sells[:3]
             )
-            els.append(_md(f"<font color='grey'>净卖前三参考：</font>{s_txt}"))
+            els.append(_md(f"<font color='grey'>净卖前三：</font>{s_txt}"))
 
     etf_flow = cf.get("etf_flow") or {}
     if etf_flow.get("available"):
@@ -2464,11 +2532,14 @@ def _render_capital_flow_blocks(
         )
         els.append(
             _md(
-                f"<font color='grey'>核心 ETF 资金放量：</font>"
-                f"<font color='red'>流入</font> {in_txt or '暂无'}  ｜  "
-                f"<font color='green'>流出</font> {out_txt or '暂无'}"
+                f"<font color='grey'>ETF 放量：</font>"
+                f"<font color='red'>流入</font> {in_txt or '暂无'}\n"
+                f"<font color='grey'>　　　　　</font><font color='green'>流出</font> {out_txt or '暂无'}"
             )
         )
+    cf_insight = _analyze_capital_flow(cf)
+    if cf_insight:
+        els.append(_insight_md(cf_insight))
     return els
 
 
@@ -3110,7 +3181,6 @@ def build_daily_post_close_card(
     is_degraded, degraded_els = _render_degraded_banner(brief)
     dual = brief.get("dual_profiles") or {}
     agg = dual.get("aggressive") or {}
-    bal = dual.get("balanced") or {}
     default_mandate_name = str(brief.get("default_mandate_name") or "")
     target_eq = _f(brief.get("default_mandate_equity_cap")) or _f(agg.get("equity_pct"))
 
@@ -3142,23 +3212,72 @@ def build_daily_post_close_card(
         )
     )
     elements.extend(
-        _render_soil_kpi_columns(ms, delta, include_breadth_bar=True, mode="post_close")
+        _render_soil_kpi_columns(ms, delta, include_breadth_bar=False, mode="post_close")
     )
-    elements.extend(_render_sentiment_cycle_strip(brief.get("sentiment_cycle")))
+    # Compact 2-line Breadth & Short-Term Emotion Grey Panel (zero repetition of broken-board rate)
+    up_r = _f(ms.get("breadth_up_ratio"))
+    m20_r = _f(ms.get("pct_above_ma20"))
+    m60_r = _f(ms.get("pct_above_ma60"))
+    consec_v = ms.get("consec_limit_up_count")
+    ld_v = ms.get("limit_down_count")
+    b_parts: list[str] = []
+    if up_r is not None:
+        b_parts.append(f"上涨 **{up_r * 100.0:.1f}%**")
+    if m20_r is not None:
+        b_parts.append(f"MA20 **{m20_r * 100.0:.1f}%**")
+    if m60_r is not None:
+        b_parts.append(f"MA60 **{m60_r * 100.0:.1f}%**")
+    if consec_v is not None and int(consec_v) > 0:
+        b_parts.append(f"连板 <font color='red'>**{int(consec_v)}**</font>")
+    if ld_v is not None:
+        b_parts.append(f"跌停 <font color='green'>**{int(ld_v)}**</font>")
+
+    pulse_lines: list[str] = []
+    if b_parts:
+        pulse_lines.append("<font color='blue'>**广度**</font>  " + " · ".join(b_parts))
+    sc = brief.get("sentiment_cycle") or {}
+    if sc.get("available"):
+        sc_phase = str(sc.get("cycle_phase") or "中性")
+        sc_clr = {
+            "高潮": "red",
+            "发酵": "red",
+            "启动": "blue",
+            "分歧": "orange",
+            "退潮": "green",
+            "冰点": "grey",
+        }.get(sc_phase, "blue")
+        ms_h = int(sc.get("max_streak") or 0)
+        sc_leaders = "/".join((sc.get("streak_leaders") or [])[:2])
+        streak_s = f"最高{ms_h}板" + (f"({sc_leaders})" if sc_leaders else "")
+        promo_s = _fmt_num(sc.get("promotion_rate_pct"), 1, "%")
+        prem_s = _fmt_pct_colored(sc.get("prev_lu_premium_pct"), 2)
+        pulse_lines.append(
+            f"<font color='orange'>**短线**</font>  <font color='{sc_clr}'>**{sc_phase}**</font>"
+            f" · {streak_s} · 晋级 **{promo_s}** · 昨板溢价 {prem_s}"
+        )
+    if pulse_lines:
+        elements.append(
+            _column_set(
+                [_col([_md("\n".join(pulse_lines))], weight=1)],
+                background_style="grey",
+                flex_mode="none",
+            )
+        )
     elements.extend(_render_soil_trend_chart(brief.get("soil_trend_20d")))
 
-    # Section 1: Cross-Asset Closing Table (Table 1/4, native indices only)
+    # Section 1: Cross-Asset Closing Table (3-col 116/92/92px = 300px mobile-safe) + 1-line Takeaway
     elements.append(_hr())
     elements.append(_section_title("一、跨资产收盘总览", f"基准收盘：{as_of}"))
     cross = brief.get("cross_asset_perf") or []
     if cross:
         rows = []
-        for x in cross[:15]:
+        for x in cross[:10]:
             is_y = bool(x.get("is_yield"))
+            nm = str(x.get("name") or x.get("symbol"))
+            c_px = _fmt_num(x.get("close"), 2, "%" if is_y else "")
             rows.append(
                 {
-                    "name": str(x.get("name") or x.get("symbol")),
-                    "close": _fmt_num(x.get("close"), 2, "%" if is_y else ""),
+                    "name": f"**{nm}**\n<font color='grey'>{c_px}</font>",
                     "d1": (
                         _fmt_bp_colored(x.get("pct_chg"))
                         if is_y
@@ -3176,78 +3295,71 @@ def build_daily_post_close_card(
                 columns=[
                     {
                         "name": "name",
-                        "display_name": "指数 / 基准",
-                        "data_type": "text",
+                        "display_name": "指数/收盘",
+                        "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "96px",
-                    },
-                    {
-                        "name": "close",
-                        "display_name": "收盘",
-                        "data_type": "text",
-                        "horizontal_align": "right",
-                        "width": "80px",
+                        "width": "116px",
                     },
                     {
                         "name": "d1",
                         "display_name": "今日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "80px",
+                        "width": "92px",
                     },
                     {
                         "name": "d5",
                         "display_name": "近5日",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "80px",
+                        "width": "92px",
                     },
                 ],
                 rows=rows,
-                page_size=15,
+                page_size=10,
+                row_height="middle",
             )
         )
+        cross_insight = _analyze_broad_indices(cross)
+        if cross_insight:
+            elements.append(_insight_md(cross_insight))
 
-    # Section 2: SW1 Intraday Sector Rotation (clean 2-column Top 5 / Bottom 5 grey panel)
+    # Section 2: SW1 Intraday Sector Rotation (vertically stacked grey panel) + 1-line 1D vs 5D Takeaway
     elements.append(_hr())
     elements.append(_section_title("二、申万行业轮动", "今日涨跌 · 近5日累计"))
     sw1_top_1d = brief.get("sw1_top5_1d") or []
     sw1_bot_1d = brief.get("sw1_bottom5_1d") or []
     elements.extend(_render_sector_dual_columns(sw1_top_1d, sw1_bot_1d, mode="1d"))
+    sec_insight, _ = _analyze_sector_rotation(sw1_top_1d, sw1_bot_1d)
+    if sec_insight:
+        elements.append(_insight_md(sec_insight))
 
-    # Section 3: Hot Limit-Up Themes Table (Table 2/4)
+    # Section 3: Hot Limit-Up Themes Table (300px mobile-safe) + 1-line Takeaway
     elements.append(_hr())
-    elements.append(_section_title("三、今日涨停热点主线", "已自动过滤 ST 与排雷股"))
-    elements.extend(_render_hot_themes_table(brief.get("hot_themes")))
+    elements.append(_section_title("三、今日涨停热点主线", "已剔除 ST 与排雷股"))
+    hot_themes = brief.get("hot_themes")
+    elements.extend(_render_hot_themes_table(hot_themes))
+    ht_insight = _analyze_hot_themes(hot_themes)
+    if ht_insight:
+        elements.append(_insight_md(ht_insight))
 
     # Section 4: Real-Time Style Seesaw
     elements.append(_hr())
-    elements.append(
-        _section_title("四、风格轮动剪刀差", "20日实时 · 成长/价值 · 大盘/小盘 · 红利/微盘")
-    )
+    elements.append(_section_title("四、风格轮动剪刀差", "近20日相对强弱"))
     elements.extend(_render_style_rotation_block(brief.get("style_rotation_top5"), ms))
 
-    # Section 5: Margin & Full LHB Capital Flow (Table 3/4)
+    # Section 5: Margin & Full LHB Capital Flow (300px 3-col table) + 1-line Takeaway
     elements.append(_hr())
-    elements.append(_section_title("五、资金与筹码情绪", "两融余额 + 全量龙虎榜"))
+    elements.append(_section_title("五、资金与筹码情绪", "两融余额 + 龙虎榜 + ETF"))
     elements.extend(_render_capital_flow_blocks(brief.get("capital_flow"), include_lhb_table=True))
 
-    # Section 6: 1-line Reference Equity Cap + Tomorrow Watchlist (Table 4/4) + Quick Buttons
+    # Section 6: Tomorrow Watchlist (300px PE·止损 table) + 1-line Takeaway + Quick Buttons
     elements.append(_hr())
-    elements.append(
-        _section_title("六、参考权益上限与明日策略观察池", "7维共振 + 盈亏比 · 完整 7 组合见周报")
-    )
-    if agg or bal or target_eq is not None:
-        cap_parts = []
-        if default_mandate_name and target_eq is not None:
-            cap_parts.append(f"默认主组合（{default_mandate_name}）权益上限 **{target_eq:.0f}%**")
-        if agg.get("equity_pct") is not None:
-            cap_parts.append(f"进攻参考 **{_fmt_num(agg.get('equity_pct'), 0, '%')}**")
-        if bal.get("equity_pct") is not None:
-            cap_parts.append(f"均衡参考 **{_fmt_num(bal.get('equity_pct'), 0, '%')}**")
-        if cap_parts:
-            elements.append(_md("<font color='grey'>仓位锚点：</font>" + "  ｜  ".join(cap_parts)))
+    elements.append(_section_title("六、明日策略观察池（Top 5）", "7维共振 · 已排雷"))
     elements.extend(_render_candidates_table(brief.get("strategy_candidates")))
+    cand_insight = _analyze_strategy_candidates(brief.get("strategy_candidates"))
+    if cand_insight:
+        elements.append(_insight_md(cand_insight))
     elements.extend(_render_watchlist_quick_actions(brief.get("strategy_candidates")))
 
     # Section 7: Compact Personal Portfolio Summary + Risk Scanner
@@ -3274,10 +3386,11 @@ def build_daily_post_close_card(
             _collapsible("展开查看：盘后数据同步与归档路径", detail_els, expanded=False)
         )
 
-    footer_note = f"盘后收盘截至 {as_of}  ｜  RWB PIT 量化研究湖"
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
+    footer_note = f"盘后复盘 {as_of_mmdd} · PIT 研究湖 · 仅供参考"
     elements.extend(_footer_actions(cockpit_url, footer_note, refresh_tier="daily_post_close"))
 
-    tags: list[tuple[str, str]] = [("盘后", "blue"), (reg_zh, regime_tag_color(regime))]
+    tags: list[tuple[str, str]] = [("盘后", "indigo"), (reg_zh, regime_tag_color(regime))]
     if is_degraded:
         tags.append(("数据降级", "red"))
     elif is_stale:
@@ -3285,7 +3398,6 @@ def build_daily_post_close_card(
     elif has_critical:
         tags.append(("持仓告警", "red"))
 
-    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
     post_subtitle = (
         f"基线 {as_of_mmdd} · 权益上限 {target_eq:.0f}%，收盘复盘"
         if target_eq is not None
