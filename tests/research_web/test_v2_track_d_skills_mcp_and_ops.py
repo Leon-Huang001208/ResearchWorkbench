@@ -3266,7 +3266,7 @@ def test_watchlist_radar_card_v6_mobile_3col_and_scheme_a():
 
 
 def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
-    """Verify Card #11 (intraday alert): 300px >=80px 3-col, 浮亏 on negative PnL, clean time, no L0/RWB."""
+    """Verify Card #11 (intraday alert): UTC->BJ time, 300px >=80px 3-col, 浮亏, weight, veto reason & dedup tag."""
     from research_engine.ops.feishu_cards import (
         build_intraday_alert_card,
         validate_feishu_card_payload,
@@ -3275,7 +3275,8 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
     card = build_intraday_alert_card(
         {
             "checked_positions": 5,
-            "executed_at": "2026-12-21T14:15:00+08:00",
+            "suppressed_count": 1,
+            "executed_at": "2026-12-21T06:15:00+00:00",  # UTC -> 14:15 Beijing time
             "alerts": [
                 {
                     "type": "STOP_LOSS_BREACHED",
@@ -3283,6 +3284,7 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
                     "name": "宁德时代",
                     "close": 238.50,
                     "avg_cost": 258.00,
+                    "weight_pct": 18.0,
                     "stop_loss_price": 242.00,
                 },
                 {
@@ -3291,6 +3293,7 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
                     "name": "贵州茅台",
                     "close": 1468.00,
                     "avg_cost": 1510.00,
+                    "weight_pct": 22.0,
                     "stop_loss_price": 1450.00,
                     "cushion_pct": 1.24,
                 },
@@ -3300,6 +3303,8 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["title"]["content"] == "盘中风控告警 · 2 条"
     assert card["header"]["subtitle"]["content"] == "1 硬击穿 · 1 临近止损 · 巡检 14:15"
+    tag_texts = [t["text"]["content"] for t in (card["header"].get("text_tag_list") or [])]
+    assert "在持 5 只" in tag_texts and "2 条告警" not in tag_texts
 
     els = (card.get("body") or {}).get("elements") or []
     tables = [e for e in els if e.get("tag") == "table"]
@@ -3309,6 +3314,29 @@ def test_intraday_alert_card_v6_mobile_3col_and_loss_copy():
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "浮亏 -7.6%" in raw and "浮盈 -7.6%" not in raw
+    assert "·18%" in raw
+    assert "优先关注 宁德时代" in raw and "另有 1 条同级告警在 60 分钟静默中" in raw
     assert "L0 盘中风控巡检" not in raw and "[告警]" not in raw
     assert "盘中风控 12-21 14:15 · 同级60分钟防轰炸" in raw
     assert "严禁向下摊平" in raw and "诊·宁德时代" in raw
+
+    # Verify VETO_TRIGGERED surfaces parsed veto reasons in ↳ takeaway
+    veto_card = build_intraday_alert_card(
+        {
+            "checked_positions": 3,
+            "executed_at": "2026-12-21T02:30:00Z",
+            "alerts": [
+                {
+                    "type": "VETO_TRIGGERED",
+                    "symbol": "000001.SZ",
+                    "name": "测试标的",
+                    "close": 10.50,
+                    "detail": '["ST风险", "现金流恶化"]',
+                }
+            ],
+        }
+    )
+    assert validate_feishu_card_payload(veto_card)["valid"] is True
+    v_raw = json.dumps(veto_card, ensure_ascii=False)
+    assert "排雷命中：测试标的（ST风险、现金流恶化）" in v_raw
+    assert "巡检 10:30" in v_raw

@@ -83,6 +83,35 @@ def run_intraday_l0(
             "alerts": [],
         }
 
+    # Enrich open positions with aggregated cost, unrealized PnL & weight when schema supports it
+    pos_meta: dict[str, dict[str, Any]] = {}
+    try:
+        from research_engine.ops.personal_state import aggregate_journal_positions
+
+        agg = aggregate_journal_positions(db_path=db_path, include_closed=False)
+        open_pos = list(agg.get("open_positions") or [])
+        summary = agg.get("summary") or {}
+        eq_mode = bool(summary.get("equal_weight_mode"))
+        total_val = float(
+            summary.get("total_market_value") or summary.get("total_cost_amount") or 0.0
+        )
+        for p in open_pos:
+            psym = str(p.get("symbol") or "")
+            if not psym:
+                continue
+            w_pct = None
+            if not eq_mode and total_val > 0:
+                mv = p.get("market_value") or p.get("remaining_amount")
+                if mv is not None and float(mv) > 0:
+                    w_pct = round(float(mv) / total_val * 100.0, 1)
+            pos_meta[psym] = {
+                "avg_cost": p.get("avg_cost"),
+                "pnl_pct": p.get("unrealized_pnl_pct"),
+                "weight_pct": w_pct,
+            }
+    except Exception as exc:  # noqa: BLE001
+        log.debug("intraday_l0_position_enrichment_skipped error=%s", exc)
+
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     try:
@@ -108,6 +137,9 @@ def run_intraday_l0(
             checked_positions += 1
             sym = str(row["symbol"])
             stop_px = row["stop_loss_price"]
+            pinfo = pos_meta.get(sym) or {}
+            avg_cost = pinfo.get("avg_cost")
+            weight_pct = pinfo.get("weight_pct")
             name = sym
             try:
                 nrow = conn.execute(
@@ -127,6 +159,10 @@ def run_intraday_l0(
                 """,
                 (sym,),
             ).fetchone()
+            close_px_opt = float(bar["close"]) if bar is not None else None
+            pnl_pct = pinfo.get("pnl_pct")
+            if pnl_pct is None and close_px_opt is not None and avg_cost and float(avg_cost) > 0:
+                pnl_pct = round((close_px_opt / float(avg_cost) - 1.0) * 100.0, 2)
             veto = None
             try:
                 veto = conn.execute(
@@ -151,6 +187,11 @@ def run_intraday_l0(
                         "symbol": sym,
                         "name": name,
                         "trade_date": str(veto["trade_date"]),
+                        "close": close_px_opt,
+                        "avg_cost": avg_cost,
+                        "pnl_pct": pnl_pct,
+                        "weight_pct": weight_pct,
+                        "stop_loss_price": float(stop_px) if stop_px is not None else None,
                         "detail": veto["veto_reasons_json"],
                     }
                 )
@@ -168,6 +209,9 @@ def run_intraday_l0(
                             "name": name,
                             "trade_date": str(bar["trade_date"]),
                             "close": close_px,
+                            "avg_cost": avg_cost,
+                            "pnl_pct": pnl_pct,
+                            "weight_pct": weight_pct,
                             "stop_loss_price": stop_val,
                             "cushion_pct": cush_pct,
                             "drawdown_pct": cush_pct,
@@ -183,6 +227,9 @@ def run_intraday_l0(
                             "name": name,
                             "trade_date": str(bar["trade_date"]),
                             "close": close_px,
+                            "avg_cost": avg_cost,
+                            "pnl_pct": pnl_pct,
+                            "weight_pct": weight_pct,
                             "stop_loss_price": stop_val,
                             "cushion_pct": cush_pct,
                             "drawdown_pct": cush_pct,

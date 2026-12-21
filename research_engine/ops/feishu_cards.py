@@ -20,7 +20,7 @@ import logging
 import math
 import os
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -2740,9 +2740,9 @@ def _render_style_rotation_block(
         is_fresh = True
         if len(st_dt) >= 10 and len(as_of) >= 10:
             try:
-                from datetime import date as _d
-
-                is_fresh = (_d.fromisoformat(as_of[:10]) - _d.fromisoformat(st_dt[:10])).days <= 5
+                is_fresh = (
+                    date.fromisoformat(as_of[:10]) - date.fromisoformat(st_dt[:10])
+                ).days <= 5
             except ValueError:
                 is_fresh = True
         if is_fresh:
@@ -5108,6 +5108,73 @@ def build_journal_list_card(
 # ---------------------------------------------------------------------------
 
 
+def _parse_intraday_exec_time(raw_exec: Any) -> tuple[str, str]:
+    """Convert ISO/UTC timestamp to Asia/Shanghai (+08:00) display ``(MM-DD HH:MM, HH:MM)``."""
+    text = str(raw_exec or "").strip()
+    if not text:
+        return "盘中实时", "盘中实时"
+    iso_candidate = text.replace(" ", "T")
+    if iso_candidate.endswith("Z"):
+        iso_candidate = iso_candidate[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(iso_candidate)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone(timedelta(hours=8)))
+        return dt.strftime("%m-%d %H:%M"), dt.strftime("%H:%M")
+    except ValueError:
+        clean = text.replace("T", " ")
+        if len(clean) >= 16 and clean[4:5] == "-":
+            return clean[5:16], clean[11:16]
+        return clean[:16], clean[:16]
+
+
+def _extract_veto_reason_brief(detail: Any, max_len: int = 24) -> str:
+    """Extract concise human-readable veto reason text from JSON/list/str payload."""
+    if detail is None:
+        return ""
+    parsed: Any = detail
+    if isinstance(detail, str):
+        s = detail.strip()
+        if not s:
+            return ""
+        if s.startswith(("[", "{")):
+            try:
+                parsed = json.loads(s)
+            except (ValueError, TypeError):
+                parsed = s
+        else:
+            parsed = s
+    parts: list[str] = []
+    if isinstance(parsed, list):
+        for item in parsed:
+            if isinstance(item, dict):
+                txt = str(item.get("reason") or item.get("label") or item.get("rule") or "").strip()
+            else:
+                txt = str(item or "").strip()
+            if txt and txt not in parts:
+                parts.append(txt)
+    elif isinstance(parsed, dict):
+        for key in ("reasons", "reason", "label", "detail", "message"):
+            val = parsed.get(key)
+            if isinstance(val, list):
+                for item in val:
+                    txt = str(item or "").strip()
+                    if txt and txt not in parts:
+                        parts.append(txt)
+            elif val:
+                txt = str(val).strip()
+                if txt and txt not in parts:
+                    parts.append(txt)
+    else:
+        txt = str(parsed or "").strip()
+        if txt:
+            parts.append(txt)
+    joined = "、".join(parts[:3])
+    if len(joined) > max_len:
+        return joined[: max_len - 1].rstrip("、,， ") + "…"
+    return joined
+
+
 def build_intraday_alert_card(
     intraday: dict[str, Any],
     *,
@@ -5116,21 +5183,21 @@ def build_intraday_alert_card(
     """Build executive Feishu Card 2.0 for two-tier Intraday Stop-Loss & Veto Alert (v6 / mobile-safe)."""
     alerts = intraday.get("alerts") or []
     checked = int(intraday.get("checked_positions") or 0)
-    raw_exec = str(intraday.get("executed_at") or "").strip().replace("T", " ")
-    if len(raw_exec) >= 16 and raw_exec[4:5] == "-":
-        exec_short = raw_exec[5:16]  # MM-DD HH:MM
-        exec_hhmm = raw_exec[11:16]
-    elif raw_exec:
-        exec_short = raw_exec[:16]
-        exec_hhmm = raw_exec[:16]
-    else:
-        exec_short = "盘中实时"
-        exec_hhmm = "盘中实时"
+    suppressed_cnt = int(intraday.get("suppressed_count") or 0)
+    exec_short, exec_hhmm = _parse_intraday_exec_time(intraday.get("executed_at"))
 
     def _is_hard(a: dict[str, Any]) -> bool:
         return str(a.get("type") or "") in {"STOP_LOSS_BREACHED", "VETO_TRIGGERED"} or str(
             a.get("severity") or ""
         ).upper() in {"CRITICAL", "HIGH"}
+
+    def _sort_key(a: dict[str, Any]) -> tuple[int, float]:
+        atype = str(a.get("type") or "")
+        prio = 0 if atype == "VETO_TRIGGERED" else (1 if _is_hard(a) else 2)
+        cush = _f(
+            a.get("cushion_pct") if a.get("cushion_pct") is not None else a.get("stop_cushion_pct")
+        )
+        return (prio, cush if cush is not None else 999.0)
 
     hard_cnt = sum(1 for a in alerts if _is_hard(a))
     near_cnt = max(0, len(alerts) - hard_cnt)
@@ -5143,11 +5210,12 @@ def build_intraday_alert_card(
         else "距止损安全垫不足 3%，紧盯盘中承接并备好止损预案"
     )
 
-    # Sort hard alerts before near alerts
-    ordered_alerts = sorted(alerts[:10], key=lambda a: (not _is_hard(a),))
+    ordered_alerts = sorted(alerts[:10], key=_sort_key)
     rows: list[dict[str, Any]] = []
     diag_targets: list[dict[str, Any]] = []
     seen_syms: set[str] = set()
+    veto_notes: list[str] = []
+    urgent_note = ""
     for a in ordered_alerts:
         sym = str(a.get("symbol") or "")
         sym_short = sym.split(".")[0]
@@ -5156,6 +5224,7 @@ def build_intraday_alert_card(
         close_v = _f(a.get("close") if a.get("close") is not None else a.get("current_price"))
         cost_v = _f(a.get("avg_cost") if a.get("avg_cost") is not None else a.get("cost_price"))
         stop_v = _f(a.get("stop_loss_price"))
+        w_v = _f(a.get("weight_pct"))
         cush_v = _f(
             a.get("cushion_pct") if a.get("cushion_pct") is not None else a.get("stop_cushion_pct")
         )
@@ -5167,15 +5236,35 @@ def build_intraday_alert_card(
         if pnl_v is None and close_v is not None and cost_v and cost_v > 0:
             pnl_v = round((close_v / cost_v - 1.0) * 100.0, 2)
 
+        w_suf = f"<font color='grey'>·{w_v:.0f}%</font>" if (w_v is not None and w_v > 0) else ""
         if atype == "VETO_TRIGGERED":
-            lvl = "<font color='red'>**排雷否决**</font>"
+            lvl = f"<font color='red'>**排雷否决**</font>{w_suf}"
             stat_top = "<font color='red'>**强清 0%**</font>"
+            v_brief = _extract_veto_reason_brief(a.get("detail") or a.get("veto_reasons"))
+            veto_notes.append(f"{nm}（{v_brief}）" if v_brief else f"{nm}（触发一票否决）")
         elif atype == "STOP_LOSS_BREACHED":
-            lvl = "<font color='red'>**跌破止损**</font>"
+            lvl = f"<font color='red'>**跌破止损**</font>{w_suf}"
             stat_top = f"<font color='red'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
         else:
-            lvl = "<font color='orange'>**临近止损**</font>"
+            lvl = f"<font color='orange'>**临近止损**</font>{w_suf}"
             stat_top = f"<font color='orange'>**{_fmt_num(cush_v, 1, '%', signed=True)}**</font>"
+
+        if not urgent_note and atype != "VETO_TRIGGERED":
+            act_verb = (
+                f"跌破止损 {abs(cush_v):.1f}%"
+                if atype == "STOP_LOSS_BREACHED" and cush_v is not None
+                else (
+                    f"距止损仅剩 {cush_v:.1f}%"
+                    if cush_v is not None
+                    else ("跌破止损" if _is_hard(a) else "临近止损")
+                )
+            )
+            extra_bits: list[str] = [act_verb]
+            if pnl_v is not None:
+                extra_bits.append(f"{'浮盈' if pnl_v >= 0 else '浮亏'} {pnl_v:+.1f}%")
+            if w_v is not None and w_v > 0:
+                extra_bits.append(f"仓位 {w_v:.0f}%")
+            urgent_note = f"优先关注 {nm}（{'、'.join(extra_bits)}）"
 
         if pnl_v is not None:
             pnl_lbl = "浮盈" if pnl_v >= 0 else "浮亏"
@@ -5230,21 +5319,21 @@ def build_intraday_alert_card(
                         "display_name": "告警标的",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "112px",
+                        "width": "116px",
                     },
                     {
                         "name": "px",
                         "display_name": "现价 / 止损",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "92px",
+                        "width": "90px",
                     },
                     {
                         "name": "stat",
                         "display_name": "偏离 / 盈亏",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "96px",
+                        "width": "94px",
                     },
                 ],
                 rows=rows,
@@ -5252,6 +5341,17 @@ def build_intraday_alert_card(
                 row_height="middle",
             )
         )
+
+    # Concise action / veto takeaway line below table
+    takeaway_parts: list[str] = []
+    if veto_notes:
+        takeaway_parts.append(f"排雷命中：{'、'.join(veto_notes[:2])}")
+    if urgent_note:
+        takeaway_parts.append(urgent_note)
+    if suppressed_cnt > 0:
+        takeaway_parts.append(f"另有 {suppressed_cnt} 条同级告警在 60 分钟静默中")
+    if takeaway_parts:
+        elements.append(_md(f"<font color='grey'>↳ {'；'.join(takeaway_parts)}</font>"))
 
     # Balanced even quick-diagnose buttons (avoid 2+1 orphan row on mobile)
     btn_targets = diag_targets[:4] if len(diag_targets) >= 4 else diag_targets[:2]
@@ -5275,11 +5375,14 @@ def build_intraday_alert_card(
             ],
         )
     )
+    header_tags: list[tuple[str, str]] = [tier_tag]
+    if checked > 0:
+        header_tags.append((f"在持 {checked} 只", "neutral"))
     return _card_shell(
         title=f"盘中风控告警 · {len(alerts)} 条",
         subtitle=f"{cnt_summary} · 巡检 {exec_hhmm}",
         template=header_tpl,
-        tags=[tier_tag, (f"{len(alerts)} 条告警", trig_color)],
+        tags=header_tags,
         elements=elements,
     )
 
