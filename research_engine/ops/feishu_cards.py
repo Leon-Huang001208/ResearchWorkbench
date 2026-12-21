@@ -5284,18 +5284,20 @@ def _compute_stock_rr_summary(
     elif rr_now >= 1.2:
         rr_badge = f"<font color='blue'>**{rr_now:.1f}:1（赔率适中）**</font>"
     else:
-        rr_badge = f"<font color='orange'>**{rr_now:.1f}:1（现价追买偏低）**</font>"
+        rr_badge = f"<font color='orange'>**{rr_now:.1f}:1（追买偏低）**</font>"
 
-    parts = [f"**现价盈亏比**：{rr_badge}"]
     if (
         support_px is not None
         and stop_px < support_px < close_val * 0.995
         and boll_upper > support_px
     ):
         rr_pb = (boll_upper - support_px) / max(support_px - stop_px, 1e-6)
-        parts.append(f"回踩支撑 **{support_px:.2f}** 升至 **{rr_pb:.1f}:1**")
-    parts.append(f"硬止损 **{stop_px:.2f}**")
-    return "  ｜  ".join(parts), stop_px, support_px
+        return (
+            f"现价盈亏比 {rr_badge}，回踩 **{support_px:.2f}** 升至 **{rr_pb:.1f}:1**",
+            stop_px,
+            support_px,
+        )
+    return f"现价盈亏比 {rr_badge}", stop_px, support_px
 
 
 def _clean_stock_copy(raw: str) -> str:
@@ -5315,6 +5317,55 @@ def _clean_stock_copy(raw: str) -> str:
         .replace("PIT 财报窗口", "最新财报")
     )
     return txt
+
+
+def _extract_stock_returns(
+    data: dict[str, Any],
+    metrics: dict[str, Any],
+    dims: dict[str, Any],
+) -> dict[str, float | None]:
+    """Extract 5D/20D/60D stock returns & 60D sector return from metrics or 7-dim evidence."""
+    out: dict[str, float | None] = {
+        "ret5": _f(
+            metrics.get("ret5_pct") if metrics.get("ret5_pct") is not None else data.get("ret5_pct")
+        ),
+        "ret20": _f(
+            metrics.get("ret20_pct")
+            if metrics.get("ret20_pct") is not None
+            else data.get("ret20_pct")
+        ),
+        "ret60": _f(
+            metrics.get("ret60_pct")
+            if metrics.get("ret60_pct") is not None
+            else data.get("ret60_pct")
+        ),
+        "sec60": _f(metrics.get("sector_ret60_pct")),
+    }
+    sent_ev = (
+        str(((dims.get("sentiment") or {}).get("evidence")) or "") if isinstance(dims, dict) else ""
+    )
+    prosp_ev = (
+        str(((dims.get("prosperity") or {}).get("evidence")) or "")
+        if isinstance(dims, dict)
+        else ""
+    )
+    if out["ret5"] is None:
+        m = re.search(r"5日\s*([+-]?\d+(?:\.\d+)?)%", sent_ev)
+        if m:
+            out["ret5"] = _f(m.group(1))
+    if out["ret20"] is None:
+        m = re.search(r"20日\s*([+-]?\d+(?:\.\d+)?)%", sent_ev)
+        if m:
+            out["ret20"] = _f(m.group(1))
+    if out["ret60"] is None:
+        m = re.search(r"个股60日\s*([+-]?\d+(?:\.\d+)?)%", prosp_ev)
+        if m:
+            out["ret60"] = _f(m.group(1))
+    if out["sec60"] is None:
+        m = re.search(r"行业60日\s*([+-]?\d+(?:\.\d+)?)%", prosp_ev)
+        if m:
+            out["sec60"] = _f(m.group(1))
+    return out
 
 
 def _analyze_stock_7dim(dims: dict[str, Any] | None) -> str:
@@ -5462,7 +5513,9 @@ def build_stock_diagnosis_card(
         )
     )
     if roe_val is not None and yoy_val is not None:
-        roe_sub = f"ROE{roe_val:.1f}%·净{yoy_val:+.0f}%"
+        yoy_r = round(yoy_val, 1)
+        yoy_s = "平" if abs(yoy_r) < 1e-9 else f"{yoy_r:+.1f}%"
+        roe_sub = f"ROE{roe_val:.1f}%·净{yoy_s}"
     elif roe_val is not None:
         roe_sub = f"ROE {roe_val:.1f}%"
     else:
@@ -5575,9 +5628,34 @@ def build_stock_diagnosis_card(
     if radar_els and radar_take:
         elements.append(_insight_md(radar_take))
 
-    short_h = _clean_stock_copy(str(horizons.get("short_term_1_15d") or "暂无数据"))
-    med_h = _clean_stock_copy(str(horizons.get("medium_term_1_6m") or "暂无数据"))
-    long_h = _clean_stock_copy(str(horizons.get("long_term_6m_2y") or "暂无数据"))
+    rets = _extract_stock_returns(data, metrics, dims)
+    patterns = [p for p in (data.get("recent_patterns") or []) if isinstance(p, dict)][:4]
+
+    short_raw = _clean_stock_copy(str(horizons.get("short_term_1_15d") or "暂无数据"))
+    med_raw = _clean_stock_copy(str(horizons.get("medium_term_1_6m") or "暂无数据"))
+    long_raw = _clean_stock_copy(str(horizons.get("long_term_6m_2y") or "暂无数据"))
+    short_h = short_raw.removeprefix("短期").lstrip("：:，, ")
+    med_h = med_raw.removeprefix("中期").lstrip("：:，, ")
+    long_h = long_raw.removeprefix("长期").lstrip("：:，, ")
+
+    if rets["ret5"] is not None and "近5日" not in short_h:
+        short_h = f"近5日 {rets['ret5']:+.1f}%，{short_h}"
+    warn_pats = [p for p in patterns if str(p.get("direction") or "") == "warning"]
+    if warn_pats:
+        wp = warn_pats[0]
+        w_dt = str(wp.get("trade_date") or "")[-5:]
+        w_nm = str(wp.get("name") or "").replace("(>80)", "").replace("预警", "").strip()
+        if w_nm and w_nm[:4] not in short_h:
+            short_h += f"（<font color='orange'>{w_dt} {w_nm}预警</font>）"
+
+    if rets["ret60"] is not None and "近60日" not in med_h:
+        excess_s = ""
+        if rets["sec60"] is not None:
+            ex = rets["ret60"] - rets["sec60"]
+            if abs(ex) >= 1.0:
+                excess_s = f"（{'跑赢' if ex > 0 else '跑输'}行业 {abs(ex):.1f}pp）"
+        med_h = f"近60日 {rets['ret60']:+.1f}%{excess_s}，{med_h}"
+
     elements.extend(
         [
             _hr(),
@@ -5622,7 +5700,6 @@ def build_stock_diagnosis_card(
                 if ev
                 else f"<font color='{dot_c}'>▪</font> **{zh} {sc_v:.0f}**"
             )
-    patterns = [p for p in (data.get("recent_patterns") or []) if isinstance(p, dict)][:4]
     if patterns:
         detail_lines.append("")
         detail_lines.append("**近期触发形态信号**")
@@ -5681,7 +5758,13 @@ def build_stock_diagnosis_card(
             ],
         )
     )
-    sub_parts = [p for p in (sym, sector, f"收盘 {_fmt_num(close_val, 2)}") if p]
+    ret_parts: list[str] = []
+    if rets["ret20"] is not None:
+        ret_parts.append(f"20日 {rets['ret20']:+.1f}%")
+    if rets["ret60"] is not None:
+        ret_parts.append(f"60日 {rets['ret60']:+.1f}%")
+    ret_sub = " / ".join(ret_parts) if ret_parts else f"收盘 {_fmt_num(close_val, 2)}"
+    sub_parts = [p for p in (sym, sector, ret_sub) if p]
     header_tags: list[tuple[str, str]] = [
         (theme["short_tag"], theme["badge_color"]),
         ("排雷否决", "red") if is_vetoed else ("排雷通过", "blue"),

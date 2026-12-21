@@ -2716,10 +2716,13 @@ def test_stock_diagnosis_card_v6_polish_and_scheme_a():
                 "scored_count": 7,
                 "dimensions": {
                     "fundamental": {"score": 69, "evidence": "PIT ROE 24.5%"},
-                    "prosperity": {"score": 73, "evidence": "食品饮料20日 +3.9%"},
+                    "prosperity": {
+                        "score": 73,
+                        "evidence": "食品饮料20日 +3.9% · 行业60日 +10.8% · 个股60日 +19.7%",
+                    },
                     "capital": {"score": 72, "evidence": "获利筹码 97.6%"},
                     "policy": {"score": 60, "evidence": "PIT 财报窗口 2026-10-31"},
-                    "sentiment": {"score": 55, "evidence": "电风扇 66"},
+                    "sentiment": {"score": 55, "evidence": "5日 -1.7% · 20日 +2.1% · 电风扇 66"},
                     "technical": {"score": 68, "evidence": "站稳 MA20/MA60"},
                     "macro_risk": {"score": 80, "evidence": "泡沫温度 28"},
                 },
@@ -2744,6 +2747,10 @@ def test_stock_diagnosis_card_v6_polish_and_scheme_a():
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "http_8088" not in raw and "●" not in raw
+    assert "净-0%" not in raw and "ROE24.5%·净-0.2%" in raw
+    assert "20日 +2.1% / 60日 +19.7%" in card["header"]["subtitle"]["content"]
+    assert "短期</font> <font color='grey'>1-15日</font>  短期" not in raw
+    assert "近5日 -1.7%" in raw and "跑赢行业 8.9pp" in raw
     assert "电风扇" not in raw and "泡沫温度" not in raw and "MA60" not in raw
     assert "历史实证盈亏比" not in raw
     assert "强项：宏观(80)、景气(73)、资金(72)；短板：情绪(55)偏弱" in raw
