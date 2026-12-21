@@ -3165,3 +3165,101 @@ def test_fingpt_private_preview_keeps_supplement_local(tmp_path, monkeypatch):
         monkeypatch.delenv("RWB_DEV_PREVIEW")
         assert not allowed(client, local)
     assert not local_research_allowed()
+
+
+def test_fingpt_agent_reaches_real_datahub_and_completes_a_continued_report(api, monkeypatch):
+    """Exercise session to worker, SSE parser, DataHub and files with two offline upstreams."""
+    import json
+
+    import httpx
+
+    from app.research_web import qa_model
+
+    client, _, service = api
+    sources_seen = []
+    phases = []
+
+    def data_transport(req):
+        assert req.url.host == "www.cls.cn"
+        sources_seen.append(req.url.params["name"])
+        return httpx.Response(200, json={
+            "errno": 0, "data": {"roll_data": [
+                {"id": 12, "ctime": 1788326831, "title": "离线样本一", "content": "测试行业第一条记录"},
+                {"id": 13, "ctime": 1788326832, "content": "测试行业第二条记录"},
+            ]},
+        })
+
+    def response(delta, reason="stop"):
+        payload = {"choices": [{"delta": delta, "finish_reason": reason}]}
+        return httpx.Response(200, text="data: " + json.dumps(payload) + "\n\ndata: [DONE]\n\n")
+
+    def model_transport(req):
+        body = json.loads(req.content)
+        messages = body["messages"]
+        system = messages[0]["content"]
+        if "调度官" in system:
+            phases.append("plan")
+            return response({"content": json.dumps({"title":"测试行业",
+                "sub_questions":[{"question": q, "tools":["get_financial_news"]} for q in ("资料检索","口径","风险")]})})
+        if "一个子问题" in system:
+            if any(m["role"] == "tool" for m in messages):
+                rows = json.loads(next(m["content"] for m in messages if m["role"]=="tool"))
+                assert [x["row_offset"] for x in rows["来源"]] == [0, 1]
+                phases.append("evidence")
+                return response({"content": "第二条快讯为工作笔记提供依据 [S2]。"})
+            if "当前子问题：资料检索" in str(messages):
+                phases.append("lookup")
+                return response({"tool_calls": [{
+                    "type": "function", "index": 0, "id": "call_1",
+                    "function": {"name": "get_financial_news", "arguments": json.dumps({"limit": 2})},
+                }]}, "tool_calls")
+            return response({"content":"按本轮条件保留缺口。"})
+        if "复核员" in system:
+            phases.append("review")
+            return response({"content": '{"sufficient":true}'})
+        assert "[S2]" in str(messages)
+        assert not body.get("tools")
+        if "上一段报告" in messages[-1]["content"]:
+            phases.append("continuation")
+            return response({"content":"\n\n## 二、风险因素提示\n样本有限。\n\n## 三、来源\n- [S2] 对应第二条快讯。"})
+        phases.append("report")
+        return response({"content":"<think>hidden-fixture</think># 测试研究报告\n\n## 一、核心观点\n核对了第二条资料 [S2]。"},"length")
+
+    async def model_connection(*_):
+        return "https://model.example.test/chat/completions", "fixture", None, "openai-compatible"
+
+    service.datahub.transport = httpx.MockTransport(data_transport)
+    monkeypatch.setattr(qa_model, "connection", model_connection)
+    monkeypatch.setattr(qa_model, "model_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(model_transport)))
+    created = client.post("/api/research/sessions", json={
+        "mode":"fingpt", "research_mode":"agent", "source_scope":["datahub","uploads"],
+        "fingpt_terminal":True, "fingpt_engine":"alphadesk",
+    })
+    assert created.status_code == 201
+    sid = created.json()["id"]
+    path = f"/api/research/sessions/{sid}"
+    res = client.post(path+"/messages", json={"text":"AI应用的前景如何", "research_mode":"agent"},
+                      headers={"Idempotency-Key":"agent-document-check"})
+    assert res.status_code == 202
+    for _ in range(120):
+        detail = client.get(path).json()
+        if detail["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert detail["status"] == "completed", (phases, detail.get("qa_events", [])[-2:])
+    assert phases == ["plan","lookup","evidence","review","report","continuation"]
+    assert sources_seen == ["telegraphList"]
+    assert "hidden-fixture" not in json.dumps(detail)
+    refs = next(e["data"]["content"] for e in detail["qa_events"] if e["event"]=="answer_source")
+    assert [row["id"] for row in refs] == ["S1", "S2"]
+    assert refs[1]["title"] == "测试行业第二条记录"
+    assert refs[1]["url"] == "https://www.cls.cn/detail/13"
+    dataset = refs[1]["evidence_id"].removeprefix("dataset:")
+    snapshot = client.get(f"{path}/datasets/{dataset}/rows?offset=1&limit=1").json()
+    assert snapshot["items"][0]["content"] == refs[1]["title"]
+    answer = detail["messages"][-1]["text"]
+    assert answer.startswith("# 测试研究报告") and answer.endswith("对应第二条快讯。")
+    archive = service.store.directory(sid) / ".control"
+    report, = archive.glob("FinGPT-*/最终报告.md")
+    assert report.read_text() == answer
+    assert len(list(report.parent.glob("研究笔记-*.md"))) == 3

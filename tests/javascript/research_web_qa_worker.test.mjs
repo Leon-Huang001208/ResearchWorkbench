@@ -411,3 +411,38 @@ test('document citations keep two rows of one snapshot distinct and exclude omit
   const refs=received.find(f=>f.event==='answer_source').data.content;
   assert.deepEqual(refs.map(s=>s.row_offset),[0,1]);
 });
+
+test('a long FinGPT answer continues once, with no tools, no duplicate paragraph and no second retrieval',async t=>{
+  let calls=0;
+  const start={...ask('quick',[schema('read_data')]),terminal:true};
+  const {received,code}=await run(t,start,(frame,send)=>{
+    assert.equal(frame.method,'model');
+    calls++;
+    if(calls===1){
+      assert.equal(frame.params.phase,'answer');
+      const chunk='## 核心结论\n已核对的资料范围只到首季。';
+      send({type:'delta',id:frame.id,content:chunk});
+      return result(send,frame,{content:chunk,toolCalls:[],truncated:true});
+    }
+    assert.equal(frame.params.phase,'continuation');
+    assert.equal(frame.params.tools,undefined);
+    assert.equal(frame.params.messages.at(-2).role,'assistant');
+    model(send,frame,'已核对的资料范围只到首季。\n\n## 风险提示\n尚缺后续季度数据。');
+  });
+  assert.equal(code,0);
+  assert.equal(calls,2);
+  assert.equal(received.filter(r=>r.event==='_qa').map(r=>r.data.content).join(''),'## 核心结论\n已核对的资料范围只到首季。\n\n## 风险提示\n尚缺后续季度数据。');
+  assert.ok(received.some(r=>r.data?.id==='report_continuation'));
+});
+
+test('a second cut-off does not produce a completed FinGPT report',async t=>{
+  let calls=0;
+  const {received,code}=await run(t,{...ask('quick'),terminal:true},(frame,send)=>{
+    calls++;
+    result(send,frame,{content:'未完成的正文',toolCalls:[],truncated:true});
+  });
+  assert.equal(calls,2);
+  assert.equal(code,1);
+  assert.equal(received.at(-1).type,'failed');
+  assert.ok(!received.some(r=>r.data?.id==='_final'||r.event==='answer_source'));
+});

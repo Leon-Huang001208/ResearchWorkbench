@@ -1,6 +1,6 @@
 /** FinGPT uses the same authenticated API as the rest of the workbench. */
 import { executeDataTool } from './datahub-client.mjs';
-import { isRunning, sessionHash } from './core.mjs';
+import { isRunning, sessionHash, terminalEngineFor } from './core.mjs';
 import { deskHealthReady } from './qa-mount.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
@@ -316,7 +316,9 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   for (const source of (desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
   const validReport = d.research_quality?.status !== 'invalid' && ['checked','passed','incomplete'].includes(d.research_report?.quality);
   return {
-    engine:d.execution_engine || 'alphadesk', model:d.model || '',
+    engine:d.execution_engine || s.terminalEngine || 'alphadesk', model:d.model || '',
+    recipe:s.deskSkill || undefined,
+    options:(engine,recipe)=>controller.setTerminalOptions(engine,recipe),
     desk:desk?.current,
     lastMode: d.research_mode || '',
     ready: deskHealthReady(catalog.runtime) || (catalog.runtime?.connected === true && catalog.runtime.credential_configured !== false),
@@ -394,32 +396,33 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     summarize: localRecording,
     query: async (name,args,signal) => readTerminalData(api,name,args,signal),
     setDraft: value=>controller.setDraft(value),
-    async send(text,deskSkill,engine) {
-      const preferNative = engine==='dsh' || s.toolIds.some(id=>['research_run_script','research_document_operation','query_database_table','get_database_schema'].includes(id)) || s.methodIds.length>0 || s.expectedFormats?.length;
-      const intended = s.detail?.execution_engine || (preferNative?'dsh':'alphadesk');
-      if(intended!=='alphadesk' && deskSkill)throw new Error('请在新的 AlphaDesk 研究中使用本技能。');
-      if(intended==='alphadesk' && preferNative)throw new Error('请新建研究后选择 DSH 来使用原生工具或生成指定文件。');
+    async send(text) {
+      if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
+      const intended = terminalEngineFor(s);
+      const deskSkill = s.deskSkill;
       const reason = sendBlockReason(intended);
       if (reason) throw new Error(reason);
       if (!text.trim()) return;
       controller.setDraft(text);
       if (!await ensureSession(intended)) throw new Error(s.error || '无法打开研究，请从左侧新建研究。');
-      if (!s.detail?.fingpt_terminal || (sid && sid !== s.detail.id)) throw new Error('会话已切换，未发送。');
+      if (!s.detail?.fingpt_terminal || s.detail.execution_engine!==intended ||
+          s.route.sessionId!==s.detail.id || (sid && sid !== s.detail.id)) throw new Error('会话已切换，未发送。');
+      if (s.draft!==text || JSON.stringify(s.deskSkill)!==JSON.stringify(deskSkill)) {
+        throw new Error('草稿已更新，请确认最新问题后发送。');
+      }
       await controller.send(deskSkill);
       if (s.error) throw new Error(s.error);
       await loadCatalog(['sessions']);
     },
     reopen: showRoute,
     cancel: () => controller.cancel(),
-    upload: async (files,engine) => {
-      if(!await ensureSession(engine))throw new Error('会话未创建，无法上传。');
-      await uploadFiles(files);
-    },
+    upload: files=>uploadFiles(files),
     remove: id => controller.removeAttachment(id),
     reset: async () => {
       history.pushState(null,'','#/fingpt?view=ask');
       await showRoute();
       if (!s.route.terminal || s.route.sessionId) return;
+      controller.setTerminalOptions('alphadesk');
       controller.setDraft(''); controller.setCapability(null); controller.setTools([]);
       controller.setMethods([]); controller.setFormats(null); controller.setResearchAsOf('');
       controller.setResearchMode('quick'); render();

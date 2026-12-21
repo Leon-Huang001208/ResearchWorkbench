@@ -349,3 +349,86 @@ def test_desk_publications_are_attached_to_exact_snapshot_rows():
     assert refs[1]["asof"] == "2026-10-10" and not refs[1].get("url")
     assert not refs[2].get("url")
     assert len(_desk_document_sources("get_stock_kline", rows, snapshot)) == 1
+
+
+@pytest.mark.asyncio
+async def test_desk_model_stream_keeps_only_the_answer_and_continues_without_requery():
+    import httpx
+
+    from app.research_web import qa_model
+
+    events, requests = [], []
+
+    async def event(name, payload):
+        events.append((name, payload.copy()))
+
+    def respond(req):
+        body = json.loads(req.content)
+        requests.append(body)
+        if len(requests) == 1:
+            fragments = ["<th", "ink>hidden", "-fixture</thi", "nk>本轮", "观察已有部分证据。"]
+            finish = "length"
+        else:
+            assert len(requests) == 2
+            assert not body.get("tools")
+            assert body["messages"][-2]["content"] == "本轮观察已有部分证据。"
+            assert "hidden-fixture" not in str(body)
+            fragments = ["<THINK>hidden-fixture</THINK>", "后续仍需验证。"]
+            finish = "stop"
+        lines = [
+            "data: " + json.dumps({"choices": [{"delta": {"content": part}, "finish_reason": None}]})
+            for part in fragments
+        ]
+        lines.extend(["data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": finish}]}), "data: [DONE]"])
+        return httpx.Response(200, text="\n\n".join(lines) + "\n\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        async def model(params, emit):
+            return await qa_model.stream_model(
+                client, ("https://example.test/chat/completions", "test", None, "openai-compatible"),
+                params, emit,
+            )
+
+        await run_worker(
+            {"mode": "quick", "terminal": True, "question": "测试断点续写", "tools": []},
+            {"model": model}, event,
+        )
+
+    assert len(requests) == 2
+    assert "hidden-fixture" not in str(events)
+    assert "".join(d["content"] for k, d in events if k == "_qa") == "本轮观察已有部分证据。后续仍需验证。"
+    assert len([1 for k, d in events if k=="update" and d.get("id")=="_final"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phase, finish, text, tools",
+    [
+        ("answer", "content_filter", "unverified", []),
+        ("continuation", "length", "partial", []),
+        ("answer", "length", "partial", [{"index": 0, "id": "call", "function": {"name": "lookup"}}]),
+        ("answer", "stop", "<think>hidden-fixture", []),
+    ],
+)
+async def test_desk_rejects_filtered_or_incomplete_streams(phase, finish, text, tools):
+    import httpx
+
+    from app.research_web import qa_model
+
+    emitted = []
+
+    async def record(value):
+        emitted.append(value)
+
+    def respond(_req):
+        part = {"choices": [{"delta": {"content": text, "tool_calls": tools}, "finish_reason": finish}]}
+        return httpx.Response(200, text="data: " + json.dumps(part) + "\n\ndata: [DONE]\n\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ValueError, match="qa_model_response_incomplete"):
+            await qa_model.stream_model(
+                client, ("https://example.test/chat/completions", "test", None, "openai-compatible"),
+                {"messages":[{"role":"user","content":"测试"}], "maxTokens": 1500, "phase":phase},
+                record,
+            )
+    assert "hidden-fixture" not in "".join(emitted)

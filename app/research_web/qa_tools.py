@@ -273,6 +273,8 @@ def _desk_document_sources(name, sample, dataset):
         if not isinstance(row, dict):
             continue
         title = row.get("title") or row.get("report_title") or row.get("headline")
+        if not title and row.get("doc_type") == "news_flash" and isinstance(row.get("content"), str):
+            title = " ".join(row["content"].split())[:96]
         if not isinstance(title, str) or not title.strip():
             continue
         item = {**base, "title": title.strip()[:240], "row_offset": i}
@@ -282,7 +284,7 @@ def _desk_document_sources(name, sample, dataset):
         day = row.get("document_date") or row.get("published_at") or row.get("report_date")
         if isinstance(day, str) and re.match(r"^\d{4}-?\d{2}-?\d{2}", day):
             item["asof"] = day[:32]
-        url = row.get("url")
+        url = row.get("url") or row.get("source_url")
         if isinstance(url, str) and len(url) <= 1500 and not re.search(r"[\s\\\x00-\x1f]", url):
             try:
                 parts = urlsplit(url)

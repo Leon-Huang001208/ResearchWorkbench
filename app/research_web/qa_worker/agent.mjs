@@ -233,7 +233,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       const allowedNames = new Set(declared.map((tool) => tool.function.name));
       let shown = '';
       const result = await chatStream({
-        ...(terminal && subId ? {phase:'note'} : {}),
+        ...(terminal && subId ? {phase:'note'} : terminal && answerStream ? {phase:'answer'} : {}),
         messages:terminal ? compactMessages(messages) : messages,
         ...(declared.length ? { tools: declared } : {}),
         maxTokens,
@@ -242,6 +242,28 @@ export async function runAgent({ mode, question, history = [], framework, tools,
           emitQa(text);
         } : undefined,
       });
+      if (terminal && answerStream && result.truncated) {
+        if (result.toolCalls.length || !result.content.trim()) throw new TurnError('qa_truncated_call');
+        if (!shown)emitQa(result.content);
+        emit('step_start',{id:'report_continuation',content:'正在续写剩余章节'});
+        // A continuation is text-only. Never repeat lookups, file writes or other side effects.
+        const continuation = await chatStream({
+          messages:[...compactMessages(messages),{role:'assistant',content:result.content},
+            input('上一段报告在输出上限处中断。从断点紧接续写，勿重复前文、标题或已完成章节。只使用本轮已登记的来源编号，补齐余下结论、风险和来源后结束。')],
+          maxTokens, phase:'continuation',
+        });
+        if(continuation.toolCalls.length || continuation.truncated || !continuation.content.trim()){
+          throw new TurnError('qa_continuation_incomplete');
+        }
+        let suffix=continuation.content;
+        const previous=result.content;
+        for(let n=Math.min(previous.length,suffix.length,4096);n>=8;n--){
+          if(previous.endsWith(suffix.slice(0,n))){suffix=suffix.slice(n);break;}
+        }
+        if(!suffix.trim())throw new TurnError('qa_continuation_repeated');
+        emitQa(suffix);
+        return previous+suffix;
+      }
       if (terminal && subId && result.unavailable) {
         const ids = [...(subSources.get(subId) || [])].map(id=>'['+id+']').join(' ');
         const message = '本项模型请求中断，未形成完整笔记。'+(ids ? '保留已取得的资料 '+ids : '本项没有取得可核验资料。');

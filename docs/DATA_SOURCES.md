@@ -11,7 +11,7 @@
 | `get_technical_indicators` | 既有 K 线和获准的 `research_run_script` | 工作台本地计算，复权与滚动窗口不同时不等价 |
 | `get_financial_data` | `get_stock_financials` | A 股优先 `financial_highlights`，实测成功，公司总营收不能直接代替 AI 业务收入 |
 | `get_stock_announcements` | `search_announcements` | 按代码或关键词检索，标题和全文分开。部分检索需要知丘权限 |
-| `search_news_notices` | `get_financial_news`、`search_announcements` | 分开查询新闻与公告，CLS 快照有命中也有空集 |
+| `search_news_notices` | `get_financial_news`、`search_announcements` | 分开查询新闻与公告，CLS 快照有命中也有空集。无标题快讯取正文前段显示，引用绑定快照行和原文链接 |
 | `get_macro_data` | `get_economic_series` | 按序列、国家和时间段，发布时点与观察期分开 |
 | `get_news_flash` | `get_financial_news`、`get_intel_feed` | 按来源时点识别快讯，部分 feed 有不可用或重定向被拒记录 |
 | `get_news_feed` | `get_financial_news` | 按关键词查看，空集不表示没有相关报道 |

@@ -54,6 +54,40 @@ async def connection(service, row):
     return base.rstrip("/") + "/chat/completions", model, key, provider
 
 
+class _AnswerText:
+    """Separate optional inline reasoning tags even across SSE frame boundaries."""
+
+    def __init__(self):
+        self.pending = ""
+        self.hidden = False
+
+    def consume(self, chunk: str) -> str:
+        text = self.pending + chunk
+        self.pending = ""
+        parts = []
+        while text:
+            tag = "</think>" if self.hidden else "<think>"
+            pos = text.lower().find(tag)
+            if pos >= 0:
+                if not self.hidden:
+                    parts.append(text[:pos])
+                text = text[pos + len(tag):]
+                self.hidden = not self.hidden
+                continue
+            overlap = next(
+                (n for n in range(min(len(text), len(tag) - 1), 0, -1)
+                 if text[-n:].lower() == tag[:n]),
+                0,
+            )
+            if overlap:
+                self.pending = text[-overlap:]
+                text = text[:-overlap]
+            if not self.hidden:
+                parts.append(text)
+            break
+        return "".join(parts)
+
+
 async def stream_model(client, config, params, emit):
     endpoint, model, key, provider = config
     messages, max_tokens = params.get("messages"), params.get("maxTokens")
@@ -71,6 +105,8 @@ async def stream_model(client, config, params, emit):
     if reservation is not None:
         body["stream_options"] = {"include_usage": True}
     text, reasoning, tools, finished, size = [], [], {}, False, 0
+    visible = _AnswerText()
+    truncated = False
     done = False
     completion_id, usage = None, None
     usage_bound = True
@@ -111,8 +147,12 @@ async def stream_model(client, config, params, emit):
                 choice = choices[0]
                 if choice.get("finish_reason") in {"stop", "tool_calls"}:
                     finished = True
-                if choice.get("finish_reason") in {"length", "content_filter"}:
+                if choice.get("finish_reason") == "content_filter":
                     raise ValueError("qa_model_response_incomplete")
+                if choice.get("finish_reason") == "length":
+                    if params.get("phase") != "answer" or reservation is not None:
+                        raise ValueError("qa_model_response_incomplete")
+                    truncated = True
                 delta = choice.get("delta") or {}
                 for field, target in (("content", text), ("reasoning_content", reasoning)):
                     value = delta.get(field)
@@ -122,9 +162,12 @@ async def stream_model(client, config, params, emit):
                         size += len(value.encode("utf-8"))
                         if size > MAX_MODEL_OUTPUT:
                             raise ValueError("qa_model_output_limit")
-                        target.append(value)
                         if field == "content":
+                            value = visible.consume(value)
+                            if not value:
+                                continue
                             await emit(value)
+                        target.append(value)
                 for item in delta.get("tool_calls", []):
                     index = item["index"]
                     if type(index) is not int or not 0 <= index < 8:
@@ -144,7 +187,14 @@ async def stream_model(client, config, params, emit):
             if len(pending) > MAX_MODEL_EVENT:
                 raise ValueError("qa_model_event_limit")
     tail = pending.strip()
-    if not (finished or done) or tail not in {b"", b"data: [DONE]"}:
+    if truncated and (tools or not "".join(text).strip() or visible.hidden):
+        raise ValueError("qa_model_response_incomplete")
+    if not (finished or done or truncated) or tail not in {b"", b"data: [DONE]"}:
+        raise ValueError("qa_model_response_incomplete")
+    if visible.pending and not visible.hidden:
+        text.append(visible.pending)
+        await emit(visible.pending)
+    if visible.hidden and not tools:
         raise ValueError("qa_model_response_incomplete")
     if reservation is not None:
         if finished and (done or tail == b"data: [DONE]") and usage_bound and usage is not None:
@@ -154,6 +204,9 @@ async def stream_model(client, config, params, emit):
                 "research_qa_acceptance_usage_unsettled", code="qa_acceptance_usage_unverified"
             )
     result = {"content": "".join(text), "toolCalls": [tools[i] for i in sorted(tools)]}
+    if truncated:
+        log.info("fingpt_answer_needs_continuation")
+        result["truncated"] = True
     if reasoning:
         result["reasoningContent"] = "".join(reasoning)
     return result

@@ -1851,9 +1851,17 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       messages:[],datasets:[{dataset_id:'abc'}],qa_events:actions.map(([event,data],i)=>({seq:i+1,event,data}))};
     const state={route,detail,draft:'',sourceScope:['datahub','uploads'],toolIds:[],methodIds:[],expectedFormats:null,researchMode:'agent'};
     const catalog={runtime:{connected:true,model:'local'},sessions:[detail],capabilities:[],tools:[]};
-    const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state},catalog,safeLog(){},answerFeedback:new Map()});
-    wb.paint({className:'app-shell',topbar:topbarModel({route}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail,catalog,terminal})});
-    await new Promise(r=>setTimeout(r,90));
+    const paintStudy=async snapshot=>{
+      const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state:{...state,detail:snapshot}},catalog,safeLog(){},answerFeedback:new Map()});
+      wb.paint({className:'app-shell',topbar:topbarModel({route}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail:snapshot,catalog,terminal})});
+      await new Promise(r=>setTimeout(r,90));
+    };
+    await paintStudy({...detail,status:'interrupted',qa_events:detail.qa_events.slice(0,-1)});
+    const draftCard=container.querySelector('.fg-report');
+    assert.match(draftCard.textContent,/未完成的草稿/);
+    assert.ok(draftCard.querySelectorAll('button').every(b=>b.hasAttribute('disabled')));
+    assert.equal(container.querySelectorAll('.fg-actions').length,0);
+    await paintStudy(detail);
     assert.equal(container.querySelectorAll('.fg-task-q').length,1);
     assert.match(container.querySelector('.fg-task-steps').textContent,/完成检索.*300308.SZ.*已确认范围/);
     assert.match(container.querySelector('.fg-desk').textContent,/测试源.*日线证据/);

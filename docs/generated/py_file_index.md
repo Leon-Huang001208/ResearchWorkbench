@@ -15033,6 +15033,11 @@ Imports:
 - `model_credentials`
 - `qa_acceptance`
 
+Classes:
+- `_AnswerText`
+  - Separate optional inline reasoning tags even across SSE frame boundaries.
+  - methods: __init__, consume
+
 Functions:
 - `_credential`
 - `connection`

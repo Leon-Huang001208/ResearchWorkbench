@@ -284,6 +284,8 @@ class QuestionExecution:
                     self.add(ledger, "error", {"message": f"模型服务返回 HTTP {status_code}，本轮未成稿。已保留完成的检索和笔记。"})
                 elif isinstance(exc, httpx.TransportError):
                     self.add(ledger, "error", {"message": "模型服务连接中断，本轮未成稿。已保留完成的检索和笔记。"})
+                elif isinstance(exc, ValueError) and str(exc) == "qa_model_response_incomplete":
+                    self.add(ledger, "error", {"message": "模型没有返回完整正文，已保留本轮研究记录。"})
                 elif reason == "qa_worker_unavailable":
                     self.add(ledger, "error", {"message": "问答执行器尚未就绪，请检查运行环境。"})
                 else:

@@ -231,3 +231,79 @@ test('reference card uses the selected publication offset and only the active da
   await assert.rejects(t.queryRows('other',undefined,1),/无此来源/);
   assert.deepEqual(calls,[['current','batch',1,1]]);
 });
+
+test('an attachment-first terminal draft retains its recipe, scope and submission identity across remounts',async()=>{
+  const {createUploadHandler}=await import('../../app/research_web/ui/uploads.mjs');
+  const {terminalModel}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
+  const store=new Map(), sent=[],created=[];
+  const draftStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+  const home=parseRoute('#/fingpt?view=ask');
+  let hash;
+  const api={
+    create:async body=>{created.push(body);return {id:'mine',mode:'fingpt',fingpt_terminal:true};},
+    detail:async id=>({id,mode:'fingpt',fingpt_terminal:true,execution_engine:'alphadesk',messages:[],source_scope:['datahub','uploads']}),
+    message:async(id,body,key)=>{
+      sent.push({id,body,key});
+      if(sent.length===1)throw new Error('受理状态未知');
+      return {accepted:true};
+    },
+  };
+  const mount=(owner='local-researcher')=>createController({api,draftStorage,getAccount:()=>owner,onNavigate:h=>{hash=h;},logger(){}});
+  const ctl=mount();await ctl.open(home);
+  const recipe={id:'company-snapshot',arguments:{code:'300308'}};
+  ctl.setTerminalOptions('alphadesk',recipe);
+  ctl.setDraft('按原技能研究');ctl.setResearchMode('agent');
+  const upload=createUploadHandler({
+    state:ctl.state,ensureSession:async()=>{await ctl.create('fingpt');await ctl.open(parseRoute(hash));return true;},
+    upload:async id=>({items:[{id:'doc-1',name:'测试文件.md'}]}),
+    accept:(id,rows)=>ctl.addAttachmentsForSession(id,rows),
+    notify:message=>assert.fail(message),
+  });
+  await upload([{name:'测试文件.md'}]);
+  assert.equal(created[0].fingpt_engine,'alphadesk');
+  assert.deepEqual(ctl.state.deskSkill,recipe);
+  assert.deepEqual(ctl.state.attachments.map(x=>x.id),['doc-1']);
+  const terminal=terminalModel({api,controller:ctl,catalog:{},answerFeedback:new Map(),sendBlockReason:()=>'',ensureSession:async()=>true,loadCatalog:async()=>{}});
+  await assert.rejects(terminal.send(ctl.state.draft),/未知/);
+  assert.deepEqual(sent[0].body.desk_skill,recipe);
+  assert.equal(sent[0].body.research_mode,'agent');
+  assert.deepEqual(sent[0].body.attachment_ids,['doc-1']);
+  const reload=mount();await reload.open(parseRoute(hash));
+  assert.equal(sent.length,1);
+  assert.deepEqual(reload.state.deskSkill,recipe);
+  await reload.send();
+  assert.deepEqual(sent[1],sent[0]);
+  assert.equal(reload.state.deskSkill,null);
+  assert.equal(reload.state.draft,'');
+  await reload.open(home);
+  assert.equal(reload.state.deskSkill,null);
+  assert.equal(reload.state.draft,'');
+  const other=mount('colleague');await other.open(parseRoute(hash));
+  assert.equal(other.state.deskSkill,null);
+  assert.equal(other.state.draft,'');
+  assert.equal(other.state.attachments.length,0);
+});
+
+test('native tools decide the engine before every upload path, and invalid recipes never acquire a session',async()=>{
+  const store=new Map(),calls=[];
+  const draftStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+  const api={create:async body=>{calls.push(body);return {id:'new',mode:'fingpt',fingpt_terminal:true};}};
+  const mount=()=>createController({api,draftStorage,logger(){}});
+  const home=parseRoute('#/fingpt?view=ask');
+  const ctl=mount();await ctl.open(home);
+  assert.throws(()=>ctl.setTerminalOptions('alphadesk',{id:'custom',arguments:{url:'https://example.test'}}),/参数/);
+  ctl.setTerminalOptions('dsh');
+  const reloaded=mount();await reloaded.open(home);
+  assert.equal(reloaded.state.terminalEngine,'dsh');
+  await reloaded.create('fingpt');
+  assert.equal(calls[0].fingpt_engine,'dsh');
+  const native=mount();await native.open(home);
+  native.setTools(['query_database_table']);
+  native.setTerminalOptions('alphadesk',{id:'portfolio-check',arguments:{returns:[0.1,0.03]}});
+  assert.equal(await native.create('fingpt'),null);
+  assert.match(native.state.error,/DSH/);
+  assert.equal(calls.length,1);
+  native.setTerminalOptions('alphadesk');
+  await native.create('fingpt');
+  assert.equal(calls[1].fingpt_engine,'dsh');
+});

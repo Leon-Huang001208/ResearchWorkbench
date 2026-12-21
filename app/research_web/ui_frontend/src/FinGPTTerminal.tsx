@@ -19,7 +19,7 @@ type Note = {title:string;body:string;at?:number;subId?:string};
 type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
-type ResearchRound={id:number;mode:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string};
+type ResearchRound={id:number;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string};
 type Turn = {turn?:ResearchRound;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Recording = {rec:string;title:string;prompt:string};
 type Answer = {
@@ -33,7 +33,8 @@ type DataResult = {rows: Record<string,unknown>[]; tool_name:string; source:stri
 type Domain = {name:string; tools:{name:string; description:string; input_schema:{properties:Record<string,unknown>; required?:string[]}}[]};
 
 export interface TerminalModel {
-  engine:string;desk?:ResearchRound;
+  engine:string;desk?:ResearchRound;recipe?:SkillChoice;
+  options:(engine:string,skill?:SkillChoice)=>void;
   skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
   methods:(signal:AbortSignal)=>Promise<DeskSkill[]>;
   ready:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
@@ -50,8 +51,8 @@ export interface TerminalModel {
   summarize:(question:string,result:DataResult)=>Answer;
   lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
   query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
-  send:(question:string,choice?:SkillChoice,engine?:string)=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
-  setDraft:(text:string)=>void; upload:(files:File[],engine?:string)=>Promise<void>; remove:(id:string)=>void;
+  send:(question:string)=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
+  setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
   rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
   choose:(kind:string,id:string)=>void; format:(formats:string[]|null)=>void;
   vote:(id:string,value:string)=>void; save:(text:string)=>Promise<void>;
@@ -295,7 +296,6 @@ export function FinGPTTerminal(p:FormProps) {
   const [hideDesk,setHideDesk]=useState(false);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
-  const [chosenFor,setChosenFor]=useState(p.sessionId);
   const [cases,setCases]=useState<Recording[]>([]);
   const [methods,setMethods]=useState<DeskSkill[]>([]);
   const [methodStatus,setMethodStatus]=useState('idle');
@@ -321,9 +321,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [selected,setSelected]=useState<Study>();
   const [title,setTitle]=useState('');
   const [pinned,setPinned]=useState<number>();
-  const [engine,setEngine]=useState('alphadesk');
   const [skills,setSkills]=useState<DeskSkill[]>([]);
-  const [recipe,setRecipe]=useState<SkillChoice>();
+  const recipe=t.recipe;
   const [editing,setEditing]=useState<DeskSkill>();
   const [fields,setFields]=useState<Record<string,string>>({});
   const [record,setRecord]=useState<Answer>();
@@ -416,7 +415,7 @@ export function FinGPTTerminal(p:FormProps) {
     requestAnimationFrame(()=>{input.current?.focus();});
   }
   function startNew(){
-    setPinned(undefined);setRecipe(undefined);setEngine('alphadesk');setLocal(false);
+    setPinned(undefined);setLocal(false);
     dismiss();setRecord(undefined);setPending('');setSide(false);
     void run(async()=>{await t.reset();setDraft('');});
   }
@@ -464,7 +463,6 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>abort.abort();
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
-  useEffect(()=>{if(p.sessionId!==chosenFor){setRecipe(undefined);setChosenFor(p.sessionId);}},[p.sessionId,chosenFor]);
   useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useLayoutEffect(()=>{
     const el=feed.current;if(el && follow.current)el.scrollTop=el.scrollHeight;
@@ -522,7 +520,7 @@ export function FinGPTTerminal(p:FormProps) {
       if(!t.ready)throw new Error('请先配置工作台模型，或选择「本地检索」直接查 DataHub。');
       setPending(question);setHideDesk(false);setWorkspace('refs');
       setPinned(undefined);
-      try {await t.send(question,recipe,p.sessionId?t.engine:engine);setRecipe(undefined);}
+      try {await t.send(question);}
       finally{setPending('');}
     });
   }
@@ -561,8 +559,9 @@ export function FinGPTTerminal(p:FormProps) {
         }else args[id]=rows;
       }else args[id]=field.type==='integer'?Number(text):text;
     }
-    setChosenFor(p.sessionId);setRecipe({id:editing.id,arguments:args});
-    setEngine('alphadesk');setLocal(false);p.onResearchDepthChange?.(editing.mode);
+    try{t.options('alphadesk',{id:editing.id,arguments:args});}
+    catch(error){failed(error);return;}
+    setLocal(false);p.onResearchDepthChange?.(editing.mode);
     if(!draft.trim())fill(editing.name+' · '+(fields.query || fields.codes || fields.code || fields.focus || '依据当前可用数据研究'));
     dismiss();
   }
@@ -613,7 +612,7 @@ export function FinGPTTerminal(p:FormProps) {
     <div className="fg-input">
       {(recipe || picked.length>0 || p.attachments?.length || t.formats || p.researchAsOf) ?
         <div className="fg-row fg-chips">
-          {recipe && <Button size="sm" onClick={()=>setRecipe(undefined)}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
+          {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
           {picked.map(id=>{const item=functions.find(f=>f.id===id);return item?<Button size="sm" key={id} onClick={()=>chooseTool(item.id,item.kind || 'tool')}>{item.name}<ShellIcon name="close"/></Button>:null;})}
           {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}>{a.name}<ShellIcon name="close"/></Button>)}
           {t.formats && <Button size="sm" onClick={()=>t.format(null)}>{t.formats.join(' / ').toUpperCase() || '仅对话'}<ShellIcon name="close"/></Button>}
@@ -633,7 +632,7 @@ export function FinGPTTerminal(p:FormProps) {
           <option value="local">本地检索</option>
         </Select>
         <input hidden type="file" ref={attach} multiple onChange={e=>{
-          const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files,p.sessionId?t.engine:engine));
+          const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
         }}/>
         <Button variant="ghost" size="sm" disabled={!enabled || local} aria-label="上传资料" data-tooltip="上传资料" onClick={()=>attach.current?.click()}><ShellIcon name="paperclip"/></Button>
         <Button variant="ghost" size="sm" aria-label="工具与技能" data-tooltip="DataHub 工具、技能与研究方法" onClick={()=>menu()}><ShellIcon name="layers"/>工具</Button>
@@ -726,10 +725,12 @@ export function FinGPTTerminal(p:FormProps) {
     const body=<Markdown text={text} sources={report.sources} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     const title=reportTitle(report);
-    const blocked=streaming || (record && shown<100);
+    const incomplete=round ? !['completed','running'].includes(round.status) :
+      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
+    const blocked=streaming || (record && shown<100) || incomplete;
     return <section className="fg-report">
       <header className="fg-row"><ShellIcon name="document"/><strong>{title}</strong>
-        <small>{blocked?'撰写中':'最终报告'}</small>
+        <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report)}>导出</Button>
@@ -753,7 +754,7 @@ export function FinGPTTerminal(p:FormProps) {
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
         {!m.streaming && i===t.messages.length-1 && <div className="fg-meta"><small>{[p.sessionModel,t.skillName,t.duration>0?(t.duration/1000).toFixed(1)+'s':''].filter(Boolean).join(' · ')}</small></div>}
-        {!m.streaming && !running && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+        {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} feedback={m.feedback} vote={v=>t.vote(m.id,v)} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           suggest={q=>fill(q,true)} run={run}/>}
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档 · 生成 {m.turn.notes.length} 篇笔记</Button>}
@@ -855,7 +856,7 @@ export function FinGPTTerminal(p:FormProps) {
           <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
         </>}
         {panel==='settings' && <>
-          <SegmentedControl label="执行方式" options={[{value:'alphadesk',label:'AlphaDesk'},{value:'dsh',label:'DSH'}]} value={p.sessionId?t.engine:engine} disabled={Boolean(p.sessionId)} onChange={value=>{setEngine(value);if(value==='dsh')setRecipe(undefined);}}/>
+          <SegmentedControl label="执行方式" options={[{value:'alphadesk',label:'AlphaDesk'},{value:'dsh',label:'DSH'}]} value={t.engine} disabled={Boolean(p.sessionId) || !enabled} onChange={value=>void run(()=>t.options(value))}/>
           <small>新会话默认使用制定计划、取证和成稿的 AlphaDesk 流程。原生脚本、数据库、指定文件交付和方法使用 DSH。执行方式随会话保留。</small>
           <label>研究截止日期 <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/></label>
           <h3>交付格式</h3><div className="fg-row">
