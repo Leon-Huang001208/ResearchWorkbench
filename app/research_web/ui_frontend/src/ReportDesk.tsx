@@ -9,16 +9,24 @@ import {
 } from './components';
 import { ShellIcon } from './icons';
 import type { ReportProjectSummary } from './workspace-types';
-import { reportRequest, type Period } from './report-editor-api';
+import { openRunInEditor, reportRequest, type Period } from './report-editor-api';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportEditor } from './ReportEditor';
 import { ReportExternalAgentsModal } from './ReportExternalAgentsModal';
 import { ReportLibraryInsightsSection } from './ReportKnowledgeInsightsPanel';
 import './styles/report-editor.css';
 
+function isEditableRun(run: Period): boolean {
+  if (typeof run.editable === 'boolean') return run.editable;
+  return Boolean(
+    run.editor ||
+      (run.artifacts || []).some((name) => /\.(docx|pptx|xlsx|md|markdown)$/i.test(name)),
+  );
+}
+
 function periodHref(run: Period) {
   const params = new URLSearchParams({ run: run.id, tab: 'production' });
-  if (run.editor) params.set('view', 'edit');
+  if (isEditableRun(run)) params.set('view', 'edit');
   return '#/reports/' + encodeURIComponent(run.workflow) + '?' + params;
 }
 
@@ -155,6 +163,9 @@ export function ReportDesk({
   const [creating, setCreating] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<ReportCreatePreset | undefined>(undefined);
+  const [attachingId, setAttachingId] = useState('');
+  const [attachError, setAttachError] = useState('');
+  const attachAttemptedRef = useRef<Set<string>>(new Set());
   const available = projects.filter((p) => p.currentVersion && p.status !== 'disabled');
   const names = useMemo(() => new Map(projects.map((item) => [item.id, item.name])), [projects]);
   const api = base + '/api/research';
@@ -280,24 +291,82 @@ export function ReportDesk({
     return picked;
   }, [runs, library, todoOnly, effectiveFilter, query]);
 
+  const matchedEditorRun = useMemo(
+    () =>
+      editorId
+        ? runs.find((r) => r.id === editorId && (!projectId || r.workflow === projectId))
+        : undefined,
+    [editorId, projectId, runs],
+  );
+
+  useEffect(() => {
+    setAttachError('');
+  }, [editorId]);
+
+  useEffect(() => {
+    if (!editorId || loading || !matchedEditorRun || matchedEditorRun.editor) return;
+    if (attachAttemptedRef.current.has(editorId)) return;
+    attachAttemptedRef.current.add(editorId);
+    let cancelled = false;
+    setAttachError('');
+    setAttachingId(editorId);
+    openRunInEditor(api, matchedEditorRun.id)
+      .then((hydrated) => {
+        if (cancelled) return;
+        setRuns((prev) => prev.map((item) => (item.id === hydrated.id ? hydrated : item)));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAttachError(err instanceof Error ? err.message : '无法在文档工作室打开该期报告');
+      })
+      .finally(() => {
+        if (!cancelled) setAttachingId('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, editorId, loading, matchedEditorRun]);
+
   if (editorId) {
-    const run = runs.find((r) => r.id === editorId && r.workflow === projectId && r.editor);
-    if (run) {
+    if (matchedEditorRun?.editor) {
       return (
         <ReportEditor
-          key={run.id}
-          initial={run}
+          key={matchedEditorRun.id}
+          initial={matchedEditorRun}
           api={api}
-          title={names.get(run.workflow) || run.workflow}
+          title={names.get(matchedEditorRun.workflow) || matchedEditorRun.workflow}
         />
       );
     }
-    if (loading) return <StateView variant="loading" layout="split" title="正在打开稿件" />;
+    if (loading || attachingId === editorId || (matchedEditorRun && !attachError && !matchedEditorRun.editor)) {
+      return <StateView variant="loading" layout="split" title="正在打开文档工作室…" />;
+    }
     return (
       <StateView
         variant="error"
-        title={error || '本期编辑稿不可用'}
-        action={<Button onClick={() => reload(generation + 1)}>重试</Button>}
+        title={attachError || error || '本期暂无可在文档工作室打开的稿件'}
+        action={
+          <div className="rwb-action-row">
+            <Button
+              size="sm"
+              onClick={() => {
+                attachAttemptedRef.current.delete(editorId);
+                setAttachError('');
+                reload(generation + 1);
+              }}
+            >
+              重试
+            </Button>
+            {projectId && (
+              <a
+                className="rwb-button rwb-button--sm rwb-button--ghost"
+                href={`#/reports/${encodeURIComponent(projectId)}?tab=production&run=${encodeURIComponent(editorId)}`}
+              >
+                查看生产流程
+              </a>
+            )}
+          </div>
+        }
       />
     );
   }
@@ -390,7 +459,7 @@ export function ReportDesk({
                     >
                       <div className="rwb-rd-spot-top">
                         <span className="rwb-rd-doc-icon" aria-hidden="true">
-                          <ShellIcon name={run.editor ? 'compose' : 'document'} />
+                          <ShellIcon name={isEditableRun(run) ? 'compose' : 'document'} />
                         </span>
                         <strong className="rwb-ellipsis" data-tooltip={projectTitle}>
                           {projectTitle}
@@ -448,9 +517,9 @@ export function ReportDesk({
                   const projectTitle = names.get(run.workflow) || run.workflow;
                   const summary = formatRunSummary(run);
                   const formatText = formatArtifactTypes(run.artifacts);
-                  const hasEditor = Boolean(run.editor);
-                  const modeTag = hasEditor
-                    ? creationLabels[run.editor?.creation?.mode || ''] || '稿件'
+                  const editable = isEditableRun(run);
+                  const modeTag = run.editor
+                    ? creationLabels[run.editor?.creation?.mode || ''] || ''
                     : '';
                   const periodLabel =
                     run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN');
@@ -458,7 +527,7 @@ export function ReportDesk({
                     <div key={run.id} className="rwb-rd-doc-row">
                       <a className="rwb-rd-doc-link" href={periodHref(run)}>
                         <span className="rwb-rd-doc-icon" aria-hidden="true">
-                          <ShellIcon name={hasEditor ? 'compose' : 'document'} />
+                          <ShellIcon name={editable ? 'compose' : 'document'} />
                         </span>
                         <div className="rwb-rd-doc-main">
                           <strong className="rwb-ellipsis" data-tooltip={projectTitle}>
@@ -489,7 +558,7 @@ export function ReportDesk({
                       </a>
                       <div className="rwb-rd-doc-actions">
                         <a className="rwb-rd-action-link" href={periodHref(run)}>
-                          {hasEditor ? '编辑' : '查看'}
+                          {editable ? '编辑' : '查看'}
                         </a>
                         {canReuse(run) && available.some((p) => p.id === run.workflow) && (
                           <Button size="sm" variant="ghost" onClick={() => startFromRun(run)}>

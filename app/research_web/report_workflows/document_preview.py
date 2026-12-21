@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -60,7 +63,44 @@ def _cache_dir(manager, run_id: str, filename: str, revision: str) -> Path:
     safe_stem = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in Path(filename).name)[
         :64
     ]
-    return manager.catalog.run_path(run_id) / "preview_cache" / f"{safe_stem}-{revision[:16]}"
+    return manager.catalog.run_path(run_id) / "preview_cache" / f"{safe_stem}-v2-{revision[:16]}"
+
+
+def _soffice_env(cache_root: Path) -> dict[str, str]:
+    """Ensure headless LibreOffice on macOS resolves system CJK fonts reliably."""
+    env = dict(os.environ)
+    env.setdefault("LANG", "zh_CN.UTF-8")
+    env.setdefault("LC_CTYPE", "zh_CN.UTF-8")
+    if sys.platform == "darwin" and not env.get("FONTCONFIG_FILE"):
+        fc_dir = cache_root / ".fontconfig"
+        fc_dir.mkdir(parents=True, exist_ok=True)
+        fc_conf = fc_dir / "fonts.conf"
+        fc_cache = fc_dir / "cache"
+        fc_cache.mkdir(parents=True, exist_ok=True)
+        font_dirs = [
+            d
+            for d in (
+                "/System/Library/Fonts",
+                "/System/Library/Fonts/Supplemental",
+                "/Library/Fonts",
+                str(Path.home() / "Library" / "Fonts"),
+            )
+            if os.path.isdir(d)
+        ]
+        if font_dirs:
+            dirs_xml = "\n".join(f"  <dir>{html.escape(d)}</dir>" for d in font_dirs)
+            conf_text = (
+                '<?xml version="1.0"?>\n'
+                '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n'
+                "<fontconfig>\n"
+                f"{dirs_xml}\n"
+                f"  <cachedir>{html.escape(str(fc_cache))}</cachedir>\n"
+                "</fontconfig>\n"
+            )
+            if not fc_conf.is_file() or fc_conf.read_text(encoding="utf-8") != conf_text:
+                fc_conf.write_text(conf_text, encoding="utf-8")
+            env["FONTCONFIG_FILE"] = str(fc_conf)
+    return env
 
 
 def _list_pages(cache_dir: Path) -> list[Path]:
@@ -73,10 +113,143 @@ def _list_pages(cache_dir: Path) -> list[Path]:
     return pages
 
 
+def _inline_md(text: str) -> str:
+    escaped = html.escape(text)
+    escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
+    return escaped
+
+
+def _markdown_to_html(raw: bytes, title: str) -> str:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("utf-8", errors="replace")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    parts: list[str] = []
+    idx = 0
+    n = len(lines)
+    while idx < n:
+        line = lines[idx]
+        stripped = line.strip()
+        if not stripped:
+            idx += 1
+            continue
+        if stripped.startswith("```"):
+            code_lines: list[str] = []
+            idx += 1
+            while idx < n and not lines[idx].strip().startswith("```"):
+                code_lines.append(lines[idx])
+                idx += 1
+            idx += 1
+            parts.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+        if heading:
+            lvl = len(heading.group(1))
+            parts.append(f"<h{lvl}>{_inline_md(heading.group(2).strip())}</h{lvl}>")
+            idx += 1
+            continue
+        if re.fullmatch(r"[-*_]{3,}", stripped):
+            parts.append("<hr />")
+            idx += 1
+            continue
+        if (
+            "|" in stripped
+            and idx + 1 < n
+            and re.fullmatch(r"[\s|:-]+", lines[idx + 1].strip())
+            and "-" in lines[idx + 1]
+        ):
+            headers = [c.strip() for c in stripped.strip("|").split("|")]
+            idx += 2
+            rows_html: list[str] = []
+            while idx < n and "|" in lines[idx].strip() and lines[idx].strip():
+                cols = [c.strip() for c in lines[idx].strip().strip("|").split("|")]
+                rows_html.append(
+                    "<tr>" + "".join(f"<td>{_inline_md(c)}</td>" for c in cols) + "</tr>"
+                )
+                idx += 1
+            thead = "<tr>" + "".join(f"<th>{_inline_md(h)}</th>" for h in headers) + "</tr>"
+            parts.append(
+                f"<table><thead>{thead}</thead><tbody>{''.join(rows_html)}</tbody></table>"
+            )
+            continue
+        if stripped.startswith(">"):
+            quote_lines: list[str] = []
+            while idx < n and lines[idx].strip().startswith(">"):
+                quote_lines.append(lines[idx].strip().lstrip(">").strip())
+                idx += 1
+            parts.append(f"<blockquote>{_inline_md(' '.join(quote_lines))}</blockquote>")
+            continue
+        if re.match(r"^[-*+]\s+", stripped):
+            items_html: list[str] = []
+            while idx < n and re.match(r"^[-*+]\s+", lines[idx].strip()):
+                item_text = re.sub(r"^[-*+]\s+", "", lines[idx].strip())
+                items_html.append(f"<li>{_inline_md(item_text)}</li>")
+                idx += 1
+            parts.append(f"<ul>{''.join(items_html)}</ul>")
+            continue
+        if re.match(r"^\d+\.\s+", stripped):
+            items_html = []
+            while idx < n and re.match(r"^\d+\.\s+", lines[idx].strip()):
+                item_text = re.sub(r"^\d+\.\s+", "", lines[idx].strip())
+                items_html.append(f"<li>{_inline_md(item_text)}</li>")
+                idx += 1
+            parts.append(f"<ol>{''.join(items_html)}</ol>")
+            continue
+        para_lines = [stripped]
+        idx += 1
+        while (
+            idx < n
+            and lines[idx].strip()
+            and not re.match(r"^(#{1,6}\s+|[-*+]\s+|\d+\.\s+|```|>|[-*_]{3,}$)", lines[idx].strip())
+        ):
+            para_lines.append(lines[idx].strip())
+            idx += 1
+        parts.append(f"<p>{'<br />'.join(_inline_md(p) for p in para_lines)}</p>")
+
+    body = "\n".join(parts)
+    safe_title = html.escape(title or "研究报告")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>{safe_title}</title>
+<style>
+@page {{ size: A4; margin: 18mm 20mm; }}
+body {{
+  font-family: "Hiragino Sans GB", "Heiti SC", "Songti SC", "Arial Unicode MS", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 11pt;
+  line-height: 1.7;
+  color: #1c1917;
+}}
+h1 {{ font-size: 18pt; margin: 0 0 12pt; border-bottom: 1pt solid #e7e5e4; padding-bottom: 6pt; }}
+h2 {{ font-size: 14pt; margin: 16pt 0 8pt; color: #1c1917; }}
+h3 {{ font-size: 12pt; margin: 12pt 0 6pt; color: #292524; }}
+p {{ margin: 0 0 8pt; }}
+ul, ol {{ margin: 4pt 0 10pt 18pt; padding: 0; }}
+li {{ margin: 2pt 0; }}
+blockquote {{ margin: 8pt 0; padding: 6pt 12pt; border-left: 3pt solid #a8a29e; color: #57534e; background: #fafaf9; }}
+table {{ width: 100%; border-collapse: collapse; margin: 10pt 0; font-size: 10pt; }}
+th, td {{ border: 0.6pt solid #d6d3d1; padding: 5pt 8pt; text-align: left; }}
+th {{ background: #f5f5f4; font-weight: 600; }}
+code {{ font-family: monospace; background: #f5f5f4; padding: 1pt 3pt; border-radius: 2pt; }}
+pre {{ background: #f5f5f4; padding: 8pt 10pt; border-radius: 4pt; white-space: pre-wrap; font-size: 9.5pt; }}
+hr {{ border: none; border-top: 0.6pt solid #e7e5e4; margin: 12pt 0; }}
+</style>
+</head>
+<body>
+{body}
+</body>
+</html>
+"""
+
+
 def preview_status(run_id: str, filename: str, request: Request) -> dict[str, Any]:
     manager = request.app.state.research.report_workflows
     with manager.catalog._exclusive():
-        row = report_editor._run(manager, run_id)
+        row = report_editor._run(manager, run_id, auto_attach=True)
         raw = report_editor._current(manager, row, filename)
         revision = report_editor._digest(raw)
     soffice = find_soffice()
@@ -108,7 +281,7 @@ def render_preview(
         )
     manager = request.app.state.research.report_workflows
     with manager.catalog._exclusive():
-        row = report_editor._run(manager, run_id)
+        row = report_editor._run(manager, run_id, auto_attach=True)
         raw = report_editor._current(manager, row, filename)
         revision = report_editor._digest(raw)
 
@@ -138,8 +311,12 @@ def render_preview(
             profile_dir = tmp_path / "profile"
             profile_dir.mkdir(parents=True, exist_ok=True)
             suffix = Path(filename).suffix.lower() or ".docx"
-            src_file = tmp_path / f"source{suffix}"
-            src_file.write_bytes(raw)
+            if suffix in {".md", ".markdown"}:
+                src_file = tmp_path / "source.html"
+                src_file.write_text(_markdown_to_html(raw, Path(filename).stem), encoding="utf-8")
+            else:
+                src_file = tmp_path / f"source{suffix}"
+                src_file.write_bytes(raw)
             out_dir = tmp_path / "out"
             out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -164,6 +341,7 @@ def render_preview(
                     text=True,
                     timeout=90,
                     shell=False,
+                    env=_soffice_env(tmp_path),
                 )
             except subprocess.TimeoutExpired as exc:
                 log.warning("report_preview_render_timeout", run_id=run_id, doc_name=filename)
@@ -260,7 +438,7 @@ def preview_page_response(
         raise WorkflowError("页码无效", "invalid_page_number", 422)
     manager = request.app.state.research.report_workflows
     with manager.catalog._exclusive():
-        row = report_editor._run(manager, run_id)
+        row = report_editor._run(manager, run_id, auto_attach=True)
         raw = report_editor._current(manager, row, filename)
         revision = report_editor._digest(raw)
     cdir = _cache_dir(manager, run_id, filename, revision)

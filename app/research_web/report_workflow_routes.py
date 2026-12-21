@@ -559,6 +559,14 @@ def report_editor_begin(workflow_id: str, body: editor.StartDraft, request: Requ
     return editor.begin(workflow_id, body, request)
 
 
+@router.post("/report-runs/{run_id}/editor/open")
+def report_editor_open_run(
+    run_id: Annotated[str, Path(description="已有报告期次运行 ID")],
+    request: Request,
+):
+    return editor.open_run(run_id, request)
+
+
 @router.get("/report-runs/{run_id}/editor/{name}")
 def report_editor_document(run_id: str, name: EditorFilename, request: Request):
     return editor.document(run_id, name, request)

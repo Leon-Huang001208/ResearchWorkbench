@@ -237,3 +237,110 @@ def test_document_preview_libreoffice_pdf_and_pages(tmp_path: Path) -> None:
             )
             assert page_res.status_code == 200
             assert page_res.content.startswith(b"\x89PNG")
+
+
+def test_attach_existing_markdown_run_edit_and_preview(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        # 1. Create and publish a standard fixed-report workflow (v1)
+        wf_res = client.post(
+            "/api/research/report-workflows/quick-create",
+            json={
+                "workflow_id": "etf-weekly-md-test",
+                "name": "ETF 周度资金观察",
+                "description": "验证已有固定报告直接进入文档工作室",
+                "delivery_formats": ["md"],
+                "instructions": "输出周度 ETF 资金观察",
+                "publish": True,
+            },
+        )
+        assert wf_res.status_code == 201, wf_res.text
+
+        # 2. Dispatch a fixed-report run and upload a Markdown report artifact
+        disp_res = client.post(
+            "/api/research/report-workflows/etf-weekly-md-test/dispatch",
+            json={"period_label": "2026-W50"},
+        )
+        assert disp_res.status_code == 201, disp_res.text
+        run_id = disp_res.json()["run"]["id"]
+
+        md_body = (
+            "# ETF 周度资金与配置观察（2026-W50）\n\n"
+            "## 一、核心结论\n\n"
+            "本周宽基 ETF 净流入 128 亿元，风格向大盘蓝筹收敛。\n\n"
+            "## 二、重点宽基申赎\n\n"
+            "| 标的 | 本周净流入（亿元） |\n"
+            "| --- | --- |\n"
+            "| 沪深300ETF | +68.4 |\n"
+            "| 创业板50ETF | +24.1 |\n"
+        )
+        up_res = client.post(
+            f"/api/research/report-runs/{run_id}/artifacts",
+            files={"file": ("etf-weekly-2026-W50.md", md_body.encode("utf-8"), "text/markdown")},
+            data={"mark_ready_for_review": "true"},
+        )
+        assert up_res.status_code == 201, up_res.text
+
+        # 3. Periods listing marks the existing run as editable
+        periods_res = client.get("/api/research/report-runs/editor/periods")
+        assert periods_res.status_code == 200
+        item = next(r for r in periods_res.json()["items"] if r["id"] == run_id)
+        assert item["editable"] is True
+        assert item["editor"] is None
+
+        # 4. Opening the run attaches editor state without mutating review status
+        open_res = client.post(f"/api/research/report-runs/{run_id}/editor/open")
+        assert open_res.status_code == 200, open_res.text
+        opened = open_res.json()
+        assert opened["status"] == "awaiting_review"
+        assert "etf-weekly-2026-W50.md" in opened["editor"]["versions"]
+
+        # 5. Read parsed blocks and edit a paragraph directly
+        doc_res = client.get(f"/api/research/report-runs/{run_id}/editor/etf-weekly-2026-W50.md")
+        assert doc_res.status_code == 200, doc_res.text
+        doc_data = doc_res.json()
+        para = next(it for it in doc_data["items"] if "128 亿元" in it["value"])
+        patch_res = client.patch(
+            f"/api/research/report-runs/{run_id}/editor/etf-weekly-2026-W50.md",
+            json={
+                "revision": doc_data["revision"],
+                "origin": "web",
+                "edits": [
+                    {
+                        "id": para["id"],
+                        "value": "本周宽基 ETF 净流入 135 亿元，资金继续向核心资产集中。",
+                    }
+                ],
+            },
+        )
+        assert patch_res.status_code == 200, patch_res.text
+
+        after_doc = client.get(
+            f"/api/research/report-runs/{run_id}/editor/etf-weekly-2026-W50.md"
+        ).json()
+        assert after_doc["revision"] != doc_data["revision"]
+        assert any("135 亿元" in it["value"] for it in after_doc["items"])
+
+        # 6. Verify LibreOffice renders the Markdown report to a valid PDF
+        if find_soffice():
+            render_res = client.post(
+                f"/api/research/report-runs/{run_id}/editor/etf-weekly-2026-W50.md/preview-render"
+            )
+            assert render_res.status_code == 200, render_res.text
+            assert render_res.json()["pdf_ready"] is True
+            pdf_res = client.get(
+                f"/api/research/report-runs/{run_id}/editor/etf-weekly-2026-W50.md/preview.pdf"
+            )
+            assert pdf_res.status_code == 200
+            assert pdf_res.content.startswith(b"%PDF-")
+
+        # 7. Even a newly dispatched run with zero uploaded artifacts can open via outline/template fallback
+        disp2 = client.post(
+            "/api/research/report-workflows/etf-weekly-md-test/dispatch",
+            json={"period_label": "2026-W51"},
+        )
+        assert disp2.status_code == 201, disp2.text
+        run2_id = disp2.json()["run"]["id"]
+        open2 = client.post(f"/api/research/report-runs/{run2_id}/editor/open")
+        assert open2.status_code == 200, open2.text
+        assert open2.json()["status"] == "dispatched"
+        assert "report.docx" in open2.json()["editor"]["versions"]

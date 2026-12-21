@@ -635,18 +635,24 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: calc(100dvh - 12rem);
+  min-height: calc(100dvh - 12.5rem);
 }
 
 .rwb-re-ai-stream {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-2-5);
 }
 
 .rwb-re-ai-composer {
   flex-shrink: 0;
   padding-top: var(--space-2-5);
+  padding-bottom: var(--space-12);
   border-top: 1px solid var(--line);
   background: var(--canvas);
   position: sticky;
@@ -656,7 +662,8 @@
 .rwb-re-composer-opts {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
+  flex-wrap: wrap;
 }
 
 @media (hover: none) {
@@ -732,7 +739,7 @@
 
 .rwb-re-doc-title {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -810,6 +817,10 @@
   gap: var(--space-2);
 }
 
+.rwb-re-rail-head h3 {
+  white-space: nowrap;
+}
+
 .rwb-reports-workspace .rwb-report-editor aside .rwb-button {
   text-align: left;
   justify-content: flex-start;
@@ -819,6 +830,11 @@
 .rwb-report-outline-pane .rwb-button {
   width: 100%;
   justify-content: space-between;
+}
+
+.rwb-report-outline-pane .rwb-re-rail-head .rwb-button {
+  width: auto;
+  flex-shrink: 0;
 }
 
 .rwb-report-editor aside .rwb-button[aria-pressed='true'] {
@@ -1079,6 +1095,7 @@
 }
 
 .rwb-re-target-card {
+  flex: 0 0 auto;
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-well);
@@ -1401,10 +1418,17 @@
 }
 
 .rwb-report-form label,
-.rwb-report-editor aside label {
+.rwb-report-editor aside label:not(.rwb-toggle) {
   display: grid;
   gap: var(--space-1);
   font-size: var(--text-sm);
+}
+
+.rwb-report-editor aside label.rwb-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  white-space: nowrap;
 }
 
 .rwb-report-editor select,
@@ -1414,6 +1438,16 @@
   min-width: 0;
   max-width: 100%;
   width: 100%;
+}
+
+.rwb-report-editor .rwb-re-inline-bar select,
+.rwb-report-editor .rwb-re-inline-bar .rwb-select {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.rwb-report-editor .rwb-re-inline-bar .rwb-action-row {
+  flex-wrap: nowrap;
 }
 
 @media (hover: none) {

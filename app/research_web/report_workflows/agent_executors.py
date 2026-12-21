@@ -982,7 +982,7 @@ def execute_agent_job(run_id: str, body: ExecuteAgentRequest, request: Request) 
         )
 
     with manager.catalog._exclusive():
-        row = report_editor._run(manager, run_id)
+        row = report_editor._run(manager, run_id, auto_attach=True)
         report_editor._writable(row)
         raw = report_editor._current(manager, row, body.filename, body.revision or None)
         revision = report_editor._digest(raw)

@@ -3089,6 +3089,9 @@ function ProductionTab({
   const isExternal = run?.executionMode === 'external_harness';
   const isFinalized = run?.finalizationStatus === 'finalized' && !historical;
   const editorRun = run?.trigger === 'editor';
+  const canOpenStudio = Boolean(
+    run && run.status !== 'cancelled' && run.finalizationStatus !== 'invalidated',
+  );
   const canReview = Boolean(run && !editorRun && isExternal && !isFinalized && run.artifacts.length > 0);
   const canUpload = Boolean(run && !editorRun && isExternal && !isFinalized && run.status !== 'cancelled');
 
@@ -3190,13 +3193,13 @@ function ProductionTab({
       <div className="rwb-rep-period-bar">
         <div className="rwb-action-row">
           <h2 className="rwb-mono-num">{run.periodLabel}</h2>
-          {editorRun && (
+          {canOpenStudio && (
             <a
               className="rwb-button rwb-button--sm rwb-button--primary"
               href={reportHref(detail.id, 'production', run.id) + '&view=edit'}
             >
               <ShellIcon name="edit" />
-              <span>打开文档编辑器</span>
+              <span>打开文档工作室</span>
             </a>
           )}
           <Badge size="sm" tone={runStatusTone(run.status)}>

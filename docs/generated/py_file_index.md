@@ -14794,6 +14794,7 @@ Functions:
 - `report_editor_create`
 - `report_editor_upload`
 - `report_editor_begin`
+- `report_editor_open_run`
 - `report_editor_document`
 - `report_editor_version`
 - `report_editor_save_edits`
@@ -15126,11 +15127,14 @@ Imports:
 - `core.observability`
 - `fastapi`
 - `fastapi.responses`
+- `html`
 - `models`
 - `os`
 - `pathlib`
+- `re`
 - `shutil`
 - `subprocess`
+- `sys`
 - `tempfile`
 - `threading`
 - `time`
@@ -15140,7 +15144,11 @@ Functions:
 - `find_soffice`
 - `find_pdftoppm`
 - `_cache_dir`
+- `_soffice_env`
+  - Ensure headless LibreOffice on macOS resolves system CJK fonts reliably.
 - `_list_pages`
+- `_inline_md`
+- `_markdown_to_html`
 - `preview_status`
 - `render_preview`
 - `preview_pdf_response`
@@ -15201,9 +15209,16 @@ Functions:
 - `_digest`
 - `_checked`
 - `_source_files`
+- `_read_existing_artifact_bytes`
+- `_fallback_workflow_files`
+  - Load the project's template/workbooks or synthesize a starter .docx from its outline.
+- `_attach_existing_run`
+  - Attach an existing report run's artifacts (or project template/outline) into Document Studio.
 - `_run`
+- `open_run`
 - `_writable`
 - `_current`
+- `_has_readable_artifact`
 - `_summary`
 - `_save`
 - `periods`
@@ -15539,13 +15554,14 @@ Imports:
 - `openpyxl.utils.cell`
 - `pathlib`
 - `re`
+- `typing`
 - `urllib.parse`
 - `weekly_workbooks`
 - `zipfile`
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
+  - methods: __init__, _add, _markdown, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`

@@ -229,6 +229,7 @@ export interface Period {
   missing: string[];
   notes: string;
   artifacts: string[];
+  editable?: boolean;
   editor?: {
     assignment?: Assignment;
     source?: string;
@@ -1314,6 +1315,13 @@ export function renderDocumentPreview(api: string, runId: string, filename: stri
   const qs = force ? '?force=true' : '';
   return reportRequest<DocumentPreviewStatus>(
     `${api}/report-runs/${encodeURIComponent(runId)}/editor/${encodeURIComponent(filename)}/preview-render${qs}`,
+    { method: 'POST' },
+  );
+}
+
+export function openRunInEditor(api: string, runId: string) {
+  return reportRequest<Period>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/editor/open`,
     { method: 'POST' },
   );
 }

@@ -310,6 +310,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_model_profiles.py",
     ),
     "app/research_web/report_workflow_routes.py": (
+        "tests/research_web/test_report_external_agents_and_preview.py",
         "tests/research_web/test_report_workflows.py",
         "tests/research_web/test_report_workflow_external_harness.py",
         "tests/research_web/test_report_workflow_integration.py",

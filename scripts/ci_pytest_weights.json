@@ -320,6 +320,7 @@
     "tests/research_web/test_release_maintenance.py": 0.5,
     "tests/research_web/test_report_calculations.py": 0.035,
     "tests/research_web/test_report_delivery_links.py": 0.151,
+    "tests/research_web/test_report_external_agents_and_preview.py": 12.0,
     "tests/research_web/test_report_formats.py": 0.511,
     "tests/research_web/test_report_rendering.py": 0.045,
     "tests/research_web/test_report_revision.py": 2.732,

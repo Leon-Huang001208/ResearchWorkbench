@@ -94,12 +94,14 @@ function SeriesPreview({ data }: { data: number[] }) {
 }
 
 const pageSize = 80;
+const ALL_SECTIONS = '__ALL__';
 const origins: Record<string, string> = {
   history: '历史报告',
   template: '项目模板',
   scratch: '从零创建',
   smart_update: '智能更新',
   upload: '上传原稿',
+  artifact: '报告原稿',
   research: '研究成果',
   office: 'Office 回传',
   web: '网页编辑',
@@ -139,7 +141,7 @@ export function ReportEditor({
   const [filename, setFilename] = useState(
     () =>
       initial.editor?.assignment?.filename ||
-      filenames.find((name) => /\.(docx|pptx)$/i.test(name)) ||
+      filenames.find((name) => /\.(docx|pptx|md|markdown)$/i.test(name)) ||
       filenames[0],
   );
   const [file, setFile] = useState<DraftFile>();
@@ -206,6 +208,8 @@ export function ReportEditor({
     (name) => name.toLowerCase().endsWith('.xlsx') && name !== filename,
   );
   const workbook = book || books.find((name) => name.includes('图表')) || books[0];
+  const isSpreadsheet = filename.toLowerCase().endsWith('.xlsx');
+  const isOfficeFile = /\.(docx|pptx|xlsx)$/i.test(filename);
   const groups = useMemo(() => [...new Set(file?.items.map((item) => item.group))], [file]);
   const visible = useMemo(
     () =>
@@ -215,7 +219,7 @@ export function ReportEditor({
               .join(' ')
               .toLowerCase()
               .includes(search.toLowerCase())
-          : item.group === group,
+          : group === ALL_SECTIONS || item.group === group,
       ) || [],
     [file, group, search],
   );
@@ -487,14 +491,19 @@ export function ReportEditor({
         return latest;
       }
       setFile(latest);
+      const uniqueGroups = [...new Set(latest.items.map((i) => i.group))];
+      const defaultGroup =
+        !filename.toLowerCase().endsWith('.xlsx') && uniqueGroups.length > 1
+          ? ALL_SECTIONS
+          : latest.items[0]?.group || '';
       setGroup((prev) =>
-        !reset && latest.items.some((i) => i.group === prev)
+        !reset && (prev === ALL_SECTIONS || latest.items.some((i) => i.group === prev))
           ? prev
-          : latest.items[0]?.group || '',
+          : defaultGroup,
       );
       return latest;
     },
-    [url],
+    [url, filename],
   );
 
   useEffect(() => {
@@ -824,14 +833,23 @@ export function ReportEditor({
       <header className="rwb-report-toolbar rwb-re-studio-bar">
         <div className="rwb-action-row rwb-re-title-group">
           {!count && (
-            <a
-              className="rwb-re-back-link"
-              href={'#/reports/' + run.workflow + '?tab=production&run=' + run.id}
-              data-tooltip="返回期次概览"
-            >
-              <ShellIcon name="arrowLeft" />
-              <span>期次</span>
-            </a>
+            <>
+              <a
+                className="rwb-re-back-link"
+                href="#/reports"
+                data-tooltip="返回全部报告"
+              >
+                <ShellIcon name="arrowLeft" />
+                <span>全部报告</span>
+              </a>
+              <a
+                className="rwb-re-back-link"
+                href={'#/reports/' + run.workflow + '?tab=production&run=' + run.id}
+                data-tooltip="查看本期生产流程与规范"
+              >
+                <span>流程</span>
+              </a>
+            </>
           )}
           <h1 className="rwb-re-doc-title" data-tooltip={title}>
             {title}
@@ -1077,7 +1095,7 @@ export function ReportEditor({
             <aside className="rwb-stack-md rwb-report-outline-pane">
               <section className="rwb-stack-xs">
                 <div className="rwb-re-rail-head">
-                  <h3>稿件与底稿</h3>
+                  <h3>稿件</h3>
                   {!locked && (
                     <>
                       <input
@@ -1126,6 +1144,23 @@ export function ReportEditor({
                   <h3>文档大纲</h3>
                   <small>{groups.length}</small>
                 </div>
+                {!isSpreadsheet && groups.length > 1 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={group === ALL_SECTIONS && !search}
+                    onClick={() => {
+                      setSearch('');
+                      setGroup(ALL_SECTIONS);
+                      setPage(0);
+                      setActive('');
+                      setCanvasMode('edit');
+                    }}
+                  >
+                    <span className="rwb-ellipsis">全部正文</span>
+                    <small className="rwb-re-outline-count">{file.items.length}</small>
+                  </Button>
+                )}
                 {groups.map((name) => {
                   const secCount = file.items.filter((i) => i.group === name).length;
                   return (
@@ -1275,6 +1310,7 @@ export function ReportEditor({
                           setActive('');
                         }}
                       >
+                        {!isSpreadsheet && <option value={ALL_SECTIONS}>全部正文</option>}
                         {groups.map((name) => (
                           <option key={name} value={name}>
                             {name}
@@ -1283,7 +1319,7 @@ export function ReportEditor({
                       </Select>
                     )}
                     <strong className="rwb-re-section-heading">
-                      {search ? `搜索「${search}」` : group}
+                      {search ? `搜索「${search}」` : group === ALL_SECTIONS ? '全部正文' : group}
                     </strong>
                     <small className="rwb-muted-sm">{visible.length} 项</small>
                     {!!unfilled && (
@@ -1575,7 +1611,7 @@ export function ReportEditor({
 
               {rightTab === 'ai' && (
                 <div className="rwb-re-ai-shell">
-                  <div className="rwb-re-ai-stream rwb-stack-sm">
+                  <div className="rwb-re-ai-stream">
                     <div className="rwb-re-rail-head">
                       <span className="rwb-muted-sm rwb-ellipsis" data-tooltip={selectedAgent?.status_label}>
                         {selectedAgent ? `${selectedAgent.name} · ${selectedAgent.available ? '已就绪' : '未就绪'}` : '未选择外部 Agent'}
@@ -2043,7 +2079,7 @@ export function ReportEditor({
 
               {rightTab === 'delivery' && (
                 <div className="rwb-stack-md">
-                  {!locked && (
+                  {!locked && isOfficeFile && (
                     <ReportOfficeSync
                       key={filename}
                       url={url}
