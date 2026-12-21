@@ -8,9 +8,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from core.pit_time import validate_iso_date
-from core.symbols import normalize_a_share_symbol
-
 ThemeDomain = Literal["industry", "macro", "commodity", "liquidity", "strategy"]
 ThemeOrigin = Literal["builtin_embed", "seed_template", "custom"]
 BetaStage = Literal[
@@ -91,7 +88,31 @@ RESONANCE_DIM_IDS: tuple[ResonanceDimId, ...] = (
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 _SYMBOL_RE = re.compile(r"^[0-9A-Za-z._-]{2,24}$")
 _HK_CODE_RE = re.compile(r"^0*([0-9]{1,5})\.HK$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _YEAR_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _normalize_a_share_code(cleaned: str) -> str:
+    if cleaned[:2] in {"SH", "SZ", "BJ"} and cleaned[2:].isdigit() and len(cleaned) == 8:
+        return f"{cleaned[2:]}.{cleaned[:2]}"
+    if cleaned.isdigit() and len(cleaned) == 6:
+        if cleaned.startswith(("92", "4", "8")):
+            return f"{cleaned}.BJ"
+        if cleaned.startswith(("6", "9", "5")):
+            return f"{cleaned}.SH"
+        return f"{cleaned}.SZ"
+    return cleaned
+
+
+def _validate_iso_date(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not _ISO_DATE_RE.match(text):
+        raise ValueError("invalid_date_format")
+    try:
+        date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError("invalid_calendar_date") from exc
+    return text
 
 
 def normalize_logic_symbol(raw: str) -> str:
@@ -107,9 +128,9 @@ def normalize_logic_symbol(raw: str) -> str:
         if right in {"SH", "SZ", "BJ", "US", "KS", "KQ", "T", "TW", "SI", "FUT"}:
             return f"{left}.{right}"
     if text.isdigit() and len(text) == 6:
-        return normalize_a_share_symbol(text)
+        return _normalize_a_share_code(text)
     if text[:2] in {"SH", "SZ", "BJ"} and text[2:].isdigit() and len(text) == 8:
-        return normalize_a_share_symbol(text)
+        return _normalize_a_share_code(text)
     return text
 
 
@@ -124,7 +145,7 @@ def validate_optional_date(raw: str | None, *, allow_month: bool = False) -> str
         if 1 <= month <= 12 and 1990 <= year <= 2100:
             return text
         raise ValueError("invalid_month_date")
-    return validate_iso_date(text)
+    return _validate_iso_date(text)
 
 
 def parse_iso_date_safe(raw: str | None) -> date | None:
