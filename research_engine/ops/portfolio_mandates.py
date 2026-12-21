@@ -790,6 +790,33 @@ def _load_prev_snapshot_weights(
     return _coerce_weight_map_pct(parsed), str(row[0])
 
 
+def _find_prev_weekly_pit_date(
+    conn: sqlite3.Connection | None,
+    as_of_date: str,
+) -> str | None:
+    """Find the latest PIT trading date at least 5 calendar days before `as_of_date`."""
+    if conn is None or not as_of_date or not _table_exists(conn, "market_regime_daily"):
+        return None
+    try:
+        dt = datetime.strptime(as_of_date[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    cutoff = (dt - timedelta(days=5)).isoformat()
+    try:
+        row = conn.execute(
+            """
+            SELECT MAX(trade_date) FROM market_regime_daily
+            WHERE trade_date <= ?
+            """,
+            (cutoff,),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        log.warning("mandate_prev_pit_date_query_failed as_of=%s error=%s", as_of_date, exc)
+        return None
+    val = str(row[0]) if row and row[0] else None
+    return val if (val and val < as_of_date[:10]) else None
+
+
 def _coerce_weight_map_pct(raw: Any) -> dict[str, float] | None:
     """Accept dict[symbol, pct_or_fraction] or list[{symbol, weight_pct|weight}] -> dict[sym, pct]."""
     if raw is None:
@@ -1963,6 +1990,7 @@ def evaluate_mandate(
     prev_weights: dict[str, float] | list[dict[str, Any]] | None = None,
     holdings: Sequence[dict[str, Any]] | None = None,
     sector_overrides: list[dict[str, Any]] | None = None,
+    _allow_pit_prev_fallback: bool = True,
 ) -> dict[str, Any]:
     """Evaluate a single standard model portfolio with weights, rebalance diff, Kill-Switch & deviation."""
     resolved = resolve_mandate_id(mandate_id)
@@ -2008,11 +2036,40 @@ def evaluate_mandate(
         weight_rows = _build_weight_rows(weights_pct, extra_meta=extra_meta)
         ac_weights = _aggregate_asset_classes(weight_rows)
 
-        # Previous snapshot lookup if prev_weights not explicitly injected
+        # Previous snapshot lookup if prev_weights not explicitly injected;
+        # fall back to deterministic PIT evaluation from ~1 week prior so diffs are live.
         prev_snapshot_date: str | None = None
         eff_prev = prev_weights
         if eff_prev is None:
             eff_prev, prev_snapshot_date = _load_prev_snapshot_weights(conn, resolved, eff_as_of)
+        if (
+            eff_prev is None
+            and _allow_pit_prev_fallback
+            and conn is not None
+            and market_context is None
+            and live_quotes is None
+            and macro_signals is None
+            and sector_overrides is None
+        ):
+            prev_pit_dt = _find_prev_weekly_pit_date(conn, eff_as_of)
+            if prev_pit_dt:
+                try:
+                    prev_eval = evaluate_mandate(
+                        resolved,
+                        db_path=db_path,
+                        as_of_date=prev_pit_dt,
+                        _allow_pit_prev_fallback=False,
+                    )
+                    if prev_eval.get("available") and prev_eval.get("weights_map_pct"):
+                        eff_prev = prev_eval["weights_map_pct"]
+                        prev_snapshot_date = str(prev_eval.get("as_of_date") or prev_pit_dt)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning(
+                        "mandate_pit_prev_fallback_failed mandate=%s prev=%s error=%s",
+                        resolved,
+                        prev_pit_dt,
+                        exc,
+                    )
 
         name_map = {r["symbol"]: r["name"] for r in weight_rows}
         rebalance_diff = compute_rebalance_diff(eff_prev, weight_rows, name_map=name_map)

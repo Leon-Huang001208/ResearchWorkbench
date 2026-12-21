@@ -2614,17 +2614,18 @@ def test_mandate_allocation_card_v6_polish_and_scheme_a():
             "wind_light": {"code": "tailwind", "label": "顺风进攻", "badge_color": "red"},
             "asset_class_weights": {"equity": 78.0, "bond": 12.1, "gold": 6.6, "cash": 3.3},
             "rebalance_diff": {
-                "has_prev_snapshot": False,
-                "one_way_turnover_pct": 0.0,
-                "summary_direction": "首次建仓基准",
+                "has_prev_snapshot": True,
+                "prev_snapshot_date": "2026-12-11",
+                "one_way_turnover_pct": 5.4,
+                "summary_direction": "防御减权益 -5.4%",
                 "items": [
                     {
                         "symbol": "000922.CSI",
                         "name": "中证红利",
-                        "prev_weight_pct": 56.0,
+                        "prev_weight_pct": 52.0,
                         "curr_weight_pct": 56.0,
-                        "delta_pct": 0.0,
-                        "action": "维持",
+                        "delta_pct": 4.0,
+                        "action": "加仓",
                     },
                     {
                         "symbol": "CN_BOND_10Y",
@@ -2651,7 +2652,7 @@ def test_mandate_allocation_card_v6_polish_and_scheme_a():
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["template"] == "violet"
     assert card["header"]["title"]["content"] == "RWB 组合 · 红利哑铃"
-    assert "偏股结构 · 权益 78% / 防御 22% · 建仓基准" == card["header"]["subtitle"]["content"]
+    assert "偏股结构 · 权益 78% / 防御 22% · 减权益 -5.4%" == card["header"]["subtitle"]["content"]
 
     els = (card.get("body") or {}).get("elements") or []
     assert not any(e.get("tag") == "chart" for e in els)
@@ -2666,8 +2667,9 @@ def test_mandate_allocation_card_v6_polish_and_scheme_a():
     assert "<font color='green'>**常态运行**</font>" not in raw
     assert "默认" not in raw and "●" not in raw and "Kill-Switch" not in raw and "Diff" not in raw
     assert "土壤" not in raw and "电风扇" not in raw and "泡沫温度" not in raw
-    assert "维持 +0.0%" not in raw
-    assert "上期权重" in raw and "下期权重" in raw
+    assert "维持 +0.0%" not in raw and "建仓" not in raw
+    assert "当前权重" in raw and "下期调仓" in raw
+    assert "52.0%" in raw and "加仓 +4.0%" in raw
     assert "诊·10Y国债" in raw and "持仓账本" in raw
     assert "组合配置 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert "↳" in raw

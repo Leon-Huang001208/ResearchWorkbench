@@ -3371,7 +3371,15 @@ def build_weekly_allocation_card(
 
             rebal_raw = str(mr.get("rebalance_direction") or "维持").strip()
             if rebal_raw == "首次建仓基准":
-                rebal_short = "建仓基准"
+                rebal_short = "目标配置"
+            elif rebal_raw.startswith("防御减权益"):
+                rebal_short = rebal_raw.replace("防御", "")[:9]
+            elif rebal_raw.startswith("进攻加权益"):
+                rebal_short = rebal_raw.replace("进攻", "")[:9]
+            elif rebal_raw.startswith("结构换仓"):
+                rebal_short = "结构换仓"
+            elif rebal_raw == "仓位维持不变":
+                rebal_short = "维持不变"
             else:
                 rebal_short = rebal_raw[:8]
             if mr.get("kill_switch_triggered"):
@@ -6247,15 +6255,16 @@ def _analyze_mandate_allocation(
         adds = [it for it in diff_items if str(it.get("action") or "") == "加仓"]
         cuts = [it for it in diff_items if str(it.get("action") or "") == "减仓"]
         moves: list[str] = []
-        if adds:
-            top_add = max(adds, key=lambda x: _f(x.get("delta_pct")) or 0.0)
-            moves.append(
-                f"重点加仓「{top_add.get('name')}」{_f(top_add.get('delta_pct')) or 0.0:+.1f}%"
-            )
         if cuts:
             top_cut = min(cuts, key=lambda x: _f(x.get("delta_pct")) or 0.0)
             moves.append(
-                f"减仓「{top_cut.get('name')}」{_f(top_cut.get('delta_pct')) or 0.0:+.1f}%"
+                f"重点减仓「{top_cut.get('name')}」{_f(top_cut.get('delta_pct')) or 0.0:+.1f}%"
+            )
+        if adds:
+            top_add = max(adds, key=lambda x: _f(x.get("delta_pct")) or 0.0)
+            prefix = "加仓" if moves else "重点加仓"
+            moves.append(
+                f"{prefix}「{top_add.get('name')}」{_f(top_add.get('delta_pct')) or 0.0:+.1f}%"
             )
         tail = "、".join(moves) if moves else "按目标权重小幅微调"
         return f"{base}；本期单边换手 {turnover:.1f}%，{tail}"
@@ -6263,7 +6272,7 @@ def _analyze_mandate_allocation(
         top_it = max(diff_items, key=lambda x: _f(x.get("curr_weight_pct")) or 0.0)
         top_nm = str(top_it.get("name") or top_it.get("symbol") or "核心资产")
         top_w = _f(top_it.get("curr_weight_pct")) or 0.0
-        return f"{base}；「{top_nm}」居首占 {top_w:.1f}%，首次建仓建议分批介入"
+        return f"{base}；「{top_nm}」权重居首（{top_w:.1f}%），维持当前配置节奏"
     return base
 
 
@@ -6332,8 +6341,21 @@ def build_mandate_allocation_card(
     prev_dt = diff.get("prev_snapshot_date")
     has_prev = bool(diff.get("has_prev_snapshot") or prev_dt)
     turnover = _f(diff.get("one_way_turnover_pct")) or 0.0
-    raw_dir = str(diff.get("summary_direction") or "维持").strip()
-    rebal_short = "建仓基准" if raw_dir == "首次建仓基准" else raw_dir[:6]
+    raw_dir = str(diff.get("summary_direction") or "维持不变").strip()
+    if raw_dir == "首次建仓基准":
+        rebal_short, rebal_hero, rebal_clr = "目标配置", "目标配置", "blue"
+    elif "减权益" in raw_dir:
+        rebal_short = raw_dir.replace("防御", "")
+        rebal_hero, rebal_clr = "防御减仓", "green"
+    elif "加权益" in raw_dir:
+        rebal_short = raw_dir.replace("进攻", "")
+        rebal_hero, rebal_clr = "顺势加仓", "red"
+    elif "结构换仓" in raw_dir:
+        rebal_short, rebal_hero, rebal_clr = "结构换仓", "结构换仓", "orange"
+    elif "维持" in raw_dir:
+        rebal_short, rebal_hero, rebal_clr = "维持不变", "维持不变", "blue"
+    else:
+        rebal_short, rebal_hero, rebal_clr = raw_dir[:8], raw_dir[:4], "blue"
 
     ks = data.get("kill_switch") or {}
     ks_trig = bool(ks.get("triggered"))
@@ -6353,8 +6375,7 @@ def build_mandate_allocation_card(
     # Single-row 4-col Flow KPI (Scheme A: blue for normal/safe, red for high-beta/triggered)
     eq_clr = "red" if eq_i >= 60 else "blue"
     def_sub = f"债{bd_i}·金{gd_i}·现{cs_i}" if def_i > 0 else "纯权益配置"
-    rebal_clr = "orange" if (has_prev and turnover >= 5.0) else "blue"
-    rebal_sub = f"换手 {turnover:.1f}%" if has_prev else "首次建仓"
+    rebal_sub = f"换手 {turnover:.1f}%" if has_prev else "目标配比"
     soil_v = _f(data.get("soil_score"))
     ks_sub = f"趋势 {soil_v:.1f}" if soil_v is not None else wl_label
 
@@ -6370,8 +6391,8 @@ def build_mandate_allocation_card(
             f"<font color='grey'>{def_sub}</font>"
         ),
         (
-            f"<font color='grey'>本周调仓</font>\n"
-            f"{_kpi_hero(rebal_short, rebal_clr)}\n"
+            f"<font color='grey'>下期调仓</font>\n"
+            f"{_kpi_hero(rebal_hero, rebal_clr)}\n"
             f"<font color='grey'>{rebal_sub}</font>"
         ),
         (
@@ -6392,16 +6413,16 @@ def build_mandate_allocation_card(
         ),
     ]
 
-    # Section 1: 300px 3-col Prev vs Next Weights Table + ↳ Takeaway
+    # Section 1: 300px 3-col Current vs Next Rebalance Table + ↳ Takeaway
     elements.append(_hr())
     prev_mmdd = str(prev_dt)[5:] if prev_dt and len(str(prev_dt)) >= 10 else str(prev_dt or "")
     elements.append(
         _section_title(
-            "一、上期与下期配置权重",
+            "一、当前权重与下期调仓",
             (
-                f"上期 {prev_mmdd} → 下期目标 · 原生指数口径"
+                f"当前({prev_mmdd}) → 下期目标 · 原生指数口径"
                 if has_prev and prev_mmdd
-                else "首次建仓基准 · 原生指数口径"
+                else "原生指数口径"
             ),
         )
     )
@@ -6418,14 +6439,12 @@ def build_mandate_allocation_card(
             delta_v = _f(it.get("delta_pct")) or 0.0
             delta_r = round(delta_v, 1)
 
-            if act == "加仓" or delta_r > 0.0:
+            if act == "加仓":
                 chg_md = f"<font color='red'>加仓 {delta_r:+.1f}%</font>"
-            elif act == "减仓" or delta_r < 0.0:
+            elif act == "减仓":
                 chg_md = f"<font color='green'>减仓 {delta_r:+.1f}%</font>"
-            elif has_prev:
-                chg_md = "<font color='grey'>维持</font>"
             else:
-                chg_md = "<font color='blue'>建仓</font>"
+                chg_md = "<font color='grey'>维持</font>"
 
             prev_md = f"{_fmt_num(prev_w, 1, '%')}" if has_prev else "<font color='grey'>—</font>"
             t_rows.append(
@@ -6447,14 +6466,14 @@ def build_mandate_allocation_card(
                     },
                     {
                         "name": "prev",
-                        "display_name": "上期权重",
+                        "display_name": "当前权重",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
                         "width": "80px",
                     },
                     {
                         "name": "next",
-                        "display_name": "下期权重",
+                        "display_name": "下期调仓",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
                         "width": "92px",
