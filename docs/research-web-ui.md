@@ -1217,4 +1217,10 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 
 <!-- sync-note 2026-12-19-overseas-f5-f9-unit-freshness: 海外标的（`.HK`/`.US`）在 F5 右栏（`asset-wind-rail.mjs`、`AssetWindRail.tsx`、`shell-bridge.mjs`、`AssetWorkspace.tsx`）与 F9 回退视图（`asset-f9-view.mjs`）统一展示来源原值（千分位）并附带「来源原值，金额单位待核」提示及 `data-tooltip`，不再按基础货币「亿/万」换算；F9 季度明细（`asset-f9-model.ts`、`AssetF9View.tsx`）新增同来源年/季截止日对比提示，季报最新日期早于同源年报时通过 `StatusBanner` 明确提示来源范围差异而不推定发行人未披露。 -->
 
-<!-- sync-note 2026-12-21-reports-studio: 研报模块统一采用左树导航 `ReportNavShell.tsx`（含 H-1a 边栏收折）与居中纸面三栏文档工作室 `ReportEditor.tsx`；全部有效报告期次支持直达文档工作室（含 `.docx/.pptx/.xlsx/.md` 与模板/大纲回退）、行内排版、LibreOffice 分页 PDF 预览及右侧可插拔外部 Agent 助手。 -->
+### 报告工作台 R1–R2（2026-12-20）
+
+报告工作台本轮将报告列表、编辑器、模板库、知识洞察与外部 Agent 协作收口到统一的 React 报告工作区。左侧报告导航与中间编辑画布复用现有 Research Web Shell、同源会话与前端路由，新增的外部 Agent 配置、探活、执行任务和文档预览入口继续通过现有报告运行与编辑 API 访问，任务状态和预览产物仍归属于报告 run 的既有工作目录。此次变更没有引入新的进程、存储根、部署边界或鉴权模型。
+
+对应实现包括 `ReportNavShell`、`ReportExternalAgentsModal`、`ReportDesk`、`ReportEditor` 及 `report_workflows` 的 Agent 执行和文档预览模块。报告模块的布局、编辑、外部协作与预览交互由现有 UI 交付检查和报告工作流测试覆盖。
+
+<!-- sync-note 2026-12-21-reports-universal-studio: 研报工作台全部有效报告期次支持直达文档工作室（含 `.docx/.pptx/.xlsx/.md` 解析及无成品期次自动回退至项目发布模板与底稿），补齐 `POST /api/research/report-runs/{run_id}/editor/open`、macOS LibreOffice 中文 PDF 字体配置及文档工作室行内编辑条与 AI 助手栏排版精修。 -->

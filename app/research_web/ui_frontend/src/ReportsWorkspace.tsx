@@ -5,7 +5,6 @@ import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal'
 import { ReportNavShell, type ReportNavKey } from './ReportNavShell';
 import { ReportTemplateLibrary } from './ReportTemplateLibrary';
 import { ReportStyleRulesPanel } from './ReportStyleRulesPanel';
-import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import {
   RunCollaborationSection,
   WorkflowOrchestrationSection,
@@ -3594,7 +3593,7 @@ function ConfigurationTab({
   onUploadTemplate?: ReportsWorkspaceProps['onUploadTemplate'];
 }) {
   const templateInputRef = useRef<HTMLInputElement | null>(null);
-  const [configSection, setConfigSection] = useState<'spec' | 'agents' | 'orchestration' | 'governance' | 'delivery'>('spec');
+  const [configSection, setConfigSection] = useState<'spec' | 'orchestration' | 'governance' | 'delivery'>('spec');
 
   const [kind, setKind] = useState<'manual' | 'once' | 'daily' | 'weekly' | 'monthly'>(
     detail.schedule.kind,
@@ -3792,20 +3791,15 @@ function ConfigurationTab({
           value={configSection}
           options={[
             { value: 'spec', label: '基础规范与日程' },
-            { value: 'agents', label: '外部 Agent' },
             { value: 'orchestration', label: '编排与控制' },
             { value: 'governance', label: '质检与权限' },
             { value: 'delivery', label: '入库与交付' },
           ]}
           onChange={(val) =>
-            setConfigSection(val as 'spec' | 'agents' | 'orchestration' | 'governance' | 'delivery')
+            setConfigSection(val as 'spec' | 'orchestration' | 'governance' | 'delivery')
           }
         />
       </div>
-
-      {configSection === 'agents' && (
-        <ExternalAgentsManager api="/api/research" workflowId={detail.id} />
-      )}
 
       {configSection === 'orchestration' && (
         <div className="rwb-stack-md">
@@ -4615,27 +4609,31 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       );
   } else if (!props.allowed) {
     mainContent = (
-      <StateView variant="empty" title="暂无报告工作流管理权限">
-        <p>当前账户没有固定报告工作流权限。</p>
-      </StateView>
+      <div className="rwb-sticky-page-head">
+        <StateView variant="empty" title="暂无报告工作流管理权限">
+          <p>当前账户没有固定报告工作流权限。</p>
+        </StateView>
+      </div>
     );
   } else if (props.invalid) {
     mainContent = (
-      <StateView
-        variant="empty"
-        title="报告地址无效"
-        action={
-          <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
-            返回全部报告
-          </Button>
-        }
-      >
-        <p>请从左侧导航重新选择报告或定期系列。</p>
-      </StateView>
+      <div className="rwb-sticky-page-head">
+        <StateView
+          variant="empty"
+          title="报告地址无效"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => handleSelectNav('all')}>
+              返回全部报告
+            </Button>
+          }
+        >
+          <p>请从左侧导航重新选择报告或定期系列。</p>
+        </StateView>
+      </div>
     );
   } else if (Boolean(props.projectId && (!detail || detail.id !== props.projectId)) && !props.loading) {
     mainContent = (
-      <div className="rwb-stack-sm">
+      <div className="rwb-sticky-page-head rwb-stack-sm">
         {noticeNodes}
         <StateView
           variant="empty"
@@ -4672,7 +4670,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     mainContent = (
       <div className="rwb-rd-shell rwb-stack-md">
         {noticeNodes}
-        <header className="rwb-rd-series-head">
+        <header className="rwb-sticky-page-head rwb-rd-series-head">
           <div className="rwb-rd-series-top">
             <div className="rwb-rd-page-title">
               <h1>{detail.name}</h1>

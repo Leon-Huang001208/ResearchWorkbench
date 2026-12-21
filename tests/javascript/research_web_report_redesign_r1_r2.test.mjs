@@ -11,6 +11,9 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   const css = fs.readFileSync(path.join(SRC, 'styles/report-editor.css'), 'utf8');
   const modal = fs.readFileSync(path.join(SRC, 'ReportExternalAgentsModal.tsx'), 'utf8');
   const ws = fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8');
+  const settings = fs.readFileSync(path.join(SRC, 'SettingsWorkbench.tsx'), 'utf8');
+  const nav = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/navigation-catalog.mjs'), 'utf8');
+  const core = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/core.mjs'), 'utf8');
   const desk = fs.readFileSync(path.join(SRC, 'ReportDesk.tsx'), 'utf8');
 
   assert.match(editor, /rwb-re-paper/);
@@ -31,7 +34,12 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   assert.match(modal, /openai_compatible/);
   assert.match(modal, /webhook/);
 
-  assert.match(ws, /ExternalAgentsManager/);
+  assert.doesNotMatch(ws, /ExternalAgentsManager/);
+  assert.doesNotMatch(ws, /configSection[^\n]*agents/);
+  assert.match(settings, /ExternalAgentsManager/);
+  assert.match(settings, /activeId === 'agents'/);
+  assert.match(nav, /id: 'agents'/);
+  assert.match(core, /settingsSections[^\n]*'agents'/);
   assert.match(ws, /rwb-re-subtab-bar/);
   assert.match(desk, /ReportExternalAgentsModal/);
   assert.match(css, /\.rwb-re-paper/);
