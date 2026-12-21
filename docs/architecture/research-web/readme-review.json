@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Redesign Research Web Reports module with Notion-style left-tree ReportNavShell, universal Document Studio (.docx/.pptx/.xlsx/.md) with template fallback, open external agent executors, and LibreOffice PDF/page preview; root README unchanged.",
-  "reason": "UI and report-workflows feature iteration within existing Research Web runtime, dependencies, and installation entrypoints; no change to public setup scripts or top-level README quickstart."
+  "summary": "Deliver Logic OS Phase 1 (app/research_web/logic/ + LogicWorkspace React views + 3-stage intake/L0 crosscheck engine + bidirectional StockResonancePanel sync + Harness committee presets) and lightweight site navigation realignment (market 3 items, logic 3 items, simulation 6 items with legacy redirects); root README unchanged.",
+  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }

@@ -1224,3 +1224,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 对应实现包括 `ReportNavShell`、`ReportExternalAgentsModal`、`ReportDesk`、`ReportEditor` 及 `report_workflows` 的 Agent 执行和文档预览模块。报告模块的布局、编辑、外部协作与预览交互由现有 UI 交付检查和报告工作流测试覆盖。
 
 <!-- sync-note 2026-12-21-reports-universal-studio: 研报工作台全部有效报告期次支持直达文档工作室（含 `.docx/.pptx/.xlsx/.md` 解析及无成品期次自动回退至项目发布模板与底稿），补齐 `POST /api/research/report-runs/{run_id}/editor/open`、macOS LibreOffice 中文 PDF 字体配置及文档工作室行内编辑条与 AI 助手栏排版精修。 -->
+
+<!-- sync-note 2026-12-21-logic-os-phase1: 新增纯 React `LogicWorkspace`（今日裁决/主线图谱/标的库 + 全局投料拆解抽屉）与 `styles/logic-os.css`；全站导航归位为市场 3 项、逻辑 3 项、策略 6 项（`#/simulation/cockpit` 与 `#/simulation/macro` 无损迁入，旧链经 `replaceState` 无感重定向）；资产页 `StockResonancePanel` 接入 `wiki_era_slot` 与 `PUT /api/research/logic/entities/{symbol}/resonance` 双向同步，`HarnessBridgeWidget` 扩展三大买方投委会预设。 -->

@@ -248,22 +248,55 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'frameworks': {
     id: 'frameworks',
     module: '逻辑',
-    title: '研究框架',
-    tagline: '沉淀可复用的投研分析范式、宏观/行业框架与决策检查清单，让每次研究都有章法可循。',
+    title: '今日裁决',
+    tagline: 'Logic OS 主动裁决台，一屏聚合证伪到期提醒、跨源观点冲突、观察池唤醒、待审投料拆解与未来 90 天硬事件窗口。',
     modules: [
-      { name: '标准研究框架库', summary: '内置流动性、周期、景气度及公司基本面分析框架，统一指标口径与推理路径。' },
-      { name: '框架交互推演', summary: '支持在页面内直接对照当前真实数据审视各项假设与触发条件。' },
+      { name: '证伪到期与排雷变动', summary: '自动汇集到达验证截止期的核心假设，以及 PIT 一层与二层资本局排雷红灯变动。' },
+      { name: '跨源观点冲突裁决', summary: '并列呈现同标的或同主线的正反多空论据与出处，支持一键下裁决并沉淀信源兑现信用。' },
+      { name: '观察池唤醒与待审拆解', summary: '实时推送双触发唤醒的跨界观察标的与待审核投料批次，点开即可进入拆解抽屉。' },
+      { name: '未来 90 天硬事件时间轴', summary: '集中追踪政策、产业供给、财报与指数资金硬事件窗口，提前布置证伪检验。' },
     ],
     steps: [
-      '在左侧或卡片区选择对应研究框架，逐项核对核心指标与前提假设。',
-      '将推演结论沉淀到「研究档案」或带入 FinGPT 对话继续深化。',
+      '每日开盘前先扫「今日裁决」四类高信噪比待办，优先处置红灯排雷与逾期假设。',
+      '点击右上角「+ 投料拆解」上传 PPTX/PDF/ZIP 或粘贴路演纪要，自动执行逻辑剥离与 L0 财报撞库。',
+      '对冲突观点下裁决并记录理由，持续沉淀各卖方与信源的真实兑现率。',
+    ],
+  },
+  'frameworks-themes': {
+    id: 'frameworks-themes',
+    module: '逻辑',
+    title: '主线图谱',
+    tagline: '以 L1→L2 慢变量树、Beta 周期定位、主用/禁用估值锚与全球锚统领主线投研，无损承接 11 套内嵌研究框架。',
+    modules: [
+      { name: '逻辑树与分歧节点', summary: '维护主线 L1→L2 传导链与关键假设节点，清晰标注看多/看空分歧与验证截止期。' },
+      { name: '标的纯度矩阵', summary: '横向对比同主线下的真核心底仓、瑕疵沾 Beta 与高危拦截标的，避免用概念股替代真龙头。' },
+      { name: '动态数据与全球锚', summary: '无缝嵌入既有研究框架实时图表，联动美股/大宗全球锚与申万一级行业动量。' },
+    ],
+    steps: [
+      '先锁定主线 Beta 阶段与主用/禁用估值锚（如周期顶禁用低 PE 抄底）。',
+      '进入主线详情页通过 4 个页签核对分歧、标的纯度与历史拆解演变，或一键派发「周期赔率投委会」。',
+    ],
+  },
+  'frameworks-entities': {
+    id: 'frameworks-entities',
+    module: '逻辑',
+    title: '标的库',
+    tagline: '统一管理跨界观察池、在研跟踪、真核心底仓、瑕疵沾 Beta 与高危拦截的全生命周期标的档案。',
+    modules: [
+      { name: '四阶段生命周期管理', summary: '隔离短线跨界观察池与核心底仓，支持双触发唤醒后一键晋升跟踪，原证据零丢失。' },
+      { name: '双层法证排雷与红队追问', summary: '一层 PIT 湖秒级排雷 + 二层资本局 8 项核查，自动生成公开数据查不到的高价值追问清单。' },
+      { name: '七维共振双向同步', summary: '与资产看盘页 StockResonancePanel 实时双向同步，告别孤岛式笔记。' },
+    ],
+    steps: [
+      '按生命周期阶段筛选标的，点击「一键法证体检」快速识别亏损、高息质押与不注入硬条款。',
+      '查看跨版本 Diff 防范「股价腰斩但分母未下修」的假低估陷阱，或一键派发价值防错/交易风控投委会。',
     ],
   },
   'dossiers': {
     id: 'dossiers',
     module: '逻辑',
     title: '研究档案',
-    tagline: '长期跟踪核心标的与投资命题的私人证据库，集中保存笔记、论点演变与核验记录。',
+    tagline: '长期跟踪核心标的与投资命题的私人证据库，已统一收编至 Logic OS 标的库。',
     modules: [
       { name: '标的与主题档案袋', summary: '按股票或研究主题归档历史判断、调研纪要与核心证据链接。' },
       { name: '观点演变与复盘记录', summary: '按时间记录逻辑更新与反证条件，避免事后归因偏差。' },
@@ -271,6 +304,38 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
     steps: [
       '为重点持仓或长期跟踪标的建立档案，持续补充财报验证与风险点。',
       '定期回看档案中的初始买入逻辑与证伪条件，保持交易纪律。',
+    ],
+  },
+  'simulation-cockpit': {
+    id: 'simulation-cockpit',
+    module: '策略',
+    title: '投研指挥舱',
+    tagline: '基于严格 PIT 研究湖整合市场土壤、动态常胜框架调度、因子货架、31 申万行业周期与个人交易止损账本。',
+    modules: [
+      { name: '市场土壤与配置条', summary: '展示多宽基滞回五态土壤定位、股债金现配置建议及进攻/稳健双档切换。' },
+      { name: '动态框架与衰减监控', summary: '查看常胜框架三色衰减状态与 Kill-Switch 消融对照，及时识别策略失效风险。' },
+      { name: 'PIT 因子货架与行业周期', summary: '按类别与审核状态检索实证因子表现，横向对比 31 申万一级行业景气与轮动位置。' },
+      { name: '个人交易复盘与止损账本', summary: '记录持仓进出场、止损位与复盘教训，形成可审计的交易纪律闭环。' },
+    ],
+    steps: [
+      '先看顶部市场土壤状态与进攻/稳健档位配置，确认当前总仓位与风险预算基调。',
+      '排查衰减监控灯与排雷红线，再按分类或行业周期筛选目标因子与细分赛道。',
+      '在交易复盘区维护持仓止损与复盘记录，所有读写均带锁与身份校验。',
+    ],
+  },
+  'simulation-macro': {
+    id: 'simulation-macro',
+    module: '策略',
+    title: '宏观与择时',
+    tagline: '从宏观六周期、美元流动性与跨资产信号出发，构建自上而下的大类资产配置与择时视角。',
+    modules: [
+      { name: '宏观六周期与隐含周期', summary: '整合利率、通胀、信用与景气度等宏观因子，刻画当前所处经济周期象限。' },
+      { name: '美元流动性与外资风险偏好', summary: '跟踪美债流动性、中国 5Y CDS 与跨资产轮动信号。' },
+      { name: '黄金择时与多资产权重', summary: '结合黄金高频择时与多资产目标权重，辅助中长期仓位与风险预算校准。' },
+    ],
+    steps: [
+      '先查看顶部周期定位与综合择时结论，建立中长期仓位基准。',
+      '对比多资产权重、美元流动性与外资 CDS 变化，与「投研指挥舱」土壤定位交叉验证。',
     ],
   },
   'simulation-etf': {
@@ -530,10 +595,18 @@ export function resolvePageGuide(
   }
 
   if (path === 'frameworks' || path.startsWith('frameworks/')) {
+    if (path === 'frameworks/themes' || path.startsWith('frameworks/themes/')) {
+      return PAGE_GUIDE_CATALOG['frameworks-themes'];
+    }
+    if (path === 'frameworks/entities' || path.startsWith('frameworks/entities/')) {
+      return PAGE_GUIDE_CATALOG['frameworks-entities'];
+    }
     return PAGE_GUIDE_CATALOG['frameworks'];
   }
 
   if (path === 'simulation' || path.startsWith('simulation/')) {
+    if (path === 'simulation' || path === 'simulation/cockpit') return PAGE_GUIDE_CATALOG['simulation-cockpit'];
+    if (path === 'simulation/macro') return PAGE_GUIDE_CATALOG['simulation-macro'];
     if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
     if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
     if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];

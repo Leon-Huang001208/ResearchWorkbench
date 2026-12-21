@@ -24,12 +24,27 @@ export interface HarnessAttachedTool {
   sampleParams?: Record<string, unknown>;
 }
 
+export type PerspectivePresetId = 'value-defense' | 'cycle-odds' | 'growth-trading';
+
+export interface HarnessOpenEventDetail {
+  groupId?: string;
+  prompt?: string;
+  statusMessage?: string;
+  attachSkill?: HarnessAttachedSkill;
+  attachTool?: HarnessAttachedTool;
+  presetPerspectiveId?: PerspectivePresetId;
+  attachPerspectives?: HarnessAttachedSkill[];
+  attachTools?: HarnessAttachedTool[];
+  replacePerspectives?: boolean;
+  structuredContext?: Record<string, unknown>;
+}
+
 interface PerspectiveOption {
   id: string;
   name: string;
 }
 
-const PERSPECTIVE_PRESETS: Array<{ id: string; label: string; ids: string[] }> = [
+const PERSPECTIVE_PRESETS: Array<{ id: PerspectivePresetId; label: string; ids: string[] }> = [
   {
     id: 'value-defense',
     label: '价值防错组合',
@@ -60,6 +75,29 @@ const FALLBACK_PERSPECTIVES: PerspectiveOption[] = [
 ];
 
 const MAX_PERSPECTIVES = 3;
+
+function resolvePerspectivePreset(
+  presetId: string,
+  catalog: PerspectiveOption[],
+): { label: string; items: HarnessAttachedSkill[] } | null {
+  const preset = PERSPECTIVE_PRESETS.find((item) => item.id === presetId);
+  if (!preset) return null;
+  const byId = new Map<string, PerspectiveOption>();
+  for (const item of FALLBACK_PERSPECTIVES) byId.set(item.id, item);
+  for (const item of catalog) byId.set(item.id, item);
+  const items: HarnessAttachedSkill[] = preset.ids
+    .map((id) => byId.get(id))
+    .filter((item): item is PerspectiveOption => Boolean(item))
+    .slice(0, MAX_PERSPECTIVES)
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      role: 'perspective',
+      instituteGroup: 'investors',
+    }));
+  if (!items.length) return null;
+  return { label: preset.label, items };
+}
 
 const DEFAULT_INSTITUTE_GROUPS: InstituteGroupOption[] = [
   { id: 'macro', name: '宏观经济', division: '总量研究' },
@@ -295,6 +333,10 @@ export function HarnessBridgeWidget() {
   const [perspectives, setPerspectives] = useState<HarnessAttachedSkill[]>([]);
   const [attachedTools, setAttachedTools] = useState<HarnessAttachedTool[]>([]);
   const [investorCatalog, setInvestorCatalog] = useState<PerspectiveOption[]>(FALLBACK_PERSPECTIVES);
+  const investorCatalogRef = useRef<PerspectiveOption[]>(FALLBACK_PERSPECTIVES);
+  useEffect(() => {
+    investorCatalogRef.current = investorCatalog;
+  }, [investorCatalog]);
   const [perspectiveMenuOpen, setPerspectiveMenuOpen] = useState(false);
   const [perspectiveQuery, setPerspectiveQuery] = useState('');
   const [endpoint, setEndpoint] = useState(() =>
@@ -339,44 +381,76 @@ export function HarnessBridgeWidget() {
       }
     };
     const onHarnessOpen = (e: Event) => {
-      const detail = (e as CustomEvent<{
-        groupId?: string;
-        prompt?: string;
-        statusMessage?: string;
-        attachSkill?: HarnessAttachedSkill;
-        attachTool?: HarnessAttachedTool;
-      }>).detail || {};
+      const detail = (e as CustomEvent<HarnessOpenEventDetail>).detail || {};
       setContext(readPageContext());
-      if (detail.attachSkill) {
-        const incoming = detail.attachSkill;
-        if (incoming.role === 'perspective') {
-          setPerspectives((prev) => {
-            if (prev.some((p) => p.id === incoming.id)) return prev;
-            return [...prev, incoming].slice(-MAX_PERSPECTIVES);
-          });
-        } else {
-          setPrimarySkill(incoming);
-          if (detail.groupId) setSelectedGroupId(detail.groupId);
-        }
-      } else if (detail.groupId) {
+      if (detail.groupId) {
         setSelectedGroupId(detail.groupId);
       }
-      if (detail.attachTool) {
-        const incomingTool = detail.attachTool;
+      if (detail.attachSkill && detail.attachSkill.role !== 'perspective') {
+        setPrimarySkill(detail.attachSkill);
+      }
+      const presetResolved = detail.presetPerspectiveId
+        ? resolvePerspectivePreset(detail.presetPerspectiveId, investorCatalogRef.current)
+        : null;
+      const incomingPerspectives: HarnessAttachedSkill[] = [
+        ...(presetResolved ? presetResolved.items : []),
+        ...(Array.isArray(detail.attachPerspectives)
+          ? detail.attachPerspectives.map((p) => ({
+              ...p,
+              role: 'perspective' as const,
+              instituteGroup: p.instituteGroup || 'investors',
+            }))
+          : []),
+        ...(detail.attachSkill?.role === 'perspective' ? [detail.attachSkill] : []),
+      ].filter((p) => Boolean(p?.id));
+      if (presetResolved || incomingPerspectives.length > 0 || detail.replacePerspectives) {
+        setPerspectives((prev) => {
+          const base = detail.replacePerspectives || Boolean(presetResolved) ? [] : prev;
+          const merged: HarnessAttachedSkill[] = [...base];
+          for (const item of incomingPerspectives) {
+            if (!merged.some((existing) => existing.id === item.id)) {
+              merged.push({
+                ...item,
+                role: 'perspective',
+                instituteGroup: item.instituteGroup || 'investors',
+              });
+            }
+          }
+          return merged.slice(-MAX_PERSPECTIVES);
+        });
+      }
+      const incomingTools: HarnessAttachedTool[] = [
+        ...(Array.isArray(detail.attachTools) ? detail.attachTools : []),
+        ...(detail.attachTool ? [detail.attachTool] : []),
+      ].filter((t): t is HarnessAttachedTool => Boolean(t?.id));
+      if (incomingTools.length > 0) {
         setAttachedTools((prev) => {
-          const rest = prev.filter((t) => t.id !== incomingTool.id);
-          return [...rest, incomingTool].slice(-5);
+          const merged = [...prev];
+          for (const tool of incomingTools) {
+            const idx = merged.findIndex((t) => t.id === tool.id);
+            if (idx >= 0) merged.splice(idx, 1);
+            merged.push(tool);
+          }
+          return merged.slice(-5);
         });
       }
       if (typeof detail.prompt === 'string' && detail.prompt.trim()) {
         setPrompt((prev) => {
-          if (detail.attachSkill?.role === 'perspective' && prev.trim()) {
+          if (
+            detail.attachSkill?.role === 'perspective' &&
+            !presetResolved &&
+            !detail.replacePerspectives &&
+            !detail.attachPerspectives?.length &&
+            prev.trim()
+          ) {
             return prev;
           }
           return detail.prompt || prev;
         });
       }
-      setStatusMessage(detail.statusMessage || '');
+      setStatusMessage(
+        detail.statusMessage || (presetResolved ? `已套用「${presetResolved.label}」` : ''),
+      );
       setRoleMenuOpen(false);
       setPerspectiveMenuOpen(false);
       setOpen(true);
@@ -536,16 +610,11 @@ export function HarnessBridgeWidget() {
     });
   };
 
-  const applyPerspectivePreset = (preset: { label: string; ids: string[] }) => {
-    const byId = new Map(investorCatalog.map((item) => [item.id, item]));
-    const next: HarnessAttachedSkill[] = preset.ids
-      .map((id) => byId.get(id))
-      .filter((item): item is PerspectiveOption => Boolean(item))
-      .slice(0, MAX_PERSPECTIVES)
-      .map((item) => ({ id: item.id, name: item.name, role: 'perspective', instituteGroup: 'investors' }));
-    if (next.length > 0) {
-      setPerspectives(next);
-      setStatusMessage(`已套用「${preset.label}」`);
+  const applyPerspectivePreset = (preset: { id: PerspectivePresetId; label: string; ids: string[] }) => {
+    const resolved = resolvePerspectivePreset(preset.id, investorCatalog);
+    if (resolved) {
+      setPerspectives(resolved.items);
+      setStatusMessage(`已套用「${resolved.label}」`);
       setPerspectiveMenuOpen(false);
     }
   };

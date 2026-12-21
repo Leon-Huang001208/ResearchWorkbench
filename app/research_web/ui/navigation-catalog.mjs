@@ -4,7 +4,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
-  { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/etf' },
+  { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/cockpit' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
@@ -48,7 +48,21 @@ export const marketTabs = [
   ['dashboard', '市场全景', '#/market'],
   ['ranking', '综合排名', '#/market?view=ranking'],
   ['sectors', '板块与情绪', '#/market?view=sectors'],
-  ['macro', '宏观与择时', '#/market?view=macro'],
 ];
 
-export const cockpitMarketTab = ['cockpit', '投研指挥舱', '#/market?view=cockpit'];
+export const cockpitMarketTab = ['cockpit', '投研指挥舱', '#/simulation/cockpit'];
+
+export const logicTabs = [
+  ['pulse', '今日裁决', '#/frameworks'],
+  ['themes', '主线图谱', '#/frameworks/themes'],
+  ['entities', '标的库', '#/frameworks/entities'],
+];
+
+export const simulationTabs = [
+  ['cockpit', '投研指挥舱', '#/simulation/cockpit'],
+  ['macro', '宏观与择时', '#/simulation/macro'],
+  ['etf', 'ETF 模拟', '#/simulation/etf'],
+  ['strategies', '策略验证', '#/simulation/strategies'],
+  ['events', '事件与日历研究', '#/simulation/events'],
+  ['scores', '六维评分', '#/simulation/scores'],
+];

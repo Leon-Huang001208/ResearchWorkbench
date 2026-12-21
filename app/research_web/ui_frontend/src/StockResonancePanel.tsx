@@ -112,8 +112,12 @@ interface PitDimensionPayload {
   score: number | null;
   stance: ResonanceStance;
   evidence: string;
+  pit_evidence?: string;
   source?: string;
   as_of_date?: string;
+  user_override?: boolean;
+  overridden?: boolean;
+  note?: string;
 }
 
 interface PitWikiEraSlot {
@@ -126,7 +130,65 @@ interface PitWikiEraSlot {
   regime_shift_flag?: boolean;
   summary?: string | null;
   note?: string;
+  entity_id?: string | null;
+  entity_name?: string | null;
+  theme_slug?: string | null;
+  theme_name?: string | null;
+  primary_theme_slug?: string | null;
+  primary_theme_name?: string | null;
+  beta_stage?: string | null;
+  beta_stage_label?: string | null;
+  lifecycle_stage?: string | null;
+  lifecycle_label?: string | null;
+  verdict_tier?: string | null;
+  verdict_label?: string | null;
+  red_flag?: boolean;
+  red_flags?: string[];
+  danger_forensic_items?: string[];
+  red_flag_count?: number;
+  compliance_block?: boolean;
+  compliance_reason?: string | null;
+  valuation_anchor?: string | null;
+  forbidden_anchor?: string | null;
+  entity_route?: string | null;
+  theme_route?: string | null;
+  href?: string | null;
 }
+
+const BETA_STAGE_META: Record<
+  string,
+  { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' | 'info' }
+> = {
+  startup: { label: 'Beta 启动期', tone: 'info' },
+  resonance: { label: '主升共振', tone: 'success' },
+  exhausted: { label: '高位透支', tone: 'warning' },
+  overseas_suppressed: { label: '海外压制', tone: 'warning' },
+  ebbing: { label: '退潮期', tone: 'danger' },
+  watch: { label: '观察期', tone: 'neutral' },
+};
+
+const VERDICT_TIER_META: Record<
+  string,
+  { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' }
+> = {
+  core_alpha: { label: '真核心·可配底仓', tone: 'success' },
+  beta_flawed: { label: '瑕疵沾Beta·禁长拿', tone: 'warning' },
+  event_only: { label: '短线事件·禁当底仓', tone: 'neutral' },
+  high_risk_blocked: { label: '高危拦截', tone: 'danger' },
+  unrated: { label: '待定性', tone: 'neutral' },
+};
+
+const LIFECYCLE_STAGE_META: Record<
+  string,
+  { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' }
+> = {
+  watchlist_dormant: { label: '跨界观察池·休眠', tone: 'neutral' },
+  watchlist_triggered: { label: '跨界观察池·唤醒', tone: 'warning' },
+  tracking: { label: '在研跟踪', tone: 'neutral' },
+  core_holding: { label: '真核心底仓', tone: 'success' },
+  beta_trade_only: { label: '瑕疵沾Beta·禁长拿', tone: 'warning' },
+  blocked_refuted: { label: '高危拦截/已证伪', tone: 'danger' },
+};
 
 interface PitInsightsPayload {
   available: boolean;
@@ -149,6 +211,7 @@ interface PitInsightsPayload {
     dimensions?: Partial<Record<ResonanceDimensionId, PitDimensionPayload>>;
   };
   wiki_era_slot?: PitWikiEraSlot;
+  logic_resonance_overrides?: Partial<Record<ResonanceDimensionId, { stance?: string; note?: string; score?: number | null }>>;
   specialist_committee?: {
     orchestrator?: string;
     industry_group?: string;
@@ -246,6 +309,83 @@ function writeJsonStorage(key: string, value: unknown): void {
   }
 }
 
+function removeStorageKey(key: string): void {
+  try {
+    globalThis.localStorage?.removeItem(key);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function hasAnyResonanceContent(state: ResonanceState): boolean {
+  return RESONANCE_DIMENSIONS.some(
+    (def) => state[def.id].stance !== 'unknown' || state[def.id].note.trim() !== '',
+  );
+}
+
+function extractOverridesFromRaw(raw: unknown): Partial<ResonanceState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const record = raw as Record<string, unknown>;
+  const out: Partial<ResonanceState> = {};
+  for (const def of RESONANCE_DIMENSIONS) {
+    const entry = record[def.id];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as {
+      stance?: unknown;
+      note?: unknown;
+      evidence?: unknown;
+      source?: unknown;
+      user_override?: unknown;
+      overridden?: unknown;
+    };
+    const isOverride =
+      obj.overridden === true ||
+      obj.user_override === true ||
+      obj.source === 'logic_override' ||
+      obj.source === 'user_override' ||
+      obj.source === 'logic_os' ||
+      (obj.source === undefined && (obj.stance !== undefined || obj.note !== undefined));
+    if (!isOverride) continue;
+    const stance = normalizePitStance(obj.stance);
+    const note =
+      typeof obj.note === 'string'
+        ? obj.note
+        : typeof obj.evidence === 'string'
+          ? obj.evidence
+          : '';
+    if (stance !== 'unknown' || note.trim() !== '') {
+      out[def.id] = { stance, note };
+    }
+  }
+  return out;
+}
+
+function applyOverridesToResonance(
+  base: ResonanceState,
+  overrides: Partial<ResonanceState>,
+): { next: ResonanceState; count: number } {
+  let count = 0;
+  const next: ResonanceState = { ...base };
+  for (const def of RESONANCE_DIMENSIONS) {
+    const ov = overrides[def.id];
+    if (!ov) continue;
+    next[def.id] = { stance: ov.stance, note: ov.note };
+    count += 1;
+  }
+  return { next, count };
+}
+
+function serializeResonanceOverrides(state: ResonanceState): Record<string, DimensionEntry> {
+  const out: Record<string, DimensionEntry> = {};
+  for (const def of RESONANCE_DIMENSIONS) {
+    out[def.id] = {
+      stance: state[def.id].stance,
+      note: state[def.id].note,
+    };
+  }
+  return out;
+}
+
 const VALID_OVERLAY_IDS = new Set<string>(CHART_OVERLAY_DEFS.map((item) => item.id));
 
 function readActiveOverlays(storageKey: string): ChartOverlayId[] {
@@ -322,19 +462,30 @@ export function StockResonancePanel({
   symbol: string;
   assetName?: string;
 }) {
-  const storageKey = `rwb.stock.resonance:${symbol || 'default'}`;
+  const cleanSym = String(symbol || '').trim();
+  const storageKey = `rwb.stock.resonance:${cleanSym || 'default'}`;
+  const migratedKey = `rwb.stock.resonance.migrated:${cleanSym || 'default'}`;
   const [entries, setEntries] = useState<ResonanceState>(() => loadResonanceState(storageKey));
+  const entriesRef = useRef<ResonanceState>(entries);
+  entriesRef.current = entries;
   const [copied, setCopied] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<ResonanceState | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [syncState, setSyncState] = useState<'idle' | 'saving' | 'synced' | 'offline'>('idle');
   const [pitData, setPitData] = useState<PitInsightsPayload | null>(null);
   const [pitLoading, setPitLoading] = useState(false);
   const [pitError, setPitError] = useState('');
   const [pitReloadSeq, setPitReloadSeq] = useState(0);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncSeqRef = useRef(0);
+  const cleanSymRef = useRef(cleanSym);
+  const assetNameRef = useRef(assetName);
+  cleanSymRef.current = cleanSym;
+  assetNameRef.current = assetName;
 
   const markAutoSaved = () => {
     setJustSaved(true);
@@ -344,19 +495,95 @@ export function StockResonancePanel({
     }, 2000) ?? null;
   };
 
+  const persistResonanceToBackend = async (
+    targetSym: string,
+    nextState: ResonanceState,
+    { clearLegacyKey = false }: { clearLegacyKey?: boolean } = {},
+  ): Promise<boolean> => {
+    if (
+      !targetSym ||
+      !/^[A-Za-z0-9._-]{2,32}$/.test(targetSym) ||
+      typeof globalThis.fetch !== 'function'
+    ) {
+      writeJsonStorage(`rwb.stock.resonance:${targetSym || 'default'}`, nextState);
+      setSyncState('offline');
+      return false;
+    }
+    const seq = ++syncSeqRef.current;
+    setSyncState('saving');
+    try {
+      const resp = await globalThis.fetch(
+        `/api/research/logic/entities/${encodeURIComponent(targetSym)}/resonance`,
+        {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-Research-User-Action': '?1',
+          },
+          body: JSON.stringify({
+            dimensions: serializeResonanceOverrides(nextState),
+            replace: true,
+            ...(assetNameRef.current ? { name: assetNameRef.current } : {}),
+          }),
+        },
+      );
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (seq === syncSeqRef.current && cleanSymRef.current === targetSym) {
+        setSyncState('synced');
+        markAutoSaved();
+      }
+      if (clearLegacyKey) {
+        writeJsonStorage(`rwb.stock.resonance.migrated:${targetSym}`, true);
+        removeStorageKey(`rwb.stock.resonance:${targetSym}`);
+      }
+      return true;
+    } catch {
+      writeJsonStorage(`rwb.stock.resonance:${targetSym}`, nextState);
+      if (seq === syncSeqRef.current && cleanSymRef.current === targetSym) {
+        setSyncState('offline');
+        markAutoSaved();
+      }
+      return false;
+    }
+  };
+
+  const scheduleBackendSync = (nextState: ResonanceState, immediate = false) => {
+    if (syncTimerRef.current) {
+      globalThis.clearTimeout?.(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const targetSym = cleanSymRef.current;
+    if (immediate) {
+      void persistResonanceToBackend(targetSym, nextState);
+      return;
+    }
+    syncTimerRef.current = globalThis.setTimeout?.(() => {
+      syncTimerRef.current = null;
+      void persistResonanceToBackend(targetSym, nextState);
+    }, 450) ?? null;
+  };
+
   useEffect(() => {
-    setEntries(loadResonanceState(storageKey));
+    if (syncTimerRef.current) {
+      globalThis.clearTimeout?.(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const initial = loadResonanceState(storageKey);
+    entriesRef.current = initial;
+    setEntries(initial);
     setCopied(false);
     setConfirmReset(false);
     setUndoSnapshot(null);
     setJustSaved(false);
+    setSyncState('idle');
     setPitData(null);
     setPitLoading(false);
     setPitError('');
   }, [storageKey]);
 
   useEffect(() => {
-    const cleanSym = String(symbol || '').trim();
     if (!cleanSym || !/^[A-Za-z0-9._-]{2,32}$/.test(cleanSym) || typeof globalThis.fetch !== 'function') {
       return;
     }
@@ -364,25 +591,87 @@ export function StockResonancePanel({
     let active = true;
     setPitLoading(true);
     setPitError('');
-    void globalThis
+
+    const pitReq = globalThis
       .fetch(`/api/research/assets/pit-insights?asset=${encodeURIComponent(cleanSym)}`, {
+        credentials: 'same-origin',
         headers: { Accept: 'application/json' },
         signal: controller?.signal,
       })
       .then((resp) => (resp.ok ? resp.json() : Promise.reject(new Error(`HTTP ${resp.status}`))))
-      .then((payload: PitInsightsPayload) => {
+      .catch((err: unknown) => {
+        if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') {
+          throw err;
+        }
+        return null;
+      });
+
+    const entityReq = globalThis
+      .fetch(`/api/research/logic/entities/${encodeURIComponent(cleanSym)}`, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal: controller?.signal,
+      })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .catch(() => null);
+
+    void Promise.all([pitReq, entityReq])
+      .then(([payload, entityPayload]: [PitInsightsPayload | null, Record<string, unknown> | null]) => {
         if (!active) return;
-        setPitData(payload);
-        if (payload?.available && payload?.found && payload.seven_dim_resonance?.dimensions) {
-          const pitDims = payload.seven_dim_resonance.dimensions;
-          setEntries((prev) => {
-            const merged = mergePitIntoResonance(prev, pitDims, false);
-            if (merged.changed) {
-              writeJsonStorage(storageKey, merged.next);
-              return merged.next;
-            }
-            return prev;
-          });
+        if (payload) {
+          setPitData(payload);
+        } else {
+          setPitError('PIT 实证仓暂不可用');
+        }
+
+        const pitDims =
+          payload?.available && payload?.found ? payload.seven_dim_resonance?.dimensions : undefined;
+        const entityRecord =
+          entityPayload && typeof entityPayload === 'object'
+            ? ((entityPayload.entity as Record<string, unknown> | undefined) || entityPayload)
+            : null;
+        const entityOverrides = extractOverridesFromRaw(
+          entityRecord?.seven_dim_overrides ?? entityPayload?.seven_dim_overrides,
+        );
+        const pitUserOverrides = extractOverridesFromRaw(pitDims);
+        const pitLogicOverrides = extractOverridesFromRaw(payload?.logic_resonance_overrides);
+        const backendOverrides: Partial<ResonanceState> = {
+          ...pitUserOverrides,
+          ...pitLogicOverrides,
+          ...entityOverrides,
+        };
+        const hasBackendOverrides = Object.keys(backendOverrides).length > 0;
+        const alreadyMigrated = readJsonStorage<boolean>(migratedKey, false);
+        const legacyDraft = alreadyMigrated ? createEmptyResonance() : loadResonanceState(storageKey);
+        const hasLegacyDraft = !alreadyMigrated && hasAnyResonanceContent(legacyDraft);
+
+        const prev = entriesRef.current;
+        let nextEntries = prev;
+        let base = createEmptyResonance();
+        if (pitDims) {
+          base = mergePitIntoResonance(base, pitDims, true).next;
+        }
+        if (hasBackendOverrides) {
+          nextEntries = applyOverridesToResonance(base, backendOverrides).next;
+        } else if (hasLegacyDraft) {
+          nextEntries = pitDims ? mergePitIntoResonance(legacyDraft, pitDims, false).next : legacyDraft;
+        } else if (pitDims) {
+          const merged = mergePitIntoResonance(prev, pitDims, false);
+          if (merged.changed) nextEntries = merged.next;
+        }
+        if (nextEntries !== prev) {
+          entriesRef.current = nextEntries;
+          setEntries(nextEntries);
+        }
+
+        if (hasBackendOverrides) {
+          setSyncState('synced');
+          if (!alreadyMigrated) {
+            writeJsonStorage(migratedKey, true);
+            removeStorageKey(storageKey);
+          }
+        } else if (hasLegacyDraft) {
+          void persistResonanceToBackend(cleanSym, legacyDraft, { clearLegacyKey: true });
         }
       })
       .catch((err: unknown) => {
@@ -399,19 +688,20 @@ export function StockResonancePanel({
       active = false;
       controller?.abort();
     };
-  }, [symbol, storageKey, pitReloadSeq]);
+  }, [cleanSym, storageKey, migratedKey, pitReloadSeq]);
 
   useEffect(() => {
     return () => {
       if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
       if (savedTimerRef.current) globalThis.clearTimeout?.(savedTimerRef.current);
+      if (syncTimerRef.current) globalThis.clearTimeout?.(syncTimerRef.current);
     };
   }, []);
 
   const pitDimensions = pitData?.available && pitData?.found ? pitData.seven_dim_resonance?.dimensions : undefined;
   const pitComposite =
     pitData?.available && pitData?.found ? (pitData.seven_dim_resonance?.composite_score ?? null) : null;
-  const wikiEraSlot = pitData?.available && pitData?.found ? pitData.wiki_era_slot : undefined;
+  const wikiEraSlot = pitData?.wiki_era_slot;
 
   const handleApplyPitAll = () => {
     if (!pitDimensions) {
@@ -419,22 +709,17 @@ export function StockResonancePanel({
       return;
     }
     setConfirmReset(false);
-    let previousSnapshot: ResonanceState | null = null;
-    setEntries((prev) => {
-      const merged = mergePitIntoResonance(prev, pitDimensions, true);
-      if (!merged.changed) return prev;
-      previousSnapshot = prev;
-      writeJsonStorage(storageKey, merged.next);
-      return merged.next;
-    });
-    if (previousSnapshot) {
-      setUndoSnapshot(previousSnapshot);
-      if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
-      undoTimerRef.current = globalThis.setTimeout?.(() => {
-        setUndoSnapshot(null);
-      }, 6000) ?? null;
-    }
-    markAutoSaved();
+    const prev = entriesRef.current;
+    const merged = mergePitIntoResonance(prev, pitDimensions, true);
+    if (!merged.changed) return;
+    entriesRef.current = merged.next;
+    setEntries(merged.next);
+    setUndoSnapshot(prev);
+    if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+    undoTimerRef.current = globalThis.setTimeout?.(() => {
+      setUndoSnapshot(null);
+    }, 6000) ?? null;
+    scheduleBackendSync(merged.next, true);
   };
 
   const updateDimension = (
@@ -443,15 +728,15 @@ export function StockResonancePanel({
   ) => {
     setConfirmReset(false);
     setUndoSnapshot(null);
-    setEntries((prev) => {
-      const next: ResonanceState = {
-        ...prev,
-        [id]: { ...normalizeDimensionEntry(prev[id]), ...patch },
-      };
-      writeJsonStorage(storageKey, next);
-      return next;
-    });
-    markAutoSaved();
+    const prev = entriesRef.current;
+    const next: ResonanceState = {
+      ...prev,
+      [id]: { ...normalizeDimensionEntry(prev[id]), ...patch },
+    };
+    entriesRef.current = next;
+    setEntries(next);
+    const isStanceChange = 'stance' in patch && !('note' in patch);
+    scheduleBackendSync(next, isStanceChange);
   };
 
   const summary = useMemo(() => {
@@ -535,13 +820,13 @@ export function StockResonancePanel({
   );
 
   const confirmAndReset = () => {
-    const previous = entries;
+    const previous = entriesRef.current;
     const fresh = createEmptyResonance();
+    entriesRef.current = fresh;
     setEntries(fresh);
-    writeJsonStorage(storageKey, fresh);
     setConfirmReset(false);
     setUndoSnapshot(previous);
-    markAutoSaved();
+    scheduleBackendSync(fresh, true);
     if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
     undoTimerRef.current = globalThis.setTimeout?.(() => {
       setUndoSnapshot(null);
@@ -553,10 +838,77 @@ export function StockResonancePanel({
     const restored = undoSnapshot;
     setUndoSnapshot(null);
     if (undoTimerRef.current) globalThis.clearTimeout?.(undoTimerRef.current);
+    entriesRef.current = restored;
     setEntries(restored);
-    writeJsonStorage(storageKey, restored);
-    markAutoSaved();
+    scheduleBackendSync(restored, true);
   };
+
+  const autosaveLabel =
+    syncState === 'saving'
+      ? '正在同步逻辑底座…'
+      : syncState === 'offline'
+        ? justSaved
+          ? '离线暂存本机 · 刚刚'
+          : '离线暂存本机'
+        : syncState === 'synced'
+          ? justSaved
+            ? '已同步逻辑底座 · 刚刚'
+            : '已同步逻辑底座'
+          : justSaved
+            ? '已自动保存 · 刚刚'
+            : '实时双向同步逻辑底座';
+
+  const linkedThemeName =
+    wikiEraSlot?.theme_name || wikiEraSlot?.primary_theme_name || wikiEraSlot?.era_label || '';
+  const linkedBetaMeta = wikiEraSlot?.beta_stage
+    ? BETA_STAGE_META[wikiEraSlot.beta_stage] || {
+        label: wikiEraSlot.beta_stage_label || wikiEraSlot.beta_stage,
+        tone: 'neutral' as const,
+      }
+    : wikiEraSlot?.beta_stage_label
+      ? { label: wikiEraSlot.beta_stage_label, tone: 'neutral' as const }
+      : null;
+  const linkedVerdictMeta =
+    wikiEraSlot?.compliance_block || wikiEraSlot?.verdict_tier === 'high_risk_blocked'
+      ? { label: wikiEraSlot?.verdict_label || wikiEraSlot?.lifecycle_label || '高危拦截', tone: 'danger' as const }
+      : wikiEraSlot?.verdict_tier && wikiEraSlot.verdict_tier !== 'unrated' && VERDICT_TIER_META[wikiEraSlot.verdict_tier]
+        ? {
+            label: wikiEraSlot.verdict_label || VERDICT_TIER_META[wikiEraSlot.verdict_tier].label,
+            tone: VERDICT_TIER_META[wikiEraSlot.verdict_tier].tone,
+          }
+        : wikiEraSlot?.lifecycle_stage && LIFECYCLE_STAGE_META[wikiEraSlot.lifecycle_stage]
+          ? {
+              label: wikiEraSlot.lifecycle_label || LIFECYCLE_STAGE_META[wikiEraSlot.lifecycle_stage].label,
+              tone: LIFECYCLE_STAGE_META[wikiEraSlot.lifecycle_stage].tone,
+            }
+          : null;
+  const linkedRedFlags = Array.isArray(wikiEraSlot?.danger_forensic_items)
+    ? wikiEraSlot.danger_forensic_items
+    : Array.isArray(wikiEraSlot?.red_flags)
+      ? wikiEraSlot.red_flags
+      : [];
+  const linkedRedFlagCount =
+    typeof wikiEraSlot?.red_flag_count === 'number'
+      ? wikiEraSlot.red_flag_count
+      : linkedRedFlags.length > 0
+        ? linkedRedFlags.length
+        : wikiEraSlot?.red_flag
+          ? 1
+          : 0;
+  const linkedAnchorHint = [
+    wikiEraSlot?.valuation_anchor ? `主锚：${wikiEraSlot.valuation_anchor}` : '',
+    wikiEraSlot?.forbidden_anchor ? `禁锚：${wikiEraSlot.forbidden_anchor}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const linkedEntityHref =
+    wikiEraSlot?.entity_route ||
+    wikiEraSlot?.href ||
+    (wikiEraSlot?.entity_id
+      ? `#/frameworks/entities/${encodeURIComponent(wikiEraSlot.entity_id)}`
+      : cleanSym
+        ? `#/frameworks/entities/${encodeURIComponent(cleanSym)}`
+        : '#/frameworks/entities');
 
   return (
     <GlassCard
@@ -566,7 +918,7 @@ export function StockResonancePanel({
       actions={
         <div className="rwb-resonance-actions">
           <span className={`rwb-resonance-autosave${justSaved ? ' is-saved' : ''}`} data-resonance-autosave="" role="status">
-            {justSaved ? '已自动保存至本机 · 刚刚' : '已自动保存至本机'}
+            {autosaveLabel}
           </span>
           <div className="rwb-resonance-tally" aria-label="七维方向分布">
             <span className="is-bullish">多 <strong>{summary.bullish}</strong></span>
@@ -727,14 +1079,52 @@ export function StockResonancePanel({
           </div>
 
           <div className="rwb-resonance-wiki-slot" data-wiki-era-slot={wikiEraSlot?.status || 'reserved'}>
-            <span className="rwb-resonance-wiki-label">右脑 research-wiki · Era 逻辑插槽</span>
-            <span className="rwb-resonance-wiki-value">
-              {wikiEraSlot?.summary
-                ? wikiEraSlot.summary
-                : wikiEraSlot?.era_id
-                  ? `当前波段 Era ${wikiEraSlot.era_id} · 预留挂载右脑时代逻辑与 Regime_Shift 摘录`
-                  : '预留插槽 · 待 Track C research-wiki 知识图谱挂载个股时代逻辑与范式切换摘录'}
-            </span>
+            {wikiEraSlot?.status === 'linked' ? (
+              <>
+                <span className="rwb-resonance-wiki-label">
+                  Logic OS · {linkedThemeName || '已关联逻辑档案'}
+                </span>
+                <span className="rwb-resonance-wiki-value" data-logic-os-slot-meta="">
+                  {linkedBetaMeta ? <Badge tone={linkedBetaMeta.tone}>{linkedBetaMeta.label}</Badge> : null}
+                  {linkedBetaMeta && linkedVerdictMeta ? ' ' : null}
+                  {linkedVerdictMeta ? <Badge tone={linkedVerdictMeta.tone}>{linkedVerdictMeta.label}</Badge> : null}
+                  {linkedRedFlagCount > 0 ? (
+                    <>
+                      {' '}
+                      <Badge
+                        tone="danger"
+                        data-tooltip={linkedRedFlags.length ? `排雷红灯：${linkedRedFlags.join('、')}` : undefined}
+                      >
+                        红灯预警{linkedRedFlagCount > 1 ? ` ${linkedRedFlagCount}` : ''}
+                      </Badge>
+                    </>
+                  ) : null}
+                  {wikiEraSlot.compliance_reason ? ` · ${wikiEraSlot.compliance_reason}` : ''}
+                  {linkedAnchorHint ? (
+                    <span data-tooltip={linkedAnchorHint}> · {linkedAnchorHint}</span>
+                  ) : wikiEraSlot.summary ? (
+                    <span data-tooltip={wikiEraSlot.summary}> · {wikiEraSlot.summary}</span>
+                  ) : null}
+                </span>
+                <a className="rwb-button" data-variant="ghost" data-size="sm" href={linkedEntityHref}>
+                  打开逻辑档案 →
+                </a>
+              </>
+            ) : (
+              <>
+                <span className="rwb-resonance-wiki-label">Logic OS · 逻辑底座插槽</span>
+                <span className="rwb-resonance-wiki-value">
+                  {wikiEraSlot?.summary
+                    ? wikiEraSlot.summary
+                    : wikiEraSlot?.era_id
+                      ? `当前波段 Era ${wikiEraSlot.era_id} · 尚未在 Logic OS 建立主线归属，修改上方七维将自动建档`
+                      : '尚未关联主线归属 · 修改上方七维将自动写入 Logic OS 标的库'}
+                </span>
+                <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/frameworks/entities">
+                  前往标的库 →
+                </a>
+              </>
+            )}
           </div>
         </>
       )}

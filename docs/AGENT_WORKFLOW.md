@@ -943,3 +943,5 @@ DataHub 七域目录重构沿用原 MCP/DataHub 精确 lane：新 `scripts/mcp_d
 > **2026-12-13（V2 Track D M5+M6）：将新增 `tests/research_web/test_v2_track_d_skills_mcp_and_ops.py` 登记至 `scripts/select_ci_pytest_shard.py`（318 → 319）及 `scripts/ci_scope.py`（连同 `tests/unit/test_v2_track_d_quant_and_frameworks.py`、`research_engine/{quant,frameworks,backtest,ops,knowledge,reporting}/`、`scripts/pit_lake_schedule.py`），沿既有 4 路分片 CI 与平台归属门禁执行，不新增 workflow 或跨平台派发。**
 
 <!-- sync-note 2026-12-21-reports-studio: 登记 `tests/research_web/test_report_external_agents_and_preview.py` 至既有 CI 分片与精确范围，不改变工作流拓扑或隔离规则。 -->
+
+<!-- sync-note 2026-12-21-logic-os-phase1: 登记 `tests/research_web/test_logic_os_backend.py` 至既有 4 路分片清单（`325 -> 326`）、权重表与 `ci_scope.py`，不改变 CI 作业拓扑或平台派发规则。 -->

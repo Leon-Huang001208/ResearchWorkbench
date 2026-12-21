@@ -1258,3 +1258,5 @@ service.send新增显式specialist分支，模型调度仍由DSH执行；Automat
 <!-- architecture-review {"group":"private-multiuser","structure":"unchanged","reason":"沿用既有 multiuser 网关与 LocalDataBridgeHub 内存长轮询通道新增 5 条 /api/server/data-bridge/sources* 路由及本机受保护配置命令，不新增独立进程、数据库表或服务端秘密存储，系统架构图拓扑保持不变。","diagrams":[]} -->
 
 F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时，读取日线的 `provider`，两者都缺失时省略行情来源行。
+
+> **2026-12-21（Logic OS Phase 1）：新增独立域包 `app/research_web/logic/` 并在 `main.py` 挂载 22 条 `/api/research/logic/*` 端点（今日裁决 `pulse`、主线 `themes`、标的 `entities`、七维共振 `PUT .../resonance`、法证体检 `POST .../forensic-scan`、命题冲突 `claims`、投料拆解 `intake/{analyze,commit,harness-apply}`、信源 `sources`、硬事件 `events`），全部写端点强制核验 `X-Research-User-Action: ?1`；`GET /api/research/assets/pit-insights` 末尾调用 `research.logic.enrich_pit_insights` 填充 `wiki_era_slot` 并合并主观七维修订。**

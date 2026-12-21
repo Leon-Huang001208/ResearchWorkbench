@@ -12,7 +12,18 @@ import { dollarTestData } from '../../app/research_web/ui/frameworks/fixtures/do
 import { goldTestData } from '../../app/research_web/ui/frameworks/fixtures/gold-v0.mjs';
 
 test('legacy tab query remains a safe anchor into the continuous canvas', () => {
-  assert.deepEqual(parseRoute('#/frameworks'), { page: 'frameworks', sessionId: null, frameworkSlug: null, frameworkTab: 'overview' });
+  assert.deepEqual(parseRoute('#/frameworks'), {
+    page: 'frameworks',
+    sessionId: null,
+    logicSubView: 'pulse',
+    themeSlug: null,
+    themeTab: null,
+    entityId: null,
+    entityTab: null,
+    entityStageFilter: null,
+    frameworkSlug: null,
+    frameworkTab: 'overview',
+  });
   assert.equal(parseRoute('#/frameworks/gold?tab=positioning').frameworkTab, 'positioning');
   assert.equal(parseRoute('#/frameworks/dollar?tab=cross-border').frameworkTab, 'cross-border');
   assert.equal(parseRoute('#/frameworks/gold?tab=unknown').frameworkTab, 'overview');

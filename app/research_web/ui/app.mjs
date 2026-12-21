@@ -34,7 +34,7 @@ import { createReportOperations, createReportPageController } from './report-ope
 import { researchRecipes, renderResearchRecipes } from './research-report.mjs';
 import { renderComposer, renderQuickSkills, removeTabbitMentionQuery, slashKey, skillMatches, tabbitKey, tabbitMentionQuery } from './composer.mjs';
 import { catalogLabel, focusContextControl, focusSidebarControl, renderGlobalResults, renderResearchAttention, renderContextPanel, primaryRailModel, renderAppearancePicker, renderPrimaryRail, renderSidebar, renderTopbar, runtimeLabel } from './shell.mjs';
-import { assetWorkspaceModel, contextPanelModel, createPhase3ModelBuilders, fingptWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
+import { assetWorkspaceModel, contextPanelModel, createAssetReorderCallbacks, createPhase3ModelBuilders, fingptWorkspaceModel, logicWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
 
 import { createCapabilityController } from './capability-controller.mjs';
 import { renderCreationArtifacts } from './capabilities.mjs';
@@ -94,7 +94,7 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
 const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
@@ -422,7 +422,7 @@ const eventResearch = {
   strategy: strategyController,
   isActiveRoute: () => Boolean(currentEventResearchView()),
   owns: event => Boolean(event.target?.closest?.('.strategy-validation') || event.target?.closest?.('.event-lab')),
-  showsEtfErrors: () => state.route.page === 'simulation' && currentEventResearchView() !== 'strategies',
+  showsEtfErrors: () => state.route.page === 'simulation' && state.route.simulationView === 'etf',
   render() {
     const view = currentEventResearchView();
     if (view === 'strategies') return strategyController.render();
@@ -1729,7 +1729,12 @@ function render() {
           state.route.page === 'specialist' ||
           (state.route.page === 'claw' && (!state.route.clawView || state.route.clawView === 'sessions'))),
     );
-    const isReactMarketPage = Boolean(workbench && state.route.page === 'market');
+    const isSimulationMarketView =
+      state.route.page === 'simulation' && ['cockpit', 'macro'].includes(state.route.simulationView);
+    const isReactMarketPage = Boolean(
+      workbench && (state.route.page === 'market' || isSimulationMarketView),
+    );
+    const isReactLogicPage = Boolean(workbench && state.route.page === 'frameworks');
     const isReactAssetPage = Boolean(
       workbench &&
         !isDossierRoute(state.route) &&
@@ -1745,8 +1750,7 @@ function render() {
     );
     const isReactSimulationPage = Boolean(
       workbench &&
-        (state.route.page === 'frameworks' ||
-          state.route.page === 'simulation' ||
+        ((state.route.page === 'simulation' && !isSimulationMarketView) ||
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
@@ -1765,6 +1769,7 @@ function render() {
       isSettingsPage ||
       isReactFinGPTPage ||
       isReactMarketPage ||
+      isReactLogicPage ||
       isReactAssetPage ||
       isReactIntelPage ||
       isReactSimulationPage ||
@@ -2074,102 +2079,29 @@ function render() {
                   return { ok: false, error: error?.message || '重命名板块失败。' };
                 }
               },
-              onReorderWatchlists: async (watchlistIds) => {
-                const current = workbenchOwner();
-                const ids = Array.isArray(watchlistIds) ? watchlistIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
-                if (!ids.length) return { ok: false };
-                const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
-                const byId = new Map(existing.map((w) => [String(w?.id || ''), w]));
-                const reordered = [];
-                const seen = new Set();
-                for (const id of ids) {
-                  if (byId.has(id) && !seen.has(id)) {
-                    reordered.push(byId.get(id));
-                    seen.add(id);
-                  }
-                }
-                for (const w of existing) {
-                  const id = String(w?.id || '');
-                  if (!seen.has(id)) reordered.push(w);
-                }
-                assetBridge.state.watchlists = reordered;
-                render();
-                try {
-                  await api.request('/watchlists/order', {
-                    method: 'PUT',
-                    body: { watchlist_ids: ids },
-                    userAction: true,
-                  });
-                  return { ok: true };
-                } catch (error) {
-                  safeLog('asset_watchlists_reorder_failed', { code: error?.code || 'request_failed' });
-                  if (current()) {
-                    await loadAssetWorkspace(workbenchOwner(), { reload: true });
-                    render();
-                  }
-                  return { ok: false, error: error?.message || '调整板块顺序失败。' };
-                }
-              },
-              onReorderWatchlistItems: async (watchlistId, assets) => {
-                const current = workbenchOwner();
-                const listId = String(watchlistId || '').trim();
-                const orderedAssets = Array.isArray(assets) ? assets.map((a) => String(a || '').trim().toUpperCase()).filter(Boolean) : [];
-                if (!listId || !orderedAssets.length) return { ok: false };
-                const existing = Array.isArray(assetBridge.state.watchlists) ? assetBridge.state.watchlists : [];
-                assetBridge.state.watchlists = existing.map((wl) => {
-                  if (String(wl?.id || '') !== listId) return wl;
-                  const items = Array.isArray(wl.items) ? wl.items : [];
-                  const bySym = new Map();
-                  for (const entry of items) {
-                    const sym = watchlistEditKey(entry);
-                    if (!bySym.has(sym)) bySym.set(sym, []);
-                    bySym.get(sym).push(entry);
-                  }
-                  const nextItems = [];
-                  const used = new Set();
-                  for (const sym of orderedAssets) {
-                    if (bySym.has(sym) && !used.has(sym)) {
-                      nextItems.push(...bySym.get(sym));
-                      used.add(sym);
-                    }
-                  }
-                  for (const entry of items) {
-                    const sym = watchlistEditKey(entry);
-                    if (!used.has(sym)) nextItems.push(entry);
-                  }
-                  return { ...wl, items: nextItems };
-                });
-                render();
-                try {
-                  await api.request(`/watchlists/${encodeURIComponent(listId)}/items/order`, {
-                    method: 'PUT',
-                    body: { assets: orderedAssets },
-                    userAction: true,
-                  });
-                  return { ok: true };
-                } catch (error) {
-                  safeLog('asset_watchlist_items_reorder_failed', { code: error?.code || 'request_failed' });
-                  if (current()) {
-                    await loadAssetWorkspace(workbenchOwner(), { reload: true });
-                    render();
-                  }
-                  return { ok: false, error: error?.message || '调整自选顺序失败。' };
-                }
-              },
-              onHandoffToFinGPT: (target) => {
-                const label = String(target || state.route.asset || assetBridge.assetDataHub.state.symbol || '').trim();
-                const isSymbol = Boolean(label) && !['assets', 'indexes', 'funds', 'bonds'].includes(label);
-                dispatchHarnessOpen({
-                  groupId: 'strategy',
-                  prompt: isSymbol
-                    ? `请针对标的「${label}」展开基本面、估值、资金流与风险深度研究：`
-                    : '请结合当前资产观察页面展开深度研究：',
-                  statusMessage: isSymbol ? `已带入标的：${label}` : '已带入当前资产上下文',
-                });
-              },
+              ...createAssetReorderCallbacks({
+                api,
+                assetBridge,
+                getState: () => state,
+                render,
+                workbenchOwner,
+                loadAssetWorkspace,
+                dispatchHarnessOpen,
+                safeLog,
+              }),
             })
           : null,
         intel: isReactIntelPage ? getPhase3Builders().buildIntelModel() : null,
+        logic: isReactLogicPage
+          ? logicWorkspaceModel({
+              route: state.route,
+              onNavigate: (hash) => {
+                const next = String(hash || '').trim();
+                if (!next) return;
+                location.hash = next.startsWith('#') ? next : `#${next}`;
+              },
+            })
+          : null,
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
@@ -2790,7 +2722,7 @@ async function showRoute() {
   const legacyTarget = legacyRouteTarget(location.hash);
   if (legacyTarget) {
     history.replaceState(null, '', legacyTarget);
-    location.hash = legacyTarget;
+    if (location.hash !== legacyTarget) location.hash = legacyTarget;
   }
   let requestedRoute = parseRoute(location.hash);
   valuation.clear();
@@ -2962,7 +2894,7 @@ async function showRoute() {
   if (['claw', 'fingpt'].includes(page)) { sidebarCollapsed = conversationNavigation.state(page).view.collapsed; await conversationNavigation.load(page, true); }
   if (page === 'history') await loadCatalog([route.historyView === 'deleted' ? 'deletedSessions' : 'sessions']);
   if (page === 'reports') { await loadReportPage(ticket); armReportRefresh(ticket); }
-  if (page === 'frameworks') await loadFrameworkPage(ticket);
+  if (page === 'frameworks' && !workbench) await loadFrameworkPage(ticket);
   if (page === 'settings') {
     await loadSettingsSection(() => ticket === pageGeneration && state.route.page === 'settings');
   }
@@ -3014,7 +2946,11 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   if (page === 'operations') await loadOperations();
   if (page === 'research-bots') await researchBots.activate();
-  if (page === 'market') await marketHub.activate(route);
+  if (page === 'market' || (page === 'simulation' && ['cockpit', 'macro'].includes(route.simulationView))) {
+    await marketHub.activate(
+      page === 'simulation' ? { ...route, marketView: route.simulationView } : route,
+    );
+  }
   if (page === 'aihot') await aihotController.activate(route);
   if (ticket !== pageGeneration) return;
   if (eventResearch.isActiveRoute()) await eventResearch.activate();

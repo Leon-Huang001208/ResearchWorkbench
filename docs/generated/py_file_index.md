@@ -10851,6 +10851,297 @@ Functions:
   - Verify root safety (no symlinks, optional APFS+UUID check, free space gate).
 
 
+## `app/research_web/logic/__init__.py`
+
+Module docstring:
+> Logic OS: active-adjudication research brain for Research Workbench.
+
+Imports:
+- `__future__`
+- `routes`
+- `service`
+
+
+## `app/research_web/logic/intake_engine.py`
+
+Module docstring:
+> Stage B deterministic intake dissection, L0 crosscheck, version Diff & conflict engine.
+
+Imports:
+- `__future__`
+- `calendar`
+- `core.observability`
+- `datetime`
+- `intake_parser`
+- `models`
+- `pit_bridge`
+- `re`
+- `storage`
+- `typing`
+- `uuid`
+
+Functions:
+- `_last_day_of_month`
+- `_to_yi`
+- `_split_tagged_segments`
+  - Split document pages into `(page_label, sentence)` tuples preserving slide/page provenance.
+- `_extract_doc_date`
+- `_extract_symbols_and_names`
+  - Return ordered extracted symbols and `{symbol: name}` map.
+- `_infer_theme_slug`
+- `_score_stance`
+- `_extract_metrics_snapshot`
+- `_extract_historical_revenue_claims`
+- `_match_l0_period`
+- `detect_hard_clauses`
+  - Deterministically scan text for Layer-2 forensic hard clauses.
+- `_extract_milestones`
+- `analyze_document_stage_b`
+  - Run Stage B deterministic dissection, L0 crosscheck, Diff, and conflict detection.
+
+
+## `app/research_web/logic/intake_parser.py`
+
+Module docstring:
+> Stage A deterministic document & archive parser for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `io`
+- `pathlib`
+- `posixpath`
+- `re`
+- `stat`
+- `store`
+- `typing`
+- `xml.etree.ElementTree`
+- `zipfile`
+
+Classes:
+- `ParsedDocument`
+
+Functions:
+- `_sha256_bytes`
+- `_is_zip_symlink`
+- `_validate_zip_entry_name`
+  - Validate zip member path against traversal, absolute paths, and null bytes.
+- `_is_junk_entry`
+- `_read_zip_member_bounded`
+  - Stream-read a zip entry while strictly enforcing uncompressed byte limits.
+- `decode_text_bytes`
+- `_extract_xml_paragraphs_and_tables`
+- `_find_notes_target`
+- `parse_pptx_bytes`
+- `parse_pdf_bytes`
+- `parse_docx_bytes`
+- `parse_xlsx_bytes`
+- `parse_plain_bytes`
+- `parse_paste_text`
+- `parse_single_document`
+- `parse_zip_archive`
+  - Safely unpack and parse up to 100 documents / 64 MiB uncompressed from a ZIP archive.
+
+
+## `app/research_web/logic/models.py`
+
+Module docstring:
+> Pydantic v2 contracts and symbol/date helpers for Logic OS.
+
+Imports:
+- `__future__`
+- `core.pit_time`
+- `core.symbols`
+- `datetime`
+- `pydantic`
+- `re`
+- `typing`
+
+Classes:
+- `GlobalAnchorItem`
+- `ThemeNodeItem`
+  - methods: check_deadline
+- `ThemeCreate`
+  - methods: check_slug
+- `ThemePatch`
+- `BusinessPurityItem`
+- `RedTeamQuestionItem`
+- `ResonanceDimOverride`
+- `EntityCreate`
+  - methods: check_symbol
+- `EntityPatch`
+- `ResonanceUpdate`
+  - methods: merge_aliases
+- `ForensicScanRequest`
+- `ClaimCreate`
+  - methods: check_dates
+- `ClaimPatch`
+  - methods: check_deadline
+- `ProposedItemCommit`
+  - methods: check_deadline, check_event_date
+- `IntakeCommitRequest`
+  - methods: check_sym, check_doc_date
+- `HarnessApplyRequest`
+  - methods: require_content
+- `EventWindowCreate`
+  - methods: check_date, check_symbol
+- `EventWindowPatch`
+  - methods: check_date, check_symbol
+
+Functions:
+- `normalize_logic_symbol`
+  - Normalize A-share, HK, US, KR, or synthetic dossier symbols.
+- `validate_optional_date`
+- `parse_iso_date_safe`
+
+
+## `app/research_web/logic/pit_bridge.py`
+
+Module docstring:
+> Read-only PIT lake bridge + global anchor & industry fallback reader for Logic OS.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `json`
+- `math`
+- `models`
+- `pathlib`
+- `plistlib`
+- `sqlite3`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `LogicPitBridge`
+  - Read-only bridge to WorkDisk PIT lake and safe degradation helpers.
+  - methods: __init__, _verify_workdisk_ro, _open_lake_ro, lookup_company_dictionary, get_layer1_forensic, get_global_anchor_quotes, get_industry_metrics, get_pit_diagnose
+
+Functions:
+- `_safe_json_loads`
+- `_table_exists`
+- `_table_columns`
+- `_to_float`
+
+
+## `app/research_web/logic/routes.py`
+
+Module docstring:
+> FastAPI routes for Logic OS (`/api/research/logic/*`).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `fastapi`
+- `intake_parser`
+- `models`
+- `store`
+- `typing`
+
+Functions:
+- `_require_user_action`
+- `_svc`
+- `get_pulse`
+- `list_themes`
+- `create_theme`
+- `get_theme`
+- `update_theme`
+- `list_entities`
+- `create_entity`
+- `get_entity`
+- `update_entity`
+- `update_entity_resonance`
+- `run_forensic_scan`
+- `create_claim`
+- `update_claim`
+- `list_intakes`
+- `analyze_intake`
+- `get_intake`
+- `commit_intake`
+- `harness_apply`
+- `list_sources`
+- `list_events`
+- `create_event`
+- `update_event`
+
+
+## `app/research_web/logic/service.py`
+
+Module docstring:
+> Logic OS business orchestration service.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `intake_engine`
+- `intake_parser`
+- `json`
+- `models`
+- `pathlib`
+- `pit_bridge`
+- `re`
+- `storage`
+- `store`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `LogicService`
+  - Core service for Logic OS mounted on `ResearchService.logic`.
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights
+
+Functions:
+- `_today_iso`
+- `_today_date`
+- `_stance_to_default_score`
+- `_merge_seven_dim_resonance`
+  - Merge PIT baseline 7D resonance with user Logic OS overrides.
+- `_group_conflicts`
+
+
+## `app/research_web/logic/storage.py`
+
+Module docstring:
+> Account-scoped SQLite WAL storage for Logic OS with RLock + flock and optimistic locking.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `datetime`
+- `errno`
+- `hashlib`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `LogicStore`
+  - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event
+
+Functions:
+- `utc_now_iso`
+- `_dumps`
+- `_loads`
+- `make_entity_id`
+- `starter_themes_payload`
+
+
 ## `app/research_web/main.py`
 
 Module docstring:
@@ -10887,7 +11178,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 52 more
+- ... 53 more
 
 Classes:
 - `NewSession`
@@ -18077,7 +18368,7 @@ Imports:
 - `frameworks`
 - `hashlib`
 - `integrations`
-- ... 38 more
+- ... 39 more
 
 Classes:
 - `_SessionOwnedMCPRuntime`

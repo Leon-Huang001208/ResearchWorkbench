@@ -13,5 +13,5 @@ export const dossierActions = dossierMethods.map(method => [method.action, metho
 export function renderDossierMethodGuide({ action, capabilityID } = {}) {
   const methods = dossierMethods.filter(method => action ? method.action === action : method.skills.includes(capabilityID));
   if (!methods.length) return '';
-  return `<section class="dossier-method-guide"><h3>档案研究方法</h3>${methods.map(method => `<details><summary>${e(method.title)} · 方法与成果要求</summary><p><strong>输入：</strong>${e(method.inputs)}</p><p><strong>输出结构：</strong>${e(method.outputs)}</p><p class="muted small">${e(method.rule)}</p></details>`).join('')}<p class="muted small">使用当前能力的已发布版本，版本内容与变更从原“查看版本”入口核对。研究结果先经原质量链，再预览归入档案。</p><a href="#/assets?view=dossiers">进入长期研究档案</a></section>`;
+  return `<section class="dossier-method-guide"><h3>档案研究方法</h3>${methods.map(method => `<details><summary>${e(method.title)} · 方法与成果要求</summary><p><strong>输入：</strong>${e(method.inputs)}</p><p><strong>输出结构：</strong>${e(method.outputs)}</p><p class="muted small">${e(method.rule)}</p></details>`).join('')}<p class="muted small">使用当前能力的已发布版本，版本内容与变更从原“查看版本”入口核对。研究结果先经原质量链，再预览归入档案。</p><a href="#/frameworks/entities">进入长期研究档案</a></section>`;
 }

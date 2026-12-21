@@ -14,8 +14,8 @@ import {
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
 
-test('resolveHubView maps canonical 4 views + cockpit and falls back retired/legacy views to dashboard', () => {
-  assert.equal(MARKET_HUB_VIEWS.length, 4);
+test('resolveHubView maps canonical 3 market views + migrated macro/cockpit and falls back retired/legacy views to dashboard', () => {
+  assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.equal(resolveHubView('dashboard'), 'dashboard');
   assert.equal(resolveHubView('ranking'), 'ranking');
   assert.equal(resolveHubView('sectors'), 'sectors');

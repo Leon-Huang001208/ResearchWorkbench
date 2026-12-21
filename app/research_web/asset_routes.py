@@ -543,6 +543,7 @@ async def notifications(request: Request):
 
 @router.get("/assets/pit-insights")
 async def asset_pit_insights(
+    request: Request,
     asset: str = Query(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9._-]+$"),
 ):
     """Read-only PIT empirical diagnosis, 7D resonance backfill, wiki Era slot & specialist routing."""
@@ -558,4 +559,9 @@ async def asset_pit_insights(
             sector=str(payload.get("sector") or ""),
             question=f"{payload.get('symbol', asset)} {payload.get('name', '')}",
         )
+    research = getattr(request.app.state, "research", None)
+    logic_svc = getattr(research, "logic", None)
+    if logic_svc is not None:
+        sym = str(payload.get("symbol") or asset)
+        payload = logic_svc.enrich_pit_insights(sym, payload)
     return payload

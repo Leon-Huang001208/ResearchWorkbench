@@ -231,6 +231,7 @@
     "tests/research_web/test_local_store_core.py": 0.5,
     "tests/research_web/test_local_store_integration.py": 5.13,
     "tests/research_web/test_local_store_sync.py": 0.53,
+    "tests/research_web/test_logic_os_backend.py": 4.8,
     "tests/research_web/test_maintenance_job_identity_v3.py": 0.1,
     "tests/research_web/test_market_daily_scores.py": 0.143,
     "tests/research_web/test_market_daily_sources.py": 0.693,
