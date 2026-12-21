@@ -6233,8 +6233,7 @@ def build_index_diagnosis_card(
                 contrib_md = "<font color='grey'>0.00pp</font>"
             sec_rows.append(
                 {
-                    "sec": f"**{str(s['sector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)}只</font>",
-                    "wt": f"{float(s.get('weight_pct') or 0):.1f}%",
+                    "sec": f"**{str(s['sector_name'])[:6]}**\n<font color='grey'>占 {float(s.get('weight_pct') or 0):.1f}% · {int(s.get('member_count') or 0)}只</font>",
                     "r20": _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无"),
                     "contrib": contrib_md,
                 }
@@ -6250,28 +6249,21 @@ def build_index_diagnosis_card(
                             "display_name": "权重行业",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "92px",
-                        },
-                        {
-                            "name": "wt",
-                            "display_name": "占比",
-                            "data_type": "text",
-                            "horizontal_align": "right",
-                            "width": "56px",
+                            "width": "116px",
                         },
                         {
                             "name": "r20",
                             "display_name": "近20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "74px",
+                            "width": "88px",
                         },
                         {
                             "name": "contrib",
                             "display_name": "指数贡献",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "78px",
+                            "width": "96px",
                         },
                     ],
                     rows=sec_rows,
@@ -6320,10 +6312,11 @@ def build_index_diagnosis_card(
                     if c.get("ret_20d_pct") is not None
                     else c.get("pct_chg_1d")
                 )
+                wt_s = _fmt_num(c.get("weight_pct"), 1, "%", missing="")
+                sub_line = f"{sec_lbl} · {wt_s}" if wt_s else sec_lbl
                 c_rows.append(
                     {
-                        "name": f"**{str(c.get('name') or c['symbol'])[:5]}**\n<font color='grey'>{sec_lbl}</font>",
-                        "wt": _fmt_num(c.get("weight_pct"), 1, "%", missing="-"),
+                        "name": f"**{str(c.get('name') or c['symbol'])[:5]}**\n<font color='grey'>{sub_line}</font>",
                         "r20": _fmt_pct_colored(r20_c, 1, missing="暂无"),
                         "val": val_md,
                     }
@@ -6336,28 +6329,21 @@ def build_index_diagnosis_card(
                             "display_name": "权重龙头",
                             "data_type": "lark_md",
                             "horizontal_align": "left",
-                            "width": "104px",
-                        },
-                        {
-                            "name": "wt",
-                            "display_name": "权重",
-                            "data_type": "text",
-                            "horizontal_align": "right",
-                            "width": "54px",
+                            "width": "120px",
                         },
                         {
                             "name": "r20",
                             "display_name": "近20日",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "68px",
+                            "width": "84px",
                         },
                         {
                             "name": "val",
                             "display_name": "估值/ROE",
                             "data_type": "lark_md",
                             "horizontal_align": "right",
-                            "width": "74px",
+                            "width": "96px",
                         },
                     ],
                     rows=c_rows,

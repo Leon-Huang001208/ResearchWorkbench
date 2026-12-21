@@ -2968,8 +2968,9 @@ def test_index_diagnosis_card_bottom_up_lookthrough_and_macro():
     tables = [e for e in els if e.get("tag") == "table"]
     assert len(tables) == 2
     for tb in tables:
-        total_px = sum(int(str(c["width"]).replace("px", "")) for c in tb["columns"])
-        assert total_px == 300
+        widths = [int(str(c["width"]).replace("px", "")) for c in tb["columns"]]
+        assert sum(widths) == 300
+        assert all(w >= 80 for w in widths)
 
     raw = json.dumps(card, ensure_ascii=False)
     assert "行业构成穿透" in raw and "权重龙头与成分体检" in raw
