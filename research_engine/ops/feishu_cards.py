@@ -6079,9 +6079,24 @@ def build_index_diagnosis_card(
             c3_hero = _kpi_hero(_fmt_num(mdd60, 1, "%"), "blue")
             c3_sub = f"<font color='grey'>波动 {_fmt_num(vol60, 1, '%')}</font>"
 
-        c4_lbl = "趋势评分"
-        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
-        c4_sub = ma60_sub
+        score_bd = (
+            data.get("score_breakdown") if isinstance(data.get("score_breakdown"), dict) else {}
+        )
+        if score_bd and score_bd.get("tech_score") is not None:
+            c4_lbl = "综合评分"
+            c4_hero = _kpi_hero(
+                f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr
+            )
+            t_s = float(score_bd.get("tech_score") or 0)
+            v_s = float(score_bd.get("valuation_score") or 0)
+            b_s = float(score_bd.get("sector_breadth_score") or 0)
+            c4_sub = f"<font color='grey'>技{t_s:.0f}·宽{b_s:.0f}·估{v_s:.0f}</font>"
+        else:
+            c4_lbl = "趋势评分"
+            c4_hero = _kpi_hero(
+                f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr
+            )
+            c4_sub = ma60_sub
     elif is_yield:
         c1_lbl = "最新利率"
         c1_hero = _kpi_hero(_fmt_num(close_v, digits, unit), "blue")
@@ -6101,9 +6116,24 @@ def build_index_diagnosis_card(
         c3_lbl = "60日波动"
         c3_hero = _kpi_hero(_fmt_num(vol60, 1, "%"), "blue")
         c3_sub = f"<font color='grey'>回撤 {_fmt_num(mdd60, 1, '%')}</font>"
-        c4_lbl = "趋势评分"
-        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
-        c4_sub = ma60_sub
+        score_bd = (
+            data.get("score_breakdown") if isinstance(data.get("score_breakdown"), dict) else {}
+        )
+        if score_bd and score_bd.get("tech_score") is not None:
+            c4_lbl = "综合评分"
+            c4_hero = _kpi_hero(
+                f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr
+            )
+            t_s = float(score_bd.get("tech_score") or 0)
+            v_s = float(score_bd.get("valuation_score") or 0)
+            b_s = float(score_bd.get("sector_breadth_score") or 0)
+            c4_sub = f"<font color='grey'>技{t_s:.0f}·宽{b_s:.0f}·估{v_s:.0f}</font>"
+        else:
+            c4_lbl = "趋势评分"
+            c4_hero = _kpi_hero(
+                f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr
+            )
+            c4_sub = ma60_sub
     else:
         c1_lbl = "最新点位"
         c1_clr = "red" if (pct_1d or 0) > 0.005 else ("green" if (pct_1d or 0) < -0.005 else "blue")
@@ -6148,9 +6178,12 @@ def build_index_diagnosis_card(
         f"<font color='grey'>{c4_lbl}</font>\n{c4_hero}\n{c4_sub}",
     ]
 
-    # Fuse valuation ERP with technical regime in CIO strategy copy when look-through is present
+    # Fuse valuation ERP with technical regime in CIO strategy copy if caller passed raw technical advice
+    score_bd_top = (
+        data.get("score_breakdown") if isinstance(data.get("score_breakdown"), dict) else {}
+    )
     erp_val = _f(health.get("erp_pct")) if has_lookthrough else None
-    if has_lookthrough and erp_val is not None:
+    if has_lookthrough and erp_val is not None and not score_bd_top:
         if is_weak and erp_val >= 4.5:
             advice = (
                 f"估值性价比偏高（ERP {erp_val:+.1f}%），但趋势仍弱于牛熊线，"
@@ -6454,7 +6487,11 @@ def build_index_diagnosis_card(
     if has_lookthrough:
         if detail_lines:
             detail_lines.append("")
-        detail_lines.append("**估值、风格与风险明细**")
+        detail_lines.append("**评分拆解、估值与风险明细**")
+        if score_bd_top and score_bd_top.get("tech_score") is not None:
+            detail_lines.append(
+                f"<font color='blue'>▪</font> 四维综合 {idx_score:.1f} 分：趋势 {float(score_bd_top['tech_score']):.0f}(35%) · 行业宽度 {float(score_bd_top['sector_breadth_score']):.0f}(25%) · 估值ERP {float(score_bd_top['valuation_score']):.0f}(25%) · 盈利资金 {float(score_bd_top['quality_capital_score']):.0f}(15%)"
+            )
         if health.get("weighted_pe_ttm") is not None:
             erp_s = (
                 f" · ERP {float(health['erp_pct']):+.2f}% (10Y {float(health['cn_bond_10y_pct']):.2f}%)"

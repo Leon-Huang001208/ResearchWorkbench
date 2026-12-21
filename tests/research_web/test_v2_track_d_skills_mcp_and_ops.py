@@ -3085,3 +3085,78 @@ def test_sector_diagnosis_card_v6_subsector_and_top10():
     assert "●" not in raw and "拥挤度 拥挤过热" not in raw
     assert "行业诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert raw.count("↳") >= 3
+
+
+def test_index_4dim_composite_rating_and_card_breakdown():
+    """Verify Card #8 4-dim composite rating incorporates sector breadth, valuation ERP & quality."""
+    from research_engine.ops.asset_diagnosis import _resolve_index_composite_rating
+    from research_engine.ops.feishu_cards import (
+        build_index_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    comp = _resolve_index_composite_rating(
+        tech_info={"score": 22.3, "tier": "veto_danger"},
+        close=3990.7,
+        ma20=4005.0,
+        ma60=4111.8,
+        health={
+            "total_count": 300,
+            "pct_above_ma20": 47.0,
+            "pct_above_ma60": 41.3,
+            "weighted_pe_ttm": 15.2,
+            "weighted_roe_pct": 13.6,
+            "median_yoy_ni_pct": 4.2,
+            "vetoed_weight_pct": 0.0,
+            "erp_pct": 5.09,
+        },
+        sector_breakdown=[
+            {"sector_name": "电子", "weight_pct": 16.8, "ret_20d_pct": 6.2, "contrib_20d_pp": 1.04},
+            {
+                "sector_name": "银行",
+                "weight_pct": 13.7,
+                "ret_20d_pct": -3.4,
+                "contrib_20d_pp": -0.47,
+            },
+        ],
+        macro_ctx={"futures": {"basis_pct": -1.94}},
+    )
+    assert comp["score_mode"] == "composite_4dim"
+    assert 48.0 <= comp["score"] <= 60.0
+    assert comp["rating"] == "低估磨底 · 左侧观察"
+
+    card = build_index_diagnosis_card(
+        {
+            "available": True,
+            "symbol": "000300.SH",
+            "name": "沪深300",
+            "asset_type": "index",
+            "as_of_date": "2026-12-18",
+            "close": 3990.7,
+            "ret_20d_pct": 0.9,
+            "ret_60d_pct": -10.5,
+            "pe_ttm": 15.2,
+            "pb_mrq": 1.58,
+            "trend_score": comp["score"],
+            "rating": comp["rating"],
+            "short_tag": comp["short_tag"],
+            "action_advice": comp["action"],
+            "score_breakdown": comp["score_breakdown"],
+            "constituent_health": {
+                "total_count": 300,
+                "pct_above_ma20": 47.0,
+                "erp_pct": 5.09,
+                "cn_bond_10y_pct": 1.49,
+                "weighted_pe_ttm": 15.2,
+            },
+            "price_ladder": {
+                "boll_upper": 4111.7,
+                "ma20": 4005.0,
+                "boll_lower": 3898.4,
+                "ma60": 4111.8,
+            },
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "综合评分" in raw and "低估磨底 · 左侧观察" in raw and "四维综合" in raw

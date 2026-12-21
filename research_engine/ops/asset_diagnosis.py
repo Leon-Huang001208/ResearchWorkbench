@@ -715,6 +715,183 @@ def _compute_price_ladder_and_rr(
     return ladder, rr
 
 
+def _resolve_index_composite_rating(
+    *,
+    tech_info: dict[str, Any],
+    close: float,
+    ma20: float,
+    ma60: float,
+    health: dict[str, Any],
+    sector_breakdown: Sequence[dict[str, Any]],
+    macro_ctx: dict[str, Any],
+    is_yield: bool = False,
+) -> dict[str, Any]:
+    """Upgrade broad-index rating from pure technicals to a transparent 4-dim composite model.
+
+    Weights:
+    - Technical trend: 35%
+    - Sector structure & constituent breadth: 25%
+    - Valuation & ERP (vs 10Y CGB): 25%
+    - Fundamental quality (ROE / earnings growth / veto) & futures basis: 15%
+    """
+    tech_score = float(tech_info.get("score") or 50.0)
+    if is_yield or not health.get("total_count"):
+        return {
+            **tech_info,
+            "tech_score": round(tech_score, 1),
+            "score_mode": "technical",
+            "score_breakdown": {},
+        }
+
+    above_ma20 = close >= ma20
+    above_ma60 = close >= ma60
+
+    # 1. Sector structure & constituent breadth (25%)
+    abv20 = _f(health.get("pct_above_ma20"))
+    abv60 = _f(health.get("pct_above_ma60"))
+    if abv20 is not None and abv60 is not None:
+        breadth_s = 0.6 * abv20 + 0.4 * abv60
+    elif abv20 is not None:
+        breadth_s = abv20
+    else:
+        breadth_s = 50.0
+
+    top10_sec = list(sector_breakdown)[:10]
+    net_contrib = sum(float(s.get("contrib_20d_pp") or 0.0) for s in top10_sec)
+    tot_wt10 = sum(float(s.get("weight_pct") or 0.0) for s in top10_sec)
+    pos_wt10 = sum(
+        float(s.get("weight_pct") or 0.0)
+        for s in top10_sec
+        if (s.get("ret_20d_pct") is not None and float(s["ret_20d_pct"]) > 0)
+    )
+    pos_ratio = (pos_wt10 / tot_wt10) if tot_wt10 > 0 else 0.5
+    sector_drive_s = _clamp(50.0 + net_contrib * 7.0 + (pos_ratio - 0.5) * 30.0, 10.0, 95.0)
+    sector_breadth_score = round(_clamp(0.6 * breadth_s + 0.4 * sector_drive_s, 10.0, 95.0), 1)
+
+    # 2. Valuation & ERP (25%)
+    erp_v = _f(health.get("erp_pct"))
+    pe_v = _f(health.get("weighted_pe_ttm"))
+    if erp_v is not None:
+        val_s = 55.0 + (erp_v - 3.0) * 12.0
+        if pe_v is not None:
+            if pe_v <= 15.5:
+                val_s += 4.0
+            elif pe_v >= 45.0:
+                val_s -= 8.0
+    elif pe_v is not None and pe_v > 0:
+        if pe_v <= 14.0:
+            val_s = 82.0
+        elif pe_v <= 20.0:
+            val_s = 68.0
+        elif pe_v <= 32.0:
+            val_s = 52.0
+        elif pe_v <= 50.0:
+            val_s = 36.0
+        else:
+            val_s = 22.0
+    else:
+        val_s = 50.0
+    valuation_score = round(_clamp(val_s, 10.0, 95.0), 1)
+
+    # 3. Fundamental quality & derivatives capital sentiment (15%)
+    q_s = 50.0
+    roe_v = _f(health.get("weighted_roe_pct"))
+    yoy_v = _f(health.get("median_yoy_ni_pct"))
+    veto_wt = _f(health.get("vetoed_weight_pct")) or 0.0
+    if roe_v is not None:
+        if roe_v >= 15.0:
+            q_s += 18.0
+        elif roe_v >= 10.0:
+            q_s += 10.0
+        elif roe_v >= 6.0:
+            q_s += 3.0
+        elif roe_v < 4.0:
+            q_s -= 10.0
+    if yoy_v is not None:
+        q_s += _clamp(yoy_v * 0.6, -15.0, 18.0)
+    q_s -= min(20.0, veto_wt * 6.0)
+    fut_info = macro_ctx.get("futures") if isinstance(macro_ctx.get("futures"), dict) else None
+    basis_pct = _f(fut_info.get("basis_pct")) if fut_info else None
+    if basis_pct is not None:
+        if basis_pct >= 0.3:
+            q_s += 6.0
+        elif basis_pct <= -2.0:
+            q_s -= 6.0
+        elif basis_pct <= -0.5:
+            q_s -= 2.0
+    quality_capital_score = round(_clamp(q_s, 10.0, 95.0), 1)
+
+    composite = round(
+        _clamp(
+            0.35 * tech_score
+            + 0.25 * sector_breadth_score
+            + 0.25 * valuation_score
+            + 0.15 * quality_capital_score,
+            5.0,
+            96.0,
+        ),
+        1,
+    )
+
+    breakdown = {
+        "tech_score": round(tech_score, 1),
+        "sector_breadth_score": sector_breadth_score,
+        "valuation_score": valuation_score,
+        "quality_capital_score": quality_capital_score,
+        "weights": {
+            "tech": 0.35,
+            "sector_breadth": 0.25,
+            "valuation": 0.25,
+            "quality_capital": 0.15,
+        },
+    }
+
+    tech_tier = str(tech_info.get("tier") or "")
+    if composite >= 70.0 and above_ma20 and above_ma60:
+        theme = dict(SEMANTIC_THEMES["strong_bull"])
+        rating, short_tag = "强势多头 · 顺势超配", "顺势超配"
+        action = "趋势、行业宽度与估值共振向好，可沿 20 日均线回踩分批超配"
+    elif tech_tier == "warning_overheat" or (tech_score >= 75.0 and valuation_score <= 38.0):
+        theme = dict(SEMANTIC_THEMES["warning_overheat"])
+        rating, short_tag = "高位偏热 · 持有勿追", "持有勿追"
+        action = "短期趋势偏热且估值安全垫偏薄，底仓设移动止盈，等回踩 20 日线低吸"
+    elif composite < 38.0 or (
+        tech_tier == "veto_danger" and valuation_score < 45.0 and composite < 42.0
+    ):
+        theme = dict(SEMANTIC_THEMES["weak_defensive"])
+        rating, short_tag = "破位下行 · 严格回避", "破位回避"
+        action = "趋势破位且缺乏低估安全垫，保持防守观望，等待右侧放量企稳"
+    elif (not above_ma60) and valuation_score >= 70.0 and composite >= 45.0:
+        theme = dict(SEMANTIC_THEMES["neutral"])
+        rating, short_tag = "低估磨底 · 左侧观察", "左侧观察"
+        erp_hint = f"（ERP {erp_v:+.1f}%）" if erp_v is not None else ""
+        action = f"估值性价比偏高{erp_hint}，但趋势仍弱于牛熊线，待收复 20 日线再右侧介入"
+    elif abv20 is not None and abv20 < 40.0 and net_contrib > 0.5:
+        theme = dict(SEMANTIC_THEMES["neutral"])
+        rating, short_tag = "结构分化 · 聚焦强赛道", "聚焦强赛道"
+        action = f"仅 {abv20:.0f}% 成分站 20 日线，指数靠强势权重拉动，聚焦领涨行业不盲追指数"
+    elif composite < 48.0:
+        theme = dict(SEMANTIC_THEMES["weak_defensive"])
+        rating, short_tag = "弱势承压 · 防御低配", "弱势低配"
+        action = "行业宽度偏弱且受均线压制，控制仓位，待放量站回 20 日线再加仓"
+    else:
+        theme = dict(SEMANTIC_THEMES["neutral"])
+        rating, short_tag = "箱体震荡 · 均衡标配", "均衡标配"
+        action = "估值与行业结构基本均衡，依托 20 日线与布林区间高抛低吸"
+
+    return {
+        "score": composite,
+        "tech_score": round(tech_score, 1),
+        "tier": theme["tier"],
+        "rating": rating,
+        "short_tag": short_tag,
+        "action": action,
+        "theme": theme,
+        "score_mode": "composite_4dim",
+        "score_breakdown": breakdown,
+    }
+
+
 def _resolve_index_5tier_rating(
     *,
     close: float,
@@ -2148,7 +2325,7 @@ def diagnose_native_index(
             pb_val = _f(health.get("weighted_pb_mrq"))
 
         ladder, rr = _compute_price_ladder_and_rr(closes, is_yield=spec.is_yield)
-        rating_info = _resolve_index_5tier_rating(
+        tech_rating_info = _resolve_index_5tier_rating(
             close=c0,
             ma20=float(ladder["ma20"]),
             ma60=float(ladder["ma60"]),
@@ -2157,6 +2334,16 @@ def diagnose_native_index(
             ret_20d_pct=ret_20d,
             ret_60d_pct=ret_60d,
             pe_pctile=pe_pctile,
+            is_yield=spec.is_yield,
+        )
+        rating_info = _resolve_index_composite_rating(
+            tech_info=tech_rating_info,
+            close=c0,
+            ma20=float(ladder["ma20"]),
+            ma60=float(ladder["ma60"]),
+            health=health,
+            sector_breakdown=lookthrough.get("sector_breakdown") or [],
+            macro_ctx=macro_ctx,
             is_yield=spec.is_yield,
         )
 
@@ -2275,6 +2462,9 @@ def diagnose_native_index(
             "rating": rating_info["rating"],
             "short_tag": rating_info["short_tag"],
             "trend_score": rating_info["score"],
+            "tech_score": rating_info.get("tech_score", rating_info["score"]),
+            "score_mode": rating_info.get("score_mode", "technical"),
+            "score_breakdown": rating_info.get("score_breakdown") or {},
             "action_advice": rating_info["action"],
             "theme": rating_info["theme"],
             "kpis": kpis,
