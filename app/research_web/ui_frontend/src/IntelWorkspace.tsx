@@ -15496,9 +15496,6 @@ function CalendarWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 <Button variant="primary" size="sm" onClick={() => triggerCalendarHarness(selectedItem)}>
                   Harness 预演
                 </Button>
-                <a className="rwb-cal2-detail-link" href="#/simulation/events">
-                  历史回测 ↗
-                </a>
                 {selectedItem.stock_code ? (
                   <a
                     className="rwb-cal2-detail-link"

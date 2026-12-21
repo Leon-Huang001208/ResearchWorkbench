@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Feishu Cards V6 across all 14 templates (Scheme A mobile-safe tables, 7 portfolio mandates, native index/sector look-through & 4-dim composite rating, mixed watchlist radar, prefixless mobile bot shortcuts, and DataHub extended index/calendar routes); root README unchanged.",
-  "reason": "All changes operate strictly within existing DataHub providers, research_engine ops/attribution, and feishu bot/scheduler scripts without changing installation commands, locked dependencies, account/auth flows, or top-level runtime topology."
+  "summary": "Deliver Strategy Workspace Phase 1A (3-seat React redesign: Macro & Allocation, Frameworks & Rotation, Journal & Risk; dedicated strategy-hub.mjs decoupled from MarketWorkspace; 4 legacy labs archived under Settings; pure-stdlib PIT endpoints /patterns, /vetoes, /veto-check and enriched /overview, /industries, /journal); root README unchanged.",
+  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import './styles/shell.css';
 import './styles/workspace-polish.css';
 import './styles/pit-cockpit.css';
+import './styles/strategy-workspace.css';
 import './styles/logic-os.css';
 
 export { createWorkbench } from './workbench';
@@ -52,6 +53,9 @@ export { ShellIcon, hasShellIcon } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
+export { StrategyMacroWorkspace, type StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';
+export { StrategyFrameworksWorkspace, type StrategyFrameworksWorkspaceProps } from './StrategyFrameworksWorkspace';
+export { StrategyJournalWorkspace, type StrategyJournalWorkspaceProps } from './StrategyJournalWorkspace';
 export { AssetWorkspace } from './AssetWorkspace';
 export { AssetChartTerminal } from './AssetChartTerminal';
 export type { AssetChartTerminalProps } from './AssetChartTerminal';

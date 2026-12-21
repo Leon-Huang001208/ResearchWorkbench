@@ -4,17 +4,21 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { createAPI, parseRoute } from '../../app/research_web/ui/core.mjs';
+import { createAPI, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import {
   MARKET_COCKPIT_VIEW,
   MARKET_HUB_VIEWS,
-  createMarketHubAdapter,
-  createMarketHubController,
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
+import {
+  STRATEGY_HUB_VIEWS,
+  createStrategyHubAdapter,
+  isStrategyHubRoute,
+  resolveStrategyView,
+} from '../../app/research_web/ui/strategy-hub.mjs';
 import { renderModuleSidebar, secondaryEntries } from '../../app/research_web/ui/module-navigation.mjs';
-import { cockpitMarketTab, marketTabs } from '../../app/research_web/ui/navigation-catalog.mjs';
-import { marketWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
+import { cockpitMarketTab, marketTabs, simulationTabs } from '../../app/research_web/ui/navigation-catalog.mjs';
+import { strategyWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
 
 const rootDir = path.resolve(new URL('../../', import.meta.url).pathname);
 const readText = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
@@ -469,13 +473,18 @@ async function flushReact() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API methods with userAction guards', async () => {
+test('core.mjs parses strategy routes/redirects and exposes all 10 pitCockpit* API methods with userAction guards', async () => {
   assert.deepEqual(parseRoute('#/market?view=cockpit'), {
     page: 'market',
     sessionId: null,
     marketView: 'cockpit',
     marketBoardId: null,
   });
+  assert.equal(parseRoute('#/simulation').simulationView, 'macro');
+  assert.equal(parseRoute('#/simulation/journal').simulationView, 'journal');
+  assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
 
   const calls = [];
   const api = createAPI({
@@ -488,8 +497,11 @@ test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API me
 
   for (const methodName of [
     'pitCockpitOverview',
+    'pitCockpitPatterns',
     'pitCockpitFactors',
     'pitCockpitIndustries',
+    'pitCockpitVetoes',
+    'pitCockpitVetoCheck',
     'pitCockpitJournal',
     'pitCockpitCreateJournal',
     'pitCockpitUpdateJournal',
@@ -499,43 +511,55 @@ test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API me
   }
 
   await api.pitCockpitOverview('balanced');
+  await api.pitCockpitPatterns({ status: 'GREEN', q: 'breakout' });
   await api.pitCockpitFactors({ category: 'quality', audit_status: 'passed', q: 'roe', sort_by: 'oos_cagr', limit: 25 });
   await api.pitCockpitIndustries({ sort_by: 'ret_5d', limit: 31 });
+  await api.pitCockpitVetoes({ q: 'ST', reason: 'st_flag', limit: 50, offset: 10 });
+  await api.pitCockpitVetoCheck('600519.SH');
   await api.pitCockpitJournal({ symbol: '600519.SH', limit: 20 });
   await api.pitCockpitCreateJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12' });
   await api.pitCockpitUpdateJournal('tdj_1', { stop_loss_price: 1450 });
   await api.pitCockpitDeleteJournal('tdj_1');
 
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 10);
   assert.equal(calls[0].url, '/api/research/pit-cockpit/overview?profile=balanced');
   assert.equal(calls[0].options.method, 'GET');
 
-  assert.match(calls[1].url, /^\/api\/research\/pit-cockpit\/factors\?/);
-  assert.match(calls[1].url, /category=quality/);
-  assert.match(calls[1].url, /audit_status=passed/);
-  assert.match(calls[1].url, /q=roe/);
-  assert.match(calls[1].url, /sort_by=oos_cagr/);
-  assert.match(calls[1].url, /limit=25/);
+  assert.equal(calls[1].url, '/api/research/pit-cockpit/patterns?status=GREEN&q=breakout');
 
-  assert.equal(calls[2].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
-  assert.equal(calls[3].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
+  assert.match(calls[2].url, /^\/api\/research\/pit-cockpit\/factors\?/);
+  assert.match(calls[2].url, /category=quality/);
+  assert.match(calls[2].url, /audit_status=passed/);
+  assert.match(calls[2].url, /q=roe/);
+  assert.match(calls[2].url, /sort_by=oos_cagr/);
+  assert.match(calls[2].url, /limit=25/);
 
-  assert.equal(calls[4].url, '/api/research/pit-cockpit/journal');
-  assert.equal(calls[4].options.method, 'POST');
-  assert.equal(calls[4].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[3].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
+  assert.equal(calls[4].url, '/api/research/pit-cockpit/vetoes?q=ST&reason=st_flag&limit=50&offset=10');
+  assert.equal(calls[5].url, '/api/research/pit-cockpit/veto-check?symbol=600519.SH');
+  assert.equal(calls[6].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
 
-  assert.equal(calls[5].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[5].options.method, 'PATCH');
-  assert.equal(calls[5].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[7].url, '/api/research/pit-cockpit/journal');
+  assert.equal(calls[7].options.method, 'POST');
+  assert.equal(calls[7].options.headers['X-Research-User-Action'], '?1');
 
-  assert.equal(calls[6].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[6].options.method, 'DELETE');
-  assert.equal(calls[6].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[8].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[8].options.method, 'PATCH');
+  assert.equal(calls[8].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[9].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[9].options.method, 'DELETE');
+  assert.equal(calls[9].options.headers['X-Research-User-Action'], '?1');
 });
 
-test('navigation-catalog.mjs and module-navigation.mjs place cockpit under simulation (6 items) and keep 3-item marketTabs intact', () => {
+test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 3 seats and keep 3-item marketTabs intact', () => {
   assert.equal(marketTabs.length, 3);
-  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/simulation/cockpit']);
+  assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
+  assert.deepEqual(simulationTabs, [
+    ['macro', '宏观与配置', '#/simulation/macro'],
+    ['cockpit', '框架与轮动', '#/simulation/cockpit'],
+    ['journal', '持仓与风控', '#/simulation/journal'],
+  ]);
 
   const regularEntries = secondaryEntries(parseRoute('#/market'));
   assert.equal(regularEntries.length, 3);
@@ -543,28 +567,51 @@ test('navigation-catalog.mjs and module-navigation.mjs place cockpit under simul
 
   const cockpitRoute = parseRoute('#/simulation/cockpit');
   const cockpitEntries = secondaryEntries(cockpitRoute);
-  assert.equal(cockpitEntries.length, 6);
+  assert.equal(cockpitEntries.length, 3);
   assert.deepEqual(
     cockpitEntries.filter((x) => x.active).map((x) => x.id),
     ['cockpit'],
   );
   const sidebarHtml = renderModuleSidebar({ route: cockpitRoute });
-  assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">投研指挥舱<\/a>/);
+  assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">框架与轮动<\/a>/);
 });
 
-test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, factor/industry filters, and journal CRUD', async () => {
+test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal loads, GS fallback, filters, veto check, and journal CRUD', async () => {
   assert.deepEqual(MARKET_COCKPIT_VIEW, {
     id: 'cockpit',
-    label: '投研指挥舱',
+    label: '框架与轮动',
     href: '#/simulation/cockpit',
   });
   assert.equal(MARKET_HUB_VIEWS.length, 3);
-  assert.equal(resolveHubView('cockpit'), 'cockpit');
+  assert.equal(resolveHubView('cockpit'), 'dashboard');
+  assert.equal(STRATEGY_HUB_VIEWS.length, 3);
+  assert.equal(resolveStrategyView('cockpit'), 'cockpit');
+  assert.equal(resolveStrategyView('journal'), 'journal');
+  assert.equal(resolveStrategyView('unknown'), 'macro');
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/macro')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/cockpit')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/journal')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf')), false);
 
   const apiLog = [];
   let journalEntries = [];
   const api = {
-    async request() { return { data_success: true, rows: [] }; },
+    async request(url, { body } = {}) {
+      const m = String(url).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      const args = body?.arguments || {};
+      apiLog.push(['tool', tool, args.view]);
+      if (tool === 'get_quant_portfolios_signals' && args.view === 'style_latest') {
+        throw new Error('gsdatabase_not_configured');
+      }
+      if (tool === 'get_quant_portfolios_signals' && args.view === 'industry_etf_latest') {
+        return { data_success: true, rows: [{ etf_code: '512480.SH', industry: '半导体' }] };
+      }
+      if (tool === 'get_macro_allocation_signals') {
+        return { data_success: true, rows: [{ date: '2026-12-21', stage: 6, total: 0.5, china_cds: 35.1 }] };
+      }
+      return { data_success: true, rows: [] };
+    },
     async pitCockpitOverview(profile) {
       apiLog.push(['overview', profile]);
       return {
@@ -576,13 +623,25 @@ test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, f
         decay_monitor: { summary: { frameworks_total: 1, frameworks_green: 1, frameworks_yellow: 0, frameworks_red: 0, patterns_total: 0, patterns_green: 0, patterns_yellow: 0, patterns_red: 0 }, frameworks: [] },
       };
     },
+    async pitCockpitPatterns(filters) {
+      apiLog.push(['patterns', filters]);
+      return { available: true, total: 1, patterns: [{ pattern_id: 'pat_1', pattern_name: '均线突破', sample_count: 42, status: 'GREEN' }] };
+    },
     async pitCockpitFactors(filters) {
       apiLog.push(['factors', filters]);
       return { available: true, total: 1, categories: ['quality'], factors: [{ factor_id: 'fac_roe', factor_name: 'ROE', category: 'quality', quant_audit_status: 'passed', oos_icir: 1.8 }] };
     },
     async pitCockpitIndustries(params) {
       apiLog.push(['industries', params]);
-      return { available: true, total: 1, industries: [{ symbol: '801100.SI', name: '农林牧渔', trade_date: '2026-12-12', latest_close: 2500, ret_5d_pct: 1.2, ret_20d_pct: 3.4, ret_60d_pct: 6.5, max_dd_60d_pct: -4.1 }], alt_series: [] };
+      return { available: true, total: 1, industries: [{ symbol: '801100.SI', name: '农林牧渔', trade_date: '2026-12-12', latest_close: 2500, ret_5d_pct: 1.2, ret_20d_pct: 3.4, ret_60d_pct: 6.5, max_dd_60d_pct: -4.1 }], alt_series: [], divergences: [] };
+    },
+    async pitCockpitVetoes(params) {
+      apiLog.push(['vetoes', params]);
+      return { available: true, total: 1, reason_counts: { st_flag: 1 }, items: [{ symbol: '600608.SH', name: 'ST沪科', reasons: ['ST退市警示'] }], journal_overlap_symbols: [] };
+    },
+    async pitCockpitVetoCheck(symbol) {
+      apiLog.push(['veto_check', symbol]);
+      return { available: true, symbol, is_vetoed: false, veto_reasons: [], latest_close: 1500 };
     },
     async pitCockpitJournal() {
       apiLog.push(['journal_list']);
@@ -607,59 +666,102 @@ test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, f
   };
 
   let renders = 0;
-  const adapter = createMarketHubAdapter({
+  let currentRoute = parseRoute('#/simulation/macro');
+  const openedAssets = [];
+  const adapter = createStrategyHubAdapter({
     api,
-    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
-    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    getState: () => ({ route: currentRoute }),
     render: () => { renders += 1; },
-    renderCalendar: () => '',
-    getToastController: () => ({ show() {} }),
-    safeLog: () => {},
-    dispatchHarnessOpen: () => {},
+    onOpenAsset: (sym) => openedAssets.push(sym),
   });
 
-  await adapter.activate({ marketView: 'cockpit' });
-  assert.equal(adapter.state.loaded.cockpit, true);
-  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  // 1. Macro seat load + silent GS fallback
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.macro, true);
+  assert.equal(adapter.state.overview.profile, 'aggressive');
+  assert.equal(adapter.state.macroSixCycle.length, 1);
+  assert.deepEqual(adapter.state.gsStyleRotation, []);
+  assert.equal(adapter.state.error, '', 'unconfigured gs_rotation must fall back silently');
   assert.ok(renders >= 1);
 
-  await adapter.setCockpitProfile('balanced');
-  assert.equal(adapter.state.cockpitProfile, 'balanced');
-  assert.equal(adapter.state.cockpitOverview.profile, 'balanced');
+  // 2. Cockpit seat load (factors default to audit_status='passed')
+  currentRoute = parseRoute('#/simulation/cockpit');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.cockpit, true);
+  assert.equal(adapter.state.factorAudit, 'passed');
+  assert.equal(adapter.state.patterns.patterns.length, 1);
+  assert.equal(adapter.state.vetoes.total, 1);
+  assert.equal(adapter.state.gsIndustryEtfRotation.length, 1);
 
-  await adapter.filterCockpitFactors({ category: 'quality', q: 'roe', sort_by: 'factor_id' });
-  assert.equal(adapter.state.cockpitFactorCategory, 'quality');
-  assert.equal(adapter.state.cockpitFactorQuery, 'roe');
+  await adapter.setProfile('balanced');
+  assert.equal(adapter.state.profile, 'balanced');
+  assert.equal(adapter.state.overview.profile, 'balanced');
 
-  await adapter.sortCockpitIndustries('ret_5d');
-  assert.equal(adapter.state.cockpitIndustrySort, 'ret_5d');
+  await adapter.filterFactors({ category: 'quality', q: 'roe', sort_by: 'factor_id' });
+  assert.equal(adapter.state.factorCategory, 'quality');
+  assert.equal(adapter.state.factorQuery, 'roe');
 
-  await adapter.createCockpitJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12', stop_loss_price: 1450 });
-  assert.equal(adapter.state.cockpitJournal.entries.length, 1);
+  await adapter.sortIndustries('ret_5d');
+  assert.equal(adapter.state.industrySort, 'ret_5d');
 
-  await adapter.updateCockpitJournal('tdj_mock_1', { stop_loss_price: 1480 });
-  assert.equal(adapter.state.cockpitJournal.entries[0].stop_loss_price, 1480);
+  await adapter.filterVetoes({ q: 'ST', reason: 'st_flag', offset: 20 });
+  assert.equal(adapter.state.vetoQuery, 'ST');
+  assert.equal(adapter.state.vetoReason, 'st_flag');
+  assert.equal(adapter.state.vetoOffset, 20);
 
-  await adapter.deleteCockpitJournal('tdj_mock_1');
-  assert.equal(adapter.state.cockpitJournal.entries.length, 0);
+  // 3. Journal seat load + vetoCheck + CRUD
+  currentRoute = parseRoute('#/simulation/journal');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.journal, true);
 
-  const hubModel = adapter.buildModel({ marketView: 'cockpit' });
-  assert.equal(hubModel.activeView, 'cockpit');
-  assert.equal(typeof hubModel.onCockpitProfileChange, 'function');
-  assert.equal(typeof hubModel.onCockpitFilterFactors, 'function');
-  assert.equal(typeof hubModel.onCockpitSortIndustries, 'function');
-  assert.equal(typeof hubModel.onCockpitCreateJournal, 'function');
-  assert.equal(typeof hubModel.onCockpitUpdateJournal, 'function');
-  assert.equal(typeof hubModel.onCockpitDeleteJournal, 'function');
+  const vc = await adapter.vetoCheck('600519.SH');
+  assert.equal(vc.is_vetoed, false);
 
-  const bridgeModel = marketWorkspaceModel({
-    route: { page: 'market', marketView: 'cockpit' },
-    hubState: hubModel,
-    callbacks: { onRefresh: hubModel.onRefresh },
-  });
-  assert.equal(bridgeModel.activeView, 'cockpit');
-  assert.equal(bridgeModel.cockpitProfile, 'balanced');
+  await adapter.createJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12', stop_loss_price: 1450 });
+  assert.equal(adapter.state.journal.entries.length, 1);
+
+  await adapter.updateJournal('tdj_mock_1', { stop_loss_price: 1480 });
+  assert.equal(adapter.state.journal.entries[0].stop_loss_price, 1480);
+
+  await adapter.deleteJournal('tdj_mock_1');
+  assert.equal(adapter.state.journal.entries.length, 0);
+
+  const macroSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/macro'), strategyHub: adapter });
+  assert.ok(macroSlots.strategyMacro);
+  assert.equal(macroSlots.strategyFrameworks, null);
+  assert.equal(macroSlots.strategyJournal, null);
+  macroSlots.strategyMacro.onOpenAsset('600519.SH');
+  assert.deepEqual(openedAssets, ['600519.SH']);
+
+  const fwSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/cockpit'), strategyHub: adapter });
+  assert.equal(fwSlots.strategyMacro, null);
+  assert.ok(fwSlots.strategyFrameworks);
+  assert.equal(typeof fwSlots.strategyFrameworks.onFilterVetoes, 'function');
+
+  const journalSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/journal'), strategyHub: adapter });
+  assert.ok(journalSlots.strategyJournal);
+  assert.equal(typeof journalSlots.strategyJournal.onVetoCheck, 'function');
   adapter.cancel();
+});
+
+test('Settings legacy archive includes 4 retired strategy entries and Intel/MarketWorkspace decouple legacy links/cards', () => {
+  const settingsTsx = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  assert.ok(settingsTsx.includes('旧版策略与实验研究'));
+  assert.ok(settingsTsx.includes("href: '#/simulation/etf'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/strategies'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/events'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/scores'"));
+
+  const intelTsx = readText('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  assert.equal(intelTsx.includes('#/simulation/events'), false, 'IntelWorkspace must remove obsolete #/simulation/events link');
+
+  const marketTsx = readText('app/research_web/ui_frontend/src/MarketWorkspace.tsx');
+  assert.equal(marketTsx.includes('SixCycleCard'), false, 'MarketWorkspace must decouple SixCycleCard');
+  assert.equal(marketTsx.includes('ImpliedCycleCard'), false, 'MarketWorkspace must decouple ImpliedCycleCard');
+  assert.equal(marketTsx.includes('GoldTimingCard'), false, 'MarketWorkspace must decouple GoldTimingCard');
+  assert.equal(marketTsx.includes('MultiAssetWeightsCard'), false, 'MarketWorkspace must decouple MultiAssetWeightsCard');
+  assert.equal(marketTsx.includes('PitCockpitWorkspace'), false, 'MarketWorkspace must decouple PitCockpitWorkspace');
+  assert.ok(marketTsx.includes('#/simulation/macro'), 'MarketWorkspace dashboard tape must keep deep link to #/simulation/macro');
 });
 
 test('pit-cockpit.css and PitCockpitWorkspace.tsx enforce design tokens, zero status dots, and safety rules', () => {
@@ -945,7 +1047,7 @@ test('shell-dist PitCockpitWorkspace renders missing-lake state, all 4 panels, z
   }
 });
 
-test('market-hub setCockpitProfile ignores stale out-of-order responses when switching profiles rapidly', async () => {
+test('strategy-hub setProfile ignores stale out-of-order responses when switching profiles rapidly', async () => {
   let resolveBalanced;
   let resolveAggressive;
   let initial = true;
@@ -968,31 +1070,28 @@ test('market-hub setCockpitProfile ignores stale out-of-order responses when swi
       }
       return Promise.resolve({ available: true, profile });
     },
+    pitCockpitPatterns: async () => ({ available: true, total: 0, patterns: [] }),
     pitCockpitFactors: async () => ({ available: true, total: 0, categories: [], factors: [] }),
     pitCockpitIndustries: async () => ({ available: true, total: 0, industries: [], alt_series: [] }),
+    pitCockpitVetoes: async () => ({ available: true, total: 0, reason_counts: {}, items: [], journal_overlap_symbols: [] }),
     pitCockpitJournal: async () => ({ available: true, entries: [], stats: {} }),
   };
 
-  const adapter = createMarketHubAdapter({
+  const adapter = createStrategyHubAdapter({
     api,
-    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
-    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    getState: () => ({ route: { page: 'simulation', simulationView: 'cockpit' } }),
     render() {},
-    renderCalendar: () => '',
-    getToastController: () => ({ show() {} }),
-    safeLog() {},
-    dispatchHarnessOpen() {},
   });
 
-  await adapter.activate({ marketView: 'cockpit' });
-  const pBalanced = adapter.setCockpitProfile('balanced');
-  const pAggressive = adapter.setCockpitProfile('aggressive');
+  await adapter.activate({ simulationView: 'cockpit' });
+  const pBalanced = adapter.setProfile('balanced');
+  const pAggressive = adapter.setProfile('aggressive');
   resolveAggressive();
   await pAggressive;
   resolveBalanced();
   await pBalanced;
 
-  assert.equal(adapter.state.cockpitProfile, 'aggressive');
-  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  assert.equal(adapter.state.profile, 'aggressive');
+  assert.equal(adapter.state.overview.profile, 'aggressive');
   adapter.cancel();
 });

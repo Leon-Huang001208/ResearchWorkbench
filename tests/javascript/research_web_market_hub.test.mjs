@@ -14,13 +14,13 @@ import {
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
 
-test('resolveHubView maps canonical 3 market views + migrated macro/cockpit and falls back retired/legacy views to dashboard', () => {
+test('resolveHubView maps canonical 3 market views and falls back migrated/retired/legacy views to dashboard', () => {
   assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.equal(resolveHubView('dashboard'), 'dashboard');
   assert.equal(resolveHubView('ranking'), 'ranking');
   assert.equal(resolveHubView('sectors'), 'sectors');
-  assert.equal(resolveHubView('macro'), 'macro');
-  assert.equal(resolveHubView('cockpit'), 'cockpit');
+  assert.equal(resolveHubView('macro'), 'dashboard');
+  assert.equal(resolveHubView('cockpit'), 'dashboard');
   assert.equal(resolveHubView('calendar'), 'dashboard');
   assert.equal(resolveHubView('overview'), 'dashboard');
   assert.equal(resolveHubView('quotes'), 'dashboard');
@@ -171,7 +171,6 @@ test('createMarketHubController loads all views and handles React callback actio
   hub.closeBoard();
   assert.equal(hub.state.selectedBoardId, '');
 
-  await hub.activate({ marketView: 'macro' });
   assert.equal(hub.state.macroSixCycle.length, 1);
   assert.equal(hub.state.macroUsdLiquidity.length, 1);
   hub.cancel();
@@ -182,14 +181,14 @@ test('createMarketHubAdapter builds complete React model with callbacks and reti
   const adapter = createMarketHubAdapter({
     onOpenDetail: symbol => opened.push(symbol),
     api: { request: async () => ({ data_success: true, rows: [] }) },
-    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    getState: () => ({ route: { page: 'market', marketView: 'sectors' }, watchlists: [] }),
     render: () => {},
     getToastController: () => ({ show: () => {} }),
     safeLog: () => {},
     dispatchHarnessOpen: () => {},
   });
-  const model = adapter.buildModel({ marketView: 'cockpit' });
-  assert.equal(model.activeView, 'cockpit');
+  const model = adapter.buildModel({ marketView: 'sectors' });
+  assert.equal(model.activeView, 'sectors');
   assert.equal('calendarHtml' in model, false);
   assert.equal(typeof model.onOpenPreview, 'function');
   assert.equal(typeof model.onClosePreview, 'function');

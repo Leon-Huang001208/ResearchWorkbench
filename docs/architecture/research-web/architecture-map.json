@@ -5585,6 +5585,27 @@
       "prefix": "/api/research/pit-cockpit"
     },
     {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/patterns",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/patterns",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/veto-check",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/veto-check",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/vetoes",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/vetoes",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
       "source": "app/research_web/plugin_routes.py",
       "method": "GET",
       "path": "/api/research/plugins",

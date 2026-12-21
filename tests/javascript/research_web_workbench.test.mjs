@@ -21,7 +21,7 @@ test('business routes retain backend sections and fall back within their module'
   }
   const simUnknown = parseRoute('#/simulation/unknown');
   assert.equal(simUnknown.page, 'simulation');
-  assert.equal(simUnknown.section, 'cockpit');
+  assert.equal(simUnknown.section, 'macro');
   assert.equal(isDataWorkspaceRoute(simUnknown), true);
   assert.equal(parseRoute('#/intel/search?kind=research').intelTab, 'search');
   assert.equal(parseRoute('#/intel/search?kind=research').searchKind, 'research');
@@ -72,8 +72,8 @@ test('primary navigation exposes one active entry per business module in the agr
     ['#/automations', '#/skills'], ['#/skills?kind=workflow&view=plans', '#/skills'],
     ['#/skills?kind=plugin', '#/skills'],
     ['#/assets', '#/assets'], ['#/assets/indexes', '#/assets'], ['#/assets/funds', '#/assets'], ['#/assets/bonds', '#/assets'], ['#/intel/search?kind=research', '#/intel/discovery'],
-    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/cockpit'],
-    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/cockpit'],
+    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/macro'],
+    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/macro'],
   ]) {
     const html = shell.renderPrimaryRail(parseRoute(hash));
     const active = [...html.matchAll(/href="([^"]+)" class="rail-link active"/g)].map(item => item[1]);

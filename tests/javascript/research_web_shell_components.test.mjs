@@ -1667,8 +1667,8 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
     assert.equal(container.querySelector('[data-rwb-react-fingpt="true"]'), null);
     assert.ok(container.querySelector('.page-content').innerHTML.includes('fingpt-native-frame'));
 
-    // 3. MarketWorkspace native React 5-view hub + preview drawer
-    for (const view of ['dashboard', 'ranking', 'sectors', 'macro', 'cockpit']) {
+    // 3. MarketWorkspace native React 3-view hub + preview drawer (macro & cockpit moved to Strategy workspaces)
+    for (const view of ['dashboard', 'ranking', 'sectors']) {
       wb.paint({
         ...baseShell,
         page: '',

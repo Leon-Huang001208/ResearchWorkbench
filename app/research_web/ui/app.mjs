@@ -34,7 +34,7 @@ import { createReportOperations, createReportPageController } from './report-ope
 import { researchRecipes, renderResearchRecipes } from './research-report.mjs';
 import { renderComposer, renderQuickSkills, removeTabbitMentionQuery, slashKey, skillMatches, tabbitKey, tabbitMentionQuery } from './composer.mjs';
 import { catalogLabel, focusContextControl, focusSidebarControl, renderGlobalResults, renderResearchAttention, renderContextPanel, primaryRailModel, renderAppearancePicker, renderPrimaryRail, renderSidebar, renderTopbar, runtimeLabel } from './shell.mjs';
-import { assetWorkspaceModel, contextPanelModel, createAssetReorderCallbacks, createPhase3ModelBuilders, fingptWorkspaceModel, logicWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
+import { assetWorkspaceModel, contextPanelModel, createAssetReorderCallbacks, createPhase3ModelBuilders, fingptWorkspaceModel, logicWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, strategyWorkspaceModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
 
 import { createCapabilityController } from './capability-controller.mjs';
 import { renderCreationArtifacts } from './capabilities.mjs';
@@ -62,6 +62,7 @@ import { createScenarioController, renderScenarioPanel, scenarioLaunchContext } 
 import { createDossierController, renderDossiers, isDossierRoute } from './dossiers.mjs';
 
 import { createMarketHubAdapter } from './market-hub.mjs';
+import { createStrategyHubAdapter, isStrategyHubRoute } from './strategy-hub.mjs';
 import { importWorkbenchShell, isHttpBrowserSession, renderShellRecoveryView } from './shell-loader.mjs';
 import { createAihotController, renderAihot } from './aihot.mjs';
 import { createProgressWorkspace } from './progress.mjs';
@@ -94,7 +95,7 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
 const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
@@ -500,6 +501,18 @@ const marketHub = createMarketHubAdapter({
     location.hash = assetHref(sym, 'stock', 'overview');
   },
   dispatchHarnessOpen,
+});
+const strategyHub = createStrategyHubAdapter({
+  api,
+  getState: () => state,
+  render: () => render(),
+  onOpenAsset: (sym) => {
+    const normalized = normalizeAssetSymbol(sym);
+    if (!normalized) return;
+    const type = detectAssetType(normalized);
+    assetBridge.requestOpenF9(normalized, 'overview');
+    location.hash = assetHref(normalized, type, 'overview');
+  },
 });
 const assetBridge = createAssetPageBridge({
   notify: message => toastController.show(message),
@@ -1729,11 +1742,9 @@ function render() {
           state.route.page === 'specialist' ||
           (state.route.page === 'claw' && (!state.route.clawView || state.route.clawView === 'sessions'))),
     );
-    const isSimulationMarketView =
-      state.route.page === 'simulation' && ['cockpit', 'macro'].includes(state.route.simulationView);
-    const isReactMarketPage = Boolean(
-      workbench && (state.route.page === 'market' || isSimulationMarketView),
-    );
+    const isStrategyHubView = isStrategyHubRoute(state.route);
+    const isReactMarketPage = Boolean(workbench && state.route.page === 'market');
+    const isReactStrategyPage = Boolean(workbench && isStrategyHubView);
     const isReactLogicPage = Boolean(workbench && state.route.page === 'frameworks');
     const isReactAssetPage = Boolean(
       workbench &&
@@ -1750,7 +1761,7 @@ function render() {
     );
     const isReactSimulationPage = Boolean(
       workbench &&
-        ((state.route.page === 'simulation' && !isSimulationMarketView) ||
+        ((state.route.page === 'simulation' && !isStrategyHubView) ||
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
@@ -1769,6 +1780,7 @@ function render() {
       isSettingsPage ||
       isReactFinGPTPage ||
       isReactMarketPage ||
+      isReactStrategyPage ||
       isReactLogicPage ||
       isReactAssetPage ||
       isReactIntelPage ||
@@ -2102,6 +2114,9 @@ function render() {
               },
             })
           : null,
+        ...(isReactStrategyPage
+          ? strategyWorkspaceModel({ route: state.route, strategyHub })
+          : { strategyMacro: null, strategyFrameworks: null, strategyJournal: null }),
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
@@ -2837,6 +2852,7 @@ async function showRoute() {
   dossierController.cancel();
 
   marketHub.cancel();
+  strategyHub.cancel();
   assetBridge.cancel(requestedRoute);
   aihotController.cancel();
   quickCategory = '';
@@ -2946,10 +2962,11 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   if (page === 'operations') await loadOperations();
   if (page === 'research-bots') await researchBots.activate();
-  if (page === 'market' || (page === 'simulation' && ['cockpit', 'macro'].includes(route.simulationView))) {
-    await marketHub.activate(
-      page === 'simulation' ? { ...route, marketView: route.simulationView } : route,
-    );
+  if (page === 'market') {
+    await marketHub.activate(route);
+  }
+  if (page === 'simulation' && ['macro', 'cockpit', 'journal'].includes(route.simulationView)) {
+    await strategyHub.activate(route);
   }
   if (page === 'aihot') await aihotController.activate(route);
   if (ticket !== pageGeneration) return;

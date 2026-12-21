@@ -14234,6 +14234,7 @@ Imports:
 - `errno`
 - `fastapi`
 - `json`
+- `math`
 - `os`
 - `pathlib`
 - `plistlib`
@@ -14273,18 +14274,39 @@ Functions:
 - `_safe_json_dict`
 - `_num_sort_key`
 - `_table_exists`
+- `_table_columns`
+- `_to_float`
+- `_round_float`
+- `_compound_return_pct`
+- `_read_macro_pit_pulse`
+  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
+- `_read_cne6_style_pulse`
+  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
+- `_compute_pattern_status`
+- `_extract_regime_win_rate`
+- `_compute_industry_quadrant`
+- `_resolve_stock_sw1_industry`
+- `_empty_portfolio_summary`
+- `_read_target_equity_budget_pct`
+- `_compute_portfolio_summary`
 - `_compute_decay_light`
 - `_derive_asset_allocation`
 - `_read_intake_summary`
 - `get_pit_cockpit_overview`
   - Return market regime soil, weekly allocation brief, decay lights, Kill-Switch ablation, and veto summary.
+- `get_pit_cockpit_patterns`
+  - Return PIT pattern probability cards with dynamic conditional win rates for the current market regime.
 - `get_pit_cockpit_factors`
   - Return PIT quant factor shelf metrics with audit badges and filtering.
 - `get_pit_cockpit_industries`
-  - Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix plus PIT alt-series.
+  - Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix, 3D rotation signals, divergences, and PIT alt-series.
+- `get_pit_cockpit_vetoes`
+  - Return full latest-date hard-veto radar with search, reason counts, pagination, and open journal overlap.
+- `check_pit_cockpit_veto`
+  - Check single-symbol hard-veto status, latest close, and SW1 industry for pre-trade gating.
 - `_evaluate_journal_entries`
 - `list_pit_cockpit_journal`
-  - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs.
+  - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs and portfolio risk summary.
 - `_lookup_entry_context`
   - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
 - `create_pit_cockpit_journal_entry`

@@ -833,11 +833,8 @@ export function marketWorkspaceModel({
   hubState = null,
   callbacks = {},
 } = {}) {
-  const simView = route?.page === 'simulation' && ['cockpit', 'macro'].includes(route?.simulationView)
-    ? route.simulationView
-    : '';
-  const rawView = String(simView || route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
-  const activeView = ['dashboard', 'ranking', 'sectors', 'macro', 'cockpit'].includes(rawView)
+  const rawView = String(route?.marketView || hubState?.activeView || 'dashboard').toLowerCase();
+  const activeView = ['dashboard', 'ranking', 'sectors'].includes(rawView)
     ? rawView
     : 'dashboard';
   return {
@@ -845,6 +842,33 @@ export function marketWorkspaceModel({
     activeView,
     legacyQuotesBanner: rawView === 'quotes',
     ...callbacks,
+  };
+}
+
+export function strategyWorkspaceModel({
+  route = {},
+  strategyHub = null,
+  hubState = null,
+  callbacks = {},
+} = {}) {
+  const view = route?.page === 'simulation' && ['macro', 'cockpit', 'journal'].includes(route?.simulationView)
+    ? route.simulationView
+    : '';
+  if (!view) {
+    return { strategyMacro: null, strategyFrameworks: null, strategyJournal: null };
+  }
+  const base = strategyHub
+    ? view === 'cockpit'
+      ? strategyHub.buildFrameworksModel()
+      : view === 'journal'
+        ? strategyHub.buildJournalModel()
+        : strategyHub.buildMacroModel()
+    : (hubState && typeof hubState === 'object' ? hubState : {});
+  const payload = { ...base, ...callbacks };
+  return {
+    strategyMacro: view === 'macro' ? payload : null,
+    strategyFrameworks: view === 'cockpit' ? payload : null,
+    strategyJournal: view === 'journal' ? payload : null,
   };
 }
 
