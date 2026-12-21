@@ -1273,9 +1273,10 @@ async def test_old_akshare_semantics_digest_blocks_receipt_and_refreshes_new_cal
 
 @pytest.mark.asyncio
 async def test_cnstock_archive_snapshot(hub_module, tmp_path):
-    from app.research_web.datahub import catalog
+    from app.research_web.datahub import bridge_client, catalog, providers
     from app.research_web.datahub.broker import resolve
     from app.research_web.datahub.task_contracts import business_query
+    from scripts.rwb_data_bridge import LocalExecutor
 
     db = sqlite3.connect(catalog.CNSTOCK_ARCHIVE)
     try:
@@ -1317,6 +1318,23 @@ async def test_cnstock_archive_snapshot(hub_module, tmp_path):
             end_date="2026-12-21",
         )
         assert not q.allow_fallback and q.source == "cnstock_news"
+        executor = LocalExecutor(
+            mode="rwb", data_home=tmp_path / "data", rwb_home=tmp_path / "bridge"
+        )
+        payload = await asyncio.to_thread(executor.execute, q.model_dump(mode="json"))
+        decoded = bridge_client._decode_result(payload, q)
+        assert decoded.status == "snapshot" and decoded.rows[0]["source"] == q.source
+        assert decoded.metadata["via_local_data_bridge"]
+        assert decoded.metadata["collector_status"] == "error"
+        with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
+            bridge_client._decode_result(payload, news("cnstock_flash"))
+        for invalid in (
+            {"rows": []},
+            {"rows": [*payload["rows"], {"source": "cnstock_flash"}]},
+            {"provider_id": "cls"},
+        ):
+            with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
+                bridge_client._decode_result({**payload, **invalid}, q)
         result = await hub.execute_tool(
             sid,
             "archive",
