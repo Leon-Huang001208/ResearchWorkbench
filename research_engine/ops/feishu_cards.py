@@ -1240,14 +1240,57 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
     ]
 
 
+def _analyze_price_trend_60d(
+    values: list[dict[str, Any]],
+    *,
+    ma20: float | None = None,
+    ma60: float | None = None,
+    is_yield: bool = False,
+) -> str:
+    """Deterministic 1-line trajectory takeaway below 60D native index/benchmark/sector chart."""
+    closes = [float(v["close"]) for v in values]
+    hi_v, lo_v, last_v = max(closes), min(closes), closes[-1]
+    digits = 3 if is_yield else 2
+    suffix = "%" if is_yield else ""
+    if is_yield:
+        diff_bp = (last_v - closes[0]) * 100.0
+        if diff_bp <= -3.0:
+            trend_s = f"区间下行 {diff_bp:+.1f}bp，利率走低利好债市走强"
+        elif diff_bp >= 3.0:
+            trend_s = f"区间上行 {diff_bp:+.1f}bp，债市短线承压"
+        else:
+            trend_s = "利率维持窄幅震荡格局"
+        return f"区间高 {hi_v:.{digits}f}% / 低 {lo_v:.{digits}f}%（最新 {last_v:.{digits}f}%），{trend_s}"
+
+    if ma20 is not None and ma60 is not None:
+        if last_v >= ma20 and last_v >= ma60:
+            pos_s = "站稳20日与60日双均线上方，中期多头结构保持"
+        elif last_v < ma20 and last_v < ma60:
+            pos_s = f"位于20日与60日均线下方，弱势探底待放量收复 {ma20:.{digits}f}"
+        elif last_v >= ma60:
+            pos_s = f"回踩20日线下方但守住60日牛熊线（{ma60:.{digits}f}），震荡整固"
+        else:
+            pos_s = f"站上20日线但受制于60日线（{ma60:.{digits}f}），反弹修复中"
+    else:
+        pct = ((last_v / closes[0]) - 1.0) * 100.0 if closes[0] > 0 else 0.0
+        pos_s = (
+            f"区间累计走强 {pct:+.1f}%"
+            if pct >= 2.0
+            else (f"区间累计回落 {pct:+.1f}%" if pct <= -2.0 else "区间窄幅震荡整理")
+        )
+    return f"区间高 {hi_v:.{digits}f}{suffix} / 低 {lo_v:.{digits}f}{suffix}，{pos_s}"
+
+
 def _render_price_trend_60d_chart(
     series_60d: list[dict[str, Any]] | None,
     *,
     title: str = "近 60 日走势",
     color: str = "#38BDF8",
     is_yield: bool = False,
+    ma20: float | None = None,
+    ma60: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Smooth gradient area VChart for 60D native index / benchmark / sector trajectory."""
+    """Smooth gradient area VChart for 60D native index / benchmark / sector trajectory with wave anchors."""
     pts = [p for p in (series_60d or []) if p.get("date") and _f(p.get("close")) is not None]
     if len(pts) < 4:
         return []
@@ -1269,10 +1312,94 @@ def _render_price_trend_60d_chart(
     ]
     closes = [v["close"] for v in values]
     lo, hi = min(closes), max(closes)
-    pad = max((hi - lo) * 0.12, abs(hi) * 0.01, 0.01)
+    span = max(hi - lo, abs(hi) * 0.01, 0.01)
+    pad = span * 0.16
     y_min = round(lo - pad, digits)
     y_max = round(hi + pad, digits)
     suffix = "%" if is_yield else ""
+
+    n_pts = len(values)
+    hi_idx = max(i for i, v in enumerate(closes) if v == hi)
+    lo_idx = max(i for i, v in enumerate(closes) if v == lo)
+    last_idx = n_pts - 1
+
+    def _ox(idx: int) -> int:
+        if idx >= n_pts - 2:
+            return -22
+        if idx <= 1:
+            return 20
+        return 0
+
+    mark_points: list[dict[str, Any]] = []
+    if hi - lo > 1e-6:
+        hi_pt = values[hi_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": hi_pt["date"], "close": hi_pt["close"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": _ox(hi_idx),
+                    "offsetY": -11,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"高 {hi_pt['close']:.{digits}f}{suffix}",
+                        "style": {
+                            "fill": "#F87171",
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+        lo_pt = values[lo_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": lo_pt["date"], "close": lo_pt["close"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": _ox(lo_idx),
+                    "offsetY": 12,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"低 {lo_pt['close']:.{digits}f}{suffix}",
+                        "style": {
+                            "fill": "#34D399",
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+    if last_idx not in {hi_idx, lo_idx}:
+        last_pt = values[last_idx]
+        mark_points.append(
+            {
+                "coordinate": {"date": last_pt["date"], "close": last_pt["close"]},
+                "itemLine": {"visible": False},
+                "itemContent": {
+                    "type": "text",
+                    "offsetX": -20,
+                    "offsetY": -11,
+                    "autoRotate": False,
+                    "text": {
+                        "text": f"{last_pt['close']:.{digits}f}{suffix}",
+                        "style": {
+                            "fill": color,
+                            "fontSize": 10,
+                            "fontWeight": "bold",
+                            "lineWidth": 0,
+                        },
+                    },
+                },
+            }
+        )
+
     return [
         {
             "tag": "chart",
@@ -1281,7 +1408,7 @@ def _render_price_trend_60d_chart(
             "chart_spec": {
                 "type": "area",
                 "color": [color],
-                "padding": {"top": 10, "right": 14, "bottom": 8, "left": 8},
+                "padding": {"top": 12, "right": 16, "bottom": 8, "left": 8},
                 "title": {
                     "visible": True,
                     "text": f"{title}（最新 {closes[-1]:.{digits}f}{suffix}）",
@@ -1294,6 +1421,7 @@ def _render_price_trend_60d_chart(
                 "area": {"style": {"fillOpacity": 0.18}},
                 "point": {"visible": False},
                 "label": {"visible": False, "style": {"lineWidth": 0}},
+                "markPoint": mark_points,
                 "crosshair": {
                     "xField": {
                         "visible": True,
@@ -1333,7 +1461,8 @@ def _render_price_trend_60d_chart(
                     },
                 ],
             },
-        }
+        },
+        _insight_md(_analyze_price_trend_60d(values, ma20=ma20, ma60=ma60, is_yield=is_yield)),
     ]
 
 
@@ -5783,16 +5912,28 @@ def build_stock_diagnosis_card(
 # ---------------------------------------------------------------------------
 
 
+def _clean_tracking_footnote(raw: str) -> str:
+    """Strip redundant '参考场内流动性跟踪工具' boilerplate from ETF footnote."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    for prefix in ("参考场内流动性跟踪工具：", "参考场内流动性跟踪工具:"):
+        if txt.startswith(prefix):
+            txt = txt[len(prefix) :].strip()
+    txt = re.sub(r"[（(]仅供交易参考[^）)]*[）)]", "", txt).strip()
+    return txt
+
+
 def build_index_diagnosis_card(
     data: dict[str, Any],
     *,
     in_watchlist: bool = False,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 6 Native Index / Macro Benchmark Deep Diagnosis Card."""
+    """Build executive Feishu Card 2.0 for Native Index / Macro Benchmark Deep Diagnosis (v6 / Scheme A)."""
     if not data.get("available"):
         return _card_shell(
-            title="原生指数 / 基准诊断暂不可用",
+            title="指数诊断暂不可用",
             subtitle=str(data.get("reason") or "暂无可用行情"),
             template="orange",
             tags=[("数据未就绪", "orange")],
@@ -5802,55 +5943,155 @@ def build_index_diagnosis_card(
     sym = str(data.get("symbol") or "INDEX")
     name = str(data.get("name") or sym)
     asset_type = str(data.get("asset_type") or "index")
-    type_zh = "宏观基准" if asset_type == "benchmark" else "原生指数"
+    type_short = "宏观基准" if asset_type == "benchmark" else "指数"
     as_of = str(data.get("as_of_date") or "最新")
+    as_of_mmdd = as_of[5:] if len(as_of) >= 10 else as_of
     is_yield = bool(data.get("is_yield"))
     digits = 3 if is_yield else 2
     unit = "%" if is_yield else ""
     theme = dict(data.get("theme") or CARD_THEME["semantic"]["neutral_cyan"])
-    t_color = str(theme.get("text_color") or "blue")
-    hex_color = str(theme.get("hex") or theme.get("chart_color") or "#38BDF8")
     rating = str(data.get("rating") or "中性跟踪")
     short_tag = str(data.get("short_tag") or "中性跟踪")
-    advice = str(data.get("action_advice") or "按关键均线与布林区间应对")
+    advice = _clean_stock_copy(str(data.get("action_advice") or "按关键均线与布林区间应对"))
+
+    idx_score = _f(
+        data.get("trend_score") if data.get("trend_score") is not None else data.get("score")
+    )
+    is_weak = (
+        (idx_score is not None and idx_score < 45.0)
+        or "回避" in rating
+        or "破位" in rating
+        or "弱势" in rating
+    )
+    if is_weak:
+        rating_clr = "green"
+        tag_clr = "grey"
+        hex_color = "#64748B"
+    elif idx_score is not None and idx_score >= 75.0:
+        rating_clr = "red"
+        tag_clr = "red"
+        hex_color = "#EF4444"
+    elif idx_score is not None and idx_score >= 60.0:
+        rating_clr = "orange"
+        tag_clr = "orange"
+        hex_color = "#F59E0B"
+    else:
+        rating_clr = str(theme.get("text_color") or "blue")
+        if rating_clr == "green":
+            rating_clr = "blue"
+        tag_clr = str(theme.get("badge_color") or "blue")
+        hex_color = str(theme.get("hex") or theme.get("chart_color") or "#38BDF8")
 
     is_degraded, degraded_els = _render_degraded_banner(data)
 
-    # 2x2 KPI Grid
-    kpis = data.get("kpis") or []
-    if len(kpis) >= 4:
-        kpi_cells = [
-            f"<font color='grey'>{k.get('label', '指标')}</font>\n"
-            f"<font color='{k.get('color', 'blue')}'>**{k.get('value', '暂无')}**</font>\n"
-            f"<font color='grey'>{k.get('sub', '')}</font>"
-            for k in kpis[:4]
-        ]
-    else:
-        kpi_cells = [
-            f"<font color='grey'>最新点位</font>\n**{_fmt_num(data.get('close'), digits, unit)}**\n{_fmt_pct_colored(data.get('pct_chg_1d'), 2)}",
-            f"<font color='grey'>20日 / 60日动量</font>\n**{_fmt_pct_colored(data.get('ret_20d_pct'), 1)}**\n<font color='grey'>60日 {_fmt_num(data.get('ret_60d_pct'), 1, '%', signed=True)}</font>",
-            f"<font color='grey'>60日波动与回撤</font>\n**{_fmt_num(data.get('vol_60d_ann_pct'), 1, '%')}**\n<font color='grey'>最大回撤 {_fmt_num(data.get('max_dd_60d_pct'), 1, '%')}</font>",
-            f"<font color='grey'>趋势综合分</font>\n**{_fmt_num(data.get('trend_score'), 0)}**\n<font color='{t_color}'>{short_tag}</font>",
-        ]
-
-    # 2x2 Price Ladder
+    close_v = _f(data.get("close"))
+    pct_1d = _f(data.get("pct_chg_1d"))
+    ret20 = _f(data.get("ret_20d_pct"))
+    ret60 = _f(data.get("ret_60d_pct"))
+    vol60 = _f(data.get("vol_60d_ann_pct"))
+    mdd60 = _f(data.get("max_dd_60d_pct"))
+    pe_v = _f(data.get("pe_ttm"))
+    pe_pctile = _f(data.get("pe_percentile"))
     ladder = data.get("price_ladder") or {}
-    ladder_cells_raw = ladder.get("cells") or []
-    if len(ladder_cells_raw) >= 4:
-        ladder_cells = [
-            f"<font color='grey'>{c.get('label', '点位')}</font>\n"
-            f"**{_fmt_num(c.get('value'), digits, unit)}**\n"
-            f"<font color='grey'>{c.get('dist_text', '')}</font>"
-            for c in ladder_cells_raw[:4]
-        ]
+    boll_up = _f(ladder.get("boll_upper"))
+    ma20 = _f(ladder.get("ma20"))
+    boll_lo = _f(ladder.get("boll_lower"))
+    ma60 = _f(ladder.get("ma60"))
+
+    # Top single-row 4-col Flow KPI (aligned with Card #7, accurate relative MA60 direction)
+    if is_yield:
+        c1_lbl = "最新利率"
+        c1_hero = _kpi_hero(_fmt_num(close_v, digits, unit), "blue")
+        c1_sub = (
+            f"日 {_fmt_bp_colored(pct_1d)}"
+            if pct_1d is not None
+            else "<font color='grey'>实时基准</font>"
+        )
+        c2_lbl = "20日变动"
+        c2_hero = _kpi_hero(
+            f"{ret20:+.1f}bp" if ret20 is not None else "暂无",
+            "red" if (ret20 or 0) > 0 else ("green" if (ret20 or 0) < 0 else "grey"),
+        )
+        c2_sub = (
+            f"<font color='grey'>60日 {f'{ret60:+.1f}bp' if ret60 is not None else '暂无'}</font>"
+        )
+        c3_lbl = "60日波动"
+        c3_hero = _kpi_hero(_fmt_num(vol60, 1, "%"), "blue")
+        c3_sub = f"<font color='grey'>回撤 {_fmt_num(mdd60, 1, '%')}</font>"
     else:
-        close_v = _f(data.get("close"))
-        ladder_cells = [
-            f"<font color='grey'>布林上轨 · 压力</font>\n**{_fmt_num(ladder.get('boll_upper'), digits, unit)}**\n{_fmt_level_dist(_f(ladder.get('boll_upper')), close_v)}",
-            f"<font color='grey'>MA20 · 生命线</font>\n**{_fmt_num(ladder.get('ma20'), digits, unit)}**\n{_fmt_level_dist(_f(ladder.get('ma20')), close_v)}",
-            f"<font color='grey'>布林下轨 · 强防守</font>\n**{_fmt_num(ladder.get('boll_lower'), digits, unit)}**\n{_fmt_level_dist(_f(ladder.get('boll_lower')), close_v)}",
-            f"<font color='grey'>MA60 · 中期牛熊线</font>\n**{_fmt_num(ladder.get('ma60'), digits, unit)}**\n{_fmt_level_dist(_f(ladder.get('ma60')), close_v)}",
-        ]
+        c1_lbl = "最新点位"
+        c1_clr = "red" if (pct_1d or 0) > 0.005 else ("green" if (pct_1d or 0) < -0.005 else "blue")
+        c1_hero = _kpi_hero(_fmt_num(close_v, digits, unit), c1_clr)
+        c1_sub = (
+            f"日 {_fmt_pct_colored(pct_1d, 2)}"
+            if pct_1d is not None
+            else "<font color='grey'>原生点位</font>"
+        )
+        c2_lbl = "20日涨跌"
+        r20_r = round(ret20, 1) if ret20 is not None else None
+        c2_clr = "red" if (r20_r or 0) > 0 else ("green" if (r20_r or 0) < 0 else "grey")
+        c2_hero = _kpi_hero(
+            (
+                f"{r20_r:+.1f}%"
+                if r20_r is not None and abs(r20_r) >= 1e-9
+                else ("0.0%" if r20_r is not None else "暂无")
+            ),
+            c2_clr,
+        )
+        c2_sub = f"<font color='grey'>60日 {_fmt_num(ret60, 1, '%', signed=True)}</font>"
+        c3_lbl = "60日回撤"
+        c3_clr = "green" if (mdd60 is not None and mdd60 <= -10.0) else "blue"
+        c3_hero = _kpi_hero(_fmt_num(mdd60, 1, "%"), c3_clr)
+        c3_sub = f"<font color='grey'>波动 {_fmt_num(vol60, 1, '%')}</font>"
+
+    if pe_v is not None and pe_pctile is not None:
+        c4_lbl = "估值分位"
+        c4_clr = "blue" if pe_pctile <= 40 else ("orange" if pe_pctile >= 75 else "blue")
+        c4_hero = _kpi_hero(f"PE {pe_v:.1f}x", c4_clr)
+        c4_sub = f"<font color='grey'>历史分位 {pe_pctile:.0f}%</font>"
+    else:
+        c4_lbl = "趋势评分"
+        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
+        if close_v is not None and ma60 is not None and ma60 > 0:
+            if is_yield:
+                diff_bp = (close_v - ma60) * 100.0
+                c4_sub = (
+                    f"<font color='grey'>高于60日 {abs(diff_bp):.0f}bp</font>"
+                    if diff_bp >= 0
+                    else f"<font color='grey'>低于60日 {abs(diff_bp):.0f}bp</font>"
+                )
+            else:
+                rel_ma60 = ((close_v / ma60) - 1.0) * 100.0
+                c4_sub = (
+                    f"<font color='grey'>高于60日线 {abs(rel_ma60):.1f}%</font>"
+                    if rel_ma60 >= 0
+                    else f"<font color='grey'>低于60日线 {abs(rel_ma60):.1f}%</font>"
+                )
+        else:
+            c4_sub = f"<font color='{rating_clr}'>{short_tag}</font>"
+
+    kpi_cells = [
+        f"<font color='grey'>{c1_lbl}</font>\n{c1_hero}\n{c1_sub}",
+        f"<font color='grey'>{c2_lbl}</font>\n{c2_hero}\n{c2_sub}",
+        f"<font color='grey'>{c3_lbl}</font>\n{c3_hero}\n{c3_sub}",
+        f"<font color='grey'>{c4_lbl}</font>\n{c4_hero}\n{c4_sub}",
+    ]
+
+    # Single-row 4-col Price Ladder with colored distance from spot
+    def _dist_md(lvl: float | None, tag_lbl: str) -> str:
+        if lvl is None or close_v is None or close_v <= 0:
+            return f"<font color='grey'>{tag_lbl}</font>"
+        if is_yield:
+            bp = (lvl - close_v) * 100.0
+            return f"{_fmt_bp_colored(bp)} <font color='grey'>{tag_lbl}</font>"
+        return f"{_fmt_level_dist(lvl, close_v)} <font color='grey'>{tag_lbl}</font>"
+
+    ladder_cells = [
+        f"<font color='grey'>压力位</font>\n**{_fmt_num(boll_up, digits, unit)}**\n{_dist_md(boll_up, '上轨')}",
+        f"<font color='grey'>20日均线</font>\n**{_fmt_num(ma20, digits, unit)}**\n{_dist_md(ma20, '生命线')}",
+        f"<font color='grey'>防守位</font>\n**{_fmt_num(boll_lo, digits, unit)}**\n{_dist_md(boll_lo, '下轨')}",
+        f"<font color='grey'>60日均线</font>\n**{_fmt_num(ma60, digits, unit)}**\n{_dist_md(ma60, '牛熊线')}",
+    ]
 
     elements: list[dict[str, Any]] = [
         *degraded_els,
@@ -5859,8 +6100,8 @@ def build_index_diagnosis_card(
                 _col(
                     [
                         _md(
-                            f"<font color='{t_color}'>●</font> **趋势 / 配置评级**：<font color='{t_color}'>**{rating}**</font>\n"
-                            f"**执行建议**：{advice}"
+                            f"<font color='{rating_clr}'>**评级**</font>  <font color='{rating_clr}'>**{rating}**</font>\n"
+                            f"<font color='blue'>**策略**</font>  {advice}"
                         )
                     ]
                 )
@@ -5868,33 +6109,43 @@ def build_index_diagnosis_card(
             background_style="grey",
             flex_mode="none",
         ),
-        *_kpi_grid_2x2(kpi_cells, background_style="default"),
+        _column_set(
+            [_col([_md(c)], weight=1) for c in kpi_cells],
+            background_style="grey",
+            flex_mode="flow",
+        ),
         _hr(),
-        _section_title("关键点位标尺", "压力 · 均线 · 防守底线"),
-        *_kpi_grid_2x2(ladder_cells, background_style="grey"),
+        _section_title("关键点位标尺", "压力 · 均线 · 防守底线（距现价）"),
+        _column_set(
+            [_col([_md(c)], weight=1) for c in ladder_cells],
+            background_style="grey",
+            flex_mode="flow",
+        ),
     ]
     rr_text = str((data.get("risk_reward") or {}).get("summary_text") or "").strip()
     if rr_text:
-        elements.append(_md(f"**盈亏比与区间**：{rr_text}"))
+        elements.append(_insight_md(rr_text))
 
-    # 60D smooth area chart
+    # 60D smooth area chart with wave high/low/latest anchors + ↳ takeaway
     elements.extend(
         _render_price_trend_60d_chart(
             data.get("series_60d"),
-            title=f"{name} 近 60 日原生走势",
+            title=f"{name} 近 60 日走势",
             color=hex_color,
             is_yield=is_yield,
+            ma20=ma20,
+            ma60=ma60,
         )
     )
 
-    # Top constituents (optional table + quick-diagnose buttons)
+    # Top constituents (300px 3-col table + quick-diagnose buttons)
     constituents = [c for c in (data.get("top_constituents") or []) if c.get("symbol")][:5]
     if constituents:
         elements.append(_hr())
         elements.append(_section_title("核心权重成分龙头", "点下方按钮一键深度诊股"))
         c_rows = [
             {
-                "name": f"**{c.get('name') or c['symbol']}** <font color='grey'>{str(c['symbol']).split('.')[0]}</font>",
+                "name": f"**{str(c.get('name') or c['symbol'])[:6]}**\n<font color='grey'>{str(c['symbol']).split('.')[0]}</font>",
                 "wt": _fmt_num(c.get("weight_pct"), 1, "%", missing="核心权重"),
                 "chg": _fmt_pct_colored(c.get("pct_chg_1d"), 2, missing="核心成分"),
             }
@@ -5908,39 +6159,40 @@ def build_index_diagnosis_card(
                         "display_name": "成分龙头",
                         "data_type": "lark_md",
                         "horizontal_align": "left",
-                        "width": "auto",
+                        "width": "128px",
                     },
                     {
                         "name": "wt",
                         "display_name": "权重",
                         "data_type": "text",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "80px",
                     },
                     {
                         "name": "chg",
                         "display_name": "日内涨跌",
                         "data_type": "lark_md",
                         "horizontal_align": "right",
-                        "width": "auto",
+                        "width": "92px",
                     },
                 ],
                 rows=c_rows,
                 page_size=5,
+                row_height="middle",
             )
         )
         elements.extend(_render_watchlist_quick_actions(constituents[:3]))
 
-    # Subtle 1-line footnote for high-liquidity on-exchange tracking vehicle (strictly secondary)
-    footnote = str(data.get("tracking_footnote") or "").strip()
+    # Clean 1-line footnote for high-liquidity on-exchange tracking vehicle
+    footnote = _clean_tracking_footnote(str(data.get("tracking_footnote") or ""))
     if footnote:
-        elements.append(_md(f"<font color='grey'>场内参考工具（配角备注）：{footnote}</font>"))
+        elements.append(_md(f"<font color='grey'>场内参考工具：{footnote}</font>"))
 
     watch_lbl = "移出自选" if in_watchlist else "加入自选"
     elements.extend(
         _footer_actions(
             cockpit_url,
-            f"{type_zh}原生口径 · 截至 {as_of}  ｜  {data.get('source_note') or 'PIT研究湖'}",
+            f"{type_short}诊断 {as_of_mmdd} · PIT 研究湖 · 仅供参考",
             extra_buttons=[
                 _button(
                     "刷新诊断",
@@ -5962,18 +6214,29 @@ def build_index_diagnosis_card(
     )
 
     tags: list[tuple[str, str]] = [
-        (type_zh, "blue"),
-        (short_tag, str(theme.get("badge_color") or "blue")),
+        (type_short, "blue"),
+        (short_tag, tag_clr),
     ]
     if is_degraded:
         tags.append(("数据降级", "red"))
 
-    idx_score = _f(
-        data.get("trend_score") if data.get("trend_score") is not None else data.get("score")
-    )
+    if is_yield:
+        ret_sub = (
+            f"20日 {ret20:+.1f}bp / 60日 {ret60:+.1f}bp"
+            if (ret20 is not None and ret60 is not None)
+            else f"最新 {_fmt_num(close_v, digits, unit)}"
+        )
+    else:
+        r_parts: list[str] = []
+        if ret20 is not None:
+            r_parts.append(f"20日 {ret20:+.1f}%")
+        if ret60 is not None:
+            r_parts.append(f"60日 {ret60:+.1f}%")
+        ret_sub = " / ".join(r_parts) if r_parts else f"最新 {_fmt_num(close_v, digits, unit)}"
+
     return _card_shell(
-        title=f"{name} ({sym}) · {type_zh}诊断",
-        subtitle=f"最新 {_fmt_num(data.get('close'), digits, unit)} · 20日 {_fmt_num(data.get('ret_20d_pct'), 1, '%', signed=True)} · 截至 {as_of}",
+        title=f"{name} · {type_short}诊断",
+        subtitle=f"{sym} · {ret_sub}",
         template=_diagnosis_score_template(
             idx_score, fallback=str(theme.get("header_template") or "blue")
         ),

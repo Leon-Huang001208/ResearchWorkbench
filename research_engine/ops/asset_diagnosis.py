@@ -1509,9 +1509,17 @@ def diagnose_native_index(
             val_kpi_value = f"{c0:.3f}%"
             val_kpi_sub = f"距 MA60 {(c0 - float(ladder['ma60'])) * 100:+.1f}bp"
         else:
-            ma60_d = ladder["ma60_dist_pct"]
+            ma60_val = float(ladder["ma60"]) if ladder.get("ma60") else None
+            rel_ma60 = ((c0 / ma60_val) - 1.0) * 100.0 if (ma60_val and ma60_val > 0) else None
             val_kpi_value = f"趋势 {rating_info['score']:.0f}分"
-            val_kpi_sub = f"距 MA60 {ma60_d:+.1f}%" if ma60_d is not None else "原生基准定位"
+            if rel_ma60 is not None:
+                val_kpi_sub = (
+                    f"高于60日线 {abs(rel_ma60):.1f}%"
+                    if rel_ma60 >= 0
+                    else f"低于60日线 {abs(rel_ma60):.1f}%"
+                )
+            else:
+                val_kpi_sub = "原生基准定位"
 
         kpis = [
             {

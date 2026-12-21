@@ -2756,3 +2756,62 @@ def test_stock_diagnosis_card_v6_polish_and_scheme_a():
     assert "强项：宏观(80)、景气(73)、资金(72)；短板：情绪(55)偏弱" in raw
     assert "个股诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert raw.count("↳") >= 2
+
+
+def test_index_diagnosis_card_v6_polish_and_scheme_a():
+    """Verify Card #8 (index): accurate MA60 direction, no pit_bars_daily leak, flow KPIs, 60D chart ↳."""
+    from research_engine.ops.feishu_cards import (
+        build_index_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_index_diagnosis_card(
+        {
+            "available": True,
+            "symbol": "000300.SH",
+            "name": "沪深300",
+            "asset_type": "index",
+            "as_of_date": "2026-12-18",
+            "close": 3990.70,
+            "pct_chg_1d": -0.05,
+            "ret_20d_pct": 0.9,
+            "ret_60d_pct": -10.5,
+            "vol_60d_ann_pct": 16.3,
+            "max_dd_60d_pct": -14.2,
+            "trend_score": 22.0,
+            "rating": "破位下行 · 严格回避",
+            "short_tag": "破位回避",
+            "action_advice": "跌破中期牛熊线且趋势空头排列，保持防守观望",
+            "price_ladder": {
+                "boll_upper": 4111.71,
+                "ma20": 4005.04,
+                "boll_lower": 3898.37,
+                "ma60": 4111.80,
+            },
+            "risk_reward": {"summary_text": "现价盈亏比 1.3:1（赔率适中），防守止损参考 3898.37"},
+            "series_60d": [
+                {"date": "2026-11-01", "close": 4450.0},
+                {"date": "2026-11-15", "close": 4200.0},
+                {"date": "2026-12-01", "close": 4050.0},
+                {"date": "2026-12-10", "close": 3934.0},
+                {"date": "2026-12-18", "close": 3990.7},
+            ],
+            "tracking_footnote": "参考场内流动性跟踪工具：沪深300ETF (510300.SH)（仅供交易参考，诊断以原生指数为准）",
+            "source_note": "pit_bars_daily",
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["title"]["content"] == "沪深300 · 指数诊断"
+    assert card["header"]["subtitle"]["content"] == "000300.SH · 20日 +0.9% / 60日 -10.5%"
+    assert card["header"]["text_tag_list"][1]["color"] == "grey"
+
+    els = (card.get("body") or {}).get("elements") or []
+    flow_sets = [e for e in els if e.get("tag") == "column_set" and e.get("flex_mode") == "flow"]
+    assert len(flow_sets) == 2
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "低于60日线 2.9%" in raw and "距 MA60 +3.0%" not in raw
+    assert "pit_bars_daily" not in raw and "配角备注" not in raw and "●" not in raw
+    assert "场内参考工具：沪深300ETF (510300.SH)" in raw
+    assert "指数诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
+    assert raw.count("↳") >= 2
