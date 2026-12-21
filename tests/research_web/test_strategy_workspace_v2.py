@@ -1089,3 +1089,407 @@ def test_missing_lake_and_mode_ro_enforcement_for_new_endpoints(tmp_path, monkey
     for target, kwargs in connect_calls:
         assert "mode=ro" in target
         assert kwargs.get("uri") is True
+
+
+def _make_phase2_etf_lake(root: Path) -> Path:
+    """Seed deterministic offline PIT lake for Phase 2 ETF universe & backtest tests."""
+    db_path = root / "lake" / "research.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE dim_assets (
+            symbol TEXT PRIMARY KEY,
+            code TEXT,
+            name TEXT,
+            asset_type TEXT
+        );
+        CREATE TABLE bars_daily_raw (
+            symbol TEXT,
+            trade_date TEXT,
+            asset_type TEXT,
+            close REAL,
+            amount REAL,
+            PRIMARY KEY (symbol, trade_date)
+        );
+        CREATE TABLE fund_records_pit (
+            symbol TEXT,
+            business_date TEXT,
+            record_type TEXT,
+            unit_nav REAL,
+            acc_nav REAL
+        );
+        CREATE TABLE adjustment_factors (
+            symbol TEXT,
+            trade_date TEXT,
+            adj_factor REAL,
+            cum_factor REAL
+        );
+        CREATE TABLE bond_daily_raw (
+            symbol TEXT,
+            trade_date TEXT,
+            close REAL,
+            PRIMARY KEY (symbol, trade_date)
+        );
+    """)
+
+    conn.executemany(
+        "INSERT INTO dim_assets (symbol, code, name, asset_type) VALUES (?, ?, ?, ?)",
+        [
+            ("510300.SH", "510300", "沪深300ETF华泰柏瑞", "etf"),
+            ("511010.SH", "511010", "国债ETF", "etf"),
+            ("511260.SH", "511260", "十年国债ETF国泰", "etf"),
+            ("518880.SH", "518880", "黄金ETF华安", "etf"),
+            ("513100.SH", "513100", "纳指ETF", "etf"),
+            ("511990.SH", "511990", "华宝添益ETF", "etf"),
+            ("589999.SH", "589999", "无行情占位ETF", "etf"),
+        ],
+    )
+
+    # Generate ~500 weekdays spanning 2021-11-01 .. 2023-10-31 (covers 2022_drawdown stress window!)
+    trading_days: list[str] = []
+    cur = date(2021, 11, 1)
+    while cur <= date(2023, 10, 31):
+        if cur.weekday() < 5:
+            trading_days.append(cur.isoformat())
+        cur += timedelta(days=1)
+
+    bar_rows: list[tuple[str, str, str, float, float]] = []
+    nav_rows: list[tuple[str, str, str, float, float]] = []
+    bond_rows: list[tuple[str, str, float]] = []
+
+    # 000300.SH benchmark: dips during 2022_drawdown then recovers
+    bench_px = 5000.0
+    for dt in trading_days:
+        if "2021-12-13" <= dt <= "2022-10-31":
+            bench_px *= 0.9985
+        else:
+            bench_px *= 1.0008
+        bar_rows.append(("000300.SH", dt, "benchmark", round(bench_px, 2), 1e10))
+
+    # CN_BOND_1Y: 2.52% yield -> +0.01% per trading day
+    for dt in trading_days:
+        bond_rows.append(("CN_BOND_1Y", dt, 2.52))
+
+    # 510300.SH (Tier 2 NAV TR): pre-listing IPO row BEFORE min_bar_dt, a 2:1 split + 10% cash dividend!
+    # Constant true daily return = +0.001 (0.1%/day) every day so exact TR is deterministic!
+    nav_rows.append(("510300.SH", "2021-10-15", "nav", 1.0, 1.0))  # pre-listing IPO row
+    u_300 = 2.0
+    s_300 = 0.5
+    c_300 = 0.0
+    for idx, dt in enumerate(trading_days):
+        if idx > 0:
+            # True economic +0.1% daily move
+            u_300 *= 1.001
+            # Day 50: 1-for-2 stock split (unit halves, S doubles -> acc_nav unchanged!)
+            if idx == 50:
+                u_300 /= 2.0
+                s_300 *= 2.0
+            # Day 100: cash dividend = 5% of unit_nav (unit drops 5%, cum_div_c increases!)
+            if idx == 100:
+                div_ps = u_300 * 0.05
+                u_300 -= div_ps
+                c_300 += s_300 * div_ps
+        a_300 = s_300 * u_300 + c_300
+        bar_rows.append(("510300.SH", dt, "etf", round(u_300, 4), 5e9))
+        # Leave last 2 days without NAV to exercise trailing bar stitch!
+        if idx < len(trading_days) - 2:
+            nav_rows.append(("510300.SH", dt, "nav", round(u_300, 6), round(a_300, 6)))
+
+    # 511010.SH (Tier 2 NAV TR, par-100 bond ETF with S=0.01, steady +0.02%/day)
+    u_bd5 = 100.0
+    for idx, dt in enumerate(trading_days):
+        if idx > 0:
+            u_bd5 *= 1.0002
+        bar_rows.append(("511010.SH", dt, "etf", round(u_bd5, 4), 3e9))
+        nav_rows.append(("511010.SH", dt, "nav", round(u_bd5, 6), round(u_bd5 * 0.01, 6)))
+
+    # 511260.SH (later inception: starts at index 20 -> becomes limiting_symbol! + drops day 25 to test missing_dates_dropped)
+    u_bd10 = 100.0
+    for idx, dt in enumerate(trading_days[20:], start=20):
+        if idx == 25:
+            continue
+        if idx > 20:
+            u_bd10 *= 1.0003
+        bar_rows.append(("511260.SH", dt, "etf", round(u_bd10, 4), 2e9))
+        nav_rows.append(("511260.SH", dt, "nav", round(u_bd10, 6), round(u_bd10 * 0.01, 6)))
+
+    # 518880.SH (Tier 1 adjustment_factors QFQ: raw close halves on day 40, cum_factor doubles -> smooth TR!)
+    raw_gold = 4.0
+    cum_f = 1.0
+    for idx, dt in enumerate(trading_days):
+        if idx > 0:
+            raw_gold *= 1.0005
+            if idx == 40:
+                raw_gold /= 2.0
+                cum_f *= 2.0
+        bar_rows.append(("518880.SH", dt, "etf", round(raw_gold, 6), 4e9))
+        if idx in (0, 40):
+            conn.execute(
+                "INSERT INTO adjustment_factors (symbol, trade_date, adj_factor, cum_factor) VALUES (?, ?, ?, ?)",
+                ("518880.SH", dt, 1.0, cum_f),
+            )
+
+    # 513100.SH (Tier 3 raw close ONLY, contains -50% unadjusted split on day 60!)
+    raw_ndx = 5.0
+    for idx, dt in enumerate(trading_days):
+        if idx > 0:
+            raw_ndx *= 1.0004
+            if idx == 60:
+                raw_ndx *= 0.5
+        bar_rows.append(("513100.SH", dt, "etf", round(raw_ndx, 4), 1e9))
+
+    # 511990.SH (Tier 3 money-market flat price)
+    for dt in trading_days:
+        bar_rows.append(("511990.SH", dt, "etf", 100.0, 8e9))
+
+    conn.executemany(
+        "INSERT INTO bars_daily_raw (symbol, trade_date, asset_type, close, amount) VALUES (?, ?, ?, ?, ?)",
+        bar_rows,
+    )
+    conn.executemany(
+        "INSERT INTO fund_records_pit (symbol, business_date, record_type, unit_nav, acc_nav) VALUES (?, ?, ?, ?, ?)",
+        nav_rows,
+    )
+    conn.executemany(
+        "INSERT INTO bond_daily_raw (symbol, trade_date, close) VALUES (?, ?, ?)",
+        bond_rows,
+    )
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def test_etf_universe_listing_filters_presets_and_missing_lake(tmp_path, monkeypatch):
+    # Missing lake degrades gracefully with presets still available
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", "/dev/null/no-workdisk")
+    client = TestClient(create_app())
+    miss = client.get("/api/research/pit-cockpit/etf-universe")
+    assert miss.status_code == 200
+    miss_body = miss.json()
+    assert miss_body["available"] is False
+    assert miss_body["reason"] == "pit_lake_not_found"
+    assert "pit_allocation_default" in miss_body["presets"]
+    assert len(miss_body["gs_mapping_rules"]) >= 10
+
+    lake = tmp_path / "etf_lake"
+    _make_phase2_etf_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+
+    resp = client.get("/api/research/pit-cockpit/etf-universe?limit=50")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is True
+    # 589999.SH has no bars and must be excluded; CASH_CN + 6 ETFs with bars = 7 items
+    syms = [item["symbol"] for item in body["items"]]
+    assert "589999.SH" not in syms
+    assert syms[0] == "CASH_CN"
+    assert body["total"] == 7
+
+    by_sym = {item["symbol"]: item for item in body["items"]}
+    assert by_sym["CASH_CN"]["return_tier"] == "cash_1y"
+    assert by_sym["510300.SH"]["has_nav_tr"] is True
+    assert by_sym["510300.SH"]["return_tier"] == "nav_tr"
+    assert by_sym["513100.SH"]["return_tier"] == "raw_close"
+    assert "unadjusted_raw_price_only" in by_sym["513100.SH"]["warnings"]
+    assert "known_unadjusted_split" in by_sym["513100.SH"]["warnings"]
+    assert "money_market_off_price_yield" in by_sym["511990.SH"]["warnings"]
+
+    # Category & substring filter
+    cash_only = client.get("/api/research/pit-cockpit/etf-universe?category=cash").json()
+    assert {x["symbol"] for x in cash_only["items"]} == {"CASH_CN", "511990.SH"}
+    q_gold = client.get("/api/research/pit-cockpit/etf-universe?q=黄金").json()
+    assert [x["symbol"] for x in q_gold["items"]] == ["518880.SH"]
+
+
+def test_etf_backtest_3tier_tr_split_dividend_and_cash_cn(tmp_path, monkeypatch):
+    lake = tmp_path / "etf_lake"
+    _make_phase2_etf_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+    client = TestClient(create_app())
+
+    # 1. Tier 2 NAV TR (510300.SH with split + dividend + trailing stitch) + Tier 1 QFQ (518880.SH) + CASH_CN
+    resp = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "518880.SH", "weight_pct": 30.0},
+                {"symbol": "CASH_CN", "weight_pct": 20.0},
+            ],
+            "lookback": "MAX",
+            "rebalance_freq": "none",
+            "benchmark": "000300.SH",
+            "fee_bps": 0.0,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is True
+    assert body["trading_days"] > 450
+    assert len(body["curve"]) <= 400
+    assert body["metrics"]["max_drawdown_pct"] == 0.0  # all 3 series strictly monotonic positive!
+
+    contrib = {c["symbol"]: c for c in body["holding_contributions"]}
+    assert contrib["510300.SH"]["return_tier"] == "nav_tr"
+    assert contrib["518880.SH"]["return_tier"] == "adj_qfq"
+    assert contrib["CASH_CN"]["return_tier"] == "cash_1y"
+    # Verify exact multiplicative TR neutralized both the 1:2 split AND 5% dividend on 510300.SH!
+    expected_300 = round(((1.001 ** (body["trading_days"] - 1)) - 1.0) * 100.0, 2)
+    assert abs(contrib["510300.SH"]["total_return_pct"] - expected_300) < 0.5
+    # Verify Tier 1 QFQ neutralized the 1:2 split on 518880.SH!
+    expected_gold = round(((1.0005 ** (body["trading_days"] - 1)) - 1.0) * 100.0, 2)
+    assert abs(contrib["518880.SH"]["total_return_pct"] - expected_gold) < 0.2
+    assert contrib["CASH_CN"]["total_return_pct"] > 4.0
+
+    # 2. Tier 3 raw_close with unadjusted split must surface explicit warnings
+    raw_resp = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": [
+                {"symbol": "513100.SH", "weight_pct": 50.0},
+                {"symbol": "CASH_CN", "weight_pct": 50.0},
+            ],
+            "lookback": "MAX",
+            "rebalance_freq": "none",
+            "benchmark": "000300.SH",
+            "fee_bps": 0.0,
+        },
+    ).json()
+    assert raw_resp["available"] is True
+    assert "513100.SH:unadjusted_raw_price_only" in raw_resp["data_warnings"]
+    assert "513100.SH:suspected_unadjusted_split" in raw_resp["data_warnings"]
+
+
+def test_etf_backtest_inner_join_rebalance_fee_drag_60_40_and_stress_windows(tmp_path, monkeypatch):
+    lake = tmp_path / "etf_lake"
+    _make_phase2_etf_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+    client = TestClient(create_app())
+
+    common_holdings = [
+        {"symbol": "510300.SH", "weight_pct": 60.0},
+        {"symbol": "511260.SH", "weight_pct": 40.0},
+    ]
+    r_none = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": common_holdings,
+            "lookback": "MAX",
+            "rebalance_freq": "none",
+            "benchmark": "60_40_CN",
+            "fee_bps": 10.0,
+        },
+    ).json()
+    r_qtr = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": common_holdings,
+            "lookback": "MAX",
+            "rebalance_freq": "quarterly",
+            "benchmark": "60_40_CN",
+            "fee_bps": 10.0,
+        },
+    ).json()
+    r_mon = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": common_holdings,
+            "lookback": "MAX",
+            "rebalance_freq": "monthly",
+            "benchmark": "60_40_CN",
+            "fee_bps": 10.0,
+        },
+    ).json()
+
+    # Inner-join alignment: 511260.SH started 20 days later and dropped 1 interior day!
+    assert r_qtr["limiting_symbol"] == "511260.SH"
+    assert r_qtr["missing_dates_dropped"] == 1
+    assert r_none["metrics"]["total_turnover_pct"] == 0.0
+    assert r_none["metrics"]["total_fee_drag_pct"] == 0.0
+    assert r_qtr["metrics"]["total_turnover_pct"] > 0.0
+    assert r_mon["metrics"]["total_turnover_pct"] >= r_qtr["metrics"]["total_turnover_pct"]
+    assert r_mon["metrics"]["total_fee_drag_pct"] > 0.0
+    assert r_mon["metrics"]["benchmark_total_return_pct"] is not None
+    assert len(r_mon["annual_returns"]) == 3  # 2021, 2022, 2023
+
+    # Stress windows: 2015/2018/2020 unavailable before inception, 2022_drawdown evaluated!
+    sw_by_id = {w["window_id"]: w for w in r_qtr["stress_windows"]}
+    assert len(sw_by_id) == 6
+    assert sw_by_id["2015_crash"]["status"] == "unavailable_before_inception"
+    assert sw_by_id["2018_bear"]["status"] == "unavailable_before_inception"
+    assert sw_by_id["2018_bear"]["limiting_symbol"] == "511260.SH"
+    assert sw_by_id["2022_drawdown"]["status"] == "evaluated"
+    assert sw_by_id["2022_drawdown"]["portfolio_return_pct"] is not None
+
+
+def test_etf_backtest_validation_missing_lake_and_mode_ro(tmp_path, monkeypatch):
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", "/dev/null/no-workdisk")
+    client = TestClient(create_app())
+
+    # 1. Invalid payloads -> 422
+    invalid_payloads = [
+        {"holdings": [{"symbol": "510300.SH", "weight_pct": 100.0}]},  # < 2 holdings
+        {
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+            ]
+        },  # duplicate symbol
+        {
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "511260.SH", "weight_pct": 30.0},
+            ]
+        },  # weights sum != 100
+        {
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "511260.SH", "weight_pct": 50.0},
+            ],
+            "start_date": "2023-05-01",
+            "end_date": "2023-01-01",
+        },  # start >= end
+        {
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "511260.SH", "weight_pct": 50.0},
+            ],
+            "unexpected_field": 1,
+        },  # extra forbidden
+    ]
+    for bad in invalid_payloads:
+        assert client.post("/api/research/pit-cockpit/etf-backtest", json=bad).status_code == 422
+
+    # 2. Missing lake -> 200 available=False (no X-Research-User-Action required for read-only sim)
+    ok_payload = {
+        "holdings": [
+            {"symbol": "510300.SH", "weight_pct": 60.0},
+            {"symbol": "511260.SH", "weight_pct": 40.0},
+        ],
+        "lookback": "MAX",
+    }
+    miss = client.post("/api/research/pit-cockpit/etf-backtest", json=ok_payload)
+    assert miss.status_code == 200
+    assert miss.json()["available"] is False
+    assert miss.json()["reason"] == "pit_lake_not_found"
+
+    # 3. mode=ro enforced on both new Phase 2 endpoints
+    lake = tmp_path / "ro_etf_lake"
+    _make_phase2_etf_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+
+    connect_calls: list[tuple[str, dict[str, Any]]] = []
+    real_connect = sqlite3.connect
+
+    def spy_connect(database, *args, **kwargs):
+        connect_calls.append((str(database), dict(kwargs)))
+        return real_connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(routes_mod.sqlite3, "connect", spy_connect)
+
+    assert client.get("/api/research/pit-cockpit/etf-universe").status_code == 200
+    assert client.post("/api/research/pit-cockpit/etf-backtest", json=ok_payload).status_code == 200
+    assert len(connect_calls) >= 2
+    for target, kwargs in connect_calls:
+        assert "mode=ro" in target
+        assert kwargs.get("uri") is True
