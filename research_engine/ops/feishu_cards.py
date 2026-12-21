@@ -1786,7 +1786,7 @@ def _render_personal_risk_events(events: list[dict[str, Any]] | None) -> list[di
     if not evs:
         return [
             _md(
-                "<font color='grey'>扫雷</font>  <font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+                "<font color='grey'>扫雷</font>  <font color='blue'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
             )
         ]
     lines = ["<font color='grey'>扫雷</font>"]
@@ -2080,7 +2080,7 @@ def _render_portfolio_compact_or_alert(
     elif min_cush is not None and min_cush < 3.0:
         cush_txt = f"<font color='orange'>{min_cush:+.1f}%</font>"
     elif min_cush is not None:
-        cush_txt = f"<font color='green'>{min_cush:+.1f}%</font>"
+        cush_txt = f"<font color='blue'>{min_cush:+.1f}%</font>"
     else:
         cush_txt = "<font color='grey'>未设</font>"
 
@@ -3943,10 +3943,10 @@ def build_journal_list_card(
             )
         )
         return _card_shell(
-            title="RWB 实时持仓与止损安全垫",
+            title="RWB 持仓风控 · 空仓",
             subtitle="当前空仓（安全 100%）",
             template="red" if is_degraded else "blue",
-            tags=[("空仓安全", "green")] + ([("数据降级", "red")] if is_degraded else []),
+            tags=[("空仓安全", "blue")] + ([("数据降级", "red")] if is_degraded else []),
             elements=elements,
         )
 
@@ -3978,8 +3978,8 @@ def build_journal_list_card(
         status_hero, status_sub, status_clr = "临近预警", f"{max(alert_cnt, 1)}只临近", "orange"
     else:
         header_tpl = "blue"
-        header_tag = ("安全运行", "green")
-        status_hero, status_sub, status_clr = "全绿安全", f"{len(open_positions)}只·0预警", "green"
+        header_tag = ("安全运行", "blue")
+        status_hero, status_sub, status_clr = "运行安全", f"{len(open_positions)}只·0预警", "blue"
 
     pnl_pct = _f(summary.get("portfolio_pnl_pct"))
     if pnl_pct is None:
@@ -4008,7 +4008,7 @@ def build_journal_list_card(
     elif min_cush is not None and min_cush < 6.0:
         cush_lbl, cush_clr = "留有缓冲", "blue"
     elif min_cush is not None:
-        cush_lbl, cush_clr = "安全充裕", "green"
+        cush_lbl, cush_clr = "安全充裕", "blue"
     else:
         cush_lbl, cush_clr = "未设止损", "grey"
     cush_hero_txt = f"{min_cush:+.1f}%" if min_cush is not None else "未设"
@@ -4026,7 +4026,7 @@ def build_journal_list_card(
     kpi_cells = [
         f"<font color='grey'>组合盈亏</font>\n{_kpi_hero(pnl_hero_txt, pnl_clr)}\n{pnl_sub}",
         f"<font color='grey'>安全垫距</font>\n{_kpi_hero(cush_hero_txt, cush_clr)}\n<font color='{cush_clr}'>{cush_lbl}</font>",
-        f"<font color='grey'>权益上限</font>\n{_kpi_hero(cap_hero_txt, 'blue')}\n<font color='blue'>{mandate_lbl}</font>",
+        f"<font color='grey'>权益上限</font>\n**{cap_hero_txt}**\n<font color='grey'>{mandate_lbl}</font>",
         f"<font color='grey'>风控状态</font>\n{_kpi_hero(status_hero, status_clr)}\n<font color='{status_clr}'>{status_sub}</font>",
     ]
     elements = [
@@ -4085,7 +4085,7 @@ def build_journal_list_card(
         elif cush_v is not None and cush_v < 3.0:
             cush_top = f"<font color='orange'>**{cush_v:+.1f}% 临近**</font>"
         elif cush_v is not None:
-            cush_top = f"<font color='green'>**{cush_v:+.1f}% 安全**</font>"
+            cush_top = f"<font color='blue'>**{cush_v:+.1f}% 安全**</font>"
         else:
             cush_top = "<font color='grey'>未设止损</font>"
         cush_cell = (
@@ -4207,7 +4207,7 @@ def build_journal_list_card(
         ev_line = f"<font color='orange'>留意</font> 未来7日有 {len(risk_events)} 条持仓相关事件，盘后复核"
     else:
         ev_line = (
-            "<font color='green'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
+            "<font color='blue'>正常</font> <font color='grey'>无解禁 / 高质押 / 业绩下修</font>"
         )
 
     risk_box_lines = [

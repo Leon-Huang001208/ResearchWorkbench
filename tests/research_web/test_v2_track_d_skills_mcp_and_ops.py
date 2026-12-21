@@ -2236,12 +2236,12 @@ def test_live_portfolio_card_v6_mobile_polish_and_playbook():
         "组合盈亏",
         "<font color='green'>**-1.7%**</font>",
         "安全垫距",
-        "<font color='green'>**+6.8%**</font>",
+        "<font color='blue'>**+6.8%**</font>",
         "安全充裕",
         "权益上限",
-        "<font color='blue'>**37%**</font>",
+        "**37%**",
         "风控状态",
-        "<font color='green'>**全绿安全**</font>",
+        "<font color='blue'>**运行安全**</font>",
     ):
         assert tok in kpi_txt
     assert "●" not in kpi_txt and "沪深300" not in kpi_txt
