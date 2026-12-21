@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "unchanged",
-  "summary": "Deliver Strategy Workspace Phase 2 (4th Strategy seat ETF Portfolio Simulation #/simulation/etf, Macro-to-ETF handoff, legacy engineering JSON simulator archived at #/simulation/etf-legacy, pure-stdlib read-only PIT endpoints GET /etf-universe and POST /etf-backtest); root README unchanged.",
-  "reason": "Feature iteration inside existing Research Web runtime, pure-stdlib SQLite mode=ro boundary, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
+  "disposition": "updated",
+  "summary": "在导航和工作台概览中加入 FinGPT，注明 AlphaDesk 编排、可选 DSH 和 DataHub 取数。",
+  "reason": "FinGPT 成为搜索下方首个工作区。外部编排器、安装入口和主服务端口保持不变。"
 }

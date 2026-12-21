@@ -5,12 +5,14 @@ import json
 import os
 import time
 
+import httpx
+
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import admission
 
 from . import qa_model
 from .client import RuntimeFailure
-from .datahub.security import atomic_json, directory, read_file
+from .datahub.security import atomic_json, directory, read_file, write_new
 from .projection import project
 from .qa_attachments import with_turn_images
 from .qa_bridge import run_worker
@@ -44,6 +46,7 @@ def retired(service, row):
     return (
         enabled(service)
         and row["mode"] == "fingpt"
+        and not row.get("fingpt_terminal")
         and not row.get("data_only")
         and not row.get("mcp_data_grant_id")
         and row.get("research_mode") != "specialist"
@@ -99,7 +102,9 @@ class QuestionExecution:
         events.append({"seq": len(events) + 1, "event": event, "data": data})
 
     def check_admission(self, sid):
-        if not enabled(self.service):
+        if not enabled(self.service) and not (
+            self.store.session(sid).get("fingpt_terminal") and not self.service.service_only
+        ):
             raise RuntimeFailure("AI 问答尚未启用", "qa_disabled")
         ledger = self.ledger(sid)
         if len(self.tasks) >= 2:
@@ -150,12 +155,49 @@ class QuestionExecution:
         turn = TurnTools(self.service, sid, receipt, attachment_ids)
         status, code = "failed", None
 
+        documents = {}
+        plan = []
+        finished = set()
+
         async def event(name, data):
             nonlocal last_save
             if name in {"_cot", "question", "task_end"} or (
                 name == "update" and data.get("id") == "sub_question_cot"
             ):
                 return
+            if "desk_question" in receipt and name == "update":
+                action = data.get("id")
+                content = data.get("content")
+                if action == "plans":
+                    plan[:] = content
+                elif action == "work_note":
+                    finished.add(data["sub_id"])
+                    documents[data["sub_id"]] = content["body"]
+                elif action == "file_op":
+                    if content["name"] == "todo.md":
+                        body = "\n".join(
+                            f"- [{'x' if task['id'] in finished else ' '}] {task['question']}"
+                            for task in plan
+                        )
+                        name_on_disk = f"todo-{len(finished)}.md"
+                    elif content["name"] == "最终报告.md":
+                        body = "".join(answer)
+                        name_on_disk = "最终报告.md"
+                    else:
+                        body = documents.get(data["sub_id"], "")
+                        name_on_disk = f"研究笔记-{int(data['sub_id'])}.md"
+                    if not body.strip():
+                        return
+                    try:
+                        task_id = receipt["delivery"]["task_id"]
+                        with directory(
+                            self.store.directory(sid), (".control", "FinGPT-" + task_id), create=True, private=True
+                        ) as folder:
+                            write_new(folder, name_on_disk, body.encode("utf-8"))
+                        data = {**data, "content": {**content, "name": name_on_disk}}
+                    except (StoreError, OSError):
+                        log.warning("fingpt_artifact_not_saved")
+                        return
             if name == "update" and data.get("id") == "_qa_retract":
                 answer.clear()
             if name == "_qa" and isinstance(data.get("content"), str):
@@ -169,20 +211,39 @@ class QuestionExecution:
             now = time.monotonic()
             if len(json.dumps(ledger["events"][-1], ensure_ascii=False).encode()) > 300000:
                 raise ValueError("qa_event_limit")
-            if now - last_save >= 0.5:
+            if name in {"tool_call", "tool_call_result", "step_start", "update"}:
+                self.service.notify()
+            if now - last_save >= 0.35:
                 self.persist(sid, ledger)
                 last_save = now
                 self.service.notify()
 
         try:
-            request["tools"] = turn.schemas()
+            if "desk_question" in receipt:
+                from .fingpt_skills import configure_desk
+
+                await configure_desk(turn, request, event)
+            else:
+                request["tools"] = turn.schemas()
             with admission():
                 async with qa_model.model_client() as client:
 
                     async def model(params, emit):
                         if images:
                             params = with_turn_images(params, images)
-                        result = await qa_model.stream_model(client, connection, params, emit)
+                        try:
+                            result = await qa_model.stream_model(client, connection, params, emit)
+                        except httpx.HTTPError as exc:
+                            # Only independent planning, note and review calls may fail softly.
+                            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                            auxiliary = params.get("phase") in {"planning", "note", "outline", "review"}
+                            transient = isinstance(exc, httpx.TransportError) or status_code in {
+                                408, 429, 500, 502, 503, 504
+                            }
+                            if not (transient and auxiliary and "desk_question" in receipt):
+                                raise
+                            log.warning("fingpt_auxiliary_model_unavailable", phase=params["phase"])
+                            return {"content": "", "toolCalls": [], "unavailable": True}
                         if (
                             receipt.get("qa_capability_inputs")
                             and "qa_dispatched_capabilities" not in receipt
@@ -191,7 +252,16 @@ class QuestionExecution:
                             self.store.save()
                         return result
 
-                    await run_worker(request, {"model": model, "tool": turn.call}, event)
+                    async def tool(params, emit):
+                        try:
+                            return await turn.call(params, emit)
+                        except (TimeoutError, ValueError, TypeError, OSError, StoreError) as exc:
+                            if "desk_question" not in receipt:
+                                raise
+                            log.warning("fingpt_tool_unavailable", error_type=type(exc).__name__)
+                            return {"errorCode": "timeout" if isinstance(exc, TimeoutError) else "qa_tool_rejected"}
+
+                    await run_worker(request, {"model": model, "tool": tool}, event)
             if not "".join(answer).strip():
                 raise ValueError("qa_empty_answer")
             status = "completed"
@@ -205,6 +275,19 @@ class QuestionExecution:
         except Exception as exc:  # noqa: BLE001 - background task boundary
             code = "qa_execution_failed"
             log.warning("research_qa_turn_failed", session_id=sid, error_type=type(exc).__name__)
+            if "desk_question" in receipt:
+                reason = getattr(exc, "code", None)
+                if isinstance(exc, StoreError):
+                    self.add(ledger, "error", {"message": str(exc)[:300]})
+                elif isinstance(exc, httpx.HTTPStatusError):
+                    status_code = exc.response.status_code
+                    self.add(ledger, "error", {"message": f"模型服务返回 HTTP {status_code}，本轮未成稿。已保留完成的检索和笔记。"})
+                elif isinstance(exc, httpx.TransportError):
+                    self.add(ledger, "error", {"message": "模型服务连接中断，本轮未成稿。已保留完成的检索和笔记。"})
+                elif reason == "qa_worker_unavailable":
+                    self.add(ledger, "error", {"message": "问答执行器尚未就绪，请检查运行环境。"})
+                else:
+                    self.add(ledger, "error", {"message": "本轮未完成，已保留资料和进度。可在当前会话重新提问。"})
         try:
             if status == "completed":
                 ledger["messages"].append({"role": "assistant", "content": "".join(answer)})
@@ -314,6 +397,7 @@ class QuestionExecution:
             "can_cancel": status == "running",
             "can_recheck_stop": False,
             "qa_events": ledger["events"],
+            "capability": receipt.get("capability"),
             "messages": [
                 {"id": f"qa-message-{index}", "role": message["role"], "text": message["content"]}
                 for index, message in enumerate(ledger["messages"])

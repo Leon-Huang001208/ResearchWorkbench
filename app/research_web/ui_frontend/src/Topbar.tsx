@@ -340,6 +340,8 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
+  { id: 'fingpt-history', label: '历史研究', group: 'FinGPT', href: '#/history?mode=fingpt', icon: 'history', keywords: '恢复 回收站 研究 记录' },
+  { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
   { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },
@@ -756,6 +758,17 @@ export function Topbar({
               <p className="rwb-cmdk-status">结果可能不完整，请缩小关键词。</p>
             ) : null}
 
+            {trimmedQuery ? (
+              <div className="rwb-cmdk-group">
+                <button type="button" role="option" className="rwb-cmdk-item" data-global-result="fingpt"
+                  data-global-result-key="fingpt:question" data-ask-fingpt="">
+                  <span className="rwb-cmdk-item-icon"><ShellIcon name="chat" /></span>
+                  <span className="rwb-cmdk-item-main"><strong>向 FinGPT 提问</strong>
+                    <span className="rwb-cmdk-item-desc">{searchQuery}</span>
+                  </span>
+                </button>
+              </div>
+            ) : null}
             {visibleRecent.length > 0 ? (
               <div className="rwb-cmdk-group">
                 <div className="rwb-cmdk-group-title">最近访问</div>
@@ -914,7 +927,7 @@ export function Topbar({
               </div>
             ) : null}
 
-            {!hasAnyResults && !searchResults.pending && !searchResults.error ? (
+            {!trimmedQuery && !hasAnyResults && !searchResults.pending && !searchResults.error ? (
               <div className="rwb-cmdk-empty">
                 <p className="rwb-cmdk-empty-text">
                   {searchResults.emptyText || '未找到匹配的页面、会话或能力'}

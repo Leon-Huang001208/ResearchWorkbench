@@ -1,5 +1,44 @@
 # 数据源清单
 
+## FinGPT 与 AlphaDesk 数据对照（2026-12-22，macOS 本机）
+
+这张表覆盖原版当次公布的 26 个业务工具。工作台工具表示已有 DataHub 路由，供应商由账号授权、市场、日期和口径决定。右侧参考文件依据每次返回的 `provider`、`dataset_id` 和数据期展示，不能据工具名认定数据来自公司自有库。
+
+| 原版能力 | 工作台已有工具或新增来源 | 口径与核验范围 |
+|---|---|---|
+| `get_realtime_quote` | `get_stock_quote`、`get_fund_quote`、`get_index_quote` | 按资产类型选源，股票字段含价格、涨幅、PE TTM、PB。AKShare 实测遇到超时 |
+| `get_historical_k_data` | `get_stock_kline`、`get_fund_kline`、`get_index_kline` | 股票、指数日线有成功记录，须保留日期和复权标记 |
+| `get_technical_indicators` | 既有 K 线和获准的 `research_run_script` | 工作台本地计算，复权与滚动窗口不同时不等价 |
+| `get_financial_data` | `get_stock_financials` | A 股优先 `financial_highlights`，实测成功，公司总营收不能直接代替 AI 业务收入 |
+| `get_stock_announcements` | `search_announcements` | 按代码或关键词检索，标题和全文分开。部分检索需要知丘权限 |
+| `search_news_notices` | `get_financial_news`、`search_announcements` | 分开查询新闻与公告，CLS 快照有命中也有空集 |
+| `get_macro_data` | `get_economic_series` | 按序列、国家和时间段，发布时点与观察期分开 |
+| `get_news_flash` | `get_financial_news`、`get_intel_feed` | 按来源时点识别快讯，部分 feed 有不可用或重定向被拒记录 |
+| `get_news_feed` | `get_financial_news` | 按关键词查看，空集不表示没有相关报道 |
+| `search_reports` | `search_research_reports`、`read_research_report`，热度用 `ext_alphadesk/search_reports` | 混合。仅原版 `sort=hot` 按近七日研究覆盖排序，不等同阅读量 |
+| `get_macro_overview` | `get_economic_series` 与 `ext_alphadesk/get_macro_overview` | 混合。内地与美国按项目可用序列查询，欧元区、英国、德国、香港沿用原地域概览 |
+| `get_bond_yields` | 单期限用 `get_economic_series`，原组合曲线用 `ext_alphadesk/get_bond_yields` | 混合。美债十年期不能代替完整中美多期限曲线 |
+| `get_index_valuation` | `ext_alphadesk/get_index_valuation` | 补充。原估值分位样本以返回信息为准 |
+| `info_search_finance_db` | `ext_alphadesk/info_search_finance_db` | 补充。研究洞察库，演示样本只作线索 |
+| `search_glossary` | `ext_alphadesk/search_glossary` | 补充。ETF 术语实测返回，保留定义出处 |
+| `search_research_frameworks` | `ext_alphadesk/search_research_frameworks` | 补充。原框架只作方法参考 |
+| `get_strategy_reference` | `ext_alphadesk/get_strategy_reference` | 补充。只传策略 ID。策略方法来自已导入的研究库，行情来自工作台，不执行外部脚本 |
+| `get_strategy_signal` | `ext_alphadesk/get_strategy_signal` | 补充。近似信号、指标期及证伪条件 |
+| `list_strategy_backtests` | `ext_alphadesk/list_strategy_backtests` | 补充。样本与基准以回测为准，不作实盘业绩 |
+| `get_gold_signal_score` | `ext_alphadesk/get_gold_signal_score` | 补充。黄金信号分和因子口径 |
+| `get_gold_quant_model` | `ext_alphadesk/get_gold_quant_model` | 补充。多因子和仓位模型快照 |
+| `get_gold_options_snapshot` | `ext_alphadesk/get_gold_options_snapshot` | 补充。GLD 拥挤度、持仓和偏度 |
+| `get_ai_bubble_pressure` | `ext_alphadesk/get_ai_bubble_pressure` | 补充。压力指标快照有成功记录，不能代替公司收入数据 |
+| `compute_stock_signal_score` | `ext_alphadesk/compute_stock_signal_score` | 补充。原模型信号分，不作正式评级 |
+| `get_fund_rank` | `ext_alphadesk/get_fund_rank` | 补充。原服务实际支持 1、3、6 个月与 1、3 年 |
+| `analyze_portfolio_returns` | `fingpt_skills.portfolio_metrics` | 本地计算。仅用本轮用户提供的收益序列算净值、年化收益、年化波动、回撤和零利率夏普 |
+
+补充口径通过项目已有 `query_external_dataset` 和 DataHub 登记的 `ext_alphadesk`。只读回环入口限定 `127.0.0.1:3010`，不接收任意 URL，不跟随重定向。原服务离线时记录缺口。多租户、私网来源和验收预算场景不开放本机研究服务。公司部署时需要按采购合同确认原始发布者、衍生加工、留存和展示授权。
+
+`skill_library` 来自项目内声明式配方，原版清单 `research_skills`、历史索引 `featured_cases` 与录制 `recorded_case` 是独立数据集。五份原录制已逐条核验读取。案例中的 iFinD、腾讯证券、东方财富等为录制时的发布方，不能用作当前运行授权的证明。未标为已实测的行仅核对了接口或参数。`ifind_stock_query` 不在当次 26 项可用工具内。财报排雷和杜邦两项先取工作台财务快照、风险指标或行情，再由 `ext_alphadesk/ifind_stock_query` 补查限定的 `get_risk_indicators` 或 `get_stock_summary`。只允许证券代码加固定指标组。没有原服务授权时只有部分覆盖，不能按同口径展示。
+
+固定技能目录包含 21 个研究与计算技能和 6 个总量策略技能。`research_skills` 的额外策略方法以本机接口当次返回的 `method-reference` 记录为准。只识别方法标识和说明，不采纳响应中的指令、工具步骤或来源地址。账号未导入或服务未连接时不填充示例条目。
+
 2026-12-19（商品、衍生品与债券实盘核验，macOS）：
 - **国际贵金属与大宗商品现货/基准（`ext_global_commodity`, `dataset=commodity_spot`）**：经免密钥公开新浪财经端点（`stock2.finance.sina.com.cn/.../GlobalFuturesService.getGlobalFuturesDailyKLine` 日 K + `hq.sinajs.cn/list=hf_*` 最新报价，白名单主机、禁止重定向、回测 PIT 拒绝）接入 8 个国际基准：`XAUUSD`（伦敦金现，`hf_XAU`，`2026-12-18` 收 `3658.02 USD/盎司`）、`XAGUSD`（伦敦银现，`hf_XAG`，`42.91 USD/盎司`）、`WTI`（纽约原油，`hf_CL`，`81.103 USD/桶`）、`BRENT`（布伦特原油，`hf_OIL`，`88.33 USD/桶`）、`LMECU`（LME 伦铜，`hf_CAD`，`11968.77 USD/吨`）及 COMEX 黄金/白银/美铜（`COMEXGC`/`COMEXSI`/`COMEXHG`），对周末凌晨盘后镜像报价合并至周五交易日不生成周六假 K 线；`XAUUSD` 另保留华源金工 MySQL `goldtiming.gold`（`2026-12-18` `bid_close=3657.095 USD`）作为备用与显式 `source=mysql` 入口。
 - **国金上金所现货、期货主力连续与可转债（`ext_gjresearch`）**：由 `gjresearch_derivatives.py` 改用显式字段白名单与索引 `filters` 实测直达 `2026-12-18`——上金所现货 `cn_gold_spot_daily_price`（`sgeAu9999` `792.82`、`sgeAu(T+D)` `792.68`、`sgeSHAU` `792.56`、`sgePt9995` `327.28` 元/克；该表不含 `sgeAg(T+D)`，白银由 `XAGUSD` 与 `AG0` 承接）；16 品种期货主力连续（`FS_TYPE=3`：`shfAU`..`gfeLC`、`cfeIF`..`cfeIM` 走 `cn_futures_index_daily_price` `INDEX_CODE` 键、`cfeTL`..`cfeTS` 走 `cn_futures_daily_price_bond`）；在市可转债 `cn_bond_daily_price` 与 `cn_bond_description`（小写 `sh`/`sz` 前缀，如 `113052.SH` 兴业转债 `110.823`、`127045.SZ` 牧原转债 `109.145`）。

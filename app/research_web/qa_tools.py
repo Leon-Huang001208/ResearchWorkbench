@@ -418,6 +418,10 @@ class TurnTools:
             raise TypeError("qa_tool_arguments_invalid")
         call_id = "qa:" + self.receipt["delivery"]["task_id"] + ":" + str(self.calls)
         try:
+            if name in self.query_names and "desk_question" in self.receipt:
+                params = args["parameters"] if set(args) == {"parameters"} else args
+                async with asyncio.timeout(12):
+                    return await self.query(name, params, call_id)
             if name in self.query_names and set(args) == {"parameters"}:
                 return await self.query(name, args["parameters"], call_id)
             if name == "list_research_sources" and not args and self.sources_allowed:
@@ -514,6 +518,10 @@ class TurnTools:
                     UTC
                 )
         if name in TASKS:
+            if "desk_question" in self.receipt:
+                from .fingpt_skills import normalize_inputs
+
+                args = normalize_inputs(name, args, self.contract)
             try:
                 call_id, query = business_query(name, {**args, "request_id": call_id})
             except ValueError as exc:
@@ -522,7 +530,13 @@ class TurnTools:
                 query = query.model_copy(update={"as_of": as_of})
         else:
             query = BusinessQuery(capability=capability, parameters=args, as_of=as_of)
-        manifest = await self.service.datahub.query(self.sid, call_id, query)
+        if "desk_question" in self.receipt and name == "get_stock_quote" and query.as_of is None:
+            # Match DataHub.execute_tool for current quotes. Keep historical cutoffs intact.
+            manifest = await self.service.datahub.query(
+                self.sid, call_id, query, _bypass_local_store=True
+            )
+        else:
+            manifest = await self.service.datahub.query(self.sid, call_id, query)
         did = manifest["dataset_id"]
         rows = self.service.datahub.rows(self.sid, did, limit=20)
         sample = []
@@ -546,9 +560,13 @@ class TurnTools:
             existing.update({row["id"]: row for row in evidence_index([], [], [activity])})
             session["web_search_sources"] = list(existing.values())[-300:]
             self.store.save()
-        if not manifest.get("data_success"):
+        desk = "desk_question" in self.receipt
+        if not manifest.get("data_success") or (desk and not rows["items"]):
+            unavailable = {"status": "unavailable", "dataset_id": did}
+            if desk and manifest.get("status") == "empty":
+                unavailable["code"] = "data_empty"
             return {
-                "data": {"status": "unavailable", "dataset_id": did},
+                "data": unavailable,
                 "sources": [],
                 "warnings": ["数据源未通过当前研究口径核验"],
             }
@@ -559,7 +577,38 @@ class TurnTools:
             "as_of": manifest.get("as_of"),
             "sha256": manifest.get("manifest_sha256"),
         }
+        if desk and query.source == "ext_alphadesk" and rows["items"]:
+            # A method may include a long source document. Keep the snapshot intact,
+            # clip the model excerpt, and show the original publisher on the right.
+            first = rows["items"][0]
+            if isinstance(first, dict) and isinstance(first.get("sources"), list):
+                providers = [row for row in first["sources"] if isinstance(row, dict)]
+                if providers:
+                    publication = providers[0]
+                    source["title"] = publication.get("title") or source["title"]
+                    source["provider"] = publication.get("provider") or source["provider"]
+                    source["as_of"] = publication.get("asof") or source.get("as_of")
+                    source["url"] = publication.get("url")
+                if not sample and isinstance(first.get("data"), dict):
+                    data = first["data"]
+                    if isinstance(data.get("method"), str):
+                        sample = [{"method": data["method"][:6000], "truncated": True,
+                                   "execution": "method-reference", "nativeExecution": False}]
+        if desk and not sample:
+            log.warning("fingpt_data_no_usable_rows")
+            return {"data": {"status": "unavailable", "code": "data_row_too_large"}, "sources": []}
         self.record_source(source)
+        if desk:
+            return {
+                "data": {
+                    "status": manifest["status"],
+                    "items": sample,
+                    "as_of": manifest.get("as_of"),
+                    "total": rows["total"],
+                    "limitations": manifest.get("limitations", [])[:3],
+                },
+                "sources": [_source(source)],
+            }
         return {
             "data": {
                 "status": manifest["status"],

@@ -474,6 +474,7 @@ export function workspaceNoticesModel({ error = '', visibleErrors = [], success 
 }
 
 export function fingptWorkspaceModel({
+  terminal = undefined,
   page = 'fingpt',
   accountNamespace = 'single-user',
   route = {},
@@ -754,6 +755,7 @@ export function fingptWorkspaceModel({
     accountNamespace: safeText(accountNamespace || 'single-user'),
     routeHash: safeText(route?.raw || ''),
     title: pageTitle,
+    terminal,
     subtitle: safeText(state.sessionSubtitle || ''),
     notices,
     sessionId,

@@ -13,6 +13,7 @@ if (new Set(primaryGlyphs).size !== primaryGlyphs.length || primaryGlyphs.some(n
 }
 
 export function moduleKey(route = {}) {
+  if (['qa', 'specialist'].includes(route.page)) return 'fingpt';
   if (route.page === 'skills' && route.capabilityView === 'plans') return 'skills';
   if (route.page === 'aihot') return 'intel';
   if (route.page === 'operations' || route.page === 'progress') return 'settings';
@@ -21,6 +22,7 @@ export function moduleKey(route = {}) {
 }
 export function moduleTitle(route) {
   const key = moduleKey(route);
+  if (key === 'fingpt') return 'FinGPT';
   return [...PRIMARY_NAVIGATION, ...QA_NAVIGATION].find(item => item.page === key)?.title || ({progress:'研发进展',settings:'设置',operations:'运行与用量',account:'账号',history:'研究历史'})[key] || '导航';
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, StateView, StatusBanner, type Tone } from './components';
 import { ShellIcon } from './icons';
+import { FinGPTTerminal } from './FinGPTTerminal';
 import type {
   FinGPTApprovalItem,
   FinGPTArtifactItem,
@@ -786,6 +787,19 @@ function ApprovalList({
 }
 
 export function FinGPTWorkspace(props: FinGPTWorkspaceProps) {
+  if (!props.terminal) return <ConversationWorkspace {...props} />;
+  return (
+    <FinGPTTerminal key={props.accountNamespace} {...props} terminal={props.terminal}>
+      <ApprovalList approvals={props.approvals} disabled={Boolean(props.busy)} onApprovalAction={props.onApprovalAction} />
+      {props.pendingQuestionnaire ? (
+        <QuestionnaireCard questionnaire={props.pendingQuestionnaire} sessionId={props.sessionId}
+          disabled={Boolean(props.busy)} onSubmit={props.onSubmitQuestionnaire} />
+      ) : null}
+    </FinGPTTerminal>
+  );
+}
+
+function ConversationWorkspace(props: FinGPTWorkspaceProps) {
   const {
     page,
     accountNamespace,

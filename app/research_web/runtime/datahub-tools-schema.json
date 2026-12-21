@@ -4898,7 +4898,7 @@
     "query_external_dataset": {
       "domain": "analytics_data",
       "capability": "external_data",
-      "description": "受控调用已配置外部数据源（道乐、国金金工、金融数据 MCP、知丘原生 31 项数据集）的通用逃生舱。",
+      "description": "受控调用道乐、国金金工、金融数据 MCP、知丘及本机 AlphaDesk 独有研究数据。用 catalog 查询数据集。",
       "business_fields": [
         "source",
         "dataset",
@@ -4918,6 +4918,7 @@
               "ext_daole",
               "ext_gjresearch",
               "ext_finance_mcp",
+              "ext_alphadesk",
               "zhiqiu_reports",
               "zhiqiu_wechat",
               "zhiqiu_transcript"

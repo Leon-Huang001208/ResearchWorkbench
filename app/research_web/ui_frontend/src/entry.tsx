@@ -5,6 +5,7 @@ import './styles/workspace-polish.css';
 import './styles/pit-cockpit.css';
 import './styles/strategy-workspace.css';
 import './styles/logic-os.css';
+import './styles/fingpt-terminal.css';
 
 export { createWorkbench } from './workbench';
 export type { WorkbenchProps } from './workbench';

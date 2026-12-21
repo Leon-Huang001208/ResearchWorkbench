@@ -25,6 +25,30 @@ const COMMON_SHORTCUTS: PageGuideShortcut[] = [
 ];
 
 export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
+  'fingpt-terminal': {
+    id: 'fingpt-terminal',
+    module: 'FinGPT',
+    title: '新建研究',
+    tagline: '通过 DataHub 查找证据，查看检索过程和引用原件。',
+    modules: [
+      { name: '快速问答', summary: '以两轮检索为上限，优先给出结论和来源。' },
+      { name: '研究模式', summary: '拆分问题，汇总研究笔记和写作计划，形成报告。' },
+      { name: 'Agent 模式', summary: '跟踪各子任务、证据和缺口，复核后撰写完整报告。' },
+    ],
+    steps: [
+      '输入问题，用技能选择原有分析方法，或在工具中指定要查询的数据。',
+      '点击正文引用可定位右栏证据。工作笔记按研究任务分组。',
+      '在新建研究的设置里可以选用 DSH。已创建的会话继续使用原有引擎。',
+    ],
+  },
+  'fingpt-history': {
+    id: 'fingpt-history',
+    module: 'FinGPT',
+    title: '历史研究',
+    tagline: '从历史记录打开已有会话，查看已保存的研究过程。',
+    modules: [{ name: '历史与回收站', summary: '搜索研究标题，切换到已删除记录可以恢复会话。' }],
+    steps: ['选择研究标题回到对应会话。', '从回收站恢复时会保留原有引擎和资料范围。'],
+  },
   'market-dashboard': {
     id: 'market-dashboard',
     module: '市场',
@@ -595,6 +619,8 @@ export function resolvePageGuide(
   const tab = (params.get('tab') || '').toLowerCase();
   const asset = (params.get('asset') || '').trim();
 
+  if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
+  if (path === 'history' && params.get('mode') === 'fingpt') return PAGE_GUIDE_CATALOG['fingpt-history'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
     if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];

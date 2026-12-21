@@ -113,6 +113,8 @@ UPLOAD_EXTENSIONS = {
 
 
 class NewSession(BaseModel):
+    fingpt_terminal: bool = Field(default=False, strict=True)
+    fingpt_engine: Literal["dsh", "alphadesk"] | None = None
     mode: Literal["fingpt", "claw"] = "fingpt"
     research_depth: Literal["instant", "deep"] = "instant"
     research_mode: Literal["quick", "deep", "agent", "specialist"] | None = None
@@ -135,7 +137,14 @@ class TabbitTabRef(BaseModel):
     instance_id: str = Field(pattern=r"^[A-F0-9]{16}$")
 
 
+class DeskSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,120}$")
+    arguments: dict[str, object] = Field(default_factory=dict, max_length=12)
+
+
 class Prompt(BaseModel):
+    desk_skill: DeskSelection | None = None
     knowledge_scope_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     dossier_handoff_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     text: str = Field(min_length=1, max_length=100000)
@@ -1235,6 +1244,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             research_depth=body.research_depth,
             research_mode=body.research_mode,
             source_scope=body.source_scope,
+            **({"fingpt_terminal": True} if body.fingpt_terminal else {}),
+            **({"fingpt_engine": body.fingpt_engine} if body.fingpt_engine else {}),
         )
 
     @app.post("/api/research/sessions/search")
@@ -1304,6 +1315,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             capability_version=body.capability_version,
             tool_ids=body.tool_ids,
             method_ids=body.method_ids,
+            **({"desk_skill": body.desk_skill.model_dump()} if body.desk_skill else {}),
             tabbit_tabs=[item.model_dump() for item in body.tabbit_tabs],
             tabbit_live_confirmed=body.tabbit_live_confirmed,
             research_mode=body.research_mode,
@@ -1396,24 +1408,34 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             changed = asyncio.Event()
             service.listeners.add(changed)
             previous = None
+            from .fingpt_live import observe
+
             try:
-                while not await request.is_disconnected():
-                    changed.clear()
-                    try:
-                        detail = await service.detail(sid)
-                        payload = json.dumps(detail, ensure_ascii=False)
-                        if payload != previous:
-                            yield f"event: snapshot\ndata: {payload}\n\n"
-                            previous = payload
-                    except RuntimeFailure as exc:
-                        yield "event: runtime_error\ndata: " + json.dumps(
-                            {"message": str(exc)}, ensure_ascii=False
-                        ) + "\n\n"
-                    try:
-                        await asyncio.wait_for(changed.wait(), timeout=5)
-                        await asyncio.sleep(0.12)
-                    except TimeoutError:
-                        yield ": heartbeat\n\n"
+                async with observe(service, sid, changed) as live:
+                    while not await request.is_disconnected():
+                        changed.clear()
+                        try:
+                            detail = await service.detail(sid)
+                            live.overlay(detail)
+                            payload = json.dumps(detail, ensure_ascii=False)
+                            if payload != previous:
+                                yield f"event: snapshot\ndata: {payload}\n\n"
+                                previous = payload
+                        except StoreError as exc:
+                            log.warning("research_session_stream_unavailable", code=exc.code)
+                            yield "event: runtime_error\ndata: " + json.dumps(
+                                {"message": str(exc)}, ensure_ascii=False
+                            ) + "\n\n"
+                            break
+                        except RuntimeFailure as exc:
+                            yield "event: runtime_error\ndata: " + json.dumps(
+                                {"message": str(exc)}, ensure_ascii=False
+                            ) + "\n\n"
+                        try:
+                            await asyncio.wait_for(changed.wait(), timeout=5)
+                            await asyncio.sleep(0.12)
+                        except TimeoutError:
+                            yield ": heartbeat\n\n"
             finally:
                 service.listeners.discard(changed)
 

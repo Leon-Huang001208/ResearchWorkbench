@@ -10,7 +10,7 @@
 | Web 访问入口 | `http://127.0.0.1:8088`（私网网关 `127.0.0.1:8089` / `https://mac-mini.tail947973.ts.net`） | `http://127.0.0.1:18088`（默认回环；启用 `--private-origin` 时经 Tailscale Serve 暴露 `https://mac-mini.tail947973.ts.net:18088`） |
 | DSH Runtime | `http://127.0.0.1:3081` | `http://127.0.0.1:13081` |
 | 浏览器标题 | `Research Workbench · Research` | `Research Workbench · Research [DEV :18088]` |
-| 页面视觉角标 | 无 | 右下角非交互提示角标 `DEV PREVIEW :18088`（`pointer-events: none`） |
+| 页面视觉角标 | 无 | 无，预览端口显示在浏览器标签页 |
 | `/api/research/resident` | `enabled: true`、`revision` 指向当前发布提交 | `enabled: false`、`dev_preview: true`、`dev_ports: {"web": 18088, "runtime": 13081}`、`dev_home` |
 | `RESEARCH_HOME` | `/Users/leon/.research-workbench` | `/Users/leon/.research-workbench-dev`（`0700`） |
 | `RESEARCH_DATA_HOME` | `/Users/leon/.research-workbench/research-web` | `/Users/leon/.research-workbench-dev/research-web`（`0700`） |
@@ -26,7 +26,7 @@
 ### 区分双网页的三种直接方式
 
 1. **浏览器标签页标题**：开发预览版由纯 ASGI 包装器 `DevPreviewMiddleware` 动态改写为 `Research Workbench · Research [DEV :18088]`（保留 `Research Workbench · Research` 标识子串），正式版保持 `Research Workbench · Research`。
-2. **页面角标**：开发预览版在 `</body>` 前注入兼容现有 CSP（`script-src 'self'`、内联 `<style data-rwb-dev-badge>`）的右下角橙色非交互胶囊 `DEV PREVIEW :18088`，不拦截鼠标事件，也不影响正式版或静态文件。
+2. **页面显示** 开发版只在标签标题和服务状态中标识端口，不覆盖行情和快讯。
 3. **API 识别**：请求 `GET http://127.0.0.1:18088/api/research/resident` 会返回 `dev_preview: true`、`dev_ports` 与 `dev_home`；正式版 `http://127.0.0.1:8088/api/research/resident` 返回 `enabled: true` 与发布 `revision`。
 
 ---
@@ -73,7 +73,7 @@
 - 编译产物 `app/research_web/ui/shell-dist/` 与临时构建目录 `.shell-build-*/` 均已在 `.gitignore` 中忽略，不会污染 `git status`。
 - `DevPreviewMiddleware` 为纯 ASGI `(scope, receive, send)` 包装器，分两阶段运行：
   1. **Stage 1（私网传输与 Origin 转换，仅在启用 `private_origin` 时对全部 HTTP 请求生效）**：以 IPv6 方括号感知方式解析 `Host` 头（非法格式直接返回 `400 private_transport_denied`）；回环域名（`127.0.0.1`、`localhost`、`::1`、`testserver`）原样透传；目标 Tailnet 域名要求回环对端（`127.0.0.1` / `::1`）、`https` scheme 或 `X-Forwarded-Proto` 首段为 `https`（大小写不敏感）且与配置 authority 精确匹配，否则返回 `400 private_transport_denied`；若 `expected_port != 443` 且请求携带无端口 `Origin` 则返回 `403 origin_denied`；通过后将 `scope["scheme"]` 改写为 `"https"`、`Host` 改写为无端口 Tailnet 主机名、匹配端口的 `Origin` 改写为无端口 `base_private_origin`（其余外部 `Origin` 原样交由 `inner_app` 拒绝）。
-  2. **Stage 2（选择性响应增强）**：仅缓冲 `GET /`（注入 `[DEV :<port>]` 标题与 CSP 安全角标）、`GET /api/research/resident`（注入 `dev_preview: true`、`dev_ports`、`dev_home` 及配置时的 `dev_private_origin`）、`GET /api/research/runtime` 与 `POST /api/research/runtime/refresh`（配置 `private_origin` 时将 `web_access.origin` 还原为带端口的 `private_origin`），移除 `accept-encoding` 与 `pathsend` 扩展并重算 `content-length`、清理过期 `etag`；SSE 流、WebSocket、静态资源、上传下载与其他 API 完全透传，不引入缓冲阻塞。
+  2. **Stage 2（选择性响应增强）**：仅缓冲 `GET /`（注入 `[DEV :<port>]` 标题）、`GET /api/research/resident`（注入 `dev_preview: true`、`dev_ports`、`dev_home` 及配置时的 `dev_private_origin`）、`GET /api/research/runtime` 与 `POST /api/research/runtime/refresh`（配置 `private_origin` 时将 `web_access.origin` 还原为带端口的 `private_origin`），移除 `accept-encoding` 与 `pathsend` 扩展并重算 `content-length`、清理过期 `etag`；SSE 流、WebSocket、静态资源、上传下载与其他 API 完全透传，不引入缓冲阻塞。
 
 ---
 

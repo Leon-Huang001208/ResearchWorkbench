@@ -1,5 +1,6 @@
 /* Shared presentation metadata; routes and permissions remain authoritative. */
 export const PRIMARY_NAVIGATION = [
+  { page: 'fingpt', glyph: 'chat', title: '问答', name: 'FinGPT', href: '#/fingpt?view=ask' },
   { page: 'market', glyph: 'globe', title: '市场', href: '#/market' },
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },

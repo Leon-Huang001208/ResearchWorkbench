@@ -98,31 +98,49 @@ function modelResult(value) {
 
 const frames = readFrames();
 let nextCall = 0;
+// Route bounded simultaneous replies by the host request id, never by stream order.
+const pending = new Map();
+let receiving=false;
+let concurrent=false;
+async function receiveReplies() {
+  if(receiving)return;
+  receiving=true;
+  try {
+    while(pending.size) {
+      const {value:frame,done}=await frames.next();
+      const task=frame && pending.get(frame.id);
+      if(done || !task) throw new ProtocolError();
+      if(frame.type==='delta' && task.method==='model' && typeof frame.content==='string') {
+        task.size+=frame.content.length;
+        if(task.size>128_000) throw new ProtocolError();
+        task.onContent?.(frame.content);
+        continue;
+      }
+      if(frame.type==='result' && isObject(frame.result)) task.resolve(frame.result);
+      else if(frame.type==='error' && isObject(frame.error)) {
+        const code=frame.error.code;
+        task.reject(new HostError(typeof code==='string' && /^[a-z0-9_]{1,80}$/.test(code)?code:'qa_host_call_failed'));
+      } else throw new ProtocolError();
+      pending.delete(frame.id);
+    }
+  } catch(error) {
+    for (const task of pending.values()) task.reject(error);
+    pending.clear();
+  } finally {receiving=false;}
+}
 async function request(method, params, onContent) {
-  const id = ++nextCall;
-  writeFrame({ type: 'call', id, method, params });
-  let streamed = 0;
-  while (true) {
-    const { value: frame, done } = await frames.next();
-    if (done || frame.id !== id) throw new ProtocolError();
-    if (frame.type === 'delta' && method === 'model' && typeof frame.content === 'string') {
-      streamed += frame.content.length;
-      if (streamed > 128_000) throw new ProtocolError();
-      onContent?.(frame.content);
-      continue;
-    }
-    if (frame.type === 'result' && isObject(frame.result)) return frame.result;
-    if (frame.type === 'error' && isObject(frame.error)) {
-      throw new HostError(typeof frame.error.code === 'string' && /^[a-z0-9_]{1,80}$/.test(frame.error.code)
-        ? frame.error.code : 'qa_host_call_failed');
-    }
-    throw new ProtocolError();
-  }
+  if(pending.size>=(concurrent?12:1))throw new ProtocolError();
+  const id=++nextCall;
+  writeFrame({type:'call',id,method,params});
+  const result=new Promise((resolve,reject)=>pending.set(id,{resolve,reject,onContent,method,size:0}));
+  void receiveReplies();
+  return result;
 }
 
 try {
   const { value } = await frames.next();
   const start = startFrame(value);
+  concurrent=start.terminal===true;
   await runAgent({
     ...start,
     emit: (event, data) => writeFrame({ type: 'event', event, data }),

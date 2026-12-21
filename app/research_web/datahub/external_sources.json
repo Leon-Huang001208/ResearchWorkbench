@@ -3,6 +3,120 @@
   "inventoryDate": "2026-10-08",
   "sources": [
     {
+      "id": "alphadesk",
+      "name": "AlphaDesk 本机研究库",
+      "category": "研究方法与历史案例",
+      "purpose": "仅限本机独有的术语、研究洞察、策略指标、研报热度、基金排行和历史案例",
+      "status": "local_only",
+      "endpoints": [
+        {
+          "id": "search_glossary",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "search_research_frameworks",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "info_search_finance_db",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "ifind_stock_query",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_strategy_reference",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_strategy_signal",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "list_strategy_backtests",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_signal_score",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_quant_model",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_options_snapshot",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_ai_bubble_pressure",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "compute_stock_signal_score",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_fund_rank",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_index_valuation",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "search_reports",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_bond_yields",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_macro_overview",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "skill_library",
+          "url": "local://research-workbench/alphadesk-recipes",
+          "method": "GET"
+        },
+        {
+          "id": "research_skills",
+          "url": "http://127.0.0.1:3010/api/capabilities",
+          "method": "GET"
+        },
+        {
+          "id": "featured_cases",
+          "url": "http://127.0.0.1:3010/cases/index.json",
+          "method": "GET"
+        },
+        {
+          "id": "recorded_case",
+          "url": "http://127.0.0.1:3010/cases/{rec}.json",
+          "method": "GET"
+        }
+      ]
+    },
+    {
       "id": "morningstar",
       "name": "Morningstar / Sustainalytics",
       "category": "金融数据",

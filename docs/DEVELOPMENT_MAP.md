@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## FinGPT 新版问答
+
+页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
+
 ## 策略模块四席位重构 Phase 1A/2（2026-12-21）
 
 - 后端只读/加锁增强：`app/research_web/pit_cockpit_routes.py` Phase 1A 扩展 `/overview`、`/industries` 与 `/journal` 并新增 `/patterns`、`/vetoes`、`/veto-check`；Phase 2 新增纯只读 `GET /etf-universe`（`bars_daily_raw` + `fund_records_pit` + `bond_daily_raw` 虚拟 `CASH_CN`）与 `POST /etf-backtest`（三层复权总回报、严格内连接对齐、再平衡/费率拖累与 6 大危机压力测试）；配套 `tests/research_web/test_strategy_workspace_v2.py` 已登记至 `select_ci_pytest_shard.py`（`327 → 328`）、`ci_scope.py` 与 `ci_pytest_weights.json`。

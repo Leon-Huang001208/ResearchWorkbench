@@ -136,6 +136,8 @@ function expectedGuideIdForHref(href) {
   const params = new URLSearchParams(rawQuery);
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
+  if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
+  if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';
   if (p === 'market') {
     if (view === 'ranking') return 'market-ranking';
     if (view === 'sectors') return 'market-sectors';

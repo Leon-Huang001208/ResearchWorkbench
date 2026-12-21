@@ -20,6 +20,11 @@ export function parseRoute(hash = '') {
     page,
     sessionId: ['fingpt', 'qa', 'specialist', 'claw'].includes(page) ? params.get('session') : null,
   };
+  if (page === 'fingpt' && params.get('view') === 'ask') route.terminal = true;
+  if (page === 'fingpt' && !route.sessionId && params.has('symbol')) {
+    const symbol = cleanAsset(params.get('symbol'));
+    if (symbol) { route.terminal = true; route.symbol = symbol; }
+  }
   if (page === 'progress') {
     route.progressTab = sectionSegment === 'changelog' ? 'changelog' : 'overview';
     route.progressInvalid = Boolean(extraSegments.length || (sectionSegment && sectionSegment !== 'changelog'));
@@ -248,7 +253,9 @@ export async function prepareClawExampleDraft(controller, prompt, { navigate, cu
   return true;
 }
 
-export const sessionHash = (session) => `#/${researchSessionPage(session)}?session=${segment(session.id)}`;
+export const sessionHash = (session) =>
+  '#/' + researchSessionPage(session) + '?session=' + segment(session.id) +
+  (session.fingpt_terminal ? '&view=ask' : '');
 export const isRunning = (status) => ['running', 'queued', 'pending', 'waiting', 'waiting_approval', 'awaiting_approval', 'waiting_input', 'busy', 'cancelling'].includes(status);
 
 export function reconcileSessionSummary(sessions, detail) {
@@ -723,12 +730,12 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
   };
 }
 
-export function createController({ api, draftStorage, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
+export function createController({ api, draftStorage, onExpiredTerminal, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
   const state = { route: { page: 'fingpt', sessionId: null }, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
   const listeners = new Set(); const drafts = new Map(); const pending = new Map(); const createdDraftOrigins = new Map(); const sendingSessions = new Set();
   let generation = 0; let snapshotRevision = 0; let closeStream = () => {}; let hasOpened = false;
   const emit = () => listeners.forEach((listener) => listener(state));
-  const draftKey = () => state.route.sessionId || `new:${state.route.page}`;
+  const draftKey = () => state.route.sessionId || (state.route.terminal ? 'new:fingpt-terminal' : `new:${state.route.page}`);
   const researchMode = (value, depth) => ['quick', 'deep', 'agent', 'specialist'].includes(value) ? value : depth === 'deep' ? 'deep' : 'quick';
   const validResearchAsOf = value => value === '' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000-') && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
   const draftState = () => ({ draft: state.draft, dossierHandoff: state.dossierHandoff, attachments: state.attachments, tabbitTabs: state.tabbitTabs, skillId: state.skillId, capability: state.capability, toolIds: state.toolIds, methodIds: state.methodIds, sourceScope: state.sourceScope, researchDepth: state.researchDepth, researchMode: state.researchMode, researchAsOf: state.researchAsOf, specialistBudget: { ...state.specialistBudget }, expectedFormats: state.expectedFormats });
@@ -845,16 +852,34 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
   function snapshot(data) {
     if (!data || data.id !== state.route.sessionId || !Array.isArray(data.messages)) throw new Error('会话响应格式异常，请刷新重试。');
     state.detail = data; snapshotRevision++;
+    if (data.fingpt_terminal) {
+      state.sourceScope = [...data.source_scope];
+      state.tabbitTabs = [];
+    }
     if (data.scenario_context) {
       state.sourceScope = [...data.source_scope];
       state.researchAsOf = data.scenario_context.scenario.inputs.as_of;
     }
   }
+  function recoverExpiredTerminal(error) {
+    if (!state.route.terminal || !state.route.sessionId || ![404,410].includes(error?.status) || !onExpiredTerminal || !accountCurrent()) return false;
+    const text = state.draft;
+    logger('fingpt_terminal_session_expired', { status:error.status });
+    onExpiredTerminal();
+    // Only carry unsent text, never files or authority from the deleted thread.
+    void open(parseRoute('#/fingpt?view=ask'));
+    if (text && !state.draft.includes(text)) {
+      state.draft = [state.draft, text].filter(Boolean).join('\n\n');
+      saveDraft();
+    }
+    emit();
+    return true;
+  }
   async function refresh() {
     const ticket = generation; const revision = snapshotRevision; const id = state.route.sessionId;
     if (!id) return;
     try { const data = await api.detail(id); if (ticket === generation && revision === snapshotRevision) { snapshot(data); state.streamError = ''; emit(); } }
-    catch (error) { if (ticket === generation) { fail(error); emit(); } }
+    catch (error) { if (ticket === generation && !recoverExpiredTerminal(error)) { fail(error); emit(); } }
   }
   async function open(route) {
     if (!accountCurrent()) return;
@@ -862,6 +887,11 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
     state.route = route; state.detail = null; state.error = ''; state.streamError = ''; state.loading = Boolean(route.sessionId); state.busy = false; state.stopping = false;
     const savedDraft = readDraft(draftKey());
     Object.assign(state, { sourceScope: ["datahub", "web", "uploads"], researchDepth: "instant", researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), dossierHandoff: null, expectedFormats: null, capability: null, toolIds: [], methodIds: [], tabbitTabs: [] }, savedDraft || { draft: '', attachments: [], tabbitTabs: [], skillId: '', methodIds: [] });
+    if (route.terminal && !route.sessionId) {
+      state.sourceScope = ['datahub', 'uploads'];
+      state.tabbitTabs = [];
+      if (route.symbol && !state.draft.trim()) state.draft = '研究 ' + route.symbol + ' 的行情、估值和最新披露。';
+    }
     if (route.page === 'specialist') { state.researchMode = 'specialist'; state.researchDepth = 'deep'; }
     emit();
     if (!route.sessionId) return;
@@ -876,13 +906,17 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (data.mode === 'fingpt' && !Object.hasOwn(savedDraft || {}, 'researchAsOf') && data.research_quality?.as_of && validResearchAsOf(data.research_quality.as_of)) state.researchAsOf = data.research_quality.as_of;
       if (api.events) closeStream = api.events(route.sessionId, {
         snapshot: (next) => { if (ticket === generation) { try { snapshot(next); state.streamError = ''; emit(); } catch (error) { fail(error); emit(); } } },
-        error: (message) => { if (ticket === generation) { state.streamError = message; emit(); } },
+        error: (message) => {
+          if (ticket !== generation) return;
+          state.streamError = message; emit();
+          if (route.terminal) void refresh();
+        },
         open: async () => { if (ticket === generation) await refresh(); },
       });
-    } catch (error) { if (ticket === generation) fail(error); }
+    } catch (error) { if (ticket === generation && !recoverExpiredTerminal(error)) fail(error); }
     finally { if (ticket === generation) { state.loading = false; emit(); } }
   }
-  async function send() {
+  async function send(deskSkill) {
     if (!accountCurrent()) return;
     if (state.busy || state.stopping || !state.detail || !state.draft.trim()) return;
     const id = state.detail.id; const ticket = generation; const text = state.draft;
@@ -898,6 +932,10 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
     } else body = { text: text.trim(), ...(state.capability ? { capability_id: state.capability.id, capability_version: state.capability.version } : state.skillId ? { skill_id: state.skillId } : {}), ...(state.toolIds.length ? { tool_ids: [...state.toolIds] } : {}), ...(state.methodIds.length ? { method_ids: [...state.methodIds] } : {}), ...(state.expectedFormats !== null ? { expected_formats: [...state.expectedFormats] } : {}), ...(state.attachments.length ? { attachment_ids: state.attachments.map((file) => file.id) } : {}), ...(state.tabbitTabs.length ? { tabbit_tabs: state.tabbitTabs.map(({ tab_id, instance_id }) => ({ tab_id, instance_id })), tabbit_live_confirmed: true } : {}) };
     if (!execution && state.detail.mode === 'fingpt') {
       body.research_mode = state.researchMode;
+      if (deskSkill && state.detail.fingpt_terminal && state.detail.execution_engine==='alphadesk') body.desk_skill = deskSkill;
+      if (state.detail.fingpt_terminal && state.expectedFormats === null && state.researchMode === 'quick' && state.capability) {
+        if (!/(?:生成|交付|导出|制作|写一|下载|报告|文件|文档|word|excel|pdf|ppt)/i.test(body.text)) body.expected_formats = [];
+      }
       if (state.researchMode === 'specialist') {
         const error = specialistBudgetError(state.specialistBudget);
         if (error) { logger('specialist_budget_rejected'); fail(new Error(error)); emit(); return; }
@@ -1038,13 +1076,14 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       state.tabbitTabs = [...state.tabbitTabs, structuredClone(item)]; saveDraft(); emit();
     },
     removeTabbit: (tabId) => { state.tabbitTabs = state.tabbitTabs.filter((item) => item.tab_id !== Number(tabId)); saveDraft(); emit(); },
-    create: async (mode, workspaceId, projectId) => {
+    create: async (mode, workspaceId, projectId, engine) => {
       if (!accountCurrent()) return null;
       if (mode === 'fingpt' && state.researchMode === 'specialist' && specialistBudgetError(state.specialistBudget)) { fail(new Error(specialistBudgetError(state.specialistBudget))); emit(); return null; }
       const ticket = generation;
       const previousDraft = { ...draftState(), attachments: [] };
       const origin = !state.route.sessionId ? {key:draftKey(),draft:previousDraft.draft} : null;
-      const result = await action(() => api.create({ mode, research_depth: state.researchDepth, ...(mode === 'fingpt' ? { research_mode: state.researchMode } : {}), source_scope: state.sourceScope, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(projectId ? { project_id: projectId } : {}) }), { refreshAfter: false });
+      const terminal = mode === 'fingpt' && state.route.terminal === true;
+      const result = await action(() => api.create({ mode, ...(terminal ? { fingpt_terminal: true, fingpt_engine: engine || "alphadesk", ...(state.draft.trim() ? {title: Array.from(state.draft.trim().replace(/\s+/g,' ')).slice(0,55).join('')} : {}) } : {}), research_depth: state.researchDepth, ...(mode === 'fingpt' ? { research_mode: state.researchMode } : {}), source_scope: state.sourceScope, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(projectId ? { project_id: projectId } : {}) }), { refreshAfter: false });
       if (!accountCurrent()) return null;
       if (ticket !== generation) return null;
       if (result?.id) { putDraft(result.id, previousDraft); if (origin) { createdDraftOrigins.set(result.id,origin); putDraft(origin.key, previousDraft); } onNavigate(sessionHash(result)); }

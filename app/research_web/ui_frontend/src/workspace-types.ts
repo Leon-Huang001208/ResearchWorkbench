@@ -203,6 +203,7 @@ export interface FinGPTRecipeCard {
 }
 
 export interface FinGPTWorkspaceProps {
+  terminal?: import('./FinGPTTerminal').TerminalModel;
   page: 'fingpt' | 'qa' | 'specialist' | 'claw';
   accountNamespace: string;
   routeHash?: string;

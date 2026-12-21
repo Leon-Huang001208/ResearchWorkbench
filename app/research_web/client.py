@@ -569,6 +569,16 @@ class DSHClient:
             if envelope is not None:
                 yield envelope
 
+    async def follow_answer(self, sid: str) -> AsyncIterator[dict]:
+        """Follow the same authenticated, owned session as the history reader."""
+        request = {
+            "address": {"kind": "session", "sessionId": sid},
+            "maxMessages": 100,
+            "assistantStream": True,
+        }
+        async for item in self._stream("session/follow", {"request": request}):
+            yield item
+
     async def _history_opening(self, address: dict, max_messages: int) -> dict:
         if max_messages < 1 or max_messages > 1000:
             raise RuntimeFailure("DSH 历史读取数量无效", "protocol_error")

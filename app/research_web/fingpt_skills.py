@@ -1,0 +1,337 @@
+"""Translate declarative AlphaDesk research skills to session-authorized Workbench tools."""
+
+import asyncio
+import json
+import math
+import re
+from datetime import date, timedelta
+from statistics import mean, stdev
+
+from core.observability import get_logger
+
+from .datahub.providers_alphadesk import _FIELDS, strategy_recipe
+from .datahub.task_contracts import TASKS, dsh_schema_document
+from .qa_acceptance import acceptance_enabled
+from .store import StoreError
+
+log = get_logger(__name__)
+TOOLS = (
+    "get_stock_financials", "get_stock_quote", "get_stock_kline", "get_stock_profile",
+    "get_stock_risk_metrics", "get_stock_consensus", "get_index_kline", "get_index_quote",
+    "get_financial_news", "search_announcements", "search_research_reports",
+    "get_industry_chain_metrics", "get_economic_series", "get_bond_market_data",
+    "query_external_dataset", "search_assets", "get_fund_detail", "get_fund_quote",
+    "get_stock_flow_margin", "get_global_fund_flows", "get_commodity_spot",
+    "get_macro_allocation_signals", "get_industry_classification", "get_option_chain",
+)
+ARG_NAMES = {"query", "country", "codes", "code", "focus", "period", "type", "returns", "periods"}
+
+
+def _asset(value):
+    value = str(value).upper().strip()
+    if re.fullmatch(r"\d{6}", value):
+        suffix = "SH" if value[0] in "569" else "BJ" if value[0] in "48" else "SZ"
+        return value + "." + suffix
+    return value
+
+
+def resolved_asset(rows, name):
+    matches = set()
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("name", "")).strip() != name.strip():
+            continue
+        code = _asset(row.get("asset_id") or row.get("asset") or row.get("code") or "")
+        if re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", code):
+            matches.add(code)
+    if len(matches) != 1:
+        raise StoreError("证券名称未能唯一匹配，请在技能里填写证券代码", "desk_asset_ambiguous", 422)
+    return matches.pop()
+
+
+async def resolve_symbols(turn, args, event):
+    # A name is never sent to a data provider as a guessed exchange code.
+    symbols = [args["code"]] if "code" in args else args.get("codes", [])
+    names = list(dict.fromkeys(s.strip() for s in symbols if re.search(r"[\u4e00-\u9fff]", s)))
+    if not names:
+        return args
+    if "search_assets" not in turn.query_names:
+        raise StoreError("本轮未选用证券检索，请填写证券代码", "desk_asset_unavailable", 422)
+    resolved = {}
+    for index, name in enumerate(names):
+        call_id = f"resolve-{index}"
+        params = {"query": name, "market": "CN", "limit": 8}
+        common = {"tool_name": "search_assets", "tool_call_id": call_id}
+        await event("tool_call", {**common, "args": params, "group": "基础数据库"})
+        try:
+            response = await turn.call({"name": "search_assets", "arguments": params}, None)
+            resolved[name] = resolved_asset(response["data"].get("items", []), name)
+        except (StoreError, TimeoutError, TypeError, KeyError, ValueError, OSError) as exc:
+            await event("tool_call_result", {**common, "ok": False, "code": "desk_asset_ambiguous"})
+            log.warning("fingpt_symbol_unresolved")
+            raise StoreError("证券名称未能唯一匹配，请在技能里填写证券代码", "desk_asset_ambiguous", 422) from exc
+        await event("tool_call_result", {**common, "ok": True, "summary": resolved[name]})
+    codes = [resolved.get(s.strip(), s) for s in symbols]
+    return {**args, **({"code": codes[0]} if "code" in args else {"codes": codes})}
+
+
+def _bind(value, args, item=None):
+    if value == "$item":
+        return item
+    if isinstance(value, str) and value.startswith("$params."):
+        return args.get(value[8:])
+    if isinstance(value, list):
+        return [_bind(v, args, item) for v in value]
+    if isinstance(value, dict):
+        return {k: _bind(v, args, item) for k, v in value.items()}
+    return value
+
+
+def skill_arguments(skill, question, arguments):
+    schema = skill.get("inputSchema") or {}
+    fields = schema.get("properties") or {}
+    if set(arguments) - set(fields) or set(fields) - ARG_NAMES:
+        raise StoreError("技能参数名称不匹配", "desk_inputs_invalid", 422)
+    result = {}
+    for key, spec in fields.items():
+        value = arguments.get(key)
+        if value is None and key in {"query", "focus"}:
+            value = question[: min(500, int(spec.get("maxLength", 500)))]
+        if value is None and key not in {"code", "codes", "returns"}:
+            value = spec.get("default")
+        if value is None and key not in schema.get("required", []):
+            continue
+        if key in {"returns", "codes"}:
+            if not isinstance(value, list) or not (
+                int(spec.get("minItems", 1)) <= len(value) <= (10000 if key == "returns" else min(6, int(spec.get("maxItems",6))))
+            ):
+                raise StoreError("请核对输入列表的长度", "desk_inputs_invalid", 422)
+            if key == "returns":
+                if len(value)<2 or not all(type(x) in (float,int) and -1 < x <= 100 for x in value):
+                    raise StoreError("请填写有效的收益率序列", "desk_inputs_invalid", 422)
+            elif not all(isinstance(x,str) and x and len(x)<=80 for x in value):
+                raise StoreError("请填写有效的标的", "desk_inputs_invalid", 422)
+        elif key == "periods":
+            if type(value) is not int or not 1 <= value <= 366:
+                raise StoreError("年化期数超出范围", "desk_inputs_invalid", 422)
+        elif (
+            not isinstance(value, str)
+            or len(value)>min(500,int(spec.get("maxLength",500)))
+            or (key in schema.get("required", []) and not value.strip())
+            or (spec.get("enum") and value not in spec["enum"])
+        ):
+            raise StoreError("请检查技能必需参数与取值", "desk_inputs_invalid", 422)
+        result[key]=value
+    return result
+
+
+def portfolio_metrics(values, periods=252):
+    equity = peak = 1.0
+    drawdown = 0.0
+    for value in values:
+        equity *= 1 + value
+        peak = max(equity,peak)
+        drawdown = min(drawdown, equity/peak-1)
+    vol = stdev(values)*math.sqrt(periods)
+    metrics = {
+        "observations":len(values), "totalReturn":equity-1,
+        "annualizedReturn":equity**(periods/len(values))-1,
+        "annualizedVolatility":vol, "maxDrawdown":drawdown,
+        "sharpeZeroRiskFree":mean(values)*periods/vol if vol else None,
+    }
+    if not all(v is None or math.isfinite(v) for v in metrics.values()):
+        raise ValueError("invalid_portfolio_range")
+    return metrics
+
+
+def normalize_inputs(name, inputs, contract=None):
+    """Translate only unambiguous business identities, never provider permissions."""
+    values=dict(inputs)
+    until=date.fromisoformat((contract or {}).get("as_of") or date.today().isoformat())
+    if name.startswith("get_stock_") or name=="search_announcements":
+        if values.get("asset"):
+            values["asset"]=_asset(values["asset"])
+        if isinstance(values.get("assets"),list):
+            values["assets"]=[_asset(x) for x in values["assets"]]
+    if name in {"get_economic_series","get_stock_kline","get_index_kline"} and (
+        values.get("view","history")=="history" and not values.get("beginDate")
+    ):
+        values.setdefault("end_date",str(until))
+        values.setdefault("start_date",str(until-timedelta(days=365 if name=="get_economic_series" else 90)))
+    if name=="get_stock_financials" and re.fullmatch(r"\d{6}\.(SH|SZ)",values.get("asset") or ""):
+        if values.get("dataset","summary")=="summary" and not values.get("statements"):
+            values["dataset"]="financial_highlights"
+        if values.get("dataset")=="financial_highlights":
+            values.pop("period",None)
+            values.pop("periods",None)
+    if name=="get_stock_quote" and isinstance(values.get("fields"),list):
+        values["fields"]=[{"pe":"pe_ttm","change":"change_pct","last":"price"}.get(x,x) for x in values["fields"]]
+    return values
+
+
+def translate(tool, params, today):
+    """A missing entitlement is a gap, never permission to query an unregistered host."""
+    if tool == "get_realtime_quote":
+        codes = [_asset(c) for c in params["codes"]]
+        if all(code.startswith(("51","15")) for code in codes):
+            return [("get_fund_quote", {"code":c.split(".")[0]}) for c in codes]
+        return [("get_stock_quote", {"assets":codes,"fields":["price","change_pct","pe_ttm","pb"]})]
+    if tool == "get_financial_data":
+        return [("get_stock_financials", {"asset":_asset(params["code"]),"dataset":"financial_highlights"})]
+    if tool == "get_stock_announcements":
+        return [("search_announcements", {"asset":_asset(params["code"]),"limit":20})]
+    if tool == "ifind_stock_query":
+        code = _asset(params.get("code") or "")
+        if not re.fullmatch(r"[0-9]{6}\.(?:SH|SZ|BJ)", code):
+            raise StoreError("此技能需要 A 股代码", "desk_inputs_invalid", 422)
+        tool_name = params.get("tool")
+        terms = {
+            "get_risk_indicators": "财务风险 应收账款 存货 商誉 质押 现金流",
+            "get_stock_summary": "最新估值 ROE 净利率 资产周转率 权益乘数",
+        }
+        if tool_name not in terms:
+            raise StoreError("该指标组未登记", "desk_inputs_invalid", 422)
+        result = []
+        if tool_name == "get_risk_indicators":
+            result.append(("get_stock_risk_metrics", {"asset": code}))
+        # The other recipe already requests financial_highlights. Do not repeat it.
+        result.append(("query_external_dataset", {
+            "source": "ext_alphadesk", "dataset": "ifind_stock_query",
+            "arguments_json": {"tool": tool_name, "query": code + " " + terms[tool_name]},
+        }))
+        return result
+    if tool == "get_news_feed":
+        return [("get_financial_news", {"query":str(params.get("query") or "")[:256],"limit":min(20,params.get("limit",10))})]
+    if tool == "search_reports" and params.get("sort")!="hot":
+        return [("search_research_reports",{"query":str(params.get("query") or "")[:256],"limit":10})]
+    if tool == "get_macro_overview" and params.get("country","cn") in {"cn","us"}:
+        names = ["cn_pmi","cn_cpi","cn_m2"] if params.get("country","cn")=="cn" else ["us_cpi","us_unrate","us_dff"]
+        return [("get_economic_series",{"series":n,"start_date":str(today-timedelta(days=366)),"end_date":str(today)}) for n in names]
+    if tool == "get_strategy_reference":
+        # The original method requires just the identifier. Keep the user's question
+        # in the model context instead of forwarding it to the library.
+        params = {"id": params["id"]}
+    if tool in _FIELDS and tool not in {"research_skills","featured_cases","recorded_case"}:
+        return [("query_external_dataset",{"source":"ext_alphadesk","dataset":tool,"arguments_json":params})]
+    raise StoreError("本技能包含尚未接入的数据集", "desk_dataset_missing", 409)
+
+
+def prepare_skill(skill, args, today):
+    plan = []
+    calculation = None
+    for step in skill["steps"]:
+        values = args.get(step["forEach"]) if step.get("forEach") else [None]
+        if not isinstance(values,list) or len(values)>6:
+            raise StoreError("技能一次最多处理六个标的", "desk_inputs_invalid", 422)
+        for item in values:
+            params = _bind(step.get("arguments",{}),args,item)
+            if step["tool"]=="analyze_portfolio_returns":
+                calculation=portfolio_metrics(args["returns"],args.get("periods",252))
+                continue
+            if step["tool"]=="ifind_stock_query" and "code" in args:
+                params["code"]=args["code"]
+            for name, inputs in translate(step["tool"],params,today):
+                plan.append({"name":name, "arguments":inputs})
+                if len(plan)>12:
+                    raise StoreError("技能实际调用数超过上限", "desk_skill_limit", 422)
+    return plan,calculation
+
+
+async def catalog(hub, *, methods=False):
+    dataset = "research_skills" if methods else "skill_library"
+    result = await hub.query_system(
+        "intel", "query_external_dataset",
+        {"source": "ext_alphadesk", "dataset": dataset, "arguments_json": {}},
+    )
+    if not result.get("data_success"):
+        return []
+    rows = json.loads(hub.snapshots.read("intel", result["dataset_id"], "rows.json"))
+    if not methods:
+        return rows
+    return [bound for row in rows if isinstance(row, dict) and (bound := strategy_recipe(row))]
+
+
+def select_skill(items, question, requested):
+    if requested:
+        skill = next((s for s in items if s["id"]==requested["id"]),None)
+        if not skill:
+            raise StoreError("原技能未在 DataHub 目录中找到", "desk_skill_missing", 409)
+        return skill,skill_arguments(skill,question,requested.get("arguments",{}))
+    for skill in items:
+        field=skill.get("autoQueryField")
+        if not field or not any(t in question for t in skill.get("matchTerms",[])):
+            continue
+        value=question
+        for prefix in skill.get("stripPrefixes",[]):
+            value=value.removeprefix(prefix)
+        value=value.strip().rstrip("？?。")
+        if field=="code":
+            code=re.search(r"(?<!\d)\d{6}(?:\.(?:SH|SZ|BJ))?(?!\d)",value,re.I)
+            if not code:
+                continue
+            value=code[0]
+        if field=="country":
+            value="us" if "美国" in value else "cn"
+        try:
+            return skill,skill_arguments(skill,question,{field:value})
+        except StoreError:
+            continue
+    return None,{}
+
+
+async def configure_desk(turn, request, event):
+    receipt = turn.receipt
+    selection = receipt.get("desk_skill")
+    picked = list(receipt.get("qa_tool_scope",[]))
+    original = turn.schemas()
+    extras = [e for e in original if e["function"]["name"] not in TASKS]
+    request["terminal"]=True
+    request["tools"]=extras
+    if acceptance_enabled() or "datahub" not in turn.scope:
+        return
+    try:
+        async with asyncio.timeout(4):
+            methods = bool(selection and selection["id"].startswith("ext_"))
+            items = await catalog(turn.service.datahub, methods=methods)
+    except (TimeoutError, StoreError, OSError, ValueError):
+        log.warning("fingpt_skill_library_unavailable")
+        items=[]
+    if selection and not items:
+        raise StoreError("当前技能目录不可用，请检查 DataHub 中的 AlphaDesk 服务", "desk_skill_unavailable", 409)
+    chosen, args = select_skill(items,request["question"],selection)
+    if chosen:
+        args = await resolve_symbols(turn, args, event)
+        try:
+            today=date.fromisoformat((turn.contract or {}).get("as_of") or date.today().isoformat())
+            plan, metrics = prepare_skill(chosen,args,today)
+        except (ValueError,KeyError,TypeError,OverflowError) as exc:
+            raise StoreError("技能参数与原始定义不一致", "desk_inputs_invalid", 422) from exc
+        request["recipe"] = {
+            "id":chosen["id"], "name":chosen["name"], "plan":plan,
+            "instructions":str(chosen.get("instructions",""))[:3000],
+            "calculation":metrics,
+        }
+        picked = [p["name"] for p in plan]+picked
+    # This is discovery only. TurnTools enforces the effective authorization again.
+    if turn.approved is None:
+        candidates = list(dict.fromkeys([*picked,*TOOLS]))
+    else:
+        candidates = list(turn.query_names)
+    if len(request["tools"]) + len(set(candidates) & set(turn.query_names)) > 32:
+        candidates = candidates[: 32-len(request["tools"])]
+    for name in candidates:
+        if name not in turn.query_names or name not in TASKS:
+            continue
+        task = TASKS[name]
+        schema=dsh_schema_document(task.schema)
+        schema["properties"] = {
+            key: value for key, value in schema["properties"].items()
+            if key in task.schema.model_fields and key != "request_id"
+        }
+        schema["required"]=[k for k in schema.get("required",[]) if k!="request_id"]
+        desc = task.description
+        if name=="query_external_dataset":
+            desc += " AlphaDesk 数据使用 source=ext_alphadesk。可用数据集为 " + "、".join(
+                k for k in _FIELDS if k not in {"research_skills","featured_cases","recorded_case"}
+            ) + "。业务参数放入 arguments_json。"
+        request["tools"].append({"type":"function","function":{"name":name,"description":desc,"parameters":schema}})
+    log.info("fingpt_desk_catalog_prepared",tool_count=len(request["tools"]))

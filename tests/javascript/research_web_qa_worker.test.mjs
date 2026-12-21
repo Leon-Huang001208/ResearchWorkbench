@@ -316,3 +316,36 @@ test('tool events distinguish repeated provider IDs in different rounds', async 
   assert.equal(new Set(ids).size, 2);
   assert.deepEqual(resultEvents.map(frame => frame.data.tool_call_id), ids);
 });
+
+test('FinGPT collects the other notes and discloses a failed subtask before drafting', async t=>{
+  const {received,code}=await run(t,{...ask('agent'),terminal:true},(frame,send)=>{
+    assert.equal(frame.method,'model');
+    const {phase,messages}=frame.params;
+    if(phase==='planning')return model(send,frame,JSON.stringify({sub_questions:['行业','业绩','风险'].map(question=>({question}))}));
+    if(phase==='note'){
+      if(messages.some(m=>m.content.includes('当前子问题：业绩')))return result(send,frame,{unavailable:true,content:'',toolCalls:[]});
+      return model(send,frame,'核对其他子任务。');
+    }
+    if(phase==='review')return result(send,frame,{unavailable:true,content:'',toolCalls:[]});
+    assert.match(JSON.stringify(messages),/未形成完整笔记/);
+    assert.match(JSON.stringify(messages),/未经完整复核/);
+    assert.match(JSON.stringify(messages),/核对其他子任务/);
+    model(send,frame,'结论和未完成的事项。');
+  });
+  assert.equal(code,0);
+  assert.ok(received.some(frame=>frame.data?.id==='phase_gap' && frame.data?.sub_id===2));
+  assert.equal(received.filter(frame=>frame.data?.id==='sub_question_done').length,3);
+  assert.equal(received.filter(frame=>frame.event==='_qa').map(frame=>frame.data.content).join(''),'结论和未完成的事项。');
+});
+
+test('FinGPT replaces a clarification-only draft with a bounded answer, without another search',async t=>{
+  let calls=0;
+  const {received,code}=await run(t,{...ask('quick',[schema('read_data')]),terminal:true},(frame,send)=>{
+    if(calls++===0)return model(send,frame,'请提供您的研究范围。');
+    assert.equal(frame.params.tools,undefined);
+    assert.match(frame.params.messages.at(-1).content,/禁止反问/);
+    model(send,frame,'本轮证据有限，暂时无法核实规模。');
+  });
+  assert.equal(code,0);assert.equal(calls,2);
+  assert.equal(received.filter(f=>f.event==='_qa').map(f=>f.data.content).join(''),'本轮证据有限，暂时无法核实规模。');
+});

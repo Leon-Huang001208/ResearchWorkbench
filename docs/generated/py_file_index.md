@@ -4577,7 +4577,7 @@ Classes:
   - methods: _reject, close
 - `DSHClient`
   - Translate the stable Workbench call surface to slash-namespaced Typert RPC.
-  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, plugin_json, respond, _stream, _event_envelope, frames, _history_opening, history
+  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, plugin_json, respond, _stream, _event_envelope, frames, follow_answer, _history_opening, history
 
 Functions:
 - `_default_auth_path`
@@ -5065,6 +5065,7 @@ Module docstring:
 
 Imports:
 - `json`
+- `os`
 - `pathlib`
 - `re`
 - `typing`
@@ -5076,6 +5077,8 @@ Functions:
 - `readable_endpoints`
 - `inventory_rows`
 - `source_label`
+- `local_research_allowed`
+  - The loopback research library belongs only to an isolated local host.
 - `catalog_entries`
 
 
@@ -5486,6 +5489,38 @@ Functions:
 - `invoke_public`
 - `fetch`
 - `probe`
+
+
+## `app/research_web/datahub/providers_alphadesk.py`
+
+Module docstring:
+> Read-only, bounded AlphaDesk datasets with no user-selected upstream URL.
+
+Imports:
+- `asyncio`
+- `contracts`
+- `core.observability`
+- `external_sources`
+- `httpx`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `request_for`
+- `_text`
+- `_sources`
+- `_public_args`
+  - Never forward arbitrary nested request bodies, credentials or free-form tool output.
+- `_replay`
+  - Project whitelisted user-visible events in original order, including tied timestamps.
+- `strategy_recipe`
+  - Only the method ID/labels cross this boundary. The two calls are owned here.
+- `project`
+- `fetch`
 
 
 ## `app/research_web/datahub/providers_analytics.py`
@@ -8737,6 +8772,30 @@ Classes:
   - methods: __init__, adapter, load_stock_bars, load_macro_series, load_market_regime, load_lhb
 
 
+## `app/research_web/fingpt_live.py`
+
+Module docstring:
+> Per-view display projection for the pinned DSH session/follow transport.
+
+Imports:
+- `asyncio`
+- `client`
+- `contextlib`
+- `core.observability`
+- `projection`
+- `websockets.exceptions`
+
+Classes:
+- `LiveAnswer`
+  - An unfinished text block is never a persisted assistant message.
+  - methods: __init__, _text, accept, restore, overlay
+
+Functions:
+- `_watch`
+- `observe`
+  - Subscribe only while an owned FinGPT session has a viewer.
+
+
 ## `app/research_web/fingpt_retirement.py`
 
 Module docstring:
@@ -8754,6 +8813,55 @@ Imports:
 Functions:
 - `_remove_exclusive`
 - `retire_fingpt_history`
+
+
+## `app/research_web/fingpt_skills.py`
+
+Module docstring:
+> Translate declarative AlphaDesk research skills to session-authorized Workbench tools.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `datahub.providers_alphadesk`
+- `datahub.task_contracts`
+- `datetime`
+- `json`
+- `math`
+- `qa_acceptance`
+- `re`
+- `statistics`
+- `store`
+
+Functions:
+- `_asset`
+- `resolved_asset`
+- `resolve_symbols`
+- `_bind`
+- `skill_arguments`
+- `portfolio_metrics`
+- `normalize_inputs`
+  - Translate only unambiguous business identities, never provider permissions.
+- `translate`
+  - A missing entitlement is a gap, never permission to query an unregistered host.
+- `prepare_skill`
+- `catalog`
+- `select_skill`
+- `configure_desk`
+
+
+## `app/research_web/fingpt_terminal.py`
+
+Module docstring:
+> FinGPT's DSH policy. The Host still checks every tool and every child agent.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+
+Functions:
+- `terminal_tools`
+- `instructions`
 
 
 ## `app/research_web/framework_evolution/__init__.py`
@@ -11329,6 +11437,7 @@ Classes:
 - `NewSession`
 - `SessionSearch`
 - `TabbitTabRef`
+- `DeskSelection`
 - `Prompt`
   - methods: bounded_requirements
 - `TabbitConfig`
@@ -14882,6 +14991,7 @@ Imports:
 - `client`
 - `core.observability`
 - `datahub.security`
+- `httpx`
 - `json`
 - `os`
 - `projection`
@@ -17042,6 +17152,7 @@ Imports:
 
 Functions:
 - `latest_receipt`
+- `_default_cutoff`
 - `prepare_contract`
   - Freeze requirements before sending; continuation preserves original obligations.
 - `write_business_snapshot`
@@ -18564,7 +18675,7 @@ Classes:
   - Enforce Research Store ownership before any session-scoped MCP operation.
   - methods: __init__, __getattr__, start, close, _owned, authorize_session, register_automation_session, read_resource, get_prompt, call_tool, approvals, decide_approval
 - `ResearchService`
-  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
+  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
 
 Functions:
 - `_mcp_internal_url`
