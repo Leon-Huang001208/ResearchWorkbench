@@ -33,7 +33,7 @@
 | `get_fund_rank` | `ext_alphadesk/get_fund_rank` | 补充。原服务实际支持 1、3、6 个月与 1、3 年 |
 | `analyze_portfolio_returns` | `fingpt_skills.portfolio_metrics` | 本地计算。仅用本轮用户提供的收益序列算净值、年化收益、年化波动、回撤和零利率夏普 |
 
-补充口径通过项目已有 `query_external_dataset` 和 DataHub 登记的 `ext_alphadesk`。只读回环入口限定 `127.0.0.1:3010`，不接收任意 URL，不跟随重定向。原服务离线时记录缺口。多租户、私网来源和验收预算场景不开放本机研究服务。公司部署时需要按采购合同确认原始发布者、衍生加工、留存和展示授权。
+补充口径通过项目已有 `query_external_dataset` 和 DataHub 登记的 `ext_alphadesk`。只读回环入口限定 `127.0.0.1:3010`，不接收任意 URL，不跟随重定向。原服务离线时记录缺口。多租户、私网请求和验收预算场景不开放本机研究服务。开发预览同时配置私网域名时，仅真正来自本机回环的非代理请求可读取补充库。公司部署时需要按采购合同确认原始发布者、衍生加工、留存和展示授权。
 
 `skill_library` 来自项目内声明式配方，原版清单 `research_skills`、历史索引 `featured_cases` 与录制 `recorded_case` 是独立数据集。五份原录制已逐条核验读取。案例中的 iFinD、腾讯证券、东方财富等为录制时的发布方，不能用作当前运行授权的证明。未标为已实测的行仅核对了接口或参数。`ifind_stock_query` 不在当次 26 项可用工具内。财报排雷和杜邦两项先取工作台财务快照、风险指标或行情，再由 `ext_alphadesk/ifind_stock_query` 补查限定的 `get_risk_indicators` 或 `get_stock_summary`。只允许证券代码加固定指标组。没有原服务授权时只有部分覆盖，不能按同口径展示。
 

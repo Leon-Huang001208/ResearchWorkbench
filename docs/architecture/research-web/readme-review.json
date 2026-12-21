@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "updated",
-  "summary": "在导航和工作台概览中加入 FinGPT，注明 AlphaDesk 编排、可选 DSH 和 DataHub 取数。",
-  "reason": "FinGPT 成为搜索下方首个工作区。外部编排器、安装入口和主服务端口保持不变。"
+  "summary": "新增 FinGPT 研究终端，覆盖按子任务取数、查看资料与工作笔记、个人回放和报告导出。",
+  "reason": "将研究问答列为搜索下方第一个工作区，保留现有安装入口、外部编排器和 DataHub。"
 }

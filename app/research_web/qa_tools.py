@@ -5,6 +5,7 @@ import copy
 import json
 import re
 from datetime import UTC, datetime, time
+from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
@@ -257,6 +258,47 @@ def _source(row):
         "provider": row.get("provider", "RWB"),
         "asof": row.get("as_of"),
     }
+
+
+def _desk_document_sources(name, sample, dataset):
+    """Bind each displayed publication to its zero-based row in one owned snapshot."""
+    base = _source(dataset)
+    if name not in {
+        "get_financial_news", "search_research_reports", "read_research_report",
+        "search_announcements", "get_earnings_transcript", "get_intel_feed", "search_wechat_articles",
+    }:
+        return [base]
+    sources = []
+    for i, row in enumerate(sample):
+        if not isinstance(row, dict):
+            continue
+        title = row.get("title") or row.get("report_title") or row.get("headline")
+        if not isinstance(title, str) or not title.strip():
+            continue
+        item = {**base, "title": title.strip()[:240], "row_offset": i}
+        publisher = row.get("publisher") or row.get("institution") or row.get("broker_name")
+        if isinstance(publisher, str) and publisher.strip():
+            item["provider"] = publisher.strip()[:100]
+        day = row.get("document_date") or row.get("published_at") or row.get("report_date")
+        if isinstance(day, str) and re.match(r"^\d{4}-?\d{2}-?\d{2}", day):
+            item["asof"] = day[:32]
+        url = row.get("url")
+        if isinstance(url, str) and len(url) <= 1500 and not re.search(r"[\s\\\x00-\x1f]", url):
+            try:
+                parts = urlsplit(url)
+                sensitive = any(
+                    re.search(r"token|key|signature|credential|passw|session|auth|cookie", key, re.I)
+                    for key, _ in parse_qsl(parts.query, keep_blank_values=True)
+                )
+                if (
+                    parts.scheme == "https" and parts.hostname and not parts.fragment
+                    and parts.username is None and parts.password is None and not sensitive
+                ):
+                    item["url"] = url
+            except ValueError:
+                log.warning("fingpt_source_url_invalid")
+        sources.append(item)
+    return sources or [base]
 
 
 class TurnTools:
@@ -607,7 +649,7 @@ class TurnTools:
                     "total": rows["total"],
                     "limitations": manifest.get("limitations", [])[:3],
                 },
-                "sources": [_source(source)],
+                "sources": _desk_document_sources(name, sample, source),
             }
         return {
             "data": {

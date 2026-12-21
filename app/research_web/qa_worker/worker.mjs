@@ -61,11 +61,15 @@ function startFrame(frame) {
       !Array.isArray(frame.tools) || frame.tools.length > 32) {
     throw new ProtocolError();
   }
+  const catalog = frame.toolCatalog ?? [];
+  if (!Array.isArray(catalog) || catalog.length > 48 ||
+      (catalog.length && (frame.terminal !== true || frame.mode === 'quick'))) throw new ProtocolError();
   const names = new Set();
-  for (const item of frame.tools) {
+  for (const item of [...frame.tools, ...catalog]) {
     const fn = item?.function;
     if (item?.type !== 'function' || typeof fn?.name !== 'string' || !TOOL_NAME.test(fn.name) ||
         names.has(fn.name) || !isObject(fn.parameters)) throw new ProtocolError();
+    if (catalog.includes(item) && !/^(get_|read_|search_|query_)/.test(fn.name)) throw new ProtocolError();
     names.add(fn.name);
   }
   const { history = [], framework = null } = frame;

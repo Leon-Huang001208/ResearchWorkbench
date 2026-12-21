@@ -15,15 +15,38 @@ from .qa_acceptance import acceptance_enabled
 from .store import StoreError
 
 log = get_logger(__name__)
-TOOLS = (
-    "get_stock_financials", "get_stock_quote", "get_stock_kline", "get_stock_profile",
-    "get_stock_risk_metrics", "get_stock_consensus", "get_index_kline", "get_index_quote",
+# Keep the common schemas small. The planner sees every authorized DataHub
+# name and can bind other schemas to individual questions in the same turn.
+CORE_TOOLS = (
+    "search_assets", "get_stock_financials", "get_stock_quote", "get_stock_kline",
     "get_financial_news", "search_announcements", "search_research_reports",
-    "get_industry_chain_metrics", "get_economic_series", "get_bond_market_data",
-    "query_external_dataset", "search_assets", "get_fund_detail", "get_fund_quote",
-    "get_stock_flow_margin", "get_global_fund_flows", "get_commodity_spot",
-    "get_macro_allocation_signals", "get_industry_classification", "get_option_chain",
+    "query_external_dataset", "get_stock_consensus", "get_stock_profile",
+    "get_economic_series", "get_index_quote",
 )
+TOPICS = (
+    (r"财务|公司|股东|持股|个股|利润|估值|业绩|财报|北向|龙虎榜|资金流|股票|交易日", "stock_data"),
+    (r"基金|ETF|净值|申赎|持仓风格", "fund_data"),
+    (r"指数|成份股|成分股|行业分类|沪深|中证", "index_data"),
+    (r"债|信用|利差|久期|发行人", "bond_data"),
+    (r"产业|行业|前景|趋势|研报|纪要|法说|调研|公告|新闻|快讯|舆情|微信|资讯", "financial_docs"),
+    (r"宏观|利率|经济|降息|通胀|GDP|CPI|PMI|日历|配置|美联储", "economic_data"),
+    (r"期货|期权|持仓|商品|库存|现货|黄金|能源|原油|金属|衍生品", "derivatives_data"),
+    (r"产业|行业|供应链|上下游|资金流|赔率|预测市场|商业化|前景", "industry_alt_data"),
+    (r"量化|因子|组合|风格|风险模型|论文|回测|信号|选股|策略", "quant_factor_data"),
+)
+
+
+def prioritized_tools(question, allowed, selected):
+    """Order discovery only. Never expand the Host authorization or allowlist."""
+    names = [*selected]
+    names.extend(name for name in TASKS if name in question)
+    for pattern, domain in TOPICS:
+        if re.search(pattern, question, re.I):
+            names.extend(name for name, task in TASKS.items() if task.domain == domain)
+    names.extend(CORE_TOOLS)
+    return list(dict.fromkeys(name for name in names if name in allowed and name in TASKS))
+
+
 ARG_NAMES = {"query", "country", "codes", "code", "focus", "period", "type", "returns", "periods"}
 
 
@@ -311,15 +334,11 @@ async def configure_desk(turn, request, event):
             "calculation":metrics,
         }
         picked = [p["name"] for p in plan]+picked
-    # This is discovery only. TurnTools enforces the effective authorization again.
-    if turn.approved is None:
-        candidates = list(dict.fromkeys([*picked,*TOOLS]))
-    else:
-        candidates = list(turn.query_names)
-    if len(request["tools"]) + len(set(candidates) & set(turn.query_names)) > 32:
-        candidates = candidates[: 32-len(request["tools"])]
-    for name in candidates:
-        if name not in turn.query_names or name not in TASKS:
+    allowed = turn.query_names
+    ranked = prioritized_tools(request["question"], allowed, picked)
+    catalog_only = []
+    for name in dict.fromkeys([*ranked, *allowed]):
+        if name not in allowed or name not in TASKS:
             continue
         task = TASKS[name]
         schema=dsh_schema_document(task.schema)
@@ -333,5 +352,11 @@ async def configure_desk(turn, request, event):
             desc += " AlphaDesk 数据使用 source=ext_alphadesk。可用数据集为 " + "、".join(
                 k for k in _FIELDS if k not in {"research_skills","featured_cases","recorded_case"}
             ) + "。业务参数放入 arguments_json。"
-        request["tools"].append({"type":"function","function":{"name":name,"description":desc,"parameters":schema}})
-    log.info("fingpt_desk_catalog_prepared",tool_count=len(request["tools"]))
+        tool = {"type": "function", "function": {"name": name, "description": desc, "parameters": schema}}
+        if name in ranked and len(request["tools"]) < 32:
+            request["tools"].append(tool)
+        elif request["mode"] in {"agent", "deep"}:
+            catalog_only.append(tool)
+    if catalog_only:
+        request["toolCatalog"] = catalog_only
+    log.info("fingpt_desk_catalog_prepared", tool_count=len(request["tools"]), extra=len(catalog_only))

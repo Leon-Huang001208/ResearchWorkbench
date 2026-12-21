@@ -274,3 +274,78 @@ async def test_fingpt_resolves_company_names_once_and_rejects_ambiguous_rows():
     turn.query_names = set()
     with pytest.raises(StoreError):
         await resolve_symbols(turn, {"code": "测试公司"}, event)
+
+
+def test_fingpt_progress_only_reflects_the_active_turn():
+    from app.research_web.qa_execution import QuestionExecution
+
+    qa = QuestionExecution(SimpleNamespace(store=None))
+    qa.cache["sid"] = {"events": []}
+    ledger = qa.cache["sid"]
+    qa.add(ledger, "question", {"content": "之前的研究"})
+    qa.add(ledger, "update", {"id": "progress", "content": {"pct": 100}})
+    qa.add(ledger, "task_end", {"status": "completed"})
+    qa.tasks["sid"] = object()
+    qa.add(ledger, "question", {"content": "当前研究"})
+    assert qa.progress("sid") is None
+    qa.add(ledger, "update", {"id": "progress", "content": {"pct": 82, "text": "复核"}})
+    qa.add(ledger, "update", {"id": "work_note", "content": {"body": "保密"}})
+    assert qa.progress("sid") == 82
+    assert qa.progress("other") is None
+    qa.add(ledger, "task_end", {"status": "completed"})
+    assert qa.progress("sid") is None
+
+
+@pytest.mark.asyncio
+async def test_desk_planner_discovers_every_authorized_datahub_read_and_filters_manual_selection():
+    from app.research_web.datahub.task_contracts import TASKS
+    from app.research_web.fingpt_skills import configure_desk, prioritized_tools
+    from app.research_web.qa_tools import TurnTools
+
+    async def empty_library(*args):
+        return {"data_success": False}
+
+    service = SimpleNamespace(
+        datahub=SimpleNamespace(query_system=empty_library),
+        store=SimpleNamespace(session=lambda sid: {"source_scope": ["datahub", "uploads"]}),
+    )
+    receipt = {"delivery": {"task_id": "catalog", "required_formats": []}, "desk_question": "AI应用产业前景如何"}
+    turn = TurnTools(service, "session", receipt, [])
+    request = {"question": receipt["desk_question"], "mode": "agent"}
+    await configure_desk(turn, request, None)
+    names = {t["function"]["name"] for t in request["tools"]}
+    available = [*request["tools"], *request["toolCatalog"]]
+    identifiers = [t["function"]["name"] for t in available]
+    assert len(identifiers) == len(set(identifiers))
+    assert len(names) <= 32
+    assert {"get_industry_chain_metrics", "get_earnings_transcript", "read_research_report"} <= names
+    assert set(identifiers) & set(TASKS) == set(turn.query_names)
+    assert {"get_database_schema", "query_database_table", "web_search"}.isdisjoint(identifiers)
+    assert "get_quant_factor_values" in prioritized_tools("量化因子", turn.query_names, [])
+    assert "get_futures_positions" in prioritized_tools("期货持仓", turn.query_names, [])
+    assert "get_fund_kline" in prioritized_tools("ETF 历史收益", turn.query_names, [])
+    assert "get_bond_issuer_financials" in prioritized_tools("可转债发行人", turn.query_names, [])
+
+    restricted = TurnTools(service, "session", {**receipt, "qa_tool_scope":["get_stock_quote"]}, [])
+    other = {"question":"量化因子与期货持仓", "mode":"deep"}
+    await configure_desk(restricted, other, None)
+    assert not other.get("toolCatalog")
+    assert set(TASKS) & {t["function"]["name"] for t in other["tools"]} == {"get_stock_quote"}
+
+
+def test_desk_publications_are_attached_to_exact_snapshot_rows():
+    from app.research_web.qa_tools import _desk_document_sources
+
+    snapshot = {"id": "dataset:owned", "provider": "DataHub", "title": "文档批次"}
+    rows = [
+        {"title": "第一份公告", "url": "https://example.org/one", "publisher": "交易所"},
+        {"title": "第二份公告", "document_date": "2026-10-10", "url": "https://example.org/doc?token=private"},
+        {"title": "第三份公告", "url": "javascript:noop()"},
+    ]
+    refs = _desk_document_sources("search_announcements", rows, snapshot)
+    assert [s["row_offset"] for s in refs] == [0, 1, 2]
+    assert all(s["evidence_id"] == "dataset:owned" for s in refs)
+    assert refs[0]["provider"] == "交易所" and refs[0]["url"] == rows[0]["url"]
+    assert refs[1]["asof"] == "2026-10-10" and not refs[1].get("url")
+    assert not refs[2].get("url")
+    assert len(_desk_document_sources("get_stock_kline", rows, snapshot)) == 1

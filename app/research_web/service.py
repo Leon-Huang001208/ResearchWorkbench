@@ -2134,6 +2134,10 @@ class ResearchService(ModelProfilesMixin):
                 continue
             if qa_execution.owns(row):
                 result["status"] = self.qa.status(row["id"])
+                if row.get("fingpt_terminal") and result["status"] == "running":
+                    progress = self.qa.progress(row["id"])
+                    if progress is not None:
+                        result["fingpt_progress"] = progress
                 results.append(result)
                 continue
             warning = children.get("warning") or warnings.get(row["id"])

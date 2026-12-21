@@ -25,6 +25,10 @@ function projectSource(source) {
   const evidenceId = source.evidence_id ?? source.snapshot_id ?? source.source_id;
   if (typeof evidenceId !== 'string' || !evidenceId || evidenceId.length > 256) return null;
   const projected = { evidence_id: evidenceId, title: clip(source.title, 400) };
+  if (evidenceId.startsWith('dataset:') && Number.isSafeInteger(source.row_offset) &&
+      source.row_offset >= 0 && source.row_offset < 20) {
+    projected.row_offset = source.row_offset;
+  }
   for (const field of ['provider', 'asof']) {
     if (typeof source[field] === 'string') projected[field] = clip(source[field], 180);
   }
@@ -43,10 +47,22 @@ function projectSource(source) {
   return projected;
 }
 
-export async function runAgent({ mode, question, history = [], framework, tools, emit, chatStream, runTool, terminal = false, recipe = null }) {
+function compactMessages(messages) {
+  // Only compress earlier tool payloads. Preserve the most recent round,
+  // the frozen user scope, and the citation IDs for each earlier tool.
+  const lastCall=messages.findLastIndex(m=>m.role==='assistant' && m.tool_calls?.length);
+  if(lastCall<0)return messages;
+  return messages.map((m,i)=>{
+    if(i>=lastCall || m.role!=='tool' || typeof m.content!=='string' || m.content.length<=2500)return m;
+    return {...m,content:clip(m.content,2500)};
+  });
+}
+
+export async function runAgent({ mode, question, history = [], framework, tools, toolCatalog = [], emit, chatStream, runTool, terminal = false, recipe = null }) {
   const started = Date.now();
   const ctx = { sources: [], ids: new Map(), warnings: new Set() };
   const researchTools = tools.filter((item) => item.function.name !== REPORT_TOOL);
+  const allResearchTools = terminal ? [...researchTools,...toolCatalog] : researchTools;
   const canWriteReport = tools.some((item) => item.function.name === REPORT_TOOL);
   const reportTools = canWriteReport
     ? tools.filter((item) => [REPORT_TOOL, 'list_research_observations'].includes(item.function.name))
@@ -70,12 +86,13 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     for (const raw of list.slice(0, 100)) {
       const source = projectSource(raw);
       if (!source) continue;
-      if (!ctx.ids.has(source.evidence_id) && ctx.sources.length < 100) {
+      const identity = source.row_offset===undefined?source.evidence_id:source.evidence_id+'#row='+source.row_offset;
+      if (!ctx.ids.has(identity) && ctx.sources.length < 100) {
         const id = `S${ctx.sources.length + 1}`;
-        ctx.ids.set(source.evidence_id, id);
+        ctx.ids.set(identity, id);
         ctx.sources.push({ ...source, id });
       }
-      const id = ctx.ids.get(source.evidence_id);
+      const id = ctx.ids.get(identity);
       if (id) ids.add(id);
     }
     return [...ids];
@@ -122,7 +139,16 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       ctx.warnings.add('有工具未返回可用结果，请核对资料缺口。');
       return JSON.stringify({ error: response.errorCode, message: '工具未返回可用结果。' });
     }
-    const ids = addSources(response.sources);
+    const items = response.data?.items;
+    const count = Number.isSafeInteger(response.data?.total) ? response.data.total : (Array.isArray(items) ? items.length : undefined);
+    if (terminal && Array.isArray(items)) {
+      while(items.length>1 && JSON.stringify(response.data).length>14000)items.pop();
+    }
+    const data = JSON.stringify(response.data ?? null);
+    const oversized = data.length > 24_000;
+    const presented=terminal && Array.isArray(items) && Array.isArray(response.sources)
+      ?response.sources.filter(s=>s?.row_offset===undefined || s.row_offset<items.length):response.sources;
+    const ids = terminal && oversized ? [] : addSources(presented);
     if(subId!==undefined && terminal) {
       const own=subSources.get(subId)||new Set();
       for(const id of ids)own.add(id);
@@ -134,22 +160,17 @@ export async function runAgent({ mode, question, history = [], framework, tools,
         if (typeof warning === 'string') ctx.warnings.add(clip(warning, 400));
       }
     }
-    if (terminal && Array.isArray(response.data?.items)) {
-      const items=response.data.items;
-      while(items.length>1 && JSON.stringify(response.data).length>14000)items.pop();
-    }
-    const data = JSON.stringify(response.data ?? null);
-    const oversized = data.length > 24_000;
     if (oversized) ctx.warnings.add('有工具结果超过上下文上限，请缩小查询范围。');
     emit('tool_call_result', {
-      ...common, ok: !oversized, ms: Date.now() - ts, summary: oversized ? '结果过大' : '工具已返回',
+      ...common, ok: !oversized, ms: Date.now() - ts, summary: oversized ? '结果过大' : terminal && count!==undefined ? '完成检索 · '+count+' 条' : '工具已返回',
       source_ids: ids, sources,
     });
     if (name === REPORT_TOOL && isObject(response.artifact)) {
       emit('update', { id: 'report_artifact', content: response.artifact });
     }
     return JSON.stringify({
-      来源: sources.map(({ id, evidence_id }) => ({ id, evidence_id })),
+      来源: sources.map(({ id, evidence_id, row_offset, title }) => row_offset===undefined
+        ? { id, evidence_id } : { id, evidence_id, row_offset, title }),
       数据: oversized ? null : response.data ?? null,
       ...(oversized ? { error: 'qa_tool_result_too_large', message: '请缩小查询范围或标注缺证。' } : {}),
     });
@@ -200,9 +221,11 @@ export async function runAgent({ mode, question, history = [], framework, tools,
 
   // FinGPT multiplexes independent research reads. Legacy contracts stay serial.
   async function loop(messages, { toolSchemas, maxRounds, maxTokens, answerStream = false, subId }) {
+    let clarified = false;
     for (let round = 0; round <= maxRounds; round++) {
       const declared = round < maxRounds ? toolSchemas : [];
       if (terminal && !declared.length) {
+        if(answerStream && mode==='quick')emit('step_start',{id:'answer_writing',content:'正在生成结论'});
         messages.push(input('检索阶段已结束，不再调用工具。根据已有证据直接交付'+
           (answerStream?'回答正文，开头明确给出结论':'子问题笔记')+
           '，注明未核实数据，禁止反问、要求补资料、请示下一步或仅描述计划。只引用以下已绑定编号：\n'+sourceList()));
@@ -211,7 +234,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       let shown = '';
       const result = await chatStream({
         ...(terminal && subId ? {phase:'note'} : {}),
-        messages,
+        messages:terminal ? compactMessages(messages) : messages,
         ...(declared.length ? { tools: declared } : {}),
         maxTokens,
         onContent: answerStream ? (text) => {
@@ -228,7 +251,8 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       if (!result.toolCalls.length) {
         const text = (result.content || shown).split(mark)[0].trim();
         const asksInstead = text.length<480 && /(?:请(?:您)?(?:提供|补充|确认|选择|告诉我)|(?:是否|还)需要我|您希望|要我继续|您想(?:了解|研究))/.test(text);
-        if(terminal && answerStream && asksInstead && declared.length) {
+        if(terminal && answerStream && asksInstead && !clarified) {
+          clarified=true;
           emit('update',{id:'_qa_retract'});
           qaBuf='';qaSent=0;
           messages.push(input('按问题的通常含义作答，在开头说明合理假设，用已有资料给出有条件的判断，不要求用户另选范围。'));
@@ -275,7 +299,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
   async function plan() {
     emit('step_start', { id: 'thinking', content: '正在制定研究计划' });
     emit('start_of_agent', { agent_name: 'AlphaDesk-Planner' });
-    const names = researchTools.map((tool) => tool.function.name);
+    const names = allResearchTools.map((tool) => tool.function.name);
     const result = await chatStream({
       ...(terminal ? {phase:'planning'} : {}),
       messages: [system(P.PLAN_SYSTEM(names)+(terminal?'针对具体问题安排子任务，行业前景覆盖细分场景、公司业绩、估值与事件、风险和证伪条件。用户限定范围时遵循原范围。':'')), ...historyTail, input(question + frameworkContext)],
@@ -284,7 +308,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     if(result.unavailable)emit('update',{id:'phase_gap',content:'规划请求中断，按基础任务继续取证。'});
     const parsed = parseJSON(result.content);
     const candidates = Array.isArray(parsed?.sub_questions) ? parsed.sub_questions : [];
-    const planned = candidates.slice(0, terminal ? 5 : 7)
+    const planned = candidates.slice(0, 7)
       .filter((item) => typeof item?.question === 'string' && item.question.trim())
       .map((item) => ({
         question: clip(item.question, 500),
@@ -316,8 +340,10 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       emit('step_start', { id: 'sub_question_start', sub_id: sub.id, content: sub.question });
       const before = ctx.sources.length;
       if (terminal && isAgent && index===0) emit('update',{id:'file_op',sub_id:sub.id,content:{op:'create',name:'todo.md'}});
-      const suggested=new Set([...sub.tools,'get_stock_financials','get_financial_news','get_stock_kline','query_external_dataset','search_announcements','get_stock_quote']);
-      const scopedTools=terminal && sub.tools.length ? researchTools.filter(t=>suggested.has(t.function.name)):researchTools;
+      const suggested=new Set([...sub.tools.slice(0,18),'search_assets','get_stock_financials','get_financial_news',
+        'get_stock_kline','query_external_dataset','search_announcements','get_stock_quote',
+        'list_research_sources','read_research_source','list_frozen_datasets','read_frozen_dataset']);
+      const scopedTools=terminal && sub.tools.length ? allResearchTools.filter(t=>suggested.has(t.function.name)):researchTools;
       const previous = isAgent && notes.length ? `\n已完成研究笔记摘要：\n${notes.filter(Boolean).map((note) => clip(note, 600)).join('\n')}` : '';
       const note = await loop([system(P.SUBQ_SYSTEM()), ...historyTail, input(
         `总问题：${question}\n${outline}当前子问题：${sub.question}\n已登记来源：\n${sourceList()}\n建议工具：${sub.tools.join(',') || '自行判断'}${previous}${frameworkContext}`
@@ -390,7 +416,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     emit('update', { id: 'plans_done' });
     emit('step_start', { id: 'reflection', content: '复核数据完整性' });
     emit('update', { id: 'progress', content: { pct: 82, text: '复核数据完整性' } });
-    const names = new Set(researchTools.map((tool) => tool.function.name));
+    const names = new Set(allResearchTools.map((tool) => tool.function.name));
     const result = await chatStream({
       ...(terminal ? {phase:'review'} : {}),
       messages: [system(P.REFLECT_SYSTEM([...names])), input(`问题：${question}\n已有来源：\n${sourceList()}\n研究笔记：\n${clip(notes, 12_000)}`)],

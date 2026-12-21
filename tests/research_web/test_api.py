@@ -3138,3 +3138,30 @@ def test_fingpt_desk_bff_uses_real_worker_and_datahub_library(api, monkeypatch):
     assert client.get(path).status_code==410
     assert client.post(path+"/restore",json={}).status_code==200
     assert client.get(path).json()["execution_engine"]=="alphadesk"
+
+
+def test_fingpt_private_preview_keeps_supplement_local(tmp_path, monkeypatch):
+    from app.research_web.datahub.external_sources import local_research_allowed
+
+    preview = "https://research.tail123abc.ts.net"
+    monkeypatch.setenv("RESEARCH_WEB_PRIVATE_ORIGIN", preview)
+    monkeypatch.setenv("RWB_DEV_PREVIEW", "1")
+    monkeypatch.setenv("RWB_DEV_PREVIEW_PRIVATE_ORIGIN", preview + ":18088")
+    assert not local_research_allowed()
+    service = ResearchService(NativeFixture(), Store(tmp_path), auto_probe_on_start=False)
+
+    def allowed(client, origin, **headers):
+        result = client.get(origin + "/api/research/data/catalog", headers=headers)
+        assert result.status_code == 200
+        source = next(row for row in result.json()["sources"] if row["id"] == "ext_alphadesk")
+        return source["readiness"]["allowed"]
+
+    with TestClient(create_app(service), client=("127.0.0.1", 50001)) as client:
+        local = "http://127.0.0.1"
+        assert not allowed(client, preview)
+        assert allowed(client, local)
+        assert not allowed(client, local, **{"X-Forwarded-Proto": "https"})
+        assert not allowed(client, preview)
+        monkeypatch.delenv("RWB_DEV_PREVIEW")
+        assert not allowed(client, local)
+    assert not local_research_allowed()

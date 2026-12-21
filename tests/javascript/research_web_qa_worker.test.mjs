@@ -349,3 +349,65 @@ test('FinGPT replaces a clarification-only draft with a bounded answer, without 
   assert.equal(code,0);assert.equal(calls,2);
   assert.equal(received.filter(f=>f.event==='_qa').map(f=>f.data.content).join(''),'本轮证据有限，暂时无法核实规模。');
 });
+
+test('Agent binds a catalog-only schema per task and delivers all seven notes with citations',async t=>{
+  const start={...ask('agent',[schema('get_stock_quote')]),terminal:true,toolCatalog:[schema('get_quant_factor_values')]};
+  const {received,code}=await run(t,start,(frame,send)=>{
+    if(frame.method==='tool'){
+      assert.equal(frame.params.name,'get_quant_factor_values');
+      return result(send,frame,{data:{items:[{value:12}],total:1},sources:[{title:'测试因子',evidence_id:'dataset:q'}]});
+    }
+    const {phase,messages,tools}=frame.params;
+    if(phase==='planning'){
+      assert.match(messages[0].content,/get_quant_factor_values/);
+      return model(send,frame,JSON.stringify({sub_questions:Array.from({length:7},(_,i)=>({
+        question:'测试问题'+i,tools:[i===0?'get_quant_factor_values':'get_stock_quote','web_search']
+      }))}));
+    }
+    if(phase==='note'){
+      const first=messages.some(m=>m.content.includes('当前子问题：测试问题0'));
+      assert.ok(!tools?.some(t=>t.function.name==='web_search'));
+      if(first && !messages.some(m=>m.role==='tool')){
+        assert.ok(tools.some(t=>t.function.name==='get_quant_factor_values'));
+        return model(send,frame,'',[call('get_quant_factor_values')]);
+      }
+      if(!first)assert.ok(!tools?.some(t=>t.function.name==='get_quant_factor_values'));
+      return model(send,frame,first?'因子已返回 [S1]':'其他任务已核实');
+    }
+    if(phase==='review')return model(send,frame,'{"sufficient":true}');
+    assert.match(JSON.stringify(messages),/因子已返回 \[S1\]/);
+    return model(send,frame,'## 核心观点\n\n已核对 [S1]');
+  });
+  assert.equal(code,0);
+  assert.equal(received.filter(f=>f.data?.id==='work_note').length,7);
+  assert.ok(received.some(f=>f.event==='tool_call_result' && f.data.sub_id===1 && f.data.summary==='完成检索 · 1 条'));
+  assert.equal(received.find(f=>f.event==='answer_source').data.content[0].evidence_id,'dataset:q');
+});
+
+test('a clarification at the final stage is replaced once even when tools are already closed', async t=>{
+  let count=0;
+  const {code,received}=await run(t,{...ask('quick'),terminal:true},(frame,send)=>{
+    assert.equal(frame.params.tools,undefined);
+    model(send,frame,count++===0?'请提供想了解的公司名。':'行业结论有待经营数据验证。');
+  });
+  assert.equal(code,0);
+  assert.equal(count,2);
+  assert.equal(received.filter(f=>f.event==='_qa').map(f=>f.data.content).join(''),'行业结论有待经营数据验证。');
+});
+
+test('document citations keep two rows of one snapshot distinct and exclude omitted rows',async t=>{
+  let n=0;
+  const {received,code}=await run(t,{...ask('quick',[schema('get_financial_news')]),terminal:true},(frame,send)=>{
+    if(frame.method==='tool'){
+      const items=[{title:'文章甲'},{title:'文章乙'},{title:'截断',content:'X'.repeat(14500)}];
+      return result(send,frame,{data:{items,total:3},sources:items.map((v,i)=>({title:v.title,row_offset:i,evidence_id:'dataset:batch'}))});
+    }
+    if(n++===0)return model(send,frame,'',[call('get_financial_news',{query:'行业新闻'})]);
+    const tool=JSON.parse(frame.params.messages.find(m=>m.role==='tool').content);
+    assert.deepEqual(tool.来源.map(s=>[s.id,s.row_offset,s.title]),[['S1',0,'文章甲'],['S2',1,'文章乙']]);
+    return model(send,frame,'两篇报道 [S1][S2]。');
+  });
+  assert.equal(code,0);
+  const refs=received.find(f=>f.event==='answer_source').data.content;
+  assert.deepEqual(refs.map(s=>s.row_offset),[0,1]);
+});

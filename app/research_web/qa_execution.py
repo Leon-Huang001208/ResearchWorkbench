@@ -362,6 +362,21 @@ class QuestionExecution:
             return "interrupted"
         return self.ledger(sid)["status"]
 
+    def progress(self, sid):
+        """Return only the active turn's public progress, not its history or notes."""
+        if sid not in self.tasks:
+            return None
+        for event in reversed(self.ledger(sid)["events"]):
+            if event["event"] in {"question", "task_end"}:
+                break
+            data = event["data"]
+            if event["event"] == "update" and data.get("id") == "progress":
+                value = data.get("content")
+                pct = value.get("pct") if isinstance(value, dict) else None
+                if type(pct) is int and 0 <= pct <= 100:
+                    return pct
+        return None
+
     async def finalizing_detail(self, sid):
         return await self.detail(sid, finalizing=True)
 

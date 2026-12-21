@@ -2,13 +2,13 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, GlassSurface, GlassModal, notifyToast, SegmentedControl, Select, Tabs } from './components';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
-import { exportImage, exportName, printReport } from './FinGPTExport';
+import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 
 type Source = {
   id:string; title:string; url?:string; provider?:string; asof?:string;
-  excerpt?:string; channel?:string; datasetId?:string; cached?:boolean; count?:number;
+  excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number;
 };
 type Step = {
   title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
@@ -27,7 +27,7 @@ type Answer = {
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
   suggestions:string[]; timeline?:Step[]; notes?:Note[];
 };
-type Study = {id:string; title:string; href:string; running:boolean; mode:string; time:number};
+type Study = {id:string; title:string; href:string; running:boolean; mode:string; time:number; model?:string; status:string; progress?:number};
 type Choice = {id:string; name:string; description:string; availability:string; kind?:string};
 type DataResult = {rows: Record<string,unknown>[]; tool_name:string; source:string; provider:string; as_of:string; retrieved_at:string; limitations:string[]; export_url?:string};
 type Domain = {name:string; tools:{name:string; description:string; input_schema:{properties:Record<string,unknown>; required?:string[]}}[]};
@@ -38,7 +38,8 @@ export interface TerminalModel {
   methods:(signal:AbortSignal)=>Promise<DeskSkill[]>;
   ready:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
   messages:Turn[]; runError:string; errorReading:boolean; reopen:()=>Promise<void>;
-  queryRows:(id:string,historyId?:string)=>Promise<Record<string,unknown>[]>;
+  queryRows:(id:string,historyId?:string,offset?:number)=>Promise<Record<string,unknown>[]>;
+  refreshHistory:()=>Promise<void>;
   history:Study[]; sources:Source[]; steps:Step[]; plan:Step[]; notes:string[]; report:string;
   issues:string[]; quality?:string; files:{url:string;name:string}[];
   tools:Choice[]; capabilities:Choice[]; toolIds:string[]; methodIds:string[]; formats:string[]|null;
@@ -78,7 +79,11 @@ function SourceCard({item,n,t,focused,historyId}:{item:Source;n:number;t:Termina
   async function inspect() {
     if(rows || !item.datasetId){setExpanded(!expanded);return;}
     setLoading(true);setError('');
-    try{setRows(await t.queryRows(item.datasetId,historyId));setExpanded(true);}
+    try{
+      const result=await t.queryRows(item.datasetId,historyId,item.row_offset);
+      if(!result.length)throw new Error('这条快照记录暂时无法读取。');
+      setRows(result);setExpanded(true);
+    }
     catch(e){setError(errorText(e));t.log('source_unavailable');}
     finally{setLoading(false);}
   }
@@ -93,7 +98,7 @@ function SourceCard({item,n,t,focused,historyId}:{item:Source;n:number;t:Termina
       {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
         <ShellIcon name="database"/></Button>}
       {error && <small role="alert">{error}</small>}
-      {expanded && rows && <div className="fg-source-rows"><small>快照前 {rows.length} 条</small>
+      {expanded && rows && <div className="fg-source-rows"><small>{item.row_offset===undefined?'快照前 '+rows.length+' 条':'原始快照第 '+(item.row_offset+1)+' 条'}</small>
         <pre>{JSON.stringify(rows,null,2)}</pre></div>}
     </div>
   </li>;
@@ -110,7 +115,8 @@ function toolQuery(s:Step) {
   if(s.hint)return s.hint;
   try {
     const a=JSON.parse(s.args || '{}');
-    return String(a.query || a.keyword || a.code || a.codes || a.asset || a.assets || a.symbol || a.series || a.index || a.metric || a.dataset || s.title);
+    const query=a.query || a.keyword || a.code || a.codes || a.asset || a.assets || a.symbol || a.series || a.index || a.metric || a.dataset || s.title;
+    return Array.isArray(query)?query.join('、'):String(query);
   } catch {return s.title;}
 }
 function StepLine({step:s}:{step:Step}) {
@@ -140,11 +146,11 @@ function StepLine({step:s}:{step:Step}) {
 function Activity({steps}:{steps:Step[]}) {
   return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s}/>)}</div>;
 }
-function ResearchTrail({steps,plan,running,agent,stage,percent,stop}:{
-  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void
+function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTask=false}:{
+  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void;backgroundTask?:boolean
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
-  const expanded=expand??(agent||running||steps.length<=8);
+  const expanded=expand??(agent||running);
   const completed=plan.filter(p=>p.status==='completed').length;
   const progress=percent ?? (plan.length?Math.floor(100*completed/plan.length):undefined);
   const body=useRef<HTMLDivElement>(null);
@@ -172,7 +178,7 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop}:{
         return <section className="fg-task" key={i}>
           <div className="fg-task-q" data-status={p.status}>
             <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='interrupted'?<ShellIcon name="stop"/>:p.status!=='pending'?<ShellIcon name="spinner"/>:null}</span>
-            <strong>{p.title}</strong>
+            <strong>{!agent && (i+1)+'. '}{p.title}</strong>
           </div>
           <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')}/>
             {note?.detail && <p>{note.detail.replace(/\[S\d+\]|[*#|>]/g,'').replace(/\s+/g,' ').slice(0,90)}…</p>}
@@ -184,6 +190,7 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop}:{
     {agent && running && <div className="fg-runbar" role="status">
       <ShellIcon name="spinner"/><div><strong>任务运行中 {progress===undefined?'':progress+'%'}</strong>
       <small>{stage || plan.find(p=>p.status==='in_progress')?.title || steps.at(-1)?.title || '正在拆解任务'}</small>
+      {backgroundTask && <small>任务已在后台执行，可以切换至其他研究</small>}
       <progress aria-label="任务进度" value={progress} max={100}/></div>
       {stop && <Button variant="ghost" size="sm" aria-label="停止回答" data-tooltip="停止回答" onClick={stop}><ShellIcon name="stop"/></Button>}
     </div>}
@@ -242,7 +249,7 @@ function playback(record:Answer,shown:number) {
 function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:number)=>void}) {
   const content = text.replace(/\[(S\d+|(?:dataset|file):[^\]\s]+)\](?!\()/g,(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
-    if(index<0)return token; const n=sourceNumber(sources[index],index);return '[S'+n+'](#fg-source-'+n+')';
+    if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });
   return <div className="fg-body" onClick={event=>{
     const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
@@ -250,9 +257,33 @@ function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:
   }}><SafeMarkdown content={content}/></div>;
 }
 
+function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
+  const [expanded,setExpanded]=useState(false);
+  const filename=name.replace(/[\\/:*?"<>|\r\n]/g,'_').slice(0,72).replace(/\.md$/i,'')+'.md';
+  return <div className="fg-note">
+    <Button size="sm" variant="ghost" className="fg-note-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
+      <ShellIcon name="document"/>{name}
+    </Button>
+    {expanded && <div className="fg-note-body">
+      <Markdown text={body} sources={refs} open={open}/>
+      <Button size="sm" onClick={()=>download(new Blob([body],{type:'text/markdown;charset=utf-8'}),filename)}>
+        <ShellIcon name="download"/>下载
+      </Button>
+    </div>}
+  </div>;
+}
+
+function studyStatus(status:string){
+  const names:Record<string,string>={queued:'排队中',running:'运行中',completed:'已完成',failed:'失败',interrupted:'已中断',cancelled:'已停止',blocked:'受限',waiting_input:'待确认'};
+  return names[status] || '';
+}
+
 function timeOf(seconds:number) {
   const d=new Date(seconds>1e12?seconds:seconds*1000);
-  return Number.isNaN(d.valueOf())?'':d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  if(Number.isNaN(d.valueOf()))return '';
+  return d.toDateString()===new Date().toDateString()
+    ?d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
+    :d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
 }
 
 type FormProps = FinGPTWorkspaceProps & {terminal: TerminalModel;children:React.ReactNode};
@@ -327,8 +358,10 @@ export function FinGPTTerminal(p:FormProps) {
   const [deskAway,setDeskAway]=useState(false);
   const deskScroll=useRef<HTMLDivElement>(null);
   const notesScroll=useRef(true);
-  const [full,setFull]=useState('');
-  const [fullRound,setFullRound]=useState<ResearchRound>();
+  const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
+  const [downloadReport,setDownloadReport]=useState<ResearchExport>();
+  const [saving,setSaving]=useState('');
+  const [exportError,setExportError]=useState('');
   const readMode=record?.mode || mode.value;
   const notes:Note[]=replay?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
   const deskOpen=!home && !hideDesk && !narrow;
@@ -336,7 +369,11 @@ export function FinGPTTerminal(p:FormProps) {
   const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
   const fileItems=record?[]:t.files;
   const latest=t.messages.filter(m=>m.role==='user').at(-1);
-  const visibleNotes=notes.length+(replay?.plan || currentRound?.plan || t.plan).length;
+  const tasks=replay?.plan || currentRound?.plan || t.plan;
+  const visibleNotes=notes.length+tasks.length;
+  const noteReport=replay?.body ?? currentRound?.answer ?? t.report;
+  const showWriting=!!replay ? shown<100 : t.running && currentRound===t.desk;
+  const taskText=tasks.map(s=>'- ['+(s.status==='completed'?'x':' ')+'] '+s.title).join('\n');
   const showSidebar=(target:string)=>{
     setWorkspace(target);setHideDesk(false);
     if(narrow)setPanel('detail');
@@ -348,10 +385,26 @@ export function FinGPTTerminal(p:FormProps) {
   const controls=examples.map(({value,label})=>({value,label}));
 
   const functions=[...t.tools,...t.capabilities];
+  const openExport=(report:ResearchExport)=>{setExportError('');setDownloadReport(report);};
+  async function saveReport(format:string){
+    if(!downloadReport || saving)return;
+    setSaving(format);setExportError('');
+    const report=downloadReport;
+    const file=exportName(report);
+    try{
+      if(format==='pdf')printReport(report);
+      else if(format==='png')download(await exportImage(report),file+'.png');
+      else if(format==='docx')download(wordDocument(report),file+'.docx');
+      else download(new Blob([reportWithSources(report)],{type:'text/markdown;charset=utf-8'}),file+'.md');
+      setDownloadReport(undefined);
+    }catch(error){t.log('report_export_failed');setExportError(errorText(error));}
+    finally{setSaving('');}
+  }
   const openPanel=(name:string)=>{setPanel(name);setProblem('');setFocus(0);};
   function dismiss() {
     request.current?.abort();request.current=null;setLoading(false);setPanel('');
-    if(!record?.local)setOutput(undefined);setProblem('');setFocus(0);setDirect('');
+    if(!record?.local)setOutput(undefined);
+    setProblem('');setFocus(0);setDirect('');
   }
   const failed=(err:unknown)=>{t.log('action_failed');setProblem(errorText(err));};
   async function run(action:()=>void|Promise<void>){
@@ -412,10 +465,10 @@ export function FinGPTTerminal(p:FormProps) {
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
   useEffect(()=>{if(p.sessionId!==chosenFor){setRecipe(undefined);setChosenFor(p.sessionId);}},[p.sessionId,chosenFor]);
-  useEffect(()=>{follow.current=true;setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useLayoutEffect(()=>{
     const el=feed.current;if(el && follow.current)el.scrollTop=el.scrollHeight;
-  },[p.messages,t.steps.length,shown]);
+  },[p.messages,t.steps.length,t.desk?.answer.length,shown]);
   useLayoutEffect(()=>{
     const el=deskScroll.current;
     if(el && notesScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
@@ -513,6 +566,19 @@ export function FinGPTTerminal(p:FormProps) {
     if(!draft.trim())fill(editing.name+' · '+(fields.query || fields.codes || fields.code || fields.focus || '依据当前可用数据研究'));
     dismiss();
   }
+  const background=t.history.some(item=>item.running && item.id!==p.sessionId);
+  useEffect(()=>{
+    if(!background)return;
+    let stopped=false;
+    let timer:number;
+    async function refresh(){
+      try{if(!document.hidden)await t.refreshHistory();}
+      catch{t.log('history_refresh_failed');}
+      finally{if(!stopped)timer=window.setTimeout(refresh,5000);}
+    }
+    timer=window.setTimeout(refresh,3000);
+    return ()=>{stopped=true;window.clearTimeout(timer);};
+  },[background,p.sessionId]);
   const history=<div className="fg-tasks">
     <div className="fg-create"><Button variant="primary" onClick={startNew}><ShellIcon name="plus"/>新建研究</Button></div>
     {[true,false].map(running=>{
@@ -522,7 +588,14 @@ export function FinGPTTerminal(p:FormProps) {
         {!items.length && <p>{running?'暂无运行中的任务':'暂无历史研究'}</p>}
         {items.map(item=><div className="fg-study" key={item.id} data-selected={item.id===p.sessionId}>
           <a href={item.href} data-tooltip={item.title} onClick={()=>{setRecord(undefined);setSide(false);}}>
-            <strong>{item.title}</strong><small>{examples.find(x=>x.value===item.mode)?.label} · {timeOf(item.time)}</small>
+            <strong>{item.title}</strong>
+            <small className="fg-history-meta">
+              <span>{examples.find(x=>x.value===item.mode)?.label}</span>
+              {item.model && <span className="fg-history-model" data-tooltip={item.model}>{item.model}</span>}
+              <time>{timeOf(item.time)}</time>
+              <span className="is-num">{item.progress!==undefined?item.progress+'%':studyStatus(item.status)}</span>
+            </small>
+            {item.running && <progress aria-label={item.title+'进度'} max={100} value={item.progress}/>}
           </a>
           <Button size="sm" variant="ghost" aria-label="管理研究" data-tooltip="管理研究"
             onClick={()=>{setSelected(item);setTitle(item.title);setSide(false);openPanel('manage');}}><ShellIcon name="more"/></Button>
@@ -547,7 +620,7 @@ export function FinGPTTerminal(p:FormProps) {
           {p.researchAsOf && <Button size="sm" onClick={()=>p.onResearchAsOfChange?.('')}>{p.researchAsOf}<ShellIcon name="close"/></Button>}
         </div>:null}
       <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={home?3:2} value={draft}
-        placeholder={local?'输入资产名称、股票代码，或试试「什么是 ETF？」':'试试：'+mode.text}
+        placeholder={local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'告诉我您在研究什么，剩下的交给我':'试试：'+mode.text}
         onChange={event=>{setDraft(event.target.value);t.setDraft(event.target.value);}}
         onKeyDown={event=>{if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
           event.preventDefault();event.stopPropagation();submit();
@@ -590,13 +663,14 @@ export function FinGPTTerminal(p:FormProps) {
       {!cases.length && !caseFailure && <small>正在读取案例…</small>}
     </div>
   </>;
-  const referenceGroups=groupedSources(refs,deskSteps,grouped,currentQuestion);
-  const desk=<div className="fg-desk-content">
+  const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
+  const desk=<div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
     <div className="fg-row fg-desk-title">
-      {grouped || visibleNotes>0?<Tabs label="研究工作台" items={[{value:'refs',label:'参考文件'},{value:'notes',label:'工作笔记'}]} value={workspace} onChange={v=>{setFocus(0);setWorkspace(v);}}/>:<strong>参考文件</strong>}
+      <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
       <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
     </div>
-    <div className="fg-desk-scroll" ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
+    {(grouped || visibleNotes>0) && <Tabs label="研究工作台" items={[{value:'refs',label:'参考文件'},{value:'notes',label:'工作笔记'}]} value={workspace} onChange={v=>{setFocus(0);setWorkspace(v);notesScroll.current=v==='refs';}}/>}
+    <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
       {workspace==='refs' || (!grouped && !visibleNotes)?<>
         {refs.length===0 && <p className="fg-empty">{running?'正在收集资料…':'暂无已获取的参考资料'}</p>}
         {referenceGroups.map((group,i)=><div key={i} className="fg-group">
@@ -608,23 +682,30 @@ export function FinGPTTerminal(p:FormProps) {
         </div>)}
         {fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download><ShellIcon name="document"/>{f.name}<ShellIcon name="download"/></a>)}
       </>:<>
-        {(replay?.plan||currentRound?.plan||t.plan).map((item,i)=><div className="fg-group" key={i}>
-          <div className="fg-query">{i+1}. {item.title}</div>
-          {notes.filter(n=>n.subId===String(i+1)).map((n,j)=><details className="fg-note" key={j}><summary><ShellIcon name="document"/>{n.title}</summary>
-            <Markdown text={n.body} sources={refs} open={n=>source(n,pinned)}/>
-            <Button size="sm" onClick={()=>download(new Blob([n.body],{type:'text/markdown;charset=utf-8'}),'研究笔记-'+(n.subId||'记录')+'.md')}>下载笔记</Button></details>)}
-        </div>)}
-        {notes.filter(n=>!n.subId).map((n,i)=><details className="fg-note" key={i}><summary><ShellIcon name="document"/>{n.title}</summary>
-          <Markdown text={n.body} sources={refs} open={n=>source(n,pinned)}/>
-            <Button size="sm" onClick={()=>download(new Blob([n.body],{type:'text/markdown;charset=utf-8'}),'研究笔记-'+(n.subId||'记录')+'.md')}>下载笔记</Button></details>)}
-        {agent && (replay?.plan||currentRound?.plan||t.plan).length>0 && <Button size="sm" onClick={()=>download(new Blob([(replay?.plan||currentRound?.plan||t.plan).map(s=>'- ['+(s.status==='completed'?'x':' ')+'] '+s.title).join('\n')],{type:'text/markdown;charset=utf-8'}),'todo.md')}>下载任务清单</Button>}
+        {tasks.map((item,i)=>{
+          const id=item.subId || String(i+1);
+          const files=deskSteps.filter(s=>s.kind==='file' && s.subId===id && /^新建 /.test(s.title));
+          const fileNames=files.map(file=>file.title.slice(3));
+          const taskNotes=notes.filter(n=>n.subId===id);
+          const noteTitle=fileNames.find(name=>name!=='最终报告.md' && name!=='todo.md' && name.endsWith('.md'));
+          return <div key={id} className="fg-group">
+            <div className="fg-query" data-tooltip={item.title}>{i+1}. {item.title.slice(0,40)}</div>
+            {agent && item.status!=='pending' && deskSteps.some(s=>s.kind==='file' && s.title.endsWith('todo.md')) &&
+              <NoteFile name="todo.md" body={taskText} refs={refs} open={n=>source(n,pinned)}/>}
+            {taskNotes.map((n,j)=><NoteFile key={j} name={j===0 && noteTitle?noteTitle:n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
+            {fileNames.includes('最终报告.md') && noteReport && !showWriting &&
+              <NoteFile name="最终报告.md" body={noteReport} refs={refs} open={n=>source(n,pinned)}/>}
+          </div>;
+        })}
+        {notes.filter(n=>!tasks.some((item,i)=>n.subId===(item.subId||String(i+1)))).map((n,i)=>
+          <NoteFile key={i} name={n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
         {!visibleNotes && <p className="fg-empty">{running?'计划与笔记生成后会显示在这里。':'本次研究没有单独的工作笔记。'}</p>}
         {!record && t.quality && <p className="fg-file">{labels[t.quality] || t.quality}</p>}
         {!record && t.issues.map((item,i)=><p key={i}>{item}</p>)}
         {(!record && t.report) && <Markdown text={t.report} sources={refs} open={source}/>}
       </>}
     </div>
-    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
+    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{notesScroll.current=true;setDeskAway(false);setFocus(0);if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
   </div>;
   const exitReplay=(q='')=>{
     setRecord(undefined);setOutput(undefined);dismiss();setShown(0);setPinned(undefined);
@@ -638,12 +719,24 @@ export function FinGPTTerminal(p:FormProps) {
     <small>{record?.local?'本地检索 · DataHub 原始快照':record?(record.sessionId?'个人研究 · 按记录顺序回放':'精选回放 · 历史录制'):desc}</small>
     {!deskOpen && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
   </header>;
-  const answerBody=(text:string,round?:ResearchRound)=>(round?.mode?round.mode==='agent':agent) && text.length>150?<section className="fg-report">
-    <header className="fg-row"><ShellIcon name="document"/><strong>{text.match(/^#\s+(.+)$/m)?.[1]||'最终报告'}</strong>
-      <Button size="sm" onClick={()=>{setFullRound(round);setFull(text);}}><ShellIcon name="maximize"/>全屏</Button>
-      <Button size="sm" onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),'FinGPT.md')}><ShellIcon name="download"/>Markdown</Button></header>
-    <Markdown text={text} sources={round?.sources||refs} open={n=>source(n,round?.id)}/>
-  </section>:<Markdown text={text} sources={round?.sources||refs} open={n=>source(n,round?.id)}/>;
+  function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
+    if(!text)return null;
+    const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
+      model:record?(record.local?'本地检索':'历史回放'):t.model};
+    const body=<Markdown text={text} sources={report.sources} open={n=>source(n,round?.id)}/>;
+    if(!(round?.mode?round.mode==='agent':agent))return body;
+    const title=reportTitle(report);
+    const blocked=streaming || (record && shown<100);
+    return <section className="fg-report">
+      <header className="fg-row"><ShellIcon name="document"/><strong>{title}</strong>
+        <small>{blocked?'撰写中':'最终报告'}</small>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report)}>导出</Button>
+      </header>
+      {body}
+    </section>;
+  }
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
   const realFeed=<>
     {t.messages.map((m,i)=>{
@@ -653,14 +746,14 @@ export function FinGPTTerminal(p:FormProps) {
         const thisTurn=latest===m && (!pending || pending===m.text);
         const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
         return <React.Fragment key={m.id}><article className="fg-msg fg-user">{m.text}</article>
-          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} stage={m.turn?.stage} percent={m.turn?.pct} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
+          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} stage={m.turn?.stage} percent={m.turn?.pct} backgroundTask={t.running && t.engine==='alphadesk'} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
         </React.Fragment>;
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
       return <article key={m.id} className="fg-msg fg-assistant">
-        {answerBody(m.text,m.turn)}
+        {answerBody(m.text,question,m.turn,m.streaming)}
         {!m.streaming && i===t.messages.length-1 && <div className="fg-meta"><small>{[p.sessionModel,t.skillName,t.duration>0?(t.duration/1000).toFixed(1)+'s':''].filter(Boolean).join(' · ')}</small></div>}
-        {!m.streaming && !running && <AnswerActions t={t} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+        {!m.streaming && !running && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} feedback={m.feedback} vote={v=>t.vote(m.id,v)} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           suggest={q=>fill(q,true)} run={run}/>}
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档 · 生成 {m.turn.notes.length} 篇笔记</Button>}
@@ -682,10 +775,10 @@ export function FinGPTTerminal(p:FormProps) {
     <article className="fg-msg fg-user">{record.question}</article>
     <article className="fg-recording">
       <ResearchTrail steps={replay.steps} plan={replay.plan} agent={agent} running={shown<100 && !paused} stage={replay.stage} percent={replay.pct} stop={()=>setPaused(true)}/>
-      {answerBody(replay.body)}
+      {answerBody(replay.body,record.question)}
     </article>
     {shown>=100 && <>
-      <AnswerActions t={t} question={record.question} origin={record.local?'本地检索':undefined} text={record.answer} sources={record.sources} run={run} busy={!enabled} suggest={exitReplay}/>
+      <AnswerActions t={t} onExport={openExport} question={record.question} origin={record.local?'本地检索':undefined} text={record.answer} sources={record.sources} run={run} busy={!enabled} suggest={exitReplay}/>
       {record.suggestions.map((q,i)=><Button key={i} onClick={()=>exitReplay(q)}>{q}</Button>)}
     </>}
   </>;
@@ -704,10 +797,11 @@ export function FinGPTTerminal(p:FormProps) {
         {composer}{starters}
       </div>:<>
         {requestHeader}
-        <div className="fg-feed" ref={feed} onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
+        <div className="fg-feed" ref={feed} onWheel={e=>{if(e.deltaY<0)follow.current=false;}}
+          onTouchMove={()=>{follow.current=false;}} onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
           {record ? recordingFeed:realFeed}
         </div>
-        {away && <Button className="fg-bottom" size="sm" variant="ghost" onClick={()=>{if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
+        {away && <Button className="fg-bottom" size="sm" variant="ghost" onClick={()=>{follow.current=true;setAway(false);if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
         {record?.local?<div className="fg-row fg-controls">
           <Button variant="ghost" onClick={()=>openPanel('lookup')}>查看原始数据</Button>
           <Button variant="ghost" onClick={()=>exitReplay()}>返回提问</Button>
@@ -723,8 +817,23 @@ export function FinGPTTerminal(p:FormProps) {
       </>}
     </div>
     {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
-    <GlassModal open={Boolean(full)} size="lg" title="最终报告" onClose={()=>setFull('')}>
-      {full && <Markdown text={full} sources={fullRound?.sources||refs} open={n=>{setFull('');source(n,fullRound?.id);}}/>}
+    <GlassModal open={Boolean(full)} size="lg" className="fg-report-reader" title={full?reportTitle(full.report):'最终报告'} onClose={()=>setFull(undefined)}>
+      {full && <>
+        <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
+          <ShellIcon name="download"/>导出
+        </Button></div>
+        <Markdown text={full.report.markdown} sources={full.report.sources} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+      </>}
+    </GlassModal>
+    <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={()=>{if(!saving)setDownloadReport(undefined);}}>
+      {downloadReport && <div className="fg-dialog fg-export-options">
+        <strong>{reportTitle(downloadReport)}</strong>
+        {Object.entries({docx:'Word 文档',pdf:'打印 / PDF',png:'长图 PNG',md:'Markdown'}).map(([format,name])=>
+          <Button key={format} variant="ghost" disabled={!!saving} pending={saving===format} onClick={()=>void saveReport(format)}>
+            <ShellIcon name={saving===format?'spinner':'download'}/>{saving===format?'导出中…':name}
+          </Button>)}
+        {exportError && <p className="fg-error" role="alert">{exportError}</p>}
+      </div>}
     </GlassModal>
     <GlassModal open={side} title="研究任务" drawer onClose={()=>setSide(false)}>{side && history}</GlassModal>
     <GlassModal open={Boolean(panel)} size="lg" drawer={panel==='detail'} onClose={dismiss}
@@ -828,15 +937,19 @@ function download(blob:Blob,filename:string) {
   window.setTimeout(()=>URL.revokeObjectURL(href),1000);
 }
 
-function AnswerActions({t,question,text,sources,sessionId,feedback,vote,retry,suggest,run,busy,origin}:{
+function reportWithSources({question,markdown,sources}:ResearchExport){
+  const citations=sources.map((s,i)=>'[S'+sourceNumber(s,i)+'] '+[s.title,s.provider,s.asof,(s as Source).url].filter(Boolean).join(' · '));
+  return [question,markdown,...citations].join('\n\n');
+}
+
+function AnswerActions({t,question,text,sources,sessionId,feedback,vote,retry,suggest,run,busy,origin,onExport}:{
+  onExport:(report:ResearchExport)=>void;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;feedback?:string;origin?:string;
   vote?:(v:string)=>void;retry?:()=>void;suggest:(q:string)=>void;
   run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
 }) {
-  const [show,setShow]=useState(false);
   const report={question,markdown:text,sources,model:sessionId?t.model:origin||'历史回放'};
-  const filename=exportName(report);
-  const body=[question,text,...sources.map((s,i)=>'[S'+sourceNumber(s,i)+'] '+[s.title,s.provider,s.asof,s.url].filter(Boolean).join(' · '))].join('\n\n');
+  const body=reportWithSources(report);
   const action=(icon:string,name:string,fn:()=>void|Promise<void>,pressed?:boolean)=>
     <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} pressed={pressed} onClick={()=>void run(fn)}><ShellIcon name={icon}/></Button>;
   return <div className="fg-row fg-actions">
@@ -845,7 +958,7 @@ function AnswerActions({t,question,text,sources,sessionId,feedback,vote,retry,su
       if(navigator.share)await navigator.share({title:question,text:body});
       else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
     })}
-    {action('download','导出',()=>setShow(!show),show)}
+    {action('download','导出',()=>onExport(report))}
     {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
     {vote && action('thumbUp','有帮助',()=>vote('up'),feedback==='up')}
     {vote && action('thumbDown','没有帮助',()=>vote('down'),feedback==='down')}
@@ -853,11 +966,5 @@ function AnswerActions({t,question,text,sources,sessionId,feedback,vote,retry,su
     {action('bell','创建跟踪草稿',()=>t.track(question))}
     <Button size="sm" variant="ghost" onClick={()=>suggest('请结合最新数据，复核「'+question+'」的关键假设和反例。')}>继续研究</Button>
     <Button size="sm" variant="ghost" onClick={()=>suggest('请将关于「'+question+'」的回答译为英文，保留数据和引用。')}>翻译</Button>
-    {show && <div className="fg-row fg-exports">
-      <Button size="sm" onClick={()=>download(new Blob([body],{type:'text/markdown;charset=utf-8'}),'FinGPT.md')}>Markdown</Button>
-      <Button size="sm" onClick={()=>void run(async()=>download(await exportImage(report),filename+".png"))}>长图 PNG</Button>
-      <Button size="sm" onClick={()=>void run(()=>download(wordDocument(report),filename+'.docx'))}>Word</Button>
-      <Button size="sm" onClick={()=>void run(()=>printReport(report))}>打印 / PDF</Button>
-    </div>}
   </div>;
 }

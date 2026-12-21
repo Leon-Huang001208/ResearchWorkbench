@@ -1837,10 +1837,13 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       ['update',{id:'intro',content:'开始研究'}],
       ['update',{id:'plans',content:[{id:1,question:'测试子问题'}]}],
       ['step_start',{id:'sub_question_start',sub_id:1,content:'检索'}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'todo-0.md',op:'create'}}],
       ['tool_call',{tool_call_id:'first',tool_name:'get_stock_kline',sub_id:1,args:{asset:'300308.SZ'}}],
       ['tool_call_result',{tool_call_id:'first',ok:true,sources:[{id:'S1',title:'日线证据',provider:'测试源',evidence_id:'dataset:abc'}],source_ids:['S1']}],
       ['update',{id:'work_note',sub_id:1,content:{title:'测试笔记',body:'已确认范围'}}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'研究笔记-1.md',op:'create'}}],
       ['update',{id:'sub_question_done',sub_id:1,content:'内容'}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'最终报告.md',op:'create'}}],
       ['_qa',{content:'## 核心观点\n\n样本结论 [S1]\n\n|指标|数值|\n|---|---|\n|样本|3|'}],
       ['task_end',{status:'completed'}],
     ];
@@ -1858,6 +1861,26 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(container.querySelector('.rwb-md-link').getAttribute('href'),'#fg-source-1');
     assert.equal(container.querySelectorAll('.fg-msg').length,2);
     assert.equal(container.querySelectorAll('.fg-steps').filter(n=>n.textContent.includes('检索')).length,1);
+    const clickText=async(root,text)=>{
+      const btn=root.querySelectorAll('button').find(b=>b.textContent.includes(text));
+      assert.ok(btn,'Missing button '+text);btn.click();
+      await new Promise(r=>setTimeout(r,45));
+    };
+    const side=container.querySelector('.fg-desk');
+    await clickText(side,'工作笔记');
+    assert.match(side.textContent,/todo\.md.*测试子问题\.md.*最终报告\.md/s);
+    await clickText(side,'todo.md');
+    assert.match(side.textContent,/\[x\] 测试子问题/);
+    await clickText(side,'测试子问题.md');
+    assert.match(side.textContent,/已确认范围/);
+    await clickText(side,'最终报告.md');
+    assert.match(side.textContent,/样本结论/);
+    await clickText(side,'参考文件');
+    assert.match(side.textContent,/日线证据/);
+    await clickText(container.querySelector('.fg-report'),'全屏');
+    assert.match(container.querySelector('.fg-report-reader').textContent,/样本结论/);
+    await clickText(container.querySelector('.fg-report-reader'),'导出');
+    assert.match(container.querySelector('.fg-export-options').textContent,/Word 文档.*PDF.*长图 PNG.*Markdown/s);
     wb.unmount?.();
   } finally {
     if(originalMatch===undefined)delete globalThis.matchMedia;

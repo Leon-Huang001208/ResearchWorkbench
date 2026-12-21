@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -97,6 +98,11 @@ def source_label(source_id: str) -> str | None:
     return item["name"] if item else None
 
 
+# The dev host may serve an HTTPS preview and a loopback UI simultaneously.
+# Default-deny jobs and private origins. Only the local request gets this context.
+dev_local_request = ContextVar("rwb_dev_local_request", default=False)
+
+
 def local_research_allowed() -> bool:
     """The loopback research library belongs only to an isolated local host."""
     from .. import tenant_policy
@@ -105,8 +111,17 @@ def local_research_allowed() -> bool:
     return (
         not tenant_policy.enabled()
         and not tenant_policy.local_data_bridge_required()
-        and not os.environ.get("RESEARCH_WEB_PRIVATE_ORIGIN")
-        and not os.environ.get("RWB_DEV_PREVIEW_PRIVATE_ORIGIN")
+        and (
+            (
+                not os.environ.get("RESEARCH_WEB_PRIVATE_ORIGIN")
+                and not os.environ.get("RWB_DEV_PREVIEW_PRIVATE_ORIGIN")
+            )
+            or (
+                os.environ.get("RWB_DEV_PREVIEW") == "1"
+                and bool(os.environ.get("RWB_DEV_PREVIEW_PRIVATE_ORIGIN"))
+                and dev_local_request.get() is True
+            )
+        )
         and not acceptance_enabled()
     )
 

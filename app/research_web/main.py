@@ -40,6 +40,7 @@ from .capabilities.routes import router as capabilities_router
 from .claw_routes import router as claw_router
 from .client import DSHClient, ExternalExecutionClient, RuntimeFailure
 from .credential_backend import default_credential_backend
+from .datahub.external_sources import dev_local_request
 from .datahub.routes import router as datahub_router
 from .discovery.routes import router as discovery_router
 from .documentation import DOCUMENT_NAMES
@@ -649,6 +650,23 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 if ticket:
                     active.plugin_inflight -= 1
 
+        # The owner may run a private dev preview alongside the local UI. Never
+        # attribute a proxied, MCP or tenant request to a loopback browser.
+        direct_preview = (
+            os.environ.get("RWB_DEV_PREVIEW") == "1"
+            and not remote_host
+            and not tenant_mode_enabled()
+            and request.client is not None
+            and request.client.host in {"127.0.0.1", "::1"}
+            and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
+            and request.url.scheme == "http"
+            and not any(k in request.headers for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"))
+            and (
+                request.url.path in {"/api/research/data/catalog", "/api/research/data/tools/query_external_dataset/execute"}
+                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path) is not None
+            )
+        )
+        request_token = dev_local_request.set(bool(direct_preview))
         try:
             # Internal plugin callbacks remain authenticated above and must not
             # deadlock startup while the updater holds the exclusive fence.
@@ -666,6 +684,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 status_code=503,
                 headers={"Retry-After": "5"},
             )
+        finally:
+            dev_local_request.reset(request_token)
         if (
             entry_navigation
             and request.headers.get("sec-fetch-site") == "cross-site"

@@ -239,7 +239,7 @@ export function projectDesk(detail,tools,feedback) {
     }
     current.sources.sort((a,b)=>Number(a.id.slice(1))-Number(b.id.slice(1)));
     if(current.answer){
-      const id='desk-answer-'+current.id;
+      const id='desk-answer-'+(detail.id || 'local')+'-'+current.id;
       messages.splice(i+1,0,{id,seq:current.id+.5,role:'assistant',text:current.answer,turn:current,
         feedback:feedback?.get(id),streaming:current.status==='running'});
     }
@@ -324,25 +324,34 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     duration: Number(desk?.current?.duration || d.duration_ms || 0), skillName:label(desk?.current?.skill || d.capability?.id),
     running: isRunning(d.status) || Boolean(d.can_cancel),
     status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status)),
-    history: list(catalog.sessions).filter(t => t.fingpt_terminal && !t.deleted_at).map(t => ({
-      id:t.id, title:t.title, mode:t.research_mode, running:isRunning(t.status), time:Number(t.updated_at) || Date.parse(t.updated_at)/1000, href:sessionHash(t),
-    })),
+    history: list(catalog.sessions).filter(t => t.fingpt_terminal && !t.deleted_at).map(t => {
+      const active=t.id===sid;
+      const status=active?d.status:t.status;
+      const running=isRunning(status) || Boolean(active && d.can_cancel);
+      const pct=active?desk?.current?.pct:t.fingpt_progress;
+      return {id:t.id,title:t.title,mode:active?d.research_mode:t.research_mode,
+        model:t.model,running,status,progress:running && Number.isInteger(pct) && pct>=0 && pct<=100?pct:undefined,
+        time:Number(t.updated_at)||Date.parse(t.updated_at)/1000,href:sessionHash(t)};
+    }),
+    refreshHistory:()=>loadCatalog(['sessions']),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),
     messages: desk?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
       id:m.id,seq:m.seq,role:m.role,text:m.text,streaming:m.streaming,
       feedback:answerFeedback.get(m.id),intermediate:actions.some(a=>a.kind==='summary' && m.seq===a.seq),
     })),
-    queryRows: async (datasetId,historyId) => {
+    queryRows: async (datasetId,historyId,offset) => {
+      const exact=Number.isSafeInteger(offset) && offset>=0 && offset<20;
+      const page=exact?[offset,1]:[0,10];
       if(historyId && historyId!==sid){
         const item=list(catalog.sessions).find(row=>row.fingpt_terminal && row.id===historyId && !row.deleted_at);
         if(!item)throw new Error('当前研究无法读取来源。');
         const detail=await api.detail(item.id);
         if(detail.id!==item.id || !detail.fingpt_terminal || !list(detail.datasets).some(ds=>ds.dataset_id===datasetId))throw new Error('该次研究无此来源。');
-        return (await api.datasetRows(item.id,datasetId,0,10)).items;
+        return (await api.datasetRows(item.id,datasetId,...page)).items;
       }
       const id=session();
       if(!list(d.datasets).some(ds=>ds.dataset_id===datasetId)) throw new Error('当前会话无此来源。');
-      const result = await api.datasetRows(id,datasetId,0,10);
+      const result = await api.datasetRows(id,datasetId,...page);
       return result.items;
     },
     plan: desk?.current?.plan || (d.research_plan?.status === 'available' ? list(d.research_plan.items).map(t=>({title:t.content,status:t.status})) : []),

@@ -5064,6 +5064,7 @@ Module docstring:
 > Versioned external-source inventory; importing it never performs network I/O.
 
 Imports:
+- `contextvars`
 - `json`
 - `os`
 - `pathlib`
@@ -8834,6 +8835,8 @@ Imports:
 - `store`
 
 Functions:
+- `prioritized_tools`
+  - Order discovery only. Never expand the Host authorization or allowlist.
 - `_asset`
 - `resolved_asset`
 - `resolve_symbols`
@@ -11417,6 +11420,7 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `credential_backend`
+- `datahub.external_sources`
 - `datahub.routes`
 - `datetime`
 - `discovery.routes`
@@ -11430,8 +11434,7 @@ Imports:
 - `fastapi.exceptions`
 - `fastapi.responses`
 - `fastapi.staticfiles`
-- `frameworks.base`
-- ... 53 more
+- ... 54 more
 
 Classes:
 - `NewSession`
@@ -15007,7 +15010,7 @@ Imports:
 
 Classes:
 - `QuestionExecution`
-  - methods: __init__, ledger, persist, add, check_admission, start, run, delivery, cancel, close, status, finalizing_detail, detail
+  - methods: __init__, ledger, persist, add, check_admission, start, run, delivery, cancel, close, status, progress, finalizing_detail, detail
 
 Functions:
 - `enabled`
@@ -15083,6 +15086,7 @@ Imports:
 - `resources.research_report_plan`
 - `scenario_handoffs`
 - `store`
+- `urllib.parse`
 - `zoneinfo`
 
 Classes:
@@ -15092,6 +15096,8 @@ Classes:
 Functions:
 - `_tool`
 - `_source`
+- `_desk_document_sources`
+  - Bind each displayed publication to its zero-based row in one owned snapshot.
 
 
 ## `app/research_web/quant_audit/__init__.py`

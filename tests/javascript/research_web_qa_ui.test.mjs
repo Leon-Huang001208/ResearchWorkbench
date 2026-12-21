@@ -205,3 +205,29 @@ test('FinGPT local lookup resolves a company through DataHub and renders an attr
   assert.equal(localQuery('600000 财报')[0],'get_stock_financials');
   assert.throws(()=>localRecording(q,{data_success:true,rows:[]}),/快照/);
 });
+
+test('background progress and feedback are isolated by study and turn',async()=>{
+  const {terminalModel,projectDesk}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
+  const detail={id:'first',mode:'fingpt',fingpt_terminal:true,execution_engine:'alphadesk',status:'running',
+    qa_events:[{seq:1,event:'question',data:{content:'当前任务',mode:'agent'}},
+      {seq:2,event:'update',data:{id:'progress',content:{pct:82}}},{seq:3,event:'_qa',data:{content:'正文'}}]};
+  const state={route:{page:'fingpt',terminal:true},detail};
+  const sessions=[detail,{...detail,id:'second',fingpt_progress:44},{...detail,id:'old',status:'completed',fingpt_progress:100}];
+  const first=projectDesk(detail,[]);
+  const answerFeedback=new Map([[first.messages[1].id,'up']]);
+  const t=terminalModel({api:{},catalog:{sessions},controller:{state},answerFeedback});
+  assert.deepEqual(t.history.map(x=>x.progress),[82,44,undefined]);
+  assert.equal(t.messages[1].feedback,'up');
+  assert.equal(projectDesk(sessions[1],[],answerFeedback).messages[1].feedback,undefined);
+});
+
+test('reference card uses the selected publication offset and only the active dataset',async()=>{
+  const {terminalModel}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
+  const state={route:{page:'fingpt',terminal:true},detail:{id:'current',fingpt_terminal:true,datasets:[{dataset_id:'batch'}]}};
+  const calls=[];
+  const api={datasetRows:async(...v)=>{calls.push(v);return {items:[{title:'second'}]};}};
+  const t=terminalModel({api,catalog:{},controller:{state}});
+  assert.deepEqual(await t.queryRows('batch',undefined,1),[{title:'second'}]);
+  await assert.rejects(t.queryRows('other',undefined,1),/无此来源/);
+  assert.deepEqual(calls,[['current','batch',1,1]]);
+});
