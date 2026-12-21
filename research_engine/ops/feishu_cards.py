@@ -265,14 +265,15 @@ def _fmt_pct_colored(
     invert: bool = False,
     missing: str = "暂无",
 ) -> str:
-    """A-share convention: red for gain, green for drop."""
+    """A-share convention: red for gain, green for drop; zero after rounding renders grey."""
     num = _f(val)
     if num is None:
         return f"<font color='grey'>{missing}</font>"
-    text = f"{num:+.{digits}f}%"
-    if abs(num) < 1e-9:
-        return f"<font color='grey'>{text}</font>"
-    is_up = num > 0
+    rounded = round(num, digits)
+    if abs(rounded) < 1e-9:
+        return f"<font color='grey'>{0.0:.{digits}f}%</font>"
+    text = f"{rounded:+.{digits}f}%"
+    is_up = rounded > 0
     if invert:
         is_up = not is_up
     color = "red" if is_up else "green"
@@ -2334,15 +2335,21 @@ def _render_sector_dual_columns(
         fv = _f(val)
         if fv is None:
             return "<font color='grey'>暂无</font>"
-        color = "red" if fv > 0 else ("green" if fv < 0 else "grey")
-        return f"<font color='{color}'>**{fv:+.1f}%**</font>"
+        rv = round(fv, 1)
+        if abs(rv) < 1e-9:
+            return "<font color='grey'>**0.0%**</font>"
+        color = "red" if rv > 0 else "green"
+        return f"<font color='{color}'>**{rv:+.1f}%**</font>"
 
     def _fmt_reg_pct(val: Any) -> str:
         fv = _f(val)
         if fv is None:
             return "<font color='grey'>暂无</font>"
-        color = "red" if fv > 0 else ("green" if fv < 0 else "grey")
-        return f"<font color='{color}'>{fv:+.1f}%</font>"
+        rv = round(fv, 1)
+        if abs(rv) < 1e-9:
+            return "<font color='grey'>0.0%</font>"
+        color = "red" if rv > 0 else "green"
+        return f"<font color='{color}'>{rv:+.1f}%</font>"
 
     def _build_nested_side(items: list[dict[str, Any]], header_md: str) -> dict[str, Any]:
         names = [header_md] + [f"**{_sanitize_text(str(x.get('name') or '未知'))}**" for x in items]
@@ -2911,9 +2918,27 @@ def _humanize_sleep_reason(raw: str) -> str:
     for code, (zh, _, _) in sorted(REGIME_META.items(), key=lambda kv: -len(kv[0])):
         txt = re.sub(rf"\b{re.escape(code)}\b", f"「{zh}」", txt)
     txt = txt.replace("当前土壤 「", "当前「").replace("不满足顺风环境 ", "需切换至")
+    txt = txt.replace("」 需切换至", "」，需切换至")
     if "需切换至" in txt and "复出" not in txt:
         txt += "时自动复出"
     return txt
+
+
+def _round_alloc_to_100(
+    eq: float, bond: float, gold: float, cash: float
+) -> tuple[int, int, int, int]:
+    """Largest-remainder integer rounding guaranteeing eq + bond + gold + cash == 100."""
+    vals = [max(0.0, float(v)) for v in (eq, bond, gold, cash)]
+    total = sum(vals)
+    if total <= 1e-9:
+        return (0, 0, 0, 0)
+    scaled = [v * 100.0 / total for v in vals]
+    floors = [int(x) for x in scaled]
+    rem = 100 - sum(floors)
+    order = sorted(range(4), key=lambda i: (scaled[i] - floors[i], scaled[i]), reverse=True)
+    for i in order[:rem]:
+        floors[i] += 1
+    return (floors[0], floors[1], floors[2], floors[3])
 
 
 def _analyze_seven_mandates(
@@ -2921,26 +2946,20 @@ def _analyze_seven_mandates(
     default_mandate_name: str,
     target_eq: float | None,
 ) -> str:
-    """Deterministic 1-line CIO takeaway for the 7-mandate switchboard."""
+    """Deterministic 1-line cross-mandate takeaway (non-repetitive with top verdict)."""
     if not matrix_rows:
         return ""
-    def_row = next((r for r in matrix_rows if r.get("is_default")), None)
-    if def_row is None and default_mandate_name:
-        def_row = next(
-            (r for r in matrix_rows if str(r.get("short_name") or "") == default_mandate_name),
-            None,
-        )
+    cross_eqs = [
+        float(v)
+        for r in matrix_rows
+        if "跨资产" in str(r.get("group_zh") or "")
+        for v in (_f(r.get("equity_pct")),)
+        if v is not None
+    ]
     parts: list[str] = []
-    if def_row:
-        d_nm = str(def_row.get("short_name") or default_mandate_name or "主组合")
-        d_eq = _f(def_row.get("equity_pct"))
-        d_bond = _f(def_row.get("bond_pct")) or 0.0
-        d_gold = _f(def_row.get("gold_pct")) or 0.0
-        shield = d_bond + d_gold
-        if d_eq is not None and shield > 0:
-            parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%、债金缓冲 {shield:.0f}%")
-        elif d_eq is not None:
-            parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%")
+    if len(cross_eqs) >= 2:
+        lo_eq, hi_eq = round(min(cross_eqs)), round(max(cross_eqs))
+        parts.append(f"跨资产组权益 {lo_eq}%–{hi_eq}% 控波为主")
     elif target_eq is not None:
         parts.append(f"主组合权益上限 {target_eq:.0f}%")
 
@@ -2954,11 +2973,11 @@ def _analyze_seven_mandates(
         str(r.get("short_name") or "") for r in matrix_rows if r.get("kill_switch_triggered")
     ]
     if tailwinds:
-        parts.append(f"仅「{'、'.join(tailwinds[:2])}」处顺风进攻档")
+        parts.append(f"仅「{'、'.join(tailwinds[:2])}」顺风进攻")
     else:
         parts.append("7 套组合均处中性或防守档，以控波为主")
     if ks_rows:
-        parts.append(f"「{'、'.join(ks_rows[:2])}」触发风控提示")
+        parts.append(f"「{'、'.join(ks_rows[:2])}」触风控线建议点进核查")
     return "；".join(p for p in parts if p)
 
 
@@ -3080,6 +3099,12 @@ def _humanize_kill_switch(raw: str) -> str:
     )
     txt = txt.replace("电风扇", "板块轮动").replace("泡沫温度", "估值温度")
     txt = txt.replace("MA60", "60日线").replace("MA20", "20日线")
+    txt = (
+        txt.replace(" 60日线 ", "60日线").replace(" 60日线", "60日线").replace("60日线 ", "60日线")
+    )
+    txt = (
+        txt.replace(" 20日线 ", "20日线").replace(" 20日线", "20日线").replace("20日线 ", "20日线")
+    )
     txt = txt.replace(">=", "≥").replace("<=", "≤")
     txt = re.sub(r"\s{2,}", " ", txt).strip()
     return txt
@@ -3332,14 +3357,14 @@ def build_weekly_allocation_card(
             m_gold = _f(mr.get("gold_pct"))
             m_cash = _f(mr.get("cash_pct"))
             if m_eq is not None and m_bond is not None:
-                g_v = round(m_gold or 0.0)
-                c_v = round(m_cash or 0.0)
-                if m_bond <= 0.1 and g_v == 0 and c_v == 0:
-                    alloc_md = f"**股{round(m_eq)}%**\n<font color='grey'>纯权益轮动</font>"
+                eq_i, bd_i, gd_i, cs_i = _round_alloc_to_100(
+                    m_eq, m_bond, m_gold or 0.0, m_cash or 0.0
+                )
+                if bd_i == 0 and gd_i == 0 and cs_i == 0:
+                    alloc_md = f"**股{eq_i}%**\n<font color='grey'>纯权益轮动</font>"
                 else:
                     alloc_md = (
-                        f"**股{round(m_eq)} 债{round(m_bond)}**\n"
-                        f"<font color='grey'>金{g_v} 现{c_v}</font>"
+                        f"**股{eq_i} 债{bd_i}**\n" f"<font color='grey'>金{gd_i} 现{cs_i}</font>"
                     )
             else:
                 alloc_md = str(mr.get("allocation_summary") or "均衡配置")
@@ -3633,15 +3658,22 @@ def build_weekly_allocation_card(
     elif has_critical:
         tags.append(("持仓预警", "red"))
 
-    wk_subtitle = (
-        f"{default_mandate_name} · 权益上限 {target_eq:.0f}% · 激活 {len(active_matrix)} 套框架"
-        if default_mandate_name and target_eq is not None
-        else (
-            f"权益上限 {target_eq:.0f}% · 激活 {len(active_matrix)} 套常胜框架"
-            if target_eq is not None
-            else f"激活 {len(active_matrix)} 套常胜框架"
-        )
-    )
+    def_shield_pct: float | None = None
+    for mr in matrix_rows:
+        if mr.get("is_default"):
+            def_shield_pct = (_f(mr.get("bond_pct")) or 0.0) + (_f(mr.get("gold_pct")) or 0.0)
+            break
+    erp_v = _f(ms.get("erp_spread"))
+    sub_parts: list[str] = []
+    if target_eq is not None:
+        sub_parts.append(f"权益上限 {target_eq:.0f}%")
+    if def_shield_pct is not None and def_shield_pct > 0:
+        sub_parts.append(f"债金缓冲 {def_shield_pct:.0f}%")
+    if erp_v is not None:
+        sub_parts.append(f"股债ERP {erp_v:.2f}%")
+    elif active_matrix:
+        sub_parts.append(f"上场 {len(active_matrix)} 套策略")
+    wk_subtitle = " · ".join(sub_parts) if sub_parts else f"上场 {len(active_matrix)} 套策略"
     return _card_shell(
         title=f"RWB 周度配置 · {as_of_mmdd}",
         subtitle=wk_subtitle,

@@ -2522,7 +2522,7 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
             },
             "dormant_breakdown": {"env_dormant": [{}], "decay_suspended": [{}, {}, {}, {}]},
             "decay_meta_consistency": {"verified": True},
-            "sw1_top5": [{"name": "交通运输", "ret20_pct": 6.2, "ret5_pct": 0.2}],
+            "sw1_top5": [{"name": "交通运输", "ret20_pct": 6.2, "ret5_pct": 0.03}],
             "sw1_bottom5": [{"name": "通信", "ret20_pct": -9.4, "ret5_pct": -1.7}],
             "capital_flow": {
                 "margin": {
@@ -2551,7 +2551,7 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["template"] == "purple"
     assert card["header"]["title"]["content"] == "RWB 周度配置 · 12-18"
-    assert "大类战术 · 权益上限 37%" in card["header"]["subtitle"]["content"]
+    assert "权益上限 37% · 债金缓冲 49% · 股债ERP 2.45%" in card["header"]["subtitle"]["content"]
     assert "默认" not in json.dumps(card, ensure_ascii=False)
 
     els = (card.get("body") or {}).get("elements") or []
@@ -2568,6 +2568,8 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     # Weekly executive voice (no single-day 3-board noise), compact 2-line stock/bond + gold/cash
     assert "**定调**" in raw and "大盘趋势 36.9" in raw
     assert "**股37 债30**" in raw and "金19 现14" in raw
+    assert "<font color='red'>+0.0%</font>" not in raw
+    assert "<font color='grey'>0.0%</font>" in raw
     assert "<font color='red'>**顺风进攻**</font>" in raw
     # Valuation temp < 40 uses Scheme A blue (never green)
     assert "<font color='blue'>低位安全</font>" in raw
