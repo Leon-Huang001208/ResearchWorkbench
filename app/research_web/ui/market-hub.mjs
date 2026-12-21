@@ -3,8 +3,6 @@
  * 1. dashboard : 市场全景
  * 2. ranking   : 综合排名
  * 3. sectors   : 板块与情绪
- * 4. macro     : 宏观与择时
- * 5. cockpit   : 投研指挥舱
  */
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
@@ -18,7 +16,7 @@ export const MARKET_HUB_VIEWS = Object.freeze([
 
 export const MARKET_COCKPIT_VIEW = Object.freeze({
   id: 'cockpit',
-  label: '投研指挥舱',
+  label: '框架与轮动',
   href: '#/simulation/cockpit',
 });
 
@@ -181,7 +179,7 @@ function saveCachedFlows(kind, rows, tradeDate) {
 }
 
 export function resolveHubView(rawView = 'dashboard') {
-  if (rawView === 'ranking' || rawView === 'sectors' || rawView === 'macro' || rawView === 'cockpit') return rawView;
+  if (rawView === 'ranking' || rawView === 'sectors') return rawView;
   return 'dashboard';
 }
 
@@ -413,28 +411,10 @@ export function createMarketHubController({
     previewList: [],
     upcomingEvents: [],
     macroSixCycle: [],
-    macroImpliedCycle: [],
-    macroMultiAsset: [],
-    macroTiming: [],
     macroUsdLiquidity: [],
     macroForeignSentiment: [],
-    macroGoldDaily: [],
-    macroGoldKline: [],
     watchedSet: null,
-    cockpitLoading: false,
-    cockpitBusy: false,
-    cockpitError: '',
-    cockpitProfile: 'aggressive',
-    cockpitOverview: null,
-    cockpitFactors: null,
-    cockpitIndustries: null,
-    cockpitJournal: null,
-    cockpitFactorCategory: '',
-    cockpitFactorAudit: '',
-    cockpitFactorQuery: '',
-    cockpitFactorSort: 'oos_icir',
-    cockpitIndustrySort: 'ret_20d',
-    loaded: { dashboard: false, ranking: false, sectors: false, macro: false, cockpit: false },
+    loaded: { dashboard: false, ranking: false, sectors: false },
   };
 
   let generation = 0;
@@ -811,213 +791,6 @@ export function createMarketHubController({
     onChange();
   }
 
-  async function loadMacro({ refresh = false } = {}) {
-    const ticket = ++generation;
-    state.loading = true;
-    state.macroLoading = true;
-    onChange();
-    const bindView = (args, assign) =>
-      safeTool('get_macro_allocation_signals', args, { scope: 'market', refresh }).then((r) => {
-        if (ticket === generation && r.ok && r.rows.length) {
-          assign(r.rows);
-          onChange();
-        }
-      });
-    await Promise.allSettled([
-      bindView({ view: 'six_cycle' }, (rows) => { state.macroSixCycle = rows; }),
-      bindView({ view: 'implied_cycle' }, (rows) => { state.macroImpliedCycle = rows; }),
-      bindView({ view: 'gold_daily', limit: 60 }, (rows) => { state.macroGoldDaily = rows; }),
-      bindView({ view: 'gold_kline', limit: 60 }, (rows) => { state.macroGoldKline = rows; }),
-      bindView({ view: 'multi_asset' }, (rows) => { state.macroMultiAsset = rows; }),
-      bindView({ view: 'usd_liquidity' }, (rows) => { state.macroUsdLiquidity = rows; }),
-      bindView({ view: 'foreign_sentiment' }, (rows) => { state.macroForeignSentiment = rows; }),
-      bindView({ view: 'timing' }, (rows) => { state.macroTiming = rows; }),
-    ]);
-    if (ticket !== generation) return;
-    state.loading = false;
-    state.macroLoading = false;
-    state.loaded.macro = true;
-    state.lastUpdatedAt = stampNow();
-    onChange();
-  }
-
-  let cockpitOverviewSeq = 0;
-  let cockpitFactorsSeq = 0;
-  let cockpitIndustriesSeq = 0;
-
-  async function loadCockpit({ refresh = false } = {}) {
-    const ticket = ++generation;
-    const ovSeq = ++cockpitOverviewSeq;
-    const facSeq = ++cockpitFactorsSeq;
-    const indSeq = ++cockpitIndustriesSeq;
-    state.cockpitLoading = true;
-    state.cockpitError = '';
-    onChange();
-    const safeGet = async (fn, fallback) => {
-      if (typeof fn !== 'function') return fallback;
-      try {
-        return await fn();
-      } catch (err) {
-        state.cockpitError = err?.message || '指挥舱接口读取失败';
-        return fallback;
-      }
-    };
-    const requestedProfile = state.cockpitProfile;
-    const [overview, factors, industries, journal] = await Promise.all([
-      safeGet(() => api.pitCockpitOverview?.(requestedProfile), null),
-      safeGet(
-        () =>
-          api.pitCockpitFactors?.({
-            category: state.cockpitFactorCategory,
-            audit_status: state.cockpitFactorAudit,
-            q: state.cockpitFactorQuery,
-            sort_by: state.cockpitFactorSort,
-          }),
-        null,
-      ),
-      safeGet(() => api.pitCockpitIndustries?.({ sort_by: state.cockpitIndustrySort }), null),
-      safeGet(() => api.pitCockpitJournal?.({}), null),
-    ]);
-    if (ticket !== generation) return;
-    if (overview !== null && ovSeq === cockpitOverviewSeq && requestedProfile === state.cockpitProfile) {
-      state.cockpitOverview = overview;
-    }
-    if (factors !== null && facSeq === cockpitFactorsSeq) state.cockpitFactors = factors;
-    if (industries !== null && indSeq === cockpitIndustriesSeq) state.cockpitIndustries = industries;
-    if (journal !== null) state.cockpitJournal = journal;
-    if (ovSeq === cockpitOverviewSeq) state.cockpitLoading = false;
-    state.loaded.cockpit = true;
-    if (refresh || !state.lastUpdatedAt) state.lastUpdatedAt = stampNow();
-    onChange();
-  }
-
-  async function setCockpitProfile(profile) {
-    const next = profile === 'balanced' ? 'balanced' : 'aggressive';
-    if (next === state.cockpitProfile) return;
-    state.cockpitProfile = next;
-    const seq = ++cockpitOverviewSeq;
-    if (typeof api.pitCockpitOverview === 'function') {
-      state.cockpitLoading = true;
-      onChange();
-      try {
-        const overview = await api.pitCockpitOverview(next);
-        if (seq !== cockpitOverviewSeq || next !== state.cockpitProfile) return;
-        state.cockpitOverview = overview;
-        state.cockpitError = '';
-      } catch (err) {
-        if (seq !== cockpitOverviewSeq || next !== state.cockpitProfile) return;
-        state.cockpitError = err?.message || '切换配置偏好失败';
-      } finally {
-        if (seq === cockpitOverviewSeq) {
-          state.cockpitLoading = false;
-          onChange();
-        }
-      }
-    } else {
-      onChange();
-    }
-  }
-
-  async function filterCockpitFactors({ category, audit_status, q, sort_by } = {}) {
-    if (category !== undefined) state.cockpitFactorCategory = category;
-    if (audit_status !== undefined) state.cockpitFactorAudit = audit_status;
-    if (q !== undefined) state.cockpitFactorQuery = q;
-    if (sort_by !== undefined) state.cockpitFactorSort = sort_by;
-    const seq = ++cockpitFactorsSeq;
-    if (typeof api.pitCockpitFactors === 'function') {
-      try {
-        const res = await api.pitCockpitFactors({
-          category: state.cockpitFactorCategory,
-          audit_status: state.cockpitFactorAudit,
-          q: state.cockpitFactorQuery,
-          sort_by: state.cockpitFactorSort,
-        });
-        if (seq !== cockpitFactorsSeq) return;
-        state.cockpitFactors = res;
-      } catch (err) {
-        if (seq !== cockpitFactorsSeq) return;
-        state.cockpitError = err?.message || '筛选因子失败';
-      }
-    }
-    onChange();
-  }
-
-  async function sortCockpitIndustries(sortBy = 'ret_20d') {
-    state.cockpitIndustrySort = sortBy || 'ret_20d';
-    const seq = ++cockpitIndustriesSeq;
-    if (typeof api.pitCockpitIndustries === 'function') {
-      try {
-        const res = await api.pitCockpitIndustries({ sort_by: state.cockpitIndustrySort });
-        if (seq !== cockpitIndustriesSeq) return;
-        state.cockpitIndustries = res;
-      } catch (err) {
-        if (seq !== cockpitIndustriesSeq) return;
-        state.cockpitError = err?.message || '排序行业周期失败';
-      }
-    }
-    onChange();
-  }
-
-  async function refreshJournalOnly() {
-    if (typeof api.pitCockpitJournal === 'function') {
-      state.cockpitJournal = await api.pitCockpitJournal({});
-    }
-  }
-
-  async function createCockpitJournal(payload) {
-    if (typeof api.pitCockpitCreateJournal !== 'function') return null;
-    state.cockpitBusy = true;
-    state.cockpitError = '';
-    onChange();
-    try {
-      const res = await api.pitCockpitCreateJournal(payload);
-      await refreshJournalOnly();
-      return res;
-    } catch (err) {
-      state.cockpitError = err?.message || '写入交易账本失败';
-      throw err;
-    } finally {
-      state.cockpitBusy = false;
-      onChange();
-    }
-  }
-
-  async function updateCockpitJournal(entryId, payload) {
-    if (typeof api.pitCockpitUpdateJournal !== 'function') return null;
-    state.cockpitBusy = true;
-    state.cockpitError = '';
-    onChange();
-    try {
-      const res = await api.pitCockpitUpdateJournal(entryId, payload);
-      await refreshJournalOnly();
-      return res;
-    } catch (err) {
-      state.cockpitError = err?.message || '更新交易账本失败';
-      throw err;
-    } finally {
-      state.cockpitBusy = false;
-      onChange();
-    }
-  }
-
-  async function deleteCockpitJournal(entryId) {
-    if (typeof api.pitCockpitDeleteJournal !== 'function') return null;
-    state.cockpitBusy = true;
-    state.cockpitError = '';
-    onChange();
-    try {
-      const res = await api.pitCockpitDeleteJournal(entryId);
-      await refreshJournalOnly();
-      return res;
-    } catch (err) {
-      state.cockpitError = err?.message || '删除交易记录失败';
-      throw err;
-    } finally {
-      state.cockpitBusy = false;
-      onChange();
-    }
-  }
-
   async function activate(route = {}, { refresh = false } = {}) {
     const view = resolveHubView(route?.marketView);
     state.activeView = view;
@@ -1036,16 +809,6 @@ export function createMarketHubController({
       else onChange();
       return;
     }
-    if (view === 'macro') {
-      if (refresh || !state.loaded.macro) await loadMacro({ refresh });
-      else onChange();
-      return;
-    }
-    if (view === 'cockpit') {
-      if (refresh || !state.loaded.cockpit) await loadCockpit({ refresh });
-      else onChange();
-      return;
-    }
     if (refresh || !state.loaded.dashboard) await loadDashboard({ refresh });
     else onChange();
   }
@@ -1054,7 +817,6 @@ export function createMarketHubController({
     generation += 1;
     stopLivePolling();
     state.loading = false;
-    state.macroLoading = false;
   }
 
   function setPreviewTab(nextTab) {
@@ -1129,12 +891,6 @@ export function createMarketHubController({
     selectSectorPeriod,
     selectBoard,
     closeBoard,
-    setCockpitProfile,
-    filterCockpitFactors,
-    sortCockpitIndustries,
-    createCockpitJournal,
-    updateCockpitJournal,
-    deleteCockpitJournal,
   };
 }
 
@@ -1149,7 +905,7 @@ export function createMarketHubAdapter({
 }) {
   const account = () => String(globalThis.__RWB_USER_ID__ || 'single-user');
   let session = null;
-  const isHubRoute = (r) => r?.page === 'market' || (r?.page === 'simulation' && ['cockpit', 'macro'].includes(r?.simulationView));
+  const isHubRoute = (r) => r?.page === 'market';
   const current = scope => scope && scope === session && scope.account === account() && isHubRoute(getState().route);
   const warn = message => getToastController?.()?.show(message, { tone: 'warning', duration: 3000 });
 
@@ -1271,19 +1027,10 @@ export function createMarketHubAdapter({
     onSelectSectorPeriod: (period) => { hub.selectSectorPeriod(period); },
     onSelectBoard: (boardId, boardName) => { hub.selectBoard(boardId, boardName); },
     onCloseBoard: () => { hub.closeBoard(); },
-    onCockpitProfileChange: (profile) => { void hub.setCockpitProfile(profile); },
-    onCockpitFilterFactors: (filters) => { void hub.filterCockpitFactors(filters); },
-    onCockpitSortIndustries: (sortBy) => { void hub.sortCockpitIndustries(sortBy); },
-    onCockpitCreateJournal: (payload) => hub.createCockpitJournal(payload),
-    onCockpitUpdateJournal: (entryId, payload) => hub.updateCockpitJournal(entryId, payload),
-    onCockpitDeleteJournal: (entryId) => hub.deleteCockpitJournal(entryId),
   });
 
   function buildModel(route = {}) {
-    const viewHint = route?.page === 'simulation' && ['cockpit', 'macro'].includes(route?.simulationView)
-      ? route.simulationView
-      : route.marketView;
-    const activeView = resolveHubView(viewHint || hub.state.activeView || 'dashboard');
+    const activeView = resolveHubView(route.marketView || hub.state.activeView || 'dashboard');
     return {
       ...hub.state,
       watchedSet: current(session) ? hub.state.watchedSet : new Set(),

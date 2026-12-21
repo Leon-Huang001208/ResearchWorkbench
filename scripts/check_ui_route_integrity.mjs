@@ -155,6 +155,7 @@ function expectedGuideIdForHref(href) {
   if (p === 'frameworks/entities') return 'frameworks-entities';
   if (p === 'simulation/cockpit') return 'simulation-cockpit';
   if (p === 'simulation/macro') return 'simulation-macro';
+  if (p === 'simulation/journal') return 'simulation-journal';
   if (p === 'simulation/etf') return 'simulation-etf';
   if (p === 'simulation/strategies') return 'simulation-strategies';
   if (p === 'simulation/events') return 'simulation-events';

@@ -162,6 +162,7 @@ function pendingPage(route) {
     loadWorkflowVersion: () => request.promise, loadSettingsSection: async () => calls.push('settings'),
     eventResearch: { isActiveRoute: () => false }, pendingMCPMarketTabFocus: false,
     marketHub: { activate: async r => calls.push(r.page) },
+    strategyHub: { activate: async r => calls.push(r.page) },
   };
   const loaders = runInNewContext(`
     ${block('function workspaceRoute()', 'function resetSettingsRequests(')}
