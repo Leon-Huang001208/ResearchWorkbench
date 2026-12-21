@@ -8174,78 +8174,140 @@ def build_command_hub_card(
 # ---------------------------------------------------------------------------
 
 
+def _fmt_cny_compact(val: float | None) -> str:
+    if val is None:
+        return ""
+    av = abs(float(val))
+    if av >= 10_000:
+        return f"{av / 10_000:.2f} 万"
+    return f"{av:,.0f} 元"
+
+
 def build_trade_receipt_card(
     data: dict[str, Any],
     *,
     cockpit_url: str = DEFAULT_COCKPIT_URL,
 ) -> dict[str, Any]:
-    """Build Topic 5 compact trade receipt card for buy / stop / sell confirmations."""
+    """Build Topic 5 compact trade receipt card for buy / stop / sell confirmations (v6)."""
     action = str(data.get("action") or "buy").lower()
     sym = str(data.get("symbol") or "标的")
-    name = str(data.get("name") or sym.split(".")[0])
+    sym_code = sym.split(".")[0]
+    name = str(data.get("name") or sym_code)[:8]
     price = _f(data.get("price"))
     stop_px = _f(data.get("stop_loss_price"))
     old_stop = _f(data.get("old_stop_loss_price"))
+    ref_stop = _f(data.get("suggested_stop_price"))
     shares = _f(data.get("shares"))
     amount = _f(data.get("amount"))
     avg_cost = _f(data.get("avg_cost"))
     realized_pnl = _f(data.get("realized_pnl_pct"))
     is_vetoed = bool(data.get("veto_triggered"))
-    entry_id = str(data.get("entry_id") or "")
 
-    cushion = (
-        round((price / stop_px - 1.0) * 100.0, 2)
-        if (price and stop_px and stop_px > 0)
-        else _f(data.get("stop_cushion_pct"))
-    )
+    raw_ts = data.get("executed_at")
+    if raw_ts:
+        ts_short, _ = _parse_intraday_exec_time(raw_ts)
+    else:
+        ts_short = datetime.now(timezone(timedelta(hours=8))).strftime("%m-%d %H:%M")
 
     if action == "buy":
-        title = f"建仓回执 · {name} ({sym})"
+        title = f"买入回执 · {name}"
+        subtitle = f"{sym} · 已计入持仓与风控监控"
         tpl = "blue"
         tag = ("买入建仓", "red")
-        size_txt = (
-            f"{shares:,.0f} 股"
-            if shares is not None
-            else (f"约 {amount:,.0f} 元" if amount is not None else "等权口径（未填仓位）")
+        deal_amt = (
+            amount
+            if amount is not None
+            else (price * shares if (price is not None and shares is not None) else None)
         )
-        cush_txt = (
-            f"初始止损安全垫 **+{cushion:.1f}%**"
-            if (cushion is not None and cushion >= 0)
-            else (
-                f"<font color='red'>止损位高于买入价 ({cushion:+.1f}%)</font>"
-                if cushion is not None
-                else "未设止损位（建议尽快补设 /rwb 改止损）"
+        if price is not None and shares is not None and deal_amt is not None:
+            deal_txt = f"**{price:.2f}** × **{shares:,.0f} 股**（约 {_fmt_cny_compact(deal_amt)}）"
+        elif price is not None and deal_amt is not None:
+            deal_txt = f"**{price:.2f}** · 约 {_fmt_cny_compact(deal_amt)}"
+        else:
+            deal_txt = f"**{_fmt_num(price, 2)}** · 等权口径（未填仓位）"
+
+        if stop_px is not None:
+            stop_dd = (
+                round((stop_px / price - 1.0) * 100.0, 1)
+                if (price is not None and price > 0)
+                else None
             )
-        )
+            if stop_dd is not None and stop_dd < 0:
+                max_loss = (
+                    (price - stop_px) * shares
+                    if (price is not None and shares is not None)
+                    else (
+                        deal_amt * (1.0 - stop_px / price)
+                        if (deal_amt is not None and price is not None and price > 0)
+                        else None
+                    )
+                )
+                loss_bit = (
+                    f" · 触损约亏 {_fmt_cny_compact(max_loss)}"
+                    if (max_loss is not None and max_loss > 0)
+                    else ""
+                )
+                stop_txt = f"**{stop_px:.2f}**（回撤 <font color='green'>{stop_dd:+.1f}%</font>{loss_bit}）"
+            elif stop_dd is not None:
+                stop_txt = f"<font color='orange'>**{stop_px:.2f}**（高于买入价 {stop_dd:+.1f}%，请核对）</font>"
+            else:
+                stop_txt = f"**{stop_px:.2f}**（已生效）"
+        else:
+            hint_px = (
+                ref_stop
+                if (ref_stop is not None and ref_stop > 0)
+                else (round(price * 0.92, 2) if (price is not None and price > 0) else None)
+            )
+            hint_lbl = "参考防守位" if (ref_stop is not None and ref_stop > 0) else "参考 -8% 位"
+            if hint_px is not None:
+                stop_txt = (
+                    f"<font color='orange'>未设止损</font>"
+                    f"（{hint_lbl} **{hint_px:.2f}**，发 sl {sym_code} {hint_px:.2f} 补设）"
+                )
+            else:
+                stop_txt = (
+                    f"<font color='orange'>未设止损</font>（可随时发 sl {sym_code} 价格 补设）"
+                )
+
         body_lines = [
-            f"**买入均价**：{_fmt_num(price, 2)}  ｜  **数量/金额**：{size_txt}",
-            f"**预设止损**：{_fmt_num(stop_px, 2, missing='未设')}  ｜  {cush_txt}",
+            f"<font color='blue'>**成交**</font>  {deal_txt}",
+            f"<font color='blue'>**止损**</font>  {stop_txt}",
         ]
         if is_vetoed:
             body_lines.append(
-                "<font color='red'>**[排雷提醒]** 该标的当前命中排雷一票否决红线，请务必复核风控！</font>"
+                "<font color='red'>**排雷**</font>  该标的当前命中排雷一票否决红线，请务必复核风控！"
             )
     elif action == "stop":
-        title = f"止损更新回执 · {name} ({sym})"
+        title = f"止损回执 · {name}"
+        subtitle = f"{sym} · 盘中止损防线已更新"
         tpl = "orange"
-        tag = ("止损更新", "blue")
-        cush_txt = (
-            f"新安全垫 **{_fmt_num(cushion, 1, '%', signed=True)}**"
-            if cushion is not None
-            else "已生效"
-        )
+        tag = ("止损更新", "orange")
+        if price is not None and price > 0 and stop_px is not None:
+            dd_pct = round((stop_px / price - 1.0) * 100.0, 1)
+            dd_col = "green" if dd_pct < 0 else "red"
+            shield_txt = f"较参考成本 {price:.2f} 偏离 <font color='{dd_col}'>{dd_pct:+.1f}%</font> · 盘中监控已同步"
+        else:
+            shield_txt = "盘中止损防线已同步生效"
         body_lines = [
-            f"**止损位调整**：{_fmt_num(old_stop, 2, missing='未设')} → **{_fmt_num(stop_px, 2)}**",
-            f"**风控状态**：{cush_txt}（盘中 L0 风控已同步更新）",
+            f"<font color='orange'>**调整**</font>  {_fmt_num(old_stop, 2, missing='未设')} → **{_fmt_num(stop_px, 2)}**",
+            f"<font color='blue'>**防线**</font>  {shield_txt}",
         ]
     else:
-        title = f"平仓结算回执 · {name} ({sym})"
+        title = f"卖出回执 · {name}"
+        subtitle = f"{sym} · 已完成平仓结算"
         tpl = "green"
         tag = ("卖出平仓", "green")
-        pnl_txt = _fmt_pct_colored(realized_pnl, 2, missing="未计算")
+        pnl_txt = _fmt_pct_colored(realized_pnl, 2, missing="待核算")
+        if price is not None and avg_cost is not None and shares is not None:
+            pnl_amt = (price - avg_cost) * shares
+            amt_col = "red" if pnl_amt > 0 else ("green" if pnl_amt < 0 else "grey")
+            amt_sign = "+" if pnl_amt > 0 else ("-" if pnl_amt < 0 else "")
+            pnl_txt = (
+                f"{pnl_txt}（<font color='{amt_col}'>{amt_sign}{_fmt_cny_compact(pnl_amt)}</font>）"
+            )
         body_lines = [
-            f"**卖出价格**：{_fmt_num(price, 2, missing='市价')}  ｜  **参考成本**：{_fmt_num(avg_cost, 2)}",
-            f"**本笔实现盈亏**：{pnl_txt}",
+            f"<font color='blue'>**成交**</font>  卖出 **{_fmt_num(price, 2, missing='市价')}** · 参考成本 **{_fmt_num(avg_cost, 2, missing='未记录')}**",
+            f"<font color='blue'>**盈亏**</font>  本笔实现 {pnl_txt}",
         ]
 
     elements: list[dict[str, Any]] = [
@@ -8254,20 +8316,16 @@ def build_trade_receipt_card(
         ),
         *_footer_actions(
             cockpit_url,
-            f"交易账本已落盘 · {entry_id or '已同步研究湖'}",
+            f"交易回执 {ts_short} · 已同步持仓账本",
             extra_buttons=[
-                _button(
-                    "查看实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"
-                ),
-                _button(
-                    f"诊股 · {name[:6]}", callback_value={"rwb_action": "stock", "symbol": sym}
-                ),
+                _button("实时持仓", callback_value={"rwb_action": "positions"}, btn_type="primary"),
+                _button(f"诊·{name[:6]}", callback_value={"rwb_action": "stock", "symbol": sym}),
             ],
         ),
     ]
     return _card_shell(
         title=title,
-        subtitle="实时持仓与 L0 止损防线已更新",
+        subtitle=subtitle,
         template=tpl,
         tags=[tag],
         elements=elements,

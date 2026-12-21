@@ -3453,3 +3453,77 @@ def test_command_hub_card_v6_mobile_2x3_grid_and_no_chief():
     assert (
         "600519" in raw and "大类战术" in raw and "行业轮动" in raw and "1. 直发诊断与看板" in raw
     )
+
+
+def test_trade_receipt_card_v6_plan_a_risk_and_no_l0():
+    """Verify Card #14 (trade receipt): Plan A ref stop hint, deal amount & max loss, no L0/entry_id leak."""
+    from research_engine.ops.feishu_cards import (
+        build_trade_receipt_card,
+        validate_feishu_card_payload,
+    )
+
+    # 1. Buy WITH stop-loss: shows deal amount, drawdown %, max stop loss amount, clean footer
+    buy_with_stop = build_trade_receipt_card(
+        {
+            "action": "buy",
+            "symbol": "300308.SZ",
+            "name": "中际旭创",
+            "price": 445.0,
+            "shares": 100,
+            "stop_loss_price": 410.0,
+            "executed_at": "2026-12-21T13:30:00+00:00",
+            "entry_id": "jr_secret_hash_999",
+        }
+    )
+    assert validate_feishu_card_payload(buy_with_stop)["valid"] is True
+    assert buy_with_stop["header"]["title"]["content"] == "买入回执 · 中际旭创"
+    raw1 = json.dumps(buy_with_stop, ensure_ascii=False)
+    assert "4.45 万" in raw1 and "-7.9%" in raw1 and "3,500 元" in raw1
+    assert "交易回执 12-21 21:30 · 已同步持仓账本" in raw1
+    assert "L0" not in raw1 and "jr_secret_hash_999" not in raw1 and "诊·中际旭创" in raw1
+
+    # 2. Buy WITHOUT stop-loss (Plan A): displays suggested technical stop + `sl` hint
+    buy_no_stop = build_trade_receipt_card(
+        {
+            "action": "buy",
+            "symbol": "300308.SZ",
+            "name": "中际旭创",
+            "price": 445.0,
+            "shares": 100,
+            "suggested_stop_price": 412.50,
+            "veto_triggered": True,
+        }
+    )
+    assert validate_feishu_card_payload(buy_no_stop)["valid"] is True
+    raw2 = json.dumps(buy_no_stop, ensure_ascii=False)
+    assert "未设止损" in raw2 and "参考防守位 **412.50**" in raw2 and "sl 300308 412.50" in raw2
+    assert "[排雷提醒]" not in raw2 and "排雷一票否决红线" in raw2
+
+    # 3. Stop update & Sell receipt
+    stop_card = build_trade_receipt_card(
+        {
+            "action": "stop",
+            "symbol": "600519.SH",
+            "name": "贵州茅台",
+            "price": 1500.0,
+            "old_stop_loss_price": 1420.0,
+            "stop_loss_price": 1450.0,
+        }
+    )
+    assert validate_feishu_card_payload(stop_card)["valid"] is True
+    assert "L0" not in json.dumps(stop_card, ensure_ascii=False)
+
+    sell_card = build_trade_receipt_card(
+        {
+            "action": "sell",
+            "symbol": "600519.SH",
+            "name": "贵州茅台",
+            "price": 1580.0,
+            "avg_cost": 1500.0,
+            "shares": 100,
+            "realized_pnl_pct": 5.33,
+        }
+    )
+    assert validate_feishu_card_payload(sell_card)["valid"] is True
+    raw_sell = json.dumps(sell_card, ensure_ascii=False)
+    assert "+5.33%" in raw_sell and "+8,000 元" in raw_sell and "L0" not in raw_sell

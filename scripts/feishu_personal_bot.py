@@ -1369,18 +1369,24 @@ def parse_bot_command(
                     )
                 idx += 2
                 continue
-            # Optional shares/amount token (explicit unit tokens like `100股`, `5万`, `20000元`)
+            # Optional shares/amount token (explicit unit tokens like `100股`, `100g`, `5万`, `20000元`)
             if (
                 shares is None
                 and amount is None
-                and re.search(r"(?:股|份|手|万|元|块|rmb|cny)$", tok_norm, re.IGNORECASE)
+                and re.search(r"(?:股|g|份|手|万|元|块|rmb|cny)$", tok_norm, re.IGNORECASE)
             ):
-                sh, amt = _parse_size_token(tok_norm)
+                clean_tok = (
+                    tok_norm[:-1] + "股"
+                    if tok_norm.lower().endswith("g")
+                    and tok_norm[:-1].replace(".", "", 1).isdigit()
+                    else tok_norm
+                )
+                sh, amt = _parse_size_token(clean_tok)
                 if sh is not None or amt is not None:
                     shares, amount = sh, amt
                     idx += 1
                     continue
-            # Mobile positional shortcut: `b 300308 445 100 410` (shares + stop_loss_price)
+            # Mobile positional shortcut: `b 300308 445 100 410` (shares + stop) or `b 300308 445 100` (100-lot shares)
             num_cur = _parse_positive_float(tok_norm)
             if num_cur is not None:
                 if (
@@ -1395,6 +1401,18 @@ def parse_bot_command(
                         stop_loss_price = num_next
                         idx += 2
                         continue
+                if (
+                    shares is None
+                    and amount is None
+                    and stop_loss_price is None
+                    and idx == len(extra) - 1
+                    and float(num_cur).is_integer()
+                    and int(num_cur) >= 100
+                    and int(num_cur) % 100 == 0
+                ):
+                    shares = num_cur
+                    idx += 1
+                    continue
                 if (shares is not None or amount is not None) and stop_loss_price is None:
                     stop_loss_price = num_cur
                     idx += 1
@@ -2472,6 +2490,19 @@ def handle_owner_message(
             if (action == "sell" and cmd.price and prior_cost and prior_cost > 0)
             else None
         )
+        suggested_stop: float | None = None
+        if action == "buy" and cmd.stop_loss_price is None and isinstance(diag, dict):
+            km = (
+                diag.get("key_pit_metrics") if isinstance(diag.get("key_pit_metrics"), dict) else {}
+            )
+            boll = km.get("boll") if isinstance(km.get("boll"), dict) else {}
+            b_low = boll.get("lower")
+            if (
+                isinstance(b_low, (int, float))
+                and float(b_low) > 0
+                and (cmd.price is None or float(b_low) < cmd.price)
+            ):
+                suggested_stop = round(float(b_low), 2)
         reply_card = None
         try:
             from research_engine.ops.feishu_cards import build_trade_receipt_card
@@ -2485,6 +2516,7 @@ def handle_owner_message(
                     "shares": cmd.shares,
                     "amount": cmd.amount,
                     "stop_loss_price": cmd.stop_loss_price,
+                    "suggested_stop_price": suggested_stop,
                     "avg_cost": prior_cost,
                     "realized_pnl_pct": realized_pnl,
                     "veto_triggered": veto,
@@ -2535,10 +2567,23 @@ def handle_owner_message(
             from research_engine.ops.feishu_cards import build_trade_receipt_card
 
             prior_cost = _lookup_prior_open_cost(ctx.db_path, upd["symbol"])
+            stop_name = upd["symbol"].split(".")[0]
+            try:
+                if ctx.db_path.is_file():
+                    with connect_research(db_path=ctx.db_path, readonly=True) as _c:
+                        _nr = _c.execute(
+                            "SELECT name FROM dim_assets WHERE symbol = ? LIMIT 1",
+                            (upd["symbol"],),
+                        ).fetchone()
+                        if _nr and _nr[0]:
+                            stop_name = str(_nr[0])
+            except sqlite3.Error:
+                pass
             reply_card = build_trade_receipt_card(
                 {
                     "action": "stop",
                     "symbol": upd["symbol"],
+                    "name": stop_name,
                     "price": prior_cost,
                     "old_stop_loss_price": upd.get("old_stop_loss_price"),
                     "stop_loss_price": upd["new_stop_loss_price"],

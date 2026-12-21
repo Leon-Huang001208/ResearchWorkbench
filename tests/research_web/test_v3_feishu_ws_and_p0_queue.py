@@ -437,6 +437,9 @@ def test_strict_owner_gate_and_event_deduplication(tmp_path: Path) -> None:
     buy_cmd = parse_bot_command("b 300308 445 100 410", db_path=db_path)
     assert buy_cmd.intent == "journal_buy" and buy_cmd.price == 445.0
     assert buy_cmd.shares == 100.0 and buy_cmd.stop_loss_price == 410.0
+    buy_no_stop = parse_bot_command("b 300308 445 100", db_path=db_path)
+    assert buy_no_stop.intent == "journal_buy" and buy_no_stop.shares == 100.0
+    assert buy_no_stop.stop_loss_price is None
     assert parse_bot_command("sl 300308 420", db_path=db_path).intent == "journal_update_stop"
     assert parse_bot_command("s 300308 480", db_path=db_path).intent == "journal_sell"
     url_cmd = parse_bot_command("https://example.com/research/16t", db_path=db_path)
