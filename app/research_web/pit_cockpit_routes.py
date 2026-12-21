@@ -3614,7 +3614,7 @@ def _build_etf_tr_series(
         if px is not None and px > 0.0:
             bars.append((str(r["trade_date"]), px))
     if not bars:
-        return {}, "raw_close", [f"missing_bars:{symbol}"]
+        return {}, "raw_close", ["missing_bars"]
 
     bar_dates_set = {dt for dt, _ in bars}
     min_bar_dt = bars[0][0]
@@ -4280,7 +4280,7 @@ async def run_pit_cockpit_etf_backtest(
     # Crisis stress-test windows
     stress_windows: list[dict[str, Any]] = []
     for win_id, win_label, w_start, w_end in _ETF_STRESS_WINDOWS:
-        if effective_start > w_start:
+        if common_earliest > w_start:
             stress_windows.append(
                 {
                     "window_id": win_id,
@@ -4297,16 +4297,38 @@ async def run_pit_cockpit_etf_backtest(
             )
             continue
 
-        win_indices = [i for i, dt in enumerate(eff_dates) if w_start <= dt <= w_end]
-        if len(win_indices) < 2:
+        if effective_start > w_start or effective_end < w_start:
             stress_windows.append(
                 {
                     "window_id": win_id,
                     "label": win_label,
                     "start_date": w_start,
                     "end_date": w_end,
-                    "status": "unavailable_before_inception",
-                    "limiting_symbol": limiting_symbol,
+                    "status": "outside_selected_lookback",
+                    "limiting_symbol": None,
+                    "portfolio_return_pct": None,
+                    "portfolio_max_dd_pct": None,
+                    "benchmark_return_pct": None,
+                    "excess_return_pct": None,
+                }
+            )
+            continue
+
+        win_indices = [i for i, dt in enumerate(eff_dates) if w_start <= dt <= w_end]
+        if len(win_indices) < 2:
+            outside_window = effective_end < w_end
+            stress_windows.append(
+                {
+                    "window_id": win_id,
+                    "label": win_label,
+                    "start_date": w_start,
+                    "end_date": w_end,
+                    "status": (
+                        "outside_selected_lookback"
+                        if outside_window
+                        else "unavailable_before_inception"
+                    ),
+                    "limiting_symbol": None if outside_window else limiting_symbol,
                     "portfolio_return_pct": None,
                     "portfolio_max_dd_pct": None,
                     "benchmark_return_pct": None,

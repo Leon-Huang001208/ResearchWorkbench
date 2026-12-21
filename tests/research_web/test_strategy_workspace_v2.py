@@ -1421,6 +1421,39 @@ def test_etf_backtest_inner_join_rebalance_fee_drag_60_40_and_stress_windows(tmp
     assert sw_by_id["2022_drawdown"]["status"] == "evaluated"
     assert sw_by_id["2022_drawdown"]["portfolio_return_pct"] is not None
 
+    # Short 1Y lookback distinguishes outside_selected_lookback (holdings existed in 2022)
+    # from unavailable_before_inception (holdings did not exist in 2018).
+    r_1y = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": common_holdings,
+            "lookback": "1Y",
+            "rebalance_freq": "quarterly",
+            "benchmark": "000300.SH",
+            "fee_bps": 5.0,
+        },
+    ).json()
+    sw_1y = {w["window_id"]: w for w in r_1y["stress_windows"]}
+    assert sw_1y["2018_bear"]["status"] == "unavailable_before_inception"
+    assert sw_1y["2018_bear"]["limiting_symbol"] == "511260.SH"
+    assert sw_1y["2022_drawdown"]["status"] == "outside_selected_lookback"
+    assert sw_1y["2022_drawdown"]["limiting_symbol"] is None
+
+    # Missing holding emits single-prefixed warning (no double symbol prefix)
+    r_missing = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 50.0},
+                {"symbol": "599999.SH", "weight_pct": 50.0},
+            ],
+            "lookback": "MAX",
+        },
+    ).json()
+    assert r_missing["available"] is False
+    assert r_missing["reason"] == "insufficient_holding_data"
+    assert r_missing["data_warnings"] == ["599999.SH:missing_bars"]
+
 
 def test_etf_backtest_validation_missing_lake_and_mode_ro(tmp_path, monkeypatch):
     monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", "/dev/null/no-workdisk")

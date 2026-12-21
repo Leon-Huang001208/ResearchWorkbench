@@ -738,6 +738,23 @@ export function StrategyMacroWorkspace({
       .slice(0, 8);
   }, [gsStyleRotation]);
 
+  const normalizeDraftWeights = (
+    items: Array<{ symbol: string; name?: string; weight_pct: number }>,
+  ) => {
+    const sum = items.reduce((acc, item) => acc + Math.max(0, item.weight_pct), 0);
+    if (sum <= 0) return [];
+    const scaled = items.map((item) => ({
+      ...item,
+      weight_pct: Number(((Math.max(0, item.weight_pct) / sum) * 100).toFixed(1)),
+    }));
+    const roundedSum = scaled.reduce((acc, item) => acc + item.weight_pct, 0);
+    const diff = Number((100 - roundedSum).toFixed(1));
+    if (scaled.length && Math.abs(diff) >= 0.05) {
+      scaled[0].weight_pct = Number(Math.max(0.1, scaled[0].weight_pct + diff).toFixed(1));
+    }
+    return scaled;
+  };
+
   const handleSendPitBudgetToSim = () => {
     if (!onSendToEtfSim) return;
     const raw = [
@@ -747,14 +764,9 @@ export function StrategyMacroWorkspace({
       { symbol: 'CASH_CN', name: '现金(中债1Y)', weight_pct: toNum(assetBar.cash_pct) ?? 0 },
     ].filter((item) => item.weight_pct > 0);
     if (raw.length < 2) return;
-    const sum = raw.reduce((acc, item) => acc + item.weight_pct, 0);
-    const normalized = raw.map((item) => ({
-      ...item,
-      weight_pct: Number(((item.weight_pct / sum) * 100).toFixed(1)),
-    }));
     onSendToEtfSim({
       name: `PIT ${profile === 'balanced' ? '均衡' : '进攻'}风险预算`,
-      holdings: normalized,
+      holdings: normalizeDraftWeights(raw),
     });
   };
 
@@ -771,6 +783,11 @@ export function StrategyMacroWorkspace({
       const w = toNum(r.weight);
       if (w === null || w <= 0) continue;
       const wPct = w <= 1.0001 ? w * 100 : w;
+      const rawCode = String(r.code || r.symbol || '').trim().toUpperCase();
+      if (/^((51|56|58|15)\d{4}\.(SH|SZ)|CASH_CN)$/.test(rawCode)) {
+        add(rawCode, String(r.display_name || rawCode), wPct);
+        continue;
+      }
       const text = `${r.entity_key || ''} ${r.display_name || ''} ${r.category || ''}`.toLowerCase();
       if (/恒生科技|hstech/.test(text)) add('513180.SH', '恒生科技指数ETF', wPct);
       else if (/港股|恒生|hsi/.test(text)) add('159920.SZ', '恒生ETF', wPct);
@@ -791,14 +808,15 @@ export function StrategyMacroWorkspace({
     }
     const sorted = [...buckets.values()].sort((a, b) => b.weight - a.weight).slice(0, 8);
     if (sorted.length < 2) return;
-    const sum = sorted.reduce((acc, item) => acc + item.weight, 0);
     onSendToEtfSim({
       name: '国盛多资产权重配置',
-      holdings: sorted.map((item) => ({
-        symbol: item.symbol,
-        name: item.name,
-        weight_pct: Number(((item.weight / sum) * 100).toFixed(1)),
-      })),
+      holdings: normalizeDraftWeights(
+        sorted.map((item) => ({
+          symbol: item.symbol,
+          name: item.name,
+          weight_pct: item.weight,
+        })),
+      ),
     });
   };
 

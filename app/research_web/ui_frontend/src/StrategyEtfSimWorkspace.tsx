@@ -94,8 +94,21 @@ const BENCHMARK_OPTIONS = [
 const WARNING_LABELS: Record<string, string> = {
   unadjusted_raw_price_only: '仅使用原始未复权收盘价',
   suspected_unadjusted_split: '检测到疑似未复权拆分跳空',
+  known_unadjusted_split: '已知存在历史未复权拆分（缺少复权因子）',
   money_market_off_price_yield: '货币ETF收益通过场外派息体现，净价波动平缓',
   nav_tr_stitched: '已采用 NAV 累计净值重建总回报并拼接最新日线',
+  benchmark_60_40_fallback_to_000300: '股债 60/40 基准数据不足，已回退为沪深300',
+  missing_bars: '缺少历史日线数据',
+  missing_bond_daily_raw: '缺少国债收益率表（bond_daily_raw）',
+  missing_bars_daily_raw: '缺少 ETF 日线表（bars_daily_raw）',
+};
+
+const BACKTEST_UNAVAILABLE_REASONS: Record<string, string> = {
+  pit_lake_not_found: '未检测到本地 PIT 研究湖，无法运行组合回测。',
+  pit_lake_read_error: '读取 PIT 研究湖数据时出现错误，请稍后重试。',
+  insufficient_holding_data: '部分标的缺少足够的历史日线数据，无法计算组合收益。',
+  insufficient_overlap_dates: '所选标的的共同交易日不足 2 天，无法对齐回测区间。',
+  insufficient_window_dates: '指定时间窗口内共同交易日不足 2 天，请放宽回测区间或切换为「全样本」。',
 };
 
 function toNum(v: unknown): number | null {
@@ -126,6 +139,7 @@ function pctToneClass(v: unknown): string {
 
 function returnTierMeta(tier?: string | null): { tone: Tone; label: string } {
   const t = String(tier || '').toLowerCase();
+  if (t === 'adj_qfq') return { tone: 'success', label: '复权总回报' };
   if (t === 'nav_tr' || t === 'adj_tr') return { tone: 'success', label: 'NAV总回报' };
   if (t === 'cash_1y') return { tone: 'info', label: '现金1Y' };
   if (t === 'raw_close') return { tone: 'warning', label: '原始收盘价' };
@@ -133,7 +147,25 @@ function returnTierMeta(tier?: string | null): { tone: Tone; label: string } {
 }
 
 function formatWarningText(code: string): string {
-  return WARNING_LABELS[code] || code;
+  const raw = String(code || '').trim();
+  if (!raw) return '';
+  if (WARNING_LABELS[raw]) return WARNING_LABELS[raw];
+  if (raw.startsWith('window_clamped_to_inception:')) {
+    const rest = raw.slice('window_clamped_to_inception:'.length);
+    const [sym, dt] = rest.split('@');
+    return `回测起点受限于 ${sym || '--'} 上市日（已对齐至 ${dt || '--'}）`;
+  }
+  if (raw.startsWith('missing_bars:')) {
+    return `${raw.slice('missing_bars:'.length)} 缺少日线数据`;
+  }
+  const colonIdx = raw.indexOf(':');
+  if (colonIdx > 0) {
+    const sym = raw.slice(0, colonIdx);
+    const reason = raw.slice(colonIdx + 1);
+    const label = WARNING_LABELS[reason];
+    if (label) return `${sym}：${label}`;
+  }
+  return raw;
 }
 
 function normalizeWeightsTo100(list: StrategyEtfSimHoldingDraft[]): StrategyEtfSimHoldingDraft[] {
@@ -592,6 +624,10 @@ export function StrategyEtfSimWorkspace({
       fee_bps: fee,
     };
     if (lookback === 'CUSTOM') {
+      if (customStart && customEnd && customStart >= customEnd) {
+        setLocalError('自定义回测起始日期必须早于截止日期。');
+        return;
+      }
       if (customStart) payload.start_date = customStart;
       if (customEnd) payload.end_date = customEnd;
     } else {
@@ -612,9 +648,9 @@ export function StrategyEtfSimWorkspace({
       name: planName.trim() || `方案 ${savedPlans.length + 1}`,
       savedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
       holdings: holdings.map((h) => ({ ...h })),
-      rebalance_freq: rebalanceFreq,
-      benchmark,
-      fee_bps: toNum(feeBps) ?? 5,
+      rebalance_freq: result.rebalance_freq || rebalanceFreq,
+      benchmark: result.benchmark || benchmark,
+      fee_bps: toNum(result.fee_bps) ?? (toNum(feeBps) ?? 5),
       effectiveRange: `${result.effective_start_date || '--'} ~ ${result.effective_end_date || '--'}`,
       metrics: {
         total_return_pct: toNum(m.total_return_pct),
@@ -649,8 +685,9 @@ export function StrategyEtfSimWorkspace({
   const lakeUnavailable = Boolean(universe && universe.available === false);
   const metrics = result?.metrics || null;
   const dataWarnings: string[] = Array.isArray(result?.data_warnings) ? result.data_warnings : [];
+  const activeResultBenchmark = result?.benchmark || benchmark;
   const benchmarkLabel =
-    BENCHMARK_OPTIONS.find((b) => b.value === benchmark)?.label || benchmark;
+    BENCHMARK_OPTIONS.find((b) => b.value === activeResultBenchmark)?.label || activeResultBenchmark;
 
   /* ── Result Tables ── */
   const annualCols: DataTableColumn[] = [
@@ -733,7 +770,9 @@ export function StrategyEtfSimWorkspace({
 
   const stressRows: DataTableRow[] = (Array.isArray(result?.stress_windows) ? result.stress_windows : []).map(
     (w: AnyRow, idx: number) => {
-      const unavail = w.status === 'unavailable_before_inception';
+      const isBeforeInception = w.status === 'unavailable_before_inception';
+      const isOutsideLookback = w.status === 'outside_selected_lookback';
+      const unavail = isBeforeInception || isOutsideLookback;
       return {
         id: String(w.window_id || w.id || idx),
         cells: {
@@ -742,11 +781,17 @@ export function StrategyEtfSimWorkspace({
           port: unavail ? '--' : <span className={pctToneClass(w.portfolio_return_pct)}>{fmtPct(w.portfolio_return_pct)}</span>,
           bench: unavail ? '--' : <span className={pctToneClass(w.benchmark_return_pct)}>{fmtPct(w.benchmark_return_pct)}</span>,
           excess: unavail ? '--' : <span className={pctToneClass(w.excess_return_pct)}>{fmtPct(w.excess_return_pct)}</span>,
-          dd: unavail ? '--' : <span className="rwb-strat-num">{fmtPct(w.max_drawdown_pct, 2, false)}</span>,
-          status: unavail ? (
+          dd: unavail ? '--' : (
+            <span className="rwb-strat-num">
+              {fmtPct(w.portfolio_max_dd_pct ?? w.max_drawdown_pct, 2, false)}
+            </span>
+          ),
+          status: isBeforeInception ? (
             <Badge tone="neutral" size="sm">
               早于起始日（受限于 {w.limiting_symbol || result?.limiting_symbol || '--'}）
             </Badge>
+          ) : isOutsideLookback ? (
+            <Badge tone="neutral" size="sm">超出当前回测窗口</Badge>
           ) : (
             <Badge tone="success" size="sm">已实测</Badge>
           ),
@@ -815,7 +860,7 @@ export function StrategyEtfSimWorkspace({
             <ShellIcon name="pieChart" />
             <h1>ETF 组合模拟</h1>
             <Badge tone="neutral" size="sm">
-              PIT 湖实盘日线 · <span className="rwb-strat-num">{universeItems.length || '--'}</span> 只 ETF
+              PIT 湖实盘日线 · <span className="rwb-strat-num">{universe?.total ?? (universeItems.length || '--')}</span> 只 ETF
             </Badge>
           </div>
         </div>
@@ -1112,6 +1157,25 @@ export function StrategyEtfSimWorkspace({
           {/* Results View */}
           {running && !result ? (
             <StateView variant="loading" layout="detail" title="正在基于 PIT 湖实盘数据计算组合回测" />
+          ) : result && result.available === false ? (
+            <StatusBanner
+              tone="warning"
+              title="本次组合回测未能生成结果"
+            >
+              <div>
+                {BACKTEST_UNAVAILABLE_REASONS[String(result.reason || '')] ||
+                  `回测未返回有效区间（${result.reason || 'unknown'}）。`}
+                {Array.isArray(result.missing_symbols) && result.missing_symbols.length > 0 ? (
+                  <> 缺失标的：<strong className="rwb-strat-num">{result.missing_symbols.join('、')}</strong>。</>
+                ) : null}
+                {result.limiting_symbol ? (
+                  <> 受限标的：<strong className="rwb-strat-num">{result.limiting_symbol}</strong>。</>
+                ) : null}
+                {dataWarnings.length > 0 ? (
+                  <> 数据提示：{dataWarnings.map(formatWarningText).join('；')}</>
+                ) : null}
+              </div>
+            </StatusBanner>
           ) : result && metrics ? (
             <section className="rwb-strat-tier" aria-label="回测结果分析">
               {/* Data Honesty Banner */}
@@ -1239,7 +1303,7 @@ export function StrategyEtfSimWorkspace({
               {/* 6 Crisis Stress-Test Windows */}
               <GlassCard
                 title="4. 历史危机期专项压力测试（6 大极端场景）"
-                subtitle="仅对完整覆盖的危机窗口实测评估，早于组合有效起始日的窗口诚实标注受限标的"
+                subtitle="仅对完整覆盖的危机窗口实测评估，早于成分上市日或超出当前回测窗口的区间如实标注"
               >
                 <DataTable
                   ariaLabel="历史危机期专项压力测试表"
