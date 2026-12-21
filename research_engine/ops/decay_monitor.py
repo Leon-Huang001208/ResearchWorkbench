@@ -220,9 +220,10 @@ def reconcile_schedule_with_decay(
             updated["status"] = "YELLOW_DOWNWEIGHTED"
             updated["decay_status"] = "YELLOW_DECAY_WATCH"
             updated["suggested_weight"] = new_w
-            updated["activation_reason"] = (
-                f"{item.get('activation_reason', '')}｜Decay黄灯自动降权50%"
-            ).lstrip("｜")
+            base_reason = str(item.get("activation_reason") or "").strip()
+            if "Decay黄灯自动降权" not in base_reason:
+                base_reason = f"{base_reason}｜Decay黄灯自动降权50%".lstrip("｜")
+            updated["activation_reason"] = base_reason
             kept_yellow.append(updated)
         else:
             updated = dict(item)

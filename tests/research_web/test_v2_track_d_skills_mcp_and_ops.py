@@ -1376,7 +1376,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
         "sentiment_phase": "ferment",
     }
 
-    def _find_flow_kpi(card: dict) -> dict:
+    def _find_flow_kpi(card: dict, *, expected_count: int = 1) -> dict:
         assert validate_feishu_card_payload(card)["valid"] is True
         raw = json.dumps(card, ensure_ascii=False)
         assert "quadsect" not in raw
@@ -1389,7 +1389,7 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
             and el.get("flex_mode") == "flow"
             and len(el.get("columns") or []) == 4
         ]
-        assert len(matches) == 1
+        assert len(matches) == expected_count
         assert all(c.get("weight") == 1 for c in matches[0]["columns"])
         return matches[0]
 
@@ -1513,7 +1513,8 @@ def test_kpi_strip_single_row_flow_and_mode_differentiation():
                 "dual_profiles": {"aggressive": {"equity_pct": 55}, "balanced": {"equity_pct": 40}},
                 "portfolio_check": {"positions": []},
             }
-        )
+        ),
+        expected_count=2,
     )
     wk_txt = json.dumps(wk_kpi, ensure_ascii=False)
     for token in (
@@ -2425,3 +2426,145 @@ def test_post_close_card_v6_mobile_polish_and_takeaways():
     assert "近20日自 20.1 修复至 36.9" in raw
     assert raw.count("↳") >= 6
     assert "盘后复盘 12-18 · PIT 研究湖 · 仅供参考" in raw
+
+
+def test_weekly_allocation_card_v6_polish_and_scheme_a():
+    """Verify Card #5 (weekly): 300px tables, badge_color fix, no bar chart, Scheme A health KPI."""
+    from research_engine.ops.feishu_cards import (
+        build_weekly_allocation_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_weekly_allocation_card(
+        {
+            "as_of_date": "2026-12-18",
+            "market_state": {
+                "regime": "range_chop",
+                "trend_score": 36.9,
+                "bubble_temp_score": 25.0,
+                "erp_spread": 2.45,
+                "median_pe": 23.4,
+                "growth_vs_value_20d": 5.1,
+                "large_vs_small_20d": -7.6,
+                "dividend_vs_micro_20d": -4.6,
+            },
+            "dual_profiles": {
+                "aggressive": {"equity_pct": 34.8, "cash_and_shield_weight": 0.35},
+                "balanced": {"equity_pct": 18.1, "cash_and_shield_weight": 0.521},
+            },
+            "seven_mandates": {
+                "default_mandate_id": "macro_tactical",
+                "default_mandate": {"short_name": "大类战术", "equity_cap_pct": 36.8},
+                "matrix_rows": [
+                    {
+                        "mandate_id": "macro_tactical",
+                        "short_name": "大类战术",
+                        "group_zh": "跨资产大类层",
+                        "is_default": True,
+                        "equity_pct": 36.8,
+                        "bond_pct": 30.3,
+                        "gold_pct": 19.0,
+                        "cash_pct": 13.9,
+                        "rebalance_direction": "首次建仓基准",
+                        "wind_light": {
+                            "code": "neutral",
+                            "label": "中性均衡",
+                            "badge_color": "blue",
+                        },
+                    },
+                    {
+                        "mandate_id": "dividend_barbell",
+                        "short_name": "红利哑铃",
+                        "group_zh": "偏股与权益结构层",
+                        "is_default": False,
+                        "equity_pct": 78.0,
+                        "bond_pct": 12.1,
+                        "gold_pct": 6.6,
+                        "cash_pct": 3.3,
+                        "rebalance_direction": "首次建仓基准",
+                        "wind_light": {
+                            "code": "tailwind",
+                            "label": "顺风进攻",
+                            "badge_color": "red",
+                        },
+                    },
+                ],
+            },
+            "active_frameworks_matrix": [
+                {
+                    "short_name": "国债 + 黄金危机避险盾",
+                    "decay_status": "GREEN_HEALTHY",
+                    "agg_weight_pct": 17.5,
+                    "bal_weight_pct": 17.0,
+                    "oos_cagr_pct": 8.36,
+                    "oos_sharpe": 1.04,
+                    "oos_max_dd_pct": -7.67,
+                },
+                {
+                    "short_name": "七维共振右侧趋势 + 5:1 盈亏比",
+                    "decay_status": "YELLOW_DECAY_WATCH",
+                    "agg_weight_pct": 2.4,
+                    "bal_weight_pct": 0.9,
+                    "oos_cagr_pct": 5.39,
+                    "oos_sharpe": 0.24,
+                    "oos_max_dd_pct": -20.73,
+                },
+            ],
+            "decay_summary": {
+                "frameworks_total": 10,
+                "patterns_total": 42,
+                "patterns_green": 15,
+                "patterns_yellow": 23,
+                "patterns_red": 4,
+            },
+            "dormant_breakdown": {"env_dormant": [{}], "decay_suspended": [{}, {}, {}, {}]},
+            "decay_meta_consistency": {"verified": True},
+            "sw1_top5": [{"name": "交通运输", "ret20_pct": 6.2, "ret5_pct": 0.2}],
+            "sw1_bottom5": [{"name": "通信", "ret20_pct": -9.4, "ret5_pct": -1.7}],
+            "capital_flow": {
+                "margin": {
+                    "available": True,
+                    "balance_bn": 22300.0,
+                    "change_bn": 28.5,
+                }
+            },
+            "strategy_candidates": [
+                {
+                    "symbol": "600717.SH",
+                    "name": "天津港",
+                    "strategy_tag": "低波价值红利",
+                    "close": 4.57,
+                    "ret20_pct": 5.3,
+                    "sector": "交通运输",
+                    "pe_ttm": 13.0,
+                    "ref_stop_loss": 4.20,
+                    "rr_ratio": 2.3,
+                }
+            ],
+            "portfolio_check": {"positions": []},
+            "personal_risk_events": [],
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    assert card["header"]["template"] == "purple"
+    assert card["header"]["title"]["content"] == "RWB 周度配置 · 12-18"
+    assert "默认大类战术 · 权益上限 37%" in card["header"]["subtitle"]["content"]
+
+    els = (card.get("body") or {}).get("elements") or []
+    # Redundant allocation bar chart removed
+    assert not any(
+        e.get("tag") == "chart" and (e.get("chart_spec") or {}).get("type") == "bar" for e in els
+    )
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 3
+    for tbl in tables:
+        widths = [int(str(c["width"]).replace("px", "")) for c in tbl["columns"]]
+        assert len(widths) == 3 and sum(widths) == 300 and all(w >= 80 for w in widths)
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "<font color='red'>**顺风进攻**</font>" in raw
+    assert "●" not in raw
+    assert "<font color='green'>健康</font>" not in raw
+    assert "周度配置 12-18 · PIT 研究湖 · 仅供参考" in raw
+    assert "扫雷" in raw and "近45日~未来14日" in raw
+    assert raw.count("↳") >= 5
