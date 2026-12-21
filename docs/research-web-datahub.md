@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+`get_financial_news` 显式指定 `cnstock_news` 或 `cnstock_flash` 时，通过 `search_news` 只读查询 Market Pulse 的 `/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3`。数据库缺失时目录显示依赖不可用。默认选源不包含归档。查询只匹配标题和正文，快讯覆盖快讯、快讯·公司、盯盘。采集状态见 `provider_metadata`，停更时保留历史快照并提示风险。
+
 `get_commodity_spot` 支持按品种自动选源：国际贵金属与大宗商品基准（`XAUUSD`/`XAGUSD`/`WTI`/`BRENT`/`LMECU`/`COMEXGC`/`COMEXSI`/`COMEXHG`）默认走免密钥 `ext_global_commodity`（新浪全球商品日 K + 最新报价合并，周末凌晨盘后镜像报价自动去重），其中 `XAUUSD` 允许回退至已授权华源 MySQL `goldtiming.gold` 或显式 `source=mysql`；国内上金所现货（`AU9999`/`AUTD`/`SHAU`/`PT9995`/`IAU9999`）走 `ext_gjresearch`（`gjresearch_derivatives.py` 显式字段与索引过滤）。`get_futures_kline` 与 `get_bond_market_data`/`get_bond_basicinfo` 同步改用国金显式字段与索引条件（股指期货使用 `INDEX_CODE`，期货主连映射 `shfAU`/`cfeIF`/`cfeTL` 等，可转债使用小写 `sh`/`sz` 前缀并在 `market_bars(asset_type=bond)` 优先 `ext_gjresearch`）。`get_commodity_fundamentals` 默认切至免密钥 FRED CSV（`dataset=fred_commodity`），保留显式 `worldbank_pink_sheet` 与 `cftc_disaggregated` 并如实透传上游错误码。
 
 `search_assets` 沿用港美目录授权。恒生跨市场及海外目录在 HK、US、ALL 分别有 107、33、110 版，重合的 30 版只计一次。若系列缺版或身份变更，受影响的入口会在 `limitations` 返回 `HS.official:partial`。例如 `query=03101.00, asset_type=index, market=ALL` 返回恒生港美科技价格版，`asset=HSUST.HI`，保留 `HSI03101V00.HSID` 搜索别名。六项已核验价格版使用各自的 `.HI` 短码查询国金，另 104 版保留目录身份。用 `region_id` 读取原始地区，`search_markets` 仅标注检索入口。`.HSID` 仅供[目录检索](overseas-indices.md#恒生跨市场及海外目录)，指数行情、K 线、档案和成分工具拒绝该标识。
