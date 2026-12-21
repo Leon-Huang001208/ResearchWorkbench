@@ -2973,10 +2973,7 @@ def _analyze_active_frameworks(
         1 for x in active_matrix if str(x.get("decay_status") or "GREEN_HEALTHY") == "GREEN_HEALTHY"
     )
     yellow_nms = [
-        str(x.get("short_name") or x.get("name") or "")
-        .replace(" + 5:1 盈亏比", "")
-        .replace("右侧趋势", "")
-        .strip()[:6]
+        _short_fw_display_name(str(x.get("short_name") or x.get("name") or ""))
         for x in active_matrix
         if str(x.get("decay_status") or "") == "YELLOW_DECAY_WATCH"
     ]
@@ -2984,19 +2981,14 @@ def _analyze_active_frameworks(
         active_matrix,
         key=lambda x: _f(x.get("agg_weight_pct")) or 0.0,
     )
-    top_nm = (
-        str(top_fw.get("short_name") or top_fw.get("name") or "主框架")
-        .replace(" + ", "")
-        .replace("股债金动态", "")
-        .strip()[:8]
-    )
+    top_nm = _short_fw_display_name(str(top_fw.get("short_name") or top_fw.get("name") or "主策略"))
     base = (
-        f"运行 {len(active_matrix)} 套（{green_cnt} 健康"
+        f"上场 {len(active_matrix)} 套（{green_cnt} 健康"
         + (f" / {len(yellow_nms)} 降权" if yellow_nms else "")
         + f"），「{top_nm}」占主仓并留 {agg_buf:.0f}% 缓冲"
     )
     if yellow_nms:
-        return f"{base}；「{yellow_nms[0]}」衰减观察已自动半仓"
+        return f"{base}；「{yellow_nms[0]}」表现转弱已自动半仓"
     return base
 
 
@@ -3075,8 +3067,14 @@ def _humanize_kill_switch(raw: str) -> str:
         return ""
     txt = re.sub(r"[（(]\s*regime\s*=\s*bear\s*[）)]", "", txt, flags=re.IGNORECASE)
     txt = re.sub(
+        r"电风扇高速期\s*[（(]\s*fan\s*>=\s*(\d+)\s*[）)]",
+        r"板块轮动过快（≥ \1）",
+        txt,
+        flags=re.IGNORECASE,
+    )
+    txt = re.sub(
         r"[（(]\s*fan\s*>=\s*(\d+)\s*[）)]",
-        r"（轮动速度 ≥ \1）",
+        r"（轮动 ≥ \1）",
         txt,
         flags=re.IGNORECASE,
     )
@@ -3510,23 +3508,21 @@ def build_weekly_allocation_card(
     act_yellow = len(active_matrix) - act_green
     pat_tot = int(dec_sum.get("patterns_total") or 0)
     pat_grn = int(dec_sum.get("patterns_green") or 0)
-    pat_yel = int(dec_sum.get("patterns_yellow") or 0)
-    pat_red = int(dec_sum.get("patterns_red") or 0)
     agg_buf = float(agg.get("cash_and_shield_weight") or 0.0) * 100.0
     bal_buf = float(bal.get("cash_and_shield_weight") or 0.0) * 100.0
 
     engine_els: list[dict[str, Any]] = []
-    # Health 1-line summary
-    pat_part = f" · 形态健康 {pat_grn}/{pat_tot}（降{pat_yel}/停{pat_red}）" if pat_tot else ""
+    # Plain-language 1-line engine overview
+    pat_part = f" · 技术形态 {pat_grn}/{pat_tot} 可用" if pat_tot else ""
     verify_clr = "blue" if verified else "red"
-    verify_txt = "PASS" if verified else "FAIL"
+    verify_txt = "仓位核验通过" if verified else "仓位核验异常"
     engine_els.append(
         _md(
-            f"<font color='grey'>引擎总览</font>  常胜库 **{total_fw}** 套"
+            f"<font color='grey'>引擎总览</font>  策略库 **{total_fw}** 套"
             f"（<font color='blue'>{act_green}健康</font>"
             + (f"·<font color='orange'>{act_yellow}降权</font>" if act_yellow else "")
-            + f"·{len(env_sleep)}暂休·<font color='red'>{len(red_suspend)}熔断</font>）"
-            f"{pat_part} · 闭环 <font color='{verify_clr}'>**{verify_txt}**</font>"
+            + f"·{len(env_sleep)}暂休·<font color='red'>{len(red_suspend)}停用</font>）"
+            f"{pat_part} · <font color='{verify_clr}'>{verify_txt}</font>"
         )
     )
 
@@ -3534,7 +3530,7 @@ def build_weekly_allocation_card(
     if active_matrix:
         engine_els.append(_hr())
         act_lines = [
-            f"**A. 激活运行框架（{len(active_matrix)} 套 · 缓冲 进{agg_buf:.0f}%/均{bal_buf:.0f}%）**"
+            f"**本周上场（{len(active_matrix)} 套 · 缓冲 进攻{agg_buf:.0f}% / 稳健{bal_buf:.0f}%）**"
         ]
         for item in active_matrix:
             d_st = str(item.get("decay_status") or "GREEN_HEALTHY")
@@ -3547,9 +3543,9 @@ def build_weekly_allocation_card(
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             act_lines.append(
                 f"<font color='{dot_clr}'>▪</font> **{short_nm}** {light} · "
-                f"进 **{_fmt_num(item.get('agg_weight_pct'), 1, '%')}** / 均 {_fmt_num(item.get('bal_weight_pct'), 1, '%')}\n"
-                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
-                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>"
+                f"进攻 **{_fmt_num(item.get('agg_weight_pct'), 1, '%')}** / 稳健 {_fmt_num(item.get('bal_weight_pct'), 1, '%')}\n"
+                f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>"
             )
             ks_clean = _humanize_kill_switch(str(item.get("kill_switch_rule") or ""))
             if ks_clean:
@@ -3561,7 +3557,9 @@ def build_weekly_allocation_card(
 
     if env_sleep:
         engine_els.append(_hr())
-        env_lines = ["**B. 环境暂休**  <font color='grey'>策略健康，待顺风档自动复出</font>"]
+        env_lines = [
+            f"**行情不合 · 暂休（{len(env_sleep)} 套）**  <font color='grey'>策略健康，待顺风自动复出</font>"
+        ]
         for item in env_sleep:
             nm = _short_fw_display_name(
                 str(item.get("short_name") or item.get("name") or "休眠策略")
@@ -3571,33 +3569,33 @@ def build_weekly_allocation_card(
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             env_lines.append(
                 f"<font color='blue'>▪</font> **{nm}**\n"
-                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
-                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>\n"
-                f"　<font color='grey'>暂休原因：{reason_zh}</font>"
+                f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>\n"
+                f"　<font color='grey'>原因：{reason_zh}</font>"
             )
         engine_els.append(_md("\n".join(env_lines)))
 
     if red_suspend:
         engine_els.append(_hr())
         red_lines = [
-            "**C. 样本外衰减熔断**  <font color='grey'>夏普 < 0.05 或回撤 > 35% 归零</font>",
+            f"**实测不及格 · 停用（{len(red_suspend)} 套）**  <font color='grey'>夏普 < 0.05 或回撤 > 35% 归零</font>",
         ]
         for item in red_suspend:
             nm = _short_fw_display_name(
-                str(item.get("short_name") or item.get("name") or "熔断策略")
+                str(item.get("short_name") or item.get("name") or "停用策略")
             )
             dd_v = _f(item.get("oos_max_dd_pct"))
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             red_lines.append(
                 f"<font color='red'>▪</font> **{nm}**\n"
-                f"　<font color='grey'>OOS {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
-                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 撤 {dd_s}</font>"
+                f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
+                f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>"
             )
         engine_els.append(_md("\n".join(red_lines)))
 
     if kill_lines:
         engine_els.append(_hr())
-        engine_els.append(_md("**D. 激活策略风控底线**\n" + "\n".join(kill_lines)))
+        engine_els.append(_md("**撤退风控红线**\n" + "\n".join(kill_lines)))
 
     wiki_audit = brief.get("wiki_audit") or {}
     if wiki_audit or brief.get("written_file"):
@@ -3616,7 +3614,7 @@ def build_weekly_allocation_card(
     if active_matrix or env_sleep or red_suspend or kill_lines or wiki_audit:
         elements.append(
             _collapsible(
-                f"展开查看：量化策略引擎（{len(active_matrix)}运行·{len(env_sleep)}暂休·{len(red_suspend)}熔断）与风控底线",
+                f"展开查看：策略引擎明细（{len(active_matrix)}上场·{len(env_sleep)}暂休·{len(red_suspend)}停用）与风控红线",
                 engine_els,
                 expanded=False,
             )

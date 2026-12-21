@@ -2575,10 +2575,13 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     assert "二、中期行业主线、风格与资金" in raw
     assert "五、下周策略观察池" not in raw
     assert "策略库健康汇总" not in raw
-    assert "展开查看：量化策略引擎（2运行·1暂休·4熔断）与风控底线" in raw
-    assert "国债黄金盾" in raw and "七维共振" in raw
+    assert "展开查看：策略引擎明细（2上场·1暂休·4停用）与风控红线" in raw
+    assert "**本周上场（" in raw and "**撤退风控红线**" in raw
+    assert "**A." not in raw and "**B." not in raw and "**C." not in raw and "**D." not in raw
+    assert "实测年化" in raw and "最大回撤" in raw
+    assert "国债黄金盾" in raw and "国债黄金危机避险" not in raw and "七维共振" in raw
     assert "regime=bear" not in raw and "fan >= 80" not in raw
-    assert "轮动速度 ≥ 80" in raw
+    assert "板块轮动过快（≥ 80）" in raw
     assert "●" not in raw
     assert "<font color='green'>健康</font>" not in raw
     assert "周度配置 12-18 · PIT 研究湖 · 仅供参考" in raw
