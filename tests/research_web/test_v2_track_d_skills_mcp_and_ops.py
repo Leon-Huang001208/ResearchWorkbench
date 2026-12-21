@@ -2551,7 +2551,8 @@ def test_weekly_allocation_card_v6_polish_and_scheme_a():
     assert validate_feishu_card_payload(card)["valid"] is True
     assert card["header"]["template"] == "purple"
     assert card["header"]["title"]["content"] == "RWB 周度配置 · 12-18"
-    assert "默认大类战术 · 权益上限 37%" in card["header"]["subtitle"]["content"]
+    assert "大类战术 · 权益上限 37%" in card["header"]["subtitle"]["content"]
+    assert "默认" not in json.dumps(card, ensure_ascii=False)
 
     els = (card.get("body") or {}).get("elements") or []
     # Redundant allocation bar chart removed; only 1 compact 300px 7-mandate table on main viewport

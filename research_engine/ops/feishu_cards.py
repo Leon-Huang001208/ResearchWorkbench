@@ -2932,17 +2932,17 @@ def _analyze_seven_mandates(
         )
     parts: list[str] = []
     if def_row:
-        d_nm = str(def_row.get("short_name") or default_mandate_name or "默认组合")
+        d_nm = str(def_row.get("short_name") or default_mandate_name or "主组合")
         d_eq = _f(def_row.get("equity_pct"))
         d_bond = _f(def_row.get("bond_pct")) or 0.0
         d_gold = _f(def_row.get("gold_pct")) or 0.0
         shield = d_bond + d_gold
         if d_eq is not None and shield > 0:
-            parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%、债金缓冲 {shield:.0f}%")
+            parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%、债金缓冲 {shield:.0f}%")
         elif d_eq is not None:
-            parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%")
+            parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%")
     elif target_eq is not None:
-        parts.append(f"默认组合权益上限 {target_eq:.0f}%")
+        parts.append(f"主组合权益上限 {target_eq:.0f}%")
 
     tailwinds = [
         str(r.get("short_name") or "")
@@ -3155,13 +3155,13 @@ def _render_weekly_executive_box(
     def_row = next((r for r in matrix_rows if r.get("is_default")), None)
     cfg_parts: list[str] = []
     if def_row:
-        d_nm = str(def_row.get("short_name") or default_mandate_name or "默认组合")
+        d_nm = str(def_row.get("short_name") or default_mandate_name or "主组合")
         d_eq = _f(def_row.get("equity_pct"))
         d_shield = (_f(def_row.get("bond_pct")) or 0.0) + (_f(def_row.get("gold_pct")) or 0.0)
         if d_eq is not None and d_shield > 0:
-            cfg_parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%·债金缓冲 {d_shield:.0f}%")
+            cfg_parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%·债金缓冲 {d_shield:.0f}%")
         elif d_eq is not None:
-            cfg_parts.append(f"默认「{d_nm}」权益上限 {d_eq:.0f}%")
+            cfg_parts.append(f"「{d_nm}」权益上限 {d_eq:.0f}%")
     elif target_eq is not None:
         cfg_parts.append(f"权益上限控至 {target_eq:.0f}%")
 
@@ -3326,7 +3326,7 @@ def build_weekly_allocation_card(
                 else ("偏股结构" if "偏股" in grp_raw or "权益" in grp_raw else grp_raw[:4])
             )
             if mr.get("is_default"):
-                sub_mandate = f"<font color='blue'>默认</font><font color='grey'>·{grp_short or '主组合'}</font>"
+                sub_mandate = f"<font color='blue'>{grp_short or '跨资产'}</font>"
             else:
                 sub_mandate = f"<font color='grey'>{grp_short or '标准组合'}</font>"
 
@@ -3637,7 +3637,7 @@ def build_weekly_allocation_card(
         tags.append(("持仓预警", "red"))
 
     wk_subtitle = (
-        f"默认{default_mandate_name} · 权益上限 {target_eq:.0f}% · 激活 {len(active_matrix)} 套框架"
+        f"{default_mandate_name} · 权益上限 {target_eq:.0f}% · 激活 {len(active_matrix)} 套框架"
         if default_mandate_name and target_eq is not None
         else (
             f"权益上限 {target_eq:.0f}% · 激活 {len(active_matrix)} 套常胜框架"
