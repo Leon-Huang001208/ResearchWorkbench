@@ -227,6 +227,7 @@ BROAD_INDEX_WEIGHT_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("000680.SH", "000680", "科创综指", "csindex"),
     ("000922.CSI", "000922", "中证红利", "csindex"),
     ("399006.SZ", "399006", "创业板指", "cni"),
+    ("399673.SZ", "399673", "创业板50", "cni"),
 )
 
 
