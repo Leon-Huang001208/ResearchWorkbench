@@ -3702,7 +3702,7 @@ def build_weekly_allocation_card(
             dd_v = _f(item.get("oos_max_dd_pct"))
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             act_lines.append(
-                f"<font color='{dot_clr}'>▪</font> **{short_nm}** {light} · "
+                f"<font color='{dot_clr}'>•</font> **{short_nm}** {light} · "
                 f"进攻 **{_fmt_num(item.get('agg_weight_pct'), 1, '%')}** / 稳健 {_fmt_num(item.get('bal_weight_pct'), 1, '%')}\n"
                 f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
                 f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>"
@@ -3728,7 +3728,7 @@ def build_weekly_allocation_card(
             dd_v = _f(item.get("oos_max_dd_pct"))
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             env_lines.append(
-                f"<font color='blue'>▪</font> **{nm}**\n"
+                f"<font color='blue'>•</font> **{nm}**\n"
                 f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
                 f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>\n"
                 f"　<font color='grey'>原因：{reason_zh}</font>"
@@ -3747,7 +3747,7 @@ def build_weekly_allocation_card(
             dd_v = _f(item.get("oos_max_dd_pct"))
             dd_s = f"{abs(dd_v):.1f}%" if dd_v is not None else "--"
             red_lines.append(
-                f"<font color='red'>▪</font> **{nm}**\n"
+                f"<font color='red'>•</font> **{nm}**\n"
                 f"　<font color='grey'>实测年化 {_fmt_num(item.get('oos_cagr_pct'), 1, '%', signed=True)} · "
                 f"夏普 {_fmt_num(item.get('oos_sharpe'), 2)} · 最大回撤 {dd_s}</font>"
             )
@@ -5826,9 +5826,9 @@ def build_stock_diagnosis_card(
             ev = _clean_stock_copy(_sanitize_text(str(d_obj.get("evidence") or "").strip()))
             dot_c = "red" if sc_v >= 70 else ("blue" if sc_v >= 55 else "orange")
             detail_lines.append(
-                f"<font color='{dot_c}'>▪</font> **{zh} {sc_v:.0f}** — {ev}"
+                f"<font color='{dot_c}'>•</font> **{zh} {sc_v:.0f}** — {ev}"
                 if ev
-                else f"<font color='{dot_c}'>▪</font> **{zh} {sc_v:.0f}**"
+                else f"<font color='{dot_c}'>•</font> **{zh} {sc_v:.0f}**"
             )
     if patterns:
         detail_lines.append("")
@@ -6482,7 +6482,7 @@ def build_index_diagnosis_card(
                 else "持平"
             )
             detail_lines.append(
-                f"<font color='blue'>▪</font> **{s['sector_name']}** {float(s['weight_pct']):.1f}%（{int(s.get('member_count') or 0)}只）· 20日 {r20_s} · 贡献 {contrib_s}"
+                f"<font color='blue'>•</font> **{s['sector_name']}** {float(s['weight_pct']):.1f}%（{int(s.get('member_count') or 0)}只）· 20日 {r20_s} · 贡献 {contrib_s}"
             )
     if has_lookthrough:
         if detail_lines:
@@ -6490,7 +6490,7 @@ def build_index_diagnosis_card(
         detail_lines.append("**评分拆解、估值与风险明细**")
         if score_bd_top and score_bd_top.get("tech_score") is not None:
             detail_lines.append(
-                f"<font color='blue'>▪</font> 四维综合 {idx_score:.1f} 分：趋势 {float(score_bd_top['tech_score']):.0f}(35%) · 行业宽度 {float(score_bd_top['sector_breadth_score']):.0f}(25%) · 估值ERP {float(score_bd_top['valuation_score']):.0f}(25%) · 盈利资金 {float(score_bd_top['quality_capital_score']):.0f}(15%)"
+                f"<font color='blue'>•</font> 四维综合 {idx_score:.1f} 分：趋势 {float(score_bd_top['tech_score']):.0f}(35%) · 行业宽度 {float(score_bd_top['sector_breadth_score']):.0f}(25%) · 估值ERP {float(score_bd_top['valuation_score']):.0f}(25%) · 盈利资金 {float(score_bd_top['quality_capital_score']):.0f}(15%)"
             )
         if health.get("weighted_pe_ttm") is not None:
             erp_s = (
@@ -6499,7 +6499,7 @@ def build_index_diagnosis_card(
                 else ""
             )
             detail_lines.append(
-                f"<font color='blue'>▪</font> 成分加权 PE {float(health['weighted_pe_ttm']):.1f}x · PB {_fmt_num(health.get('weighted_pb_mrq'), 2)} · ROE {_fmt_num(health.get('weighted_roe_pct'), 1, '%')}{erp_s}"
+                f"<font color='blue'>•</font> 成分加权 PE {float(health['weighted_pe_ttm']):.1f}x · PB {_fmt_num(health.get('weighted_pb_mrq'), 2)} · ROE {_fmt_num(health.get('weighted_roe_pct'), 1, '%')}{erp_s}"
             )
         if style_info:
             st_parts: list[str] = []
@@ -6511,7 +6511,7 @@ def build_index_diagnosis_card(
             if mdd60 is not None and vol60 is not None:
                 st_parts.append(f"近60日回撤 {mdd60:.1f}% · 年化波动 {vol60:.1f}%")
             if st_parts:
-                detail_lines.append(f"<font color='blue'>▪</font> {' · '.join(st_parts)}")
+                detail_lines.append(f"<font color='blue'>•</font> {' · '.join(st_parts)}")
     if detail_lines:
         elements.append(
             _collapsible(
@@ -6922,12 +6922,12 @@ def build_sector_diagnosis_card(
     if pb.get("core_drivers") or pb.get("stage_stock_selection"):
         pb_lines = []
         if pb.get("core_drivers"):
-            pb_lines.append(f"<font color='blue'>▪</font> **核心驱动**：{pb['core_drivers']}")
+            pb_lines.append(f"<font color='blue'>•</font> **核心驱动**：{pb['core_drivers']}")
         if pb.get("big_cycle"):
-            pb_lines.append(f"<font color='blue'>▪</font> **大周期**：{pb['big_cycle']}")
+            pb_lines.append(f"<font color='blue'>•</font> **大周期**：{pb['big_cycle']}")
         if pb.get("stage_stock_selection"):
             pb_lines.append(
-                f"<font color='blue'>▪</font> **阶段选股**：{pb['stage_stock_selection']}"
+                f"<font color='blue'>•</font> **阶段选股**：{pb['stage_stock_selection']}"
             )
         elements.append(
             _collapsible(
