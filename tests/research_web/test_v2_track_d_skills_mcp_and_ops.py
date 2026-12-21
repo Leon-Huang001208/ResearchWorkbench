@@ -2815,3 +2815,165 @@ def test_index_diagnosis_card_v6_polish_and_scheme_a():
     assert "场内参考工具：沪深300ETF (510300.SH)" in raw
     assert "指数诊断 12-18 · PIT 研究湖 · 仅供参考" in raw
     assert raw.count("↳") >= 2
+
+
+def test_index_diagnosis_card_bottom_up_lookthrough_and_macro():
+    """Verify Card #8 bottom-up sector breakdown, constituent health, top weights, and futures/macro."""
+    from research_engine.ops.feishu_cards import (
+        build_index_diagnosis_card,
+        validate_feishu_card_payload,
+    )
+
+    card = build_index_diagnosis_card(
+        {
+            "available": True,
+            "symbol": "000300.SH",
+            "name": "沪深300",
+            "asset_type": "index",
+            "as_of_date": "2026-12-18",
+            "close": 3990.70,
+            "pct_chg_1d": -0.05,
+            "ret_20d_pct": 0.9,
+            "ret_60d_pct": -10.5,
+            "vol_60d_ann_pct": 16.3,
+            "max_dd_60d_pct": -14.2,
+            "pe_ttm": 15.2,
+            "pb_mrq": 1.58,
+            "trend_score": 22.0,
+            "rating": "破位下行 · 严格回避",
+            "short_tag": "破位回避",
+            "action_advice": "跌破中期牛熊线且趋势空头排列，保持防守观望",
+            "price_ladder": {
+                "boll_upper": 4111.71,
+                "ma20": 4005.04,
+                "boll_lower": 3898.37,
+                "ma60": 4111.80,
+            },
+            "risk_reward": {"summary_text": "现价盈亏比 1.3:1（赔率适中），防守止损参考 3898.37"},
+            "series_60d": [
+                {"date": "2026-11-01", "close": 4450.0},
+                {"date": "2026-11-15", "close": 4200.0},
+                {"date": "2026-12-01", "close": 4050.0},
+                {"date": "2026-12-10", "close": 3934.0},
+                {"date": "2026-12-18", "close": 3990.7},
+            ],
+            "constituent_health": {
+                "total_count": 300,
+                "weight_as_of": "2026-11-30",
+                "pct_above_ma20": 47.0,
+                "pct_above_ma60": 41.3,
+                "weighted_pe_ttm": 15.2,
+                "weighted_pb_mrq": 1.58,
+                "weighted_roe_pct": 12.6,
+                "median_yoy_ni_pct": 4.2,
+                "vetoed_count": 0,
+                "vetoed_weight_pct": 0.0,
+                "erp_pct": 5.09,
+                "cn_bond_10y_pct": 1.491,
+            },
+            "sector_breakdown": [
+                {
+                    "sector_name": "电子",
+                    "weight_pct": 16.8,
+                    "member_count": 35,
+                    "ret_20d_pct": 6.2,
+                    "contrib_20d_pp": 1.04,
+                },
+                {
+                    "sector_name": "银行",
+                    "weight_pct": 13.7,
+                    "member_count": 21,
+                    "ret_20d_pct": -3.4,
+                    "contrib_20d_pp": -0.47,
+                },
+                {
+                    "sector_name": "非银金融",
+                    "weight_pct": 9.3,
+                    "member_count": 28,
+                    "ret_20d_pct": -3.2,
+                    "contrib_20d_pp": -0.30,
+                },
+                {
+                    "sector_name": "食品饮料",
+                    "weight_pct": 6.7,
+                    "member_count": 14,
+                    "ret_20d_pct": 3.2,
+                    "contrib_20d_pp": 0.21,
+                },
+                {
+                    "sector_name": "通信",
+                    "weight_pct": 6.6,
+                    "member_count": 12,
+                    "ret_20d_pct": 13.1,
+                    "contrib_20d_pp": 0.86,
+                },
+                {
+                    "sector_name": "电力设备",
+                    "weight_pct": 6.2,
+                    "member_count": 20,
+                    "ret_20d_pct": -8.5,
+                    "contrib_20d_pp": -0.53,
+                },
+            ],
+            "sector_attribution": {
+                "top5_weight_pct": 53.1,
+                "summary_text": "前5大行业合计占 53.1%；近20日主要拉动：电子(+1.04pp)、通信(+0.86pp)；主要拖累：银行(-0.47pp)",
+            },
+            "top_constituents": [
+                {
+                    "symbol": "600519.SH",
+                    "name": "贵州茅台",
+                    "sector_sw1": "食品饮料",
+                    "weight_pct": 3.91,
+                    "ret_20d_pct": 2.1,
+                    "pe_ttm": 23.1,
+                    "roe_pct": 24.5,
+                },
+                {
+                    "symbol": "601318.SH",
+                    "name": "中国平安",
+                    "sector_sw1": "非银金融",
+                    "weight_pct": 2.54,
+                    "ret_20d_pct": -3.2,
+                    "pe_ttm": 7.0,
+                    "roe_pct": 12.8,
+                },
+                {
+                    "symbol": "300308.SZ",
+                    "name": "中际旭创",
+                    "sector_sw1": "通信",
+                    "weight_pct": 2.54,
+                    "ret_20d_pct": 15.0,
+                    "pe_ttm": 46.1,
+                    "roe_pct": 35.2,
+                },
+            ],
+            "macro_context": {
+                "futures": {
+                    "symbol": "IF0.FUT",
+                    "basis_label": "贴水 -1.94%",
+                    "open_interest_wan": 14.6,
+                },
+                "market_style": {
+                    "large_vs_small_20d": -7.6,
+                    "growth_vs_value_20d": 5.1,
+                    "bubble_temp_score": 28.2,
+                },
+                "margin": {"balance_yi": 22255.0, "chg_20d_yi": 157.0},
+            },
+        }
+    )
+    assert validate_feishu_card_payload(card)["valid"] is True
+    els = (card.get("body") or {}).get("elements") or []
+    tables = [e for e in els if e.get("tag") == "table"]
+    assert len(tables) == 2
+    for tb in tables:
+        total_px = sum(int(str(c["width"]).replace("px", "")) for c in tb["columns"])
+        assert total_px == 300
+
+    raw = json.dumps(card, ensure_ascii=False)
+    assert "行业构成穿透" in raw and "权重龙头与成分体检" in raw
+    assert "PE 15.2x" in raw and "ERP +5.1%" in raw and "47% 站20日" in raw
+    assert "IF0贴水 -1.94%" in raw and "两融 2.23万亿" in raw
+    assert "展开查看：第 6–10 大行业/权重股与宏观估值明细" in raw
+    assert raw.count("↳") >= 3

@@ -5991,15 +5991,97 @@ def build_index_diagnosis_card(
     vol60 = _f(data.get("vol_60d_ann_pct"))
     mdd60 = _f(data.get("max_dd_60d_pct"))
     pe_v = _f(data.get("pe_ttm"))
+    pb_v = _f(data.get("pb_mrq"))
     pe_pctile = _f(data.get("pe_percentile"))
+    health = data.get("constituent_health") or {}
+    sector_breakdown = [
+        s
+        for s in (data.get("sector_breakdown") or [])
+        if isinstance(s, dict) and s.get("sector_name")
+    ]
+    sector_attr = data.get("sector_attribution") or {}
+    macro_ctx = data.get("macro_context") or {}
+    has_lookthrough = bool(health.get("total_count")) and not is_yield
+
     ladder = data.get("price_ladder") or {}
     boll_up = _f(ladder.get("boll_upper"))
     ma20 = _f(ladder.get("ma20"))
     boll_lo = _f(ladder.get("boll_lower"))
     ma60 = _f(ladder.get("ma60"))
 
-    # Top single-row 4-col Flow KPI (aligned with Card #7, accurate relative MA60 direction)
-    if is_yield:
+    # Top single-row 4-col Flow KPI:
+    # - Broad equity index with look-through: Spot | Weighted PE/ERP | Constituent Breadth/ROE | Trend Score
+    # - Yield / commodity / overseas benchmark: Spot | 20D Delta | 60D Drawdown/Vol | Valuation or Trend Score
+    if close_v is not None and ma60 is not None and ma60 > 0:
+        if is_yield:
+            diff_bp = (close_v - ma60) * 100.0
+            ma60_sub = (
+                f"<font color='grey'>高于60日 {abs(diff_bp):.0f}bp</font>"
+                if diff_bp >= 0
+                else f"<font color='grey'>低于60日 {abs(diff_bp):.0f}bp</font>"
+            )
+        else:
+            rel_ma60 = ((close_v / ma60) - 1.0) * 100.0
+            ma60_sub = (
+                f"<font color='grey'>高于60日线 {abs(rel_ma60):.1f}%</font>"
+                if rel_ma60 >= 0
+                else f"<font color='grey'>低于60日线 {abs(rel_ma60):.1f}%</font>"
+            )
+    else:
+        ma60_sub = f"<font color='{rating_clr}'>{short_tag}</font>"
+
+    if has_lookthrough:
+        c1_lbl = "最新点位"
+        c1_clr = "red" if (pct_1d or 0) > 0.005 else ("green" if (pct_1d or 0) < -0.005 else "blue")
+        c1_hero = _kpi_hero(_fmt_num(close_v, digits, unit), c1_clr)
+        c1_sub = (
+            f"日 {_fmt_pct_colored(pct_1d, 2)}"
+            if pct_1d is not None
+            else "<font color='grey'>原生点位</font>"
+        )
+
+        erp_v = _f(health.get("erp_pct"))
+        c2_lbl = "加权估值"
+        if pe_v is not None:
+            pe_clr = (
+                "blue"
+                if (erp_v is not None and erp_v >= 4.0)
+                else ("orange" if pe_v >= 35.0 else "blue")
+            )
+            c2_hero = _kpi_hero(f"PE {pe_v:.1f}x", pe_clr)
+            sub_parts_v: list[str] = []
+            if pb_v is not None:
+                sub_parts_v.append(f"PB {pb_v:.2f}")
+            if erp_v is not None:
+                sub_parts_v.append(f"ERP {erp_v:+.1f}%")
+            c2_sub = (
+                f"<font color='grey'>{'·'.join(sub_parts_v) if sub_parts_v else '成分加权'}</font>"
+            )
+        else:
+            c2_hero = _kpi_hero(_fmt_num(ret20, 1, "%", signed=True), "blue")
+            c2_sub = f"<font color='grey'>60日 {_fmt_num(ret60, 1, '%', signed=True)}</font>"
+
+        abv20 = _f(health.get("pct_above_ma20"))
+        abv60 = _f(health.get("pct_above_ma60"))
+        w_roe = _f(health.get("weighted_roe_pct"))
+        c3_lbl = "成分宽度"
+        if abv20 is not None:
+            b_clr = "red" if abv20 >= 65.0 else ("green" if abv20 < 35.0 else "blue")
+            c3_hero = _kpi_hero(f"{abv20:.0f}% 站20日", b_clr)
+            b_sub: list[str] = []
+            if abv60 is not None:
+                b_sub.append(f"60日{abv60:.0f}%")
+            if w_roe is not None:
+                b_sub.append(f"ROE{w_roe:.1f}%")
+            c3_sub = f"<font color='grey'>{'·'.join(b_sub) if b_sub else '内部宽度'}</font>"
+        else:
+            c3_hero = _kpi_hero(_fmt_num(mdd60, 1, "%"), "blue")
+            c3_sub = f"<font color='grey'>波动 {_fmt_num(vol60, 1, '%')}</font>"
+
+        c4_lbl = "趋势评分"
+        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
+        c4_sub = ma60_sub
+    elif is_yield:
         c1_lbl = "最新利率"
         c1_hero = _kpi_hero(_fmt_num(close_v, digits, unit), "blue")
         c1_sub = (
@@ -6018,6 +6100,9 @@ def build_index_diagnosis_card(
         c3_lbl = "60日波动"
         c3_hero = _kpi_hero(_fmt_num(vol60, 1, "%"), "blue")
         c3_sub = f"<font color='grey'>回撤 {_fmt_num(mdd60, 1, '%')}</font>"
+        c4_lbl = "趋势评分"
+        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
+        c4_sub = ma60_sub
     else:
         c1_lbl = "最新点位"
         c1_clr = "red" if (pct_1d or 0) > 0.005 else ("green" if (pct_1d or 0) < -0.005 else "blue")
@@ -6043,32 +6128,17 @@ def build_index_diagnosis_card(
         c3_clr = "green" if (mdd60 is not None and mdd60 <= -10.0) else "blue"
         c3_hero = _kpi_hero(_fmt_num(mdd60, 1, "%"), c3_clr)
         c3_sub = f"<font color='grey'>波动 {_fmt_num(vol60, 1, '%')}</font>"
-
-    if pe_v is not None and pe_pctile is not None:
-        c4_lbl = "估值分位"
-        c4_clr = "blue" if pe_pctile <= 40 else ("orange" if pe_pctile >= 75 else "blue")
-        c4_hero = _kpi_hero(f"PE {pe_v:.1f}x", c4_clr)
-        c4_sub = f"<font color='grey'>历史分位 {pe_pctile:.0f}%</font>"
-    else:
-        c4_lbl = "趋势评分"
-        c4_hero = _kpi_hero(f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr)
-        if close_v is not None and ma60 is not None and ma60 > 0:
-            if is_yield:
-                diff_bp = (close_v - ma60) * 100.0
-                c4_sub = (
-                    f"<font color='grey'>高于60日 {abs(diff_bp):.0f}bp</font>"
-                    if diff_bp >= 0
-                    else f"<font color='grey'>低于60日 {abs(diff_bp):.0f}bp</font>"
-                )
-            else:
-                rel_ma60 = ((close_v / ma60) - 1.0) * 100.0
-                c4_sub = (
-                    f"<font color='grey'>高于60日线 {abs(rel_ma60):.1f}%</font>"
-                    if rel_ma60 >= 0
-                    else f"<font color='grey'>低于60日线 {abs(rel_ma60):.1f}%</font>"
-                )
+        if pe_v is not None and pe_pctile is not None:
+            c4_lbl = "估值分位"
+            c4_clr = "blue" if pe_pctile <= 40 else ("orange" if pe_pctile >= 75 else "blue")
+            c4_hero = _kpi_hero(f"PE {pe_v:.1f}x", c4_clr)
+            c4_sub = f"<font color='grey'>历史分位 {pe_pctile:.0f}%</font>"
         else:
-            c4_sub = f"<font color='{rating_clr}'>{short_tag}</font>"
+            c4_lbl = "趋势评分"
+            c4_hero = _kpi_hero(
+                f"{idx_score:.0f} 分" if idx_score is not None else "暂无", rating_clr
+            )
+            c4_sub = ma60_sub
 
     kpi_cells = [
         f"<font color='grey'>{c1_lbl}</font>\n{c1_hero}\n{c1_sub}",
@@ -6076,6 +6146,41 @@ def build_index_diagnosis_card(
         f"<font color='grey'>{c3_lbl}</font>\n{c3_hero}\n{c3_sub}",
         f"<font color='grey'>{c4_lbl}</font>\n{c4_hero}\n{c4_sub}",
     ]
+
+    # Build optional 3rd line in top CIO executive box: derivatives/style (CN equity) or macro anchors (gold/bond)
+    cio_lines: list[str] = [
+        f"<font color='{rating_clr}'>**评级**</font>  <font color='{rating_clr}'>**{rating}**</font>",
+        f"<font color='blue'>**策略**</font>  {advice}",
+    ]
+    fut_info = macro_ctx.get("futures") if isinstance(macro_ctx.get("futures"), dict) else None
+    style_info = (
+        macro_ctx.get("market_style") if isinstance(macro_ctx.get("market_style"), dict) else None
+    )
+    margin_info = macro_ctx.get("margin") if isinstance(macro_ctx.get("margin"), dict) else None
+    macro_anchors = [str(x) for x in (macro_ctx.get("macro_anchors") or []) if str(x).strip()]
+
+    if fut_info or style_info or margin_info:
+        cap_parts: list[str] = []
+        if fut_info and fut_info.get("basis_label"):
+            fut_short = str(fut_info.get("symbol") or "").split(".")[0]
+            oi_s = (
+                f"/{fut_info['open_interest_wan']:.1f}万手"
+                if fut_info.get("open_interest_wan") is not None
+                else ""
+            )
+            cap_parts.append(f"{fut_short}{fut_info['basis_label']}{oi_s}")
+        if style_info and style_info.get("large_vs_small_20d") is not None:
+            lvs = float(style_info["large_vs_small_20d"])
+            cap_parts.append(f"大盘{'跑赢' if lvs >= 0 else '跑输'}小盘 {abs(lvs):.1f}%")
+        if margin_info and margin_info.get("balance_yi") is not None:
+            mb = float(margin_info["balance_yi"])
+            m_chg = _f(margin_info.get("chg_20d_yi"))
+            chg_s = f"(20日{m_chg:+.0f}亿)" if m_chg is not None else ""
+            cap_parts.append(f"两融 {mb / 10000.0:.2f}万亿{chg_s}")
+        if cap_parts:
+            cio_lines.append(f"<font color='blue'>**资金**</font>  {' · '.join(cap_parts)}")
+    elif macro_anchors:
+        cio_lines.append(f"<font color='blue'>**宏观**</font>  {' · '.join(macro_anchors)}")
 
     # Single-row 4-col Price Ladder with colored distance from spot
     def _dist_md(lvl: float | None, tag_lbl: str) -> str:
@@ -6096,16 +6201,7 @@ def build_index_diagnosis_card(
     elements: list[dict[str, Any]] = [
         *degraded_els,
         _column_set(
-            [
-                _col(
-                    [
-                        _md(
-                            f"<font color='{rating_clr}'>**评级**</font>  <font color='{rating_clr}'>**{rating}**</font>\n"
-                            f"<font color='blue'>**策略**</font>  {advice}"
-                        )
-                    ]
-                )
-            ],
+            [_col([_md("\n".join(cio_lines))])],
             background_style="grey",
             flex_mode="none",
         ),
@@ -6114,19 +6210,205 @@ def build_index_diagnosis_card(
             background_style="grey",
             flex_mode="flow",
         ),
-        _hr(),
-        _section_title("关键点位标尺", "压力 · 均线 · 防守底线（距现价）"),
-        _column_set(
-            [_col([_md(c)], weight=1) for c in ladder_cells],
-            background_style="grey",
-            flex_mode="flow",
-        ),
     ]
-    rr_text = str((data.get("risk_reward") or {}).get("summary_text") or "").strip()
-    if rr_text:
-        elements.append(_insight_md(rr_text))
 
-    # 60D smooth area chart with wave high/low/latest anchors + ↳ takeaway
+    # Section 1: Bottom-up SW1 Sector Composition & 20D Attribution (for broad equity indices)
+    if sector_breakdown:
+        top5_wt = _f(sector_attr.get("top5_weight_pct"))
+        sec_sub = (
+            f"申万一级前5大合计占 {top5_wt:.1f}% · 权重截至 {str(health.get('weight_as_of') or '')[5:]}"
+            if top5_wt is not None
+            else "申万一级行业权重与近20日表现"
+        )
+        sec_rows: list[dict[str, Any]] = []
+        for s in sector_breakdown[:5]:
+            contrib = _f(s.get("contrib_20d_pp"))
+            if contrib is None:
+                contrib_md = "<font color='grey'>持平</font>"
+            elif contrib > 0.005:
+                contrib_md = f"<font color='red'>**+{contrib:.2f}pp**</font>"
+            elif contrib < -0.005:
+                contrib_md = f"<font color='green'>**{contrib:.2f}pp**</font>"
+            else:
+                contrib_md = "<font color='grey'>0.00pp</font>"
+            sec_rows.append(
+                {
+                    "sec": f"**{str(s['sector_name'])[:6]}**\n<font color='grey'>{int(s.get('member_count') or 0)}只</font>",
+                    "wt": f"{float(s.get('weight_pct') or 0):.1f}%",
+                    "r20": _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无"),
+                    "contrib": contrib_md,
+                }
+            )
+        elements.extend(
+            [
+                _hr(),
+                _section_title("行业构成穿透", sec_sub),
+                _table(
+                    columns=[
+                        {
+                            "name": "sec",
+                            "display_name": "权重行业",
+                            "data_type": "lark_md",
+                            "horizontal_align": "left",
+                            "width": "92px",
+                        },
+                        {
+                            "name": "wt",
+                            "display_name": "占比",
+                            "data_type": "text",
+                            "horizontal_align": "right",
+                            "width": "56px",
+                        },
+                        {
+                            "name": "r20",
+                            "display_name": "近20日",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "74px",
+                        },
+                        {
+                            "name": "contrib",
+                            "display_name": "指数贡献",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "78px",
+                        },
+                    ],
+                    rows=sec_rows,
+                    page_size=5,
+                    row_height="middle",
+                ),
+            ]
+        )
+        attr_txt = str(sector_attr.get("summary_text") or "").strip()
+        if attr_txt:
+            elements.append(_insight_md(attr_txt))
+
+    # Section 2: Top Constituents & Constituent Health Check
+    constituents = [c for c in (data.get("top_constituents") or []) if c.get("symbol")]
+    if constituents:
+        elements.append(_hr())
+        if has_lookthrough:
+            tot_cnt = int(health.get("total_count") or len(constituents))
+            veto_cnt = int(health.get("vetoed_count") or 0)
+            veto_wt = _f(health.get("vetoed_weight_pct")) or 0.0
+            med_yoy = _f(health.get("median_yoy_ni_pct"))
+            sub_h_parts = [f"共 {tot_cnt} 股"]
+            if veto_cnt > 0:
+                sub_h_parts.append(f"排雷触发 {veto_cnt} 股({veto_wt:.1f}%)")
+            else:
+                sub_h_parts.append("排雷 0 触发")
+            if med_yoy is not None:
+                sub_h_parts.append(f"净利增速中位 {med_yoy:+.1f}%")
+            elements.append(_section_title("权重龙头与成分体检", " · ".join(sub_h_parts)))
+
+            c_rows = []
+            for c in constituents[:5]:
+                sec_lbl = str(c.get("sector_sw1") or str(c["symbol"]).split(".")[0])[:6]
+                pe_c = _f(c.get("pe_ttm"))
+                roe_c = _f(c.get("roe_pct"))
+                if pe_c is not None and roe_c is not None:
+                    val_md = f"PE {pe_c:.0f}x\n<font color='grey'>ROE {roe_c:.0f}%</font>"
+                elif pe_c is not None:
+                    val_md = f"PE {pe_c:.0f}x"
+                elif roe_c is not None:
+                    val_md = f"ROE {roe_c:.0f}%"
+                else:
+                    val_md = "<font color='grey'>核心权重</font>"
+                r20_c = (
+                    c.get("ret_20d_pct")
+                    if c.get("ret_20d_pct") is not None
+                    else c.get("pct_chg_1d")
+                )
+                c_rows.append(
+                    {
+                        "name": f"**{str(c.get('name') or c['symbol'])[:5]}**\n<font color='grey'>{sec_lbl}</font>",
+                        "wt": _fmt_num(c.get("weight_pct"), 1, "%", missing="-"),
+                        "r20": _fmt_pct_colored(r20_c, 1, missing="暂无"),
+                        "val": val_md,
+                    }
+                )
+            elements.append(
+                _table(
+                    columns=[
+                        {
+                            "name": "name",
+                            "display_name": "权重龙头",
+                            "data_type": "lark_md",
+                            "horizontal_align": "left",
+                            "width": "104px",
+                        },
+                        {
+                            "name": "wt",
+                            "display_name": "权重",
+                            "data_type": "text",
+                            "horizontal_align": "right",
+                            "width": "54px",
+                        },
+                        {
+                            "name": "r20",
+                            "display_name": "近20日",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "68px",
+                        },
+                        {
+                            "name": "val",
+                            "display_name": "估值/ROE",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "74px",
+                        },
+                    ],
+                    rows=c_rows,
+                    page_size=5,
+                    row_height="middle",
+                )
+            )
+        else:
+            elements.append(_section_title("核心权重成分龙头", "点下方按钮一键深度诊股"))
+            c_rows = [
+                {
+                    "name": f"**{str(c.get('name') or c['symbol'])[:6]}**\n<font color='grey'>{str(c['symbol']).split('.')[0]}</font>",
+                    "wt": _fmt_num(c.get("weight_pct"), 1, "%", missing="核心权重"),
+                    "chg": _fmt_pct_colored(c.get("pct_chg_1d"), 2, missing="核心成分"),
+                }
+                for c in constituents[:5]
+            ]
+            elements.append(
+                _table(
+                    columns=[
+                        {
+                            "name": "name",
+                            "display_name": "成分龙头",
+                            "data_type": "lark_md",
+                            "horizontal_align": "left",
+                            "width": "128px",
+                        },
+                        {
+                            "name": "wt",
+                            "display_name": "权重",
+                            "data_type": "text",
+                            "horizontal_align": "right",
+                            "width": "80px",
+                        },
+                        {
+                            "name": "chg",
+                            "display_name": "日内涨跌",
+                            "data_type": "lark_md",
+                            "horizontal_align": "right",
+                            "width": "92px",
+                        },
+                    ],
+                    rows=c_rows,
+                    page_size=5,
+                    row_height="middle",
+                )
+            )
+        elements.extend(_render_watchlist_quick_actions(constituents[:3]))
+
+    # Section 3: 60D smooth area chart with wave anchors + 4-col Price Ladder
+    elements.append(_hr())
     elements.extend(
         _render_price_trend_60d_chart(
             data.get("series_60d"),
@@ -6137,51 +6419,77 @@ def build_index_diagnosis_card(
             ma60=ma60,
         )
     )
-
-    # Top constituents (300px 3-col table + quick-diagnose buttons)
-    constituents = [c for c in (data.get("top_constituents") or []) if c.get("symbol")][:5]
-    if constituents:
-        elements.append(_hr())
-        elements.append(_section_title("核心权重成分龙头", "点下方按钮一键深度诊股"))
-        c_rows = [
-            {
-                "name": f"**{str(c.get('name') or c['symbol'])[:6]}**\n<font color='grey'>{str(c['symbol']).split('.')[0]}</font>",
-                "wt": _fmt_num(c.get("weight_pct"), 1, "%", missing="核心权重"),
-                "chg": _fmt_pct_colored(c.get("pct_chg_1d"), 2, missing="核心成分"),
-            }
-            for c in constituents
+    elements.extend(
+        [
+            _section_title("关键点位标尺", "压力 · 均线 · 防守底线（距现价）"),
+            _column_set(
+                [_col([_md(c)], weight=1) for c in ladder_cells],
+                background_style="grey",
+                flex_mode="flow",
+            ),
         ]
+    )
+    rr_text = str((data.get("risk_reward") or {}).get("summary_text") or "").strip()
+    if rr_text:
+        elements.append(_insight_md(rr_text))
+
+    # Optional collapsible drill-down for sectors #6-#10, weights #6-#10, and full macro/valuation context
+    detail_lines: list[str] = []
+    if len(sector_breakdown) > 5:
+        detail_lines.append("**行业构成补充（第 6–10 大权重行业）**")
+        for s in sector_breakdown[5:10]:
+            r20_s = _fmt_pct_colored(s.get("ret_20d_pct"), 1, missing="暂无")
+            contrib_s = (
+                f"{float(s['contrib_20d_pp']):+.2f}pp"
+                if s.get("contrib_20d_pp") is not None
+                else "持平"
+            )
+            detail_lines.append(
+                f"<font color='blue'>▪</font> **{s['sector_name']}** {float(s['weight_pct']):.1f}%（{int(s.get('member_count') or 0)}只）· 20日 {r20_s} · 贡献 {contrib_s}"
+            )
+    if len(constituents) > 5:
+        if detail_lines:
+            detail_lines.append("")
+        detail_lines.append("**权重龙头补充（第 6–10 大成分股）**")
+        for c in constituents[5:10]:
+            r20_c = _fmt_pct_colored(c.get("ret_20d_pct"), 1, missing="暂无")
+            pe_s = f" · PE {float(c['pe_ttm']):.0f}x" if _f(c.get("pe_ttm")) is not None else ""
+            sec_s = f"（{c['sector_sw1']}）" if c.get("sector_sw1") else ""
+            detail_lines.append(
+                f"<font color='blue'>▪</font> **{c.get('name', c['symbol'])}**{sec_s} {float(c.get('weight_pct') or 0):.2f}% · 20日 {r20_c}{pe_s}"
+            )
+    if has_lookthrough:
+        if detail_lines:
+            detail_lines.append("")
+        detail_lines.append("**估值、风格与风险明细**")
+        if health.get("weighted_pe_ttm") is not None:
+            erp_s = (
+                f" · 股债性价比 ERP {float(health['erp_pct']):+.2f}%（10Y国债 {float(health['cn_bond_10y_pct']):.2f}%）"
+                if health.get("erp_pct") is not None
+                else ""
+            )
+            detail_lines.append(
+                f"<font color='blue'>▪</font> 成分加权 PE {float(health['weighted_pe_ttm']):.1f}x · PB {_fmt_num(health.get('weighted_pb_mrq'), 2)} · 加权 ROE {_fmt_num(health.get('weighted_roe_pct'), 1, '%')}{erp_s}"
+            )
+        if style_info:
+            st_parts: list[str] = []
+            if style_info.get("bubble_temp_score") is not None:
+                st_parts.append(f"全市场估值温度 {float(style_info['bubble_temp_score']):.1f}")
+            if style_info.get("growth_vs_value_20d") is not None:
+                gv = float(style_info["growth_vs_value_20d"])
+                st_parts.append(f"成长{'跑赢' if gv >= 0 else '跑输'}价值 {abs(gv):.1f}%")
+            if mdd60 is not None and vol60 is not None:
+                st_parts.append(f"近60日回撤 {mdd60:.1f}% · 年化波动 {vol60:.1f}%")
+            if st_parts:
+                detail_lines.append(f"<font color='blue'>▪</font> {' · '.join(st_parts)}")
+    if detail_lines:
         elements.append(
-            _table(
-                columns=[
-                    {
-                        "name": "name",
-                        "display_name": "成分龙头",
-                        "data_type": "lark_md",
-                        "horizontal_align": "left",
-                        "width": "128px",
-                    },
-                    {
-                        "name": "wt",
-                        "display_name": "权重",
-                        "data_type": "text",
-                        "horizontal_align": "right",
-                        "width": "80px",
-                    },
-                    {
-                        "name": "chg",
-                        "display_name": "日内涨跌",
-                        "data_type": "lark_md",
-                        "horizontal_align": "right",
-                        "width": "92px",
-                    },
-                ],
-                rows=c_rows,
-                page_size=5,
-                row_height="middle",
+            _collapsible(
+                "展开查看：第 6–10 大行业/权重股与宏观估值明细",
+                [_md("\n".join(detail_lines))],
+                expanded=False,
             )
         )
-        elements.extend(_render_watchlist_quick_actions(constituents[:3]))
 
     # Clean 1-line footnote for high-liquidity on-exchange tracking vehicle
     footnote = _clean_tracking_footnote(str(data.get("tracking_footnote") or ""))
