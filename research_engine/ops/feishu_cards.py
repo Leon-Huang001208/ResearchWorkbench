@@ -1940,6 +1940,14 @@ def validate_feishu_card_payload(card: dict[str, Any]) -> dict[str, Any]:
     invalid_heights: list[str] = []
     max_btns = [0]
     _inspect_layout_constraints(card, invalid_row_heights=invalid_heights, max_btns_holder=max_btns)
+    if isinstance(body, dict) and isinstance(body.get("elements"), list):
+        for el in body["elements"]:
+            if (
+                isinstance(el, dict)
+                and el.get("tag") == "collapsible_panel"
+                and _count_tables(el) > 0
+            ):
+                errors.append("table_inside_collapsible_panel")
     if invalid_heights:
         errors.append(f"invalid_row_height:{','.join(invalid_heights)}")
     if max_btns[0] > MAX_BUTTONS_PER_ROW:
@@ -8095,58 +8103,32 @@ def build_command_hub_card(
         ),
     ]
 
-    manual_rows = [
-        {
-            "cmd": "**600519** / **沪深300**\n<font color='grey'>电子 / 黄金</font>",
-            "desc": "直发代码或简称\n<font color='grey'>自动识别全资产诊断</font>",
-        },
-        {
-            "cmd": "**m** / **p** / **w**\n<font color='grey'>am · mid · pm · wk</font>",
-            "desc": "入口 / 持仓 / 自选\n<font color='grey'>盘前 · 午盘 · 盘后 · 周报</font>",
-        },
-        {
-            "cmd": "**+ 600519**\n<font color='grey'>- 600519</font>",
-            "desc": "加入自选监控\n<font color='grey'>移出自选监控</font>",
-        },
-        {
-            "cmd": "**组合 全天候**\n<font color='grey'>组合 默认 大类战术</font>",
-            "desc": "查看组合调仓\n<font color='grey'>切换默认主组合</font>",
-        },
-        {
-            "cmd": "**b** 300308 445\n<font color='grey'>100 410（股数 止损）</font>",
-            "desc": "买入记账（股数可省）\n<font color='grey'>或用 sl 410 设止损</font>",
-        },
-        {
-            "cmd": "**sl** 600519 1450\n<font color='grey'>**s** 600519 1580</font>",
-            "desc": "修改止损价\n<font color='grey'>卖出平仓（价可省）</font>",
-        },
-        {
-            "cmd": "**转发链接 / PDF**\n<font color='grey'>https://... 或文件</font>",
-            "desc": "自动投研入库\n<font color='grey'>抽取要点归档知识库</font>",
-        },
+    manual_blocks = [
+        _md(
+            "<font color='blue'>**1. 直发诊断与看板**</font>\n"
+            "**600519** / **沪深300** / **电子** / **黄金**  <font color='grey'>直发即出诊断</font>\n"
+            "**m** <font color='grey'>入口</font>   **p** <font color='grey'>持仓</font>   **w** <font color='grey'>自选</font>\n"
+            "**am** <font color='grey'>盘前</font>   **mid** <font color='grey'>午盘</font>   **pm** <font color='grey'>盘后</font>   **wk** <font color='grey'>周报</font>"
+        ),
+        _md(
+            "<font color='blue'>**2. 自选与 7 大组合**</font>\n"
+            "**+ 600519** <font color='grey'>加自选</font>    **- 600519** <font color='grey'>删自选</font>\n"
+            "**组合 全天候**  <font color='grey'>查看组合调仓</font>\n"
+            "**组合 默认 大类战术**  <font color='grey'>切换默认主组合</font>\n"
+            "<font color='grey'>可选：大类战术 · 全天候 · 全球配置 · 固收+ · 偏股混合 · 红利哑铃 · 行业轮动</font>"
+        ),
+        _md(
+            "<font color='blue'>**3. 交易记账（免切中文键盘）**</font>\n"
+            "**b 300308 445 100 410**  <font color='grey'>买（代码 价 股数 止损）</font>\n"
+            "**sl 600519 1450**  <font color='grey'>修改止损价</font>\n"
+            "**s 600519 1580**  <font color='grey'>卖出平仓（价可省略）</font>"
+        ),
+        _md(
+            "<font color='blue'>**4. 投研入库**</font>\n"
+            "直接转发 **https://...** 链接或 **PDF 文件** 自动归档\n"
+            "<font color='grey'>↳ 原有 /rwb 中文指令（如 /rwb 买 300308 445 100股 止损 410）全部兼容</font>"
+        ),
     ]
-
-    manual_table = _table(
-        columns=[
-            {
-                "name": "cmd",
-                "display_name": "快捷指令（免前缀）",
-                "data_type": "lark_md",
-                "horizontal_align": "left",
-                "width": "148px",
-            },
-            {
-                "name": "desc",
-                "display_name": "用途与参数说明",
-                "data_type": "lark_md",
-                "horizontal_align": "left",
-                "width": "152px",
-            },
-        ],
-        rows=manual_rows,
-        page_size=10,
-        row_height="middle",
-    )
 
     elements: list[dict[str, Any]] = [
         _section_title("一键直达", "点击秒推最新卡片"),
@@ -8169,13 +8151,7 @@ def build_command_hub_card(
         ),
         _collapsible(
             "展开查看：完整指令手册与示例",
-            [
-                manual_table,
-                _md(
-                    "<font color='grey'>↳ 7 大组合：大类战术 · 全天候 · 全球配置 · 固收+ · 偏股混合 · 红利哑铃 · 行业轮动</font>\n"
-                    "<font color='grey'>↳ 原有 /rwb 中文指令（如 /rwb 买 300308 445 100股 止损 410）全部兼容</font>"
-                ),
-            ],
+            manual_blocks,
             expanded=False,
         ),
         *_footer_actions(

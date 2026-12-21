@@ -3442,13 +3442,14 @@ def test_command_hub_card_v6_mobile_2x3_grid_and_no_chief():
     assert len(btn_rows) == 2
     panels = [e for e in els if e.get("tag") == "collapsible_panel"]
     assert len(panels) == 1 and panels[0].get("expanded") is False
-    panel_tables = [e for e in (panels[0].get("elements") or []) if e.get("tag") == "table"]
-    assert len(panel_tables) == 1
-    widths = [int(str(c["width"]).replace("px", "")) for c in panel_tables[0]["columns"]]
-    assert sum(widths) == 300 and all(w >= 80 for w in widths)
+    panel_els = panels[0].get("elements") or []
+    assert not any(e.get("tag") == "table" for e in panel_els)
+    assert len(panel_els) == 4
 
     raw = json.dumps(card, ensure_ascii=False)
     for forbidden in ("chief", "RWB 快捷指挥入口", "6 枚直达", "RWB 个人投研助手"):
         assert forbidden not in raw.lower() if forbidden == "chief" else forbidden not in raw
     assert "发 m / ? 随时呼出 · 直发代码即诊断 · 兼容 /rwb" in raw
-    assert "600519" in raw and "大类战术" in raw and "行业轮动" in raw
+    assert (
+        "600519" in raw and "大类战术" in raw and "行业轮动" in raw and "1. 直发诊断与看板" in raw
+    )
