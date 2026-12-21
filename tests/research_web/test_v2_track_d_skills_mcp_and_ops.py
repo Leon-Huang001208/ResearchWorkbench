@@ -2402,5 +2402,7 @@ def test_post_close_card_v6_mobile_polish_and_takeaways():
     assert "成长跑赢价值" in raw and "小盘跑赢大盘" in raw and "微盘跑赢红利" in raw
     assert "(-7.6%)" not in raw and "(-4.6%)" not in raw
     assert "进攻参考" not in raw and "均衡参考" not in raw
+    assert "梅雁吉祥\\n大连热电" in raw
+    assert "**ETF流入**" in raw and "**ETF流出**" in raw and "　" not in raw
     assert raw.count("↳") >= 5
     assert "盘后复盘 12-18 · PIT 研究湖 · 仅供参考" in raw

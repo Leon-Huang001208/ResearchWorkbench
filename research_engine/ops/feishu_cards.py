@@ -528,7 +528,11 @@ def _analyze_broad_indices(indices: list[dict[str, Any]]) -> str:
     hk_note = ""
     if hk_avg is not None:
         hk_lead = "恒科领涨" if (hstech is not None and hstech >= 1.0) else "港股"
-        if hk_avg >= 0.3 and g_avg is not None and g_avg <= -0.3:
+        if (
+            (hk_avg >= 0.25 or (hsi is not None and hsi >= 0.5))
+            and g_avg is not None
+            and g_avg <= -0.3
+        ):
             hk_note = f"；{hk_lead}独立走强修复"
         elif hk_avg >= 0.8 and a_vals and sum(a_vals) > 0:
             hk_note = "；港A共振走强"
@@ -972,6 +976,7 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                     "text": "震荡中轴 40",
                     "position": "insideEndTop",
                     "style": {"fill": "#94A3B8", "fontSize": 10, "lineWidth": 0},
+                    "labelBackground": {"visible": False},
                 },
                 "line": {"style": {"stroke": "#94A3B8", "lineDash": [4, 4], "lineWidth": 1}},
             }
@@ -984,6 +989,7 @@ def _render_soil_trend_chart(soil_trend_20d: list[dict[str, Any]] | None) -> lis
                     "text": "主升线 55",
                     "position": "insideEndTop",
                     "style": {"fill": "#EF4444", "fontSize": 10, "lineWidth": 0},
+                    "labelBackground": {"visible": False},
                 },
                 "line": {
                     "style": {
@@ -2301,12 +2307,13 @@ def _render_sector_dual_columns(
 
 
 def _render_hot_themes_table(hot_themes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Native Card 2.0 table for top limit-up / hot themes (300px mobile-safe)."""
+    """Native Card 2.0 table for top limit-up / hot themes (300px mobile-safe, zero clipping)."""
     if not hot_themes:
         return [_md("<font color='grey'>当日暂无显著涨停聚集板块。</font>")]
     rows = []
     for item in hot_themes[:5]:
-        leaders = "、".join((item.get("leaders") or [])[:2]) or "暂无"
+        top_leaders = [str(x).strip() for x in (item.get("leaders") or [])[:2] if str(x).strip()]
+        leaders = "\n".join(top_leaders) if top_leaders else "暂无"
         lu = int(item.get("limit_up") or 0)
         st = int(item.get("strong_cnt") or 0)
         rows.append(
@@ -2336,13 +2343,14 @@ def _render_hot_themes_table(hot_themes: list[dict[str, Any]] | None) -> list[di
                 {
                     "name": "leaders",
                     "display_name": "领涨龙头",
-                    "data_type": "text",
+                    "data_type": "lark_md",
                     "horizontal_align": "left",
                     "width": "120px",
                 },
             ],
             rows=rows,
             page_size=5,
+            row_height="middle",
         )
     ]
 
@@ -2522,21 +2530,29 @@ def _render_capital_flow_blocks(
 
     etf_flow = cf.get("etf_flow") or {}
     if etf_flow.get("available"):
-        in_txt = "、".join(
-            f"{x['name']}({x['vol_ratio']:.1f}x/{x['amount_yi']:.0f}亿)"
+
+        def _short_etf_name(raw_nm: str) -> str:
+            nm_s = str(raw_nm or "").strip()
+            idx = nm_s.upper().find("ETF")
+            if idx >= 0:
+                return nm_s[: idx + 3]
+            return nm_s[:8]
+
+        in_txt = " · ".join(
+            f"{_short_etf_name(x['name'])}({x['vol_ratio']:.1f}x/{x['amount_yi']:.0f}亿)"
             for x in (etf_flow.get("top_inflow") or [])[:3]
         )
-        out_txt = "、".join(
-            f"{x['name']}({x['vol_ratio']:.1f}x/{x['amount_yi']:.0f}亿)"
+        out_txt = " · ".join(
+            f"{_short_etf_name(x['name'])}({x['vol_ratio']:.1f}x/{x['amount_yi']:.0f}亿)"
             for x in (etf_flow.get("top_outflow") or [])[:2]
         )
-        els.append(
-            _md(
-                f"<font color='grey'>ETF 放量：</font>"
-                f"<font color='red'>流入</font> {in_txt or '暂无'}\n"
-                f"<font color='grey'>　　　　　</font><font color='green'>流出</font> {out_txt or '暂无'}"
-            )
-        )
+        etf_lines: list[str] = []
+        if in_txt:
+            etf_lines.append(f"<font color='red'>**ETF流入**</font>  {in_txt}")
+        if out_txt:
+            etf_lines.append(f"<font color='green'>**ETF流出**</font>  {out_txt}")
+        if etf_lines:
+            els.append(_md("\n".join(etf_lines)))
     cf_insight = _analyze_capital_flow(cf)
     if cf_insight:
         els.append(_insight_md(cf_insight))
@@ -3273,7 +3289,7 @@ def build_daily_post_close_card(
         rows = []
         for x in cross[:10]:
             is_y = bool(x.get("is_yield"))
-            nm = str(x.get("name") or x.get("symbol"))
+            nm = str(x.get("name") or x.get("symbol")).replace("收益率", "").strip()
             c_px = _fmt_num(x.get("close"), 2, "%" if is_y else "")
             rows.append(
                 {
