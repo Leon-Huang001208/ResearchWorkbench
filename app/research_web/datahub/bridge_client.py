@@ -19,7 +19,7 @@ import httpx
 from core.observability import get_logger
 
 from ..tenant_policy import GATEWAY_HEADER, _gateway_key
-from .contracts import BusinessQuery
+from .contracts import CNSTOCK_SOURCES, BusinessQuery
 from .providers import MAX_QUERY_BYTES, MAX_ROWS, ProviderError, Result
 
 log = get_logger(__name__)
@@ -156,7 +156,15 @@ def _decode_result(payload: dict[str, Any], query: BusinessQuery) -> Result:
         raise ProviderError("query_size_limit")
 
     status = payload.get("status", "complete" if rows else "empty")
-    if status not in _ALLOWED_STATUSES:
+    archive_snapshot = (
+        status == "snapshot"
+        and query.capability == "search_news"
+        and query.source in CNSTOCK_SOURCES
+        and payload.get("provider_id") == query.source
+        and bool(rows)
+        and all(row.get("source") == query.source for row in rows)
+    )
+    if status not in _ALLOWED_STATUSES and not archive_snapshot:
         raise ProviderError("local_data_bridge_invalid_response")
     source_url = payload.get("source_url")
     if not isinstance(source_url, str) or not source_url.strip():

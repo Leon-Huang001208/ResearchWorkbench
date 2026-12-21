@@ -1,5 +1,7 @@
 # 研究协议、执行状态与恢复
 
+`get_financial_news` 的运行时契约支持 `cnstock_news` 与 `cnstock_flash`，仅显式使用这两项时接受 `channel`、`start_date`、`end_date`。保留原有租户桥接、权限和快照流程，空归档不切源。
+
 `get_stock_quote` 和 `get_index_quote` 的 `indexes` 类型允许字符串、数组或 `null`。具体可用的指标仍取决于所选来源。
 
 内部 DSH 收到 `local_data_bridge_offline` 时可向会话返回该固定错误码。需要本地数据桥的非主租户应先连接本机数据源，再重试查询。
