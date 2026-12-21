@@ -349,6 +349,7 @@ const QUICK_COMMANDS: Array<{
   { id: 'assets-stocks', label: '自选终端', group: '资产', href: '#/assets', icon: 'candles', keywords: '资产 自选终端 自选股 预定义板块 批量导入 个股 指数 ETF 基金 债券 K线 趋势线' },
   { id: 'intel-discovery', label: '实时资讯', group: '情报', href: '#/intel/discovery', icon: 'radar', keywords: '情报 实时资讯 今日发现 财联社 新闻 线索 机构观点' },
   { id: 'intel-hot', label: '热点洞察', group: '情报', href: '#/intel/hot', icon: 'flame', keywords: '情报 热点洞察 主线 产业链 题材' },
+  { id: 'intel-chain', label: '产业图谱', group: '情报', href: '#/intel/chain', icon: 'network', keywords: '产业链 公司 上下游 环节' },
   { id: 'intel-search', label: '研究洞察', group: '情报', href: '#/intel/search', icon: 'search', keywords: '情报 研究洞察 研报 公告 业绩纪要 知识库' },
   { id: 'intel-timeline', label: '财经日历', group: '情报', href: '#/intel/timeline', icon: 'calendarClock', keywords: '情报 财经日历 事件日历 宏观 FOMC CPI 财报 新股 解禁 分红 大会 赛事 休市 节假日' },
   { id: 'frameworks', label: '研究框架', group: '逻辑', href: '#/frameworks', icon: 'navLogic', keywords: '逻辑 研究框架 思维 复盘' },
