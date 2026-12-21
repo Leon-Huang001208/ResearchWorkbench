@@ -4887,6 +4887,7 @@ Imports:
 - `importlib.metadata`
 - `importlib.util`
 - `os`
+- `pathlib`
 - `pydantic`
 - `typing`
 
@@ -5729,6 +5730,27 @@ Functions:
 - `_chip_turnover`
   - Only one metadata-verified vendor factor, at at most 32 exact trading dates.
 - `structured_query`
+
+
+## `app/research_web/datahub/providers_cnstock.py`
+
+Module docstring:
+> Read Market Pulse's published SQLite archive. Never invoke its collector.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `json`
+- `providers`
+- `sqlite3`
+- `time`
+
+Functions:
+- `_filters`
+- `fetch`
 
 
 ## `app/research_web/datahub/providers_event_sources.py`
