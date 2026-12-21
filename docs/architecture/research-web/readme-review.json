@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Logic OS Phase 2 (4-source consensus migration radar, Beta/Alpha attribution & source credit flywheel, PitCockpit logic alerts, Intel->Logic intake handoff, and Logic->Reports draft handoff with reverse linked reports); root README unchanged.",
-  "reason": "Feature iteration inside existing Research Web runtime, dependencies, and setup scripts; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
+  "summary": "中国证券网新闻和快讯合并为 cnstock，复用既有资讯查询工具和数据源设置。",
+  "reason": "本次仅更新查询参数、目录、设置展示和使用手册，根 README 的产品定位、依赖与安装入口均适用。"
 }
