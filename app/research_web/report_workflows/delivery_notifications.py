@@ -61,8 +61,10 @@ def _route(window, match):
     state = window.channels.get(pref.primary)
     if state == "available":
         return pref.mode, pref.primary, None
-    if state == "failed_before_send" and window.channels.get(pref.fallback) == "available":
-        return pref.mode, pref.fallback, "primary_failed"
+    if state == "failed_before_send":
+        state = window.channels.get(pref.fallback)
+        if state == "available":
+            return pref.mode, pref.fallback, "primary_failed"
     return "inbox", None, "verify" if state == "unknown" else "channel_unavailable"
 
 

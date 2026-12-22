@@ -60,3 +60,10 @@ def test_quiet_period_and_digest_are_explicit():
         assert (
             notification_groups({**BATCH, "quiet": True, "preferences": prefs})[0]["mode"] == mode
         )
+
+
+def test_unknown_fallback_requires_verification():
+    channels = {"chat": "failed_before_send", "mail": "unknown"}
+    group = notification_groups({**BATCH, "channels": channels})[0]
+    assert group["channel"] is None and group["mode"] == "inbox"
+    assert group["matches"][0]["issue"] == "verify"
