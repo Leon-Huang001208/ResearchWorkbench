@@ -14258,8 +14258,12 @@ Classes:
   - Single ETF (or virtual CASH_CN) allocation leg for portfolio simulation.
   - methods: _check_etf_symbol
 - `EtfBacktestRequest`
-  - Strict read-only request payload for PIT ETF portfolio backtest.
+  - Strict read-only request payload for static or regime-dynamic PIT ETF portfolio backtest.
   - methods: _check_iso_dates, _validate_portfolio_constraints
+- `AlertsPushRequest`
+  - Strict payload for previewing or pushing Strategy risk alerts to a configured delivery channel.
+- `StrategyReportDraftRequest`
+  - Strict payload for synthesizing a Strategy weekly allocation report draft for Reports handoff.
 
 Functions:
 - `_utc_now_iso`
@@ -14327,6 +14331,8 @@ Functions:
 - `_etf_universe_warnings`
 - `get_pit_cockpit_etf_universe`
   - Return in-lake ETF universe (plus virtual CASH_CN), presets, and GS multi-asset mapping rules.
+- `_normalize_regime_label`
+- `_normalize_etf_symbol`
 - `_build_etf_tr_series`
   - Build deterministic 3-tier Total Return NAV series for one ETF or virtual CASH_CN.
 - `_compute_series_drawdown`
@@ -14335,8 +14341,27 @@ Functions:
   - Run deterministic daily portfolio simulation with rebalance turnover & fee drag.
 - `_build_benchmark_nav`
 - `_downsample_curve`
+- `_compute_nav_core_stats`
+  - Compute core return/vol/Sharpe/Calmar/drawdown metrics for a NAV curve.
+- `_bucket_weights_to_symbol_vector`
+  - Map 4-bucket percentage weights to normalized per-symbol target weights.
+- `_simulate_regime_dynamic_portfolio`
+  - Strictly causal 5-state regime-switching ETF portfolio simulation (zero look-ahead).
 - `run_pit_cockpit_etf_backtest`
-  - Run pure read-only PIT ETF portfolio backtest with 3-tier TR, rebalancing, fee drag, and crisis stress tests.
+  - Run pure read-only PIT ETF portfolio backtest (static or causal 5-state regime-dynamic) with 3-tier TR and stress tests.
+- `_resolve_delivery_channel_store`
+- `_list_delivery_channels_safe`
+  - Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
+- `_collect_pit_cockpit_alerts`
+  - Run deterministic read-only strategy risk alert scan (PIT lake + Logic OS + delivery metadata).
+- `_build_alerts_markdown`
+- `get_pit_cockpit_alerts`
+  - Return deterministic read-only strategy risk alerts (stop-loss, veto, Logic OS, regime shift) and delivery channel metadata.
+- `push_pit_cockpit_alerts`
+  - Preview (dry_run=true) or dispatch (dry_run=false) a Strategy risk alert brief to a configured delivery channel.
+- `_fmt_num`
+- `handoff_pit_cockpit_report_draft`
+  - Synthesize a structured Chinese Markdown weekly allocation report draft from live PIT Strategy state.
 
 
 ## `app/research_web/pit_lake.py`
@@ -30925,6 +30950,64 @@ Functions:
   - 获取所有已注册的文件哈希
 - `register_pdfs`
   - 批量注册 PDF 制品
+- `main`
+
+
+## `scripts/backfill_qdii_etf_adjustments.py`
+
+Module docstring:
+> Backfill official share-split adjustment factors for QDII ETFs in the PIT SQLite lake.
+
+Imports:
+- `__future__`
+- `argparse`
+- `bisect`
+- `collections.abc`
+- `contextlib`
+- `dataclasses`
+- `errno`
+- `json`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `plistlib`
+- `sqlite3`
+- `subprocess`
+- `sys`
+- `time`
+- `typing`
+
+Classes:
+- `OfficialSplitEvent`
+  - Verified exchange-announced share split event.
+- `AdjustmentFactorRow`
+  - Exact column payload for `adjustment_factors`.
+  - methods: to_sql_tuple, to_dict
+
+Functions:
+- `resolve_lake_root`
+  - Resolve `<lake_root>` containing `.lake.lock` for a given SQLite DB path.
+- `_is_under_workdisk`
+- `verify_workdisk_identity_if_needed`
+  - Verify APFS VolumeUUID whenever writing under `/Volumes/WorkDisk`.
+- `lake_write_lock`
+  - Acquire exclusive POSIX `fcntl.flock` on `<lake_root>/.lake.lock` with WorkDisk UUID guard.
+- `_open_ro`
+- `_open_rw`
+- `_fetch_etf_bars`
+- `build_factor_rows_for_symbol`
+  - Build piecewise-constant pre-split anchor and split-event rows for `adjustment_factors`.
+- `compute_dynamic_adjusted_closes`
+  - Mirror `pit_cockpit_routes.py` Tier-1 and `local_store/reader.py` step lookup exactly.
+- `verify_symbol_adjusted_returns`
+  - Verify full-history 1-day adjusted returns and split-day continuity for a symbol.
+- `_upsert_factor_rows`
+- `_read_persisted_factors`
+- `run_backfill`
+  - Compute, self-verify, and optionally apply QDII ETF split adjustment factors.
+- `_parse_args`
+- `_format_human_summary`
 - `main`
 
 

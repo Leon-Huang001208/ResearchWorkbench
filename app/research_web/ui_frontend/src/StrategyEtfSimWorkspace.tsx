@@ -214,6 +214,7 @@ const WARNING_LABELS: Record<string, string> = {
   missing_bars: '缺少历史日线数据',
   missing_bond_daily_raw: '缺少国债收益率表（bond_daily_raw）',
   missing_bars_daily_raw: '缺少 ETF 日线表（bars_daily_raw）',
+  market_regime_daily_missing_defaulted_range_chop: '缺少市场土壤历史表，动态择时已默认使用震荡轮动状态',
 };
 
 const BACKTEST_UNAVAILABLE_REASONS: Record<string, string> = {
@@ -845,11 +846,24 @@ export function StrategyEtfSimWorkspace({
   const handleSaveSnapshot = () => {
     if (!result?.metrics) return;
     const m = result.metrics;
+    const isDynamicResult = result.mode === 'regime_dynamic';
+    const snapshotHoldings: StrategyEtfSimHoldingDraft[] =
+      isDynamicResult && Array.isArray(result.holding_contributions) && result.holding_contributions.length > 0
+        ? result.holding_contributions.map((h: AnyRow) => ({
+            symbol: String(h.symbol || ''),
+            name: String(h.name || h.symbol || ''),
+            weight_pct: Number(h.weight_pct) || 0,
+          }))
+        : holdings.map((h) => ({ ...h }));
     const snap: SavedEtfPlan = {
       id: `${Date.now()}`,
-      name: planName.trim() || `方案 ${savedPlans.length + 1}`,
+      name:
+        planName.trim() ||
+        (isDynamicResult
+          ? `动态择时(${regimeProfile === 'balanced' ? '均衡' : '进攻'})`
+          : `方案 ${savedPlans.length + 1}`),
       savedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-      holdings: holdings.map((h) => ({ ...h })),
+      holdings: snapshotHoldings,
       rebalance_freq: result.rebalance_freq || rebalanceFreq,
       benchmark: result.benchmark || benchmark,
       fee_bps: toNum(result.fee_bps) ?? (toNum(feeBps) ?? 5),
@@ -961,7 +975,7 @@ export function StrategyEtfSimWorkspace({
   const contribCols: DataTableColumn[] = [
     { key: 'symbol', label: 'ETF 标的', align: 'left' },
     { key: 'tier', label: '复权层级', align: 'left' },
-    { key: 'weight', label: '目标权重', align: 'right' },
+    { key: 'weight', label: result?.mode === 'regime_dynamic' ? '平均权重' : '目标权重', align: 'right' },
     { key: 'ret', label: '区间回报', align: 'right' },
     { key: 'contrib', label: '组合贡献', align: 'right' },
     { key: 'warnings', label: '数据提示', align: 'left' },
