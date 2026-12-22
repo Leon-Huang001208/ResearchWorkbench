@@ -566,6 +566,141 @@ async def _fetch_cls(query: BusinessQuery, *, transport=None) -> Result:
     return result
 
 
+async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) -> Result:
+    """Route scope=china_calendar queries to bounded China macro/summit/IPO parsers."""
+    from ..store import StoreError
+    from .providers_market_calendar import CHINA_CALENDAR_SOURCES, fetch_china_calendar
+
+    requested = str(query.parameters.get("dataset") or "china_calendar").strip()
+    raw_args = query.parameters.get("arguments_json")
+    parsed_args: dict = {}
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            loaded = json.loads(raw_args)
+            if isinstance(loaded, dict):
+                parsed_args = loaded
+        except ValueError:
+            parsed_args = {}
+    start_date = parsed_args.get("start_date") or query.parameters.get("start_date")
+    end_date = parsed_args.get("end_date") or query.parameters.get("end_date")
+    result = Result(provider_id="ext_official_schedule")
+    if requested in CHINA_CALENDAR_SOURCES:
+        targets = (requested,)
+    elif requested in {"", "all", "china_calendar"}:
+        targets = CHINA_CALENDAR_SOURCES
+    else:
+        result.status = "failed"
+        result.limitations = ["china_calendar_source_rejected"]
+        return result
+
+    rows: list[dict] = []
+    observed_at: str | None = None
+    failures: list[str] = []
+    for source_id in targets:
+        try:
+            capture = await fetch_china_calendar(
+                source_id,
+                start_date=start_date,
+                end_date=end_date,
+                transport=transport,
+            )
+            observed_at = observed_at or capture.observed_at
+            for ev in capture.items:
+                rows.append(
+                    {
+                        "id": ev.id,
+                        "date": ev.date,
+                        "event_date": ev.date,
+                        "end_date": ev.end_date,
+                        "title": ev.title,
+                        "source_id": capture.source_id,
+                        "category": capture.source_id,
+                        "observed_at": capture.observed_at,
+                    }
+                )
+        except StoreError as exc:
+            failures.append(f"{source_id}:{exc.code}")
+            log.warning(
+                "datahub_china_calendar_source_failed",
+                source=source_id,
+                code=exc.code,
+            )
+    rows.sort(key=lambda item: (str(item.get("date") or ""), str(item.get("id") or "")))
+    result.rows = rows[:MAX_ROWS]
+    result.provider_total = len(rows)
+    result.pagination_complete = len(rows) <= MAX_ROWS
+    result.pages_fetched = len(targets) - len(failures)
+    result.as_of = observed_at
+    result.limitations = failures
+    result.metadata = {
+        "scope": "china_calendar",
+        "sources": list(targets),
+        "failed_sources": failures,
+    }
+    if len(failures) == len(targets):
+        result.status = "failed"
+    elif failures:
+        result.status = "partial"
+    else:
+        result.status = "complete" if result.rows else "empty"
+    for row in result.rows:
+        for key in row:
+            result.fields.setdefault(key, {"unit": None, "currency": None})
+    return result
+
+
+async def _fetch_sina_macro_result(query: BusinessQuery, *, transport=None) -> Result:
+    """Route FTSE_A50 / USDCNH quotes to bounded Sina macro quote fetcher."""
+    from .providers_global_indices import SINA_MACRO_BASE, GlobalIndexError, fetch_sina_macro_quotes
+
+    target = str(query.parameters.get("index") or "").strip().upper()
+    symbol_map = {
+        "FTSE_A50": ("hf_CHA50CFD",),
+        "USDCNH": ("fx_susdcnh",),
+    }
+    sina_symbols = symbol_map.get(target, ("hf_CHA50CFD", "hf_GC", "fx_susdcnh"))
+    result = Result(
+        provider_id="global_indices",
+        source_url=SINA_MACRO_BASE + ",".join(sina_symbols),
+    )
+    try:
+        async with asyncio.timeout(15):
+            async with httpx.AsyncClient(
+                transport=transport,
+                timeout=httpx.Timeout(10, connect=5),
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                rows = await fetch_sina_macro_quotes(client, symbols=sina_symbols)
+        if target:
+            rows = [row for row in rows if str(row.get("index_id") or "").upper() == target]
+        result.rows = rows
+        result.provider_total = len(rows)
+        result.pagination_complete = True
+        result.pages_fetched = 1
+        result.as_of = rows[0].get("as_of") if rows else None
+        result.status = "complete" if rows else "empty"
+        result.metadata = {
+            "index_set": "global-extended-v1",
+            "provider": "sina",
+            "quality_accepted": True,
+        }
+        raw_bytes = json.dumps(rows, ensure_ascii=False, default=str).encode()
+        result.raw = [raw_bytes]
+        result.raw_bytes = len(raw_bytes)
+        for row in result.rows:
+            for key in row:
+                result.fields.setdefault(key, {"unit": None, "currency": None})
+    except asyncio.CancelledError:
+        raise
+    except (GlobalIndexError, TimeoutError, httpx.HTTPError, ValueError) as exc:
+        code = exc.code if isinstance(exc, GlobalIndexError) else "sina_macro_unavailable"
+        result.status = "failed"
+        result.limitations = [code]
+        log.warning("datahub_sina_macro_failed", target=target or "all", code=code)
+    return result
+
+
 async def fetch(query: BusinessQuery, *, transport=None, connections=None):
     if not isinstance(query, BusinessQuery):
         raise ProviderError("invalid_business_query")
@@ -609,6 +744,13 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
 
         return await intel_fetch(query, transport=transport)
     if query.source == "ext_official_schedule":
+        if query.parameters.get("dataset") in {
+            "china_calendar",
+            "cn_macro_lpr",
+            "cn_industry_summit",
+            "cn_ipo_schedule",
+        }:
+            return await _fetch_china_calendar_result(query, transport=transport)
         from .providers_event_sources import fetch as event_fetch
 
         return await event_fetch(query, transport=transport)
@@ -656,6 +798,10 @@ async def fetch(query: BusinessQuery, *, transport=None, connections=None):
 
         return await market_fetch(query, transport=transport)
     if query.source == "global_indices":
+        if query.parameters.get("dataset") == "sina_macro_quotes" or query.parameters.get(
+            "index"
+        ) in {"FTSE_A50", "USDCNH"}:
+            return await _fetch_sina_macro_result(query, transport=transport)
         from .providers_global_indices import fetch as global_fetch
 
         return await global_fetch(query, transport=transport)

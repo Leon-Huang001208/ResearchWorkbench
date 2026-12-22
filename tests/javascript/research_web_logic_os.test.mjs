@@ -522,12 +522,13 @@ test('legacyRouteTarget seamlessly redirects legacy framework, dossier, market c
   assert.equal(legacyRouteTarget('#/assets?view=dossiers&dossier=ent_123'), '#/frameworks/entities/ent_123');
   assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
   assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
-  assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/cockpit');
+  assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/simulation/cockpit'), null);
   assert.equal(legacyRouteTarget('#/simulation/macro'), null);
+  assert.equal(legacyRouteTarget('#/simulation/journal'), null);
 });
 
-test('navigation realignment sets market=3, logic=3, simulation=6 (default cockpit) and updates Market/Intel internal links', () => {
+test('navigation realignment sets market=3, logic=3, simulation=4 (default macro) and updates Market/Intel internal links', () => {
   assert.equal(marketTabs.length, 3);
   assert.equal(MARKET_HUB_VIEWS.length, 3);
   assert.deepEqual(logicTabs, [
@@ -535,24 +536,25 @@ test('navigation realignment sets market=3, logic=3, simulation=6 (default cockp
     ['themes', '主线图谱', '#/frameworks/themes'],
     ['entities', '标的库', '#/frameworks/entities'],
   ]);
-  assert.equal(simulationTabs.length, 6);
-  assert.deepEqual(simulationTabs.slice(0, 2), [
-    ['cockpit', '投研指挥舱', '#/simulation/cockpit'],
-    ['macro', '宏观与择时', '#/simulation/macro'],
+  assert.deepEqual(simulationTabs, [
+    ['macro', '宏观与配置', '#/simulation/macro'],
+    ['cockpit', '框架与轮动', '#/simulation/cockpit'],
+    ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
   ]);
-  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/simulation/cockpit']);
+  assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
 
   const simPrimary = PRIMARY_NAVIGATION.find((item) => item.page === 'simulation');
-  assert.equal(simPrimary?.href, '#/simulation/cockpit');
+  assert.equal(simPrimary?.href, '#/simulation/macro');
 
   const logicEntries = secondaryEntries(parseRoute('#/frameworks/entities'));
   assert.deepEqual(logicEntries.map((x) => x.id), ['pulse', 'themes', 'entities']);
   assert.deepEqual(logicEntries.filter((x) => x.active).map((x) => x.id), ['entities']);
 
   const simEntries = secondaryEntries(parseRoute('#/simulation/macro'));
-  assert.equal(simEntries.length, 6);
+  assert.equal(simEntries.length, 4);
   assert.deepEqual(simEntries.filter((x) => x.active).map((x) => x.id), ['macro']);
-  assert.match(renderModuleSidebar({ route: parseRoute('#/simulation/macro') }), /href="#\/simulation\/macro" aria-current="page">宏观与择时<\/a>/);
+  assert.match(renderModuleSidebar({ route: parseRoute('#/simulation/macro') }), /href="#\/simulation\/macro" aria-current="page">宏观与配置<\/a>/);
 
   const marketTsx = readText('app/research_web/ui_frontend/src/MarketWorkspace.tsx');
   assert.equal(marketTsx.includes('#/market?view=macro'), false, 'MarketWorkspace macro links must point to #/simulation/macro');

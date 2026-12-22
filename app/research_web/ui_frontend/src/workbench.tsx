@@ -21,6 +21,22 @@ import {
   SimulationWorkspace,
   type SimulationWorkspaceComponentProps,
 } from './SimulationWorkspace';
+import {
+  StrategyMacroWorkspace,
+  type StrategyMacroWorkspaceProps,
+} from './StrategyMacroWorkspace';
+import {
+  StrategyFrameworksWorkspace,
+  type StrategyFrameworksWorkspaceProps,
+} from './StrategyFrameworksWorkspace';
+import {
+  StrategyJournalWorkspace,
+  type StrategyJournalWorkspaceProps,
+} from './StrategyJournalWorkspace';
+import {
+  StrategyEtfSimWorkspace,
+  type StrategyEtfSimWorkspaceProps,
+} from './StrategyEtfSimWorkspace';
 import { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
 import type {
   AccountHistoryWorkspaceProps,
@@ -55,6 +71,10 @@ export interface WorkbenchProps {
   assets?: AssetWorkspaceProps | null;
   intel?: IntelWorkspaceProps | null;
   logic?: LogicWorkspaceProps | null;
+  strategyMacro?: StrategyMacroWorkspaceProps | null;
+  strategyFrameworks?: StrategyFrameworksWorkspaceProps | null;
+  strategyJournal?: StrategyJournalWorkspaceProps | null;
+  strategyEtf?: StrategyEtfSimWorkspaceProps | null;
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
   reports?: ReportsWorkspaceProps | null;
@@ -160,6 +180,10 @@ function Workbench({
   assets = null,
   intel = null,
   logic = null,
+  strategyMacro = null,
+  strategyFrameworks = null,
+  strategyJournal = null,
+  strategyEtf = null,
   simulation = null,
   skills = null,
   reports = null,
@@ -187,6 +211,10 @@ function Workbench({
       assets ||
       intel ||
       logic ||
+      strategyMacro ||
+      strategyFrameworks ||
+      strategyJournal ||
+      strategyEtf ||
       simulation ||
       skills ||
       reports ||
@@ -232,6 +260,22 @@ function Workbench({
   ) : logic ? (
     <div className="page-content" key="rwb-logic-page" data-rwb-react-logic="1">
       <LogicWorkspace {...logic} />
+    </div>
+  ) : strategyMacro ? (
+    <div className="page-content" key="rwb-strategy-macro-page" data-rwb-react-strategy="1">
+      <StrategyMacroWorkspace {...strategyMacro} />
+    </div>
+  ) : strategyFrameworks ? (
+    <div className="page-content" key="rwb-strategy-frameworks-page" data-rwb-react-strategy="1">
+      <StrategyFrameworksWorkspace {...strategyFrameworks} />
+    </div>
+  ) : strategyJournal ? (
+    <div className="page-content" key="rwb-strategy-journal-page" data-rwb-react-strategy="1">
+      <StrategyJournalWorkspace {...strategyJournal} />
+    </div>
+  ) : strategyEtf ? (
+    <div className="page-content" key="rwb-strategy-etf-page" data-rwb-react-strategy="1">
+      <StrategyEtfSimWorkspace {...strategyEtf} />
     </div>
   ) : simulation ? (
     <div className="page-content" key="rwb-simulation-page">

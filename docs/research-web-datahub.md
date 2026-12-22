@@ -906,6 +906,7 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 
 <!-- sync-note 2026-12-18-tushare-tavily-bocha: 新增纯 HTTP `providers_tushare.py`（`search_assets`、`trading_calendar`、`market_bars`、`financials` 及探活）与 `providers_web_search.py`（`bocha` 博查搜索与 `tavily` 接入 `search_web` 及探活），同步接入 `catalog.py`、`connections.py`、`connection_center.py`、`broker.py` 与 `providers.py`，零新增第三方依赖。 -->
 <!-- sync-note 2026-12-19-mysql-spot-route: 修复 `providers.py` 中 `capability == "derivatives_data"` 路由截胡 `source == "mysql"` 的顺序缺陷（收窄为 `query.source != "mysql"`），确保 `XAUUSD` 显式指定 `mysql` 或由 `ext_global_commodity` 回退 `mysql` 时准确进入 `providers_quant_mysql.fetch`，不改变既有安全与目录契约。 -->
+<!-- sync-note 2026-12-19-feishu-v6-datahub: 在既有 `global_indices` 与 `ext_official_schedule` 边界内扩展 `get_index_quote` 的 `global-extended-v1`（`STAR_ALL`/`HXC`）及 `FTSE_A50`/`USDCNH`（`fetch_sina_macro_quotes`）路由，并为 `get_economic_calendar` 增加 `scope="china_calendar"`（`cn_macro_lpr`/`cn_industry_summit`/`cn_ipo_schedule`）有界解析路由，保留冻结 `global-v1`/`OFFICIAL_SOURCES` 及 `providers.py:591` `XAUUSD`/`mysql` 路由不变。 -->
 
 ## 统一 PIT 研究湖多资产优先直读（2026-12-19）
 

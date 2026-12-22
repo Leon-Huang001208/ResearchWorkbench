@@ -73,8 +73,17 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = logicTabs;
     selected = route.logicSubView || (route.frameworkSlug ? 'themes' : 'pulse');
   } else if (key === 'simulation') {
-    rows = simulationTabs;
-    selected = route.simulationView || 'cockpit';
+    const legacySimTabs = {
+      'etf-legacy': ['etf-legacy', '旧版 ETF 模拟', '#/simulation/etf-legacy'],
+      strategies: ['strategies', '策略验证', '#/simulation/strategies'],
+      events: ['events', '事件与日历研究', '#/simulation/events'],
+      scores: ['scores', '六维评分', '#/simulation/scores'],
+    };
+    rows = simulationTabs.map(row => [...row]);
+    if (route.simulationView && Object.hasOwn(legacySimTabs, route.simulationView)) {
+      rows.push(legacySimTabs[route.simulationView]);
+    }
+    selected = route.simulationView || 'macro';
   } else if (key === 'reports') {
     rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
       ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];

@@ -230,7 +230,7 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       { name: '周 / 月双视图与日期概览', summary: '周视图按日汇总重磅与自选命中数，遇到休市直接角标提示；月视图一屏透视整月催化与休市底纹。' },
       { name: '五大分类与按需筛选', summary: '「全部」按时间正序聚合当日及未来日程（已过日期自动折起）；切入「宏观 / 公司 / 活动 / 休市」自动展开地区或子类筛选。' },
       { name: '自选联动、书签收藏与自建日程', summary: '自动高亮自选股相关财报、解禁与公告；任意条目支持一键书签收藏，顶栏「+ 添加事件」支持行内快建自定义提醒。' },
-      { name: '重磅倒计时与原地详情侧栏', summary: '右侧默认展示未来 60 天重磅倒计时，点击任意条目原地切换详情、直达标的 F9、发起 Harness 预演或跳转历史回测；分栏中线箭头可随时收放侧栏。' },
+      { name: '重磅倒计时与原地详情侧栏', summary: '右侧默认展示未来 60 天重磅倒计时，点击任意条目原地切换详情、直达标的 F9 或发起 Harness 预演；分栏中线箭头可随时收放侧栏。' },
     ],
     steps: [
       '默认在「全部」视图按时间正序浏览今日及本周即将落地的催化，右侧对齐列一眼扫出宏观预期差、标的或休市状态。',
@@ -306,51 +306,77 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '定期回看档案中的初始买入逻辑与证伪条件，保持交易纪律。',
     ],
   },
-  'simulation-cockpit': {
-    id: 'simulation-cockpit',
-    module: '策略',
-    title: '投研指挥舱',
-    tagline: '基于严格 PIT 研究湖整合市场土壤、动态常胜框架调度、因子货架、31 申万行业周期与个人交易止损账本。',
-    modules: [
-      { name: '市场土壤与配置条', summary: '展示多宽基滞回五态土壤定位、股债金现配置建议及进攻/稳健双档切换。' },
-      { name: '动态框架与衰减监控', summary: '查看常胜框架三色衰减状态与 Kill-Switch 消融对照，及时识别策略失效风险。' },
-      { name: 'PIT 因子货架与行业周期', summary: '按类别与审核状态检索实证因子表现，横向对比 31 申万一级行业景气与轮动位置。' },
-      { name: '个人交易复盘与止损账本', summary: '记录持仓进出场、止损位与复盘教训，形成可审计的交易纪律闭环。' },
-    ],
-    steps: [
-      '先看顶部市场土壤状态与进攻/稳健档位配置，确认当前总仓位与风险预算基调。',
-      '排查衰减监控灯与排雷红线，再按分类或行业周期筛选目标因子与细分赛道。',
-      '在交易复盘区维护持仓止损与复盘记录，所有读写均带锁与身份校验。',
-    ],
-  },
   'simulation-macro': {
     id: 'simulation-macro',
     module: '策略',
-    title: '宏观与择时',
-    tagline: '从宏观六周期、美元流动性与跨资产信号出发，构建自上而下的大类资产配置与择时视角。',
+    title: '宏观与配置',
+    tagline: '融合本地 PIT 实证土壤与国盛/华源宏观择时双源共识，自上而下定总仓位、宽基风格与利率久期。',
     modules: [
-      { name: '宏观六周期与隐含周期', summary: '整合利率、通胀、信用与景气度等宏观因子，刻画当前所处经济周期象限。' },
-      { name: '美元流动性与外资风险偏好', summary: '跟踪美债流动性、中国 5Y CDS 与跨资产轮动信号。' },
-      { name: '黄金择时与多资产权重', summary: '结合黄金高频择时与多资产目标权重，辅助中长期仓位与风险预算校准。' },
+      { name: '大类配置双源共识台', summary: '以确定性规则交叉核验 PIT 土壤权益预算与国盛避险/择时信号，支持进攻/均衡双档切换。' },
+      { name: '宽基趋势与利率脉冲', summary: '并列展示沪深300/中证500/中证1000/创业板趋势分、风格剪刀差及中债曲线、中美利差与资金脉冲。' },
+      { name: '多资产权重与全球流动性', summary: '提供国盛多资产 ETF 目标权重、大类择时、华源黄金七因子及宏观六周期/美元流动性/中国 5Y CDS。' },
     ],
     steps: [
-      '先查看顶部周期定位与综合择时结论，建立中长期仓位基准。',
-      '对比多资产权重、美元流动性与外资 CDS 变化，与「投研指挥舱」土壤定位交叉验证。',
+      '先看顶部双源共识条与股债金现风险预算，30 秒确定当前权益仓位上限。',
+      '核对四宽基趋势分、风格轮动与中债利率脉冲，再进入「框架与轮动」落实赛道与排雷。',
+    ],
+  },
+  'simulation-cockpit': {
+    id: 'simulation-cockpit',
+    module: '策略',
+    title: '框架与轮动',
+    tagline: '以四页内专题聚合常胜框架衰减与 42 形态卡、申万 31 行业三维轮动、全量排雷红线与实证量化因子货架。',
+    modules: [
+      { name: '常胜框架 & 衰减', summary: '对照 Barra CNE6 风格动量、Active/Dormant 框架与 Kill-Switch 消融（含空仓占比与 Calmar）及 42 形态卡条件胜率。' },
+      { name: '行业周期 & 景气', summary: '展示申万 31 行业赔率×趋势×拥挤度三维轮动、四象限标签、国盛行业 ETF 推荐、主线内部分化雷达与替代景气。' },
+      { name: '排雷红线雷达', summary: '解除截断支持全量检索与五大硬红线筛选，自动置顶高亮与当前持仓重叠的踩雷标的。' },
+      { name: '量化因子货架', summary: '默认聚焦 R1–R10 审计通过的实证真因子，展示 OOS ICIR、中性化 RankIC、单调性与年换手率。' },
+    ],
+    steps: [
+      '先在「常胜框架 & 衰减」结合 Barra 风格动量辨别框架真衰减还是短期风格逆风。',
+      '切入「行业周期 & 景气」与「排雷红线雷达」筛选高赔率低拥挤赛道并排查持仓硬红线。',
+    ],
+  },
+  'simulation-journal': {
+    id: 'simulation-journal',
+    module: '策略',
+    title: '持仓与风控',
+    tagline: '面向每日买方执行的高频持仓作战台，集成组合预算与双集中度对账、买前 4 项铁律门禁及行为心魔复盘。',
+    modules: [
+      { name: '组合预算与双集中度对账', summary: '实时核算 OPEN 总仓位 vs 权益预算上限、总潜在止损风险 %、申万行业 Top3 及 Logic OS 同主线合并风险。' },
+      { name: '极速录入与买前 4 项铁律', summary: '10 秒极速抽屉实时核验排雷红线、框架健康度、单笔风险 <=2% 与权益预算上限。' },
+      { name: '持仓处置与心魔复盘', summary: '按风控紧迫度排序管理止损与平仓，量化追踪卖飞 20D、扛单额外回撤与放弃标的验证。' },
+    ],
+    steps: [
+      '先扫顶部组合预算、单笔风险敞口与同主线集中度，优先处置近止损或 Logic OS 红灯持仓。',
+      '下单前点击「+ 记一笔决策」对照买前 4 项铁律门禁，平仓后在「纪律与心魔复盘」检视 α/β 归因。',
     ],
   },
   'simulation-etf': {
     id: 'simulation-etf',
     module: '策略',
-    title: 'ETF 模拟与策略回测',
-    tagline: '面向 ETF 组合与量化轮动策略的模拟验证台，透明评估收益、回撤、夏普与调仓明细。',
+    title: 'ETF 组合模拟',
+    tagline: '直连本地 WorkDisk PIT 研究湖 1,750+ 只 ETF 与国债/黄金/现金日线，一键回测配置权重、再平衡与六大危机压力测试。',
     modules: [
-      { name: '策略参数与组合配置', summary: '自定义标的池、调仓频率、权重方案与风控约束，快速构建实验方案。' },
-      { name: '净值曲线与绩效指标', summary: '直观对比策略净值与基准走势，量化年化收益、最大回撤、胜率与波动率。' },
-      { name: '调仓与持仓明细', summary: '逐期查看历史调仓记录与仓位变化，核验策略真实可执行性。' },
+      { name: '快捷配置预设与成分构建', summary: '支持 2–8 只 ETF 自由组合或一键带入 PIT 股债金现风险预算与国盛多资产权重，自动标示 NAV 总回报与原始价格层级。' },
+      { name: '净值回撤曲线与年度对比', summary: '按严格内连接对齐样本起点（绝不前向填充），同屏展示组合 vs 基准净值、最大回撤及分年度超额收益。' },
+      { name: '六大危机压力测试与方案对比', summary: '内置 2015/2018/2020/2022/2024/2025 六大危机窗口检验，并支持本地保存最多 3 套方案并排对照。' },
     ],
     steps: [
-      '选择或配置 ETF 标的池与回测区间，设定调仓规则后启动模拟。',
-      '先看最大回撤与超额收益稳定性，再逐笔复核调仓记录排查过拟合。',
+      '点选顶部快捷预设，或在「宏观与配置」点击「带入 ETF 组合模拟 →」直接载入目标权重。',
+      '设定观察窗口、再平衡频率、基准与交易摩擦后运行回测，重点核查数据诚实提示、回撤修复天数与危机窗口表现。',
+    ],
+  },
+  'simulation-etf-legacy': {
+    id: 'simulation-etf-legacy',
+    module: '策略',
+    title: '旧版 ETF 模拟（工程 JSON）',
+    tagline: '仅接受手工上传工程验证 JSON 的旧版纸面回测工具，已收纳至设置历史归档。',
+    modules: [
+      { name: '历史工程回测回看', summary: '保留既有 `/api/research/portfolio-decisions/*` 历史运行记录、委托与对账明细。' },
+    ],
+    steps: [
+      '如需基于 PIT 湖真实日线进行组合回测，请前往现役「策略 → ETF 组合模拟」。',
     ],
   },
   'simulation-strategies': {
@@ -605,8 +631,10 @@ export function resolvePageGuide(
   }
 
   if (path === 'simulation' || path.startsWith('simulation/')) {
-    if (path === 'simulation' || path === 'simulation/cockpit') return PAGE_GUIDE_CATALOG['simulation-cockpit'];
-    if (path === 'simulation/macro') return PAGE_GUIDE_CATALOG['simulation-macro'];
+    if (path === 'simulation' || path === 'simulation/macro') return PAGE_GUIDE_CATALOG['simulation-macro'];
+    if (path === 'simulation/cockpit') return PAGE_GUIDE_CATALOG['simulation-cockpit'];
+    if (path === 'simulation/journal') return PAGE_GUIDE_CATALOG['simulation-journal'];
+    if (path === 'simulation/etf-legacy') return PAGE_GUIDE_CATALOG['simulation-etf-legacy'];
     if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
     if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
     if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];

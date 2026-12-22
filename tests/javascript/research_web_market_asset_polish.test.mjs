@@ -754,7 +754,7 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     container.querySelector('.rwb-mkt-close-btn').click();
     assert.deepEqual(previewEvents, ['step:1', 'close', 'close']);
 
-    // 2. MarketWorkspace ranking & cockpit subviews render cleanly
+    // 2. MarketWorkspace ranking & sectors subviews + StrategyFrameworksWorkspace render cleanly
     wb.paint({
       ...baseShell,
       market: {
@@ -770,11 +770,18 @@ test('M2 live runtime regression: drawer Escape/backdrop without onMdAction, quo
     wb.paint({
       ...baseShell,
       market: {
-        activeView: 'cockpit',
+        activeView: 'sectors',
       },
     });
     await flush();
-    assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'cockpit');
+    assert.equal(container.querySelector('[data-rwb-react-market="true"]')?.getAttribute('data-market-hub'), 'sectors');
+
+    wb.paint({
+      ...baseShell,
+      strategyFrameworks: {},
+    });
+    await flush();
+    assert.ok(container.querySelector('[data-rwb-react-strategy="1"]'));
 
     env.storage.setItem('rwb.asset.recent.v1:u1', JSON.stringify([
       { symbol: '00700.HK', name: '腾讯控股' }, { symbol: 'AAPL.US', name: '苹果' },

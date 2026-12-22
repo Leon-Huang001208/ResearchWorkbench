@@ -9508,6 +9508,48 @@ export function SettingsWorkbench({
 
                   <div className="rwb-sp-group">
                     <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">旧版策略与实验研究</h2>
+                    </div>
+                    <div className="rwb-sp-card">
+                      {[
+                        {
+                          title: '旧版 ETF 模拟（工程 JSON）',
+                          desc: '仅接受手工上传工程验证 JSON 的旧版 ETF 纸面模拟工具，保留历史运行回看。',
+                          href: '#/simulation/etf-legacy',
+                        },
+                        {
+                          title: '旧版策略验证（卖点规则 ZIP）',
+                          desc: '仅支持手工上传行情 ZIP 的 4 条短线卖出规则对照检验工作台。',
+                          href: '#/simulation/strategies',
+                        },
+                        {
+                          title: '事件与日历研究',
+                          desc: '基于历史冻结批次统计 9 大指数事件窗口收益与胜率分布的旧版实验台。',
+                          href: '#/simulation/events',
+                        },
+                        {
+                          title: '六维评分（历史实验）',
+                          desc: '基于 9 大指数六轴打分与事件修正的历史评分实验，已被宏观与配置及框架轮动替代。',
+                          href: '#/simulation/scores',
+                        },
+                      ].map((entry) => (
+                        <div className="rwb-sp-row" key={entry.href}>
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{entry.title}</span>
+                            <span className="rwb-sp-row-desc">{entry.desc}</span>
+                          </div>
+                          <div className="rwb-sp-row-control">
+                            <a className="rwb-button" href={entry.href}>
+                              打开归档
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
                       <h2 className="rwb-sp-group-title">旧版自动化与研究机器人</h2>
                     </div>
                     <div className="rwb-sp-card">

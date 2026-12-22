@@ -5369,6 +5369,10 @@ Functions:
 - `supplement_rows`
 - `supplement`
 - `_fetch_cls`
+- `_fetch_china_calendar_result`
+  - Route scope=china_calendar queries to bounded China macro/summit/IPO parsers.
+- `_fetch_sina_macro_result`
+  - Route FTSE_A50 / USDCNH quotes to bounded Sina macro quote fetcher.
 - `fetch`
 - `probe`
   - Minimal public read used only after an explicit per-source probe request.
@@ -6008,11 +6012,21 @@ Classes:
   - methods: __init__
 
 Functions:
+- `resolve_global_index_id`
+  - Resolve a canonical index_id across both frozen global-v1 and extended identities.
 - `_number`
 - `_stamp`
 - `empty_row`
 - `parse_chart`
   - Validate provider identity, ascending local dates and genuine unadjusted OHLCV.
+- `fetch_single_global_index`
+  - Fetch one native price index from Tencent across frozen or extended identities.
+- `fetch_extended_global_indices`
+  - Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC).
+- `parse_sina_macro_quotes`
+  - Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH.
+- `fetch_sina_macro_quotes`
+  - Bounded async fetch for FTSE A50, COMEX Gold, and Offshore USD/CNH via Sina.
 - `fetch_global_indices`
   - One bounded Tencent native price-index request per fixed identity.
 - `_tencent_number`
@@ -6175,20 +6189,43 @@ Module docstring:
 > Fixed public economic schedules projected from reviewed official parsers.
 
 Imports:
+- `__future__`
+- `asyncio`
 - `core.observability`
 - `dataclasses`
 - `datetime`
 - `event_timeline`
 - `hashlib`
+- `httpx`
+- `json`
+- `math`
 - `providers`
 - `providers_event_sources`
+- `re`
 - `store`
+- `typing`
+- `urllib.parse`
 
 Classes:
 - `CalendarEvent`
 - `CalendarCapture`
 
 Functions:
+- `_safe_float`
+- `_clean_summit_title`
+- `_decode_json_payload`
+- `parse_china_macro_calendar`
+  - Parse China/global key macro calendar: merge same-day 1Y/5Y LPR and strip drilling noise.
+- `parse_cls_summit_calendar`
+  - Parse CLS investment/summit calendar into deduplicated ``CalendarEvent`` items.
+- `parse_eastmoney_ipo_schedule`
+  - Parse Eastmoney upcoming A-share IPO subscription rows into ``CalendarEvent`` items.
+- `parse_midday_sina_sectors`
+  - Parse Sina intraday sector summary payload into top gainers and losers.
+- `parse_tencent_index_turnover`
+  - Parse Tencent ``qt.gtimg.cn`` SH+SZ index quotes to compute turnover & full-day estimate.
+- `fetch_china_calendar`
+  - Bounded async fetch for China macro LPR, CLS summit, and Eastmoney IPO calendars.
 - `fetch_official_schedule`
 
 
@@ -14190,6 +14227,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `bisect`
 - `collections.abc`
 - `contextlib`
 - `core.observability`
@@ -14197,11 +14235,13 @@ Imports:
 - `errno`
 - `fastapi`
 - `json`
+- `math`
 - `os`
 - `pathlib`
 - `plistlib`
 - `pydantic`
 - `sqlite3`
+- `statistics`
 - `subprocess`
 - `time`
 - `typing`
@@ -14214,6 +14254,12 @@ Classes:
 - `UpdateJournalEntryRequest`
   - Strict payload for adjusting stop-loss, closing a trade, or recording post-mortem lessons.
   - methods: _check_exit_date
+- `EtfHoldingInput`
+  - Single ETF (or virtual CASH_CN) allocation leg for portfolio simulation.
+  - methods: _check_etf_symbol
+- `EtfBacktestRequest`
+  - Strict read-only request payload for PIT ETF portfolio backtest.
+  - methods: _check_iso_dates, _validate_portfolio_constraints
 
 Functions:
 - `_utc_now_iso`
@@ -14236,18 +14282,39 @@ Functions:
 - `_safe_json_dict`
 - `_num_sort_key`
 - `_table_exists`
+- `_table_columns`
+- `_to_float`
+- `_round_float`
+- `_compound_return_pct`
+- `_read_macro_pit_pulse`
+  - Read local PIT macro pulse series (latest value, deltas, 60D/250D series).
+- `_read_cne6_style_pulse`
+  - Read Barra CNE6 core style factor 5D / 20D / 60D compounded returns.
+- `_compute_pattern_status`
+- `_extract_regime_win_rate`
+- `_compute_industry_quadrant`
+- `_resolve_stock_sw1_industry`
+- `_empty_portfolio_summary`
+- `_read_target_equity_budget_pct`
+- `_compute_portfolio_summary`
 - `_compute_decay_light`
 - `_derive_asset_allocation`
 - `_read_intake_summary`
 - `get_pit_cockpit_overview`
   - Return market regime soil, weekly allocation brief, decay lights, Kill-Switch ablation, and veto summary.
+- `get_pit_cockpit_patterns`
+  - Return PIT pattern probability cards with dynamic conditional win rates for the current market regime.
 - `get_pit_cockpit_factors`
   - Return PIT quant factor shelf metrics with audit badges and filtering.
 - `get_pit_cockpit_industries`
-  - Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix plus PIT alt-series.
+  - Return Shenwan Level-1 (SW1) 31-industry return & drawdown cycle matrix, 3D rotation signals, divergences, and PIT alt-series.
+- `get_pit_cockpit_vetoes`
+  - Return full latest-date hard-veto radar with search, reason counts, pagination, and open journal overlap.
+- `check_pit_cockpit_veto`
+  - Check single-symbol hard-veto status, latest close, and SW1 industry for pre-trade gating.
 - `_evaluate_journal_entries`
 - `list_pit_cockpit_journal`
-  - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs.
+  - Return personal trade decision & intraday stop-loss journal entries plus post-mortem KPIs and portfolio risk summary.
 - `_lookup_entry_context`
   - Pure-stdlib PIT context enrichment (veto status, framework kill-switch status, market regime era).
 - `create_pit_cockpit_journal_entry`
@@ -14256,6 +14323,20 @@ Functions:
   - Update stop-loss, target price, close status, or post-mortem lesson on an existing journal entry.
 - `delete_pit_cockpit_journal_entry`
   - Delete a journal entry under POSIX flock and explicit user action.
+- `_classify_etf_category`
+- `_etf_universe_warnings`
+- `get_pit_cockpit_etf_universe`
+  - Return in-lake ETF universe (plus virtual CASH_CN), presets, and GS multi-asset mapping rules.
+- `_build_etf_tr_series`
+  - Build deterministic 3-tier Total Return NAV series for one ETF or virtual CASH_CN.
+- `_compute_series_drawdown`
+  - Return `(dd_series_pct, max_dd_pct, peak_date, trough_date, recovery_days, peak_idx, trough_idx)`.
+- `_simulate_portfolio`
+  - Run deterministic daily portfolio simulation with rebalance turnover & fee drag.
+- `_build_benchmark_nav`
+- `_downsample_curve`
+- `run_pit_cockpit_etf_backtest`
+  - Run pure read-only PIT ETF portfolio backtest with 3-tier TR, rebalancing, fee drag, and crisis stress tests.
 
 
 ## `app/research_web/pit_lake.py`
@@ -31765,6 +31846,9 @@ Classes:
 - `BoundedIdCache`
   - Bounded FIFO deduplication set for Feishu event_id / message_id.
   - methods: __init__, seen_or_add
+- `CallbackDebounceLock`
+  - 3-second per-(open_id, action, target) debounce lock to prevent rapid double-click floods.
+  - methods: __init__, allow_or_debounce
 - `ParsedCommand`
 - `_ScopedLakeEnv`
   - Temporarily align `RWB_RESEARCH_LAKE_ROOT` for pure-stdlib `pit_*` helpers when overridden.
@@ -31776,7 +31860,7 @@ Classes:
   - methods: __init__, fetch_ws_endpoint, get_tenant_access_token, reply_text, reply_card, download_message_file
 - `FeishuPersonalWsBot`
   - Async Feishu WebSocket client processing owner-only `im.message.receive_v1` events.
-  - methods: __init__, _assemble_payload, process_event_payload, _generate_tier_brief_card, handle_ws_frame, _ping_loop, run_forever
+  - methods: __init__, _assemble_payload, process_event_payload, _handle_watch_toggle, _generate_tier_brief_card, handle_ws_frame, _ping_loop, run_forever
 
 Functions:
 - `_encode_varint`
@@ -31793,6 +31877,11 @@ Functions:
 - `extract_sender_open_id`
 - `is_authorized_owner`
   - Fail-closed constant-time verification that sender open_id equals bound_open_id.
+- `_parse_size_token`
+  - Parse optional shares/amount token (e.g. '100股', '5万', '20000元') -> (shares, amount).
+- `_smart_classify_query`
+  - Classify query across stock | index | benchmark | sector | unknown.
+- `_resolve_mandate_token`
 - `_resolve_symbol_from_token`
 - `_parse_positive_float`
 - `_invalid_command`
@@ -31804,8 +31893,18 @@ Functions:
 - `_update_stop_loss_direct`
   - Update `stop_loss_price` on the latest open `buy` position under `lake_write_lock`.
 - `_atomic_drop_hotfolder_file`
+- `_persist_trade_size_fields`
+  - Attach optional `shares` / `amount` at top-level of `snapshot_7d_json` for personal_state accounting.
+- `_lookup_prior_open_cost`
+- `_is_symbol_in_watchlist`
+- `_extract_intake_key_points`
+- `_extract_intake_symbols`
+- `_build_watchlist_radar_response`
+  - Evaluate mixed watchlist and build Topic 4B Watchlist Radar Card.
+- `_generate_tier_brief_for_ctx`
+  - Generate a brief card for pre_market / midday / daily_post_close / weekly.
 - `handle_owner_message`
-  - Execute one already-owner-verified command and return structured result + reply text.
+  - Execute one already-owner-verified command and return structured result + reply text + card.
 - `_extract_message_text`
   - Return (msg_type, text, file_key_or_name).
 - `run_self_check`
@@ -32104,6 +32203,8 @@ Functions:
 - `resolve_wiki_root`
 - `run_intraday_l0`
   - Tier 1 (0 Token): Check open trade_decision_journal positions against latest stop-loss & veto flags.
+- `run_portfolio_1430`
+  - Trading-day 14:30 tail-session Live Portfolio P&L & Safety Cushion push (silent skip when empty).
 - `run_pre_market`
   - Trading-day 08:30 pre-market overnight overseas sync, briefing & opportunity radar.
 - `run_midday_brief`

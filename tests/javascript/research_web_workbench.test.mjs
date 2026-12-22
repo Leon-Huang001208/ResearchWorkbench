@@ -12,7 +12,7 @@ test('business routes retain backend sections and fall back within their module'
     ['#/assets/unknown', 'assets', 'assets'], ['#/assets/funds/extra', 'assets', 'assets'],
     ['#/intel/search?kind=news', 'intel', 'market'], ['#/intel/search?kind=research', 'intel', 'industry'],
     ['#/intel/search?kind=announcements', 'intel', 'documents'], ['#/intel/search?kind=unknown', 'intel', 'market'],
-    ['#/simulation/etf', 'simulation', 'etf-paper'],
+    ['#/simulation/etf-legacy', 'simulation', 'etf-paper'],
   ];
   for (const [hash, page, section] of cases) {
     const route = parseRoute(hash);
@@ -21,7 +21,7 @@ test('business routes retain backend sections and fall back within their module'
   }
   const simUnknown = parseRoute('#/simulation/unknown');
   assert.equal(simUnknown.page, 'simulation');
-  assert.equal(simUnknown.section, 'cockpit');
+  assert.equal(simUnknown.section, 'macro');
   assert.equal(isDataWorkspaceRoute(simUnknown), true);
   assert.equal(parseRoute('#/intel/search?kind=research').intelTab, 'search');
   assert.equal(parseRoute('#/intel/search?kind=research').searchKind, 'research');
@@ -40,7 +40,7 @@ test('legacy research desk URLs redirect with unrelated parameters and hot ident
   const targets = {
     assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search?kind=news',
     industry: '#/intel/search?kind=research', documents: '#/intel/search?kind=announcements',
-    'etf-paper': '#/simulation/etf', hot: '#/intel/hot',
+    'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot',
   };
   assert.equal(legacyRouteTarget('#/workbench'), '#/assets');
   assert.equal(legacyRouteTarget('#/workbench/'), '#/assets');
@@ -72,8 +72,8 @@ test('primary navigation exposes one active entry per business module in the agr
     ['#/automations', '#/skills'], ['#/skills?kind=workflow&view=plans', '#/skills'],
     ['#/skills?kind=plugin', '#/skills'],
     ['#/assets', '#/assets'], ['#/assets/indexes', '#/assets'], ['#/assets/funds', '#/assets'], ['#/assets/bonds', '#/assets'], ['#/intel/search?kind=research', '#/intel/discovery'],
-    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/cockpit'],
-    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/cockpit'],
+    ['#/intel/hot', '#/intel/discovery'], ['#/frameworks/gold', '#/frameworks'], ['#/simulation/etf', '#/simulation/macro'],
+    ['#/workbench/assets', '#/assets'], ['#/workbench/industry', '#/intel/discovery'], ['#/workbench/etf-paper', '#/simulation/macro'],
   ]) {
     const html = shell.renderPrimaryRail(parseRoute(hash));
     const active = [...html.matchAll(/href="([^"]+)" class="rail-link active"/g)].map(item => item[1]);

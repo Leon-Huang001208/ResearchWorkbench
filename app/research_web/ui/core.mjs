@@ -133,12 +133,12 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['cockpit', 'macro', 'etf', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
-      route.simulationView = 'cockpit';
+      route.simulationView = 'macro';
     }
-    route.section = route.simulationView === 'etf' ? 'etf-paper' : (route.simulationView || 'cockpit');
+    route.section = route.simulationView === 'etf-legacy' ? 'etf-paper' : (route.simulationView || 'macro');
   }
   if (page === 'frameworks') {
     const seg = (sectionSegment || '').trim();
@@ -215,13 +215,13 @@ export function legacyRouteTarget(hash = '') {
   if (/^#\/simulation\/?(?:\?[^#]*)?$/i.test(String(hash))) {
     const qIdx = String(hash).indexOf('?');
     const qs = qIdx >= 0 ? String(hash).slice(qIdx) : '';
-    return `#/simulation/cockpit${qs}`;
+    return `#/simulation/macro${qs}`;
   }
   if (/^#\/workbench(?:\/|\?|$)/.test(String(hash))) {
     const route = parseRoute(hash);
     const params = new URLSearchParams(String(hash).split('?')[1] || '');
     params.delete('section');
-    const targets = { assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf', hot: '#/intel/hot' };
+    const targets = { assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot' };
     const kind = Object.keys(searchSections).find(key => searchSections[key] === route.section);
     if (kind) {
       params.delete('kind');
@@ -235,7 +235,7 @@ export function legacyRouteTarget(hash = '') {
 }
 
 export function isDataWorkspaceRoute(route) {
-  return ['assets', 'workbench'].includes(route?.page) || (route?.page === 'simulation' && (!route.simulationView || route.simulationView === 'etf')) || (route?.page === 'intel' && route?.intelTab === 'search');
+  return ['assets', 'workbench'].includes(route?.page) || (route?.page === 'simulation' && (!route.simulationView || route.simulationView === 'etf-legacy')) || (route?.page === 'intel' && route?.intelTab === 'search');
 }
 export async function prepareClawExampleDraft(controller, prompt, { navigate, currentGeneration }) {
   const pending = navigate();
@@ -496,6 +496,13 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     dataTool: (name) => request(`/data/tools/${segment(name)}`),
     executeDataTool: (name, body = {}, options = {}) => request(`/data/tools/${segment(name)}/execute`, { ...options, method: 'POST', body }),
     pitCockpitOverview: (profile = 'aggressive', options = {}) => request(`/pit-cockpit/overview?profile=${segment(profile)}`, options),
+    pitCockpitPatterns: ({ status = '', q = '' } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (status) p.set('status', status);
+      if (q) p.set('q', q);
+      const qs = p.toString();
+      return request(`/pit-cockpit/patterns${qs ? `?${qs}` : ''}`, options);
+    },
     pitCockpitFactors: ({ category = '', audit_status = '', q = '', sort_by = 'oos_icir', limit = 50 } = {}, options = {}) => {
       const p = new URLSearchParams();
       if (category) p.set('category', category);
@@ -512,6 +519,25 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       if (limit) p.set('limit', String(limit));
       return request(`/pit-cockpit/industries?${p.toString()}`, options);
     },
+    pitCockpitVetoes: ({ q = '', reason = '', limit = 50, offset = 0 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      if (reason) p.set('reason', reason);
+      if (limit) p.set('limit', String(limit));
+      if (offset) p.set('offset', String(offset));
+      const qs = p.toString();
+      return request(`/pit-cockpit/vetoes${qs ? `?${qs}` : ''}`, options);
+    },
+    pitCockpitVetoCheck: (symbol, options = {}) => request(`/pit-cockpit/veto-check?symbol=${segment(symbol)}`, options),
+    pitCockpitEtfUniverse: ({ q = '', category = '', limit = 200 } = {}, options = {}) => {
+      const p = new URLSearchParams();
+      if (q) p.set('q', q);
+      if (category) p.set('category', category);
+      if (limit) p.set('limit', String(limit));
+      const qs = p.toString();
+      return request(`/pit-cockpit/etf-universe${qs ? `?${qs}` : ''}`, options);
+    },
+    pitCockpitEtfBacktest: (body, options = {}) => request('/pit-cockpit/etf-backtest', { ...options, method: 'POST', body }),
     pitCockpitJournal: ({ symbol = '', limit = 50 } = {}, options = {}) => {
       const p = new URLSearchParams();
       if (symbol) p.set('symbol', symbol);

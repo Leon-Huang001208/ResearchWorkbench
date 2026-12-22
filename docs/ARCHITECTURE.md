@@ -1,5 +1,9 @@
 # Research Workbench 架构总览
 
+## 策略模块四席位重构 Phase 1A/2（2026-12-21）
+
+策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）/ ETF 组合模拟（`#/simulation/etf`）」四席位并由独立控制器 `strategy-hub.mjs` 驱动，彻底与 `MarketWorkspace` / `market-hub.mjs` 解耦；旧版工程 JSON 纸面回测迁至 `#/simulation/etf-legacy` 并与 `strategies`/`events`/`scores` 共同归档至「设置 → 旧版存档」保持深链直达兼容。后端 `app/research_web/pit_cockpit_routes.py` 严守纯标准库只读 `sqlite3 (mode=ro)` 与零 `research_engine` 导入边界，Phase 1A 新增 `/patterns`、`/vetoes`、`/veto-check` 并无损增强 `/overview`、`/industries` 与 `/journal`，Phase 2 新增 `/etf-universe`（1,750+ 只 PIT 湖 ETF 与虚拟 `CASH_CN` 中债 1Y 收益、快捷预设与国盛 18 条映射规则）及 `POST /etf-backtest`（纯只读三层总回报复权、严格内连接对齐、再平衡与费率拖累及六大历史危机压力测试），零新增进程、磁盘写入或第三方依赖。
+
 ## Logic OS 逻辑底座与全站导航归位（2026-12-21）
 
 新增独立域包 `app/research_web/logic/`，按账号落盘 `<account_store_root>/logic/logic.sqlite3`（WAL、`RLock` + `fcntl.flock`、`revision` 乐观锁），维护 `logic_themes`/`logic_entities`/`logic_claims`/`logic_intake_batches`/`logic_source_credits`/`logic_event_windows` 及 Phase 2 新增的 `logic_radar_snapshots`/`logic_journal_links` 共八表；零 `research_engine` 导入、零新增第三方依赖（`.pptx`/`.zip` 由标准库解析并设路径穿越与 zip-bomb 防护），通过只读 `sqlite3 (mode=ro)` + APFS UUID 校验读穿 WorkDisk PIT 湖并在缺盘时优雅降级 DataHub 或 `L0_UNVERIFIED`。全部 `/api/research/logic/*` 写接口强制核验 `X-Research-User-Action: ?1`。无损承接原 11 框架与 `dossiers` 幂等迁移；资产页 `GET /api/research/assets/pit-insights` 经 `enrich_pit_insights` 填满 `wiki_era_slot` 并与 `StockResonancePanel` 双向同步七维主观修订。Phase 2 新增 `radar_engine.py`（盘面异动/词频突变/海外锚/观察池双触发四源共识迁移雷达）与 `attribution_engine.py`（单点丰富 `GET /api/research/pit-cockpit/journal` 逻辑告警与 Beta/Alpha 归因并反哺 `logic_source_credits`），并打通情报→逻辑投料、逻辑→研报草稿（`POST /api/research/logic/handoff/report-draft`）与反向关联研报闭环。前端全站导航归位为市场 3 项、逻辑 3 项（今日裁决/四源雷达/主线图谱/标的库 + 投料拆解抽屉）、策略 6 项（`#/simulation/cockpit` 与 `#/simulation/macro` 无损迁入，旧链经 `replaceState` 无感重定向），并向后兼容扩展 `rwb:harness-open` 买方投委会预设。

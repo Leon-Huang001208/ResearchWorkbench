@@ -85,15 +85,13 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
   {
     page: 'simulation',
     title: '策略',
-    href: '#/simulation/cockpit',
+    href: '#/simulation/macro',
     icon: 'navStrategy',
     items: [
-      { id: 'cockpit', label: '投研指挥舱', href: '#/simulation/cockpit', icon: 'shield' },
-      { id: 'macro', label: '宏观与择时', href: '#/simulation/macro', icon: 'globe' },
-      { id: 'etf', label: 'ETF 模拟', href: '#/simulation/etf', icon: 'flask' },
-      { id: 'strategies', label: '策略验证', href: '#/simulation/strategies', icon: 'slidersHorizontal' },
-      { id: 'events', label: '事件与日历研究', href: '#/simulation/events', icon: 'calendarClock' },
-      { id: 'scores', label: '六维评分', href: '#/simulation/scores', icon: 'gauge' },
+      { id: 'macro', label: '宏观与配置', href: '#/simulation/macro', icon: 'globe' },
+      { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit', icon: 'shield' },
+      { id: 'journal', label: '持仓与风控', href: '#/simulation/journal', icon: 'listChecks' },
+      { id: 'etf', label: 'ETF 组合模拟', href: '#/simulation/etf', icon: 'pieChart' },
     ],
   },
   {
@@ -163,11 +161,17 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/frameworks/entities') {
     return h === '#/frameworks/entities' || h.startsWith('#/frameworks/entities/') || h.startsWith('#/frameworks/entities?');
   }
+  if (item.href === '#/simulation/macro') {
+    return /^#\/simulation\/?(?:\?|$)/.test(h) || h === '#/simulation/macro' || h.startsWith('#/simulation/macro?');
+  }
   if (item.href === '#/simulation/cockpit') {
     return h === '#/simulation/cockpit' || h.startsWith('#/simulation/cockpit?');
   }
-  if (item.href === '#/simulation/macro') {
-    return h === '#/simulation/macro' || h.startsWith('#/simulation/macro?');
+  if (item.href === '#/simulation/journal') {
+    return h === '#/simulation/journal' || h.startsWith('#/simulation/journal?');
+  }
+  if (item.href === '#/simulation/etf') {
+    return h === '#/simulation/etf' || h.startsWith('#/simulation/etf?');
   }
   if (item.href === '#/assets/search') {
     return h === '#/assets/search' || h.startsWith('#/assets/search?');

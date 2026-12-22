@@ -1,7 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshButton } from './components';
 import { ShellIcon } from './icons';
-import { PitCockpitWorkspace } from './PitCockpitWorkspace';
 import { sanitizeHref } from './workspace-utils';
 import type { MarketHubProps, MarketHubView, MarketWorkspaceProps } from './workspace-types';
 
@@ -20,23 +19,6 @@ const MARKET_GROUP_META = [
   { id: 'CN', label: 'A 股' },
   { id: 'HK', label: '港股' },
   { id: 'US', label: '美股' },
-] as const;
-
-const SIX_CYCLE_SERIES_OPTS = [
-  { id: 'dr007', field: 'money_dr007_smoothed', label: 'DR007', unit: '%', zeroLine: false },
-  { id: 'money', field: 'money', label: '货币', unit: '', zeroLine: true },
-  { id: 'credit', field: 'credit', label: '信用', unit: '', zeroLine: true },
-  { id: 'growth', field: 'growth', label: '增长', unit: '', zeroLine: true },
-] as const;
-
-const GOLD_SEVEN_FACTORS = [
-  ['bottom_rebound', '底部反弹'],
-  ['top_reversal', '顶部反转'],
-  ['range_breakout', '区间突破'],
-  ['gold_etf_divergence', 'ETF背离'],
-  ['cpi_reaction', 'CPI反应'],
-  ['fomc_reaction', 'FOMC反应'],
-  ['rapid_pulse', '脉冲信号'],
 ] as const;
 
 const PERIOD_LABELS: Record<string, string> = {
@@ -689,96 +671,6 @@ function IndexSparklineSvg({
   );
 }
 
-const MacroSeriesChart = memo(function MacroSeriesChart({
-  rows,
-  valueKey,
-  zeroLine = true,
-  tone = 'accent',
-  label = '数值',
-  unit = '',
-}: {
-  rows: AnyRow[];
-  valueKey: string;
-  zeroLine?: boolean;
-  tone?: string;
-  label?: string;
-  unit?: string;
-}) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const valid = useMemo(
-    () =>
-      (Array.isArray(rows) ? rows : [])
-        .map((r) => ({ date: fmtYmd(r?.date), val: toNum(r?.[valueKey]) }))
-        .filter((r): r is { date: string; val: number } => r.val !== null)
-        .slice(-60),
-    [rows, valueKey],
-  );
-
-  if (valid.length < 2) {
-    return <div className="rwb-mkt-spark-empty">暂无历史序列</div>;
-  }
-
-  const vals = valid.map((r) => r.val);
-  let lo = Math.min(...vals);
-  let hi = Math.max(...vals);
-  if (zeroLine) {
-    lo = Math.min(lo, 0);
-    hi = Math.max(hi, 0);
-  }
-  const span = Math.max(hi - lo, 0.01);
-  const w = 600;
-  const h = 100;
-  const padTop = 8;
-  const padBot = 8;
-  const plotH = h - padTop - padBot;
-  const xAt = (i: number) => (i / (valid.length - 1)) * w;
-  const yAt = (v: number) => padTop + (1 - (v - lo) / span) * plotH;
-  const pts = valid.map((r, i) => `${xAt(i).toFixed(1)},${yAt(r.val).toFixed(1)}`).join(' ');
-  const area = `0,${(padTop + plotH).toFixed(1)} ${pts} ${w},${(padTop + plotH).toFixed(1)}`;
-  const pctLeft = hoverIdx !== null ? (hoverIdx / Math.max(1, valid.length - 1)) * 100 : 0;
-  const hovered = hoverIdx !== null ? valid[hoverIdx] : null;
-
-  return (
-    <div className="rwb-mkt-macro-chart">
-      <div
-        className="rwb-mkt-macro-canvas"
-        onMouseMove={(ev) => {
-          const rect = ev.currentTarget.getBoundingClientRect();
-          if (!rect.width) return;
-          const rel = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-          setHoverIdx(Math.round(rel * (valid.length - 1)));
-        }}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        <svg className={`rwb-mkt-spark rwb-mkt-macro-svg tone-${tone}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="宏观指标走势">
-          {zeroLine ? <line className="rwb-mkt-spark-ref" x1={0} y1={yAt(0).toFixed(1)} x2={w} y2={yAt(0).toFixed(1)} vectorEffect="non-scaling-stroke" /> : null}
-          <polygon className="rwb-mkt-spark-area" points={area} />
-          <polyline className="rwb-mkt-spark-line" points={pts} fill="none" vectorEffect="non-scaling-stroke" />
-        </svg>
-        {hovered ? (
-          <>
-            <div className="rwb-mkt-crosshair" style={{ left: `${pctLeft.toFixed(2)}%` }} />
-            <div
-              className={`rwb-mkt-tooltip${pctLeft > 62 ? ' is-left' : ''}`}
-              style={{ left: `${Math.min(96, Math.max(4, pctLeft)).toFixed(2)}%` }}
-            >
-              <div className="rwb-mkt-tip-date">{hovered.date}</div>
-              <div className="rwb-mkt-tip-row">
-                <span>{label}</span>
-                <strong>{`${hovered.val.toFixed(2)}${unit}`}</strong>
-              </div>
-            </div>
-          </>
-        ) : null}
-      </div>
-      <div className="rwb-mkt-macro-xaxis">
-        <span>{valid[0].date.slice(5)}</span>
-        <span>{valid[valid.length - 1].date.slice(5)}</span>
-      </div>
-    </div>
-  );
-});
-
 const CompactStatus = memo(function CompactStatus({
   activeView,
   loading,
@@ -805,7 +697,7 @@ const CompactStatus = memo(function CompactStatus({
     : livePollingActive
       ? '盘中每 25 秒自动刷新'
       : '非交易时段';
-  const showRecap = activeView === 'dashboard' || activeView === 'sectors' || activeView === 'macro';
+  const showRecap = activeView === 'dashboard' || activeView === 'sectors';
   return (
     <div className="rwb-mkt-top-right">
       {showRecap ? (
@@ -849,7 +741,7 @@ function CompactPulse({ allQuotes, limitUpRows }: { allQuotes: AnyRow[]; limitUp
   );
 }
 
-function MacroPulse({
+export function MacroPulse({
   macroSixCycle,
   macroUsdLiquidity,
   macroForeignSentiment,
@@ -2654,439 +2546,6 @@ const SectorHeatmapCard = memo(function SectorHeatmapCard({
   );
 });
 
-/* ── Macro View Independent Cards (宏观与择时) ── */
-
-const SixCycleCard = memo(function SixCycleCard({
-  sixRows,
-  macroLoading,
-  onRefresh,
-}: {
-  sixRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  const [seriesId, setSeriesId] = useState<'dr007' | 'money' | 'credit' | 'growth'>('dr007');
-  const sixLatest = sixRows.length ? sixRows[sixRows.length - 1] : null;
-  const activeOpt = SIX_CYCLE_SERIES_OPTS.find((o) => o.id === seriesId) || SIX_CYCLE_SERIES_OPTS[0];
-  const recItems = String(sixLatest?.recommend_assets || '').split(/[、,，\s]+/).filter(Boolean);
-
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-six">
-      <div className="rwb-mkt-sec-head">
-        <h2>宏观六周期</h2>
-        <span className="rwb-mkt-meta">{sixLatest ? `截至 ${fmtYmd(sixLatest.date)}` : macroLoading ? '同步中…' : '—'}</span>
-      </div>
-      {sixLatest ? (
-        <>
-          <div className="rwb-mkt-stage-hero">
-            <div className="rwb-mkt-stage-badge">Stage {String(sixLatest.stage ?? '—')}</div>
-            <div className="rwb-mkt-stage-info">
-              <strong>{sixLatest.stage_name || STAGE_NAMES[Number(sixLatest.stage)] || '阶段待更新'}</strong>
-              <div className="rwb-mkt-rec-row">
-                <span>推荐</span>
-                {recItems.length ? recItems.map((it) => <span key={it} className="rwb-mkt-rec-tag">{it}</span>) : <span>—</span>}
-              </div>
-            </div>
-          </div>
-          <div className="rwb-mkt-kpi-row">
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">货币</span><strong className={`rwb-mkt-v tone-${toneOf(sixLatest.money)}`}>{fmtSignedNum(sixLatest.money)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">信用</span><strong className={`rwb-mkt-v tone-${toneOf(sixLatest.credit)}`}>{fmtSignedNum(sixLatest.credit)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">增长</span><strong className={`rwb-mkt-v tone-${toneOf(sixLatest.growth)}`}>{fmtSignedNum(sixLatest.growth)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">DR007</span><strong className="rwb-mkt-v">{sixLatest.money_dr007_smoothed != null ? `${Number(sixLatest.money_dr007_smoothed).toFixed(2)}%` : '—'}</strong></div>
-          </div>
-          <div className="rwb-mkt-sub-bar">
-            <span className="rwb-mkt-sub-lbl">近 60 日 {activeOpt.label} 走势</span>
-            <div className="rwb-mkt-seg" role="group" aria-label="六周期趋势指标">
-              {SIX_CYCLE_SERIES_OPTS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`rwb-mkt-seg-btn${opt.id === activeOpt.id ? ' is-active' : ''}`}
-                  data-mkt-six-series={opt.id}
-                  onClick={() => setSeriesId(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <MacroSeriesChart rows={sixRows} valueKey={activeOpt.field} zeroLine={activeOpt.zeroLine} tone="accent" label={activeOpt.label} unit={activeOpt.unit} />
-        </>
-      ) : macroLoading ? (
-        <HubSkeleton kind="chart" />
-      ) : (
-        <EmptyAction text="暂未获取到六周期数据" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
-const ImpliedCycleCard = memo(function ImpliedCycleCard({
-  impliedRows,
-  macroLoading,
-  onRefresh,
-}: {
-  impliedRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  const implied = impliedRows.length ? impliedRows[0] : null;
-  const probs = useMemo(
-    () =>
-      implied
-        ? [1, 2, 3, 4, 5, 6].map((idx) => ({
-            stage: idx,
-            label: `S${idx} ${STAGE_NAMES[idx]}`,
-            val: toNum(implied[`p${idx}`]) ?? 0,
-            chg: toNum(implied[`p${idx}_chg_1w`]),
-            isImplied: Math.round(toNum(implied.implied_stage) ?? -1) === idx,
-            isTrue: Math.round(toNum(implied.true_stage) ?? -1) === idx,
-          }))
-        : [],
-    [implied],
-  );
-
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-implied">
-      <div className="rwb-mkt-sec-head">
-        <h2>市场隐含周期概率分布</h2>
-        <span className="rwb-mkt-meta">{implied ? `截至 ${fmtYmd(implied.latest_date || implied.as_of)}` : macroLoading ? '同步中…' : '—'}</span>
-      </div>
-      {implied ? (
-        <>
-          <div className="rwb-mkt-kpi-row is-3">
-            <div className="rwb-mkt-kpi">
-              <span className="rwb-mkt-k">市场隐含阶段</span>
-              <strong className="rwb-mkt-v">Stage {Math.round(toNum(implied.implied_stage) || 0)} · {STAGE_NAMES[Math.round(toNum(implied.implied_stage) || 0)] || ''}</strong>
-            </div>
-            <div className="rwb-mkt-kpi">
-              <span className="rwb-mkt-k">宏观真实阶段</span>
-              <strong className="rwb-mkt-v">Stage {Math.round(toNum(implied.true_stage) || 0)} · {STAGE_NAMES[Math.round(toNum(implied.true_stage) || 0)] || ''}</strong>
-            </div>
-            <div className="rwb-mkt-kpi">
-              <span className="rwb-mkt-k">周期偏离度</span>
-              <strong className="rwb-mkt-v">{implied.error != null ? `${(Number(implied.error) * 100).toFixed(1)}%` : '—'}</strong>
-            </div>
-          </div>
-          <div className="rwb-mkt-prob-list">
-            {probs.map((p) => (
-              <div key={p.stage} className={`rwb-mkt-prob-row${p.isImplied ? ' is-implied' : ''}${p.isTrue ? ' is-true' : ''}`}>
-                <span className="rwb-mkt-prob-lbl">
-                  {p.label}
-                  {p.isImplied ? <> <em>隐含</em></> : null}
-                  {p.isTrue ? <> <i>宏观</i></> : null}
-                </span>
-                <span className="rwb-mkt-prob-track">
-                  <i style={{ width: `${Math.min(100, Math.max(2, Math.round(p.val * 100)))}%` }} />
-                </span>
-                <strong className="rwb-mkt-prob-val">{(p.val * 100).toFixed(1)}%</strong>
-                <span className={`rwb-mkt-prob-chg tone-${toneOf(p.chg)}`}>{p.chg !== null ? fmtSignedPct(p.chg * 100, 1) : '—'}</span>
-              </div>
-            ))}
-          </div>
-        </>
-      ) : macroLoading ? (
-        <HubSkeleton kind="rows" count={6} />
-      ) : (
-        <EmptyAction text="暂无隐含周期数据" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
-const GoldTimingCard = memo(function GoldTimingCard({
-  goldDaily,
-  goldKline,
-}: {
-  goldDaily: AnyRow[];
-  goldKline: AnyRow[];
-}) {
-  const dailySorted = useMemo(
-    () =>
-      [...goldDaily]
-        .filter((r) => r && typeof r === 'object')
-        .sort((a, b) => String(a.bar_date || a.date || '').localeCompare(String(b.bar_date || b.date || ''))),
-    [goldDaily],
-  );
-  const klineSorted = useMemo(
-    () =>
-      [...goldKline]
-        .filter((r) => r && typeof r === 'object' && toNum(r.bid_close ?? r.close) !== null)
-        .sort((a, b) => String(a.bar_date || a.date || '').localeCompare(String(b.bar_date || b.date || ''))),
-    [goldKline],
-  );
-  const goldLatest = dailySorted.length ? dailySorted[dailySorted.length - 1] : null;
-  const goldLastBar = klineSorted.length ? klineSorted[klineSorted.length - 1] : null;
-  const goldFirstBar = klineSorted.length >= 2 ? klineSorted[0] : null;
-  if (!goldLatest && !klineSorted.length) return null;
-
-  const goldClose = toNum(goldLastBar?.bid_close ?? goldLastBar?.close);
-  const goldFirstClose = toNum(goldFirstBar?.bid_close ?? goldFirstBar?.close);
-  const gold60Ret = goldClose !== null && goldFirstClose !== null && goldFirstClose > 0 ? ((goldClose - goldFirstClose) / goldFirstClose) * 100 : null;
-  const goldLatestVol = [...klineSorted].reverse().find((r) => toNum(r.comex_volume) !== null)?.comex_volume ?? null;
-  const goldFused = toNum(goldLatest?.fused_signal);
-  const goldSignalLabel = goldFused === null ? '—' : goldFused > 0 ? '看多' : goldFused < 0 ? '偏空' : '中性';
-  const goldSignalTone = goldFused === null ? 'flat' : goldFused > 0 ? 'up' : goldFused < 0 ? 'down' : 'flat';
-  const goldNormalized = klineSorted.map((r) => ({ date: r.bar_date || r.date, close: toNum(r.bid_close ?? r.close) }));
-
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-gold">
-      <div className="rwb-mkt-sec-head">
-        <div className="rwb-mkt-head-left">
-          <h2>黄金七因子择时 · 伦敦金</h2>
-          <span className={`rwb-mkt-temp-badge tone-${goldSignalTone}`}>
-            融合信号 · {goldSignalLabel}
-            {goldFused !== null ? ` (${goldFused > 0 ? '+' : ''}${goldFused})` : ''}
-          </span>
-        </div>
-        <span className="rwb-mkt-meta">
-          {goldLatest?.bar_date ? `截至 ${fmtYmd(goldLatest.bar_date)}` : goldLastBar?.bar_date ? `截至 ${fmtYmd(goldLastBar.bar_date)}` : ''}
-        </span>
-      </div>
-      <div className="rwb-mkt-gold-layout">
-        <div className="rwb-mkt-gold-left">
-          <div className="rwb-mkt-kpi-row is-3">
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">伦敦金 XAU</span><strong className="rwb-mkt-v">{goldClose !== null ? `$${fmtPrice(goldClose)}` : '—'}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">近 60 日涨幅</span><strong className={`rwb-mkt-v tone-${toneOf(gold60Ret)}`}>{fmtSignedPct(gold60Ret)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">COMEX 成交量</span><strong className="rwb-mkt-v">{goldLatestVol != null ? fmtMoney(goldLatestVol) : '—'}</strong></div>
-          </div>
-          {goldLatest ? (
-            <div className="rwb-mkt-gold-factors">
-              {GOLD_SEVEN_FACTORS.map(([key, label]) => {
-                const v = toNum(goldLatest[key]) ?? 0;
-                const cls = v > 0 ? 'is-bull' : v < 0 ? 'is-bear' : 'is-flat';
-                const tag = v > 0 ? '多' : v < 0 ? '空' : '平';
-                return (
-                  <span key={key} className={`rwb-mkt-gold-chip ${cls}`}>
-                    <span>{label}</span>
-                    <b>{tag}</b>
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-        <div className="rwb-mkt-gold-right">
-          <MacroSeriesChart rows={goldNormalized} valueKey="close" zeroLine={false} tone={toneOf(gold60Ret)} label="伦敦金 XAU" unit=" USD" />
-        </div>
-      </div>
-    </section>
-  );
-});
-
-const TimingSectionCard = memo(function TimingSectionCard({
-  timingRows,
-  macroLoading,
-  onRefresh,
-}: {
-  timingRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-timing">
-      <div className="rwb-mkt-sec-head">
-        <h2>大类资产量化择时信号</h2>
-        <span className="rwb-mkt-meta">A股 · 美股 · 黄金</span>
-      </div>
-      {timingRows.length ? (
-        <div className="rwb-mkt-timing-grid">
-          {timingRows.map((r) => {
-            const pos = Math.max(0, Math.min(1, toNum(r.position) ?? 0));
-            const posPct = Math.round(pos * 100);
-            const nav = toNum(r.nav);
-            const navChg = toNum(r.nav_chg_1w);
-            const bench = toNum(r.bench_nav);
-            const benchChg = toNum(r.bench_nav_chg_1w);
-            return (
-              <article key={r.entity_key || r.display_name} className="rwb-mkt-timing-card">
-                <div className="rwb-mkt-timing-head">
-                  <strong>{r.display_name || r.entity_key}</strong>
-                  <span className="rwb-mkt-idx-code">{r.code || ''}</span>
-                </div>
-                <div className="rwb-mkt-pos-row">
-                  <span className="rwb-mkt-k">建议仓位</span>
-                  <strong className={`rwb-mkt-pos-val${posPct > 0 ? ' tone-up' : ''}`}>{posPct}%</strong>
-                </div>
-                <div className="rwb-mkt-pos-track">
-                  <i style={{ width: `${posPct}%` }} />
-                </div>
-                <div className="rwb-mkt-timing-kv">
-                  <div>
-                    <span>策略净值</span>
-                    <strong>{nav !== null ? nav.toFixed(2) : '—'}</strong>
-                    <em className={`tone-${toneOf(navChg)}`}>{navChg !== null ? fmtSignedNum(navChg, 3) : '—'}</em>
-                  </div>
-                  <div>
-                    <span>基准净值</span>
-                    <strong>{bench !== null ? bench.toFixed(2) : '—'}</strong>
-                    <em className={`tone-${toneOf(benchChg)}`}>{benchChg !== null ? fmtSignedNum(benchChg, 3) : '—'}</em>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      ) : macroLoading ? (
-        <HubSkeleton kind="timing" />
-      ) : (
-        <EmptyAction text="暂无择时信号" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
-const MultiAssetWeightsCard = memo(function MultiAssetWeightsCard({
-  multiRows,
-  macroLoading,
-  onRefresh,
-}: {
-  multiRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  const strategies = useMemo(() => multiRows.filter((r) => r.category === 'strategy'), [multiRows]);
-  const assetWeights = useMemo(
-    () =>
-      multiRows
-        .filter((r) => r.category !== 'strategy')
-        .sort((a, b) => (toNum(b.weight) ?? 0) - (toNum(a.weight) ?? 0) || (toNum(b.cycle_weight) ?? 0) - (toNum(a.cycle_weight) ?? 0)),
-    [multiRows],
-  );
-
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-multi">
-      <div className="rwb-mkt-sec-head">
-        <h2>多资产 ETF 配置权重</h2>
-        <span className="rwb-mkt-meta">{multiRows[0] ? `截至 ${fmtYmd(multiRows[0].latest_date || multiRows[0].as_of)}` : macroLoading ? '同步中…' : '—'}</span>
-      </div>
-      {strategies.length ? (
-        <div className="rwb-mkt-strat-row">
-          {strategies.map((s) => (
-            <div key={s.display_name} className="rwb-mkt-strat-pill">
-              <span className="rwb-mkt-k">{s.display_name}</span>
-              <strong>NAV {toNum(s.nav) !== null ? Number(s.nav).toFixed(3) : '—'}</strong>
-              <em className={`tone-${toneOf(s.nav_chg_1w)}`}>周 {s.nav_chg_1w != null ? fmtSignedNum(s.nav_chg_1w, 3) : '—'}</em>
-              {s.risk_off === 1 ? <span className="rwb-mkt-risk-badge">避险模式 ON</span> : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {assetWeights.length ? (
-        <div className="rwb-mkt-table-wrap" tabIndex={0} role="region" aria-label="多资产配置权重表">
-          <table className="rwb-mkt-table">
-            <thead>
-              <tr>
-                <th scope="col">标的</th>
-                <th scope="col">大类</th>
-                <th scope="col" className="is-num">综合权重</th>
-                <th scope="col">占比</th>
-                <th scope="col" className="is-num">周变动</th>
-                <th scope="col" className="is-num">六周期权重</th>
-              </tr>
-            </thead>
-            <tbody>
-              {assetWeights.map((r) => {
-                const w = toNum(r.weight);
-                const cw = toNum(r.cycle_weight);
-                const wPct = w !== null ? w * 100 : null;
-                const cwPct = cw !== null ? cw * 100 : null;
-                const wChg = toNum(r.weight_chg_1w);
-                return (
-                  <tr key={r.entity_key || r.display_name}>
-                    <td><strong>{r.display_name || r.entity_key}</strong></td>
-                    <td><span className="rwb-mkt-ind-badge">{r.category || '—'}</span></td>
-                    <td className="is-num"><strong>{wPct !== null ? `${wPct.toFixed(1)}%` : '—'}</strong></td>
-                    <td className="rwb-mkt-wbar-cell">
-                      <span className="rwb-mkt-wbar">
-                        <i style={{ width: `${wPct !== null ? Math.min(100, Math.round(wPct)) : 0}%` }} />
-                      </span>
-                    </td>
-                    <td className={`is-num tone-${toneOf(wChg)}`}>{wChg !== null ? fmtSignedPct(wChg * 100, 2) : '—'}</td>
-                    <td className="is-num">{cwPct !== null ? `${cwPct.toFixed(1)}%` : '—'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : macroLoading ? (
-        <HubSkeleton kind="rows" count={6} />
-      ) : (
-        <EmptyAction text="暂无配置权重数据" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
-const UsdLiquidityCard = memo(function UsdLiquidityCard({
-  usdRows,
-  macroLoading,
-  onRefresh,
-}: {
-  usdRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  const usdLatest = usdRows.length ? usdRows[usdRows.length - 1] : null;
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-usd">
-      <div className="rwb-mkt-sec-head">
-        <h2>美元流动性监测</h2>
-        <span className="rwb-mkt-meta">{usdLatest ? `截至 ${fmtYmd(usdLatest.date)}` : macroLoading ? '同步中…' : '—'}</span>
-      </div>
-      {usdLatest ? (
-        <>
-          <div className="rwb-mkt-kpi-row is-3">
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">流动性总分</span><strong className={`rwb-mkt-v tone-${toneOf(usdLatest.total)}`}>{fmtSignedNum(usdLatest.total)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">净流动性 / 信贷</span><strong className="rwb-mkt-v">{fmtSignedNum(usdLatest.net_liquidity, 1)} / {fmtSignedNum(usdLatest.fed_credit, 1)}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">预期 / 意外</span><strong className="rwb-mkt-v">{fmtSignedNum(usdLatest.market_implied, 1)} / {fmtSignedNum(usdLatest.surprise, 1)}</strong></div>
-          </div>
-          <MacroSeriesChart rows={usdRows} valueKey="total" zeroLine tone={toneOf(usdLatest.total)} label="美元流动性" />
-        </>
-      ) : macroLoading ? (
-        <HubSkeleton kind="chart" />
-      ) : (
-        <EmptyAction text="暂无美元流动性数据" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
-const ForeignCdsCard = memo(function ForeignCdsCard({
-  foreignRows,
-  macroLoading,
-  onRefresh,
-}: {
-  foreignRows: AnyRow[];
-  macroLoading: boolean;
-  onRefresh: () => void;
-}) {
-  const foreignLatest = foreignRows.length ? foreignRows[foreignRows.length - 1] : null;
-  return (
-    <section className="rwb-mkt-card" data-mkt-slot="macro-foreign">
-      <div className="rwb-mkt-sec-head">
-        <h2>外资情绪与中国主权 CDS</h2>
-        <span className="rwb-mkt-meta">{foreignLatest ? `截至 ${fmtYmd(foreignLatest.date)}` : macroLoading ? '同步中…' : '—'}</span>
-      </div>
-      {foreignLatest ? (
-        <>
-          <div className="rwb-mkt-kpi-row is-3">
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">中国 5Y CDS</span><strong className="rwb-mkt-v">{foreignLatest.china_cds != null ? `${Number(foreignLatest.china_cds).toFixed(2)} bp` : '—'}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">近 1 年分位</span><strong className="rwb-mkt-v">{foreignLatest.cds_pct_1y != null ? `${(Number(foreignLatest.cds_pct_1y) * 100).toFixed(1)}%` : '—'}</strong></div>
-            <div className="rwb-mkt-kpi"><span className="rwb-mkt-k">CDS 5日均线</span><strong className="rwb-mkt-v">{foreignLatest.china_cds_ma5 != null ? `${Number(foreignLatest.china_cds_ma5).toFixed(2)} bp` : '—'}</strong></div>
-          </div>
-          <MacroSeriesChart rows={foreignRows} valueKey="china_cds" zeroLine={false} tone="accent" label="中国 5Y CDS" unit=" bp" />
-        </>
-      ) : macroLoading ? (
-        <HubSkeleton kind="chart" />
-      ) : (
-        <EmptyAction text="暂无外资情绪数据" onAction={onRefresh} />
-      )}
-    </section>
-  );
-});
-
 /* ── Right Slide-Over Quick Stock Preview Drawer ── */
 
 const MarketPreviewDrawer = memo(function MarketPreviewDrawer({
@@ -3344,7 +2803,6 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     activeView = 'dashboard',
     legacyQuotesBanner = false,
     loading = false,
-    macroLoading = false,
     livePollingActive = false,
     lastUpdatedAt = '',
     globalIndices = [],
@@ -3368,13 +2826,8 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     boardMembersLoading = false,
     upcomingEvents = [],
     macroSixCycle = [],
-    macroImpliedCycle = [],
-    macroMultiAsset = [],
-    macroTiming = [],
     macroUsdLiquidity = [],
     macroForeignSentiment = [],
-    macroGoldDaily = [],
-    macroGoldKline = [],
     previewSymbol = '',
     previewName = '',
     previewTab = 'kline',
@@ -3384,26 +2837,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     previewTsBySymbol = {},
     previewList = [],
     watchedSet = null,
-    cockpitLoading = false,
-    cockpitBusy = false,
-    cockpitError = '',
-    cockpitProfile = 'aggressive',
-    cockpitOverview = null,
-    cockpitFactors = null,
-    cockpitIndustries = null,
-    cockpitJournal = null,
-    cockpitFactorCategory = '',
-    cockpitFactorAudit = '',
-    cockpitFactorQuery = '',
-    cockpitFactorSort = 'oos_icir',
-    cockpitIndustrySort = 'ret_20d',
     onRefresh = NOOP,
-    onCockpitProfileChange = NOOP,
-    onCockpitFilterFactors = NOOP,
-    onCockpitSortIndustries = NOOP,
-    onCockpitCreateJournal = NOOP,
-    onCockpitUpdateJournal = NOOP,
-    onCockpitDeleteJournal = NOOP,
     onOpenRecap = NOOP,
     onToggleWatchlist = NOOP,
     onOpenDetail,
@@ -3445,29 +2879,23 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [previewSymbol, previewName, onClosePreview, onStepPreview, onToggleWatchlist]);
 
-  const showTopHeader = activeView !== 'ranking' && activeView !== 'cockpit';
+  const resolvedView: MarketHubView =
+    activeView === 'ranking' || activeView === 'sectors' ? activeView : 'dashboard';
+  const showTopHeader = resolvedView !== 'ranking';
 
   return (
     <div
       className={`rwb-mkt-hub${previewSymbol ? ' has-drawer' : ''}`}
-      data-market-hub={activeView}
+      data-market-hub={resolvedView}
       data-rwb-react-market="true"
     >
       {showTopHeader ? (
         <header className="rwb-mkt-topbar rwb-sticky-page-head">
           <div className="rwb-mkt-title-block">
-            {activeView === 'dashboard' || activeView === 'sectors' ? (
-              <CompactPulse allQuotes={allQuotes} limitUpRows={limitUpRows} />
-            ) : activeView === 'macro' ? (
-              <MacroPulse
-                macroSixCycle={macroSixCycle}
-                macroUsdLiquidity={macroUsdLiquidity}
-                macroForeignSentiment={macroForeignSentiment}
-              />
-            ) : null}
+            <CompactPulse allQuotes={allQuotes} limitUpRows={limitUpRows} />
           </div>
           <CompactStatus
-            activeView={activeView}
+            activeView={resolvedView}
             loading={loading}
             livePollingActive={livePollingActive}
             lastUpdatedAt={lastUpdatedAt}
@@ -3485,8 +2913,57 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
         </div>
       ) : null}
 
-      <div className="rwb-mkt-body" key={activeView}>
-        {activeView === 'dashboard' ? (
+      <div className="rwb-mkt-body" key={resolvedView}>
+        {resolvedView === 'ranking' ? (
+          <RankingView
+            allQuotes={allQuotes}
+            limitUpRows={limitUpRows}
+            watchedSet={watchedSet}
+            previewSymbol={previewSymbol}
+            loading={loading}
+            livePollingActive={livePollingActive}
+            lastUpdatedAt={lastUpdatedAt}
+            previousSessionDate={quotesPreviousSession ? quotesTradeDate : undefined}
+            onToggleWatchlist={onToggleWatchlist}
+            onOpenPreview={onOpenPreview}
+            onRefresh={onRefresh}
+            onOpenRecap={onOpenRecap}
+          />
+        ) : resolvedView === 'sectors' ? (
+          <>
+            <LimitUpSentimentCard
+              limitUpRows={limitUpRows}
+              limitUpDate={limitUpDate}
+              watchedSet={watchedSet}
+              previewSymbol={previewSymbol}
+              loading={loading}
+              onToggleWatchlist={onToggleWatchlist}
+              onOpenPreview={onOpenPreview}
+              onRefresh={onRefresh}
+            />
+            <SectorHeatmapCard
+              sectorKind={sectorKind}
+              sectorPeriod={sectorPeriod}
+              sectorFlowsByKey={sectorFlowsByKey}
+              industryFlows={industryFlows}
+              selectedBoardId={selectedBoardId}
+              selectedBoardName={selectedBoardName}
+              boardMembersById={boardMembersById}
+              boardMembersLoading={boardMembersLoading}
+              allQuotes={allQuotes}
+              watchedSet={watchedSet}
+              previewSymbol={previewSymbol}
+              loading={loading}
+              onSelectSectorKind={onSelectSectorKind}
+              onSelectSectorPeriod={onSelectSectorPeriod}
+              onSelectBoard={onSelectBoard}
+              onCloseBoard={onCloseBoard}
+              onToggleWatchlist={onToggleWatchlist}
+              onOpenPreview={onOpenPreview}
+              onRefresh={onRefresh}
+            />
+          </>
+        ) : (
           <>
             <GlobalIndicesSection globalIndices={globalIndices} loading={loading} onRefresh={onRefresh} />
             <CrossAssetTapeSection
@@ -3530,92 +3007,6 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
               <MacroEventsCard upcomingEvents={upcomingEvents} loading={loading} onRefresh={onRefresh} />
             </div>
           </>
-        ) : activeView === 'ranking' ? (
-          <RankingView
-            allQuotes={allQuotes}
-            limitUpRows={limitUpRows}
-            watchedSet={watchedSet}
-            previewSymbol={previewSymbol}
-            loading={loading}
-            livePollingActive={livePollingActive}
-            lastUpdatedAt={lastUpdatedAt}
-            previousSessionDate={quotesPreviousSession ? quotesTradeDate : undefined}
-            onToggleWatchlist={onToggleWatchlist}
-            onOpenPreview={onOpenPreview}
-            onRefresh={onRefresh}
-            onOpenRecap={onOpenRecap}
-          />
-        ) : activeView === 'sectors' ? (
-          <>
-            <LimitUpSentimentCard
-              limitUpRows={limitUpRows}
-              limitUpDate={limitUpDate}
-              watchedSet={watchedSet}
-              previewSymbol={previewSymbol}
-              loading={loading}
-              onToggleWatchlist={onToggleWatchlist}
-              onOpenPreview={onOpenPreview}
-              onRefresh={onRefresh}
-            />
-            <SectorHeatmapCard
-              sectorKind={sectorKind}
-              sectorPeriod={sectorPeriod}
-              sectorFlowsByKey={sectorFlowsByKey}
-              industryFlows={industryFlows}
-              selectedBoardId={selectedBoardId}
-              selectedBoardName={selectedBoardName}
-              boardMembersById={boardMembersById}
-              boardMembersLoading={boardMembersLoading}
-              allQuotes={allQuotes}
-              watchedSet={watchedSet}
-              previewSymbol={previewSymbol}
-              loading={loading}
-              onSelectSectorKind={onSelectSectorKind}
-              onSelectSectorPeriod={onSelectSectorPeriod}
-              onSelectBoard={onSelectBoard}
-              onCloseBoard={onCloseBoard}
-              onToggleWatchlist={onToggleWatchlist}
-              onOpenPreview={onOpenPreview}
-              onRefresh={onRefresh}
-            />
-          </>
-        ) : activeView === 'macro' ? (
-          <>
-            <div className="rwb-mkt-grid-2">
-              <SixCycleCard sixRows={macroSixCycle} macroLoading={macroLoading} onRefresh={onRefresh} />
-              <ImpliedCycleCard impliedRows={macroImpliedCycle} macroLoading={macroLoading} onRefresh={onRefresh} />
-            </div>
-            <GoldTimingCard goldDaily={macroGoldDaily} goldKline={macroGoldKline} />
-            <TimingSectionCard timingRows={macroTiming} macroLoading={macroLoading} onRefresh={onRefresh} />
-            <MultiAssetWeightsCard multiRows={macroMultiAsset} macroLoading={macroLoading} onRefresh={onRefresh} />
-            <div className="rwb-mkt-grid-2">
-              <UsdLiquidityCard usdRows={macroUsdLiquidity} macroLoading={macroLoading} onRefresh={onRefresh} />
-              <ForeignCdsCard foreignRows={macroForeignSentiment} macroLoading={macroLoading} onRefresh={onRefresh} />
-            </div>
-          </>
-        ) : (
-          <PitCockpitWorkspace
-            loading={cockpitLoading}
-            busy={cockpitBusy}
-            error={cockpitError}
-            profile={cockpitProfile}
-            overview={cockpitOverview}
-            factors={cockpitFactors}
-            industries={cockpitIndustries}
-            journal={cockpitJournal}
-            factorCategory={cockpitFactorCategory}
-            factorAudit={cockpitFactorAudit}
-            factorQuery={cockpitFactorQuery}
-            factorSort={cockpitFactorSort}
-            industrySort={cockpitIndustrySort}
-            onRefresh={onRefresh}
-            onProfileChange={onCockpitProfileChange}
-            onFilterFactors={onCockpitFilterFactors}
-            onSortIndustries={onCockpitSortIndustries}
-            onCreateJournal={onCockpitCreateJournal}
-            onUpdateJournal={onCockpitUpdateJournal}
-            onDeleteJournal={onCockpitDeleteJournal}
-          />
         )}
       </div>
 

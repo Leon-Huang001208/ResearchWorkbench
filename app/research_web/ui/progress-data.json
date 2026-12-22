@@ -1,7 +1,57 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-19",
+  "asOf": "2026-12-21",
   "features": [
+    {
+      "id": "strategy-workspace-v2-phase2-etf-sim",
+      "module": "策略",
+      "title": "策略模块第四席位：ETF 组合模拟与旧版归档（Phase 2）",
+      "summary": "在策略工作区新增第四席位「ETF 组合模拟（#/simulation/etf）」并将旧版工程 JSON 回测无损迁至「设置 → 旧版存档（#/simulation/etf-legacy）」；后端 pit_cockpit_routes.py 新增纯只读 GET /etf-universe（1,750+ 只 PIT 湖 ETF、虚拟中债1Y现金 CASH_CN、预设与国盛映射规则）与 POST /etf-backtest（三层总回报复权、严格内连接对齐、月/季/不调仓与费率拖累、六大危机压力测试）；前端新增 StrategyEtfSimWorkspace.tsx 及宏观页一键带入联动与本地 3 方案对比。",
+      "scope": "app/research_web/pit_cockpit_routes.py、app/research_web/ui/{strategy-hub,core,module-navigation,navigation-catalog,simulation-bridge,shell-bridge,app}.mjs、app/research_web/ui_frontend/src/{StrategyEtfSimWorkspace,StrategyMacroWorkspace,SettingsWorkbench,PrimaryRail,Topbar,workbench,entry}.tsx、page-guide-catalog.ts、styles/strategy-workspace.css、shell-dist 及文档中心产物。",
+      "next": "完成本轮 macOS 全量验证、18088 实时联调与 GitHub CI 门禁通过后合入主线；Windows/Linux 原生验收保持 NOT_RUN 由对应平台接手。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md",
+      "updated": "2026-12-21",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成离线单测、WorkDisk PIT 湖实盘只读冒烟、shell-dist 构建、18088 实盘联调及 UI Token/路由/文档中心/约束门禁检查；Windows/Linux 原生验收由对应平台接手。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "策略模块四席位架构总览",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md"
+        }
+      ]
+    },
+    {
+      "id": "strategy-workspace-v2-phase1a",
+      "module": "策略",
+      "title": "策略模块三席位重构 Phase 1A（宏观与配置 / 框架与轮动 / 持仓与风控）",
+      "summary": "将策略模块重构为「宏观与配置」「框架与轮动」「持仓与风控」三大独立 React 工作区并由 strategy-hub.mjs 与市场模块彻底解耦；后端 pit_cockpit_routes.py 在零 research_engine 依赖边界内新增 /patterns、/vetoes、/veto-check 并增强 /overview、/industries、/journal 的双源宏观脉冲、CNE6 风格脉冲、申万三维轮动、行业分化雷达、买前四条铁律校验与组合风控审计；旧版策略实验路由无损归档至设置旧版存档。",
+      "scope": "app/research_web/pit_cockpit_routes.py、app/research_web/ui/{strategy-hub,core,module-navigation,navigation-catalog,market-hub,shell-bridge,app}.mjs、app/research_web/ui_frontend/src/{StrategyMacroWorkspace,StrategyFrameworksWorkspace,StrategyJournalWorkspace,MarketWorkspace,SettingsWorkbench,PrimaryRail,Topbar,workbench,entry}.tsx、styles/strategy-workspace.css、shell-dist 及文档中心产物。",
+      "next": "完成本轮 macOS 全量验证与 18088 开发预览核对后合入主线，随后衔接 Phase 2 ETF 组合模拟；Windows/Linux 原生验收保持 NOT_RUN 由对应平台接手。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md",
+      "updated": "2026-12-21",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成前后端契约测试、shell-dist 构建、UI Token/路由/文档中心检查与 18088 实盘只读联调；Windows/Linux 原生及远端 CI 待后续平台接手与合并阶段核验。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "策略模块三席位架构总览",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md"
+        }
+      ]
+    },
     {
       "id": "overseas-quote-stamps",
       "module": "资产研究",

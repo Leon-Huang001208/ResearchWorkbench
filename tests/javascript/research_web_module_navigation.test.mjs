@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoute } from '../../app/research_web/ui/core.mjs';
+import { legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
 import { icon, hasIcon } from '../../app/research_web/ui/icons.mjs';
 
@@ -91,4 +91,35 @@ test('Research Bot is removed from primary rail while secondary intel hides unco
   const intelEnabled = secondaryEntries(parseRoute('#/intel/discovery'), { hotReady: true, aihotReady: true });
   assert.equal(intelEnabled.some(x => x.id === 'hot'), true);
   assert.equal(intelEnabled.some(x => x.id === 'aihot'), true);
+});
+
+test('strategy module exposes 4 canonical seats with macro default while preserving legacy archive routes', () => {
+  const simNav = PRIMARY_NAVIGATION.find(item => item.page === 'simulation');
+  assert.equal(simNav?.href, '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
+  assert.equal(legacyRouteTarget('#/workbench/etf-paper'), '#/simulation/etf-legacy');
+
+  const expected = [
+    ['macro', '宏观与配置', '#/simulation/macro'],
+    ['cockpit', '框架与轮动', '#/simulation/cockpit'],
+    ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+  ];
+  for (const [id, label, href] of expected) {
+    const route = parseRoute(href);
+    assert.equal(route.simulationView, id);
+    const items = secondaryEntries(route);
+    assert.deepEqual(items.map(item => [item.id, item.label, item.href]), expected);
+    assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id]);
+    assert.match(renderModuleSidebar({ route }), new RegExp(`href="${href.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" aria-current="page">${label}</a>`));
+  }
+
+  for (const legacyView of ['etf-legacy', 'strategies', 'events', 'scores']) {
+    const route = parseRoute(`#/simulation/${legacyView}`);
+    assert.equal(route.simulationView, legacyView);
+    const active = secondaryEntries(route).filter(item => item.active);
+    assert.deepEqual(active.map(item => item.id), [legacyView]);
+  }
 });

@@ -4,17 +4,21 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { createAPI, parseRoute } from '../../app/research_web/ui/core.mjs';
+import { createAPI, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import {
   MARKET_COCKPIT_VIEW,
   MARKET_HUB_VIEWS,
-  createMarketHubAdapter,
-  createMarketHubController,
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
+import {
+  STRATEGY_HUB_VIEWS,
+  createStrategyHubAdapter,
+  isStrategyHubRoute,
+  resolveStrategyView,
+} from '../../app/research_web/ui/strategy-hub.mjs';
 import { renderModuleSidebar, secondaryEntries } from '../../app/research_web/ui/module-navigation.mjs';
-import { cockpitMarketTab, marketTabs } from '../../app/research_web/ui/navigation-catalog.mjs';
-import { marketWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
+import { cockpitMarketTab, marketTabs, simulationTabs } from '../../app/research_web/ui/navigation-catalog.mjs';
+import { strategyWorkspaceModel } from '../../app/research_web/ui/shell-bridge.mjs';
 
 const rootDir = path.resolve(new URL('../../', import.meta.url).pathname);
 const readText = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
@@ -469,13 +473,22 @@ async function flushReact() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API methods with userAction guards', async () => {
+test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* API methods with userAction guards', async () => {
   assert.deepEqual(parseRoute('#/market?view=cockpit'), {
     page: 'market',
     sessionId: null,
     marketView: 'cockpit',
     marketBoardId: null,
   });
+  assert.equal(parseRoute('#/simulation').simulationView, 'macro');
+  assert.equal(parseRoute('#/simulation/journal').simulationView, 'journal');
+  assert.equal(parseRoute('#/simulation/etf').simulationView, 'etf');
+  assert.equal(parseRoute('#/simulation/etf-legacy').simulationView, 'etf-legacy');
+  assert.equal(parseRoute('#/simulation/etf-legacy').section, 'etf-paper');
+  assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=macro'), '#/simulation/macro');
+  assert.equal(legacyRouteTarget('#/market?view=cockpit'), '#/simulation/cockpit');
+  assert.equal(legacyRouteTarget('#/workbench/etf-paper'), '#/simulation/etf-legacy');
 
   const calls = [];
   const api = createAPI({
@@ -488,8 +501,13 @@ test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API me
 
   for (const methodName of [
     'pitCockpitOverview',
+    'pitCockpitPatterns',
     'pitCockpitFactors',
     'pitCockpitIndustries',
+    'pitCockpitVetoes',
+    'pitCockpitVetoCheck',
+    'pitCockpitEtfUniverse',
+    'pitCockpitEtfBacktest',
     'pitCockpitJournal',
     'pitCockpitCreateJournal',
     'pitCockpitUpdateJournal',
@@ -499,43 +517,61 @@ test('core.mjs parses #/market?view=cockpit and exposes all 7 pitCockpit* API me
   }
 
   await api.pitCockpitOverview('balanced');
+  await api.pitCockpitPatterns({ status: 'GREEN', q: 'breakout' });
   await api.pitCockpitFactors({ category: 'quality', audit_status: 'passed', q: 'roe', sort_by: 'oos_cagr', limit: 25 });
   await api.pitCockpitIndustries({ sort_by: 'ret_5d', limit: 31 });
+  await api.pitCockpitVetoes({ q: 'ST', reason: 'st_flag', limit: 50, offset: 10 });
+  await api.pitCockpitVetoCheck('600519.SH');
+  await api.pitCockpitEtfUniverse({ q: '510300', category: 'etf', limit: 100 });
+  await api.pitCockpitEtfBacktest({ holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }], rebalance_freq: 'quarterly', benchmark: '000300.SH', fee_bps: 5 });
   await api.pitCockpitJournal({ symbol: '600519.SH', limit: 20 });
   await api.pitCockpitCreateJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12' });
   await api.pitCockpitUpdateJournal('tdj_1', { stop_loss_price: 1450 });
   await api.pitCockpitDeleteJournal('tdj_1');
 
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 12);
   assert.equal(calls[0].url, '/api/research/pit-cockpit/overview?profile=balanced');
   assert.equal(calls[0].options.method, 'GET');
 
-  assert.match(calls[1].url, /^\/api\/research\/pit-cockpit\/factors\?/);
-  assert.match(calls[1].url, /category=quality/);
-  assert.match(calls[1].url, /audit_status=passed/);
-  assert.match(calls[1].url, /q=roe/);
-  assert.match(calls[1].url, /sort_by=oos_cagr/);
-  assert.match(calls[1].url, /limit=25/);
+  assert.equal(calls[1].url, '/api/research/pit-cockpit/patterns?status=GREEN&q=breakout');
 
-  assert.equal(calls[2].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
-  assert.equal(calls[3].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
+  assert.match(calls[2].url, /^\/api\/research\/pit-cockpit\/factors\?/);
+  assert.match(calls[2].url, /category=quality/);
+  assert.match(calls[2].url, /audit_status=passed/);
+  assert.match(calls[2].url, /q=roe/);
+  assert.match(calls[2].url, /sort_by=oos_cagr/);
+  assert.match(calls[2].url, /limit=25/);
 
-  assert.equal(calls[4].url, '/api/research/pit-cockpit/journal');
-  assert.equal(calls[4].options.method, 'POST');
-  assert.equal(calls[4].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[3].url, '/api/research/pit-cockpit/industries?sort_by=ret_5d&limit=31');
+  assert.equal(calls[4].url, '/api/research/pit-cockpit/vetoes?q=ST&reason=st_flag&limit=50&offset=10');
+  assert.equal(calls[5].url, '/api/research/pit-cockpit/veto-check?symbol=600519.SH');
+  assert.equal(calls[6].url, '/api/research/pit-cockpit/etf-universe?q=510300&category=etf&limit=100');
+  assert.equal(calls[7].url, '/api/research/pit-cockpit/etf-backtest');
+  assert.equal(calls[7].options.method, 'POST');
+  assert.equal(calls[8].url, '/api/research/pit-cockpit/journal?symbol=600519.SH&limit=20');
 
-  assert.equal(calls[5].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[5].options.method, 'PATCH');
-  assert.equal(calls[5].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[9].url, '/api/research/pit-cockpit/journal');
+  assert.equal(calls[9].options.method, 'POST');
+  assert.equal(calls[9].options.headers['X-Research-User-Action'], '?1');
 
-  assert.equal(calls[6].url, '/api/research/pit-cockpit/journal/tdj_1');
-  assert.equal(calls[6].options.method, 'DELETE');
-  assert.equal(calls[6].options.headers['X-Research-User-Action'], '?1');
+  assert.equal(calls[10].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[10].options.method, 'PATCH');
+  assert.equal(calls[10].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[11].url, '/api/research/pit-cockpit/journal/tdj_1');
+  assert.equal(calls[11].options.method, 'DELETE');
+  assert.equal(calls[11].options.headers['X-Research-User-Action'], '?1');
 });
 
-test('navigation-catalog.mjs and module-navigation.mjs place cockpit under simulation (6 items) and keep 3-item marketTabs intact', () => {
+test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 4 seats and keep 3-item marketTabs intact', () => {
   assert.equal(marketTabs.length, 3);
-  assert.deepEqual(cockpitMarketTab, ['cockpit', '投研指挥舱', '#/simulation/cockpit']);
+  assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
+  assert.deepEqual(simulationTabs, [
+    ['macro', '宏观与配置', '#/simulation/macro'],
+    ['cockpit', '框架与轮动', '#/simulation/cockpit'],
+    ['journal', '持仓与风控', '#/simulation/journal'],
+    ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+  ]);
 
   const regularEntries = secondaryEntries(parseRoute('#/market'));
   assert.equal(regularEntries.length, 3);
@@ -543,28 +579,53 @@ test('navigation-catalog.mjs and module-navigation.mjs place cockpit under simul
 
   const cockpitRoute = parseRoute('#/simulation/cockpit');
   const cockpitEntries = secondaryEntries(cockpitRoute);
-  assert.equal(cockpitEntries.length, 6);
+  assert.equal(cockpitEntries.length, 4);
   assert.deepEqual(
     cockpitEntries.filter((x) => x.active).map((x) => x.id),
     ['cockpit'],
   );
   const sidebarHtml = renderModuleSidebar({ route: cockpitRoute });
-  assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">投研指挥舱<\/a>/);
+  assert.match(sidebarHtml, /href="#\/simulation\/cockpit" aria-current="page">框架与轮动<\/a>/);
 });
 
-test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, factor/industry filters, and journal CRUD', async () => {
+test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal/etf loads, GS fallback, filters, veto check, backtest, and journal CRUD', async () => {
   assert.deepEqual(MARKET_COCKPIT_VIEW, {
     id: 'cockpit',
-    label: '投研指挥舱',
+    label: '框架与轮动',
     href: '#/simulation/cockpit',
   });
   assert.equal(MARKET_HUB_VIEWS.length, 3);
-  assert.equal(resolveHubView('cockpit'), 'cockpit');
+  assert.equal(resolveHubView('cockpit'), 'dashboard');
+  assert.equal(STRATEGY_HUB_VIEWS.length, 4);
+  assert.equal(resolveStrategyView('cockpit'), 'cockpit');
+  assert.equal(resolveStrategyView('journal'), 'journal');
+  assert.equal(resolveStrategyView('etf'), 'etf');
+  assert.equal(resolveStrategyView('unknown'), 'macro');
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/macro')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/cockpit')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/journal')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf')), true);
+  assert.equal(isStrategyHubRoute(parseRoute('#/simulation/etf-legacy')), false);
 
   const apiLog = [];
   let journalEntries = [];
   const api = {
-    async request() { return { data_success: true, rows: [] }; },
+    async request(url, { body } = {}) {
+      const m = String(url).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      const args = body?.arguments || {};
+      apiLog.push(['tool', tool, args.view]);
+      if (tool === 'get_quant_portfolios_signals' && args.view === 'style_latest') {
+        throw new Error('gsdatabase_not_configured');
+      }
+      if (tool === 'get_quant_portfolios_signals' && args.view === 'industry_etf_latest') {
+        return { data_success: true, rows: [{ etf_code: '512480.SH', industry: '半导体' }] };
+      }
+      if (tool === 'get_macro_allocation_signals') {
+        return { data_success: true, rows: [{ date: '2026-12-21', stage: 6, total: 0.5, china_cds: 35.1 }] };
+      }
+      return { data_success: true, rows: [] };
+    },
     async pitCockpitOverview(profile) {
       apiLog.push(['overview', profile]);
       return {
@@ -576,13 +637,33 @@ test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, f
         decay_monitor: { summary: { frameworks_total: 1, frameworks_green: 1, frameworks_yellow: 0, frameworks_red: 0, patterns_total: 0, patterns_green: 0, patterns_yellow: 0, patterns_red: 0 }, frameworks: [] },
       };
     },
+    async pitCockpitPatterns(filters) {
+      apiLog.push(['patterns', filters]);
+      return { available: true, total: 1, patterns: [{ pattern_id: 'pat_1', pattern_name: '均线突破', sample_count: 42, status: 'GREEN' }] };
+    },
     async pitCockpitFactors(filters) {
       apiLog.push(['factors', filters]);
       return { available: true, total: 1, categories: ['quality'], factors: [{ factor_id: 'fac_roe', factor_name: 'ROE', category: 'quality', quant_audit_status: 'passed', oos_icir: 1.8 }] };
     },
     async pitCockpitIndustries(params) {
       apiLog.push(['industries', params]);
-      return { available: true, total: 1, industries: [{ symbol: '801100.SI', name: '农林牧渔', trade_date: '2026-12-12', latest_close: 2500, ret_5d_pct: 1.2, ret_20d_pct: 3.4, ret_60d_pct: 6.5, max_dd_60d_pct: -4.1 }], alt_series: [] };
+      return { available: true, total: 1, industries: [{ symbol: '801100.SI', name: '农林牧渔', trade_date: '2026-12-12', latest_close: 2500, ret_5d_pct: 1.2, ret_20d_pct: 3.4, ret_60d_pct: 6.5, max_dd_60d_pct: -4.1 }], alt_series: [], divergences: [] };
+    },
+    async pitCockpitVetoes(params) {
+      apiLog.push(['vetoes', params]);
+      return { available: true, total: 1, reason_counts: { st_flag: 1 }, items: [{ symbol: '600608.SH', name: 'ST沪科', reasons: ['ST退市警示'] }], journal_overlap_symbols: [] };
+    },
+    async pitCockpitVetoCheck(symbol) {
+      apiLog.push(['veto_check', symbol]);
+      return { available: true, symbol, is_vetoed: false, veto_reasons: [], latest_close: 1500 };
+    },
+    async pitCockpitEtfUniverse(params) {
+      apiLog.push(['etf_universe', params]);
+      return { available: true, total: 2, items: [{ symbol: '510300.SH', name: '沪深300ETF', return_tier: 'nav_tr' }, { symbol: '511260.SH', name: '十年国债ETF', return_tier: 'nav_tr' }] };
+    },
+    async pitCockpitEtfBacktest(payload) {
+      apiLog.push(['etf_backtest', payload]);
+      return { available: true, effective_start_date: '2021-01-04', effective_end_date: '2026-12-21', metrics: { cagr_pct: 6.8, sharpe: 0.92, max_drawdown_pct: -11.4 }, curve: [], annual_returns: [], holding_contributions: [], stress_windows: [] };
     },
     async pitCockpitJournal() {
       apiLog.push(['journal_list']);
@@ -607,59 +688,131 @@ test('market-hub.mjs and shell-bridge.mjs handle cockpit load, profile switch, f
   };
 
   let renders = 0;
-  const adapter = createMarketHubAdapter({
+  let currentRoute = parseRoute('#/simulation/macro');
+  const openedAssets = [];
+  const navigated = [];
+  const adapter = createStrategyHubAdapter({
     api,
-    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
-    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    getState: () => ({ route: currentRoute }),
     render: () => { renders += 1; },
-    renderCalendar: () => '',
-    getToastController: () => ({ show() {} }),
-    safeLog: () => {},
-    dispatchHarnessOpen: () => {},
+    onOpenAsset: (sym) => openedAssets.push(sym),
+    onNavigate: (hash) => navigated.push(hash),
   });
 
-  await adapter.activate({ marketView: 'cockpit' });
-  assert.equal(adapter.state.loaded.cockpit, true);
-  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  // 1. Macro seat load + silent GS fallback
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.macro, true);
+  assert.equal(adapter.state.overview.profile, 'aggressive');
+  assert.equal(adapter.state.macroSixCycle.length, 1);
+  assert.deepEqual(adapter.state.gsStyleRotation, []);
+  assert.equal(adapter.state.error, '', 'unconfigured gs_rotation must fall back silently');
   assert.ok(renders >= 1);
 
-  await adapter.setCockpitProfile('balanced');
-  assert.equal(adapter.state.cockpitProfile, 'balanced');
-  assert.equal(adapter.state.cockpitOverview.profile, 'balanced');
+  // 2. Cockpit seat load (factors default to audit_status='passed')
+  currentRoute = parseRoute('#/simulation/cockpit');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.cockpit, true);
+  assert.equal(adapter.state.factorAudit, 'passed');
+  assert.equal(adapter.state.patterns.patterns.length, 1);
+  assert.equal(adapter.state.vetoes.total, 1);
+  assert.equal(adapter.state.gsIndustryEtfRotation.length, 1);
 
-  await adapter.filterCockpitFactors({ category: 'quality', q: 'roe', sort_by: 'factor_id' });
-  assert.equal(adapter.state.cockpitFactorCategory, 'quality');
-  assert.equal(adapter.state.cockpitFactorQuery, 'roe');
+  await adapter.setProfile('balanced');
+  assert.equal(adapter.state.profile, 'balanced');
+  assert.equal(adapter.state.overview.profile, 'balanced');
 
-  await adapter.sortCockpitIndustries('ret_5d');
-  assert.equal(adapter.state.cockpitIndustrySort, 'ret_5d');
+  await adapter.filterFactors({ category: 'quality', q: 'roe', sort_by: 'factor_id' });
+  assert.equal(adapter.state.factorCategory, 'quality');
+  assert.equal(adapter.state.factorQuery, 'roe');
 
-  await adapter.createCockpitJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12', stop_loss_price: 1450 });
-  assert.equal(adapter.state.cockpitJournal.entries.length, 1);
+  await adapter.sortIndustries('ret_5d');
+  assert.equal(adapter.state.industrySort, 'ret_5d');
 
-  await adapter.updateCockpitJournal('tdj_mock_1', { stop_loss_price: 1480 });
-  assert.equal(adapter.state.cockpitJournal.entries[0].stop_loss_price, 1480);
+  await adapter.filterVetoes({ q: 'ST', reason: 'st_flag', offset: 20 });
+  assert.equal(adapter.state.vetoQuery, 'ST');
+  assert.equal(adapter.state.vetoReason, 'st_flag');
+  assert.equal(adapter.state.vetoOffset, 20);
 
-  await adapter.deleteCockpitJournal('tdj_mock_1');
-  assert.equal(adapter.state.cockpitJournal.entries.length, 0);
+  // 3. Journal seat load + vetoCheck + CRUD
+  currentRoute = parseRoute('#/simulation/journal');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.journal, true);
 
-  const hubModel = adapter.buildModel({ marketView: 'cockpit' });
-  assert.equal(hubModel.activeView, 'cockpit');
-  assert.equal(typeof hubModel.onCockpitProfileChange, 'function');
-  assert.equal(typeof hubModel.onCockpitFilterFactors, 'function');
-  assert.equal(typeof hubModel.onCockpitSortIndustries, 'function');
-  assert.equal(typeof hubModel.onCockpitCreateJournal, 'function');
-  assert.equal(typeof hubModel.onCockpitUpdateJournal, 'function');
-  assert.equal(typeof hubModel.onCockpitDeleteJournal, 'function');
+  const vc = await adapter.vetoCheck('600519.SH');
+  assert.equal(vc.is_vetoed, false);
 
-  const bridgeModel = marketWorkspaceModel({
-    route: { page: 'market', marketView: 'cockpit' },
-    hubState: hubModel,
-    callbacks: { onRefresh: hubModel.onRefresh },
+  await adapter.createJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12', stop_loss_price: 1450 });
+  assert.equal(adapter.state.journal.entries.length, 1);
+
+  await adapter.updateJournal('tdj_mock_1', { stop_loss_price: 1480 });
+  assert.equal(adapter.state.journal.entries[0].stop_loss_price, 1480);
+
+  await adapter.deleteJournal('tdj_mock_1');
+  assert.equal(adapter.state.journal.entries.length, 0);
+
+  const macroSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/macro'), strategyHub: adapter });
+  assert.ok(macroSlots.strategyMacro);
+  assert.equal(macroSlots.strategyFrameworks, null);
+  assert.equal(macroSlots.strategyJournal, null);
+  assert.equal(macroSlots.strategyEtf, null);
+  macroSlots.strategyMacro.onOpenAsset('600519.SH');
+  assert.deepEqual(openedAssets, ['600519.SH']);
+
+  // Macro -> ETF Simulation handoff
+  macroSlots.strategyMacro.onSendToEtfSim({
+    name: 'PIT 当前配置',
+    holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }],
   });
-  assert.equal(bridgeModel.activeView, 'cockpit');
-  assert.equal(bridgeModel.cockpitProfile, 'balanced');
+  assert.deepEqual(navigated, ['#/simulation/etf']);
+  assert.equal(adapter.state.etfInitialDraft.name, 'PIT 当前配置');
+
+  // 4. ETF Simulation seat load + backtest
+  currentRoute = parseRoute('#/simulation/etf');
+  await adapter.activate(currentRoute);
+  assert.equal(adapter.state.loaded.etf, true);
+  assert.equal(adapter.state.etfUniverse.total, 2);
+
+  const etfSlots = strategyWorkspaceModel({ route: currentRoute, strategyHub: adapter });
+  assert.ok(etfSlots.strategyEtf);
+  assert.equal(etfSlots.strategyEtf.initialDraft.name, 'PIT 当前配置');
+  const btRes = await etfSlots.strategyEtf.onRunBacktest({
+    holdings: [{ symbol: '510300.SH', weight_pct: 60 }, { symbol: '511260.SH', weight_pct: 40 }],
+    rebalance_freq: 'quarterly',
+    benchmark: '000300.SH',
+    fee_bps: 5,
+  });
+  assert.equal(btRes.metrics.cagr_pct, 6.8);
+  assert.equal(adapter.state.etfResult.metrics.sharpe, 0.92);
+
+  const fwSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/cockpit'), strategyHub: adapter });
+  assert.equal(fwSlots.strategyMacro, null);
+  assert.ok(fwSlots.strategyFrameworks);
+  assert.equal(typeof fwSlots.strategyFrameworks.onFilterVetoes, 'function');
+
+  const journalSlots = strategyWorkspaceModel({ route: parseRoute('#/simulation/journal'), strategyHub: adapter });
+  assert.ok(journalSlots.strategyJournal);
+  assert.equal(typeof journalSlots.strategyJournal.onVetoCheck, 'function');
   adapter.cancel();
+});
+
+test('Settings legacy archive includes 4 retired strategy entries and Intel/MarketWorkspace decouple legacy links/cards', () => {
+  const settingsTsx = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  assert.ok(settingsTsx.includes('旧版策略与实验研究'));
+  assert.ok(settingsTsx.includes("href: '#/simulation/etf-legacy'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/strategies'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/events'"));
+  assert.ok(settingsTsx.includes("href: '#/simulation/scores'"));
+
+  const intelTsx = readText('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  assert.equal(intelTsx.includes('#/simulation/events'), false, 'IntelWorkspace must remove obsolete #/simulation/events link');
+
+  const marketTsx = readText('app/research_web/ui_frontend/src/MarketWorkspace.tsx');
+  assert.equal(marketTsx.includes('SixCycleCard'), false, 'MarketWorkspace must decouple SixCycleCard');
+  assert.equal(marketTsx.includes('ImpliedCycleCard'), false, 'MarketWorkspace must decouple ImpliedCycleCard');
+  assert.equal(marketTsx.includes('GoldTimingCard'), false, 'MarketWorkspace must decouple GoldTimingCard');
+  assert.equal(marketTsx.includes('MultiAssetWeightsCard'), false, 'MarketWorkspace must decouple MultiAssetWeightsCard');
+  assert.equal(marketTsx.includes('PitCockpitWorkspace'), false, 'MarketWorkspace must decouple PitCockpitWorkspace');
+  assert.ok(marketTsx.includes('#/simulation/macro'), 'MarketWorkspace dashboard tape must keep deep link to #/simulation/macro');
 });
 
 test('pit-cockpit.css and PitCockpitWorkspace.tsx enforce design tokens, zero status dots, and safety rules', () => {
@@ -945,7 +1098,7 @@ test('shell-dist PitCockpitWorkspace renders missing-lake state, all 4 panels, z
   }
 });
 
-test('market-hub setCockpitProfile ignores stale out-of-order responses when switching profiles rapidly', async () => {
+test('strategy-hub setProfile ignores stale out-of-order responses when switching profiles rapidly', async () => {
   let resolveBalanced;
   let resolveAggressive;
   let initial = true;
@@ -968,31 +1121,184 @@ test('market-hub setCockpitProfile ignores stale out-of-order responses when swi
       }
       return Promise.resolve({ available: true, profile });
     },
+    pitCockpitPatterns: async () => ({ available: true, total: 0, patterns: [] }),
     pitCockpitFactors: async () => ({ available: true, total: 0, categories: [], factors: [] }),
     pitCockpitIndustries: async () => ({ available: true, total: 0, industries: [], alt_series: [] }),
+    pitCockpitVetoes: async () => ({ available: true, total: 0, reason_counts: {}, items: [], journal_overlap_symbols: [] }),
     pitCockpitJournal: async () => ({ available: true, entries: [], stats: {} }),
   };
 
-  const adapter = createMarketHubAdapter({
+  const adapter = createStrategyHubAdapter({
     api,
-    calendarController: { state: {}, handleClick() {}, handleChange() {}, cancel() {} },
-    getState: () => ({ route: { page: 'market', marketView: 'cockpit' }, watchlists: [] }),
+    getState: () => ({ route: { page: 'simulation', simulationView: 'cockpit' } }),
     render() {},
-    renderCalendar: () => '',
-    getToastController: () => ({ show() {} }),
-    safeLog() {},
-    dispatchHarnessOpen() {},
   });
 
-  await adapter.activate({ marketView: 'cockpit' });
-  const pBalanced = adapter.setCockpitProfile('balanced');
-  const pAggressive = adapter.setCockpitProfile('aggressive');
+  await adapter.activate({ simulationView: 'cockpit' });
+  const pBalanced = adapter.setProfile('balanced');
+  const pAggressive = adapter.setProfile('aggressive');
   resolveAggressive();
   await pAggressive;
   resolveBalanced();
   await pBalanced;
 
-  assert.equal(adapter.state.cockpitProfile, 'aggressive');
-  assert.equal(adapter.state.cockpitOverview.profile, 'aggressive');
+  assert.equal(adapter.state.profile, 'aggressive');
+  assert.equal(adapter.state.overview.profile, 'aggressive');
   adapter.cancel();
+});
+
+test('StrategyEtfSimWorkspace DOM contract renders stress portfolio_max_dd_pct, formatted warnings, adj_qfq tier, and unavailable banner', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const dom = createMinimalDom();
+  const prevGlobals = {};
+  for (const key of [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'KeyboardEvent', 'MouseEvent', 'FocusEvent',
+    'requestAnimationFrame', 'cancelAnimationFrame',
+  ]) {
+    prevGlobals[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  }
+
+  const container = dom.document.createElement('div');
+  dom.document.body.appendChild(container);
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+  assert.equal(typeof shell.StrategyEtfSimWorkspace, 'function');
+
+  let handle = null;
+  try {
+    handle = shell.mountResearchShell(container, { marker: 'strategy-etf-test' });
+    await flushReact();
+    const runs = [];
+
+    const universe = {
+      available: true,
+      as_of_date: '2026-12-21',
+      total: 1755,
+      items: [
+        { symbol: '510300.SH', name: '沪深300ETF', category: 'core', earliest_date: '2012-05-28', return_tier: 'nav_tr', has_nav_tr: true, warnings: [] },
+        { symbol: '511260.SH', name: '十年国债ETF', category: 'bond', earliest_date: '2017-08-24', return_tier: 'adj_qfq', has_nav_tr: true, warnings: [] },
+        { symbol: '513100.SH', name: '纳指ETF', category: 'overseas', earliest_date: '2013-05-15', return_tier: 'raw_close', has_nav_tr: false, warnings: ['unadjusted_raw_price_only'] },
+        { symbol: 'CASH_CN', name: '现金货币（中债1Y收益）', category: 'cash', earliest_date: '2015-01-04', return_tier: 'cash_1y', has_nav_tr: true, warnings: [] },
+      ],
+    };
+
+    const result = {
+      available: true,
+      effective_start_date: '2017-08-24',
+      effective_end_date: '2026-12-18',
+      trading_days: 2261,
+      limiting_symbol: '511260.SH',
+      missing_dates_dropped: 3,
+      rebalance_freq: 'quarterly',
+      benchmark: '60_40_CN',
+      fee_bps: 5,
+      data_warnings: [
+        '513100.SH:unadjusted_raw_price_only',
+        'window_clamped_to_inception:511260.SH@2017-08-24',
+        'benchmark_60_40_fallback_to_000300',
+      ],
+      metrics: {
+        total_return_pct: 61.55,
+        cagr_pct: 5.28,
+        annualized_vol_pct: 7.51,
+        sharpe: 0.75,
+        calmar: 0.41,
+        max_drawdown_pct: -13.02,
+        max_dd_peak_date: '2026-01-29',
+        max_dd_trough_date: '2026-11-25',
+        max_dd_recovery_days: null,
+        benchmark_total_return_pct: 6.86,
+        benchmark_cagr_pct: 0.71,
+        benchmark_max_drawdown_pct: -45.6,
+        excess_return_pct: 54.69,
+        total_turnover_pct: 81.05,
+        total_fee_drag_pct: 0.08,
+      },
+      curve: [
+        { date: '2017-08-24', portfolio_nav: 1.0, benchmark_nav: 1.0, drawdown_pct: 0.0 },
+        { date: '2026-12-18', portfolio_nav: 1.6155, benchmark_nav: 1.0686, drawdown_pct: -4.2 },
+      ],
+      annual_returns: [
+        { year: '2025', portfolio_pct: 8.4, benchmark_pct: 4.1, excess_pct: 4.3 },
+      ],
+      holding_contributions: [
+        { symbol: '510300.SH', name: '沪深300ETF', weight_pct: 50, total_return_pct: 25.0, contribution_pct: 12.5, return_tier: 'nav_tr', warnings: [] },
+        { symbol: '511260.SH', name: '十年国债ETF', weight_pct: 50, total_return_pct: 18.0, contribution_pct: 9.0, return_tier: 'adj_qfq', warnings: [] },
+      ],
+      stress_windows: [
+        { window_id: '2015_crash', label: '2015 股灾去杠杆', start_date: '2015-06-12', end_date: '2016-01-28', status: 'unavailable_before_inception', limiting_symbol: '511260.SH', portfolio_return_pct: null, portfolio_max_dd_pct: null, benchmark_return_pct: null, excess_return_pct: null },
+        { window_id: '2018_bear', label: '2018 贸易战与去杠杆熊市', start_date: '2018-01-24', end_date: '2019-01-03', status: 'evaluated', limiting_symbol: null, portfolio_return_pct: -8.61, portfolio_max_dd_pct: -9.79, benchmark_return_pct: -32.46, excess_return_pct: 23.85 },
+        { window_id: '2020_covid', label: '2020 疫情流动性冲击', start_date: '2020-01-20', end_date: '2020-03-23', status: 'outside_selected_lookback', limiting_symbol: null, portfolio_return_pct: null, portfolio_max_dd_pct: null, benchmark_return_pct: null, excess_return_pct: null },
+      ],
+    };
+
+    handle.render({
+      children: h(shell.StrategyEtfSimWorkspace, {
+        loading: false,
+        running: false,
+        error: '',
+        universe,
+        result,
+        onRunBacktest: (payload) => { runs.push(payload); },
+      }),
+    });
+    await flushReact();
+
+    const text = container.textContent;
+    assert.match(text, /ETF 组合模拟/);
+    assert.match(text, /1755/);
+    assert.match(text, /复权总回报/);
+    assert.match(text, /-9\.79%/, 'stress window portfolio_max_dd_pct must render');
+    assert.match(text, /早于起始日（受限于 511260\.SH）/);
+    assert.match(text, /超出当前回测窗口/);
+    assert.match(text, /513100\.SH：仅使用原始未复权收盘价/);
+    assert.match(text, /回测起点受限于 511260\.SH 上市日（已对齐至 2017-08-24）/);
+    assert.match(text, /股债 60\/40 基准数据不足，已回退为沪深300/);
+    assert.equal(container.querySelectorAll('.tiny-dot, .status-dot, .pulse-dot').length, 0);
+
+    // Click run button and verify strict payload shape
+    const runBtn = container.querySelector('[data-etf-sim-run]');
+    assert.ok(runBtn);
+    runBtn.click();
+    await flushReact();
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].lookback, '5Y');
+    assert.equal(runs[0].rebalance_freq, 'quarterly');
+    assert.equal(runs[0].benchmark, '000300.SH');
+    assert.equal(runs[0].fee_bps, 5);
+
+    // Render available=false backtest response and verify explicit warning banner
+    handle.render({
+      children: h(shell.StrategyEtfSimWorkspace, {
+        loading: false,
+        running: false,
+        error: '',
+        universe,
+        result: {
+          available: false,
+          reason: 'insufficient_holding_data',
+          missing_symbols: ['599999.SH'],
+          data_warnings: ['599999.SH:missing_bars'],
+        },
+      }),
+    });
+    await flushReact();
+    assert.match(container.textContent, /本次组合回测未能生成结果/);
+    assert.match(container.textContent, /599999\.SH：缺少历史日线数据/);
+  } finally {
+    handle?.dispose();
+    for (const [key, desc] of Object.entries(prevGlobals)) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  }
 });
