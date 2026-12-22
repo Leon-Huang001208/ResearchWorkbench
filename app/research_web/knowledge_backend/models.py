@@ -214,3 +214,13 @@ class Scan(StrictModel):
 class Intake(StrictModel):
     mode: Literal["inventory", "register"]
     paths: list[str] = Field(min_length=1, max_length=128)
+
+
+class ParseText(StrictModel):
+    mode: Literal["parse"]
+    source_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    path: str = Field(min_length=1, max_length=1024)
+    version: int = Field(ge=1)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    offset: int = Field(default=0, ge=0, le=8388608)
+    limit: int = Field(default=20, ge=1, le=50)
