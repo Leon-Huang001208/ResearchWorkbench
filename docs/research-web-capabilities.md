@@ -4,6 +4,12 @@
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
 
+## 自动化组合条件与修订
+
+内部 `admit_when_ready` 接收启用计划及版本、预定和截止时刻、必需条件名和 Host 绑定的同步检查函数。每次调用均用同一 UTC 截面检查同一主体与目标范围。缺少必要项时等待，拒绝优先，只有全部就绪才按版本提交。单项复用原请求键，多项按条件名排序后组合。
+
+旧运行未结束时，新修订返回 `pending/run_active`，不写跳过记录。Host 需在截止前重新检查，届时只评估最新可见版本，不保证逐版补跑。已落库的同版请求复用运行。条件函数未注册为日程入口，接入时须替换该计划的普通到点执行路径，避免双触发。查询取消直接传播，执行中撤权终止另由执行方负责。
+
 ## 历史业绩点评
 
 `earnings-comment` 的历史核验需要保留财报修订、原始知识版本和各自的时间证据。相同股票与报告期不足以确定当时使用的资料。重开时先复核当前权限，再核对[原报告输入](research-web-history-replay.md)。未留版本的旧记录只能按已有证据解释。
