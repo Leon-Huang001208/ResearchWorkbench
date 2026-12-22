@@ -860,6 +860,8 @@ def test_failed_cleanup_does_not_delete_an_occupied_or_replaced_root(tmp_path, g
         "junit-removed",
         "junit-during-write",
         "double-io",
+        "after-replace",
+        "before-result",
         "resume",
     ],
 )
@@ -887,10 +889,12 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
             if path == result:
                 if guard == "junit-during-write":
                     (receipt.parent / "fixture.xml").unlink()
-                if guard == "result":
+                if guard in {"result", "after-replace"}:
                     save(path, record)
                 raise OSError(errno.EIO, "simulated result failure")
-            if guard == "double-io" and record["status"] == "failed":
+            if (guard in {"double-io", "after-replace"} and "resultWriteError" in record) or (
+                guard == "before-result" and record["status"] == "failed"
+            ):
                 raise OSError(errno.EIO, "simulated lease failure")
             save(path, record)
 
@@ -910,9 +914,10 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
                 retention, "_usage_bytes", lambda root: retention.MAX_ACTIVE_ROOT_BYTES + 1
             )
             patch.setattr(retention, "_save", fail_result)
+            lease_error = guard in {"double-io", "after-replace", "before-result"}
             with pytest.raises(
-                OSError if guard == "double-io" else RetentionError,
-                match="simulated lease failure" if guard == "double-io" else "result_write_failed",
+                OSError if lease_error else RetentionError,
+                match="simulated lease failure" if lease_error else "result_write_failed",
             ):
                 retention.run_batch(
                     parent,
@@ -935,6 +940,18 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
     def recover():
         return retention.recover_interrupted(receipt, parent=parent, **identity)
 
+    if guard == "after-replace":
+        record = product_retire_root(
+            receipt,
+            receipt.parent / "fixture.xml",
+            receipt.parent / "fixture.stdout",
+            receipt.parent / "fixture.stderr",
+            result,
+        )
+        assert record["status"] == "retired" and record["outcome"] == "failed"
+        assert record["failure"]["exitCode"] == 0
+        assert record["failure"]["reason"] == "active_root_budget_during_test"
+        return
     if guard == "lock":
         with (
             retention._task_lock(parent, identity["task_id"]),

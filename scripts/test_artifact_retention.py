@@ -837,6 +837,16 @@ def run_batch(
         if owner != initial or _load(receipt) != initial or initial["root"] != str(root):
             raise RetentionError("runner_identity_changed")
         _owner(owner, root)
+        # A zero exit does not override a capacity stop. Commit the failure before
+        # a result can become visible, even if its directory fsync later fails.
+        reason = stop_reason or ("pytest_failed" if exit_code != 0 else None)
+        if reason is not None:
+            owner.update(outcome="failed", failureReason=reason, actualExitCode=exit_code)
+            if stop_reason == "source_changed_during_test":
+                owner["sourceDrifted"] = True
+            if keep_failed:
+                owner["keepFailedReason"] = keep_failed.strip()
+            _phase(receipt, owner, "retained" if keep_failed else "failed")
         try:
             _save(files["result"], result)
         except OSError as error:
@@ -845,7 +855,7 @@ def run_batch(
                 junitMissing=junit_digest == "absent",
                 outcome="failed",
                 actualExitCode=exit_code,
-                failureReason=stop_reason or "result_write_failed",
+                failureReason=reason or "result_write_failed",
                 resultWriteError=error.errno,
                 waitedWorker={
                     "pid": process.pid,
@@ -862,18 +872,8 @@ def run_batch(
             # A directory fsync can fail after replace. Preserve that result for retire.
             _phase(receipt, owner, "retained" if keep_failed else "failed")
             raise RetentionError("result_write_failed") from error
-    if stop_reason is not None or exit_code != 0:
-        reason = stop_reason or "pytest_failed"
-        owner["outcome"] = "failed"
-        owner["failureReason"] = reason
-        owner["actualExitCode"] = exit_code
-        if stop_reason == "source_changed_during_test":
-            owner["sourceDrifted"] = True
-        if keep_failed:
-            owner["keepFailedReason"] = keep_failed.strip()
-            _phase(receipt, owner, "retained")
-        else:
-            _phase(receipt, owner, "failed")
+    if reason is not None:
+        if not keep_failed:
             retire_root(receipt, files["junit"], files["stdout"], files["stderr"], files["result"])
         raise RetentionError(reason)
     return retire_root(
