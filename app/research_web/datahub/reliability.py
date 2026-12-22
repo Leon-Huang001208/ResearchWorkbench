@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from threading import RLock
 from typing import TypeVar
 
 from core.observability import get_logger
@@ -48,36 +49,87 @@ class CircuitBreaker:
         self.clock, self.threshold, self.cooldown = clock, threshold, cooldown
         self._states: dict[tuple[str, str, str], dict] = {}
 
-    def available(self, key: tuple[str, str, str]) -> bool:
-        state = self._states.get(key)
-        return state is None or self.clock() >= state["open_until"]
+        self._lock = RLock()
+        self._epochs: dict[tuple[str, str, str], object] = {}
 
-    def record(self, key: tuple[str, str, str], *, accepted: bool, code: str | None):
-        if key not in self._states and len(self._states) >= HEALTH_LIMIT:
-            oldest = min(self._states, key=lambda item: self._states[item]["checked_at"])
-            del self._states[oldest]
-        state = self._states.setdefault(key, {"failures": 0, "open_until": 0.0})
-        state["checked_at"] = self.clock()
-        state["last_failure_code"] = code if code in TRANSIENT_CODES else None
-        if accepted:
-            state.update(failures=0, open_until=0.0)
-        elif code in TRANSIENT_HEALTH_CODES:
-            state["failures"] += 1
-            if state["failures"] >= self.threshold:
-                state["open_until"] = self.clock() + self.cooldown
-                log.warning("datahub_circuit_opened", source=key[0], capability=key[1])
+    def available(self, key: tuple[str, str, str]) -> bool:
+        with self._lock:
+            state = self._states.get(key)
+            return state is None or (not state["probing"] and self.clock() >= state["open_until"])
+
+    def begin(self, key: tuple[str, str, str]) -> object:
+        """Claim a single half-open attempt. Selection alone never reserves capacity."""
+        with self._lock:
+            if not self.available(key):
+                raise ProviderError("provider_busy")
+            if key not in self._states:
+                if len(self._states) >= HEALTH_LIMIT:
+                    idle = (
+                        k
+                        for k, s in self._states.items()
+                        if not s["probing"] and not s["open_until"]
+                    )
+                    oldest = min(idle, key=lambda k: self._states[k]["checked_at"], default=None)
+                    if oldest is None:
+                        # A full table of suspended endpoints must not block unrelated sources.
+                        # Untracked results cannot update or recover any existing endpoint.
+                        return object()
+                    del self._states[oldest], self._epochs[oldest]
+                self._states[key] = {
+                    "failures": 0,
+                    "open_until": 0.0,
+                    "probing": False,
+                    "checked_at": self.clock(),
+                    "last_failure_code": None,
+                }
+                self._epochs[key] = object()
+            state = self._states[key]
+            if state["open_until"]:
+                state["probing"] = True
+            return self._epochs[key]
+
+    def record(
+        self,
+        key: tuple[str, str, str],
+        *,
+        accepted: bool,
+        code: str | None,
+        epoch: object | None = None,
+    ):
+        with self._lock:
+            if epoch is None:
+                epoch = self.begin(key)
+            if self._epochs.get(key) is not epoch:
+                return  # A completion from before the circuit opened cannot restore service.
+            state = self._states[key]
+            state["checked_at"] = self.clock()
+            probe = state["probing"]
+            state["probing"] = False
+            if accepted:
+                state.update(failures=0, open_until=0.0, last_failure_code=None)
+                if probe:
+                    log.info("datahub_circuit_recovered", source=key[0], capability=key[1])
+            elif probe or code in TRANSIENT_HEALTH_CODES:
+                if code in TRANSIENT_CODES:
+                    state["last_failure_code"] = code
+                state["failures"] += 1
+                if state["failures"] >= self.threshold:
+                    state["open_until"] = self.clock() + self.cooldown
+                    self._epochs[key] = object()
+                    log.warning("datahub_circuit_opened", source=key[0], capability=key[1])
 
     def snapshot(self) -> list[dict]:
-        return [
-            {
-                "source": key[0],
-                "capability": key[1],
-                "configuration_digest": key[2],
-                **state,
-                "available": self.available(key),
-            }
-            for key, state in self._states.items()
-        ]
+        with self._lock:
+            return [
+                dict(
+                    source=key[0],
+                    capability=key[1],
+                    configuration_digest=key[2],
+                    **state,
+                    available=self.available(key),
+                )
+                for key, state in self._states.items()
+            ]
 
 
 def failure_code(result: Result) -> str | None:

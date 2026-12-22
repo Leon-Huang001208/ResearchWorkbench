@@ -230,6 +230,45 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HealthTests(unittest.TestCase):
+    def test_late_completion_cannot_recover_open_circuit_or_steal_probe(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+
+        now = [0.0]
+        health = CircuitBreaker(clock=lambda: now[0], threshold=1, cooldown=10)
+        key = ("fixture", "financials", "config")
+        late = health.begin(key)
+        health.record(key, accepted=False, code="provider_timeout", epoch=health.begin(key))
+        now[0] = 11
+        probe = health.begin(key)
+        health.record(key, accepted=True, code=None, epoch=late)
+        self.assertFalse(health.available(key))
+        with self.assertRaisesRegex(ProviderError, "provider_busy"):
+            health.begin(key)
+        health.record(key, accepted=False, code=None, epoch=probe)
+        self.assertFalse(health.available(key))
+        now[0] = 22
+        health.record(key, accepted=True, code=None, epoch=health.begin(key))
+        self.assertTrue(health.available(key))
+        self.assertFalse(health.snapshot()[0]["probing"])
+
+    def test_full_table_preserves_active_probe_and_allows_other_capabilities(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+
+        now = [0.0]
+        health = CircuitBreaker(clock=lambda: now[0], threshold=1, cooldown=10)
+        key = ("fixture", "financials", "config")
+        other = ("fixture", "market_bars", "config")
+        with patch("app.research_web.datahub.reliability.HEALTH_LIMIT", 1):
+            health.record(key, accepted=False, code="provider_timeout")
+            now[0] = 11
+            probe = health.begin(key)
+            health.record(other, accepted=True, code=None, epoch=health.begin(other))
+            self.assertFalse(health.available(key))
+            self.assertEqual(len(health.snapshot()), 1)
+            health.record(key, accepted=True, code=None, epoch=probe)
+            health.record(other, accepted=False, code="provider_timeout")
+            self.assertFalse(health.available(other))
+
     def test_circuit_is_configuration_scoped_and_recovers_after_cooldown(self):
         from app.research_web.datahub.reliability import CircuitBreaker
 
@@ -304,6 +343,204 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.hub.close()
+
+    async def test_probe_rejects_partial_missing_and_changed_configuration(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+        from app.research_web.store import StoreError
+
+        now = [0.0]
+        health = self.hub.runtime_health = CircuitBreaker(
+            clock=lambda: now[0], threshold=1, cooldown=10
+        )
+        key = ("tinysoft", "financials", "a" * 64)
+        health.record(key, accepted=False, code="provider_timeout")
+        query = BusinessQuery(capability="financials", source="tinysoft", refresh=True)
+        initial = self.hub._authorize_query(self.sid, query)
+        rows = [{"metric": 1}]
+        for result in (
+            Result(status="partial", rows=rows),
+            Result(status="complete", rows=rows, missing=["field"]),
+        ):
+            now[0] += 11
+            with patch("app.research_web.datahub.providers.fetch", return_value=result):
+                await self.hub._execute_business(self.sid, result.status, query, initial)
+            self.assertFalse(health.available(key))
+
+        async def changed(*args, **kwargs):
+            self.hub.source_configuration_digest = lambda _: "b" * 64
+            return Result(status="complete", rows=rows)
+
+        now[0] += 11
+        with (
+            patch("app.research_web.datahub.providers.fetch", changed),
+            self.assertRaises(StoreError) as error,
+        ):
+            await self.hub._execute_business(self.sid, "changed", query, initial)
+        self.assertEqual(error.exception.code, "data_source_authorization_changed")
+        self.assertFalse(health.available(key))
+        self.assertTrue(health.available(("tinysoft", "financials", "b" * 64)))
+
+    async def test_recovery_allows_one_probe_and_requires_complete_rows(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+
+        now = [0.0]
+        health = self.hub.runtime_health = CircuitBreaker(
+            clock=lambda: now[0], threshold=1, cooldown=10
+        )
+        key = ("tinysoft", "market_bars", "a" * 64)
+        health.record(key, accepted=False, code="provider_timeout")
+        now[0] = 11
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def fetch(query, **_kwargs):
+            calls.append(query.source)
+            if len(calls) == 1:
+                entered.set()
+                await release.wait()
+                return Result(status="empty")
+            return Result(status="complete", rows=[{"date": "2026-01-02", "close": 1}])
+
+        def request(call_id, asset):
+            query = BusinessQuery(
+                capability="market_bars",
+                refresh=True,
+                parameters={
+                    "asset": asset,
+                    "asset_type": "stock",
+                    "frequency": "1d",
+                    "adjustment": "none",
+                },
+            )
+            return self.hub.query(self.sid, call_id, query)
+
+        with patch("app.research_web.datahub.providers.fetch", fetch):
+            first = asyncio.create_task(request("trial", "000001.SZ"))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                other = await request("concurrent", "000002.SZ")
+            finally:
+                release.set()
+                await first
+            self.assertEqual(other["provider"], "wind")
+            self.assertFalse(health.available(key))
+            now[0] = 22
+            recovered = await request("recovered", "000003.SZ")
+            self.assertEqual(recovered["provider"], "tinysoft")
+            self.assertEqual(calls, ["tinysoft", "wind", "tinysoft"])
+            self.assertTrue(health.available(key))
+            self.assertEqual(
+                next(s for s in health.snapshot() if s["source"] == "tinysoft")["failures"], 0
+            )
+
+    def _expired_probe(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+
+        now = [0.0]
+        health = self.hub.runtime_health = CircuitBreaker(
+            clock=lambda: now[0], threshold=1, cooldown=10
+        )
+        key = ("tinysoft", "financials", "a" * 64)
+        health.record(key, accepted=False, code="provider_timeout")
+        now[0] = 11
+        query = BusinessQuery(capability="financials", source="tinysoft", refresh=True)
+        return health, key, query, self.hub._authorize_query(self.sid, query)
+
+    async def test_probe_cannot_swallow_cancellation(self):
+        health, key, query, initial = self._expired_probe()
+        entered = asyncio.Event()
+
+        async def fetch(*args, **kwargs):
+            entered.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                return Result(status="complete", rows=[{"metric": 1}])
+
+        with patch("app.research_web.datahub.providers.fetch", fetch):
+            task = asyncio.create_task(
+                self.hub._execute_business(self.sid, "cancel", query, initial)
+            )
+            await asyncio.wait_for(entered.wait(), 2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertFalse(health.available(key))
+
+    async def test_probe_rejects_late_complete_result(self):
+        health, key, query, initial = self._expired_probe()
+        self.hub.query_deadlines[self.sid, "late"] = 101.0
+        with patch("app.research_web.datahub.time") as clock:
+            clock.monotonic.return_value = 100.0
+
+            async def fetch(*args, **kwargs):
+                clock.monotonic.return_value = 102.0
+                return Result(status="complete", rows=[{"metric": 1}])
+
+            with patch("app.research_web.datahub.providers.fetch", fetch):
+                result, _ = await self.hub._execute_business(self.sid, "late", query, initial)
+        self.assertEqual(result.status, "failed")
+        self.assertFalse(health.available(key))
+        self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
+
+    async def test_gap_cancellation_inherits_parent_deadline(self):
+        query = BusinessQuery(capability="financials", source="tinysoft")
+        self.hub.query_deadlines[self.sid, "parent"] = 101.0
+        with patch("app.research_web.datahub.time") as clock:
+            clock.monotonic.return_value = 100.0
+
+            async def fetch(*args, **kwargs):
+                clock.monotonic.return_value = 102.0
+                raise asyncio.CancelledError
+
+            with (
+                patch("app.research_web.datahub.providers.fetch", fetch),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                await self.hub._stitch_local_gaps(
+                    self.sid,
+                    "parent",
+                    query,
+                    Result(status="partial"),
+                    (("2025-01-02", "2025-01-03"),),
+                )
+        state = self.hub.runtime_health.snapshot()[0]
+        self.assertEqual(state["last_failure_code"], "deadline")
+        self.assertEqual(state["failures"], 1)
+
+    async def test_raised_timeout_and_cancelled_probe_keep_fixed_source_paused(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+        from app.research_web.store import StoreError
+
+        now = [0.0]
+        health = self.hub.runtime_health = CircuitBreaker(
+            clock=lambda: now[0], threshold=1, cooldown=10
+        )
+        key = ("tinysoft", "financials", "a" * 64)
+        query = BusinessQuery(capability="financials", source="tinysoft", refresh=True)
+        calls = []
+
+        async def fetch(request, **_kwargs):
+            calls.append(request.source)
+            if len(calls) == 1:
+                raise ProviderError("provider_timeout")
+            raise asyncio.CancelledError
+
+        with patch("app.research_web.datahub.providers.fetch", fetch):
+            first = await self.hub.query(self.sid, "timeout", query)
+            self.assertEqual(first["status"], "failed")
+            self.assertFalse(health.available(key))
+            with self.assertRaises(StoreError) as blocked:
+                await self.hub.query(self.sid, "blocked", query)
+            self.assertEqual(blocked.exception.code, "data_capability_unavailable")
+            now[0] = 11
+            initial = self.hub._authorize_query(self.sid, query)
+            with self.assertRaises(asyncio.CancelledError):
+                await self.hub._execute_business(self.sid, "cancel-trial", query, initial)
+            self.assertFalse(health.available(key))
+            now[0] = 22
+            self.assertTrue(health.available(key))
+            self.assertEqual(calls, ["tinysoft", "tinysoft"])
 
     async def test_foreground_deadline_returns_while_storage_keeps_real_capacity(self):
         import threading

@@ -784,6 +784,7 @@ def test_datahub_precedence_authorization_and_snapshot_publish(
         _configuration: str | None = None,
         *,
         business_query: Any = None,
+        deadline: float | None = None,
     ) -> Result:
         live_calls.append(getattr(query_obj, "source", "auto"))
         return Result(
@@ -1547,6 +1548,7 @@ def test_gate_repairs_storage_read_digest_ordering_frequency_and_ext_dataset(
         _configuration: str | None = None,
         *,
         business_query: Any = None,
+        deadline: float | None = None,
     ) -> Result:
         live_calls.append(getattr(query_obj, "source", "auto"))
         return Result(
