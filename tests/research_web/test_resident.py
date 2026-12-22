@@ -111,6 +111,135 @@ def _resident_for_real_service(service):
         client.close()
 
 
+@pytest.fixture
+def preview_reports(cold_service):
+    catalog = cold_service.report_workflows.catalog
+    with catalog._exclusive():
+        catalog.data["workflows"]["weekly"] = {"draft_manifest": {"workflow_id": "weekly"}}
+        for status, claimed_at in (("dispatched", None), ("awaiting_review", 1.0)):
+            catalog.data["runs"][status] = {
+                "id": status,
+                "workflow_id": "weekly",
+                "execution_mode": "external_harness",
+                "status": status,
+                "session_id": None,
+                "claimed_at": claimed_at,
+            }
+        catalog._save()
+    return cold_service
+
+
+def test_preview_report_waits_preserve_resident_activity(preview_reports, monkeypatch):
+    from app.research_web.main import _preview_report_activity
+
+    monkeypatch.setenv("RWB_DEV_PREVIEW", "1")
+    monkeypatch.setenv("RWB_DEV_PREVIEW_WEB_PORT", "18088")
+    index = preview_reports.report_workflows.catalog.index
+    before = index.read_bytes()
+    expected = {
+        "schema": "preview-report-activity-v1",
+        "state": "waiting",
+        "runtime_tasks": False,
+        "executing_runs": False,
+        "persistent_waits": True,
+    }
+    assert _preview_report_activity(preview_reports, True) == expected
+    payload = _resident_for_real_service(preview_reports)
+    assert payload["active"] is True
+    assert payload["activity_witness"]["checks"]["reports"] is True
+    assert payload["report_activity_witness"] == expected
+    assert index.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["queued", "preparing_data", "running", "blocked_approval", "validating", "needs_attention"],
+)
+def test_preview_waits_never_mask_executing_runs(preview_reports, status):
+    from app.research_web.main import _preview_report_activity
+
+    catalog = preview_reports.report_workflows.catalog
+    with catalog._exclusive():
+        catalog.data["runs"]["live"] = {"id": "live", "workflow_id": "weekly", "status": status}
+        catalog._save()
+    observed = _preview_report_activity(preview_reports, True)
+    assert observed["state"] == "busy"
+    assert observed["persistent_waits"] is True
+    assert observed["executing_runs"] is True
+
+
+def test_preview_waits_never_mask_tasks(preview_reports):
+    from app.research_web.main import _preview_report_activity
+
+    runtime = preview_reports.report_workflows.runtime
+    for registry in (runtime.tasks, runtime.cancellations, preview_reports.report_studio.tasks):
+        registry["live"] = object()
+        try:
+            observed = _preview_report_activity(preview_reports, True)
+            assert observed["state"] == "busy"
+            assert observed["runtime_tasks"] is True
+        finally:
+            registry.pop("live")
+
+
+def test_preview_incomplete_evidence_remains_unknown(preview_reports, monkeypatch):
+    from app.research_web.main import _preview_report_activity
+
+    catalog = preview_reports.report_workflows.catalog
+    runtime = preview_reports.report_workflows.runtime
+    for lock in (runtime.lock, preview_reports.report_studio.lock):
+        with monkeypatch.context() as patch:
+            patch.setattr(lock, "locked", lambda: True)
+            assert _preview_report_activity(preview_reports, True)["state"] == "busy"
+            patch.setattr(lock, "locked", lambda: None)
+            assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+    for reports in (None, False, 1):
+        assert _preview_report_activity(preview_reports, reports)["state"] == "unknown"
+    with monkeypatch.context() as patch:
+        patch.delattr(preview_reports.report_workflows.runtime, "tasks")
+        assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+    with monkeypatch.context() as patch:
+        patch.setitem(catalog.data["runs"]["dispatched"], "status", "running")
+        assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+    for changes in (
+        {"claimed_at": 1.0},
+        {"session_id": "live"},
+        {"execution_mode": "native"},
+        {"status": "future_state"},
+        {"id": "other"},
+    ):
+        with catalog._exclusive():
+            row = catalog.data["runs"]["dispatched"]
+            before = row.copy()
+            row.update(changes)
+            catalog._save()
+        assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+        with catalog._exclusive():
+            catalog.data["runs"]["dispatched"] = before
+            catalog._save()
+    with catalog._exclusive():
+        del catalog.data["runs"]["dispatched"]["claimed_at"]
+        catalog._save()
+    assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+    monkeypatch.setattr(catalog, "index", catalog.index.with_name("missing.json"))
+    assert _preview_report_activity(preview_reports, True)["state"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("flag", "port"), [(None, None), (None, "18088"), ("1", None), ("1", "8088"), ("1", "18089")]
+)
+def test_resident_without_preview_signal_still_busy(preview_reports, monkeypatch, flag, port):
+    for key, value in (("RWB_DEV_PREVIEW", flag), ("RWB_DEV_PREVIEW_WEB_PORT", port)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    payload = _resident_for_real_service(preview_reports)
+    assert "report_activity_witness" not in payload
+    assert payload["active"] is True
+    assert payload["activity_witness"]["checks"]["reports"] is True
+
+
 def test_real_cold_host_source_state_exists_before_first_source_call(cold_service):
     requests = cold_service.source_requests
     cancelled = cold_service.source_cancellations

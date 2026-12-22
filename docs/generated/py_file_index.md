@@ -11413,6 +11413,8 @@ Classes:
 
 Functions:
 - `_service_only_route_allowed`
+- `_preview_report_activity`
+  - Supplemental report-only snapshot. Never a restart or release permit.
 - `create_app`
 
 

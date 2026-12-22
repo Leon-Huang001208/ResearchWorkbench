@@ -346,6 +346,114 @@ def _service_only_route_allowed(method: str, path: str) -> bool:
     )
 
 
+_TERMINAL_REPORTS = {
+    "completed",
+    "cancelled",
+    "failed",
+    "blocked_data",
+    "delivery_incomplete",
+    "quality_incomplete",
+    "skipped_overlap",
+}
+
+
+def _preview_report_activity(research, reports):
+    """Supplemental report-only snapshot. Never a restart or release permit."""
+    result = {
+        "schema": "preview-report-activity-v1",
+        "runtime_tasks": None,
+        "executing_runs": None,
+        "persistent_waits": None,
+        "state": "unknown",
+    }
+    try:
+        manager = research.report_workflows
+        runtime, studio = manager.runtime, research.report_studio
+        catalog = manager.catalog
+        if runtime.catalog is not catalog or type(reports) is not bool:
+            raise ValueError("report_observation_unknown")
+        # Even a task awaiting cleanup blocks the preview. Never infer idle
+        # from an absent registry or from the persistent run status alone.
+        registries = (runtime.tasks, runtime.cancellations, studio.tasks)
+        if not all(isinstance(items, dict) for items in registries):
+            raise ValueError("report_registry_unknown")
+        locks = (runtime.lock.locked(), studio.lock.locked())
+        if not all(type(locked) is bool for locked in locks):
+            raise ValueError("report_lock_unknown")
+        busy = any(registries) or any(locks)
+        result["runtime_tasks"] = busy
+        if busy:
+            return {**result, "state": "busy"}
+
+        # Observe the persisted snapshot without reloading or mutating the catalog.
+        info = catalog.index.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024 * 1024:
+            raise ValueError("report_catalog_unsafe")
+        with catalog.index.open("rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                raise ValueError("report_catalog_changed")
+            raw = stream.read(info.st_size + 1)
+        disk = json.loads(raw.decode("utf-8"))
+        if (
+            len(raw) != info.st_size
+            or not os.path.samestat(info, catalog.index.lstat())
+            or type(disk.get("schema_version")) is not int
+            or disk["schema_version"] != 1
+            or not isinstance(disk["workflows"], dict)
+            or not isinstance(disk["runs"], dict)
+            or disk != catalog.data
+        ):
+            raise ValueError("report_catalog_unknown")
+        executing = waiting = False
+        for key, row in disk["runs"].items():
+            workflow = row["workflow_id"]
+            if (
+                not key
+                or row["id"] != key
+                or not workflow
+                or disk["workflows"][workflow]["draft_manifest"]["workflow_id"] != workflow
+            ):
+                raise ValueError("report_identity_unknown")
+            status = row["status"]
+            if status in _TERMINAL_REPORTS:
+                continue
+            if status in {
+                "queued",
+                "preparing_data",
+                "running",
+                "blocked_approval",
+                "validating",
+                "needs_attention",
+            }:
+                executing = True
+            elif (
+                row.get("execution_mode") == "external_harness"
+                and status in {"dispatched", "awaiting_review"}
+                and row["session_id"] is None
+                and (
+                    row["claimed_at"] is None
+                    or (
+                        status == "awaiting_review"
+                        and type(row["claimed_at"]) in (int, float)
+                        and 0 < row["claimed_at"] < float("inf")
+                    )
+                )
+            ):
+                waiting = True
+            else:
+                raise ValueError("report_state_unknown")
+        if reports is not (executing or waiting):
+            raise ValueError("report_observation_conflict")
+        result.update(
+            executing_runs=executing,
+            persistent_waits=waiting,
+            state="busy" if executing else "waiting" if waiting else "idle",
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostic failures never alter resident activity
+        log.warning("preview_report_activity_unknown", error_type=type(exc).__name__)
+    return result
+
+
 def create_app(service: ResearchService | None = None) -> FastAPI:
     # Operator opt-in for one authenticated Tailscale Serve HTTPS origin only.
     # Never derive trust from Host, X-Forwarded-Host, or a wildcard suffix.
@@ -825,19 +933,10 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 if report_runtime is None or report_catalog is None:
                     raise ValueError("report_activity_unknown")
                 report_runs = report_catalog.data["runs"]
-                terminal_reports = {
-                    "completed",
-                    "cancelled",
-                    "failed",
-                    "blocked_data",
-                    "delivery_incomplete",
-                    "quality_incomplete",
-                    "skipped_overlap",
-                }
                 return (
                     not isinstance(report_runs, dict)
                     or any(
-                        not isinstance(row, dict) or row.get("status") not in terminal_reports
+                        not isinstance(row, dict) or row.get("status") not in _TERMINAL_REPORTS
                         for row in report_runs.values()
                     )
                     or bool(report_runtime.tasks)
@@ -972,6 +1071,13 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             result["alphadesk_qa"] = True
         if activity is not None:
             result["activity_witness"] = activity
+            if (
+                os.environ.get("RWB_DEV_PREVIEW") == "1"
+                and os.environ.get("RWB_DEV_PREVIEW_WEB_PORT") == "18088"
+            ):
+                result["report_activity_witness"] = _preview_report_activity(
+                    research, observations["reports"]
+                )
         return result
 
     @app.exception_handler(RuntimeFailure)

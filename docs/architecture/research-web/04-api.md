@@ -101,6 +101,10 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 ## 常驻状态与网关健康解耦（2026-12-02）
 
+18088 开发预览的 `GET /api/research/resident` 另提供 [报告活动诊断](../../research-web-dev-preview.md#18088-报告活动诊断)。`report_activity_witness.state` 在持久等待时为 `waiting`。执行中、证据不足或旧服务未返回此字段时，维护方须保留现场。此字段不改变全局活动判定、报告状态或发布准入。
+
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"沿用现有 resident 只读端点和报告运行时，18088 附加任务与持久等待的分类，无新增路由、服务、存储写入或维护权限。","diagrams":[]} -->
+
 `/api/research/resident` 与网关 `/api/server/health` 同步支持 `deploy-journal.json` 维护状态与 `<home>/resident/service.json` 配置读取；`revision` 按 `RESEARCH_RESIDENT_REVISION` -> `.rwb-release.json` -> `install/manifest.json` -> 活跃常驻槽位 Git `HEAD` 顺序解析，避免在 Web 子进程环境变量中强行注入 `RESEARCH_RESIDENT_REVISION`。`LegacyBinding` 与 `multiuser/resident.py` 在发现 `<home>/current` 时优先解析当前槽位、读取 `service.json` 并按配置绑定私有网关端口，同时保持现有代理路由集合不变。
 
 ## 响应模型只用于文档（2026-11-24）
