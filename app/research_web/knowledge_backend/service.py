@@ -299,6 +299,13 @@ class KnowledgeService(CurrentResearch):
             return await intake(self.sync, body)
 
     @bounded
+    async def parse_text(self, body):
+        from .passages import parse_text
+
+        async with self.lock, self.sync.lock:
+            return await parse_text(self.sync, body)
+
+    @bounded
     async def scan_sync(self):
         _, binding = await self._authorized()
         if self.sync.status().get("configured") and not self.sync.matches_binding(binding):

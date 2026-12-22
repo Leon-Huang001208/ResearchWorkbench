@@ -9852,6 +9852,8 @@ Functions:
 - `_inspect`
 - `intake`
   - Caller holds both binding and sync locks through final authorization and commit.
+- `_recheck_files`
+- `_source_id`
 
 
 ## `app/research_web/knowledge_backend/models.py`
@@ -9881,6 +9883,29 @@ Classes:
 - `SyncConfiguration`
 - `Scan`
 - `Intake`
+- `ParseText`
+
+
+## `app/research_web/knowledge_backend/passages.py`
+
+Module docstring:
+> Version-bound local text excerpts. No cache, upstream content transfer or inference.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `intake`
+- `io`
+- `pathlib`
+- `re`
+- `storage`
+
+Functions:
+- `segments`
+- `_page`
+- `_read_page`
+- `_registered`
+- `parse_text`
 
 
 ## `app/research_web/knowledge_backend/routes.py`
@@ -9941,7 +9966,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
