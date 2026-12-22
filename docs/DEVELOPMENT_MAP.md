@@ -3,7 +3,7 @@
 ## 项目访问复核与滚动 ROE 回放（2026-12-23）
 
 - `app/research_web/claw_projects.py` 检查成员与引用链，`mcp_facade/harness.py` 复查个人委托令牌，`service.py` 的 `capability_readiness` 检查绑定技能。对应回归见 `tests/research_web/` 中的 `test_navigation.py`、`test_mcp_facade_harness.py`、`test_capabilities_admission.py`。
-- `app/research_web/analytics_roe.py` 提供 `trace_roe` 与 `RollingROE.replay`，合并口径、时点、单位和回放一致性见 `tests/research_web/test_analytics_roe.py`。
+- `app/research_web/analytics_roe.py` 提供 `trace_roe` 与 `RollingROE.replay`，合并口径、时点、单位和回放一致性见 `tests/research_web/test_datahub_financial_time_contract.py`。
 
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
