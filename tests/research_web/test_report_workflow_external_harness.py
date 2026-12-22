@@ -683,3 +683,24 @@ def test_recover_interrupted_chunk(tmp_path, monkeypatch, after_write):
     assert "pending_submission" not in result["run"]
     assert reopened.ingest_artifact(key, **args)["receipt"]["replayed"]
     assert reopened.artifact_file(key, "r.md")[0].read_bytes() == b"AB"
+
+
+def test_pending_manual_submission_keeps_owner(tmp_path, monkeypatch):
+    from app.research_web.report_workflows import external_harness
+
+    harness = _research_service(tmp_path).report_workflows.harness
+    key = harness.create_dispatched_run("test-report", period_label="2026-W50")["run"]["id"]
+    args = {"filename": "r.md", "submission_id": "manual", "content_bytes": b"A"}
+
+    def interrupted(*unused):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(external_harness, "_atomic_write", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            harness.ingest_artifact(key, **args)
+    reopened = _FakeService(tmp_path).report_workflows.harness
+    with pytest.raises(WorkflowError, match="领取"):
+        reopened.claim_run("test-report", run_id=key, grant_id="other")
+    reopened.ingest_artifact(key, **args)
+    assert reopened.artifact_file(key, "r.md")[0].read_bytes() == b"A"

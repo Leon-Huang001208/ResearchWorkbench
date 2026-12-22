@@ -1372,7 +1372,10 @@ class ExternalHarnessCoordinator:
     def _check_claim(row: dict[str, Any], grant_id: str | None, *, claiming: bool = False) -> None:
         owner = row.get("claim_grant")
         available = (
-            claiming and not owner and row.get("status") in {"dispatched", "revision_requested"}
+            claiming
+            and not owner
+            and not row.get("pending_submission")
+            and row.get("status") in {"dispatched", "revision_requested"}
         )
         if owner != grant_id and not available:
             log.warning("report_claim_denied", run_id=row["id"])
