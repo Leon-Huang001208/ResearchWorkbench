@@ -130,10 +130,13 @@ class DeliveryLinks:
             action="download",
             resource_scope="customer_pdf",
         )
-        if (
-            not acl["allowed"]
-            or self.manager.runtime.public_run(row).get("finalization_status") != "finalized"
-        ):
+        if not acl["allowed"]:
+            raise _denied()
+        if row.get("execution_mode") == "external_harness":
+            harness = getattr(self.manager, "harness", None)
+            if harness is None or not harness.verify_external_finalization(row):
+                raise _denied()
+        elif self.manager.runtime.public_run(row).get("finalization_status") != "finalized":
             raise _denied()
         now = time.time()
         if not link.issued <= now < link.expires or "original" not in link.retention.visible(

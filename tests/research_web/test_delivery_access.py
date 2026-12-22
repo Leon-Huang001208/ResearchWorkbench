@@ -167,3 +167,25 @@ def test_permission_lost_during_read_returns_no_bytes(delivery):
     with pytest.raises(WorkflowError):
         links.download(key, "reader")
     assert next(policies, None) is None
+
+
+def test_external_verifier_required(delivery):
+    d = delivery
+    original = grant(d)
+    key = d.links.issue(RUN, original, "reader", d.deadline)
+    d.manager.harness = None
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    with pytest.raises(WorkflowError):
+        d.links.issue(RUN, original, "reader", d.deadline)
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_reject_symlink_even_with_identical_content(delivery, directory):
+    d = delivery
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    path = d.path.parent if directory else d.path
+    moved = path.rename(path.with_name("moved"))
+    path.symlink_to(moved, target_is_directory=directory)
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
