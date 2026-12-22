@@ -87,6 +87,7 @@ from .service import ResearchService
 from .specialists.contracts import Budget as SpecialistBudget
 from .specialists.routes import router as specialists_router
 from .store import Store, StoreError
+from .strategy_experiments import router as strategy_experiments_router
 from .strategy_validation.routes import active as strategy_validation_active
 from .strategy_validation.routes import router as strategy_validation_router
 from .tabbit import TabbitError
@@ -589,6 +590,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(operations_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)
+    app.include_router(strategy_experiments_router)
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.

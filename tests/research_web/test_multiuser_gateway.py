@@ -240,6 +240,7 @@ def test_report_workflows_require_attached_primary_admin_not_browser_role(server
         ).status_code
         == 403
     )
+    assert browser.get("/api/research/report-runs/handoffs/drafts").status_code == 403
     assert not forwarded
     assert not pool.users
     assert login(browser, "admin", "a safe admin password").status_code == 200
@@ -1036,3 +1037,70 @@ def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
     admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
     assert mini_item["session_id"] not in admin_ids
     assert iphone_item["session_id"] not in admin_ids
+
+
+def test_primary_admin_gateway_to_real_handoff_host(host_event_api, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    host, _, _ = host_event_api
+    accounts = AccountStore(tmp_path / "gateway")
+    admin = accounts.create_user("admin", "a safe admin password", role="admin")
+    pool = Pool()
+    pool.primary_user_id = admin.id
+    key = tmp_path.resolve() / "gateway-key"
+    key.write_text(admin.id, encoding="ascii")
+    key.chmod(0o600)
+
+    async def backend_for(user_id):
+        return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id, service_only=True)
+
+    pool.backend_for = backend_for
+    for name, value in {
+        "MODE": "1",
+        "USER": admin.id,
+        "PRIMARY": "1",
+        "SERVICE_ONLY": "1",
+        "GATEWAY_KEY_FILE": str(key),
+    }.items():
+        monkeypatch.setenv("RWB_TENANT_" + name, value)
+    host.app.state.report_source_access_checker = (
+        lambda **kw: kw["principal"].principal_id == admin.id
+    )
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=host.app))
+    gateway = create_gateway(accounts, pool, origin="http://localhost", upstream=upstream)
+    base = "/api/research/report-runs/handoffs"
+    with TestClient(gateway, base_url="http://localhost") as browser:
+        assert login(browser, "admin", "a safe admin password").status_code == 200
+        browser.headers.update({"Origin": "http://localhost", "X-Research-User-Action": "?1"})
+        body = {
+            "source_kind": "strategy_run",
+            "source_run_id": "r1",
+            "request_id": "r1",
+            "summary": "summary",
+        }
+        response = browser.post(base + "/preview", json=body)
+        assert response.status_code == 200, response.text
+        saved = browser.post(base + "/drafts", json=body)
+        assert saved.status_code == 201, saved.text
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 200
+        assert (
+            browser.get(
+                "/api/research/report-runs/" + saved.json()["draft_id"] + "/handoff"
+            ).status_code
+            == 200
+        )
+        run_path = "/api/research/report-runs/" + saved.json()["draft_id"]
+        assert saved.json()["draft_id"] in saved.json()["editor_url"]
+        assert browser.get("/api/research/report-runs/editor/periods").status_code == 403
+        assert browser.post(run_path + "/editor/open").status_code == 403
+        assert browser.get(run_path + "/editor/report.docx").status_code == 403
+        assert browser.get(base + "/preview").status_code == 403
+        assert browser.get("/api/research/report-runs").status_code == 403
+        assert (
+            host.get(
+                base + "/drafts?request_id=r1", headers={"X-RWB-Tenant-Gateway-Key": admin.id}
+            ).status_code
+            == 403
+        )
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 403

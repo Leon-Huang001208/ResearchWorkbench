@@ -49,7 +49,8 @@ from ..plugins import PluginError
 from ..shared_reports import SharedReportsError, SharedReportsStore
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
-from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
+from ..system_observation import gateway_snapshot_reader
+from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER, REPORT_ACTOR_HEADER, report_handoff_route
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
 from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
 from .data_bridge import (
@@ -561,6 +562,7 @@ def create_gateway(
 
     app.state.accounts = accounts
     app.state.pool = pool
+    app.state.system_snapshot = gateway_snapshot_reader(accounts, pool)
 
     def _apply_extra_headers(response: Response) -> Response:
         for header_name, header_value in EXTRA_SECURITY_HEADERS.items():
@@ -3247,6 +3249,14 @@ def create_gateway(
                 current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
             ):
                 return error("primary_administrator_required", 403)
+            if report_handoff_route(request.method, request.url.path):
+                if (
+                    not report_admin
+                    or not backend.key
+                    or not getattr(backend, "service_only", False)
+                ):
+                    return error("primary_administrator_required", 403)
+                headers[REPORT_ACTOR_HEADER] = current.id
             query = httpx.QueryParams(request.url.query).remove("rwb_user")
             target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
             outbound = client.build_request(

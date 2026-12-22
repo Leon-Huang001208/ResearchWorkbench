@@ -101,3 +101,23 @@ def test_recheck_and_deny_cross_tenant():
     with pytest.raises(PermissionError):
         asyncio.run(snapshot("a"))
     assert read.await_count == 3
+
+
+def test_gateway_observation_rechecks_primary_admin(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.research_web import system_observation as obs
+
+    admin = SimpleNamespace(id="a", enabled=True, role="admin")
+    accounts = SimpleNamespace(get_user=Mock(return_value=admin))
+    monitor = obs.gateway_snapshot_reader(accounts, SimpleNamespace(primary_user_id="a"))
+    monkeypatch.setenv("RWB_LOCAL_DATA_ROOT", DISK.root)
+    verify = Mock(return_value=DISK)
+    monkeypatch.setattr(obs, "verify_workdisk_root", verify)
+    assert asyncio.run(monitor("b")) == {}
+    verify.assert_not_called()
+    assert asyncio.run(monitor("a"))["storage"]["warehouse"]["free_bytes"] == 0
+    assert verify.call_args.kwargs["use_cache"] is False
+    accounts.get_user.side_effect = [admin, SimpleNamespace(id="a", enabled=False, role="admin")]
+    assert asyncio.run(monitor("a")) == {}

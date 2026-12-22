@@ -1,5 +1,9 @@
 # Research Workbench 架构总览
 
+## 研究实验与报告交接
+
+Analytics 管理内置指标版本和单位，策略按主体与空间锁定实验。报告在读取和写入时核验实验及冻结样本，草稿继续走既有审核。网关按当前主管理员权限读取仓库观测。详见[接口清单](architecture/research-web/04-api.md)。
+
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
 策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）/ ETF 组合模拟（`#/simulation/etf`）」四席位并由独立控制器 `strategy-hub.mjs` 驱动，彻底与 `MarketWorkspace` / `market-hub.mjs` 解耦；旧版工程 JSON 纸面回测迁至 `#/simulation/etf-legacy` 并与 `strategies`/`events`/`scores` 共同归档至「设置 → 旧版存档」保持深链直达兼容。后端 `app/research_web/pit_cockpit_routes.py` 严守纯标准库只读 `sqlite3 (mode=ro)` 与零 `research_engine` 导入边界：Phase 1A 新增 `/patterns`、`/vetoes`、`/veto-check` 并无损增强 `/overview`、`/industries` 与 `/journal`；Phase 2 新增 `/etf-universe` 与 `POST /etf-backtest`；Phase 3 无损扩展 `POST /etf-backtest` 支持严格 T-1 零前视五态土壤动态择时（`regime_dynamic`）与 `/etf-universe` `adj_qfq` 识别，新增 `GET /alerts`、`POST /alerts/push`（强制 `X-Research-User-Action: ?1`，复用既有 `DeliveryChannelStore`/`DeliveryTransport` 且零密钥泄露）与 `POST /handoff/report-draft`（HTTP 201，打通策略→研报周报草稿流转），并配套纯标准库 `scripts/backfill_qdii_etf_adjustments.py`（APFS UUID + `.lake.lock`）完成 `513100.SH`/`513500.SH`/`159941.SZ` 2022 拆股复权因子回填，零新增进程、数据库表或第三方依赖。

@@ -28,15 +28,15 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from docx import Document as DocxDocument
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from core.observability import get_logger
 
@@ -46,9 +46,10 @@ from .office_edits import OfficeDocument
 
 log = get_logger(__name__)
 
+# Match Market RunKey without importing the optional multiuser gateway.
+_WATCHLIST_EXECUTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _HANDOFF_LOCK = threading.RLock()
 _EXPLICIT_USER_ACTION_HEADER = "X-Research-User-Action"
-_LOCAL_DEFAULT_ACCOUNT = "owner_default"
 
 SourceKind = Literal[
     "strategy_run",
@@ -109,7 +110,9 @@ class FrozenPoolSnapshotInput(BaseModel):
     source_contract: Literal["watchlist_run_snapshot", "market_pool_snapshot"] = (
         "watchlist_run_snapshot"
     )
-    execution_id: str = Field(default="", max_length=160)
+    execution_id: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(
+        default="", max_length=160
+    )
 
     @model_validator(mode="after")
     def _validate_members_and_digest(self) -> FrozenPoolSnapshotInput:
@@ -245,6 +248,15 @@ def _manager(request: Request):
 
 def resolve_request_principal(request: Request) -> PrincipalContext:
     """Resolve authenticated caller identity from server-owned context only."""
+    if os.environ.get("RWB_TENANT_MODE") == "1":
+        actor = getattr(request.state, "report_primary_actor", None)
+        verified = bool(actor and actor == os.environ.get("RWB_TENANT_USER"))
+        return PrincipalContext(
+            principal_id=actor or "__unidentified_tenant__",
+            is_admin=verified,
+            is_primary=verified,
+            auth_source="tenant_gateway",
+        )
     state_user = getattr(request.state, "user", None)
     if state_user is not None:
         uid = str(getattr(state_user, "id", "") or "").strip()
@@ -252,12 +264,12 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
             raw_groups = getattr(state_user, "groups", ()) or ()
             groups = tuple(str(g).strip() for g in raw_groups if str(g).strip())
             is_admin = bool(
-                getattr(state_user, "is_admin", False)
+                getattr(state_user, "is_admin", False) is True
                 or str(getattr(state_user, "role", "")).strip().lower() == "admin"
             )
             raw_primary = getattr(state_user, "is_primary", None)
             if raw_primary is not None:
-                is_primary: bool | None = bool(raw_primary)
+                is_primary: bool | None = raw_primary is True
             else:
                 primary_uid = getattr(request.app.state, "primary_user_id", None)
                 if primary_uid is None:
@@ -286,30 +298,13 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
                     for g in (resolved.get("principal_groups") or [])
                     if str(g).strip()
                 ),
-                is_admin=bool(resolved.get("is_admin", False)),
-                is_primary=bool(raw_primary) if raw_primary is not None else None,
+                is_admin=resolved.get("is_admin") is True,
+                is_primary=raw_primary is True,
                 auth_source="app_resolver",
             )
 
-    tenant_user = (os.environ.get("RWB_TENANT_USER") or "").strip()
-    tenant_mode = (os.environ.get("RWB_TENANT_MODE") or "").strip() == "1"
-    if tenant_user or tenant_mode:
-        tenant_primary = os.environ.get("RWB_TENANT_PRIMARY") == "1"
-        return PrincipalContext(
-            principal_id=tenant_user or "__unidentified_tenant__",
-            principal_groups=(),
-            is_admin=tenant_primary,
-            is_primary=tenant_primary,
-            auth_source="tenant_env",
-        )
-
-    return PrincipalContext(
-        principal_id=_LOCAL_DEFAULT_ACCOUNT,
-        principal_groups=(),
-        is_admin=False,
-        is_primary=None,
-        auth_source="local_default",
-    )
+    log.warning("report_handoff_principal_missing")
+    raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
 
 
 def require_explicit_user_action(request: Request) -> None:
@@ -321,9 +316,62 @@ def require_explicit_user_action(request: Request) -> None:
         )
 
 
-def _source_checker_from_request(request: Request) -> SourceAccessChecker | None:
-    checker = getattr(request.app.state, "report_source_access_checker", None)
-    return checker if callable(checker) else None
+def _source_checker_from_request(request: Request) -> SourceAccessChecker:
+    return _RequestSource(request)
+
+
+@dataclass(frozen=True)
+class _RequestSource:
+    request: Request
+
+    def __call__(self, *, principal, source_kind, source_run_id, source_version, snapshot):
+        from .. import strategy_experiments as experiments
+
+        checker = getattr(self.request.app.state, "report_source_access_checker", None)
+        if callable(checker):
+            decision = checker(
+                principal=principal, source_kind=source_kind, source_run_id=source_run_id
+            )
+            if source_kind != "experiment":
+                return decision
+            if (decision.get("allowed") if isinstance(decision, dict) else decision) is not True:
+                return False
+        if source_kind != "experiment" or not source_version:
+            return False
+        actor = experiments.resolve_authorized_principal(self.request)
+        if actor.subject != principal.principal_id:
+            return False
+        store = experiments._resolve_store(self.request)
+        verdict = store.verify_experiment_access(
+            principal=actor, experiment_id=source_run_id, frozen_version=source_version
+        )
+        if not (verdict.visible and verdict.valid):
+            return False
+        run = store.get_run(actor, source_run_id)
+        locked = run["locked_inputs"]
+        sample = locked["sample"]
+        execution_id = locked["parameters"].get("watchlist_execution_id")
+        if (
+            not snapshot
+            or not isinstance(execution_id, str)
+            or not _WATCHLIST_EXECUTION_ID.fullmatch(execution_id)
+            or execution_id == source_run_id
+            or snapshot.get("execution_id") != execution_id
+            or run.get("status") != "active"
+            or run.get("frozen_version") != source_version
+        ):
+            return False
+        return all(
+            snapshot.get(k) == v
+            for k, v in {
+                "pool_id": sample["source_pool_id"],
+                "snapshot_id": sample["pool_version"],
+                "as_of": sample["frozen_at"],
+                "members": [m["symbol"] for m in sample["members"]],
+                "snapshot_sha256": sample["membership_sha256"],
+                "source_contract": "watchlist_run_snapshot",
+            }.items()
+        )
 
 
 def _pool_snapshot_checker_from_request(request: Request) -> PoolSnapshotChecker | None:
@@ -333,23 +381,15 @@ def _pool_snapshot_checker_from_request(request: Request) -> PoolSnapshotChecker
 
 def enforce_report_project_write_boundary(principal: PrincipalContext) -> None:
     """Mirror multiuser gateway primary-admin write boundary so ordinary members cannot bypass."""
-    if principal.is_primary is False:
+    if (
+        principal.is_primary is not True
+        or principal.is_admin is not True
+        or not principal.principal_id.strip()
+    ):
         log.warning(
             "report_handoff_primary_admin_required",
             principal_id=principal.principal_id,
             auth_source=principal.auth_source,
-        )
-        raise WorkflowError(
-            "当前网关策略限定仅主账号管理员可写入报告项目与正式草稿，普通成员不可绕过",
-            "primary_administrator_required",
-            403,
-        )
-    if principal.auth_source == "request_state" and not (
-        principal.is_admin and principal.is_primary is True
-    ):
-        log.warning(
-            "report_handoff_non_primary_admin_denied",
-            principal_id=principal.principal_id,
         )
         raise WorkflowError(
             "当前网关策略限定仅主账号管理员可写入报告项目与正式草稿，普通成员不可绕过",
@@ -466,30 +506,31 @@ def _verify_frozen_pool_snapshot(
 ) -> dict[str, Any] | None:
     if snapshot is None:
         return None
-    if pool_checker is not None:
-        try:
-            verdict = pool_checker(principal=principal, snapshot=snapshot.model_dump(mode="json"))
-        except WorkflowError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "report_handoff_pool_snapshot_checker_failed",
-                pool_id=snapshot.pool_id,
-                error_type=type(exc).__name__,
-            )
-            raise WorkflowError(
-                "冻结观察池快照核验失败，已拒绝交接",
-                "handoff_pool_snapshot_denied",
-                403,
-            ) from exc
-        allowed = verdict.get("allowed") if isinstance(verdict, dict) else bool(verdict)
-        if not allowed:
-            code = (
-                str(verdict.get("code") or "handoff_pool_snapshot_denied")
-                if isinstance(verdict, dict)
-                else "handoff_pool_snapshot_denied"
-            )
-            raise WorkflowError("冻结观察池快照无权访问或校验未通过", code, 403)
+    if pool_checker is None:
+        raise WorkflowError("冻结池缺少权威执行核验", "handoff_pool_snapshot_denied", 403)
+    try:
+        verdict = pool_checker(principal=principal, snapshot=snapshot.model_dump(mode="json"))
+    except WorkflowError:
+        raise
+    except Exception as exc:
+        log.warning(
+            "report_handoff_pool_snapshot_checker_failed",
+            pool_id=snapshot.pool_id,
+            error_type=type(exc).__name__,
+        )
+        raise WorkflowError(
+            "冻结观察池快照核验失败，已拒绝交接",
+            "handoff_pool_snapshot_denied",
+            403,
+        ) from exc
+    allowed = verdict.get("allowed") if isinstance(verdict, dict) else verdict
+    if allowed is not True:
+        code = (
+            str(verdict.get("code") or "handoff_pool_snapshot_denied")
+            if isinstance(verdict, dict)
+            else "handoff_pool_snapshot_denied"
+        )
+        raise WorkflowError("冻结观察池快照无权访问或校验未通过", code, 403)
     return {
         "pool_id": snapshot.pool_id,
         "snapshot_id": snapshot.snapshot_id,
@@ -558,7 +599,56 @@ def _ledger_path(manager) -> Path:
     return Path(manager.catalog.root).parent / "report-handoffs" / "draft-index.json"
 
 
-def _load_ledger(manager) -> dict[str, Any]:
+def _load_ledger(manager, *, request_key: str | None = None) -> dict[str, Any]:
+    # The catalog may have committed a draft just before the ledger replacement.
+    ledger = _read_ledger(manager)
+    repaired = False
+    for run_id, row in manager.catalog.data["runs"].items():
+        meta = row.get("source_handoff")
+        if not meta:
+            if row.get("trigger") == "handoff" and request_key is not None:
+                pending = row.get("handoff_pending")
+                if not pending or pending == request_key:
+                    log.warning("report_handoff_dispatch_incomplete", run_id=run_id)
+                    raise WorkflowError(
+                        "交接写入中断，需核对原草稿", "handoff_dispatch_incomplete", 503
+                    )
+            continue
+        key = _account_request_key(meta["account_id"], meta["request_id"])
+        entry = ledger["entries"].get(key)
+        if entry is not None:
+            if (
+                entry.get("run_id") != run_id
+                or entry.get("payload_sha256") != meta["payload_sha256"]
+            ):
+                raise WorkflowError("草稿交接账本与目录不一致", "handoff_ledger_unavailable", 503)
+            continue
+        ledger["entries"][key] = {
+            "ledger_key": key,
+            "run_id": run_id,
+            **{
+                field: meta[field]
+                for field in (
+                    "account_id",
+                    "request_id",
+                    "source_kind",
+                    "source_run_id",
+                    "source_version",
+                    "workflow_id",
+                    "save_as_new",
+                    "payload_sha256",
+                    "created_at",
+                )
+            },
+        }
+        repaired = True
+    if repaired:
+        _save_ledger(manager, ledger)
+        log.info("report_handoff_ledger_repaired")
+    return ledger
+
+
+def _read_ledger(manager) -> dict[str, Any]:
     path = _ledger_path(manager)
     if not path.is_file():
         return {"schema_version": 1, "entries": {}}
@@ -738,6 +828,8 @@ def verify_source_authorization(
     principal: PrincipalContext,
     source_kind: str,
     source_run_id: str,
+    source_version: str = "",
+    snapshot: dict | None = None,
     source_revoked: bool = False,
     source_owner_id: str | None = None,
     source_space_type: str = "personal",
@@ -757,7 +849,13 @@ def verify_source_authorization(
 
     if source_checker is not None:
         try:
+            context = (
+                {"source_version": source_version, "snapshot": snapshot}
+                if isinstance(source_checker, _RequestSource)
+                else {}
+            )
             verdict = source_checker(
+                **context,
                 principal=principal,
                 source_kind=source_kind,
                 source_run_id=source_run_id,
@@ -774,8 +872,8 @@ def verify_source_authorization(
                 "来源授权核验未通过，拒绝访问", "handoff_source_denied", 403
             ) from exc
 
-        allowed = verdict.get("allowed") if isinstance(verdict, dict) else bool(verdict)
-        if not allowed:
+        allowed = verdict.get("allowed") if isinstance(verdict, dict) else verdict
+        if allowed is not True:
             code = (
                 str(verdict.get("code") or "handoff_source_denied")
                 if isinstance(verdict, dict)
@@ -804,6 +902,8 @@ def verify_source_authorization(
             )
             raise WorkflowError("无权访问所引用来源或来源授权已撤销", "handoff_source_denied", 403)
 
+    if source_kind == "experiment" and isinstance(source_checker, _RequestSource):
+        return
     _check_local_source_record(
         manager,
         principal=principal,
@@ -819,11 +919,13 @@ def _verify_stored_pool_snapshot(
     principal: PrincipalContext,
     pool_checker: PoolSnapshotChecker | None,
 ) -> None:
-    if pool_checker is None or not isinstance(handoff, dict):
+    if not isinstance(handoff, dict):
         return
     raw_pool = handoff.get("frozen_pool_snapshot")
     if not isinstance(raw_pool, dict):
         return
+    if pool_checker is None:
+        raise WorkflowError("冻结池缺少权威执行核验", "handoff_pool_snapshot_denied", 403)
     try:
         verdict = pool_checker(principal=principal, snapshot=copy.deepcopy(raw_pool))
     except WorkflowError:
@@ -838,8 +940,8 @@ def _verify_stored_pool_snapshot(
             "handoff_pool_snapshot_denied",
             403,
         ) from exc
-    allowed = verdict.get("allowed") if isinstance(verdict, dict) else bool(verdict)
-    if not allowed:
+    allowed = verdict.get("allowed") if isinstance(verdict, dict) else verdict
+    if allowed is not True:
         code = (
             str(verdict.get("code") or "handoff_pool_snapshot_denied")
             if isinstance(verdict, dict)
@@ -1120,74 +1222,78 @@ def preview_handoff_draft(
     knowledge_originals, datahub_captures, other_evidence = _validate_and_partition_evidence(
         payload.evidence_refs
     )
-    frozen_pool = _verify_frozen_pool_snapshot(
-        payload.frozen_pool_snapshot, principal=principal, pool_checker=pool_checker
-    )
-    verify_source_authorization(
-        manager,
-        principal=principal,
-        source_kind=payload.source_kind,
-        source_run_id=payload.source_run_id,
-        source_revoked=payload.source_revoked,
-        source_owner_id=payload.source_owner_id,
-        source_space_type=payload.source_space_type,
-        source_allowed_principals=payload.source_allowed_principals,
-        source_admin_access=payload.source_admin_access,
-        verify_local_source=payload.verify_local_source,
-        source_checker=source_checker,
-    )
-    if payload.workflow_id:
-        with manager.catalog._exclusive():
+    catalog_guard = manager.catalog._exclusive() if payload.workflow_id else nullcontext()
+    with catalog_guard, _experiment_guard(source_checker, payload.source_kind == "experiment"):
+        pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
+        frozen_pool = _verify_frozen_pool_snapshot(
+            payload.frozen_pool_snapshot, principal=principal, pool_checker=pool_checker
+        )
+        verify_source_authorization(
+            manager,
+            principal=principal,
+            source_kind=payload.source_kind,
+            source_run_id=payload.source_run_id,
+            source_version=payload.source_version,
+            snapshot=frozen_pool,
+            source_revoked=payload.source_revoked,
+            source_owner_id=payload.source_owner_id,
+            source_space_type=payload.source_space_type,
+            source_allowed_principals=payload.source_allowed_principals,
+            source_admin_access=payload.source_admin_access,
+            verify_local_source=payload.verify_local_source,
+            source_checker=source_checker,
+        )
+        if payload.workflow_id:
             verify_workflow_write_access(manager, payload.workflow_id, principal=principal)
 
-    period = payload.period or time.strftime("%Y-%m-%d")
-    source_label = SOURCE_KIND_LABELS.get(payload.source_kind, payload.source_kind)
-    title = payload.title or payload.source_title or f"{source_label}草稿（{period}）"
-    sections = _normalize_sections(payload)
-    gaps = _collect_handoff_gaps(
-        payload,
-        frozen_pool=frozen_pool,
-        knowledge_originals=knowledge_originals,
-        datahub_captures=datahub_captures,
-    )
-    md_parts = [f"# {title}"]
-    if payload.summary:
-        md_parts.append(f"\n## 执行摘要\n\n{payload.summary}")
-    for sec in sections:
-        md_parts.append(f"\n## {sec['heading']}\n\n{sec['text']}")
+        period = payload.period or time.strftime("%Y-%m-%d")
+        source_label = SOURCE_KIND_LABELS.get(payload.source_kind, payload.source_kind)
+        title = payload.title or payload.source_title or f"{source_label}草稿（{period}）"
+        sections = _normalize_sections(payload)
+        gaps = _collect_handoff_gaps(
+            payload,
+            frozen_pool=frozen_pool,
+            knowledge_originals=knowledge_originals,
+            datahub_captures=datahub_captures,
+        )
+        md_parts = [f"# {title}"]
+        if payload.summary:
+            md_parts.append(f"\n## 执行摘要\n\n{payload.summary}")
+        for sec in sections:
+            md_parts.append(f"\n## {sec['heading']}\n\n{sec['text']}")
 
-    return {
-        "preview_id": f"prev_{uuid.uuid4().hex[:12]}",
-        "persisted": False,
-        "in_formal_report_list": False,
-        "approved": False,
-        "sent": False,
-        "auto_delivery_triggered": False,
-        "account_id": principal.principal_id,
-        "title": title,
-        "period": period,
-        "workflow_id": payload.workflow_id,
-        "sections": sections,
-        "markdown_preview": "\n".join(md_parts).strip(),
-        "provenance": {
-            "source_kind": payload.source_kind,
-            "source_run_id": payload.source_run_id,
-            "source_version": payload.source_version,
-            "source_snapshot_ref": payload.source_snapshot_ref,
-            "source_route": _resolve_source_route(payload),
-            "universe_version": payload.universe_version
-            or (frozen_pool["snapshot_id"] if frozen_pool else ""),
-            "frozen_pool_snapshot": frozen_pool,
-            "knowledge_originals": knowledge_originals,
-            "datahub_captures": datahub_captures,
-            "other_evidence": other_evidence,
-            "claim_versions": list(payload.claim_versions),
-            "data_as_of": payload.data_as_of,
-        },
-        "has_gaps": bool(gaps),
-        "gaps": gaps,
-        "generated_at": time.time(),
-    }
+        return {
+            "preview_id": f"prev_{uuid.uuid4().hex[:12]}",
+            "persisted": False,
+            "in_formal_report_list": False,
+            "approved": False,
+            "sent": False,
+            "auto_delivery_triggered": False,
+            "account_id": principal.principal_id,
+            "title": title,
+            "period": period,
+            "workflow_id": payload.workflow_id,
+            "sections": sections,
+            "markdown_preview": "\n".join(md_parts).strip(),
+            "provenance": {
+                "source_kind": payload.source_kind,
+                "source_run_id": payload.source_run_id,
+                "source_version": payload.source_version,
+                "source_snapshot_ref": payload.source_snapshot_ref,
+                "source_route": _resolve_source_route(payload),
+                "universe_version": payload.universe_version
+                or (frozen_pool["snapshot_id"] if frozen_pool else ""),
+                "frozen_pool_snapshot": frozen_pool,
+                "knowledge_originals": knowledge_originals,
+                "datahub_captures": datahub_captures,
+                "other_evidence": other_evidence,
+                "claim_versions": list(payload.claim_versions),
+                "data_as_of": payload.data_as_of,
+            },
+            "has_gaps": bool(gaps),
+            "gaps": gaps,
+            "generated_at": time.time(),
+        }
 
 
 def _unique_period_label(manager, workflow_id: str, base_period: str) -> str:
@@ -1212,6 +1318,51 @@ def _remove_workflow_policy_best_effort(manager, workflow_id: str) -> None:
         if workflow_id in store["policies"]:
             store["policies"].pop(workflow_id, None)
             collaboration_acl._save_store(manager, store)
+
+
+def _experiment_guard(source_checker: SourceAccessChecker | None, required: bool):
+    """Take the experiment lock last, after any handoff and catalog locks."""
+    if required and isinstance(source_checker, _RequestSource):
+        from .. import strategy_experiments
+
+        return strategy_experiments._resolve_store(source_checker.request)._lock
+    return nullcontext()
+
+
+def _refresh_request_authority(
+    principal: PrincipalContext,
+    source_checker: SourceAccessChecker | None,
+    pool_checker: PoolSnapshotChecker | None,
+) -> PoolSnapshotChecker | None:
+    """Re-resolve HTTP authority after waiting for the operation's locks."""
+    if not isinstance(source_checker, _RequestSource):
+        return pool_checker
+    request = source_checker.request
+    current = resolve_request_principal(request)
+    enforce_report_project_write_boundary(current)
+    if current != principal:
+        raise WorkflowError("交接身份已变化", "handoff_identity_changed", 403)
+    return _pool_snapshot_checker_from_request(request)
+
+
+@contextmanager
+def _authorized_handoff(manager, handoff_meta, principal, source_checker, pool_checker):
+    """Recheck live authority after lock acquisition and hold it through commit or replay."""
+    if not handoff_meta:
+        raise WorkflowError("报告交接尚未完成", "report_access_denied", 403)
+    with _experiment_guard(source_checker, handoff_meta["source_kind"] == "experiment"):
+        pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
+        _verify_stored_pool_snapshot(handoff_meta, principal=principal, pool_checker=pool_checker)
+        verify_source_authorization(
+            manager,
+            principal=principal,
+            source_kind=handoff_meta["source_kind"],
+            source_run_id=handoff_meta["source_run_id"],
+            source_version=handoff_meta["source_version"],
+            snapshot=handoff_meta.get("frozen_pool_snapshot"),
+            source_checker=source_checker,
+        )
+        yield
 
 
 def intake_handoff_draft(
@@ -1244,14 +1395,11 @@ def intake_handoff_draft(
         )
     effective_request_id = body_req or hdr_req
     if not effective_request_id:
-        if payload.save_as_new:
-            effective_request_id = f"save_new_{uuid.uuid4().hex}"
-        else:
-            raise WorkflowError(
-                "保存正式草稿必须提供 request_id 或 Idempotency-Key 以保证重试幂等",
-                "handoff_request_id_required",
-                422,
-            )
+        raise WorkflowError(
+            "保存正式草稿必须提供 request_id 或 Idempotency-Key 以保证重试幂等",
+            "handoff_request_id_required",
+            422,
+        )
     if len(effective_request_id) > 128:
         raise WorkflowError("request_id 长度不能超过 128 字符", "invalid_request_id", 422)
 
@@ -1261,6 +1409,8 @@ def intake_handoff_draft(
         principal=principal,
         source_kind=payload.source_kind,
         source_run_id=payload.source_run_id,
+        source_version=payload.source_version,
+        snapshot=frozen_pool,
         source_revoked=payload.source_revoked,
         source_owner_id=payload.source_owner_id,
         source_space_type=payload.source_space_type,
@@ -1274,7 +1424,7 @@ def intake_handoff_draft(
     ledger_key = _account_request_key(principal.principal_id, effective_request_id)
 
     with _HANDOFF_LOCK, manager.catalog._exclusive():
-        ledger = _load_ledger(manager)
+        ledger = _load_ledger(manager, request_key=ledger_key)
         existing_entry = ledger["entries"].get(ledger_key)
         if isinstance(existing_entry, dict):
             if (
@@ -1302,32 +1452,35 @@ def intake_handoff_draft(
                     409,
                 )
 
-            # Re-verify current run read access even on idempotent replay
-            acl = collaboration_acl.evaluate_run_access(
-                manager,
-                existing_row,
-                principal_id=principal.principal_id,
-                principal_groups=list(principal.principal_groups),
-                is_admin=principal.is_admin,
-                action="read",
-                resource_scope="report_body",
-            )
-            if not acl.get("allowed"):
-                raise WorkflowError("当前账号无权访问已保存草稿", "handoff_access_denied", 403)
+            with _authorized_handoff(
+                manager, existing_row.get("source_handoff"), principal, source_checker, pool_checker
+            ):
+                # Re-verify current run read access even on idempotent replay
+                acl = collaboration_acl.evaluate_run_access(
+                    manager,
+                    existing_row,
+                    principal_id=principal.principal_id,
+                    principal_groups=list(principal.principal_groups),
+                    is_admin=principal.is_admin,
+                    action="read",
+                    resource_scope="report_body",
+                )
+                if not acl.get("allowed"):
+                    raise WorkflowError("当前账号无权访问已保存草稿", "handoff_access_denied", 403)
 
-            log.info(
-                "report_handoff_draft_replayed",
-                run_id=existing_run_id,
-                workflow_id=existing_row["workflow_id"],
-                account_id=principal.principal_id,
-                request_id=effective_request_id,
-            )
-            return (
-                _format_handoff_response(
-                    manager, existing_row, created=False, idempotent_replay=True
-                ),
-                200,
-            )
+                log.info(
+                    "report_handoff_draft_replayed",
+                    run_id=existing_run_id,
+                    workflow_id=existing_row["workflow_id"],
+                    account_id=principal.principal_id,
+                    request_id=effective_request_id,
+                )
+                return (
+                    _format_handoff_response(
+                        manager, existing_row, created=False, idempotent_replay=True
+                    ),
+                    200,
+                )
 
         # Fresh formal draft creation
         base_period = payload.period or time.strftime("%Y-%m-%d")
@@ -1348,6 +1501,7 @@ def intake_handoff_draft(
             target_workflow = payload.workflow_id
             previous_wf_snapshot = copy.deepcopy(manager.catalog._row(target_workflow))
 
+        previous_runs = set(manager.catalog.data["runs"])
         try:
             if target_workflow is None:
                 target_workflow = editor._ensure_project(
@@ -1369,6 +1523,7 @@ def intake_handoff_draft(
             dispatched = manager.harness.create_dispatched_run(
                 target_workflow,
                 trigger="handoff",
+                handoff_pending=ledger_key,
                 period_label=resolved_period,
             )
             run_id = dispatched["run"]["id"]
@@ -1419,37 +1574,52 @@ def intake_handoff_draft(
                     "request_id": effective_request_id,
                 },
             }
+            row.pop("handoff_pending", None)
             row["source_handoff"] = handoff_meta
             row["source_citations"] = citations
 
-            editor._save(manager, row, "report.docx", raw_docx, "handoff")
-            # Enforce explicit non-approved, non-delivered draft invariants
-            row.update(
-                status="editing",
-                quality_status="pending",
-                finalization_status="pending",
-                delivery_status="pending",
-                review_notes="",
-                reviewed_at=None,
-                updated_at=now,
-            )
-            manager.catalog._save()
+            with _authorized_handoff(
+                manager, handoff_meta, principal, source_checker, pool_checker
+            ):
+                editor._save(manager, row, "report.docx", raw_docx, "handoff")
+                # Enforce explicit non-approved, non-delivered draft invariants
+                row.update(
+                    status="editing",
+                    quality_status="pending",
+                    finalization_status="pending",
+                    delivery_status="pending",
+                    review_notes="",
+                    reviewed_at=None,
+                    updated_at=now,
+                )
+                manager.catalog._save()
 
-            ledger["entries"][ledger_key] = {
-                "ledger_key": ledger_key,
-                "account_id": principal.principal_id,
-                "request_id": effective_request_id,
-                "source_kind": payload.source_kind,
-                "source_run_id": payload.source_run_id,
-                "source_version": payload.source_version,
-                "workflow_id": target_workflow,
-                "run_id": run_id,
-                "save_as_new": payload.save_as_new,
-                "payload_sha256": fingerprint,
-                "created_at": now,
-            }
-            _save_ledger(manager, ledger)
+                ledger["entries"][ledger_key] = {
+                    "ledger_key": ledger_key,
+                    "account_id": principal.principal_id,
+                    "request_id": effective_request_id,
+                    "source_kind": payload.source_kind,
+                    "source_run_id": payload.source_run_id,
+                    "source_version": payload.source_version,
+                    "workflow_id": target_workflow,
+                    "run_id": run_id,
+                    "save_as_new": payload.save_as_new,
+                    "payload_sha256": fingerprint,
+                    "created_at": now,
+                }
+                _save_ledger(manager, ledger)
         except Exception:
+            if run_id is None and target_workflow is not None:
+                # Dispatch writes its row before it can build and persist the brief.
+                fresh = set(manager.catalog.data["runs"]) - previous_runs
+                run_id = next(
+                    (
+                        rid
+                        for rid in fresh
+                        if manager.catalog.data["runs"][rid]["workflow_id"] == target_workflow
+                    ),
+                    None,
+                )
             if run_id is not None:
                 with suppress(Exception):
                     manager.catalog.data["runs"].pop(run_id, None)
@@ -1514,17 +1684,18 @@ def lookup_handoff_drafts(
     clean_source = (source_run_id or "").strip()
     bounded_limit = max(1, min(int(limit), 100))
 
-    if clean_kind and clean_source:
-        verify_source_authorization(
-            manager,
-            principal=principal,
-            source_kind=clean_kind,
-            source_run_id=clean_source,
-            source_checker=source_checker,
-        )
-
     matched_items: list[dict[str, Any]] = []
     with _HANDOFF_LOCK, manager.catalog._exclusive():
+        pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
+        if clean_kind and clean_source and clean_kind != "experiment":
+            verify_source_authorization(
+                manager,
+                principal=principal,
+                source_kind=clean_kind,
+                source_run_id=clean_source,
+                source_checker=source_checker,
+            )
+
         ledger = _load_ledger(manager)
         entries = list(ledger["entries"].values())
         entries.sort(key=lambda item: float(item.get("created_at") or 0.0), reverse=True)
@@ -1543,57 +1714,64 @@ def lookup_handoff_drafts(
                 and (not clean_source or entry.get("source_run_id") == clean_source)
             ]
 
-        for entry in candidates:
-            run_id = str(entry.get("run_id") or "")
-            row = manager.catalog.data["runs"].get(run_id)
-            if row is None:
-                continue
+        # Hold one lock across the entire list so earlier rows cannot stale while later ones wait.
+        has_experiment = any(entry.get("source_kind") == "experiment" for entry in candidates)
+        with _experiment_guard(source_checker, has_experiment):
+            if has_experiment:
+                pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
+            for entry in candidates:
+                run_id = str(entry.get("run_id") or "")
+                row = manager.catalog.data["runs"].get(run_id)
+                if row is None:
+                    continue
 
-            # Always re-verify current source & frozen-pool authorization before projecting
-            try:
-                verify_source_authorization(
+                # Always re-verify current source & frozen-pool authorization before projecting
+                try:
+                    verify_source_authorization(
+                        manager,
+                        principal=principal,
+                        source_kind=str(entry.get("source_kind") or ""),
+                        source_run_id=str(entry.get("source_run_id") or ""),
+                        source_version=str(entry.get("source_version") or ""),
+                        snapshot=(row.get("source_handoff") or {}).get("frozen_pool_snapshot"),
+                        source_checker=source_checker,
+                    )
+                    _verify_stored_pool_snapshot(
+                        row.get("source_handoff"),
+                        principal=principal,
+                        pool_checker=pool_checker,
+                    )
+                except WorkflowError:
+                    if clean_req:
+                        raise
+                    continue
+
+                acl = collaboration_acl.evaluate_run_access(
                     manager,
-                    principal=principal,
-                    source_kind=str(entry.get("source_kind") or ""),
-                    source_run_id=str(entry.get("source_run_id") or ""),
-                    source_checker=source_checker,
+                    row,
+                    principal_id=principal.principal_id,
+                    principal_groups=list(principal.principal_groups),
+                    is_admin=principal.is_admin,
+                    action="read",
+                    resource_scope="report_body",
                 )
-                _verify_stored_pool_snapshot(
-                    row.get("source_handoff"),
-                    principal=principal,
-                    pool_checker=pool_checker,
+                if not acl.get("allowed"):
+                    if clean_req:
+                        raise WorkflowError("当前账号无权查看该草稿", "handoff_access_denied", 403)
+                    continue
+
+                matched_items.append(
+                    _format_handoff_response(manager, row, created=False, idempotent_replay=True)
                 )
-            except WorkflowError:
-                if clean_req:
-                    raise
-                continue
+                if len(matched_items) >= bounded_limit:
+                    break
 
-            acl = collaboration_acl.evaluate_run_access(
-                manager,
-                row,
-                principal_id=principal.principal_id,
-                principal_groups=list(principal.principal_groups),
-                is_admin=principal.is_admin,
-                action="read",
-                resource_scope="report_body",
-            )
-            if not acl.get("allowed"):
-                if clean_req:
-                    raise WorkflowError("当前账号无权查看该草稿", "handoff_access_denied", 403)
-                continue
-
-            matched_items.append(
-                _format_handoff_response(manager, row, created=False, idempotent_replay=True)
-            )
-            if len(matched_items) >= bounded_limit:
-                break
-
-    return {
-        "account_id": principal.principal_id,
-        "found": bool(matched_items),
-        "count": len(matched_items),
-        "items": matched_items,
-    }
+            return {
+                "account_id": principal.principal_id,
+                "found": bool(matched_items),
+                "count": len(matched_items),
+                "items": matched_items,
+            }
 
 
 def get_run_handoff(
@@ -1610,49 +1788,56 @@ def get_run_handoff(
         if row is None:
             raise WorkflowError("报告期次不存在", "run_not_found", 404)
 
-        acl = collaboration_acl.evaluate_run_access(
-            manager,
-            row,
-            principal_id=principal.principal_id,
-            principal_groups=list(principal.principal_groups),
-            is_admin=principal.is_admin,
-            action="read",
-            resource_scope="report_body",
-        )
-        if not acl.get("allowed"):
-            raise WorkflowError("当前账号无权查看该报告来源与内容", "report_access_denied", 403)
-
         handoff = row.get("source_handoff")
-        if isinstance(handoff, dict):
-            verify_source_authorization(
+        is_experiment = isinstance(handoff, dict) and handoff.get("source_kind") == "experiment"
+        with _experiment_guard(source_checker, is_experiment):
+            pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
+            acl = collaboration_acl.evaluate_run_access(
                 manager,
-                principal=principal,
-                source_kind=str(handoff.get("source_kind") or ""),
-                source_run_id=str(handoff.get("source_run_id") or ""),
-                source_checker=source_checker,
+                row,
+                principal_id=principal.principal_id,
+                principal_groups=list(principal.principal_groups),
+                is_admin=principal.is_admin,
+                action="read",
+                resource_scope="report_body",
             )
-            _verify_stored_pool_snapshot(
-                handoff,
-                principal=principal,
-                pool_checker=pool_checker,
-            )
+            if not acl.get("allowed"):
+                raise WorkflowError("当前账号无权查看该报告来源与内容", "report_access_denied", 403)
 
-        public = manager.runtime.public_run(row)
-        final_status = str(public.get("finalization_status") or "pending")
-        delivery_status = str(public.get("delivery_status") or "pending")
-        return {
-            "run_id": run_id,
-            "draft_id": run_id,
-            "workflow_id": str(row["workflow_id"]),
-            "status": str(public.get("status") or ""),
-            "finalization_status": final_status,
-            "delivery_status": delivery_status,
-            "approved": final_status == "finalized",
-            "sent": delivery_status in {"delivered", "sent"},
-            "editor_url": f"#/reports?run={run_id}&workflow={row['workflow_id']}",
-            "source_handoff": copy.deepcopy(handoff) if isinstance(handoff, dict) else None,
-            "citations_count": len(row.get("source_citations") or []),
-        }
+            if row.get("trigger") == "handoff" and not handoff:
+                raise WorkflowError("报告交接尚未完成", "report_access_denied", 403)
+            if isinstance(handoff, dict):
+                verify_source_authorization(
+                    manager,
+                    principal=principal,
+                    source_kind=str(handoff.get("source_kind") or ""),
+                    source_run_id=str(handoff.get("source_run_id") or ""),
+                    source_version=str(handoff.get("source_version") or ""),
+                    snapshot=handoff.get("frozen_pool_snapshot"),
+                    source_checker=source_checker,
+                )
+                _verify_stored_pool_snapshot(
+                    handoff,
+                    principal=principal,
+                    pool_checker=pool_checker,
+                )
+
+            public = manager.runtime.public_run(row)
+            final_status = str(public.get("finalization_status") or "pending")
+            delivery_status = str(public.get("delivery_status") or "pending")
+            return {
+                "run_id": run_id,
+                "draft_id": run_id,
+                "workflow_id": str(row["workflow_id"]),
+                "status": str(public.get("status") or ""),
+                "finalization_status": final_status,
+                "delivery_status": delivery_status,
+                "approved": final_status == "finalized",
+                "sent": delivery_status in {"delivered", "sent"},
+                "editor_url": f"#/reports?run={run_id}&workflow={row['workflow_id']}",
+                "source_handoff": copy.deepcopy(handoff) if isinstance(handoff, dict) else None,
+                "citations_count": len(row.get("source_citations") or []),
+            }
 
 
 # --- FastAPI route handlers ---
@@ -1661,6 +1846,7 @@ def get_run_handoff(
 def preview_handoff_route(body: DraftHandoffPayload, request: Request) -> dict[str, Any]:
     manager = _manager(request)
     principal = resolve_request_principal(request)
+    enforce_report_project_write_boundary(principal)
     return preview_handoff_draft(
         manager,
         body,
@@ -1678,6 +1864,7 @@ def intake_handoff_route(
     require_explicit_user_action(request)
     manager = _manager(request)
     principal = resolve_request_principal(request)
+    enforce_report_project_write_boundary(principal)
     payload, status_code = intake_handoff_draft(
         manager,
         body,
@@ -1699,6 +1886,7 @@ def lookup_handoff_route(
 ) -> dict[str, Any]:
     manager = _manager(request)
     principal = resolve_request_principal(request)
+    enforce_report_project_write_boundary(principal)
     return lookup_handoff_drafts(
         manager,
         principal=principal,
@@ -1714,6 +1902,7 @@ def lookup_handoff_route(
 def get_run_handoff_route(run_id: str, request: Request) -> dict[str, Any]:
     manager = _manager(request)
     principal = resolve_request_principal(request)
+    enforce_report_project_write_boundary(principal)
     return get_run_handoff(
         manager,
         run_id,

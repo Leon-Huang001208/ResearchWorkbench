@@ -1,5 +1,7 @@
 # System 账号观测适配器
 
+网关在构造应用时注入 `gateway_snapshot_reader(accounts, pool)`。读前与读后检查主账号、启用状态及管理员角色。仅对 WorkDisk 下的仓库根执行非缓存只读核验。网关缺乏服务进程归属证据时保留未知，禁止触发租户实例启动。诊断路由由治理批次挂接。
+
 集成窗口可将 `snapshot_reader(read)` 绑定到 `app.state.system_snapshot`。`async read(user_id)` 每次从当前租户的权威服务复核授权，仅提供本次允许查看的 `Observation`。无证据返回 `None`，撤权立即停止提供记录。账号不符拒绝整个快照。路由仍负责会话与管理员检查。此适配器不发起探测、不打开业务目录、不启动服务、不回写状态。
 
 启动侧使用 `environment_from_launch(env, declared)`。检测到预览相关变量时，必须同时具备开发标志和一致的绝对主目录。没有预览变量时，四类环境均可由可信实例声明，冲突或缺失为未知。禁止使用请求参数、端口或运行模式推断。

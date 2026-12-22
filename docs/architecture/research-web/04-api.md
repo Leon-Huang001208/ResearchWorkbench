@@ -1,5 +1,9 @@
 # Research Web 接口清单
 
+`GET /api/research/analytics/metrics` 按 category、subject、scenario 交集筛选。评分试算对目录内指标核实版本和单位。`/api/research/strategy-experiments` 提供草稿、正式实验、重放、修订、核验和对比。`/api/research/report-runs/handoffs` 在可信身份下接收实验预览与幂等草稿。详见[来源核验](../../research-web-report-handoff.md)。
+
+实验交接要求独立的观察池执行 ID 及服务端权威核验。缺少核验返回 403，另存新稿也必须提交稳定请求键。
+
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。

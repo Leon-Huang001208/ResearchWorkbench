@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Form, Header, Path, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,7 +29,38 @@ from .report_workflows.models import (
     WorkflowSchedule,
 )
 
-router = APIRouter(prefix="/api/research")
+
+def _authorize_handoff_content(request: Request) -> None:
+    _authorize_source_run(request, request.path_params.get("run_id"))
+
+
+def _authorize_source_run(request: Request, run_id: str | None) -> None:
+    if not run_id:
+        return
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        runs = manager.catalog.data["runs"]
+        if run_id not in runs:
+            return
+        chain: set[str] = set()
+        current = run_id
+        while current is not None:
+            if not isinstance(current, str) or current in chain or current not in runs:
+                raise WorkflowError("报告来源链无法核实", "report_access_denied", 403)
+            chain.add(current)
+            row = runs[current]
+            if row.get("trigger") == "handoff" or "source_handoff" in row:
+                for ancestor in chain:
+                    if (
+                        ancestor != run_id
+                        or request.scope["endpoint"] is not report_handoff_get_run
+                    ):
+                        draft_handoff.get_run_handoff_route(ancestor, request)
+                return
+            current = (row.get("editor") or {}).get("source")
+
+
+router = APIRouter(prefix="/api/research", dependencies=[Depends(_authorize_handoff_content)])
 
 
 class DraftUpdate(BaseModel):
@@ -212,6 +243,7 @@ async def report_workflow_brief(
     period_label: str | None = None,
     include_templates: bool = True,
 ):
+    _authorize_source_run(request, run_id)
     return request.app.state.research.report_workflows.harness.build_brief(
         workflow_id,
         run_id=run_id,
@@ -251,6 +283,7 @@ async def claim_report_workflow_run(
     body: ClaimRunRequest,
     request: Request,
 ):
+    _authorize_source_run(request, body.run_id)
     return request.app.state.research.report_workflows.harness.claim_run(
         workflow_id,
         grant_id=_report_grant(request),
@@ -545,6 +578,7 @@ def report_editor_sources(request: Request):
 
 @router.post("/report-runs/editor/create", status_code=201)
 def report_editor_create(body: editor.CreateDraft, request: Request):
+    _authorize_source_run(request, body.source)
     return editor.create_draft(body, request)
 
 
@@ -571,6 +605,7 @@ def report_editor_upload(
 
 @router.post("/report-workflows/{workflow_id}/editor", status_code=201)
 def report_editor_begin(workflow_id: str, body: editor.StartDraft, request: Request):
+    _authorize_source_run(request, body.source)
     return editor.begin(workflow_id, body, request)
 
 
@@ -709,6 +744,8 @@ def report_smart_templates_extract(
     run_ids: str = Form(""),
 ):
     parsed_runs = [item.strip() for item in run_ids.split(",") if item.strip()]
+    for run_id in parsed_runs[:6]:
+        _authorize_source_run(request, run_id)
     return smart_templates.extract_from_request(
         request,
         files=files,
@@ -769,6 +806,7 @@ def report_smart_templates_smart_update(
     workbooks: list[UploadFile] | None = None,
 ):
     parsed_rules = [item.strip() for item in style_rule_ids.split(",") if item.strip()]
+    _authorize_source_run(request, source_run_id.strip())
     return smart_update.run_smart_update(
         template_id,
         request,

@@ -3105,6 +3105,29 @@ Functions:
 - `group_reports`
 
 
+## `app/research_web/analytics_catalog.py`
+
+Module docstring:
+> Discover exact built-in metric versions and check score component bindings.
+
+Imports:
+- `analytics_drawdown`
+- `core.observability`
+- `core.roe_history`
+- `dataclasses`
+- `typing`
+
+Classes:
+- `MetricDefinition`
+  - methods: require_binding
+
+Functions:
+- `discover_metrics`
+  - Combine filters by intersection. Discovery grants no historical eligibility.
+- `resolve_metric`
+  - Only an explicit registered version may resolve. Never infer a latest version.
+
+
 ## `app/research_web/analytics_drawdown.py`
 
 Module docstring:
@@ -3163,6 +3186,7 @@ Module docstring:
 > Request-local scoring for research. No source certification or strategy updates.
 
 Imports:
+- `analytics_catalog`
 - `core.observability`
 - `datetime`
 - `fastapi`
@@ -3183,6 +3207,7 @@ Classes:
   - methods: validate_bindings
 
 Functions:
+- `list_metrics`
 - `_score`
 - `_compare`
 - `preview_score`
@@ -11569,7 +11594,7 @@ Imports:
 - `fastapi.exceptions`
 - `fastapi.responses`
 - `fastapi.staticfiles`
-- ... 55 more
+- ... 56 more
 
 Classes:
 - `NewSession`
@@ -14034,7 +14059,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 16 more
+- ... 17 more
 
 Classes:
 - `StrictBody`
@@ -15557,6 +15582,8 @@ Classes:
 - `ReviewRunRequest`
 
 Functions:
+- `_authorize_handoff_content`
+- `_authorize_source_run`
 - `report_workflows`
 - `due_report_workflows`
 - `quick_create_report_workflow`
@@ -15612,6 +15639,10 @@ Functions:
 - `report_editor_save_edits`
 - `report_editor_upload_office`
 - `report_editor_submit`
+- `report_handoff_preview`
+- `report_handoff_intake_draft`
+- `report_handoff_lookup_drafts`
+- `report_handoff_get_run`
 - `report_editor_assign_agent`
 - `report_editor_cancel_agent`
 - `report_editor_next_task`
@@ -15965,6 +15996,112 @@ Functions:
 - `render_preview`
 - `preview_pdf_response`
 - `preview_page_response`
+
+
+## `app/research_web/report_workflows/draft_handoff.py`
+
+Module docstring:
+> R29 Q6=C + R32: Report-side real idempotent draft intake, retry lookup, and authorization.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `docx`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `io`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `PrincipalContext`
+  - Authoritative authenticated caller context.
+- `FrozenPoolSnapshotInput`
+  - Trusted frozen watchlist pool snapshot carried from Market/Strategy.
+  - methods: _validate_members_and_digest
+- `EvidenceRefInput`
+  - Structured evidence reference with strict separation of DataHub captures vs Knowledge originals.
+  - methods: _validate_sha256
+- `DeclaredGapInput`
+- `HandoffCitationInput`
+- `HandoffSectionInput`
+  - methods: effective_text
+- `DraftHandoffPayload`
+  - Canonical payload for both ephemeral preview and formal idempotent draft intake.
+  - methods: _validate_content_or_sections
+- `_RequestSource`
+  - methods: __call__
+
+Functions:
+- `_manager`
+- `resolve_request_principal`
+  - Resolve authenticated caller identity from server-owned context only.
+- `require_explicit_user_action`
+- `_source_checker_from_request`
+- `_pool_snapshot_checker_from_request`
+- `enforce_report_project_write_boundary`
+  - Mirror multiuser gateway primary-admin write boundary so ordinary members cannot bypass.
+- `_looks_like_datahub_capture`
+- `_looks_like_knowledge_claim`
+- `_validate_citations_evidence_boundary`
+- `_validate_and_partition_evidence`
+  - Enforce that DataHub capture_ref is NEVER accepted or labeled as a Knowledge original.
+- `_verify_frozen_pool_snapshot`
+- `_collect_handoff_gaps`
+- `_ledger_path`
+- `_load_ledger`
+- `_read_ledger`
+- `_save_ledger`
+- `_account_request_key`
+- `_payload_fingerprint`
+- `_resolve_source_route`
+- `_verify_principal_match`
+- `_check_local_source_record`
+  - Optionally validate local store source existence and ownership when present.
+- `verify_source_authorization`
+  - Fail-closed source authorization; never echoes restricted titles or contents.
+- `_verify_stored_pool_snapshot`
+- `verify_workflow_write_access`
+  - Ensure caller has edit/create permission on an existing target report project without existence oracle.
+- `_initialize_workflow_policy`
+- `_normalize_sections`
+- `_build_handoff_docx_and_citations`
+- `_format_handoff_response`
+- `preview_handoff_draft`
+  - Generate an ephemeral preview without persisting any workflow, run, or report-list entry.
+- `_unique_period_label`
+- `_remove_workflow_policy_best_effort`
+- `_experiment_guard`
+  - Take the experiment lock last, after any handoff and catalog locks.
+- `_refresh_request_authority`
+  - Re-resolve HTTP authority after waiting for the operation's locks.
+- `_authorized_handoff`
+  - Recheck live authority after lock acquisition and hold it through commit or replay.
+- `intake_handoff_draft`
+  - Persist a formal report draft with durable idempotency and strict authorization.
+- `lookup_handoff_drafts`
+  - Recover saved drafts by request_id or source_run_id for the authenticated account.
+- `get_run_handoff`
+  - Return bidirectional source provenance for a report run after verifying caller ACL.
+- `preview_handoff_route`
+- `intake_handoff_route`
+- `lookup_handoff_route`
+- `get_run_handoff_route`
 
 
 ## `app/research_web/report_workflows/editor.py`
@@ -20093,6 +20230,145 @@ Functions:
 - `_is_reparse_point`
 
 
+## `app/research_web/strategy_experiments.py`
+
+Module docstring:
+> Formal strategy experiment freezing, PIT reproducibility, revision lineage, and access verification (R29.5 C).
+
+Imports:
+- `__future__`
+- `analytics_drawdown`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `hmac`
+- `inspect`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `StrategyExperimentError`
+  - API-safe domain error for strategy experiment operations.
+  - methods: __init__
+- `AuthorizedPrincipal`
+  - Server/tenant-backend verified identity.
+  - methods: __post_init__
+- `ExperimentAccessVerdict`
+  - Server-side visibility & validity verdict returned to Harness R29.8 and API callers.
+  - methods: to_dict
+- `_StrictModel`
+- `ClaimVersionRef`
+  - Locked Logic OS claim version (Input #1).
+  - methods: normalize_known_at
+- `RuleMappingSpec`
+  - Locked mapping from claim to executable research rule (Input #2).
+  - methods: clean_expression, validate_rule_params
+- `SampleMember`
+  - One member inside a frozen Market watchlist sample.
+  - methods: normalize_symbol, clean_optional
+- `FrozenSampleSpec`
+  - Locked Market watchlist/sample snapshot (Input #3).
+  - methods: clean_pool_name, normalize_frozen_at, verify_members_and_digest
+- `MetricVersionSpec`
+  - Locked Analytics metric version & implementation digest (Input #4).
+  - methods: verify_metric_binding
+- `PointInTimeObservation`
+  - One timestamped observation aligned with Analytics `Observation` / lineage clocks.
+  - methods: normalize_optional_timestamp, validate_numeric
+- `EvidenceInterval`
+  - One historical evaluation window with explicit point-in-time observations.
+  - methods: normalize_symbol, validate_interval_window
+- `DraftCreateRequest`
+  - Mutable working draft following live upstream objects.
+  - methods: clean_texts, validate_params, normalize_cutoff
+- `DraftUpdateRequest`
+  - Partial update for a mutable working draft (never mutates existing formal runs).
+  - methods: clean_texts, validate_params, normalize_cutoff
+- `FormalExperimentCreateRequest`
+  - Create an immutable formal strategy experiment locking all 6 inputs.
+  - methods: clean_title, validate_params, normalize_known_as_of, validate_cross_input_integrity
+- `FormalExperimentRevisionRequest`
+  - Revise any subset of the 6 locked inputs and run a brand-new linked experiment.
+  - methods: clean_texts, validate_params, normalize_cutoff
+- `StrategyExperimentStore`
+  - Atomic JSON store for drafts and immutable formal strategy experiments.
+  - methods: __init__, _ensure_safe_root, _load_locked, _enforce_store_tenant_binding, _save_locked, _owns, _check_principal, create_draft, list_drafts, get_draft, update_draft, _create_run_locked, create_run, list_runs, get_run, set_run_status, replay_run, revise_and_rerun, compare_runs, verify_experiment_access
+
+Functions:
+- `_canonical_json`
+- `_sha256_text`
+- `_sha256_canonical`
+- `_max_drawdown_implementation_sha256`
+  - Deterministic digest of the active `MaxDrawdown` formula and helper implementations.
+- `_utc_now_iso`
+- `_parse_utc_instant`
+- `_format_utc`
+- `_parse_iso_date`
+- `_check_no_control_chars`
+- `_validate_json_value`
+- `_parse_numeric_observation`
+- `_read_tenant_gateway_key_live`
+  - Read the tenant backend's gateway key live from its protected 0600 file.
+- `_tenant_backend_binding`
+  - Return `(tenant_user, workspace_id, generation)` from process-level tenant env.
+- `_enforce_tenant_binding`
+  - Verify `principal` matches live tenant-backend process bindings when tenant mode is on.
+- `resolve_service_principal`
+  - Construct a verified server-side `AuthorizedPrincipal` for in-process callers (e.g. Harness R29.8).
+- `resolve_authorized_principal`
+  - Resolve the verified server-side principal for HTTP requests; never trusts clients.
+- `compute_sample_membership_sha256`
+  - Compute canonical SHA-256 over sorted frozen sample members.
+- `freeze_watchlist_sample`
+  - Freeze a Market `SharedWatchlistsStore` pool dict into an immutable `FrozenSampleSpec`.
+- `_build_canonical_manifest`
+  - Build deterministic canonical representation of the 6 locked inputs + frozen intervals.
+- `_dedupe_latest_observations`
+  - Select the latest <= cutoff revision per observation instant using UTC datetimes.
+- `_evaluate_manifest`
+  - Deterministically evaluate frozen inputs under strict `known_as_of` PIT rules.
+- `_verify_builtin_implementations`
+- `replay_experiment`
+  - Deterministically replay a frozen formal experiment and detect any tamper or drift.
+- `_primary_metric_value`
+- `compare_runs`
+  - Compare two immutable formal experiments across all 6 locked inputs and results.
+- `_check_revocation`
+- `verify_experiment_access`
+  - Public server-side verification entrypoint for Harness R29.8 and downstream services.
+- `_resolve_store`
+- `_require_user_action`
+- `_error_response`
+- `list_drafts_endpoint`
+- `create_draft_endpoint`
+- `get_draft_endpoint`
+- `update_draft_endpoint`
+- `list_runs_endpoint`
+- `create_run_endpoint`
+- `get_run_endpoint`
+- `replay_run_endpoint`
+- `revise_run_endpoint`
+- `verify_experiment_access_endpoint`
+  - Server-side visibility & validity verification endpoint for Harness R29.8.
+- `compare_runs_endpoint`
+
+
 ## `app/research_web/strategy_validation/__init__.py`
 
 Module docstring:
@@ -20287,6 +20563,38 @@ Functions:
 - `_check_database_file`
 
 
+## `app/research_web/system_observation.py`
+
+Module docstring:
+> Account-bound adapters for System. Never open a store or initiate a probe.
+
+Imports:
+- `asyncio`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `local_store`
+- `multiuser.accounts`
+- `os`
+- `pathlib`
+- `service_diagnostics`
+- `typing`
+
+Classes:
+- `Observation`
+
+Functions:
+- `environment_from_launch`
+  - Use trusted deployment metadata, never the port or the web-prod run mode.
+- `_size`
+- `_warehouse`
+- `_services`
+- `snapshot_reader`
+  - read must recheck permissions and supply fresh, authorized facts per request.
+- `gateway_snapshot_reader`
+  - Only the enabled primary administrator may see this host's warehouse.
+
+
 ## `app/research_web/tabbit.py`
 
 Module docstring:
@@ -20326,11 +20634,13 @@ Imports:
 - `mcp_registry.service`
 - `os`
 - `pathlib`
+- `re`
 - `starlette.responses`
 - `stat`
 - `store`
 
 Functions:
+- `report_handoff_route`
 - `enabled`
   - Only a manager-supplied explicit profile activates this boundary.
 - `custom_model_providers_restricted`

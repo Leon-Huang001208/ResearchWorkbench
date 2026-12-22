@@ -512,23 +512,27 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 637
+    assert len(operations) == 653
     assert snapshot_ops == live_ops
     automation = next(d for d in snapshot["domains"] if d["slug"] == "automation")
-    retry = automation["markdown"].split(
-        "### POST /api/research/automations/events/{event_id}/{subscriber}/retry\n", 1
-    )[1].split("\n### ", 1)[0]
+    retry = (
+        automation["markdown"]
+        .split("### POST /api/research/automations/events/{event_id}/{subscriber}/retry\n", 1)[1]
+        .split("\n### ", 1)[0]
+    )
     for requirement in ("X-Research-User-Action: ?1", "attempt", "202", "409"):
         assert requirement in retry
     frameworks = next(d for d in snapshot["domains"] if d["slug"] == "frameworks")
-    section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[1]
+    section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[
+        1
+    ]
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 637,
+        "operations": 653,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 628,
+        "untyped_response_operations": 644,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -540,7 +544,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 628 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 644 个操作的响应结构尚未登记"
         in api_manual
     )
 

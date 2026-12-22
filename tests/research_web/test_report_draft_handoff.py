@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -58,11 +59,19 @@ def _make_app(state_dir: Path, *, principal_box: dict | None = None, source_chec
         app.state.report_principal_resolver = lambda _req: draft_handoff.PrincipalContext(
             principal_id=principal_box["id"],
             principal_groups=tuple(principal_box.get("groups") or ()),
-            is_admin=bool(principal_box.get("is_admin", False)),
+            is_admin=principal_box.get("is_admin") is True,
+            is_primary=principal_box.get("is_primary") is True,
             auth_source="app_resolver",
         )
-    if source_checker is not None:
-        app.state.report_source_access_checker = source_checker
+    elif not os.getenv("RWB_TENANT_USER"):
+        app.state.report_principal_resolver = lambda _req: draft_handoff.PrincipalContext(
+            principal_id="owner_default", is_admin=True, is_primary=True, auth_source="app_resolver"
+        )
+    app.state.report_source_access_checker = source_checker or (
+        lambda **kw: kw["source_kind"] == "strategy_run"
+        and kw["source_run_id"]
+        in {"strat_run_2026w50", "other_run_999", "nonexistent_strategy_run"}
+    )
     return app, service
 
 
@@ -242,7 +251,9 @@ def test_idempotent_retry_survives_user_edit_and_service_restart(tmp_path: Path)
 def test_concurrent_retries_with_same_request_id_create_single_draft(tmp_path: Path) -> None:
     app, service = _make_app(tmp_path / "state")
     with TestClient(app):
-        principal = draft_handoff.PrincipalContext(principal_id="alice")
+        principal = draft_handoff.PrincipalContext(
+            principal_id="alice", is_admin=True, is_primary=True
+        )
         req_payload = draft_handoff.DraftHandoffPayload.model_validate(
             _sample_payload(request_id="req-concurrent-burst")
         )
@@ -333,7 +344,7 @@ def test_save_as_new_creates_distinct_draft_preserving_original(tmp_path: Path) 
 
 
 def test_cross_account_isolation_and_no_title_leakage(tmp_path: Path) -> None:
-    principal_box = {"id": "alice", "groups": ["alpha_team"], "is_admin": False}
+    principal_box = {"id": "alice", "groups": ["alpha_team"], "is_admin": True, "is_primary": True}
     app, _ = _make_app(tmp_path / "state", principal_box=principal_box)
     headers = {"X-Research-User-Action": "?1"}
     secret_title = "机密内部策略Alpha绝密标题"
@@ -411,7 +422,7 @@ def test_cross_account_isolation_and_no_title_leakage(tmp_path: Path) -> None:
 
 
 def test_revoked_source_blocks_preview_save_replay_and_lookup(tmp_path: Path) -> None:
-    principal_box = {"id": "alice", "groups": [], "is_admin": False}
+    principal_box = {"id": "alice", "groups": [], "is_admin": True, "is_primary": True}
     revoked_flag = {"revoked": False}
 
     def checker(*, principal, source_kind, source_run_id):
@@ -475,6 +486,15 @@ def test_tenant_env_principal_and_header_idempotency_key(tmp_path: Path, monkeyp
         "Idempotency-Key": "hdr-key-carol-99",
     }
     with TestClient(app) as client:
+        # Environment variables alone do not authenticate a loopback request.
+        assert (
+            client.post(
+                _DRAFT_PATH, json=_sample_payload(request_id=""), headers=headers
+            ).status_code
+            == 403
+        )
+        identity = {"principal_id": "tenant_carol", "is_admin": True, "is_primary": True}
+        app.state.report_principal_resolver = lambda req: identity
         res = client.post(
             "/api/research/report-runs/handoffs/drafts",
             json=_sample_payload(request_id=""),
@@ -483,7 +503,7 @@ def test_tenant_env_principal_and_header_idempotency_key(tmp_path: Path, monkeyp
         assert res.status_code == 201, res.text
         body = res.json()
         assert body["source_handoff"]["account_id"] == "tenant_carol"
-        assert body["source_handoff"]["request_id"] == "hdr-key-carol-99"
+        assert body["source_handoff"]["request_id"] == headers["Idempotency-Key"]
 
         # Workflow ACL owner was bound to tenant_carol
         pol = client.get(
@@ -504,6 +524,7 @@ def test_tenant_env_principal_and_header_idempotency_key(tmp_path: Path, monkeyp
         # Non-primary ordinary tenant member MUST be blocked with 403 primary_administrator_required
         monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
         monkeypatch.setenv("RWB_TENANT_USER", "member_dave")
+        identity.update(principal_id="member_dave", is_admin=False, is_primary=False)
         member_denied = client.post(
             "/api/research/report-runs/handoffs/drafts",
             json=_sample_payload(request_id="req-member-bypass"),
@@ -726,6 +747,12 @@ def test_revoked_frozen_pool_blocks_lookup_and_run_handoff_read(tmp_path: Path) 
         assert saved.status_code == 201, saved.text
         draft_id = saved.json()["draft_id"]
 
+        for invalid in ("false", {"allowed": "false"}):
+            app.state.report_pool_snapshot_checker = lambda value=invalid, **kw: value
+            denied = client.get(f"/api/research/report-runs/{draft_id}/handoff")
+            assert denied.status_code == 403
+            assert secret_member not in denied.text
+        app.state.report_pool_snapshot_checker = pool_checker
         revoked["pool"] = True
 
         # Direct request_id lookup fails closed 403 and does not leak members
@@ -848,7 +875,9 @@ def test_primary_admin_boundary_and_mismatched_request_ids(tmp_path: Path, monke
 
     # RWB_TENANT_MODE=1 without RWB_TENANT_USER / RWB_TENANT_PRIMARY fails closed!
     monkeypatch.setenv("RWB_TENANT_MODE", "1")
-    bare_req = SimpleNamespace(state=SimpleNamespace(), app=app)
+    bare_req = SimpleNamespace(
+        state=SimpleNamespace(), app=SimpleNamespace(state=SimpleNamespace())
+    )
     resolved_tenant_mode = draft_handoff.resolve_request_principal(bare_req)  # type: ignore[arg-type]
     assert resolved_tenant_mode.is_primary is False
     with pytest.raises(draft_handoff.WorkflowError) as tenant_exc:
@@ -921,3 +950,593 @@ def test_rollback_atomicity_and_corrupt_ledger_fail_closed(tmp_path: Path, monke
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "handoff_ledger_unavailable"
         assert ledger_file.read_text(encoding="utf-8") == "{corrupt-json"
+
+
+def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monkeypatch):
+    from test_strategy_workspace_v2 import _base_r29_5_payload
+
+    from app.research_web.strategy_experiments import AuthorizedPrincipal
+
+    app = create_app(ResearchService(_NativeStub(), Store(tmp_path / "state")))
+    principal = {}
+
+    @app.middleware("http")
+    async def verified_context(request, call_next):
+        if principal:
+            request.state.strategy_principal = AuthorizedPrincipal(subject=principal["actor"])
+            request.state.user = SimpleNamespace(id="alice", role="admin", is_primary=True)
+        return await call_next(request)
+
+    base = "/api/research/report-runs/handoffs"
+    runs = "/api/research/strategy-experiments/runs"
+    headers = {"X-Research-User-Action": "?1", "X-RWB-Page-User": "alice"}
+    with TestClient(app, headers=headers) as client:
+        assert client.get(runs).status_code == 403
+        assert client.post(base + "/drafts", json=_sample_payload()).status_code == 403
+        principal["actor"] = "alice"
+        sample = {
+            "source_pool_id": "pool",
+            "pool_name": "ETF",
+            "pool_version": "w1",
+            "frozen_at": "2026-12-23T07:00:00Z",
+            "members": [{"symbol": "510300.SH"}, {"symbol": "510500.SH"}],
+        }
+        experiment = _base_r29_5_payload(sample)
+        legacy = client.post(runs, json=experiment)
+        assert legacy.status_code == 201
+        first_key = "A._:-" + "1" * 123
+        second_key = "b"
+        experiment["parameters"]["watchlist_execution_id"] = first_key
+        created = client.post(runs, json=experiment)
+        assert created.status_code == 201, created.text
+        run = created.json()
+        sample = run["locked_inputs"]["sample"]
+        snapshot = {
+            "pool_id": "pool",
+            "snapshot_id": "w1",
+            "as_of": sample["frozen_at"],
+            "members": [m["symbol"] for m in sample["members"]],
+            "snapshot_sha256": sample["membership_sha256"],
+            "execution_id": run["run_id"],
+        }
+        body = {
+            "source_kind": "experiment",
+            "source_run_id": run["run_id"],
+            "source_version": run["frozen_version"],
+            "request_id": "r1",
+            "summary": "本次实验存在不可复现区间",
+            "frozen_pool_snapshot": snapshot,
+        }
+        for changed in (
+            {"source_version": "latest"},
+            {"frozen_pool_snapshot": dict(snapshot, members=["510300.SH"])},
+            {"source_kind": "strategy_run"},
+        ):
+            assert client.post(base + "/preview", json=body | changed).status_code == 403
+        app.state.report_source_access_checker = lambda **kw: True
+        assert (
+            client.post(base + "/preview", json=body | {"source_version": "latest"}).status_code
+            == 403
+        )
+        assert client.post(base + "/preview", json=body).status_code == 403
+        app.state.report_pool_snapshot_checker = lambda **kw: True
+        assert client.post(base + "/preview", json=body).status_code == 403
+        snapshot["execution_id"] = first_key
+        app.state.report_pool_snapshot_checker = lambda **kw: False
+        assert client.post(base + "/preview", json=body).status_code == 403
+        executions = {key: dict(snapshot, execution_id=key) for key in (first_key, second_key)}
+
+        def verify_execution(*, principal, snapshot):
+            frozen = executions.get(snapshot.get("execution_id"))
+            return (
+                principal.principal_id == "alice"
+                and frozen is not None
+                and all(snapshot.get(k) == v for k, v in frozen.items())
+            )
+
+        app.state.report_pool_snapshot_checker = verify_execution
+
+        def reference(record, key):
+            return body | {
+                "source_run_id": record["run_id"],
+                "source_version": record["frozen_version"],
+                "frozen_pool_snapshot": dict(snapshot, execution_id=key),
+            }
+
+        def revise(key):
+            revision = client.post(
+                runs + "/" + run["run_id"] + "/revise",
+                json={
+                    "revision_note": "更新观察池执行号",
+                    "parameters": experiment["parameters"] | {"watchlist_execution_id": key},
+                },
+            )
+            assert revision.status_code == 201, revision.text
+            revised = revision.json()
+            assert revised["locked_inputs"]["sample"] == sample
+            return revised
+
+        revised = revise(second_key)
+        assert client.get(runs + "/" + legacy.json()["run_id"]).status_code == 200
+        assert (
+            client.post(base + "/preview", json=reference(revised, second_key)).status_code == 200
+        )
+        assert client.post(base + "/preview", json=body).status_code == 200
+        denied = [
+            reference(run, second_key),
+            reference(revised, first_key),
+            reference(legacy.json(), first_key),
+        ]
+        outcomes = [client.post(base + "/preview", json=entry).status_code for entry in denied]
+        assert outcomes == [403, 403, 403]
+        for entry in denied:
+            assert client.post(base + "/drafts", json=entry).status_code == 403
+        app.state.report_pool_snapshot_checker = lambda **kw: True
+        for key in ("a" * 129, "-invalid", "abc/def", "含中文"):
+            assert (
+                client.post(base + "/preview", json=reference(revise(key), key)).status_code == 403
+            )
+        assert client.post(base + "/preview", json=reference(revised, " b ")).status_code == 403
+        app.state.report_pool_snapshot_checker = verify_execution
+        saved = client.post(base + "/drafts", json=body)
+        assert saved.status_code == 201, saved.text
+        assert client.post(base + "/drafts", json=body).status_code == 200
+        trace = f"/api/research/report-runs/{saved.json()['draft_id']}/handoff"
+        assert client.get(trace).status_code == 200
+        app.state.report_source_access_checker = lambda **kw: False
+        assert client.get(trace).status_code == 403
+        del app.state.report_source_access_checker
+        principal["actor"] = "bob"
+        assert client.get(trace).status_code == 403
+        assert client.get(base + "/drafts?request_id=r1").status_code == 403
+        assert client.post(base + "/drafts", json=body).status_code == 403
+
+        principal["actor"] = "alice"
+        store = app.state.strategy_experiments_store
+        original = draft_handoff._build_handoff_docx_and_citations
+
+        def revoke_experiment(*args, **kw):
+            store.set_run_status(AuthorizedPrincipal(subject="alice"), run["run_id"], "revoked")
+            return original(*args, **kw)
+
+        monkeypatch.setattr(draft_handoff, "_build_handoff_docx_and_citations", revoke_experiment)
+        assert client.post(base + "/drafts", json=body | {"request_id": "r2"}).status_code == 403
+        assert client.get(trace).status_code == 403
+        assert len(app.state.research.report_workflows.catalog.data["runs"]) == 1
+
+
+def test_metrics_http_catalog_and_score_binding(tmp_path):
+    app, _ = _make_app(tmp_path / "state")
+    with TestClient(app, headers={"X-Research-User-Action": "?1"}) as client:
+        (metric,) = client.get(
+            "/api/research/analytics/metrics?category=risk&scenario=strategy"
+        ).json()
+        component = {
+            "metric_id": metric["metric_id"],
+            "metric_version": metric["version"],
+            "unit": metric["unit"],
+            "weight": 1,
+            "lower": -1,
+            "upper": 0,
+            "direction": "higher",
+        }
+        method = {
+            "method_id": "risk",
+            "version": "v1",
+            "dimension": "risk",
+            "applies_to": "fund",
+            "missing": "require_all",
+            "limitations": "test",
+            "components": [component],
+        }
+        body = {
+            "subject": "fund1",
+            "subject_type": "fund",
+            "methods": [method],
+            "current": {"period": "2026", "observations": []},
+            "method_id": "risk",
+            "version": "v1",
+        }
+        url = "/api/research/analytics/scores/preview"
+        assert client.post(url, json=body).status_code == 200
+        component["metric_version"] = "latest"
+        assert client.post(url, json=body).status_code == 422
+        component["metric_id"] = "custom"
+        assert client.post(url, json=body).status_code == 200
+
+
+_DRAFT_PATH = "/api/research/report-runs/handoffs/drafts"
+_ACTION = {"X-Research-User-Action": "?1"}
+
+
+def test_save_new_requires_stable_request(tmp_path):
+    app, _ = _make_app(tmp_path / "state")
+    with TestClient(app, headers=_ACTION) as client:
+        payload = _sample_payload(save_as_new=True, request_id="")
+        assert client.post(_DRAFT_PATH, json=payload).status_code == 422
+
+
+def test_resolver_requires_primary_admin(tmp_path):
+    app, _ = _make_app(tmp_path / "state")
+    with TestClient(app, headers=_ACTION) as client:
+        for value in (False, None, "false"):
+            app.state.report_principal_resolver = lambda req, flag=value: {
+                "principal_id": "x",
+                "is_admin": True,
+                "is_primary": flag,
+            }
+            assert client.post(_DRAFT_PATH, json=_sample_payload()).status_code == 403
+            assert client.get(_DRAFT_PATH, params={"request_id": "x"}).status_code == 403
+
+
+def test_handoff_public_metadata_and_document_revocation(tmp_path):
+    app, _service = _make_app(tmp_path / "state")
+    with TestClient(app, headers=_ACTION) as client:
+        draft = client.post(_DRAFT_PATH, json=_sample_payload()).json()
+        run_id = draft["draft_id"]
+        base = f"/api/research/report-runs/{run_id}"
+        public = client.get(base)
+        assert public.status_code == 200
+        assert "source_handoff" not in public.text and "source_citations" not in public.text
+        assert "strat_run_2026w50" not in public.text
+        app.state.report_source_access_checker = lambda **kw: False
+        for suffix in (
+            "/editor/report.docx",
+            "/artifacts/report.docx",
+            "/artifacts/report.docx/preview",
+            "/brief",
+        ):
+            assert client.get(base + suffix).status_code == 403
+        assert client.post(base + "/editor/open").status_code == 403
+        assert (
+            client.post(
+                "/api/research/report-templates/extract",
+                data={"workflow_id": draft["workflow_id"], "run_ids": run_id},
+            ).status_code
+            == 403
+        )
+        history = {
+            "mode": "history",
+            "workflow_id": draft["workflow_id"],
+            "period": "new",
+            "source": run_id,
+        }
+        assert (
+            client.post("/api/research/report-runs/editor/create", json=history).status_code == 403
+        )
+        workflow = "/api/research/report-workflows/" + draft["workflow_id"]
+        assert client.get(workflow + "/brief", params={"run_id": run_id}).status_code == 403
+        assert (
+            client.post(workflow + "/editor", json={"source": run_id, "period": "new"}).status_code
+            == 403
+        )
+
+
+def test_catalog_commit_recovers_missing_handoff_ledger(tmp_path):
+    root = tmp_path / "state"
+    app, service = _make_app(root)
+    with TestClient(app, headers=_ACTION) as client:
+        saved = client.post(_DRAFT_PATH, json=_sample_payload()).json()
+        draft_handoff._ledger_path(service.report_workflows).unlink()
+    app, service = _make_app(root)
+    with TestClient(app, headers=_ACTION) as client:
+        retry = client.post(_DRAFT_PATH, json=_sample_payload())
+        assert retry.status_code == 200
+        assert retry.json()["draft_id"] == saved["draft_id"]
+        assert len(service.report_workflows.catalog.data["runs"]) == 1
+
+
+def test_failed_brief_rolls_back_run(tmp_path, monkeypatch):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app, headers=_ACTION) as client:
+        manager = service.report_workflows
+
+        def fail(*args, **kwargs):
+            raise OSError("brief write failed")
+
+        with monkeypatch.context() as ctx:
+            ctx.setattr(manager.harness, "build_brief", fail)
+            with pytest.raises(OSError, match="brief write failed"):
+                client.post(_DRAFT_PATH, json=_sample_payload())
+        assert manager.catalog.data["runs"] == {}
+        assert client.post(_DRAFT_PATH, json=_sample_payload()).status_code == 201
+        assert len(manager.catalog.data["runs"]) == 1
+
+
+def test_source_revocation_during_document_build(tmp_path, monkeypatch):
+    app, service = _make_app(tmp_path / "state")
+    original = draft_handoff._build_handoff_docx_and_citations
+
+    def revoke(*args, **kwargs):
+        app.state.report_source_access_checker = lambda **kw: False
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(draft_handoff, "_build_handoff_docx_and_citations", revoke)
+    with TestClient(app, headers=_ACTION) as client:
+        assert client.post(_DRAFT_PATH, json=_sample_payload()).status_code == 403
+        assert service.report_workflows.catalog.data["runs"] == {}
+
+
+def test_multihop_handoff_history_rechecks_every_source(tmp_path):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app, headers=_ACTION) as client:
+        saved = client.post(_DRAFT_PATH, json=_sample_payload()).json()
+        wf = saved["workflow_id"]
+        root = saved["draft_id"]
+        history = "/api/research/report-runs/editor/create"
+        begin = f"/api/research/report-workflows/{wf}/editor"
+
+        def copy_history(source, period):
+            return client.post(
+                history,
+                json={"workflow_id": wf, "mode": "history", "period": period, "source": source},
+            )
+
+        def copy_editor(source, period):
+            return client.post(begin, json={"period": period, "source": source})
+
+        child = copy_history(root, "B").json()["id"]
+        leaf = copy_editor(child, "C").json()["id"]
+        base = "/api/research/report-runs/"
+        assert client.get(base + leaf + "/editor/report.docx").status_code == 200
+        mgr = service.report_workflows
+        assert all("source_handoff" not in mgr.catalog.data["runs"][item] for item in (child, leaf))
+        checker = app.state.report_source_access_checker
+        app.state.report_source_access_checker = lambda **kw: False
+        for item in (child, leaf):
+            for suffix in ("/artifacts/report.docx", "/editor/report.docx", "/handoff"):
+                assert client.get(base + item + suffix).status_code == 403
+            assert copy_history(item, "D").status_code == 403
+            assert copy_editor(item, "E").status_code == 403
+        app.state.report_source_access_checker = checker
+        for invalid in (leaf, "0" * 32):
+            with mgr.catalog._exclusive():
+                mgr.catalog.data["runs"][child]["editor"]["source"] = invalid
+                mgr.catalog._save()
+            assert client.get(base + leaf + "/editor/report.docx").status_code == 403
+
+
+def test_replay_waiting_for_lock_rechecks_current_access(tmp_path, monkeypatch):
+    from threading import Event
+
+    app, _ = _make_app(tmp_path / "state")
+    body = _sample_payload(
+        frozen_pool_snapshot={
+            "pool_id": "p",
+            "snapshot_id": "s",
+            "as_of": "2026-12-22T15:00:00+08:00",
+            "members": ["510500.SH"],
+            "snapshot_sha256": "a" * 64,
+        }
+    )
+    app.state.report_pool_snapshot_checker = lambda **kw: True
+    lock = draft_handoff._HANDOFF_LOCK
+    waiting = Event()
+
+    class SignallingLock:
+        def __enter__(self):
+            waiting.set()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+    with TestClient(app, headers=_ACTION) as client, ThreadPoolExecutor(max_workers=1) as executor:
+        assert client.post(_DRAFT_PATH, json=body).status_code == 201
+        monkeypatch.setattr(draft_handoff, "_HANDOFF_LOCK", SignallingLock())
+        for name in (
+            "report_source_access_checker",
+            "report_pool_snapshot_checker",
+            "report_principal_resolver",
+        ):
+            old = getattr(app.state, name)
+            with lock:
+                waiting.clear()
+                future = executor.submit(client.post, _DRAFT_PATH, json=body)
+                assert waiting.wait(timeout=6)
+                setattr(app.state, name, lambda *args, **kwargs: False)
+            response = future.result(timeout=6)
+            assert response.status_code == 403
+            assert "510500.SH" not in response.text
+            setattr(app.state, name, old)
+
+
+def test_pending_dispatch_rejects_duplicate_after_restart(tmp_path, monkeypatch):
+    root = tmp_path / "state"
+    app, service = _make_app(root)
+    with TestClient(app, headers=_ACTION):
+        manager = service.report_workflows
+
+        class SimulatedExit(BaseException):
+            pass
+
+        def interrupt(*args, **kwargs):
+            raise SimulatedExit()
+
+        monkeypatch.setattr(manager.harness, "build_brief", interrupt)
+        with pytest.raises(SimulatedExit):
+            draft_handoff.intake_handoff_draft(
+                manager,
+                draft_handoff.DraftHandoffPayload.model_validate(_sample_payload()),
+                principal=draft_handoff.PrincipalContext(
+                    principal_id="owner_default", is_primary=True, is_admin=True
+                ),
+            )
+        (run_id,) = manager.catalog.data["runs"]
+    app, service = _make_app(root)
+    with TestClient(app, headers=_ACTION) as client:
+        manager = service.report_workflows
+        assert manager.catalog.data["runs"][run_id]["handoff_pending"]
+        for legacy in (False, True):
+            if legacy:
+                with manager.catalog._exclusive():
+                    manager.catalog.data["runs"][run_id].pop("handoff_pending", None)
+                    manager.catalog._save()
+            assert client.post(_DRAFT_PATH, json=_sample_payload()).status_code == 503
+            assert list(manager.catalog.data["runs"]) == [run_id]
+            for suffix in ("", "/handoff", "/brief"):
+                assert client.get("/api/research/report-runs/" + run_id + suffix).status_code == 403
+            assert (
+                "handoff_pending" not in client.get("/api/research/report-runs/editor/periods").text
+            )
+
+
+@pytest.mark.parametrize("operation", ["lookup", "provenance"])
+def test_handoff_read_rechecks_access_after_wait(tmp_path, monkeypatch, operation):
+    from threading import Event
+
+    app, service = _make_app(tmp_path / "state")
+    body = _sample_payload(
+        frozen_pool_snapshot={
+            "pool_id": "p",
+            "snapshot_id": "s",
+            "as_of": "2026-12-22T15:00:00+08:00",
+            "members": ["510500.SH"],
+            "snapshot_sha256": "a" * 64,
+        }
+    )
+    app.state.report_pool_snapshot_checker = lambda **kw: True
+    with TestClient(app, headers=_ACTION) as client, ThreadPoolExecutor(max_workers=1) as executor:
+        created = client.post(_DRAFT_PATH, json=body)
+        assert created.status_code == 201
+        run_id = created.json()["draft_id"]
+        url = (
+            _DRAFT_PATH + "?request_id=" + body["request_id"]
+            if operation == "lookup"
+            else f"/api/research/report-runs/{run_id}/handoff"
+        )
+        assert client.get(url).status_code == 200
+        owner, attribute = (
+            (draft_handoff, "_HANDOFF_LOCK")
+            if operation == "lookup"
+            else (service.report_workflows.catalog, "_thread_lock")
+        )
+        lock = getattr(owner, attribute)
+        resolved, proceed, waiting = Event(), Event(), Event()
+        resolver = app.state.report_principal_resolver
+
+        def signal_resolution(request):
+            principal = resolver(request)
+            resolved.set()
+            assert proceed.wait(timeout=6)
+            return principal
+
+        class SignallingLock:
+            def __enter__(self):
+                if resolved.is_set():
+                    waiting.set()
+                return lock.__enter__()
+
+            def __exit__(self, *args):
+                return lock.__exit__(*args)
+
+        monkeypatch.setattr(owner, attribute, SignallingLock())
+        app.state.report_principal_resolver = signal_resolution
+        results = []
+        for name in ("report_pool_snapshot_checker", "report_principal_resolver"):
+            old = getattr(app.state, name)
+            resolved.clear()
+            proceed.clear()
+            waiting.clear()
+            future = executor.submit(client.get, url)
+            assert resolved.wait(timeout=6)
+            with lock:
+                proceed.set()
+                assert waiting.wait(timeout=6)
+                setattr(app.state, name, lambda *args, **kwargs: False)
+            response = future.result(timeout=6)
+            results.append((response.status_code, "510500.SH" in response.text))
+            setattr(app.state, name, old)
+        assert results == [(403, False), (403, False)]
+
+
+def test_experiment_read_and_preview_recheck_after_store_lock(tmp_path, monkeypatch):
+    from threading import Event
+
+    from test_strategy_workspace_v2 import _base_r29_5_payload
+
+    from app.research_web.strategy_experiments import AuthorizedPrincipal
+
+    app, _ = _make_app(tmp_path / "state", source_checker=lambda **kw: True)
+
+    @app.middleware("http")
+    async def verified_context(request, call_next):
+        request.state.strategy_principal = AuthorizedPrincipal(subject="owner_default")
+        return await call_next(request)
+
+    app.state.report_pool_snapshot_checker = (
+        lambda **kw: kw["snapshot"]["execution_id"] == "frozen-1"
+    )
+    with TestClient(app, headers=_ACTION) as client, ThreadPoolExecutor(max_workers=1) as executor:
+        experiment = _base_r29_5_payload(
+            {
+                "source_pool_id": "pool",
+                "pool_name": "ETF",
+                "pool_version": "w1",
+                "frozen_at": "2026-12-23T07:00:00Z",
+                "members": [{"symbol": "510300.SH"}, {"symbol": "510500.SH"}],
+            }
+        )
+        experiment["parameters"]["watchlist_execution_id"] = "frozen-1"
+        created = client.post("/api/research/strategy-experiments/runs", json=experiment)
+        assert created.status_code == 201, created.text
+        run = created.json()
+        sample = run["locked_inputs"]["sample"]
+        body = {
+            "source_kind": "experiment",
+            "source_run_id": run["run_id"],
+            "source_version": run["frozen_version"],
+            "request_id": "race-1",
+            "summary": "仅限有权成员",
+            "frozen_pool_snapshot": {
+                "pool_id": "pool",
+                "snapshot_id": "w1",
+                "as_of": sample["frozen_at"],
+                "members": [m["symbol"] for m in sample["members"]],
+                "snapshot_sha256": sample["membership_sha256"],
+                "execution_id": "frozen-1",
+            },
+        }
+        saved = client.post(_DRAFT_PATH, json=body)
+        assert saved.status_code == 201, saved.text
+        body["workflow_id"] = saved.json()["workflow_id"]
+        paths = [
+            ("GET", _DRAFT_PATH + "?request_id=race-1", {}),
+            ("GET", f"/api/research/report-runs/{saved.json()['draft_id']}/handoff", {}),
+            ("POST", "/api/research/report-runs/handoffs/preview", {"json": body}),
+            ("GET", _DRAFT_PATH, {}),
+        ]
+        store = app.state.strategy_experiments_store
+        lock = store._lock
+        waiting = Event()
+
+        class SignallingLock:
+            def __enter__(self):
+                waiting.set()
+                return lock.__enter__()
+
+            def __exit__(self, *args):
+                return lock.__exit__(*args)
+
+        monkeypatch.setattr(store, "_lock", SignallingLock())
+        outcomes = []
+        for method, url, params in paths:
+            allowed = client.request(method, url, **params)
+            assert allowed.status_code == 200 and "510500.SH" in allowed.text
+            for name in ("report_principal_resolver", "report_pool_snapshot_checker"):
+                old = getattr(app.state, name)
+                with lock:
+                    waiting.clear()
+                    future = executor.submit(client.request, method, url, **params)
+                    assert waiting.wait(timeout=6)
+                    setattr(app.state, name, lambda *args, **kwargs: False)
+                response = future.result(timeout=6)
+                setattr(app.state, name, old)
+                outcomes.append((response.status_code, "510500.SH" in response.text))
+                if (
+                    url == _DRAFT_PATH
+                    and response.status_code == 200
+                    and "510500.SH" not in response.text
+                ):
+                    assert response.json()["items"] == []
+        assert outcomes == [(403, False)] * 7 + [(200, False)]

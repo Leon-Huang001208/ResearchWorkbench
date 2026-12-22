@@ -1,5 +1,7 @@
 """Account-bound adapters for System. Never open a store or initiate a probe."""
 
+import asyncio
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,7 +9,16 @@ from typing import TypeGuard
 
 from core.observability import get_logger
 
-from .local_store import WORKDISK_MOUNT_POINT, WORKDISK_UUID, WorkDiskStatus
+from .local_store import (
+    DEFAULT_MIN_FREE_BYTES,
+    WORKDISK_MOUNT_POINT,
+    WORKDISK_UUID,
+    LocalStoreError,
+    WorkDiskStatus,
+    resolve_local_store_root,
+    verify_workdisk_root,
+)
+from .multiuser.accounts import AccountError
 from .service_diagnostics import ServiceProbe
 
 log = get_logger(__name__)
@@ -123,3 +134,41 @@ def snapshot_reader(read: Callable[[str], Awaitable[Observation | None]]):
         return result
 
     return snapshot
+
+
+def gateway_snapshot_reader(accounts, pool):
+    """Only the enabled primary administrator may see this host's warehouse."""
+
+    def authorized(user_id: str) -> bool:
+        if user_id != getattr(pool, "primary_user_id", None):
+            return False
+        try:
+            user = accounts.get_user(user_id)
+        except AccountError:
+            log.warning("system_observation_account_unavailable")
+            return False
+        return user.id == user_id and user.enabled and user.role == "admin"
+
+    async def read(user_id: str) -> Observation | None:
+        if not await asyncio.to_thread(authorized, user_id):
+            return None
+        warehouse = None
+        root = resolve_local_store_root()
+        if WORKDISK_MOUNT_POINT in root.parents:
+            try:
+                warehouse = await asyncio.to_thread(
+                    verify_workdisk_root,
+                    root,
+                    require_workdisk=True,
+                    min_free_bytes=0,
+                    use_cache=False,
+                )
+            except (LocalStoreError, OSError, ValueError):
+                log.warning("system_observation_warehouse_unavailable")
+        if not await asyncio.to_thread(authorized, user_id):
+            return None
+        return Observation(
+            user_id, environment_from_launch(os.environ), warehouse, DEFAULT_MIN_FREE_BYTES
+        )
+
+    return snapshot_reader(read)

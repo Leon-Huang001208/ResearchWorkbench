@@ -1194,6 +1194,7 @@ class ExternalHarnessCoordinator:
         *,
         grant_id: str | None = None,
         trigger: str = "manual",
+        handoff_pending: str | None = None,
         period_label: str = "",
         agent_name: str = "",
         revision_of: str | None = None,
@@ -1247,7 +1248,7 @@ class ExternalHarnessCoordinator:
                 "execution_purpose": "formal",
                 "status": (
                     "editing"
-                    if trigger == "editor"
+                    if trigger in {"editor", "handoff"}
                     else ("running" if auto_claim else "dispatched")
                 ),
                 "period_label": resolved_period,
@@ -1275,6 +1276,8 @@ class ExternalHarnessCoordinator:
                 "run_ref": f"runs/{run_id}",
                 "path": workspace["path"],
             }
+            if handoff_pending:
+                run_row["handoff_pending"] = handoff_pending
             if auto_claim and grant_id:
                 run_row["claim_grant"] = grant_id
             self.catalog.data["runs"][run_id] = run_row

@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## 正式实验、报告交接与账号观测
+
+在 `app/research_web/` 下沿 `analytics_scores.py` → `analytics_catalog.py` 查评分约束，沿 `report_workflows/draft_handoff.py` → `strategy_experiments.py` 查冻结样本与实验回放。`multiuser/gateway.py` 从 `system_observation.py` 注入快照读取器。见[报告交接](research-web-report-handoff.md)和[系统观测](research-web-system-observation.md)。
+
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
 - 后端与回填：`app/research_web/pit_cockpit_routes.py` Phase 1A 扩展 `/overview`/`/industries`/`/journal` 并新增 `/patterns`/`/vetoes`/`/veto-check`；Phase 2 新增 `GET /etf-universe` 与 `POST /etf-backtest`；Phase 3 扩展 `POST /etf-backtest` 支持 `mode="regime_dynamic"` 严格 T-1 零前视动态择时与 `/etf-universe` `adj_qfq` 检测，新增 `GET /alerts`、`POST /alerts/push`（`X-Research-User-Action: ?1` + 既有交付渠道传输）及 `POST /handoff/report-draft`（HTTP 201）；新增纯标准库 `scripts/backfill_qdii_etf_adjustments.py` 与 `tests/unit/test_backfill_qdii_etf_adjustments.py` 完成 WorkDisk PIT 湖 QDII ETF（`513100.SH`/`513500.SH`/`159941.SZ`）2022 拆股复权因子回填；核心回归位于 `tests/research_web/test_strategy_workspace_v2.py` 与 `test_v3_pit_cockpit_ui.py`。
