@@ -1238,3 +1238,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-22-strategy-phase3: 策略工作区 Phase 3 升级 `StrategyEtfSimWorkspace.tsx`（固定权重 / PIT 土壤动态择时 `regime_dynamic` 双模式、四类资产桶配置、可折叠 5×4 矩阵编辑器、动态 vs 静态对比条与五态归因/切换时间线、送入报告起草周报）、`StrategyMacroWorkspace.tsx`（高优先级预警发丝横幅与周报草稿按钮）、`StrategyJournalWorkspace.tsx`（风控预警与通知渠道预览/推送 `GlassModal` 弹窗）及 `ReportsWorkspace.tsx`（双存读取 `rwb.reports.logic_draft_handoff.v1` 区分 `strategy_workbench` 与 Logic OS 草稿），同步更新 `core.mjs`、`strategy-hub.mjs` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）。 -->
 
 报告工作台中，已由 MCP 领取的生产单须由原连接回传。格式齐备不代表人工审阅通过或已送达。
+
+### 自动化事件组件
+
+`AutomationEvents` 为无参数命名导出，供计划页在 Hot 提示与表单之间挂载。展开后按页读取五条事件，显示来源、对象、修订、登记时间、触发路径、循环或层数拦截及独立订阅结果。仅失败项可显式提交当前尝试次数，202 表示等待领取。状态冲突需刷新核对。组件单独提交，挂载和 18088 验收由集成任务协调。
