@@ -1602,3 +1602,25 @@ class TestSubjectIdentity:
             self.lookup("示例", at=datetime(2020, 1, 1))
         with pytest.raises(ValueError):
             replace(self.links[0], security=self.company)
+
+    def test_fold_uses_absolute_time(self):
+        from dataclasses import replace
+        from zoneinfo import ZoneInfo
+
+        first = datetime(2026, 11, 1, 1, 45, tzinfo=ZoneInfo("America/New_York"))
+        second = first.replace(minute=30, fold=1)
+        edge = self.links[0]
+        future = replace(edge.evidence, known_at=second)
+        self.links[0] = replace(edge, evidence=future)
+        assert not self.lookup(self.stock, at=first).issuances
+        assert self.lookup(self.stock, at=second).issuances == (self.links[0],)
+        interval = replace(edge.evidence, valid_from=first, valid_to=second)
+        assert interval.visible(first) and not interval.visible(second)
+        with pytest.raises(ValueError):
+            replace(interval, valid_from=second, valid_to=first)
+
+    def test_missing_permission_mapping_discards_partial_results(self):
+        permissions = dict.fromkeys(["name", "alias", "stock", "bond", "a"], True)
+        result = self.lookup(self.company, authorized=lambda proof: permissions[proof.record_id])
+        assert result.status == "insufficient_evidence"
+        assert not result.matches and not result.issuances and not result.related

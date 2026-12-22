@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from core.observability import get_logger
@@ -10,9 +10,10 @@ from core.observability import get_logger
 log = get_logger(__name__)
 
 
-def _aware(value: datetime) -> None:
+def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError("identity_time_requires_timezone")
+    return value.astimezone(UTC)
 
 
 def _required(*values: str) -> None:
@@ -30,18 +31,17 @@ class Evidence:
 
     def __post_init__(self) -> None:
         _required(self.source, self.record_id)
-        _aware(self.valid_from)
-        _aware(self.known_at)
-        if self.valid_to is not None:
-            _aware(self.valid_to)
-            if self.valid_to <= self.valid_from:
-                raise ValueError("invalid_identity_interval")
+        start = _utc(self.valid_from)
+        _utc(self.known_at)
+        if self.valid_to is not None and _utc(self.valid_to) <= start:
+            raise ValueError("invalid_identity_interval")
 
     def visible(self, at: datetime) -> bool:
+        instant = _utc(at)
         return (
-            self.known_at <= at
-            and self.valid_from <= at
-            and (self.valid_to is None or at < self.valid_to)
+            _utc(self.known_at) <= instant
+            and _utc(self.valid_from) <= instant
+            and (self.valid_to is None or instant < _utc(self.valid_to))
         )
 
 
@@ -109,14 +109,19 @@ def resolve_subject(
     issuance list never proves absence of a relationship. Never accept authority,
     snapshot contents or coverage directly from an HTTP caller.
     """
-    _aware(at)
+    at = _utc(at)
     if not isinstance(query, Subject):
         _required(query)
     if covered is not True:
         return Resolution("insufficient_evidence")
 
     def visible(proof: Evidence) -> bool:
-        return proof.visible(at) and authorized(proof) is True
+        if not proof.visible(at):
+            return False
+        try:
+            return authorized(proof) is True
+        except Exception as exc:
+            raise PermissionError("identity_authorization_unavailable") from exc
 
     try:
         rows = tuple(row for row in identifiers if visible(row.evidence))
