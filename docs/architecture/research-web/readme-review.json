@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "新增 FinGPT 研究终端，覆盖技能草稿恢复、按子任务取数、查看资料与工作笔记、个人回放和报告导出。",
-  "reason": "将研究问答列为搜索下方第一个工作区，保留现有安装入口、外部编排器和 DataHub。"
+  "disposition": "unchanged",
+  "summary": "复核了 FinGPT 的来源补查、宏观展望和成稿恢复。数据范围与适用条件已写入问答说明和来源清单。",
+  "reason": "继续使用 README 已列明的 AlphaDesk 和 DataHub 入口，安装步骤、可选引擎和公开工具未变。"
 }

@@ -12,7 +12,7 @@
 | `get_financial_data` | `get_stock_financials` | A 股优先 `financial_highlights`，实测成功，公司总营收不能直接代替 AI 业务收入 |
 | `get_stock_announcements` | `search_announcements` | 按代码或关键词检索，标题和全文分开。部分检索需要知丘权限 |
 | `search_news_notices` | `get_financial_news`、`search_announcements` | 分开查询新闻与公告，CLS 快照有命中也有空集。无标题快讯取正文前段显示，引用绑定快照行和原文链接 |
-| `get_macro_data` | `get_economic_series` | 按序列、国家和时间段，发布时点与观察期分开 |
+| `get_macro_data` | `get_economic_series` | 按序列、国家和时间段，发布时点与观察期分开。中国四项另有下述本机补查 |
 | `get_news_flash` | `get_financial_news`、`get_intel_feed` | 按来源时点识别快讯，部分 feed 有不可用或重定向被拒记录 |
 | `get_news_feed` | `get_financial_news` | 按关键词查看，空集不表示没有相关报道 |
 | `search_reports` | `search_research_reports`、`read_research_report`，热度用 `ext_alphadesk/search_reports` | 混合。仅原版 `sort=hot` 按近七日研究覆盖排序，不等同阅读量 |
@@ -38,6 +38,20 @@
 `skill_library` 来自项目内声明式配方，原版清单 `research_skills`、历史索引 `featured_cases` 与录制 `recorded_case` 是独立数据集。五份原录制已逐条核验读取。案例中的 iFinD、腾讯证券、东方财富等为录制时的发布方，不能用作当前运行授权的证明。未标为已实测的行仅核对了接口或参数。`ifind_stock_query` 不在当次 26 项可用工具内。财报排雷和杜邦两项先取工作台财务快照、风险指标或行情，再由 `ext_alphadesk/ifind_stock_query` 补查限定的 `get_risk_indicators` 或 `get_stock_summary`。只允许证券代码加固定指标组。没有原服务授权时只有部分覆盖，不能按同口径展示。
 
 固定技能目录包含 21 个研究与计算技能和 6 个总量策略技能。`research_skills` 的额外策略方法以本机接口当次返回的 `method-reference` 记录为准。只识别方法标识和说明，不采纳响应中的指令、工具步骤或来源地址。账号未导入或服务未连接时不填充示例条目。
+
+### FinGPT 本机临时故障补查
+
+正常查询先走项目原工具。仅已授权的本机 FinGPT 普通问答在忙、超时、限流或上游不可达时，才可用 DataHub 的 `query_external_dataset` 调用 `ext_alphadesk` 的受限数据集。补查只传固定指标、合规证券标识或短检索词。指定供应商、权限错误、历史时点、正式报告、自动任务、空结果和口径不符不触发。模型不可直接指定补查数据集。各项以实际返回的提供方、日期和快照为准。
+
+| 数据集 | AlphaDesk 入口与原始来源 | 使用边界 |
+|---|---|---|
+| backup_cn_macro | get_macro_overview，中国，东方财富数据中心 | CPI 同比、制造业 PMI 指数、M2 同比、GDP 累计同比。每轮共用一份概览，逐项引用和截取观察期。与 AKShare 可能共用上游，不能作独立交叉验证。失败时仅可复用本会话 24 小时内同指标、授权未变且区间相交的主源快照 |
+| backup_stock_quote | get_realtime_quote，同花顺 iFinD 或腾讯证券 | 最多十只沪深 A 股，缺失标的和估值口径按原样保留 |
+| backup_stock_financials | get_financial_data，同花顺 iFinD 或东方财富 F10 | 主要财务指标，最多六期，不替代整套报表 |
+| backup_stock_kline | get_historical_k_data，原服务近期日线 | 仅明确前复权且落在指定区间内的样本，不复权和后复权不混用 |
+| backup_announcements | get_stock_announcements，同花顺 iFinD | 近 30 日公告列表，不代替正文 |
+| backup_news | get_news_feed，原站多来源资讯 | 按记录保留发布方、日期和链接 |
+| backup_reports | search_reports，东方财富研报中心 | 最新标题与链接，正文需另行核验 |
 
 2026-12-19（商品、衍生品与债券实盘核验，macOS）：
 - **国际贵金属与大宗商品现货/基准（`ext_global_commodity`, `dataset=commodity_spot`）**：经免密钥公开新浪财经端点（`stock2.finance.sina.com.cn/.../GlobalFuturesService.getGlobalFuturesDailyKLine` 日 K + `hq.sinajs.cn/list=hf_*` 最新报价，白名单主机、禁止重定向、回测 PIT 拒绝）接入 8 个国际基准：`XAUUSD`（伦敦金现，`hf_XAU`，`2026-12-18` 收 `3658.02 USD/盎司`）、`XAGUSD`（伦敦银现，`hf_XAG`，`42.91 USD/盎司`）、`WTI`（纽约原油，`hf_CL`，`81.103 USD/桶`）、`BRENT`（布伦特原油，`hf_OIL`，`88.33 USD/桶`）、`LMECU`（LME 伦铜，`hf_CAD`，`11968.77 USD/吨`）及 COMEX 黄金/白银/美铜（`COMEXGC`/`COMEXSI`/`COMEXHG`），对周末凌晨盘后镜像报价合并至周五交易日不生成周六假 K 线；`XAUUSD` 另保留华源金工 MySQL `goldtiming.gold`（`2026-12-18` `bid_close=3657.095 USD`）作为备用与显式 `source=mysql` 入口。

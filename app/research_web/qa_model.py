@@ -187,6 +187,11 @@ async def stream_model(client, config, params, emit):
             if len(pending) > MAX_MODEL_EVENT:
                 raise ValueError("qa_model_event_limit")
     tail = pending.strip()
+    if truncated and not tools and not "".join(text).strip() and not tail:
+        # The entire generation allowance went to the model's internal output.
+        # Return no private text. The terminal may ask once for just the answer.
+        log.info("fingpt_answer_budget_exhausted_before_text")
+        return {"content": "", "toolCalls": [], "retryAnswer": True}
     if truncated and (tools or not "".join(text).strip() or visible.hidden):
         raise ValueError("qa_model_response_incomplete")
     if not (finished or done or truncated) or tail not in {b"", b"data: [DONE]"}:

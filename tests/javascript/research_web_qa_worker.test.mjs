@@ -446,3 +446,27 @@ test('a second cut-off does not produce a completed FinGPT report',async t=>{
   assert.equal(received.at(-1).type,'failed');
   assert.ok(!received.some(r=>r.data?.id==='_final'||r.event==='answer_source'));
 });
+
+test('an exhausted pre-answer budget retries writing once with existing evidence and no tools', async t=>{
+  const start={...ask('quick',[schema('get_economic_series')]),terminal:true,question:'写一个明年的宏观展望'};
+  let calls=0,reads=0;
+  const {received,code}=await run(t,start,(frame,send)=>{
+    if(frame.method==='tool'){
+      reads++;
+      return result(send,frame,{data:{status:'unavailable',code:'provider_busy'},sources:[]});
+    }
+    calls++;
+    if(calls===1)return model(send,frame,'',[call('get_economic_series',{series:'cn_cpi'})]);
+    if(calls===2)return result(send,frame,{content:'',toolCalls:[],retryAnswer:true});
+    assert.equal(frame.params.tools,undefined);
+    assert.equal(frame.params.maxTokens,8192);
+    assert.match(JSON.stringify(frame.params.messages),/provider_busy/);
+    assert.match(JSON.stringify(frame.params.messages),/条件情景分析/);
+    model(send,frame,'## 条件判断\n若价格与需求同步回升，复苏情景才有支持。缺少当期数据。');
+  });
+  assert.equal(code,0);
+  assert.equal(reads,1);
+  assert.equal(calls,3);
+  assert.deepEqual(received.find(f=>f.event==='answer_source').data.content,[]);
+  assert.match(received.find(f=>f.event==='_qa').data.content,/条件判断/);
+});

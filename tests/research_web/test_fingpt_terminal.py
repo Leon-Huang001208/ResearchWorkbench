@@ -432,3 +432,213 @@ async def test_desk_rejects_filtered_or_incomplete_streams(phase, finish, text, 
                 record,
             )
     assert "hidden-fixture" not in "".join(emitted)
+
+
+@pytest.mark.asyncio
+async def test_macro_outlook_without_sources_retries_text_only_after_empty_length_stop():
+    import httpx
+
+    from app.research_web import qa_model
+
+    calls, events = [], []
+
+    def respond(req):
+        body = json.loads(req.content)
+        calls.append(body)
+        assert not body.get("tools")
+        assert "hidden-fixture" not in str(body)
+        if len(calls) == 1:
+            text, reason = "<think>hidden-fixture", "length"
+        else:
+            text, reason = "证据不足。若需求与价格同步企稳，可验证复苏情景。", "stop"
+        frame = {"choices": [{"delta": {"content": text}, "finish_reason": reason}]}
+        return httpx.Response(200, text="data: " + json.dumps(frame) + "\n\ndata: [DONE]\n\n")
+
+    async def event(kind, data):
+        events.append((kind, data))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        async def model(params, emit):
+            return await qa_model.stream_model(
+                client, ("https://example.test/chat/completions", "test", None, "openai-compatible"),
+                params, emit,
+            )
+
+        await run_worker({"mode": "quick", "terminal": True, "question": "写一个明年的宏观展望", "tools": []},
+                         {"model": model}, event)
+    assert len(calls) == 2 and calls[-1]["max_tokens"] == 8192
+    assert "hidden-fixture" not in str(events)
+    assert next(d["content"] for k, d in events if k == "answer_source") == []
+    assert "".join(d["content"] for k, d in events if k == "_qa").endswith("复苏情景。")
+
+
+@pytest.mark.asyncio
+async def test_busy_macro_uses_one_authorized_backup_with_four_distinct_citations(tmp_path, monkeypatch):
+    import httpx
+
+    from app.research_web.datahub import DataHub, providers_akshare
+    from app.research_web.datahub.task_contracts import business_query
+    from app.research_web.fingpt_skills import configure_desk
+    from app.research_web.qa_tools import TurnTools
+    from app.research_web.store import Store
+
+    calls, events = [], []
+
+    async def respond(request):
+        assert str(request.url) == "http://127.0.0.1:3010/api/capabilities/call"
+        assert json.loads(request.content) == {"name": "get_macro_overview", "arguments": {"country": "cn"}}
+        calls.append(request)
+        await asyncio.sleep(0.03)
+        today = date.today()
+        stamp = date(today.year - 1 if today.month < 4 else today.year, 12 if today.month < 4 else 3, 1)
+        series = {
+            k: {"name": name, "unit": unit, "data": [
+                ["1990-01-01", 991], [stamp.isoformat(), value], ["2099-01-01", 888],
+            ]}
+            for k, name, unit, value in [
+                ("cpi", "CPI 同比", "%", 0), ("m2", "M2 同比", "%", 8.1),
+                ("gdp", "GDP 累计同比", "%", 4.9), ("pmi", "制造业 PMI", "", 49.7),
+            ]
+        }
+        return httpx.Response(200, json={"ok": True, "result": {
+            "data": {"series": series}, "sources": [{"title": "宏观数据服务", "provider": "东方财富宏观数据"}],
+        }})
+
+    store = Store(tmp_path)
+    row = store.create("fingpt", "宏观")
+    row["source_scope"] = ["datahub"]
+    hub = DataHub(store, transport=httpx.MockTransport(respond))
+    service = SimpleNamespace(store=store, datahub=hub)
+    receipt = {"delivery": {"task_id": "macro", "required_formats": []}, "desk_question": "写一个明年的宏观展望"}
+    turn = TurnTools(service, row["id"], receipt, [])
+    request = {"mode": "quick", "question": receipt["desk_question"],
+               "history": [{"role": "user", "content": "AI应用前景如何"}]}
+
+    async def event(name, payload):
+        events.append((name, payload))
+
+    async def model(params, emit):
+        assert not params.get("tools")
+        assert params["maxTokens"] >= 6000 and "600 字以内" not in params["messages"][0]["content"]
+        context = str(params["messages"])
+        assert "AI应用前景" not in context and "1990-01-01" not in context and "2099-01-01" not in context
+        assert "制造业 PMI" in context and "GDP 累计同比" in context
+        assert "政策传导" in context and "东方财富" in context
+        return {"content": "有条件的判断 [S1][S2][S3][S4]", "toolCalls": []}
+
+    # Occupy the real single-slot connector. Only the outbound alternate HTTP is simulated.
+    assert providers_akshare._CAPACITY.acquire(blocking=False)
+    try:
+        await configure_desk(turn, request, event)
+        assert request["recipe"]["id"] == "macro-brief"
+        await run_worker(request, {"model": model, "tool": turn.call}, event)
+        hits = [e for k, e in events if k == "tool_call_result"]
+        assert len(hits) == 4 and all(e["ok"] and e["primary_error"] == "provider_busy" for e in hits)
+        assert len(calls) == 1 and turn.calls == 5
+        refs = next(e["content"] for k, e in events if k == "answer_source")
+        assert {r["row_offset"] for r in refs} == {0, 1, 2, 3}
+        assert len({r["evidence_id"] for r in refs}) == 1
+        assert all("AlphaDesk" in r["provider"] and r["asof"].endswith("-31") for r in refs)
+        assert set(receipt["qa_acquired_sources"]) == {refs[0]["evidence_id"]}
+        _, direct = business_query("query_external_dataset", {
+            "request_id": "direct", "source": "ext_alphadesk",
+            "dataset": "backup_cn_macro", "arguments_json": {},
+        })
+        with pytest.raises(StoreError, match="仅允许本机问答"):
+            await hub.query(row["id"], "direct", direct)
+        other = TurnTools(service, row["id"], {
+            **receipt, "qa_tool_scope": ["get_economic_series"], "delivery": {"task_id": "limited"},
+        }, [])
+        failed = await other.call({"name": "get_economic_series", "arguments": {"series": "cn_cpi"}}, None)
+        assert failed["sources"] == [] and failed["data"]["code"] == "provider_busy"
+        monkeypatch.setenv("RWB_TENANT_MODE", "1")
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+        from app.research_web.datahub.alphadesk_fallback import backup_spec
+
+        args = request["recipe"]["plan"][0]["arguments"]
+        _, primary = business_query("get_economic_series", {"request_id": "t", **args})
+        assert backup_spec("get_economic_series", args, primary) is None
+        assert len(calls) == 1
+    finally:
+        providers_akshare._CAPACITY.release()
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_macro_backup_failure_reuses_only_overlapping_authorized_session_data(tmp_path, monkeypatch):
+    import httpx
+
+    from app.research_web.datahub import DataHub, providers, providers_akshare
+    from app.research_web.qa_tools import TurnTools
+    from app.research_web.store import Store
+
+    responses = []
+
+    def unavailable(req):
+        responses.append(req)
+        return httpx.Response(503)
+
+    store = Store(tmp_path)
+    row = store.create("fingpt", "资料")
+    row["source_scope"] = ["datahub"]
+    hub = DataHub(store, transport=httpx.MockTransport(unavailable))
+    turn = TurnTools(SimpleNamespace(store=store, datahub=hub), row["id"], {
+        "delivery": {"task_id": "alternate", "required_formats": []}, "desk_question": "宏观展望",
+    }, [])
+    state = "available"
+
+    def vendor(query):
+        if state == "available":
+            return providers.Result(
+                provider_id="akshare", status="snapshot",
+                rows=[{"date": "2024-05-31", "series": "pmi", "MAKE_INDEX": 50.3}],
+            )
+        return providers.Result(provider_id="akshare", status="failed", limitations=[state])
+
+    monkeypatch.setattr(providers_akshare, "_invoke", vendor)
+
+    async def ask(series, start):
+        return await turn.call({"name": "get_economic_series", "arguments": {
+            "series": series, "start_date": start, "end_date": "2025-01-01",
+        }}, None)
+
+    try:
+        first = await ask("cn_pmi", "2024-01-01")
+        assert first["sources"] and not responses
+        state = "vendor_permission_denied"
+        denied = await ask("cn_pmi", "2023-01-01")
+        assert not denied["sources"] and not responses
+        state = "vendor_unreachable"
+        recovered = await ask("cn_pmi", "2022-01-01")
+        assert recovered["data"]["fallback"] == "同会话历史快照"
+        assert recovered["sources"][0]["evidence_id"] == first["sources"][0]["evidence_id"]
+        assert not (await ask("cn_pmi", "2024-06-01"))["sources"]
+        assert not (await ask("cn_cpi", "2023-01-01"))["sources"]
+        assert len(responses) == 1
+    finally:
+        await hub.close()
+
+
+def test_alphadesk_backup_contracts_reject_wrong_security_units_and_empty_evidence():
+    from app.research_web.datahub.alphadesk_fallback import backup_request, project_backup
+    from app.research_web.datahub.providers import ProviderError
+
+    with pytest.raises(ProviderError):
+        backup_request("backup_stock_quote", {"codes": ["600000.SZ"]})
+    with pytest.raises(ProviderError):
+        backup_request("backup_news", {"query": "https://example.test", "limit": 5})
+    with pytest.raises(ProviderError):
+        backup_request("backup_cn_macro", {"url": "https://example.test"})
+    source = {"provider": "测试来源", "title": "日 K 线"}
+    record = {"data": {"series": {
+        "cpi": {"name": "CPI 同比", "unit": "指数", "data": [["2024-05-01", 101]]},
+        "pmi": {"name": "制造业 PMI", "unit": "", "data": [["2024-05-01", None]]},
+    }}, "sources": [source]}
+    assert project_backup("backup_cn_macro", record, {}) == []
+    record["data"] = {"code": "600000.SH", "columns": ["date", "open", "high", "low", "close", "volume"],
+                      "rows": [["20240501", 2, 2, 2, 2, 5]]}
+    assert not project_backup("backup_stock_kline", record, {"code": "600000.SH"})
+    source["title"] = "日 K 线（前复权）"
+    assert project_backup("backup_stock_kline", record, {"code": "600000.SH"})
+    assert not project_backup("backup_stock_kline", record, {"code": "600001.SH"})
+    assert not project_backup("backup_reports", {"data": {"matched": 0, "rows": []}, "sources": [source]}, {})

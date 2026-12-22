@@ -6,9 +6,44 @@
       "id": "alphadesk",
       "name": "AlphaDesk 本机研究库",
       "category": "研究方法与历史案例",
-      "purpose": "仅限本机独有的术语、研究洞察、策略指标、研报热度、基金排行和历史案例",
+      "purpose": "本机术语、研究洞察、策略指标、研报热度、基金排行和历史案例，以及 FinGPT 临时故障时的宏观、A 股和资讯补查",
       "status": "local_only",
       "endpoints": [
+        {
+          "id": "backup_cn_macro",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_quote",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_financials",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_kline",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_announcements",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_news",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_reports",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
         {
           "id": "search_glossary",
           "url": "http://127.0.0.1:3010/api/capabilities/call",

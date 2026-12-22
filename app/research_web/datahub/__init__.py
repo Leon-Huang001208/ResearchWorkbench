@@ -778,6 +778,11 @@ class DataHub:
     ):
         if not isinstance(query, BusinessQuery):
             raise StoreError("业务查询合同无效", "invalid_data_query", 400)
+        if query.source == "ext_alphadesk":
+            # Enforce the same terminal-only scope on cache and receipt hits.
+            from .alphadesk_fallback import check_backup
+
+            check_backup(query)
         checked = query
         if cached:
             if not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", provider):

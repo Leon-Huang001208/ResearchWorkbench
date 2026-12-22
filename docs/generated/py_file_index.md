@@ -4781,6 +4781,42 @@ Functions:
   - Reject requests outside the exact three-series single-Shanghai/Shenzhen scope.
 
 
+## `app/research_web/datahub/alphadesk_fallback.py`
+
+Module docstring:
+> Bounded, turn-local alternate reads for transient FinGPT source failures.
+
+Imports:
+- `asyncio`
+- `calendar`
+- `contextvars`
+- `core.observability`
+- `datetime`
+- `external_sources`
+- `math`
+- `providers`
+- `re`
+- `store`
+- `task_contracts`
+
+Functions:
+- `check_backup`
+- `backup_spec`
+  - No model-selected destinations, frozen cutoffs, other markets or pinned sources.
+- `backup_request`
+  - Revalidate at the provider boundary. Never forward chat history or raw error strings.
+- `macro_rows`
+  - AlphaDesk returns month-start reference stamps, not release dates.
+- `project_backup`
+  - Freeze only usable observations and their actual publishers, never a vendor error.
+- `failure_reason`
+- `read_backup`
+- `macro_sample`
+  - Keep the snapshot row identity even when the caller requested only part of the series.
+- `recent_macro`
+  - Last resort: reauthorize a recent, overlapping primary capture from this session only.
+
+
 ## `app/research_web/datahub/bea_archive_store.py`
 
 Module docstring:
@@ -5498,6 +5534,7 @@ Module docstring:
 > Read-only, bounded AlphaDesk datasets with no user-selected upstream URL.
 
 Imports:
+- `alphadesk_fallback`
 - `asyncio`
 - `contracts`
 - `core.observability`
@@ -5507,6 +5544,7 @@ Imports:
 - `pathlib`
 - `providers`
 - `re`
+- `store`
 - `typing`
 - `urllib.parse`
 
@@ -15075,6 +15113,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub`
 - `datahub.contracts`
 - `datahub.providers`
 - `datahub.task_contracts`
@@ -15096,7 +15135,7 @@ Imports:
 
 Classes:
 - `TurnTools`
-  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, call, record_source, observation_sources, query, frozen_dataset, frozen_discovery, sources, read, report
+  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, record_source, observation_sources, _supplement, query, frozen_dataset, frozen_discovery, sources, read, report
 
 Functions:
 - `_tool`

@@ -11,6 +11,8 @@ import httpx
 
 from core.observability import get_logger
 
+from ..store import StoreError
+from .alphadesk_fallback import backup_request, check_backup, project_backup
 from .contracts import BusinessQuery
 from .external_sources import local_research_allowed, readable_endpoints
 from .providers import MAX_RESPONSE_BYTES, ProviderError, Result
@@ -53,10 +55,18 @@ _ENUMS = {
 
 def request_for(dataset: str, raw: str | None) -> tuple[str, dict | None]:
     endpoints = {item["id"]: item for item in readable_endpoints(SOURCE)}
-    if dataset not in endpoints or dataset not in _FIELDS:
+    if dataset not in endpoints:
         raise ProviderError("external_dataset_unknown")
     args = json.loads(raw or "{}")
-    if not isinstance(args, dict) or set(args).difference(_FIELDS[dataset]):
+    if not isinstance(args, dict):
+        raise ProviderError("external_arguments_forbidden")
+    if dataset.startswith("backup_"):
+        url = endpoints[dataset]["url"]
+        if url != _ORIGIN + "/api/capabilities/call":
+            raise ProviderError("external_parameters_forbidden")
+        method, arguments = backup_request(dataset, args)
+        return url, {"name": method, "arguments": arguments}
+    if dataset not in _FIELDS or set(args).difference(_FIELDS[dataset]):
         raise ProviderError("external_arguments_forbidden")
     for key, value in args.items():
         if key == "limit":
@@ -424,6 +434,7 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         return result
     try:
         dataset = query.parameters["dataset"]
+        check_backup(query)
         url, body = request_for(dataset, query.parameters.get("arguments_json"))
         # A local strategy catalog includes hundreds of schemas, never code or repository files.
         response_limit = 4 * MAX_RESPONSE_BYTES if dataset == "research_skills" else MAX_RESPONSE_BYTES
@@ -437,6 +448,8 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
                     raise ProviderError("response_too_large")
                 buffer.extend(chunk)
         rows = project(dataset, json.loads(buffer))
+        if dataset.startswith("backup_") and rows:
+            rows = project_backup(dataset, rows[0], body["arguments"])
         # Save only projected evidence. Raw recording events may contain private fields.
         raw = json.dumps(rows, ensure_ascii=False, allow_nan=False).encode()
         if len(raw) > response_limit:
@@ -447,8 +460,12 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         result.pages_fetched = 1
         result.source_url = url
         result.status = "snapshot" if rows else "empty"
-        result.limitations = ["本机研究库快照，案例为历史录制，不代表实时数据。"]
+        result.limitations = (
+            ["AlphaDesk 补查快照，可能来自原库缓存。按实际数据期引用，不代表完整历史或历史可得时点。"]
+            if dataset.startswith("backup_") else ["本机研究库快照，案例为历史录制，不代表实时数据。"]
+        )
     except (
+        StoreError,
         httpx.HTTPError,
         TimeoutError,
         ProviderError,

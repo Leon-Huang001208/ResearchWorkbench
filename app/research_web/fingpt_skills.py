@@ -321,11 +321,31 @@ async def configure_desk(turn, request, event):
     if selection and not items:
         raise StoreError("当前技能目录不可用，请检查 DataHub 中的 AlphaDesk 服务", "desk_skill_unavailable", 409)
     chosen, args = select_skill(items,request["question"],selection)
+    # Use the existing China macro recipe for a broad outlook. Don't turn a
+    # geography-specific question, a document-only brief or a follow-up into one.
+    question = request["question"]
+    outlook = bool(
+        re.search(r"宏观(?:经济)?(?:形势)?(?:展望|前景|预测)|展望.{0,8}宏观", question)
+        and not re.search(r"美国|美联储|海外|全球|国际|欧洲|日本|英国|香港|欧元|只看|仅|不要|不查|不取|附件|上文|以上|接着|继续|结合|基于|前面", question)
+        and not turn.attachments and not turn.automation and not turn.report_allowed
+        and "get_economic_series" in turn.query_names
+    )
+    if outlook and not chosen and not selection:
+        chosen = next((s for s in items if s["id"] == "macro-brief"), None)
+        args = {"country": "cn"}
+        if chosen:
+            request["history"] = []
+            log.info("fingpt_macro_outlook_recipe")
     if chosen:
         args = await resolve_symbols(turn, args, event)
         try:
             today=date.fromisoformat((turn.contract or {}).get("as_of") or date.today().isoformat())
             plan, metrics = prepare_skill(chosen,args,today)
+            if outlook and chosen["id"] == "macro-brief" and args.get("country") == "cn":
+                plan.append({"name": "get_economic_series", "arguments": {
+                    "series": "cn_gdp", "start_date": str(today - timedelta(days=1096)),
+                    "end_date": str(today),
+                }})
         except (ValueError,KeyError,TypeError,OverflowError) as exc:
             raise StoreError("技能参数与原始定义不一致", "desk_inputs_invalid", 422) from exc
         request["recipe"] = {

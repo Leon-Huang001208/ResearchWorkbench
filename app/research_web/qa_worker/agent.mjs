@@ -61,6 +61,8 @@ function compactMessages(messages) {
 export async function runAgent({ mode, question, history = [], framework, tools, toolCatalog = [], emit, chatStream, runTool, terminal = false, recipe = null }) {
   const started = Date.now();
   const ctx = { sources: [], ids: new Map(), warnings: new Set() };
+  const comprehensive = terminal && /展望|前景|深度分析|研究报告|完整报告|详细分析/.test(question)
+    && !/一句话|简短|简述|简答|简要|摘要|只列/.test(question);
   const researchTools = tools.filter((item) => item.function.name !== REPORT_TOOL);
   const allResearchTools = terminal ? [...researchTools,...toolCatalog] : researchTools;
   const canWriteReport = tools.some((item) => item.function.name === REPORT_TOOL);
@@ -147,7 +149,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     const data = JSON.stringify(response.data ?? null);
     const oversized = data.length > 24_000;
     const presented=terminal && Array.isArray(items) && Array.isArray(response.sources)
-      ?response.sources.filter(s=>s?.row_offset===undefined || s.row_offset<items.length):response.sources;
+      ?response.sources.filter(s=>s?.row_offset===undefined || (s.item_offset ?? s.row_offset)<items.length):response.sources;
     const ids = terminal && oversized ? [] : addSources(presented);
     if(subId!==undefined && terminal) {
       const own=subSources.get(subId)||new Set();
@@ -161,8 +163,11 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       }
     }
     if (oversized) ctx.warnings.add('有工具结果超过上下文上限，请缩小查询范围。');
+    const fallback = terminal && !oversized ? response.data?.fallback : null;
+    const summary = fallback ? fallback+' 补查 · '+count+' 条' : '完成检索 · '+count+' 条';
     emit('tool_call_result', {
-      ...common, ok: !oversized, ms: Date.now() - ts, summary: oversized ? '结果过大' : terminal && count!==undefined ? '完成检索 · '+count+' 条' : '工具已返回',
+      ...common, ok: !oversized, ms: Date.now() - ts, summary: oversized ? '结果过大' : terminal && count!==undefined ? summary : '工具已返回',
+      ...(fallback ? {fallback, primary_error:response.data.primary_error} : {}),
       source_ids: ids, sources,
     });
     if (name === REPORT_TOOL && isObject(response.artifact)) {
@@ -217,7 +222,13 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       '\n本轮已执行的取数及计算，毋需重复查询：'+clip(JSON.stringify(observations),18000);
   }
   if(terminal)frameworkContext+='\n本次工作台只允许声明的 DataHub 工具。A股财务优先 get_stock_financials(asset=代码.交易所,dataset=financial_highlights)。'+
-    '不要通过网页、其他服务或脚本取数。工具无结果，写清证据缺口，继续回答能支持的部分。演示样本只能用于说明，不能作为真实证据。';
+    '不要通过网页、其他服务或脚本取数。工具无结果，写清证据缺口，继续回答能支持的部分。演示样本只能用于说明，不能作为真实证据。'+
+    '只回答本轮问题。用户换题时不延续上一题的分析对象。补查资料按实际来源、单位和覆盖期引用，标明历史快照。'+
+    '即使部分检索失败也交付完整分析。如果完全没有可核实数据，给出有条件的判断、作用机制、验证指标和失效条件，不给出未经核实的数值或来源编号。';
+  if (terminal && /宏观/.test(question) && comprehensive) {
+    frameworkContext+='\n宏观展望先交代年份和地区假设，再写核心判断及依据。用表格对照实际取得的最近一期、前期、单位和趋势，分别分析增长与需求、通胀、信用和政策传导。'+
+      '区分 GDP 累计同比与单季增速、制造业 PMI 指数与变化率、M2 同比与余额。最后列出基准、上行、下行情景的触发信号、影响及推翻判断的条件。外部环境缺数据时只作情景分析。';
+  }
 
   // FinGPT multiplexes independent research reads. Legacy contracts stay serial.
   async function loop(messages, { toolSchemas, maxRounds, maxTokens, answerStream = false, subId }) {
@@ -232,7 +243,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       }
       const allowedNames = new Set(declared.map((tool) => tool.function.name));
       let shown = '';
-      const result = await chatStream({
+      let result = await chatStream({
         ...(terminal && subId ? {phase:'note'} : terminal && answerStream ? {phase:'answer'} : {}),
         messages:terminal ? compactMessages(messages) : messages,
         ...(declared.length ? { tools: declared } : {}),
@@ -242,6 +253,17 @@ export async function runAgent({ mode, question, history = [], framework, tools,
           emitQa(text);
         } : undefined,
       });
+      if (terminal && answerStream && result.retryAnswer && !shown.trim() && !result.toolCalls.length) {
+        emit('step_start', {id:'answer_writing', content:'已保留取数结果，正在重新生成正文'});
+        result = await chatStream({
+          messages:[...compactMessages(messages),input('已结束检索。仅用本轮已有材料直接给出完整正文、判断依据与风险。缺少数据的部分以条件情景分析，不得虚构数据。可用来源：\n'+sourceList())],
+          phase:'answer', maxTokens:8192,
+          onContent(text) { shown+=text; emitQa(text); },
+        });
+        if (result.retryAnswer || result.toolCalls.length || !result.content.trim()) {
+          throw new TurnError('qa_empty_answer');
+        }
+      }
       if (terminal && answerStream && result.truncated) {
         if (result.toolCalls.length || !result.content.trim()) throw new TurnError('qa_truncated_call');
         if (!shown)emitQa(result.content);
@@ -336,7 +358,11 @@ export async function runAgent({ mode, question, history = [], framework, tools,
         question: clip(item.question, 500),
         tools: Array.isArray(item.tools) ? [...new Set(item.tools.filter((name) => names.includes(name)))] : [],
       }));
-    const fallback = terminal ? [
+    const fallback = terminal && /宏观/.test(question) ? [
+      { question:'增长与需求有哪些可核实的信号，GDP 与制造业景气是否一致？', tools:['get_economic_series'] },
+      { question:'价格、货币和信用的变化如何传导到实体需求？', tools:['get_economic_series','get_financial_news'] },
+      { question:'基准情景、上下行风险和政策变化的验证条件是什么？', tools:['get_economic_series','search_research_reports'] },
+    ] : terminal ? [
       { question: clip('收集「'+question+'」的最新行情与估值证据',500), tools:['get_stock_quote','get_stock_kline'] },
       { question: clip('分析「'+question+'」的财务、行业与事件数据',500), tools:['get_stock_financials','search_research_reports','get_financial_news'] },
       { question: clip('核查「'+question+'」的数据口径、风险与结论失效条件',500), tools:['get_stock_risk_metrics','search_announcements'] },
@@ -472,10 +498,10 @@ export async function runAgent({ mode, question, history = [], framework, tools,
   } else {
     emit('step_start', { id: 'thinking', content: '正在分析问题' });
     await loop([
-      system(P.QUICK_SYSTEM() + (terminal ? '请优先给出能落地的判断；不向用户提问、请求继续或询问是否需要。明确要求一句话时只写一句。未要求一句话时可在正文之后单独用 <<追问>> 标记并给出三个用户视角的追问选项，以 | 分隔。' : P.SUGGEST_HINT) + (reportTools.length ? P.REPORT_TOOL_HINT : '')),
+      system(P.QUICK_SYSTEM(comprehensive) + (terminal ? '请优先给出能落地的判断；不向用户提问、请求继续或询问是否需要。明确要求一句话时只写一句。未要求一句话时可在正文之后单独用 <<追问>> 标记并给出三个用户视角的追问选项，以 | 分隔。' : P.SUGGEST_HINT) + (reportTools.length ? P.REPORT_TOOL_HINT : '')),
       ...historyTail,
       input(question + frameworkContext),
-    ], { toolSchemas: tools, maxRounds: terminal ? (recipe ? 0 : 2) : 4, maxTokens: terminal ? 3000 : 6000, answerStream: true });
+    ], { toolSchemas: tools, maxRounds: terminal ? (recipe ? 0 : 2) : 4, maxTokens: comprehensive ? 8000 : terminal ? 3000 : 6000, answerStream: true });
   }
 
   if (terminal && !qaBuf.trim()) {

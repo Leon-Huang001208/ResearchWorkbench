@@ -2,6 +2,8 @@
 
 ## FinGPT 工具与来源
 
+本机问答可在已知临时执行故障后经已有外部数据工具[补查 AlphaDesk](DATA_SOURCES.md#fingpt-本机临时故障补查)。补查参数由宿主根据已校验的主查询生成，在调用、缓存回执和连接器入口核对本轮授权。宏观概览仅发出一次，按观察期过滤。旧资料仅限同会话近期可重授权的同指标，不能补全未覆盖年份。
+
 普通研究与 DSH 工具共享 DataHub。新增的 `ext_alphadesk` 经 `query_external_dataset` 接收白名单数据集和具名参数，固定技能读取项目配方，额外策略从本机目录选择，原库独有数据由受限回环连接器提供。适配器不读取原始密钥，不接收自定义域名。`recorded_case` 仅保留用户可见材料，不保存原始隐藏过程。开发预览通过私网访问时无法发起本机研究库查询。非租户工作台的直接本机请求沿用独立的请求上下文，不把本机权限写入配置。实际来源按每份快照的供数方和时间确认。详见 [26 项来源对照](DATA_SOURCES.md)。
 
 `get_financial_news` 显式指定 `cnstock_news` 或 `cnstock_flash` 时，通过 `search_news` 只读查询 Market Pulse 的 `/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3`。数据库缺失时目录显示依赖不可用。默认选源不包含归档。查询只匹配标题和正文，快讯覆盖快讯、快讯·公司、盯盘。采集状态见 `provider_metadata`，停更时保留历史快照并提示风险。非主租户需由本人运行的 RWB 模式桥接端提供归档，客户端校验快照的来源及各行来源。独立版桥接端未接入该归档。

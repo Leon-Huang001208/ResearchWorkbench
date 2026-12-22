@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from core.observability import get_logger
 
 from . import sandbox
+from .datahub import alphadesk_fallback as backup
 from .datahub.contracts import BUSINESS_TOOLS, CAPABILITY_PARAMETERS, BusinessQuery
 from .datahub.providers import ProviderError
 from .datahub.task_contracts import TASKS, business_query
@@ -311,6 +312,7 @@ class TurnTools:
         self.attachments = set(attachments)
         self.contract = receipt.get("research_contract")
         self.calls = 0
+        self.backup_calls = set()
         self.report_written = False
         self.acquired = {}
         automation = self.store.session(sid).get("automation_research_scope")
@@ -453,10 +455,13 @@ class TurnTools:
             return None
         return [source["id"] for source in context["registered_feed_sources"].values()]
 
-    async def call(self, params, _emit):
+    def reserve_call(self):
         self.calls += 1
         if self.calls > MAX_TOOL_CALLS:
             raise ValueError("qa_tool_budget_exhausted")
+
+    async def call(self, params, _emit):
+        self.reserve_call()
         name, args = params["name"], params["arguments"]
         if not isinstance(args, dict):
             raise TypeError("qa_tool_arguments_invalid")
@@ -464,7 +469,7 @@ class TurnTools:
         try:
             if name in self.query_names and "desk_question" in self.receipt:
                 params = args["parameters"] if set(args) == {"parameters"} else args
-                async with asyncio.timeout(12):
+                async with asyncio.timeout(23):
                     return await self.query(name, params, call_id)
             if name in self.query_names and set(args) == {"parameters"}:
                 return await self.query(name, args["parameters"], call_id)
@@ -550,6 +555,74 @@ class TurnTools:
             *(source for source in self.acquired.values() if source["id"].startswith("dataset:")),
         ]
 
+    async def _supplement(self, name, args, query, call_id, reason):
+        if (self.automation or "query_external_dataset" not in self.query_names
+                or self.receipt["delivery"].get("required_formats")):
+            return None
+        spec = backup.backup_spec(name, args, query)
+        if not spec:
+            return None
+        log.info("fingpt_supplement_requested", tool=name, reason=reason, dataset=spec[0])
+        manifest = await backup.read_backup(self, spec, call_id)
+        route = "AlphaDesk"
+        items, offset = [], None
+        if manifest:
+            rows = self.service.datahub.rows(self.sid, manifest["dataset_id"], limit=20)["items"]
+            if spec[0] == "backup_cn_macro":
+                offset, items = backup.macro_sample(rows, query.parameters)
+            elif spec[0] == "backup_stock_kline" and rows:
+                data = rows[0]["data"]
+                bars = [r for r in data["rows"] if query.parameters["start_date"] <= r[0]
+                        <= query.parameters["end_date"]]
+                if bars:
+                    items = [{**data, "rows": bars}]
+            else:
+                items = rows[:args.get("limit", 20)]
+        if not items and spec[0] == "backup_cn_macro":
+            previous = backup.recent_macro(self, query)
+            if previous:
+                manifest, items = previous
+                route = "同会话历史快照"
+        if not items:
+            log.info("fingpt_supplement_empty", tool=name)
+            return None
+        title = manifest["name"]
+        provider = manifest["provider"]
+        observed = manifest.get("as_of")
+        url = None
+        if route == "AlphaDesk":
+            publication = (rows[offset or 0].get("sources") or [{}])[0]
+            title = publication.get("title") or title
+            provider = publication.get("provider") or provider
+            observed, url = publication.get("asof"), publication.get("url")
+        if spec[0] == "backup_cn_macro":
+            metric = backup.MACRO[query.parameters["series"]][0]
+            observed = items[0]["date"]
+            title = f"中国{metric} · {items[-1]['date']} 至 {observed}"
+        elif spec[0] == "backup_stock_kline":
+            observed = bars[-1][0]
+        source = {
+            "id": "dataset:" + manifest["dataset_id"], "title": title,
+            "provider": f"{provider} · {route}", "as_of": observed, "url": url,
+            "sha256": manifest["manifest_sha256"],
+        }
+        self.record_source(source)
+        refs = _desk_document_sources(name, items, source)
+        if offset is not None:
+            refs[0]["row_offset"] = offset
+            # One overview row is expanded into a list of dates starting at item 0.
+            refs[0]["item_offset"] = 0
+        log.info("fingpt_supplement_accepted", tool=name, route=route, rows=len(items))
+        return {
+            "data": {
+                "status": "snapshot", "items": items, "total": len(items), "as_of": observed,
+                "provider": provider, "fallback": route, "primary_error": reason,
+                "retrieved_at": manifest["retrieved_at"],
+                "limitations": ["仅按实际覆盖期引用，可能来自缓存。观察期不代表披露日，缺少的期间和字段不得补造。"],
+            },
+            "sources": refs,
+        }
+
     async def query(self, name, args, call_id):
         if not isinstance(args, dict):
             raise StoreError("参数不符合工具契约", "qa_tool_rejected", 422)
@@ -574,13 +647,24 @@ class TurnTools:
                 query = query.model_copy(update={"as_of": as_of})
         else:
             query = BusinessQuery(capability=capability, parameters=args, as_of=as_of)
-        if "desk_question" in self.receipt and name == "get_stock_quote" and query.as_of is None:
-            # Match DataHub.execute_tool for current quotes. Keep historical cutoffs intact.
-            manifest = await self.service.datahub.query(
-                self.sid, call_id, query, _bypass_local_store=True
-            )
-        else:
-            manifest = await self.service.datahub.query(self.sid, call_id, query)
+        desk = "desk_question" in self.receipt
+        options = {}
+        if desk and name == "get_stock_quote" and query.as_of is None:
+            options["_bypass_local_store"] = True
+        manifest = None
+        try:
+            async with asyncio.timeout(12 if desk else None):
+                manifest = await self.service.datahub.query(self.sid, call_id, query, **options)
+            reason = backup.failure_reason(manifest) if desk else None
+        except (StoreError, TimeoutError, ProviderError) as exc:
+            reason = "timeout" if isinstance(exc, TimeoutError) else getattr(exc, "code", str(exc))
+            if not desk or reason not in backup.TRANSIENT:
+                raise
+        if reason:
+            extra = await self._supplement(name, args, query, call_id, reason)
+            if extra:
+                return extra
+            return {"data": {"status": "unavailable", "code": reason}, "sources": []}
         did = manifest["dataset_id"]
         rows = self.service.datahub.rows(self.sid, did, limit=20)
         sample = []
@@ -604,7 +688,6 @@ class TurnTools:
             existing.update({row["id"]: row for row in evidence_index([], [], [activity])})
             session["web_search_sources"] = list(existing.values())[-300:]
             self.store.save()
-        desk = "desk_question" in self.receipt
         if not manifest.get("data_success") or (desk and not rows["items"]):
             unavailable = {"status": "unavailable", "dataset_id": did}
             if desk and manifest.get("status") == "empty":
@@ -621,6 +704,9 @@ class TurnTools:
             "as_of": manifest.get("as_of"),
             "sha256": manifest.get("manifest_sha256"),
         }
+        if desk and query.capability == "factor_macro" and query.parameters.get("series") in backup.MACRO:
+            metric = backup.MACRO[query.parameters["series"]][0]
+            source["title"] = f"中国{metric} · {source['title']}"
         if desk and query.source == "ext_alphadesk" and rows["items"]:
             # A method may include a long source document. Keep the snapshot intact,
             # clip the model excerpt, and show the original publisher on the right.
