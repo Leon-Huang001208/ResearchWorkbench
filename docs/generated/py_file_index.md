@@ -11267,6 +11267,7 @@ Imports:
 - `itertools`
 - `json`
 - `math`
+- `pathlib`
 - `pydantic`
 - `store`
 - `typing`
@@ -11604,7 +11605,7 @@ Imports:
 Classes:
 - `LogicService`
   - Core service for Logic OS mounted on `ResearchService.logic`.
-  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_asset_claim, check_condition, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_asset_claim, access_asset_claim, check_condition, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
 
 Functions:
 - `_today_iso`
@@ -11642,7 +11643,7 @@ Imports:
 Classes:
 - `LogicStore`
   - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
 
 Functions:
 - `utc_now_iso`
