@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+`POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
+
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
 
 国金 `get_index_kline` 和 `get_index_quote` 仍要求有效收盘。返回行缺少开、高、低任一项时报告 `partial`、缺失字段及 `index_incomplete_ohlc`。报价只检查最新返回行。
