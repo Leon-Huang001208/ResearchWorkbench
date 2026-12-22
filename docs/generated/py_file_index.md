@@ -3820,6 +3820,34 @@ Classes:
   - methods: workflow_ids_are_unique
 
 
+## `app/research_web/automation/readiness.py`
+
+Module docstring:
+> Check a scheduled data dependency without emitting events or admitting runs.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `typing`
+
+Classes:
+- `ReadinessSnapshot`
+  - Structural view of the frozen result supplied by DataHub.
+  - methods: status, reason, known_at, ready_at, version, evidence_refs
+- `ReadinessDecision`
+  - methods: request_id
+
+Functions:
+- `_utc`
+- `_present`
+- `check_readiness`
+  - Use server-injected DataHub query and reader afresh on every eligible tick.
+
+
 ## `app/research_web/automation/routes.py`
 
 Module docstring:
