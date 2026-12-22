@@ -404,3 +404,28 @@ def test_l0_replacement_during_grant_check_is_not_registered(intake_api, monkeyp
     monkeypatch.setattr(upstream, "knowledge_bases", bases)
     item = request([path.name]).json()["items"][0]
     assert item["error"] == "knowledge_sync_source_changing" and not sync.history()
+
+
+def test_l0_rejects_directory_and_file_aliases(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    folder = inbox / "Reports"
+    folder.mkdir()
+    (folder / "Café.md").write_bytes(b"original")
+    name = next(folder.iterdir()).name
+    alternate = "Cafe\u0301.md" if name == "Café.md" else "Café.md"
+    exact = f"Reports/{name}"
+    aliases = [f"reports/{name}", f"Reports/{name.lower()}", f"Reports/{alternate}"]
+    result = request([*aliases, exact]).json()
+    assert result["counts"] == {"failed": 3, "new": 1}
+    assert [row["path"] for row in sync.history()] == [exact]
+
+
+def test_l0_existing_duplicate_is_independent_of_request_order(intake_api):
+    request, _, inbox, _, _ = intake_api
+    for name in ("a.md", "b.md"):
+        (inbox / name).write_bytes(b"identical")
+    assert request(["a.md"]).status_code == 200
+    for paths in (["b.md", "a.md"], ["a.md", "b.md"]):
+        result = request(paths, "inventory").json()
+        assert result["duplicate_count"] == 2
+        assert [item["duplicate_of"] for item in result["items"]] == ["a.md", "a.md"]
