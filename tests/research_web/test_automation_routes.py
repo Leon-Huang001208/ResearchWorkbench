@@ -777,3 +777,106 @@ def test_delivery_channel_test_does_not_leak_url_or_query_token_in_httpx_info_lo
         root_logger.removeHandler(handler)
         httpx_logger.setLevel(old_httpx_level)
         root_logger.setLevel(old_root_level)
+
+
+def _announcement(**changes):
+    from app.research_web.automation.events import BusinessEvent
+
+    return BusinessEvent(
+        **dict(
+            {
+                "kind": "announcement",
+                "source": "exchange",
+                "object_id": "notice-1",
+                "revision": "v1",
+                "subscribers": ["archive", "analysis", "notify"],
+            },
+            **changes,
+        )
+    )
+
+
+def test_event_retry_is_scoped_and_persistent(tmp_path, monkeypatch):
+    from app.research_web.automation.events import EventJournal
+    from app.research_web.store import Store
+
+    web, store, *_ = _real_automation_client(tmp_path, monkeypatch)
+    journal = EventJournal(store)
+    event_id = journal.publish(_announcement())["event"]["id"]
+    for name in ("archive", "analysis", "notify"):
+        journal.transition(event_id, name, "claim", 0)
+        journal.transition(event_id, name, "fail" if name == "notify" else "succeed", 1)
+    path = "/api/research/automations/events"
+    retry = f"{path}/{event_id}/notify/retry"
+    headers = {"X-Research-User-Action": "?1"}
+    assert web.post(retry, json={"attempt": 1}).status_code == 403
+    assert web.post(retry, json={"attempt": 1}, headers=headers).status_code == 202
+    assert web.post(retry, json={"attempt": 1}, headers=headers).status_code == 409
+    journal.transition(event_id, "notify", "claim", 1)
+    with pytest.raises(AutomationError, match="状态已改变"):
+        journal.transition(event_id, "notify", "fail", 1)
+    journal.transition(event_id, "notify", "succeed", 2)
+    restored = EventJournal(Store(tmp_path))
+    assert restored.publish(_announcement())["duplicate"]
+    items = web.get(path).json()["items"]
+    assert restored.list(0, 10)["items"] == items
+    subscriptions = items[0]["subscriptions"]
+    assert {key: value["attempt"] for key, value in subscriptions.items()} == {
+        "archive": 1,
+        "analysis": 1,
+        "notify": 2,
+    }
+    assert all(item["status"] == "succeeded" for item in subscriptions.values())
+    assert web.post(retry, json={"attempt": 2}, headers=headers).status_code == 409
+    assert web.get(path + "?limit=0").status_code == 422
+    monkeypatch.setenv("RESEARCH_AUTOMATIONS_ENABLED", "0")
+    assert web.get(path).status_code == 404
+    assert web.post(retry, json={"attempt": 2}, headers=headers).status_code == 404
+
+
+def test_event_revision_cycle_and_pagination(tmp_path, monkeypatch):
+    from app.research_web.automation.events import EventJournal
+
+    web, store, *_ = _real_automation_client(tmp_path, monkeypatch)
+    journal = EventJournal(store)
+    root = journal.publish(_announcement())["event"]
+    assert not journal.publish(_announcement(revision="v2"))["duplicate"]
+    parent = root
+    for rule, revision in [("a", "v3"), ("b", "v4"), ("a", "v1")]:
+        event = _announcement(parent_id=parent["id"], rule_id=rule, revision=revision)
+        parent = journal.publish(event)["event"]
+    assert parent["rules"] == ["a", "b", "a"]
+    assert parent["blocked"] == "rule_cycle" and not parent["subscriptions"]
+    assert journal.publish(event)["duplicate"]
+    assert journal.publish(_announcement())["event"] == root
+    with pytest.raises(AutomationError, match="父事件已拦截"):
+        journal.publish(_announcement(parent_id=parent["id"], rule_id="c"))
+    assert web.get("/api/research/automations/events?offset=4&limit=1").json() == {
+        "items": [root],
+        "total": 5,
+    }
+
+
+def test_event_atomic_claim_and_save_rollback(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.research_web.automation.events import EventJournal
+    from app.research_web.store import Store, StoreError
+
+    store = Store(tmp_path)
+    journal = EventJournal(store)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(journal.publish, [_announcement(), _announcement()]))
+        assert sorted(result["duplicate"] for result in results) == [False, True]
+        event_id = results[0]["event"]["id"]
+        claims = [pool.submit(journal.transition, event_id, "notify", "claim", 0) for _ in range(2)]
+        assert sum(isinstance(f.exception(), AutomationError) for f in claims) == 1
+
+    def fail():
+        raise StoreError("写入失败")
+
+    monkeypatch.setattr(store, "save", fail)
+    with pytest.raises(StoreError, match="写入失败"):
+        journal.transition(event_id, "notify", "fail", 1)
+    assert journal.list(0, 1) == EventJournal(Store(tmp_path)).list(0, 1)
+    assert journal.list(0, 1)["items"][0]["subscriptions"]["notify"]["status"] == "running"
