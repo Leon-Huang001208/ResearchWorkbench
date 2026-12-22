@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from app.research_web.mcp_facade.backend import DataHubBackend, ReadError
 from app.research_web.mcp_facade.models import CONFIGURED_DATA_SCOPE, SCOPE
 from app.research_web.mcp_facade.tools import CONFIGURED_TOOL_ARGUMENTS, TOOL_ARGUMENTS
+from app.research_web.report_workflow_routes import router
 from app.research_web.report_workflows.external_harness import compute_next_run
 from app.research_web.report_workflows.manager import ReportWorkflowManager
 from app.research_web.report_workflows.models import WorkflowError
@@ -548,3 +552,95 @@ def test_rename_reorder_and_delete_report_workflows(tmp_path):
     assert [item["id"] for item in deleted["items"]] == ["alpha-report", "beta-report"]
     assert not (mgr.catalog.root / "gamma-report").exists()
     assert dispatched["run"]["id"] not in mgr.catalog.data["runs"]
+
+
+def _research_service(root):
+    service = _FakeService(root)
+    manager = service.report_workflows
+    manager.harness.quick_create_workflow(
+        workflow_id="test-report", name="合成研究任务", delivery_formats=["md"], manager=manager
+    )
+    return service
+
+
+def test_concurrent_claim_creates_one_owned_run(tmp_path):
+    harness = _research_service(tmp_path).report_workflows.harness
+
+    def claim(grant):
+        try:
+            return harness.claim_run("test-report", grant_id=grant)["run"]["id"]
+        except WorkflowError as exc:
+            assert exc.code == "report_grant_denied"
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(claim, ("a", "b")))
+    assert outcomes.count(None) == 1
+    assert len(harness.catalog.data["runs"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_report_claim_and_receipts_through_in_process_gateway(tmp_path):
+    service = _research_service(tmp_path)
+    harness = service.report_workflows.harness
+    pending = (await harness.dispatch_with_webhook("test-report"))["run"]
+    assert pending["webhook_delivery"] is None
+    run_id = pending["id"]
+    assert pending["status"] == "dispatched" and not pending["claimed_at"]
+    app = FastAPI()
+    app.state.research = service
+    app.include_router(router)
+    owner, other = _make_record(), _make_record()
+    owner.grant_id = "11111111-1111-4111-8111-111111111111"
+    other.grant_id = "22222222-2222-4222-8222-222222222222"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+        backend = DataHubBackend(pool=SimpleNamespace(), client=client)
+        backend._backend = AsyncMock(
+            return_value=SimpleNamespace(url="http://127.0.0.1:9999", key=None)
+        )
+        with pytest.raises(WorkflowError, match="领取"):
+            await backend.update_report_run_status(other, run_id, status="running")
+        claimed = await backend.claim_report_run(owner, "test-report", run_id=run_id)
+        assert owner.grant_id not in str(claimed)
+        assert claimed["brief"]["callback_contract"]["http_artifact_upload"] is None
+        assert claimed["run"]["status"] == "running"
+        retry = await backend.claim_report_run(owner, "test-report", run_id=run_id)
+        assert retry["run"] == claimed["run"]
+        for target in (None, run_id):
+            with pytest.raises(WorkflowError, match="领取"):
+                await backend.claim_report_run(other, "test-report", run_id=target)
+        with pytest.raises(WorkflowError, match="领取"):
+            await backend.update_report_run_status(other, run_id, status="failed")
+        with pytest.raises(WorkflowError, match="领取"):
+            harness.ingest_artifact(run_id, filename="r.md", content_bytes=b"manual")
+        await backend.submit_report_run_artifact(owner, run_id, filename="r.md", content="A")
+        options = {
+            "filename": "r.md",
+            "append": True,
+            "mark_ready_for_review": True,
+            "submission_id": "part-2",
+        }
+        first = await backend.submit_report_run_artifact(owner, run_id, content="B", **options)
+        with pytest.raises(WorkflowError, match="领取"):
+            await backend.submit_report_run_artifact(other, run_id, content="B", **options)
+        replay = await backend.submit_report_run_artifact(owner, run_id, content="B", **options)
+        assert replay["receipt"] == {
+            "status": "received",
+            "submission_id": "part-2",
+            "replayed": True,
+        }
+        assert replay["artifact"] == first["artifact"]
+        assert replay["run"] == first["run"]
+        assert replay["run"]["status"] == "awaiting_review"
+        assert replay["run"]["finalization_status"] != "finalized"
+        assert "submission_receipts" not in replay["run"]
+        with pytest.raises(WorkflowError, match="提交标识"):
+            await backend.submit_report_run_artifact(owner, run_id, content="C", **options)
+        assert harness.artifact_file(run_id, "r.md")[0].read_bytes() == b"AB"
+        approved = harness.review_run(run_id, decision="approve")["run"]
+        recovered = await backend.submit_report_run_artifact(owner, run_id, content="B", **options)
+        assert recovered["receipt"]["replayed"]
+        assert recovered["run"] == approved
+        with pytest.raises(WorkflowError):
+            await backend.submit_report_run_artifact(owner, run_id, filename="r.md", content="C")
+        assert harness.artifact_file(run_id, "r.md")[0].read_bytes() == b"AB"

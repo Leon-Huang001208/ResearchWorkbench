@@ -117,6 +117,7 @@ class ArtifactIngestRequest(BaseModel):
     append: bool = False
     mark_ready_for_review: bool = False
     source_label: str = Field(default="external_harness", max_length=60)
+    submission_id: str | None = Field(default=None, min_length=1, max_length=96)
 
 
 class ReviewRunRequest(BaseModel):
@@ -234,6 +235,15 @@ async def dispatch_report_workflow(
     )
 
 
+def _report_grant(request: Request) -> str | None:
+    grant = request.headers.get("X-RWB-Report-Grant")
+    if grant is not None:
+        editor._require_harness_grant(request, grant)
+        if not grant.strip():
+            raise WorkflowError("连接标识为空", "report_grant_denied", 403)
+    return grant
+
+
 @router.post("/report-workflows/{workflow_id}/claim")
 async def claim_report_workflow_run(
     workflow_id: str,
@@ -242,6 +252,7 @@ async def claim_report_workflow_run(
 ):
     return request.app.state.research.report_workflows.harness.claim_run(
         workflow_id,
+        grant_id=_report_grant(request),
         run_id=body.run_id,
         agent_name=body.agent_name,
         period_label=body.period_label,
@@ -428,6 +439,7 @@ async def update_report_run_status(
 ):
     return request.app.state.research.report_workflows.harness.update_run_status(
         run_id,
+        grant_id=_report_grant(request),
         **body.model_dump(),
     )
 
@@ -443,6 +455,7 @@ async def upload_report_run_artifact(
         raw = await file.read(32 * 1024 * 1024 + 1)
         return request.app.state.research.report_workflows.harness.ingest_artifact(
             run_id,
+            grant_id=_report_grant(request),
             filename=file.filename or "report.md",
             content_bytes=raw,
             mark_ready_for_review=mark_ready_for_review,
@@ -457,6 +470,7 @@ async def upload_report_run_artifact(
 async def ingest_report_run_artifact(run_id: str, body: ArtifactIngestRequest, request: Request):
     return request.app.state.research.report_workflows.harness.ingest_artifact_encoded(
         run_id,
+        grant_id=_report_grant(request),
         **body.model_dump(),
     )
 

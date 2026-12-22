@@ -1479,3 +1479,5 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 > **2026-12-20（常驻本地研究湖直读开关持久化）：`rwb resident deploy` 支持 `--local-data-read` / `--no-local-data-read` 将 `local_data_read_enabled` 持久化至 `resident/service.json` 并仅对主租户透传 `RWB_LOCAL_DATA_READ_ENABLED=1`（默认关闭）；未新增第三方依赖，既有 Web 一键安装契约不变。**
 
 <!-- sync-note 2026-12-21-reports-studio: 网页成品 PDF 预览依赖本机可选的 LibreOffice（`soffice`）与 Poppler（`pdftoppm`）；未安装时不影响安装契约与文档编辑，接口自动降级提示。 -->
+
+固定报告的外部领取和幂等回执沿用现有入站 MCP 与运行目录，无需新增安装项或迁移。未连接执行方时，派单保持待领取。

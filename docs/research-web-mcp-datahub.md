@@ -135,3 +135,5 @@ HTTP 受理、Provider 执行结束、数据质量可用分别判断。`status=c
 > **2026-12-13（Harness 客户端遥测）：`mcp_facade/harness.py` 记录外部客户端名称与最近接入时间，不影响既有 DataHub 工具路由、只读冻结快照门禁及 OAuth scope 边界。**
 
 > **2026-12-13（V2 Track D M5+M6）：`mcp_facade/harness.py` 扩展只读 PIT 工具至 8 项（新增动态常胜框架与因子货架只读查询），不改变既有 DataHub 10 域 47 工具路由、只读冻结快照门禁及 OAuth scope 边界。**
+
+固定报告写入另按领取连接校验。同一账户下的取数权限不能替代其他连接的报告领取身份。详见[固定报告交接](research-web-mcp-facade.md#固定报告研究任务交接)。

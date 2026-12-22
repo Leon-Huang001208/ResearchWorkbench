@@ -1236,3 +1236,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-21-strategy-phase2: 策略模块扩展至第四席位「ETF 组合模拟（`#/simulation/etf`）」，新增纯 React 工作区 `StrategyEtfSimWorkspace.tsx`（快捷模板、2–8 只 ETF 权重配置、双轨净值/回撤交互图、分年度/成分贡献/6 大危机窗口压力测试与本地 3 方案对比）及 `StrategyMacroWorkspace.tsx` 一键带入联动；旧版工程 JSON 纸面回测无损迁至 `#/simulation/etf-legacy` 并同步更新 `SettingsWorkbench` 归档入口、`#/workbench/etf-paper` 重定向、`PrimaryRail`/`Topbar`/`page-guide-catalog.ts` 与路由完整性门禁。 -->
 
 <!-- sync-note 2026-12-22-strategy-phase3: 策略工作区 Phase 3 升级 `StrategyEtfSimWorkspace.tsx`（固定权重 / PIT 土壤动态择时 `regime_dynamic` 双模式、四类资产桶配置、可折叠 5×4 矩阵编辑器、动态 vs 静态对比条与五态归因/切换时间线、送入报告起草周报）、`StrategyMacroWorkspace.tsx`（高优先级预警发丝横幅与周报草稿按钮）、`StrategyJournalWorkspace.tsx`（风控预警与通知渠道预览/推送 `GlassModal` 弹窗）及 `ReportsWorkspace.tsx`（双存读取 `rwb.reports.logic_draft_handoff.v1` 区分 `strategy_workbench` 与 Logic OS 草稿），同步更新 `core.mjs`、`strategy-hub.mjs` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）。 -->
+
+报告工作台中，已由 MCP 领取的生产单须由原连接回传。格式齐备不代表人工审阅通过或已送达。
