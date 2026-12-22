@@ -1365,6 +1365,19 @@ class DataHub:
                 self.source_configuration_digest(resolution.provider_id),
             )
 
+        def finalize_authorization(resolution, before, using_wind_plan):
+            if self.source_configuration_digest(resolution.provider_id) != before:
+                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
+            self._authorize_query(
+                sid,
+                query.model_copy(
+                    update={"source": resolution.provider_id, "allow_fallback": False}
+                ),
+                defer_workload_limit=using_wind_plan,
+                system_scope=system_scope,
+            )
+            self._check_execution_budget(deadline)
+
         async def fetch_upstream(
             resolution, request, configuration, *, business_query=None, defer_limit=False
         ):
@@ -1372,9 +1385,12 @@ class DataHub:
                 query.capability == "external_data"
                 and query.parameters.get("dataset", "catalog") == "catalog"
             ):
-                return await self._fetch_with_execution_health(
+                result = await self._fetch_with_execution_health(
                     sid, request, configuration, business_query=business_query
                 )
+                if business_query is not None:
+                    finalize_authorization(resolution, configuration, defer_limit)
+                return result
             key = health_key(resolution)
             if key[2] != configuration:
                 raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
@@ -1403,7 +1419,10 @@ class DataHub:
                     and code is None
                     and self.source_configuration_digest(resolution.provider_id) == configuration
                 )
-                self._check_execution_budget(deadline)
+                if business_query is not None:
+                    finalize_authorization(resolution, configuration, defer_limit)
+                else:
+                    self._check_execution_budget(deadline)
                 accepted = eligible
                 return result
             except providers.ProviderError as exc:
@@ -1552,16 +1571,8 @@ class DataHub:
                         update={"source": resolution.provider_id, "allow_fallback": False}
                     ),
                 )
-            if self.source_configuration_digest(resolution.provider_id) != before:
-                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
-            self._authorize_query(
-                sid,
-                query.model_copy(
-                    update={"source": resolution.provider_id, "allow_fallback": False}
-                ),
-                defer_workload_limit=using_wind_plan,
-                system_scope=system_scope,
-            )
+            else:
+                finalize_authorization(resolution, before, using_wind_plan)
             result.metadata = {**result.metadata, "execution_authorization_digest": before}
             if planned is not None:
                 result.metadata["plan"] = {
