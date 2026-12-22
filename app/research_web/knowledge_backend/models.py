@@ -157,6 +157,7 @@ class SecurityCandidates(StrictModel):
 
 
 class AttributionRead(StrictModel):
+    cited_hit_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     relation_at: str | None = Field(default=None, max_length=40)
 
     @field_validator("relation_at")

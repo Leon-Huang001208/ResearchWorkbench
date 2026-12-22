@@ -89,6 +89,8 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 标注可附 `relation`，从 `subject` 经 `predicate` 指向 `target`，可附 `product` 和 `scope`。`basis` 由用户选择披露、多方印证、机构观点、推断或争议（`disclosure`、`corroboration`、`institution_view`、`inference`、`dispute`）。`valid_from` 含起点，`valid_to` 不含终点，省略表示未指定结束时间。`known_at` 与 `time_evidence` 保存用户提供的可得时间和依据。所有时间须含时区。
 
+反向引用查询可传 `cited_hit_id`（64 位小写十六进制）。仅在所选冻结证据内按命中 ID 精确匹配。`evidence_id` 和从 0 起的 `claim_index` 定位冻结时的标注。`citation_role` 区分原始依据 `original` 和转述 `relay`，转述另给出从 1 起的 `relay_position`。可叠加时间筛选，计数仅含匹配标注及其完整引用链。未命中返回空列表，仍复核整批来源，不按查询值读取其他回执。
+
 `mode="attribution"` 可附 `relation_at`。经当前授权与来源复核后，仅列出在该时点已经可知且仍有效的待核关系，仅按返回记录计算文件与原始依据数。未标关系的记录不参加筛选。这是对用户声明的时间条件进行核对，不能据此确认历史身份、原文当时可见性或报告资格。修订须另行冻结，既有证据保持原样。
 
 用户主动向同一读取接口提交 `mode="security_candidates"`、非空 `query`（最多 80 字符）和可选 `limit`（1–50，默认 20），仅匹配当前账号已授权的天软 A 股离线目录，不刷新。`matched_count` 在截断前计算，`ambiguous` 表示多条，`candidate` 表示一条，`no_directory_match` 仅表示该目录无匹配。快照无效、过期、撤权或摘要变化返回 `insufficient_evidence`，计数为空且不返回候选和摘要。结果中的 `digest` 仅标识当次目录版本。离线接口未提供的目录时间不作推断。`subject_status` 始终为 `unverified`，不写入标注、不合并企业、不认定历史发行关系。

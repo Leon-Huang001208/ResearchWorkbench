@@ -386,7 +386,7 @@ class CurrentResearch:
                     fail("knowledge_evidence_identity_mismatch", 403)
                 if not record.get("attributions"):
                     fail("knowledge_attribution_required", 422)
-                for claim in record["attributions"]:
+                for index, claim in enumerate(record["attributions"]):
                     for hit in [claim["hit_id"], *claim["relay_hit_ids"]]:
                         if hit not in record["receipt_ids"]:
                             fail("knowledge_evidence_integrity")
@@ -406,6 +406,18 @@ class CurrentResearch:
                             if await self._receipt_status(client, row) != "current":
                                 fail("knowledge_current_version_changed")
                             checked[hit] = row
+                    citation = {}
+                    if body.cited_hit_id:
+                        citation["claim_index"] = index
+                        if body.cited_hit_id == claim["hit_id"]:
+                            citation["citation_role"] = "original"
+                        elif body.cited_hit_id in claim["relay_hit_ids"]:
+                            citation["citation_role"] = "relay"
+                            citation["relay_position"] = (
+                                claim["relay_hit_ids"].index(body.cited_hit_id) + 1
+                            )
+                        else:
+                            continue
                     row = checked[claim["hit_id"]]
                     relays = []
                     for key in claim["relay_hit_ids"]:
@@ -415,6 +427,7 @@ class CurrentResearch:
                     items.append(
                         {
                             **claim,
+                            **citation,
                             "relays": relays,
                             **self._projection(row, content=True),
                             "evidence_id": identifier,
