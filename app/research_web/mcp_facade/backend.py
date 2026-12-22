@@ -10,6 +10,7 @@ import httpx
 
 from core.observability import get_logger
 
+from ..capabilities.discovery import discovery_fields, matches, public_skill
 from ..datahub.contracts import BusinessQuery
 from ..datahub.public_data import PUBLIC_DATA_SOURCES, public_data_query  # noqa: F401
 from ..multiuser.runtime import RuntimeErrorSafe
@@ -363,20 +364,23 @@ class DataHubBackend(FrozenBackend):
         if CONFIGURED_DATA_SCOPE not in record.scopes:
             raise ReadError("access_denied")
         backend = await self._backend(record.user_id)
-        payload = await self._request(backend, "GET", "/api/research/capabilities?kind=skill")
+        payload = await self._request(
+            backend, "GET", "/api/research/capabilities?kind=skill&external=true"
+        )
         raw_items = payload.get("items") if isinstance(payload, dict) else []
-        if not isinstance(raw_items, list):
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(raw_items, list)
+            or payload.get("publication_uncertain")
+        ):
             raise ReadError("skills_catalog_invalid")
         group_filter = (institute_group or "").strip().lower()
         scope_filter = (scope or "").strip().lower()
         query_filter = (query or "").strip().lower()
         skills: list[dict] = []
+        seen = set()
         for item in raw_items:
-            if not isinstance(item, dict):
-                continue
-            if item.get("kind") != "skill" or item.get("enabled") is not True:
-                continue
-            if item.get("catalog_visibility") == "internal":
+            if not public_skill(item) or not item.get("id") or item["id"] in seen:
                 continue
             meta = value if isinstance(value := item.get("metadata"), dict) else {}
             item_group = str(item.get("institute_group") or "").strip()
@@ -392,18 +396,20 @@ class DataHubBackend(FrozenBackend):
             item_id = str(item.get("id") or "")
             item_name = str(item.get("name") or item_id)
             item_desc = str(item.get("description") or "")
-            if query_filter:
-                haystack = f"{item_id} {item_name} {item_desc} {item_group}".lower()
-                if query_filter not in haystack:
-                    continue
+            if not matches(item, query_filter):
+                continue
+            seen.add(item_id)
             skills.append(
                 {
+                    **discovery_fields(item),
                     "id": item_id,
                     "name": item_name,
                     "description": item_desc,
                     "builtin": bool(item.get("builtin")),
                     "institute_group": item_group,
-                    "institute_group_name": str(item.get("institute_group_name") or ""),
+                    "institute_group_name": str(
+                        item.get("institute_group_name") or item.get("institute_group_label") or ""
+                    ),
                     "skill_scope": item_scope,
                     "skill_scope_label": str(item.get("skill_scope_label") or ""),
                     "required_tools": list(meta.get("required_tools") or []),
@@ -420,7 +426,7 @@ class DataHubBackend(FrozenBackend):
                 }
             )
         log.info("mcp_skills_listed", count=len(skills))
-        return {"total": len(skills), "skills": skills[:120]}
+        return {"total": len(skills), "skills": skills}
 
     async def get_skill_guide(
         self,
@@ -436,27 +442,25 @@ class DataHubBackend(FrozenBackend):
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,99}", clean_id):
             raise ReadError("invalid_skill_id")
         backend = await self._backend(record.user_id)
-        item = await self._request(backend, "GET", f"/api/research/capabilities/{clean_id}")
-        if (
-            not isinstance(item, dict)
-            or item.get("kind") != "skill"
-            or item.get("enabled") is not True
-            or item.get("catalog_visibility") == "internal"
-        ):
+        path = f"/api/research/capabilities/{clean_id}?external=true&include_references={int(include_references)}"
+        try:
+            item = await self._request(backend, "GET", path)
+        except ReadError as exc:
+            if str(exc) in {"capability_not_found", "not_found"}:
+                raise ReadError("skill_not_found") from None
+            raise
+        if not public_skill(item) or item.get("id") != clean_id:
             raise ReadError("skill_not_found")
-        draft = value if isinstance(value := item.get("draft"), dict) else {}
-        current_ver = value if isinstance(value := item.get("current_version"), dict) else {}
-        meta = value if isinstance(value := item.get("metadata"), dict) else {}
-        instructions = str(
-            current_ver.get("instructions")
-            or draft.get("instructions")
-            or item.get("instructions")
-            or ""
-        )
-        files = current_ver.get("files") or draft.get("files") or []
+        current_ver = item.get("current_version")
+        if not isinstance(current_ver, dict):
+            raise ReadError("skill_not_found")
+        meta = item.get("metadata") or {}
+        instructions = current_ver.get("instructions")
+        if not isinstance(instructions, str) or not instructions.strip():
+            raise ReadError("skill_guide_unavailable")
+        files = current_ver.get("files", [])
         ref_paths: list[str] = []
         ref_excerpts: dict[str, str] = {}
-        budget_left = 12000
         if isinstance(files, list):
             for entry in files:
                 if not isinstance(entry, dict):
@@ -465,17 +469,18 @@ class DataHubBackend(FrozenBackend):
                 if not rel_path.startswith("references/"):
                     continue
                 ref_paths.append(rel_path)
-                if include_references and budget_left > 0 and isinstance(entry.get("content"), str):
-                    text = entry["content"][:budget_left]
-                    ref_excerpts[rel_path] = text
-                    budget_left -= len(text)
+                if include_references and isinstance(entry.get("content"), str):
+                    ref_excerpts[rel_path] = entry["content"]
         result = {
-            "id": str(item.get("id") or clean_id),
+            **discovery_fields(item),
+            "id": clean_id,
             "name": str(item.get("name") or clean_id),
             "description": str(item.get("description") or ""),
             "builtin": bool(item.get("builtin")),
             "institute_group": str(item.get("institute_group") or ""),
-            "institute_group_name": str(item.get("institute_group_name") or ""),
+            "institute_group_name": str(
+                item.get("institute_group_name") or item.get("institute_group_label") or ""
+            ),
             "skill_scope": str(item.get("skill_scope") or ""),
             "skill_scope_label": str(item.get("skill_scope_label") or ""),
             "required_tools": list(meta.get("required_tools") or []),
