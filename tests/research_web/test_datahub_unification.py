@@ -1110,5 +1110,79 @@ async def test_backtest_locks_resolved_source_before_storage(tmp_path, monkeypat
             and resolved.as_of == query.as_of
         )
         assert query.source == "auto"
+        receipt = hub.snapshots.receipt("cli", "backtest-source")
+        assert receipt["fingerprint"] == query.fingerprint(include_refresh=True)
+        assert receipt["locked_source"] == "wind"
+        hub.snapshots.receipt(
+            "cli",
+            "backtest-source",
+            {**receipt, "status": "completed", "dataset_id": "first", "cache_hit": False},
+        )
+        seen = []
+
+        def authorize(sid, request, **kwargs):
+            seen.append(request.source)
+            return SimpleNamespace(
+                provider_id="akshare" if request.source == "auto" else request.source
+            )
+
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        monkeypatch.setattr(hub, "detail", lambda *args: {"provider": "wind"})
+        monkeypatch.setattr(hub, "short", lambda sid, manifest, **kwargs: manifest)
+        replay = await hub.query("cli", "backtest-source", query, _system_scope=True)
+        assert replay["provider"] == "wind" and seen == ["wind", "wind"]
+        with pytest.raises(StoreError):
+            await hub.query(
+                "cli",
+                "backtest-source",
+                query.model_copy(update={"source": "akshare"}),
+                _system_scope=True,
+            )
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adjustment", ["qfq", "hfq"])
+async def test_lake_adjustment_replay_authorizes_raw_baostock(tmp_path, adjustment):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(
+            capability="market_bars",
+            parameters={
+                "asset": "600519.SH",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": adjustment,
+                "start_date": "2025-01-02",
+                "end_date": "2025-01-03",
+            },
+        )
+        meta = {
+            "unified_lake_hit": True,
+            "local_store_hit": True,
+            "local_store_dataset_id": f"unified_lake.bars_daily_raw.{adjustment}",
+            "local_store_sources": ["baostock"],
+        }
+        result = Result(provider_id="baostock", status="complete", metadata=meta)
+        hub.local_reader = SimpleNamespace(
+            read_for_business_query=lambda q, **kwargs: result if not kwargs else None
+        )
+        hit, _ = await hub._local_store_read("cli", query, None, system_scope=True)
+        assert hit is result
+        resolved = hub._authorize_query(
+            "cli",
+            query,
+            cached=True,
+            provider="baostock",
+            cached_metadata=result.metadata,
+            authorization_fingerprint=result.metadata["local_source_digests"]["baostock"],
+            storage_read=True,
+            system_scope=True,
+        )
+        assert resolved.provider_id == "baostock"
+        assert query.parameters["adjustment"] == adjustment
     finally:
         await hub.close()

@@ -831,6 +831,22 @@ class DataHub:
             ),
         }
 
+    @staticmethod
+    def _local_authorization_query(query, source, meta):
+        # BaoStock supplies raw bars. The lake computes the adjustment locally.
+        adjustment = query.parameters.get("adjustment")
+        if (
+            source == "baostock"
+            and query.capability == "market_bars"
+            and adjustment in {"qfq", "hfq"}
+            and meta.get("unified_lake_hit") is True
+            and meta.get("local_store_dataset_id") == f"unified_lake.bars_daily_raw.{adjustment}"
+        ):
+            return query.model_copy(
+                update={"parameters": {**query.parameters, "adjustment": "none"}}
+            )
+        return query
+
     def _authorize_query(
         self,
         sid,
@@ -868,14 +884,16 @@ class DataHub:
                     if source != provider:
                         self._authorize_query(
                             sid,
-                            query,
+                            self._local_authorization_query(query, source, meta),
                             provider=source,
                             cached=True,
                             authorization_fingerprint=digests.get(source),
                             storage_read=True,
                             system_scope=system_scope,
                         )
-            checked = query.model_copy(update={"source": provider, "allow_fallback": False})
+            checked = self._local_authorization_query(query, provider, meta).model_copy(
+                update={"source": provider, "allow_fallback": False}
+            )
             if authorization_fingerprint != self.source_configuration_digest(provider):
                 raise StoreError("缓存授权版本已变化", "data_cache_authorization_changed", 409)
         skipped = set(excluded_sources)
@@ -1098,23 +1116,11 @@ class DataHub:
             resolutions = {}
             for source in sources:
                 digest = self.source_configuration_digest(source)
-                auth_params = dict(query.parameters)
-                if (
-                    meta.get("unified_lake_hit")
-                    and source == "baostock"
-                    and query.capability == "market_bars"
-                    and auth_params.get("adjustment") in {"qfq", "hfq"}
-                ):
-                    auth_params["adjustment"] = "none"
                 try:
                     resolutions[source] = self._authorize_query(
                         sid,
-                        query.model_copy(
-                            update={
-                                "source": source,
-                                "allow_fallback": False,
-                                "parameters": auth_params,
-                            }
+                        self._local_authorization_query(query, source, meta).model_copy(
+                            update={"source": source, "allow_fallback": False}
                         ),
                         storage_read=True,
                         system_scope=system_scope,
@@ -2106,8 +2112,23 @@ class DataHub:
         ):
             return self._cached_system_index_snapshot(sid, query)
         # A receipt/cache is historical evidence, never current authorization.
-        if query.purpose == "backtest" and query.allow_fallback:
-            query = query.model_copy(update={"allow_fallback": False})
+        key = (sid, call_id)
+        receipt = self.snapshots.receipt(sid, call_id)
+        fingerprint = query.fingerprint(include_refresh=True)
+        if query.purpose == "backtest":
+            if receipt and receipt.get("fingerprint") != fingerprint:
+                raise StoreError("同一资料调用标识不能用于不同参数")
+            locked = receipt.get("locked_source") if receipt else None
+            if receipt and (
+                not isinstance(locked, str)
+                or not locked
+                or locked == "auto"
+                or query.source not in ("auto", locked)
+            ):
+                raise StoreError("回测来源证据不完整", "data_cache_source_unknown", 409)
+            query = query.model_copy(
+                update={"source": locked or query.source, "allow_fallback": False}
+            )
         selected = self._authorize_query(
             sid,
             query,
@@ -2118,9 +2139,6 @@ class DataHub:
             query = query.model_copy(
                 update={"source": selected.provider_id, "allow_fallback": False}
             )
-        key = (sid, call_id)
-        receipt = self.snapshots.receipt(sid, call_id)
-        fingerprint = query.fingerprint(include_refresh=True)
         if receipt:
             if receipt.get("fingerprint") not in (None, fingerprint):
                 raise StoreError("同一资料调用标识不能用于不同参数")
@@ -2154,7 +2172,10 @@ class DataHub:
         if acceptance_enabled() and not approved_fed_query(query):
             log.warning("datahub_acceptance_source_price_unknown")
             raise StoreError("验收数据来源费用尚未核算", SOURCE_ERROR, 409)
-        self.snapshots.receipt(sid, call_id, {"status": "pending", "fingerprint": fingerprint})
+        pending = {"status": "pending", "fingerprint": fingerprint}
+        if query.purpose == "backtest":
+            pending["locked_source"] = query.source
+        self.snapshots.receipt(sid, call_id, pending)
         task = asyncio.create_task(
             self._query(
                 sid,
@@ -2162,6 +2183,7 @@ class DataHub:
                 query,
                 system_scope=_system_scope,
                 bypass_local_store=_bypass_local_store,
+                request_fingerprint=fingerprint,
             ),
             name="datahub-query",
         )
@@ -2706,8 +2728,10 @@ class DataHub:
         *,
         system_scope: bool = False,
         bypass_local_store: bool = False,
+        request_fingerprint: str | None = None,
     ):
-        fingerprint = query.fingerprint(include_refresh=True)
+        fingerprint = request_fingerprint or query.fingerprint(include_refresh=True)
+        lock = {"locked_source": query.source} if query.purpose == "backtest" else {}
         try:
             resolution = self._authorize_query(
                 sid,
@@ -2869,6 +2893,7 @@ class DataHub:
                             call_id,
                             {
                                 "status": "completed",
+                                **lock,
                                 "fingerprint": fingerprint,
                                 "dataset_id": candidate["dataset_id"],
                                 "cache_hit": True,
@@ -2971,6 +2996,7 @@ class DataHub:
                 call_id,
                 {
                     "status": "completed",
+                    **lock,
                     "fingerprint": fingerprint,
                     "dataset_id": manifest["dataset_id"],
                     "cache_hit": False,
