@@ -1,5 +1,7 @@
 """Host HTTP keeps the DataKey read lane separate from explicit user writes."""
 
+import sqlite3
+
 import pytest
 
 from app.research_web import service as host_module
@@ -319,6 +321,19 @@ def intake_api(api, tmp_path):
             headers=headers,
         )
 
+    def batch(record, mode="batch", action=True, **extra):
+        return client.post(
+            "/api/research/knowledge/sync/scan",
+            json={
+                "mode": mode,
+                "source_id": record["source_id"],
+                "batch_id": record["batch_id"],
+                **extra,
+            },
+            headers=headers if action else {},
+        )
+
+    request.batch = batch
     request.parse = parse
     return request, sync, inbox, upstream, native
 
@@ -917,3 +932,125 @@ def test_attribution_pending_relation_times(api):
     assert [item["relation"] for item in view()["items"]] == [relation, future]
     read["relation_at"] = "2026-06-01T00:00:00+08:00"
     assert [item["relation"] for item in view()["items"]] == [future]
+
+
+def test_l0_batch_undo_only_new_references(intake_api):
+    request, sync, inbox, upstream, _ = intake_api
+    for name in ["existing.txt", "changed.txt", "added.txt"]:
+        (inbox / name).write_bytes(name.encode())
+    request(["existing.txt", "changed.txt"])
+    (inbox / "changed.txt").write_bytes(b"updated")
+    batch = request(["added.txt", "added.txt", "existing.txt", "changed.txt", "missing.txt"]).json()
+    ref = {k: batch["items"][0][k] for k in ("path", "version", "sha256")}
+    ref["source_id"] = batch["source_id"]
+    config = sync.store.config()
+    sync.store.save_config(config)
+    sync.store = type(sync.store)(sync.store.root)
+    assert sync.store.config() == config
+    record = request.batch(batch).json()
+    assert record["counts"] == {"new": 1, "revision": 1, "failed": 1, "unchanged": 2}
+    assert [i["path"] for i in record["added"]] == ["added.txt"]
+    assert request.parse(ref).status_code == 200
+    result = request.batch(batch, "undo").json()
+    assert result["removed"] == ["added.txt"] and result["undone"]
+    assert request.batch(batch, "undo").json() == result == request.batch(batch).json()
+    assert request.parse(ref).status_code == 409
+    assert (inbox / "added.txt").read_bytes() == b"added.txt"
+    assert (inbox / "changed.txt").read_bytes() == b"updated"
+    assert not sync.history("changed.txt")[-1]["tombstone"]
+    assert not sync.history("existing.txt")[0]["tombstone"]
+    again = request(["added.txt"]).json()
+    assert again["items"][0]["version"] == 2
+    assert request.batch(batch, "undo").json() == result
+    assert not sync.history("added.txt")[-1]["tombstone"]
+    assert request.batch(again, "undo").json()["removed"] == ["added.txt"]
+    assert all(call == "identity" for call in upstream.calls)
+
+
+def test_l0_batch_protects_revision_and_scan(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    for name in ["a.txt", "b.txt"]:
+        (inbox / name).write_bytes(b"initial")
+    batch = request(["a.txt", "b.txt"]).json()
+    (inbox / "a.txt").write_bytes(b"updated")
+    revision = request(["a.txt"]).json()
+    row = sync.history("b.txt")[0]
+    sync.store.observe({"b.txt": row}, present={"a.txt", "b.txt"})
+    assert request.batch(revision, "undo").json()["removed"] == []
+    result = request.batch(batch, "undo").json()
+    assert result["removed"] == [] and result["undone"]
+    assert not any(row["tombstone"] for row in sync.history())
+
+
+def test_l0_batch_authorization(intake_api, monkeypatch):
+    request, sync, inbox, upstream, _ = intake_api
+    (inbox / "private.txt").write_bytes(b"private")
+    preview = request(["private.txt"], "inventory").json()
+    batch = request(["private.txt"]).json()
+    assert request.batch(preview, "undo").status_code == 404
+    assert request.batch(batch, "undo", action=False).status_code == 403
+    assert request.batch(batch, "undo", paths=["private.txt"]).status_code == 422
+    assert request.batch(batch, "undo", source_id="0" * 64).status_code == 403
+    assert request.batch(batch, "undo", batch_id="0" * 32).status_code == 404
+
+    async def revoked():
+        return []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(upstream, "knowledge_bases", revoked)
+        for mode in ["batch", "undo"]:
+            response = request.batch(batch, mode)
+            assert response.status_code == 403 and "private.txt" not in response.text
+    (inbox / ".rwb-knowledge-owner.json").write_text("other")
+    assert request.batch(batch, "undo").status_code == 409
+    assert not sync.history()[0]["tombstone"]
+
+
+@pytest.mark.parametrize("error,status", [(OSError, 400), (sqlite3.OperationalError, 503)])
+def test_l0_batch_transaction_rollback(intake_api, monkeypatch, error, status):
+    request, sync, inbox, _, _ = intake_api
+    (inbox / "a.txt").write_bytes(b"initial")
+
+    def failed(*args):
+        raise error("disk")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sync.store, "_save_settings", failed)
+        assert request(["a.txt"]).status_code == status
+        assert not sync.history()
+    batch = request(["a.txt"]).json()
+    with monkeypatch.context() as patch:
+        patch.setattr(sync.store, "_save_settings", failed)
+        assert request.batch(batch, "undo").status_code == status
+    assert not sync.history()[0]["tombstone"]
+    assert not request.batch(batch).json()["undone"]
+
+
+def test_l0_batch_expiration_preserves_references(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    (inbox / "first.txt").write_bytes(b"original")
+    first = request(["first.txt"]).json()
+    for _ in range(31):
+        last = request(["missing.txt"]).json()
+    assert request.batch(first).status_code == 200
+    assert request.batch(last).json()["counts"] == {"failed": 1}
+    request(["first.txt"])
+    assert request.batch(first, "undo").status_code == 404
+    assert not sync.history()[0]["tombstone"]
+
+
+def test_l0_batch_concurrent_registration(intake_api, monkeypatch):
+    request, sync, inbox, _, _ = intake_api
+    for name in ("a.txt", "b.txt"):
+        (inbox / name).write_bytes(b"initial")
+    observe = sync.store.observe
+
+    def concurrent(observations, **kwargs):
+        other = type(sync.store)(sync.store.root)
+        other.observe({"b.txt": observations["b.txt"]}, present=None)
+        observe(observations, **kwargs)
+
+    monkeypatch.setattr(sync.store, "observe", concurrent)
+    assert request(["a.txt", "b.txt"]).status_code == 409
+    assert not sync.history("a.txt")
+    assert len(sync.history("b.txt")) == 1
