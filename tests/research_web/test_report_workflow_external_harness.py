@@ -2266,3 +2266,31 @@ def test_experiment_read_and_preview_recheck_after_store_lock(tmp_path, monkeypa
                 ):
                     assert response.json()["items"] == []
         assert outcomes == [(403, False)] * 7 + [(200, False)]
+
+
+def test_handoff_report_access_is_read_only_and_rechecks_team_membership(monkeypatch):
+    from copy import deepcopy
+
+    acl = draft_handoff.collaboration_acl
+    principal = draft_handoff.PrincipalContext(principal_id="alice", principal_groups=("team",))
+    row = {
+        "id": "r",
+        "workflow_id": "w",
+        "collaboration": {
+            "grants": [{"principal_type": "user", "principal_id": "alice", "status": "revoked"}]
+        },
+    }
+    original = deepcopy(row)
+    policy = {
+        "space_type": "team",
+        "members": [{"principal_type": "group", "principal_id": "team"}],
+    }
+    monkeypatch.setattr(acl, "_policy_for_workflow", lambda *_: policy)
+    monkeypatch.setattr(
+        acl, "_extract_scoped_excerpts", lambda *args, **kw: pytest.fail("unexpected artifact read")
+    )
+    assert draft_handoff._can_read_report(None, row, principal)
+    assert row == original
+    policy["members"].clear()
+    assert not draft_handoff._can_read_report(None, row, principal)
+    assert row == original

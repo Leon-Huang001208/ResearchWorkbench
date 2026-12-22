@@ -1170,6 +1170,21 @@ def _build_handoff_docx_and_citations(
     return raw_docx, citations
 
 
+def _can_read_report(manager, row: dict[str, Any], principal: PrincipalContext) -> bool:
+    """Evaluate current report rights without modifying catalog data or reading artifacts."""
+    decision = collaboration_acl.evaluate_run_access(
+        manager,
+        copy.deepcopy(row),
+        principal_id=principal.principal_id,
+        principal_groups=list(principal.principal_groups),
+        is_admin=principal.is_admin,
+        action="read",
+        resource_scope="report_body",
+        include_excerpts=False,
+    )
+    return decision.get("allowed") is True
+
+
 def _format_handoff_response(
     manager,
     row: dict[str, Any],
@@ -1456,16 +1471,7 @@ def intake_handoff_draft(
                 manager, existing_row.get("source_handoff"), principal, source_checker, pool_checker
             ):
                 # Re-verify current run read access even on idempotent replay
-                acl = collaboration_acl.evaluate_run_access(
-                    manager,
-                    existing_row,
-                    principal_id=principal.principal_id,
-                    principal_groups=list(principal.principal_groups),
-                    is_admin=principal.is_admin,
-                    action="read",
-                    resource_scope="report_body",
-                )
-                if not acl.get("allowed"):
+                if not _can_read_report(manager, existing_row, principal):
                     raise WorkflowError("当前账号无权访问已保存草稿", "handoff_access_denied", 403)
 
                 log.info(
@@ -1746,16 +1752,7 @@ def lookup_handoff_drafts(
                         raise
                     continue
 
-                acl = collaboration_acl.evaluate_run_access(
-                    manager,
-                    row,
-                    principal_id=principal.principal_id,
-                    principal_groups=list(principal.principal_groups),
-                    is_admin=principal.is_admin,
-                    action="read",
-                    resource_scope="report_body",
-                )
-                if not acl.get("allowed"):
+                if not _can_read_report(manager, row, principal):
                     if clean_req:
                         raise WorkflowError("当前账号无权查看该草稿", "handoff_access_denied", 403)
                     continue
@@ -1792,16 +1789,7 @@ def get_run_handoff(
         is_experiment = isinstance(handoff, dict) and handoff.get("source_kind") == "experiment"
         with _experiment_guard(source_checker, is_experiment):
             pool_checker = _refresh_request_authority(principal, source_checker, pool_checker)
-            acl = collaboration_acl.evaluate_run_access(
-                manager,
-                row,
-                principal_id=principal.principal_id,
-                principal_groups=list(principal.principal_groups),
-                is_admin=principal.is_admin,
-                action="read",
-                resource_scope="report_body",
-            )
-            if not acl.get("allowed"):
+            if not _can_read_report(manager, row, principal):
                 raise WorkflowError("当前账号无权查看该报告来源与内容", "report_access_denied", 403)
 
             if row.get("trigger") == "handoff" and not handoff:

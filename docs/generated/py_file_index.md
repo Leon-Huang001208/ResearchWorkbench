@@ -16081,6 +16081,8 @@ Functions:
 - `_initialize_workflow_policy`
 - `_normalize_sections`
 - `_build_handoff_docx_and_citations`
+- `_can_read_report`
+  - Evaluate current report rights without modifying catalog data or reading artifacts.
 - `_format_handoff_response`
 - `preview_handoff_draft`
   - Generate an ephemeral preview without persisting any workflow, run, or report-list entry.

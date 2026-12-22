@@ -18,6 +18,8 @@
 
 ### 1.2 真实幂等、断网重试找回与另存新草稿
 
+幂等重放、草稿找回和来源查看在运行记录的深拷贝上复核当前报告正文读取权，授权环节不提取正文片段。撤销单条分享后，其他有效授权或团队、项目空间默认权限仍可能允许读取。该判断只适用于当前报告，不能证明全局成员身份。
+
 - 幂等键按 `(account_id, request_id)` 持久化于 `report-handoffs/draft-index.json`（原子写入 + catalog 互斥锁），同时记录 `(source_kind, source_run_id, payload_sha256)` 原始请求指纹。
 - **断网/响应丢失/重启重试**：同账号以相同 `request_id` 与相同原始入参重发（即使期间研究员已人工修改草稿正文），返回 `200` 与**同一份 `draft_id`**（`created: false, idempotent_replay: true`），不产生重复草稿；并发重试在锁内串行收敛为 1 份草稿。
 - **同键异参冲突**：同账号用同一 `request_id` 提交不同来源或不同内容时，fail-closed 返回 `409 handoff_idempotency_conflict`。
