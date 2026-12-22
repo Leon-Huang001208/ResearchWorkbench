@@ -79,20 +79,8 @@ async def intake(sync, body):
     await _check_source(sync, config)
     observations, errors = await asyncio.to_thread(_inspect, sync, body.paths)
     await _check_source(sync, config)
-    # A file may have been replaced during the second identity and grant check.
-    for path, value in list(observations.items()):
-        parts = path.split("/")
-        try:
-            with _exact_parent(sync.default_root, parts) as fd:
-                info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
-                if sync._signature(info) == value["signature"]:
-                    continue
-        except (StoreError, OSError):
-            errors[path] = "knowledge_sync_source_unavailable"
-        errors.setdefault(path, "knowledge_sync_source_changing")
-        del observations[path]
-    scope = {key: config[key] for key in (*IDENTITY_KEYS, "knowledge_base_id", "source_root")}
-    source_id = digest(canonical({**scope, "owner": sync.store.owner}))
+    _recheck_files(sync, observations, errors)
+    source_id = _source_id(sync, config)
     previous = {row["path"]: row for row in sync.store.rows(desired=True)}
     seen = {}
     for path, row in previous.items():
@@ -144,3 +132,23 @@ async def intake(sync, body):
         "duplicate_count": sum(item.get("duplicate_of") is not None for item in items),
         "items": items,
     }
+
+
+def _recheck_files(sync, observations, errors):
+    # A file may have been replaced during the second identity and grant check.
+    for path, value in list(observations.items()):
+        parts = path.split("/")
+        try:
+            with _exact_parent(sync.default_root, parts) as fd:
+                info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+                if sync._signature(info) == value["signature"]:
+                    continue
+        except (StoreError, OSError):
+            errors[path] = "knowledge_sync_source_unavailable"
+        errors.setdefault(path, "knowledge_sync_source_changing")
+        del observations[path]
+
+
+def _source_id(sync, config):
+    scope = {key: config[key] for key in (*IDENTITY_KEYS, "knowledge_base_id", "source_root")}
+    return digest(canonical({**scope, "owner": sync.store.owner}))

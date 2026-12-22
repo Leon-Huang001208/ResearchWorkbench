@@ -69,6 +69,12 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 来源标识绑定账号、目录、WeKnora 服务、用户、空间和库。读前和登记前复核当前身份、库权限和目录归属，来源校验失败时整批拒绝。盘点与登记只向 WeKnora 校验授权，不发送文件名或正文，不触发解析、模型、证据冻结或历史资格。登记不计入两次稳定同步观察。已启用的后台同步仍按独立授权运行。作者和发布日期未知，标题仅取文件名，不能据此推断披露时间。
 
+### L1 本地文本定位
+
+复用上述 POST 和明确动作头。指定 `mode="parse"`，传登记结果中的 `source_id` 及单项 `path`、`version`、`sha256`。只处理当前已登记且仍获准的 UTF-8 TXT、Markdown，接受 BOM。`limit` 每页 1 至 50 段，默认 20。第一页 `offset=0`，后续沿 `next_offset` 读取，值为 null 时结束。非零偏移必须是片段起点，指向空行间隔或片段内部时返回 422，避免定位漂移。每页均重新读取和复核，变更后需重新登记，撤权后不可继续。解析不改变同步状态，不把正文发往 WeKnora 或模型。
+
+`text-lines-v1` 以空行分段，识别 Markdown 的井号标题和围栏代码块，未闭合围栏标记 `review_required`。章节标签最多保留 160 字，原文不截断，长段每 4096 字以内拆分，保留 CRLF。`start` 含、`end` 不含，均为去 BOM 后保留原始换行的 Unicode 码点偏移。`line_start` 和 `line_end` 从 1 起且含两端。用原引用和片段起点再次读取可核对 `passage_id`。该标识绑定来源、版本、方法和位置，不可独立授权。二进制、空白、无效编码和不支持的格式返回 422。片段不持久化，也不授予历史或正式报告资格。
+
 ## Host 批准范围的单轮研究
 
 认证用户可先经原 `POST /api/research/knowledge/scopes` 批准原件、截止期和来源时间证据，再在全新研究会话的首条消息中提交 `Prompt.knowledge_scope_id`，同时携带 `X-Research-User-Action: ?1`。Host 在既有提交回执中原子保存 scope、完整请求摘要及实际提交摘要，并把会话标记为 `knowledge_single_turn`；该持久 grant 由 Host 派生，模型文本或 DataKey 不能创建。已受理的相同请求沿原幂等回执返回，新的追问不能复用此会话授权。
@@ -93,7 +99,7 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 | `GET /api/research/knowledge/bases` | 显式读取该用户当前可见库，返回 `items`；不做问答或建库。 |
 | `GET /api/research/knowledge/sync` | 当前账号的启用状态、固定目录、current／pending／error计数、最后扫描与有界跳过原因；不触发扫描。 |
 | `POST /api/research/knowledge/sync/config` | 明确用户动作；`knowledge_base_id`、`enabled` 绑定当前用户可见的自有知识库及固定目录，不接收 root。 |
-| `POST /api/research/knowledge/sync/scan` | 明确用户动作；空对象执行一次有界同步，指定 mode 与 paths 则执行 L0 盘点或登记并返回结果，失败保留错误码与旧 current。 |
+| `POST /api/research/knowledge/sync/scan` | 明确用户动作；空对象执行一次有界同步，指定 inventory 或 register 与 paths 执行 L0，parse 按版本返回 L1 片段，失败保留错误码与旧 current。 |
 | `POST /api/research/knowledge/scopes` | 明确用户动作；确认来源可得时点与时间证据，锁定报告期、截止、原件及完整分块指纹。 |
 | `POST /api/research/knowledge/search` | `{session_id, query}` 检索当前同步清单并生成会话命中回执；保留普通检索与已批准 scope 的 Top 8 原文流程，不返回生成答案。 |
 | `POST /api/research/knowledge/read` | `{session_id, hit_id}` 读取同会话回执并复核源状态；保留当前授权文档读取及 scope 冻结字节复核。 |
