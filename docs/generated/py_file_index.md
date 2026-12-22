@@ -3134,7 +3134,7 @@ Functions:
 - `_score`
 - `_compare`
 - `preview_score`
-  - Evaluate a private draft at a pinned version without granting historical eligibility.
+  - 按指定版本试算当前请求中的评分，不授予历史使用资格。
 
 
 ## `app/research_web/api_parameter_docs.py`
