@@ -1536,6 +1536,8 @@ class DataHub:
                 else:
                     self._check_execution_budget(deadline)
                 if gap_dates is not None:
+                    if code is not None:
+                        raise providers.ProviderError(code)
                     required = gap_dates
                     if business_query is None:
                         # A warehouse plan can split one local gap into smaller requests.

@@ -548,6 +548,28 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "failed")
         self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
 
+    async def test_gap_returned_failures_open_circuit(self):
+        day = "2025-01-02"
+        query = BusinessQuery(capability="financials")
+        key = ("tinysoft", "financials", "a" * 64)
+        reply = Result(status="failed", limitations=["vendor_unreachable"])
+        with patch("app.research_web.datahub.providers.fetch", return_value=reply) as fetch:
+            for attempt in range(4):
+                result = await self.hub._stitch_local_gaps(
+                    self.sid,
+                    f"gap-{attempt}",
+                    query,
+                    Result(status="partial", provider_id="tinysoft"),
+                    ((day, day),),
+                    missing_dates=(day,),
+                )
+                self.assertIsNone(result)
+        state = self.hub.runtime_health.snapshot()[0]
+        self.assertEqual(state["failures"], 3)
+        self.assertEqual(state["last_failure_code"], "vendor_unreachable")
+        self.assertFalse(self.hub.runtime_health.available(key))
+        self.assertEqual(fetch.await_count, 3)
+
     async def test_gap_probe_requires_exact_dates_and_source(self):
         from app.research_web.datahub.reliability import CircuitBreaker
 
