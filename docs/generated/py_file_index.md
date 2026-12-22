@@ -3157,6 +3157,38 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_scores.py`
+
+Module docstring:
+> Request-local scoring for research. No source certification or strategy updates.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `hashlib`
+- `json`
+- `math`
+- `pydantic`
+- `typing`
+
+Classes:
+- `Contract`
+- `Component`
+  - methods: valid_range
+- `Method`
+- `Observation`
+- `Snapshot`
+- `ScorePreview`
+  - methods: validate_bindings
+
+Functions:
+- `_score`
+- `_compare`
+- `preview_score`
+  - 按指定版本试算当前请求中的评分，不授予历史使用资格。
+
+
 ## `app/research_web/api_parameter_docs.py`
 
 Module docstring:
@@ -11480,6 +11512,7 @@ Imports:
 - `ai_news_routes`
 - `ai_news_service`
 - `aihot_routes`
+- `analytics_scores`
 - `api_parameter_docs`
 - `asset_research`
 - `asset_routes`
@@ -11506,8 +11539,7 @@ Imports:
 - `fastapi.exceptions`
 - `fastapi.responses`
 - `fastapi.staticfiles`
-- `frameworks.base`
-- ... 54 more
+- ... 55 more
 
 Classes:
 - `NewSession`

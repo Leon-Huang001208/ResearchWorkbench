@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+`POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
+
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
 
 `/api/research/project-tasks` 支持 GET 按 session_id 查历史和 POST 新建。POST `/{key}/assign` 分配待领取任务，POST `/{key}/revoke` 撤回授权，POST `/{key}/review` 以 submission_id 核验指定成果，记录 accepted 或 rejected。POST `/{key}/manual-package` 将未分配任务转为人工交接并返回任务材料，POST `/{key}/manual-result` 录入人工成果。个人连接专用 GET `/queue`、POST `/claim` 和 POST `/submit` 均位于同一前缀下。

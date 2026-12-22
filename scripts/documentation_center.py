@@ -1380,6 +1380,8 @@ def _api_domain_for_route(route):
         return "hot"
     if "/local-integrations" in route:
         return "local-integrations"
+    if route.startswith("/api/research/analytics/"):
+        return "frameworks"
     if "/frameworks" in route or "/pit-cockpit" in route or "/logic" in route:
         return "frameworks"
     if "/integrations" in route:
