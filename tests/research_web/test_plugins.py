@@ -347,3 +347,36 @@ def test_gateway_admin_identity_cannot_be_forged(tmp_path):
             headers={"Origin": "http://localhost", "X-RWB-Page-User": admin.id},
         )
         assert preview.status_code == 201, preview.text
+
+
+@pytest.mark.asyncio
+async def test_external_discovery_rejects_republished_plugin_skill(tmp_path):
+    from types import SimpleNamespace
+
+    from app.research_web.capabilities.catalog import CapabilityCatalog
+    from app.research_web.capabilities.discovery import published_skills
+    from app.research_web.capabilities.models import CapabilityError
+
+    catalog = CapabilityCatalog(tmp_path)
+    plugins = PluginService(tmp_path, catalog, idle_gate=lambda: True)
+    package = plugins.preview(bundle())
+    digest = package["digest"]
+    plugins.review(digest, package["permissions"], "admin")
+    await plugins.enable(digest)
+    bindings = plugins.data["versions"][digest]["bindings"]
+    cid = next(value["id"] for key, value in bindings.items() if key.startswith("skill:"))
+    service = SimpleNamespace(
+        capabilities=catalog,
+        plugins=plugins,
+        datahub=SimpleNamespace(catalog=lambda: {"sources": [], "bindings": []}),
+    )
+    assert published_skills(service, cid)["version"] == 1
+    draft = catalog.row(cid)["draft"]
+    catalog.edit(cid, {**draft, "instructions": draft["instructions"] + "\nUnapproved revision."})
+    assert "Unapproved" not in published_skills(service, cid)["current_version"]["instructions"]
+    catalog.publish(cid)
+    assert catalog.row(cid)["version"] == 2 and plugins.capability_authorized(cid)
+    assert cid not in {item["id"] for item in published_skills(service)["items"]}
+    with pytest.raises(CapabilityError) as denied:
+        published_skills(service, cid, include_references=True)
+    assert denied.value.code == "capability_not_found"

@@ -266,6 +266,25 @@ class PluginService:
             if any(binding["id"] == cid for binding in row["bindings"].values())
         )
 
+    def discovery_authorized(self, cid: str, version: int) -> bool:
+        """External reads require the exact approved binding, including after edits."""
+        managed = False
+        for digest, row in self.data["versions"].items():
+            if cid in row.get("draft_bindings", {}).values():
+                managed = True
+            for binding in row["bindings"].values():
+                if binding["id"] != cid:
+                    continue
+                managed = True
+                if (
+                    not self.data.get("pending")
+                    and type(binding.get("version")) is int
+                    and binding["version"] == version
+                    and self.version_authorized(digest)
+                ):
+                    return True
+        return not managed
+
     def native_authorized(self, name, session_id=None):
         """Exact immutable native binding in this session's frozen package set."""
         pins = None

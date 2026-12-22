@@ -6,3 +6,9 @@ macOS Web 功能开发。账户目录沿用现有 ID 与发布版本，研究院
 
 <!-- architecture-review {"group":"capabilities","structure":"unchanged","reason":"沿用账户能力目录、已发布版本和研究院映射，在原读接口提供按需筛选，无新增存储与执行器。","diagrams":[]} -->
 <!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"复用入站 MCP 技能工具、账户后端与原有读取范围，未增加路由、授权范围或写入。","diagrams":[]} -->
+
+独立评审指出按 ID 授权会沿用旧插件批准。外部发现改为逐包核对已批准版本和能力 ID，覆盖新发布版本、未完成变更及草稿绑定。新增 Harness JSON-RPC 双份正文序列化预算检查。
+
+<!-- architecture-review {"group":"mcp-runtime","structure":"unchanged","reason":"沿用插件包批准与版本绑定，只新增外部只读判定，不修改运行或安装流程。","diagrams":[]} -->
+
+首次集成候选 `fde0d046d` 的本机 200 项 Python 和 206 项 Node 测试通过，独立评审仍发现上述权限问题，未发布。修订后的 WIP 定向 7 项通过，含本地测试包实际审批后发布新版本、草稿隔离和撤销。当前种子目录的 Harness JSON-RPC 结果同时携带文本与结构化内容时低于 4 MiB，不推断任意大小目录和外部客户端的限制。

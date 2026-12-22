@@ -44,10 +44,7 @@ def _visible(service, item):
         and type(item["version"]) is int
         and item["version"] > 0
         and str(item["version"]) in service.capabilities.row(cid)["versions"]
-        and (
-            not service.plugins.manages_capability(cid)
-            or service.plugins.capability_authorized(cid)
-        )
+        and service.plugins.discovery_authorized(cid, item["version"])
     )
 
 
