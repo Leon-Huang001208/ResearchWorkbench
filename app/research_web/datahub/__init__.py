@@ -156,13 +156,14 @@ class DataHub:
         self.deadline_calls: set[tuple[str, str]] = set()
         self.authorization_checks: dict[str, dict] = {}
         self.runtime_health = CircuitBreaker(clock=monotonic_clock)
-        self._execution_health: dict[tuple[str, str, str], dict] = {}
+        self._execution_lock = RLock()
+        self._execution_health: dict[tuple[str, str, str, str | None], dict] = {}
         # Sync catalog readers run in worker threads alongside the event loop.
         self._probe_lock = RLock()
         self.probe_tasks: dict[str, asyncio.Task] = {}
         self.directory_tasks: set[asyncio.Task] = set()
         self.probes: dict[str, dict] = {}
-        self.probe_keys: dict[tuple[str, str], str] = {}
+        self.probe_keys: dict[tuple[str, str, str], str] = {}
         self._probe_waiters: dict[str, int] = {}
         self._probe_completion_order: dict[str, int] = {}
         self._probe_completion_counter = 0
@@ -215,12 +216,55 @@ class DataHub:
         )
 
     def catalog(self):
-        result = self.admission_catalog()
+        statuses = self.connections.statuses()
+        result = build_catalog(probes=self._latest_probes(), connection_statuses=statuses)
         result["runtime_health"] = self.runtime_health.snapshot()
         execution = self._latest_execution_health()
-        for source in result["sources"]:
-            source["execution_evidence"] = execution.get(source["id"], [])
+        sources = {source["id"]: source for source in result["sources"]}
+        for source_id, source in sources.items():
+            source["execution_evidence"] = execution.get(source_id, [])
+        for binding in result.get("bindings", []):
+            source_id = binding["source_id"]
+            source = sources[source_id]
+            readiness = source["readiness"]
+            eligible = binding["implemented"] and readiness["allowed"] and readiness["callable"]
+            evidence = {
+                item["connection_ref"]: item["status"]
+                for item in source["execution_evidence"]
+                if item["capability"] == binding["capability_id"]
+            }
+            connections = []
+            for ref, configured in self._connection_refs(
+                source_id, statuses.get(source_id, readiness)
+            ).items():
+                status = evidence.get(ref, "unverified") if configured else "unconfigured"
+                connections.append(
+                    {
+                        "connection_ref": ref,
+                        "status": status,
+                        "available": eligible and status == "success",
+                    }
+                )
+            binding["verification"] = {
+                "registered": True,
+                "eligible": eligible,
+                "available": any(item["available"] for item in connections),
+                "connections": connections,
+            }
         return result
+
+    @staticmethod
+    def _connection_refs(source, status):
+        if canonical_source_id(source) not in {"zhiqiu", "gsdatabase", "ifind"}:
+            return {"default": status.get("configured", True)}
+        return {
+            DataHub._account_ref(source, account["id"]): bool(account.get("secret_configured"))
+            for account in status.get("accounts", [])
+        }
+
+    @staticmethod
+    def _account_ref(source, account_id):
+        return hashlib.sha256(f"{source}:{account_id}".encode()).hexdigest()[:24]
 
     def _record_execution_health(self, sid, query, configuration_digest, result):
         """Only the actual provider boundary may create this bounded evidence."""
@@ -232,6 +276,14 @@ class DataHub:
         source = query.source
         try:
             current = self.source_configuration_digest(source)
+            ref = "default"
+            if canonical_source_id(source) in {"zhiqiu", "gsdatabase", "ifind"}:
+                account_id = (result.metadata or {}).get("account_id")
+                refs = self._connection_refs(source, self.connections.source_status(source))
+                ref = self._account_ref(source, account_id) if isinstance(account_id, str) else None
+                if not refs.get(ref):
+                    # Pool-level results cannot validate any individual account.
+                    ref = None
         except (StoreError, OSError, RuntimeError, ValueError):
             log.warning("datahub_execution_health_authority_unknown")
             return
@@ -260,24 +312,26 @@ class DataHub:
         )
         now = datetime.now(UTC)
         ttl = min(300.0, self.probe_ttl_seconds)
-        key = source, query.capability, configuration_digest
-        self._execution_health.pop(key, None)
-        self._execution_health[key] = {
-            "sid": sid,
-            "query": query,
-            "expires_monotonic": self._monotonic() + ttl,
-            "evidence": {
-                "capability": query.capability,
-                "status": status,
-                "failure_code": code,
-                "completed_at": now.isoformat(),
-                "expires_at": (now + timedelta(seconds=ttl)).isoformat(),
-                "basis": "actual_provider_call",
-                "cache_validates_upstream": False,
-            },
-        }
-        while len(self._execution_health) > min(256, self.max_retained_probes):
-            self._execution_health.pop(next(iter(self._execution_health)))
+        key = source, query.capability, configuration_digest, ref
+        with self._execution_lock:
+            self._execution_health.pop(key, None)
+            self._execution_health[key] = {
+                "sid": sid,
+                "query": query,
+                "expires_monotonic": self._monotonic() + ttl,
+                "evidence": {
+                    "connection_ref": ref,
+                    "capability": query.capability,
+                    "status": status,
+                    "failure_code": code,
+                    "completed_at": now.isoformat(),
+                    "expires_at": (now + timedelta(seconds=ttl)).isoformat(),
+                    "basis": "actual_provider_call",
+                    "cache_validates_upstream": False,
+                },
+            }
+            while len(self._execution_health) > min(256, self.max_retained_probes):
+                self._execution_health.pop(next(iter(self._execution_health)))
         log.info(
             "datahub_execution_health_recorded",
             source=source,
@@ -288,25 +342,24 @@ class DataHub:
     def _latest_execution_health(self):
         """Current authorization and exact configuration govern evidence reuse."""
         latest: dict[str, list[dict]] = {}
-        for key, record in list(self._execution_health.items()):
-            source, _capability, configuration = key
-            if record["expires_monotonic"] <= self._monotonic():
-                self._execution_health.pop(key, None)
-                continue
+        with self._execution_lock:
+            records = list(self._execution_health.items())
+        for key, record in records:
+            source, _capability, configuration, _ref = key
             try:
-                if configuration != self.source_configuration_digest(source):
-                    self._execution_health.pop(key, None)
+                if record[
+                    "expires_monotonic"
+                ] > self._monotonic() and configuration == self.source_configuration_digest(source):
+                    self._authorize_query(
+                        record["sid"], record["query"], system_scope=record["sid"] in SYSTEM_SCOPES
+                    )
+                    latest.setdefault(source, []).append(dict(record["evidence"]))
                     continue
-                self._authorize_query(
-                    record["sid"],
-                    record["query"],
-                    system_scope=(record["sid"] in SYSTEM_SCOPES),
-                )
             except (StoreError, OSError, RuntimeError, ValueError):
                 log.warning("datahub_execution_health_authority_unknown")
-                self._execution_health.pop(key, None)
-                continue
-            latest.setdefault(source, []).append(dict(record["evidence"]))
+            with self._execution_lock:
+                if self._execution_health.get(key) is record:
+                    self._execution_health.pop(key)
         return latest
 
     async def _fetch_with_execution_health(
@@ -431,20 +484,14 @@ class DataHub:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def catalog_capability(self, capability_id):
-        return catalog_detail(
-            "capability",
-            capability_id,
-            probes=self._latest_probes(),
-            connection_statuses=self.connections.statuses(),
-        )
+        return catalog_detail("capability", capability_id, catalog=self.catalog())
 
     def catalog_source(self, source_id):
-        return catalog_detail(
-            "source",
-            source_id,
-            probes=self._latest_probes(),
-            connection_statuses=self.connections.statuses(),
-        )
+        return catalog_detail("source", source_id, catalog=self.catalog())
+
+    def _probe_source_descriptor(self, source_id):
+        # Probing needs only registration and admission, never session evidence.
+        return catalog_detail("source", source_id, catalog=self.admission_catalog())
 
     def start_probe(self, source_id, idempotency_key):
         return self._start_probe(source_id, idempotency_key, wait=False)
@@ -454,10 +501,10 @@ class DataHub:
             raise StoreError("数据来源标识非法")
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{8,128}", idempotency_key):
             raise StoreError("Idempotency-Key 格式非法")
-        if self.catalog_source(source_id) is None:
+        if self._probe_source_descriptor(source_id) is None:
             raise StoreError("数据来源不存在")
         digest = self.source_configuration_digest(source_id)
-        key = (source_id, idempotency_key)
+        key = (source_id, idempotency_key, digest)
         with self._probe_lock:
             self._prune_probes_locked()
             probe_id = self.probe_keys.get(key)
@@ -489,7 +536,7 @@ class DataHub:
         source_id = record["source_id"]
         started = time.monotonic()
         try:
-            source = await asyncio.to_thread(self.catalog_source, source_id)
+            source = await asyncio.to_thread(self._probe_source_descriptor, source_id)
             state = source["readiness"]["integration_state"]
             if source_id in {"wind", "ifind"}:
                 configuration = await asyncio.to_thread(
@@ -656,7 +703,10 @@ class DataHub:
         """Hydrate safe persisted evidence without reusing credentials or payload data."""
 
         for source_id, value in probes.items():
-            if self.catalog_source(source_id) is None or value.get("status") != "completed":
+            if (
+                self._probe_source_descriptor(source_id) is None
+                or value.get("status") != "completed"
+            ):
                 continue
             probe_id = f"restored:{source_id}"
             record = {
