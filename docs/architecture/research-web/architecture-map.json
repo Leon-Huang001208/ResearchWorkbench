@@ -336,7 +336,7 @@
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_logic_os_backend.py",
         "tests/research_web/test_logic_os_phase2.py",
-        "tests/research_web/test_analytics_catalog.py"
+        "tests/research_web/test_report_calculations.py"
       ]
     },
     {
@@ -706,7 +706,7 @@
         "tests/research_web/test_legacy_weekly_monitoring.py",
         "tests/research_web/test_report_weekly_historical_acceptance.py",
         "tests/javascript/research_web_reports_workspace.test.mjs",
-        "tests/research_web/test_report_draft_handoff.py"
+        "tests/research_web/test_report_workflow_external_harness.py"
       ]
     },
     {
@@ -1162,7 +1162,7 @@
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
         "tests/research_web/test_weknora_cli.py",
-        "tests/research_web/test_system_observation.py"
+        "tests/research_web/test_local_store_integration.py"
       ],
       "diagrams": [
         "01-deployment",
