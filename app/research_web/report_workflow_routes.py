@@ -14,6 +14,7 @@ from .report_workflows import (
     collaboration_acl,
     delivery_plans,
     document_preview,
+    draft_handoff,
     editor,
     knowledge_views,
     orchestration,
@@ -616,6 +617,47 @@ def report_editor_upload_office(
 @router.post("/report-runs/{run_id}/editor/submit")
 def report_editor_submit(run_id: str, body: dict[str, str], request: Request):
     return editor.submit(run_id, body, request)
+
+
+@router.post("/report-runs/handoffs/preview")
+def report_handoff_preview(body: draft_handoff.DraftHandoffPayload, request: Request):
+    return draft_handoff.preview_handoff_route(body, request)
+
+
+@router.post("/report-runs/handoffs/drafts", status_code=201)
+def report_handoff_intake_draft(
+    body: draft_handoff.DraftHandoffPayload,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
+):
+    return draft_handoff.intake_handoff_route(body, request, idempotency_key=idempotency_key)
+
+
+@router.get("/report-runs/handoffs/drafts")
+def report_handoff_lookup_drafts(
+    request: Request,
+    request_id: str | None = Query(default=None, max_length=128, description="原保存请求幂等键"),
+    source_kind: str | None = Query(default=None, max_length=60, description="来源模块类型"),
+    source_run_id: str | None = Query(
+        default=None, max_length=160, description="来源运行或快照 ID"
+    ),
+    limit: int = Query(default=20, ge=1, le=100, description="最多返回的草稿条数"),
+):
+    return draft_handoff.lookup_handoff_route(
+        request,
+        request_id=request_id,
+        source_kind=source_kind,
+        source_run_id=source_run_id,
+        limit=limit,
+    )
+
+
+@router.get("/report-runs/{run_id}/handoff")
+def report_handoff_get_run(
+    run_id: Annotated[str, Path(description="报告草稿运行 ID")],
+    request: Request,
+):
+    return draft_handoff.get_run_handoff_route(run_id, request)
 
 
 @router.post("/report-runs/{run_id}/editor/{name}/agent", status_code=201)
