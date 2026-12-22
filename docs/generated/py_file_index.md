@@ -3105,6 +3105,36 @@ Functions:
 - `group_reports`
 
 
+## `app/research_web/analytics_comparison.py`
+
+Module docstring:
+> Compare authorized, already selected observations without choosing a preferred source.
+
+Imports:
+- `analytics_history`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `decimal`
+- `typing`
+
+Classes:
+- `SourceKey`
+  - methods: scope, subject, metric, source_kind, source, formula_version
+- `SelectedValue`
+  - methods: key, period, definition, unit, value, evidence, historical_vintage
+- `Comparison`
+- `SeriesChange`
+
+Functions:
+- `_validate`
+- `_differences`
+- `compare_values`
+  - Compare right minus left for one common cutoff and normalized definition supplied upstream.
+- `series_changes`
+  - Report changes between observed periods in caller order, including across gaps.
+
+
 ## `app/research_web/analytics_drawdown.py`
 
 Module docstring:
@@ -3127,6 +3157,35 @@ Classes:
 
 Functions:
 - `_positive`
+
+
+## `app/research_web/analytics_factors.py`
+
+Module docstring:
+> Evaluate one authorized cross-section of preprocessed, versioned factor values.
+
+Imports:
+- `collections.abc`
+- `core.contracts.factors`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `pandas`
+- `statistics`
+- `typing`
+
+Classes:
+- `FactorPair`
+- `FactorReview`
+
+Functions:
+- `_utc`
+- `_reason`
+- `_scaled`
+- `_ranks`
+- `review_factor`
+  - Report raw signed associations. Caller supplies the full universe and aligned targets.
 
 
 ## `app/research_web/analytics_history.py`
@@ -3155,6 +3214,56 @@ Functions:
 - `_utc`
 - `review_history`
   - Review a system replay. Inputs must be supplied by the authorized caller.
+
+
+## `app/research_web/analytics_impact.py`
+
+Module docstring:
+> Plan recomputation over explicit, preauthorized metric dependencies without writing results.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `graphlib`
+
+Classes:
+- `CalculationContext`
+  - methods: __post_init__
+- `CalculationKey`
+  - methods: __post_init__
+- `Dependency`
+- `Affected`
+
+Functions:
+- `_valid`
+- `revision_impact`
+  - Return each changed input and affected consumer once, producers before consumers.
+
+
+## `app/research_web/analytics_score_replay.py`
+
+Module docstring:
+> Request-local replay of an authorized scoring method and its observations.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `json`
+- `pathlib`
+
+Classes:
+- `ScoreTrace`
+  - methods: replay
+
+Functions:
+- `_canonical`
+- `_implementation`
+- `_digest`
+- `trace_score`
+  - Freeze just the selected method, both periods and the optional weight scenario.
 
 
 ## `app/research_web/analytics_scores.py`
