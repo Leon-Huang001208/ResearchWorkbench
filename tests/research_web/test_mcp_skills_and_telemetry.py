@@ -45,6 +45,11 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
                 "skill_scope_label": "大科技（TMT） Agent 专属",
                 "metadata": {
                     "required_tools": ["get_stock_financials", "search_announcements"],
+                    "dependencies": ["Demo_Pkg>=1.2"],
+                    "data_requirements": [
+                        {"capability": "financials", "dataset": "annual"},
+                        {"capability": "market_bars", "dataset": "daily"},
+                    ],
                     "inputs": [
                         {"name": "question", "label": "研究问题", "type": "text", "required": True}
                     ],
@@ -123,6 +128,26 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
             "tech-capex-cycle",
             "warren-buffett-perspective",
         }
+
+        filtered = await backend.list_skills(
+            _make_record(),
+            query="资本开支 tool:search_announcements package:demo-pkg data:financials "
+            "dataset:annual readiness:unverified",
+        )
+        assert [item["id"] for item in filtered["skills"]] == ["tech-capex-cycle"]
+        for query in (
+            "tool:search",
+            "package:demo",
+            "data:financials dataset:daily",
+            "dataset:",
+            "readiness:available",
+            "readiness:verified",
+            "package:",
+            "package:demo-pkg>=1",
+            "tool:search_announcements tool:not_present",
+            "dataset:daily data:financials",
+        ):
+            assert (await backend.list_skills(_make_record(), query=query))["total"] == 0
 
         investors_only = await backend.list_skills(_make_record(), institute_group="investors")
         assert [item["id"] for item in investors_only["skills"]] == ["warren-buffett-perspective"]
@@ -280,6 +305,24 @@ async def test_published_catalog_external_discovery(tmp_path, monkeypatch):
             "total"
         ] == 1
         assert (await backend.list_skills(account, query="chain:算力链 industry:农林牧渔"))[
+            "total"
+        ] == 0
+        blocked = await harness._dispatch_one(
+            account,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_skills",
+                    "arguments": {
+                        "query": "chain:算力链 readiness:unavailable package:rwb-test-missing-package-3000"
+                    },
+                },
+            },
+        )
+        assert blocked["result"]["structuredContent"] == result
+        assert (await backend.list_skills(account, query="chain:算力链 readiness:available"))[
             "total"
         ] == 0
         skill = result["skills"][0]

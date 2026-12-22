@@ -404,6 +404,8 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 
 `query` 可用普通关键词，也可用空格连接多个条件，例如 `chain:算力链 task:资本开支` 或 `industry:801010.SI method:行业周期`。`domain` 取研究院分部和组名，`object` 取原分类，`industry` 取申万一级名称与代码，`chain` 取已标注链条，`method` 取方法名称或行业周期共用框架，`task` 取场景。未登记维度留空。旧 `scope` 和 `institute_group` 筛选继续生效。大目录优先按条件发现，响应仍受 MCP 传输上限约束。
 
+例如，`tool:search_announcements readiness:unavailable` 查找声明该工具且当前不可用的技能。`package:demo-pkg` 按 Python 分发包名匹配 `Demo_Pkg>=1.2`，忽略版本约束。`data:financials dataset:annual` 要求同一条数据声明同时匹配能力与数据集。各条件同时生效，标识符和状态忽略大小写并按完整值匹配，空值不命中。旧目录未提供就绪信息时按 `readiness:unverified` 查询。
+
 `required_tools`、`dependencies`、`data_requirements` 是声明。`readiness` 汇总本机工具登记、Python 包版本、数据预检和已知运行绑定阻断，缺项见 `missing`。允许阅读不代表已授权执行，也不证明外部客户端具备依赖。指南只读发布版正文和参考索引，`include_references=true` 附带可解码的 UTF-8 参考正文。二进制只列路径，超出传输上限报错。RWB 不安装依赖、不读取个人 Skill 目录、不代替外部 Harness 选择和运行方法。
 
 离线基线 `0e95e949d` 的 13 组共 179 项（165 Skill、10 method、4 workflow），含 9 个研究包与 3 个场景方法包。143 项公开启用，36 项内部（其中 9 项停用）。ID、名称与非空指令全文分别无完全重复。研究准备包与自有资料准备方法用途相关，保留不同身份。169 项依赖工具，引用均在 78 项工具登记中，111 项声明数据要求。暂未验证语义等价、全行业分级、个人来源导入、历史固定版本分发和客户端实机兼容。
