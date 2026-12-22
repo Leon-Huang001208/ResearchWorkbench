@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Path, Query, Request
 
+from .events import EventJournal, RetrySubscription, Subscriber
 from .models import (
     AutomationCreate,
     AutomationError,
@@ -64,6 +65,25 @@ async def preview_report_schedule_migrations(request: Request):
 @router.post("/automations/migrations/report-schedules/apply")
 async def apply_report_schedule_migrations(body: MigrationApply, request: Request):
     return service(request).apply_report_schedule_migrations(body.workflow_ids)
+
+
+@router.get("/automations/events")
+def automation_events(
+    request: Request,
+    offset: int = Query(0, ge=0, le=10000000),
+    limit: int = Query(30, ge=1, le=100),
+):
+    return EventJournal(service(request).store).list(offset, limit)
+
+
+@router.post("/automations/events/{event_id}/{subscriber}/retry", status_code=202)
+def retry_subscription(
+    event_id: str, subscriber: Subscriber, body: RetrySubscription, request: Request
+):
+    journal = EventJournal(service(request).store)
+    if request.headers.get("X-Research-User-Action") != "?1":
+        raise AutomationError("需要明确用户操作才可重试", "retry_not_admitted", 403)
+    return journal.transition(event_id, subscriber, "retry", body.attempt)
 
 
 @router.get("/automations/{automation_id}")
