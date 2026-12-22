@@ -9777,7 +9777,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
 
 
 ## `app/research_web/knowledge_backend/diagnostics.py`
@@ -9844,8 +9844,12 @@ Classes:
 - `Freeze`
 - `CurrentQuery`
 - `CurrentRead`
+- `Attribution`
+  - methods: deadline, meaningful, transmission
+- `AttributionRead`
+  - methods: distinct
 - `CurrentFreeze`
-  - methods: receipt_ids
+  - methods: cited, receipt_ids
 - `SyncConfiguration`
 - `Scan`
 - `Intake`
@@ -9909,7 +9913,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, attribution, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`

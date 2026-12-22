@@ -105,7 +105,14 @@ async def query(request: Request):
 @router.post("/api/research/knowledge/read")
 @router.post("/api/research/internal/data/knowledge-read")
 async def read(request: Request):
-    value = await body(request, models.CurrentRead | models.Read)
+    contract = models.CurrentRead | models.Read
+    if not request.url.path.startswith(INTERNAL):
+        contract = contract | models.AttributionRead
+    value = await body(request, contract)
+    if isinstance(value, models.AttributionRead):
+        if request.headers.get("X-Research-User-Action") != "?1":
+            fail("knowledge_user_action_required", 403)
+        return await service(request).attribution(value)
     if isinstance(value, models.CurrentRead):
         return await service(request).current_read(
             value,

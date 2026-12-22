@@ -284,6 +284,12 @@ class KnowledgeService(CurrentResearch):
         return await self._formal_read(body, grant, host)
 
     @bounded
+    async def attribution(self, body):
+        result = await self._attribution(body)
+        log.info("knowledge_attribution_read", originals=result["distinct_originals"])
+        return result
+
+    @bounded
     async def current_freeze(self, body):
         return await self._current_freeze(body)
 
