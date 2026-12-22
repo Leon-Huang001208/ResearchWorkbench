@@ -1280,3 +1280,9 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 > **2026-12-22（策略模块 Phase 3）：在 `app/research_web/pit_cockpit_routes.py` 纯标准库边界内无损扩展 `POST /api/research/pit-cockpit/etf-backtest`（`mode: "static" | "regime_dynamic"` 严格 T-1 零前视五态土壤动态择时与静态基准对比）及 `GET /etf-universe`（识别 `adjustment_factors` 为 `adj_qfq` 且清除未复权告警），并新增 3 条端点：`GET /api/research/pit-cockpit/alerts`（纯只读确定性止损/排雷/Logic OS/五日土壤切换预警与脱敏渠道元数据，零 LLM、零密钥泄露）、`POST /api/research/pit-cockpit/alerts/push`（强制 `X-Research-User-Action: ?1`，支持 `dry_run` Markdown 预览或经既有 `DeliveryChannelStore`/`DeliveryTransport` 外发，未配置诚实返回 `channel_not_configured`）及 `POST /api/research/pit-cockpit/handoff/report-draft`（HTTP 201，强制 `X-Research-User-Action: ?1`，聚合宏观/框架/持仓与可选 ETF 回测快照生成 `source: "strategy_workbench"` 配置周报草稿）。**
 
 固定报告 `submit_report_run_artifact` 支持可选 `submission_id`。同一运行内重试同一分块返回原摘要，复用标识提交不同内容返回 `submission_conflict`。
+
+### 自动化业务事件
+
+沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。
+
+`POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
