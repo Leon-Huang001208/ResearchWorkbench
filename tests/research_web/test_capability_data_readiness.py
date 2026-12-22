@@ -135,3 +135,43 @@ def test_untested_source_is_distinct_from_verified_callable_and_invalid_contract
 def test_non_data_package_does_not_gain_a_data_requirement():
     result = data_preflight({"required_tools": ["research_run_script"]}, catalog(allowed=False))
     assert result["status"] == "available" and result["admitted"] is True
+
+
+def test_alternative_source_order_does_not_change_pending_probe_or_admission():
+    alternatives = catalog(frequency="minute")
+    pending = catalog(health="untested")
+    pending["sources"][0]["id"] = pending["bindings"][0]["source_id"] = "pending"
+    for key in ("sources", "bindings"):
+        alternatives[key].extend(pending[key])
+    request = metadata(frequency="daily")
+    expected = data_preflight(request, alternatives)
+    assert expected["status"] == "unverified" and not expected["admitted"]
+    assert expected["missing"][0]["code"] == "data_probe_required"
+    alternatives["bindings"].reverse()
+    assert data_preflight(request, alternatives) == expected
+    pending["sources"][0]["readiness"]["health"] = "healthy"
+    assert data_preflight(request, alternatives)["admitted"] is True
+
+
+def test_malformed_source_facts_cannot_admit_a_partial_dataset_or_hide_an_alternative():
+    malformed = catalog()
+    malformed["bindings"][0]["datasets"] = "other_bars"
+    result = data_preflight(metadata(), malformed)
+    assert result["status"] == "unverified" and not result["admitted"]
+    malformed["bindings"][0]["datasets"] = ["bars"]
+    malformed["sources"][0]["readiness"] = None
+    assert data_preflight(metadata(), malformed)["status"] == "unverified"
+    healthy = catalog()
+    healthy["sources"][0]["id"] = healthy["bindings"][0]["source_id"] = "healthy"
+    for key in ("sources", "bindings"):
+        malformed[key].extend(healthy[key])
+    assert data_preflight(metadata(), malformed)["admitted"] is True
+
+
+def test_conflicting_source_readiness_is_not_resolved_by_list_order():
+    facts = catalog()
+    facts["sources"].extend(catalog(allowed=False)["sources"])
+    for _ in range(2):
+        scope = data_preflight(metadata(), facts)
+        assert scope["status"] == "unverified" and not scope["admitted"]
+        facts["sources"].reverse()
