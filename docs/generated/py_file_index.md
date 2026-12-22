@@ -9846,6 +9846,7 @@ Classes:
 - `CurrentRead`
 - `Attribution`
   - methods: deadline, meaningful, transmission
+- `SecurityCandidates`
 - `AttributionRead`
   - methods: distinct
 - `CurrentFreeze`
@@ -9896,6 +9897,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asset_directory`
 - `asyncio`
 - `client`
 - `configuration`
@@ -9914,10 +9916,11 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, attribution, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
+- `_security_candidates`
 - `chunk_fingerprint`
 - `timestamp`
 

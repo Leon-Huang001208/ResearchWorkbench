@@ -107,11 +107,14 @@ async def query(request: Request):
 async def read(request: Request):
     contract = models.CurrentRead | models.Read
     if not request.url.path.startswith(INTERNAL):
-        contract = contract | models.AttributionRead
+        contract = contract | models.AttributionRead | models.SecurityCandidates
     value = await body(request, contract)
-    if isinstance(value, models.AttributionRead):
+    if isinstance(value, (models.AttributionRead, models.SecurityCandidates)):
         if request.headers.get("X-Research-User-Action") != "?1":
             fail("knowledge_user_action_required", 403)
+        if isinstance(value, models.SecurityCandidates):
+            directory = request.app.state.research.asset_workspace.directory
+            return await service(request).security_candidates(value, directory)
         return await service(request).attribution(value)
     if isinstance(value, models.CurrentRead):
         return await service(request).current_read(

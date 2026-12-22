@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import MaintenanceBusy, admission
 
+from ..asset_directory import ranked_hits
 from ..credential_backend import default_credential_backend
 from ..store import StoreError
 from .client import WeKnoraClient
@@ -39,6 +40,35 @@ def bounded(operation):
             fail("knowledge_maintenance_busy", 409)
 
     return execute
+
+
+def _security_candidates(body, directory):
+    insufficient = {
+        "status": "insufficient_evidence",
+        "subject_status": "unverified",
+        "matched_count": None,
+        "items": [],
+    }
+    snapshot = directory.offline_snapshot()
+    if snapshot["status"] != "ready" or not snapshot.get("digest") or not snapshot.get("items"):
+        return insufficient
+    hits = ranked_hits(snapshot["items"], body.query)
+    current = directory.offline_snapshot()
+    if current["status"] != "ready" or current["digest"] != snapshot["digest"]:
+        return insufficient
+    count = len(hits)
+    return {
+        "status": "ambiguous" if count > 1 else "candidate" if count else "no_directory_match",
+        "subject_status": "unverified",
+        "provider": directory.provider,
+        "market": "CN",
+        "digest": snapshot["digest"],
+        "matched_count": count,
+        "items": [
+            {key: row[key] for key in ("asset", "name", "asset_type", "exchange")}
+            for _, row in hits[: body.limit]
+        ],
+    }
 
 
 def chunk_fingerprint(chunks):
@@ -282,6 +312,12 @@ class KnowledgeService(CurrentResearch):
         if grant is None:
             return await self._current_read(body)
         return await self._formal_read(body, grant, host)
+
+    @bounded
+    async def security_candidates(self, body, directory):
+        result = await asyncio.to_thread(_security_candidates, body, directory)
+        log.info("knowledge_security_candidates", status=result["status"])
+        return result
 
     @bounded
     async def attribution(self, body):

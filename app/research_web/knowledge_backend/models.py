@@ -125,6 +125,12 @@ class Attribution(StrictModel):
         return value
 
 
+class SecurityCandidates(StrictModel):
+    mode: Literal["security_candidates"]
+    query: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    limit: int = Field(default=20, ge=1, le=50)
+
+
 class AttributionRead(StrictModel):
     mode: Literal["attribution"]
     session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")

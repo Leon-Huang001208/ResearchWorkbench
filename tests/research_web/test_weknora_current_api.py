@@ -668,3 +668,62 @@ def test_attribution_not_exposed_by_preservation_get(api):
         ]
         == "forecast"
     )
+
+
+def test_attribution_offline_candidates(api, monkeypatch):
+    from app.research_web.asset_directory import AssetDirectory
+
+    client, host, _, _ = api
+    directory = host.asset_workspace.directory
+    rows = AssetDirectory.validate_items(
+        {
+            "items": [
+                {
+                    "code": code,
+                    "asset": code + ".SH",
+                    "exchange": "SH",
+                    "name": "合成甲",
+                    "asset_type": "stock",
+                }
+                for code in ("600001", "600002")
+            ]
+        }
+    )
+    snapshot = {"status": "ready", "digest": "a" * 64, "items": rows}
+    monkeypatch.setattr(directory, "offline_snapshot", lambda: snapshot)
+    monkeypatch.setattr(directory, "snapshot", lambda: pytest.fail("online refresh"))
+    headers = {"X-Research-User-Action": "?1"}
+    url = "/api/research/knowledge/read"
+    body = {"mode": "security_candidates", "query": "合成甲", "limit": 1}
+    assert client.post(url, json=body).status_code == 403
+    assert client.post(
+        "/api/research/internal/data/knowledge-read",
+        json=body,
+        headers={**headers, "X-Research-Data-Key": host.datahub.control["token"]},
+    ).status_code in (403, 422)
+
+    def search(q):
+        res = client.post(url, json={**body, "query": q}, headers=headers)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    result = search("合成甲")
+    assert (
+        result["status"] == "ambiguous"
+        and result["matched_count"] == 2
+        and len(result["items"]) == 1
+    )
+    assert result["digest"] == snapshot["digest"] and result["subject_status"] == "unverified"
+    one = search("600001.SH")
+    assert one["status"] == "candidate" and one["subject_status"] == "unverified"
+    assert one["items"][0]["asset"] == "600001.SH" and one["provider"] == "tinysoft"
+    assert search("合成乙")["status"] == "no_directory_match"
+    for state in ("stale", "unavailable"):
+        snapshot["status"] = state
+        result = search("合成甲")
+        assert result["status"] == "insufficient_evidence" and result["matched_count"] is None
+        assert not result["items"] and not result.get("digest")
+    snapshot["status"] = "ready"
+    sequence = iter([snapshot, {"status": "unavailable"}])
+    monkeypatch.setattr(directory, "offline_snapshot", lambda: next(sequence))
+    assert search("合成甲")["status"] == "insufficient_evidence"
