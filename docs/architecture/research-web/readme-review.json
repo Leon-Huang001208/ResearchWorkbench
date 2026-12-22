@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub supports a one-request source selection and checks local and cached provenance.",
-  "reason": "The README still describes the same ten domains, 48 business tools and read-only snapshots. The optional execution field and history checks are documented in the DataHub and local store guides. Installation and dependencies are unchanged."
+  "summary": "DataHub 在既有目录及详情接口展示连接能力依据，Knowledge 在固定目录提供 L0 批量盘点与登记。DataHub 工具执行新增单次指定来源，历史结果按实际来源复核授权。",
+  "reason": "两者沿用既有入口，未改变 README 中的十个领域、48 个业务工具、数据源就绪检查和快速安装步骤。单次选源、历史复用与资料登记流程分别在模块文档说明。"
 }

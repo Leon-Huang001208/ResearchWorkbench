@@ -292,6 +292,13 @@ class KnowledgeService(CurrentResearch):
         return await self.sync.configure(body.knowledge_base_id, body.enabled)
 
     @bounded
+    async def intake(self, body):
+        from .intake import intake
+
+        async with self.lock, self.sync.lock:
+            return await intake(self.sync, body)
+
+    @bounded
     async def scan_sync(self):
         _, binding = await self._authorized()
         if self.sync.status().get("configured") and not self.sync.matches_binding(binding):
