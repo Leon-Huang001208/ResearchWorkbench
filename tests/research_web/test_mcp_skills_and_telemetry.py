@@ -36,6 +36,8 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
                 "kind": "skill",
                 "enabled": True,
                 "builtin": True,
+                "version": 1,
+                "external_published": True,
                 "catalog_visibility": "public",
                 "institute_group": "tech",
                 "institute_group_name": "大科技（TMT）",
@@ -55,6 +57,8 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
                 "kind": "skill",
                 "enabled": True,
                 "builtin": True,
+                "version": 1,
+                "external_published": True,
                 "catalog_visibility": "public",
                 "institute_group": "investors_global",
                 "institute_group_name": "买方大师视角库",
@@ -69,6 +73,8 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
                 "kind": "skill",
                 "enabled": True,
                 "builtin": True,
+                "version": 1,
+                "external_published": True,
                 "catalog_visibility": "internal",
                 "institute_group": "strategy",
                 "metadata": {},
@@ -80,6 +86,8 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
                 "kind": "skill",
                 "enabled": False,
                 "builtin": False,
+                "version": 1,
+                "external_published": True,
                 "catalog_visibility": "public",
                 "institute_group": "common",
                 "metadata": {},
@@ -130,6 +138,14 @@ async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
         with pytest.raises(ReadError, match="skill_not_found"):
             await backend.get_skill_guide(_make_record(), "disabled-skill")
 
+        for key in ("external_published", "catalog_visibility", "version"):
+            original = fake_capabilities["items"][0].pop(key)
+            fake_detail.pop(key)
+            assert (await backend.list_skills(_make_record()))["total"] == 1
+            with pytest.raises(ReadError, match="skill_not_found"):
+                await backend.get_skill_guide(_make_record(), "tech-capex-cycle")
+            fake_capabilities["items"][0][key] = fake_detail[key] = original
+
         with pytest.raises(ReadError, match="invalid_skill_id"):
             await backend.get_skill_guide(_make_record(), "../etc/passwd")
 
@@ -159,3 +175,105 @@ def test_tool_catalog_includes_priority_ordered_source_bindings_and_last_run():
     priorities = [b["priority"] for b in bindings]
     assert priorities == sorted(priorities)
     assert sum(1 for b in bindings if b["is_primary"]) <= 1
+
+
+@pytest.mark.asyncio
+async def test_published_catalog_external_discovery(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+
+    from app.research_web.capabilities.catalog import CapabilityCatalog
+    from app.research_web.capabilities.models import CapabilityError
+    from app.research_web.capabilities.packages import encode_file
+    from app.research_web.capabilities.routes import router
+    from app.research_web.capabilities.seeds import builtin_initial_status, seed_packages
+
+    catalog = object.__new__(CapabilityCatalog)
+    rows = {}
+    catalog.data = {"items": rows}
+    for cid, spec in seed_packages():
+        record = {**spec, "native_name": cid, "bindings": []}
+        rows[cid] = {
+            "id": cid,
+            "kind": spec["kind"],
+            "source": "builtin",
+            "version": 2,
+            "versions": {"2": record},
+            "status": builtin_initial_status(cid),
+            "draft": {"instructions": "SECRET DRAFT", "files": []},
+            "has_draft": True,
+            "updated_at": 1,
+        }
+    cid = "tech-capex-cycle"
+    active = rows[cid]["versions"]["2"]
+    active["metadata"] = {
+        **active["metadata"],
+        "dependencies": ["rwb-test-missing-package-3000==1"],
+        "required_tools": ["no-such-tool"],
+    }
+    text = "全文" * 6500
+    active["files"] = [encode_file("references/check.md", text.encode())]
+    revoked = set()
+    app = FastAPI()
+    app.include_router(router)
+    app.state.research = SimpleNamespace(
+        capabilities=catalog,
+        store=SimpleNamespace(root=tmp_path),
+        datahub=SimpleNamespace(catalog=lambda: {"sources": [], "bindings": []}),
+        plugins=SimpleNamespace(
+            manages_capability=lambda key: key == cid,
+            capability_authorized=lambda key: key not in revoked,
+        ),
+    )
+
+    @app.exception_handler(CapabilityError)
+    async def handle_error(request, exc):
+        return JSONResponse({"error": {"code": exc.code}}, status_code=exc.status)
+
+    class Pool:
+        async def backend_for_readonly(self, user_id):
+            assert user_id == "user-1"
+            return SimpleNamespace(url="http://offline.invalid", key="")
+
+    account = _make_record()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), trust_env=False) as client:
+        backend = DataHubBackend(Pool(), client)
+        all_skills = await backend.list_skills(account)
+        assert len({x["id"] for x in all_skills["skills"]}) == all_skills["total"] > 120
+        assert "instructions" not in str(all_skills)
+        result = await backend.list_skills(account, query="chain:算力链 task:资本开支")
+        assert [x["id"] for x in result["skills"]] == [cid]
+        assert (await backend.list_skills(account, query="industry:农林牧渔 method:行业周期"))[
+            "total"
+        ] == 1
+        assert (await backend.list_skills(account, query="chain:算力链 industry:农林牧渔"))[
+            "total"
+        ] == 0
+        skill = result["skills"][0]
+        assert skill["source"] == "builtin" and skill["version"] == 2
+        assert skill["readiness"]["admitted"] is False
+        assert {m["code"] for m in skill["readiness"]["missing"]} >= {
+            "tool_missing",
+            "dependency_missing",
+        }
+        guide = await backend.get_skill_guide(account, cid)
+        assert guide["instructions"] == active["instructions"]
+        assert guide["references"] == ["references/check.md"] and "reference_contents" not in guide
+        guide = await backend.get_skill_guide(account, cid, include_references=True)
+        assert guide["reference_contents"] == {"references/check.md": text}
+        active["files"] = []
+        rows[cid]["draft"]["files"] = [encode_file("references/draft.md", b"SECRET DRAFT")]
+        assert (await backend.get_skill_guide(account, cid, include_references=True))[
+            "references"
+        ] == []
+        with pytest.raises(ReadError, match="access_denied"):
+            await backend.get_skill_guide(_make_record(configured=False), cid)
+        revoked.add(cid)
+        for state in ("enabled", "disabled"):
+            rows[cid]["status"] = state
+            assert (await backend.list_skills(account, query=cid))["total"] == 0
+            with pytest.raises(ReadError, match="skill_not_found"):
+                await backend.get_skill_guide(account, cid)
+            revoked.clear()
+        with pytest.raises(ReadError, match="skill_not_found"):
+            await backend.get_skill_guide(account, "daily-market-brief")

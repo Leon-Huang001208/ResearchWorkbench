@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Deliver Strategy Workspace Phase 3 (causal T-1 5-state regime-dynamic ETF backtest, deterministic risk alerts & controlled delivery-channel push, Strategy-to-Reports weekly allocation draft handoff, and WorkDisk PIT lake QDII ETF official 2022 split adjustment backfill); root README unchanged.",
-  "reason": "Feature iteration inside existing Research Web runtime, pure-stdlib SQLite mode=ro boundary, and delivery-channel transport; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
+  "summary": "账户内专业技能按分类发现，并按需读取已发布指南和参考资料。",
+  "reason": "README 已说明账户授权范围和撤销入口。沿用现有读取权限、安装入口与依赖。"
 }

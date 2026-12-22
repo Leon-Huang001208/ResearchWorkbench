@@ -1,0 +1,8 @@
+# 研究院目录与发布版指南
+
+macOS Web 功能开发。账户目录沿用现有 ID 与发布版本，研究院按多维标签筛选。外部读取仅允许当前已启用、公开并获准的 Skill。依赖预检不启动执行器。接口合同和内置资产盘点见[能力目录](../../docs/architecture/research-web/07-capabilities.md)。
+
+本机离线入口为 `test_mcp_skills_and_telemetry.py` 及 `test_mcp_facade_harness.py` 的协议发现用例。五项通过。首次文件级选择被测试管理器拒绝，后续批量选择分隔错误，修正后按节点验收。WIP 回归 195 项通过，其中第九批首次触发临时根容量限制（退出 -15，无 JUnit，失败根已回收），余下 35 项按每批五项重跑通过。补充缺发布标记、版本或可见性的拒绝案例后，五项定向测试再次通过。首次工程约束指出 API 图册和 README 复核未同步，补齐后无违规。Node 架构和治理测试共 206 项通过。未运行真实供应商、第三方客户端、部署或跨平台验收。后续行业组合与治理不计入本批。
+
+<!-- architecture-review {"group":"capabilities","structure":"unchanged","reason":"沿用账户能力目录、已发布版本和研究院映射，在原读接口提供按需筛选，无新增存储与执行器。","diagrams":[]} -->
+<!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"复用入站 MCP 技能工具、账户后端与原有读取范围，未增加路由、授权范围或写入。","diagrams":[]} -->

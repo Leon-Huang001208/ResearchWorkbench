@@ -4039,6 +4039,31 @@ Functions:
 - `_is_host_process_entry`
 
 
+## `app/research_web/capabilities/discovery.py`
+
+Module docstring:
+> Published, account-local skill projections for external research clients.
+
+Imports:
+- `core.observability`
+- `importlib.metadata`
+- `institute`
+- `models`
+- `packages`
+- `packaging.requirements`
+- `tools`
+
+Functions:
+- `facets`
+  - Index only declared labels. Unclassified dimensions remain empty.
+- `_visible`
+- `_dependencies`
+- `published_skills`
+- `public_skill`
+- `matches`
+- `discovery_fields`
+
+
 ## `app/research_web/capabilities/institute.py`
 
 Module docstring:
@@ -4387,6 +4412,7 @@ Module docstring:
 > Local product package APIs; runtime mutations share ResearchService.lock.
 
 Imports:
+- `discovery`
 - `fastapi`
 - `fastapi.responses`
 - `models`
@@ -12020,6 +12046,7 @@ Module docstring:
 > Fixed frozen GET adapter. No discovery, arbitrary URL, or execution fallback.
 
 Imports:
+- `capabilities.discovery`
 - `config`
 - `core.observability`
 - `datahub.contracts`
