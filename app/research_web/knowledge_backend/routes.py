@@ -74,7 +74,9 @@ async def sync_config(request: Request):
 
 @router.post("/api/research/knowledge/sync/scan")
 async def sync_scan(request: Request):
-    await body(request, models.Scan, action=True)
+    value = await body(request, models.Scan | models.Intake, action=True)
+    if isinstance(value, models.Intake):
+        return await service(request).intake(value)
     return await service(request).scan_sync()
 
 

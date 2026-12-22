@@ -119,6 +119,8 @@ global-v1 九指数保存于原账号 market-cache 的独立分集，不写入�
 
 ## WeKnora 资料证据（2026-11-06）
 
+L0 引用登记沿用账号同步库的 files 和 versions。相同路径及 SHA-256 重放不增版，异路径保留独立条目，同路径变更沿版本号追溯。仅登记版本为 registered，稳定计数从零开始，未列入本批的路径保持原状态。
+
 单轮研究的 `knowledge_scope_id`、完整请求摘要和实际提交摘要保存在原账号 Store 的同一提交回执，`knowledge_single_turn` 与回执一同保存，写入失败恢复原会话状态。正式命中仍是内容寻址会话 receipts，附 scope 和原生 grant 身份；读取时同时复核当前授权与实际原件／分块。此分支可以使用已批准的多库范围，不把同步单库清单当作授权替代；普通 current 的版本和回执保持，旧记录无需迁移。来源时点及正式报告资格不由 grant 自动提升。[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)
 
 账号数据根的 `knowledge-backend/` 惰性保存绑定元数据、内容寻址 scopes、会话命中 receipts 及 evidence；owner 由服务端 Store 根摘要派生，不接收客户端 owner／root。JWT 只进入独立凭据后端。scope 绑定上游 origin、用户／空间、报告期、显式确认的时间证据、下载原件 SHA-256 与完整分块指纹；上游 file_hash 是 MD5，不能冒充此 SHA。

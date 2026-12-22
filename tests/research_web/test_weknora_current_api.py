@@ -288,3 +288,144 @@ async def test_knowledge_start_preserves_tenant_discovery_recovery(
         assert host.automations.list_runs()["items"] == []
     finally:
         await host.close()
+
+
+@pytest.fixture
+def intake_api(api, tmp_path):
+    client, host, upstream, native = api
+    sync = host.knowledge.sync
+    inbox = tmp_path / "synthetic"
+    inbox.mkdir()
+    sync.default_root = inbox
+    headers = {"X-Research-User-Action": "?1"}
+    for route, payload in [
+        ("binding", {"token": "user-jwt-a", "workspace_id": "101"}),
+        ("sync/config", {"knowledge_base_id": "kb1", "enabled": False}),
+    ]:
+        response = client.post("/api/research/knowledge/" + route, json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+
+    def request(paths, mode="register", **extra):
+        return client.post(
+            "/api/research/knowledge/sync/scan",
+            json={"mode": mode, "paths": paths, **extra},
+            headers=headers,
+        )
+
+    return request, sync, inbox, upstream, native
+
+
+def test_l0_inventory_registration_replay_and_revision(intake_api):
+    request, sync, inbox, upstream, native = intake_api
+    (inbox / "reports").mkdir()
+    original = inbox / "reports/a.md"
+    original.write_bytes(b"private evidence")
+    copy = inbox / "b.txt"
+    copy.write_bytes(original.read_bytes())
+    paths = ["reports/a.md", "b.txt", "b.txt"]
+    preview = request(paths, "inventory").json()
+    assert preview["counts"] == {"new": 2, "unchanged": 1}
+    assert preview["duplicate_count"] == 2
+    assert preview["items"][1]["duplicate_of"] == paths[0]
+    assert sync.history() == []
+    first = request(paths).json()
+    assert first["items"] == preview["items"]
+    assert request(paths).json()["counts"] == {"unchanged": 3}
+    assert len(sync.history()) == 2
+    assert sync.status()["items"] == []
+    assert all(row["stable"] == 0 for row in sync.history())
+    original.write_bytes(b"revision")
+    updated = request(paths[:1]).json()["items"][0]
+    assert updated["status"] == "revision" and updated["previous_version"] == 1
+    assert [row["version"] for row in sync.history(paths[0])] == [1, 2]
+    assert not sync.history("b.txt")[0]["tombstone"]
+    assert copy.read_bytes() == b"private evidence" and original.read_bytes() == b"revision"
+    assert not sync.current_documents() and not sync.status()["enabled"]
+    assert all(call == "identity" for call in upstream.calls)
+    assert not any(call[0] == "session.prompt" for call in native.calls)
+
+
+def test_l0_bad_items_do_not_hide_success_or_escape_source(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    (inbox / "ok.txt").write_text("ok")
+    (inbox / "empty.txt").touch()
+    (inbox / "alias.txt").symlink_to(inbox / "ok.txt")
+    (inbox / "link").symlink_to(inbox, target_is_directory=True)
+    invalid = [
+        "../ok.txt",
+        "/outside.md",
+        "alias.txt",
+        "link/ok.txt",
+        "empty.txt",
+        "a.zip",
+        "missing.md",
+        ".hidden.txt",
+    ]
+    result = request(invalid + ["ok.txt"])
+    assert result.status_code == 200, result.text
+    assert result.json()["counts"] == {"failed": len(invalid), "new": 1}
+    assert all(item["error"] for item in result.json()["items"][:-1])
+    assert [row["path"] for row in sync.history()] == ["ok.txt"]
+    assert request(["ok.txt"], root="/").status_code == 422
+    assert request(["ok.txt"] * 129).status_code == 422
+
+
+def test_l0_rechecks_library_and_owner_before_commit(intake_api, monkeypatch):
+    request, sync, inbox, upstream, _ = intake_api
+    (inbox / "private.txt").write_text("private")
+    grants = iter([[{"id": "kb1"}], [], [{"id": "kb1", "tenant_id": 902}], [{"id": "kb1"}]])
+
+    async def bases():
+        return next(grants)
+
+    monkeypatch.setattr(upstream, "knowledge_bases", bases)
+    for _ in range(2):
+        response = request(["private.txt"])
+        assert response.status_code == 403 and "private.txt" not in response.text
+    marker = inbox / ".rwb-knowledge-owner.json"
+    marker.write_text("other owner")
+    assert request(["private.txt"]).status_code == 409
+    assert marker.read_text() == "other owner" and not sync.history()
+
+
+def test_l0_replacement_during_grant_check_is_not_registered(intake_api, monkeypatch):
+    request, sync, inbox, upstream, _ = intake_api
+    path = inbox / "changing.md"
+    path.write_text("before")
+    calls = 0
+
+    async def bases():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            path.write_text("after grant")
+        return [{"id": "kb1"}]
+
+    monkeypatch.setattr(upstream, "knowledge_bases", bases)
+    item = request([path.name]).json()["items"][0]
+    assert item["error"] == "knowledge_sync_source_changing" and not sync.history()
+
+
+def test_l0_rejects_directory_and_file_aliases(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    folder = inbox / "Reports"
+    folder.mkdir()
+    (folder / "Café.md").write_bytes(b"original")
+    name = next(folder.iterdir()).name
+    alternate = "Cafe\u0301.md" if name == "Café.md" else "Café.md"
+    exact = f"Reports/{name}"
+    aliases = [f"reports/{name}", f"Reports/{name.lower()}", f"Reports/{alternate}"]
+    result = request([*aliases, exact]).json()
+    assert result["counts"] == {"failed": 3, "new": 1}
+    assert [row["path"] for row in sync.history()] == [exact]
+
+
+def test_l0_existing_duplicate_is_independent_of_request_order(intake_api):
+    request, _, inbox, _, _ = intake_api
+    for name in ("a.md", "b.md"):
+        (inbox / name).write_bytes(b"identical")
+    assert request(["a.md"]).status_code == 200
+    for paths in (["b.md", "a.md"], ["a.md", "b.md"]):
+        result = request(paths, "inventory").json()
+        assert result["duplicate_count"] == 2
+        assert [item["duplicate_of"] for item in result["items"]] == ["a.md", "a.md"]
