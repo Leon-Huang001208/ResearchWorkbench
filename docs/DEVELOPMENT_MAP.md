@@ -4,8 +4,8 @@
 
 | 入口 | 实现 | 回归 |
 | --- | --- | --- |
-| [管理中心](research-web-system-impact.md) | `SystemWorkspace.tsx` → `multiuser/system_impact_routes.py` → `automation/routes.py` → `system_impact.py` | `system-diagnostics.test.mjs`、`test_multiuser_gateway.py`、`test_system_impact.py` |
-| [情报待办转主张](../app/research_web/logic/discovery-claims.md) | `logic/routes.py`、`logic/discovery_claims.py`、`logic/storage.py` | `test_logic_discovery_claims.py` |
+| [管理中心](research-web-system-impact.md) | `SystemWorkspace.tsx` → `multiuser/system_impact_routes.py` → `automation/routes.py` → `system_impact.py` | `system-diagnostics.test.mjs`、`test_multiuser_gateway.py`、`test_discovery_tracking.py` |
+| [情报待办转主张](../app/research_web/logic/discovery-claims.md) | `logic/routes.py`、`logic/discovery_claims.py`、`logic/storage.py` | `test_logic_os_backend.py` |
 | [日程](research-web-datahub.md) | `datahub/providers.py`、`providers_event_sources.py`、`providers_market_calendar.py` | `test_datahub_unification.py` |
 | [中断恢复](research-web-storage-retention.md) | `scripts/test_artifact_retention.py` 的 `recover-interrupted` | `test_test_artifact_retention.py` |
 

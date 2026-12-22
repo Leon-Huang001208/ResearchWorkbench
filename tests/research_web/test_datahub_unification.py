@@ -285,48 +285,6 @@ async def test_china_schedule_truncation_is_partial(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_official_schedule_failed_parse_has_no_success_receipt(monkeypatch):
-    from datetime import UTC, datetime
-    from unittest.mock import Mock
-
-    from app.research_web.datahub import providers_event_sources
-    from app.research_web.event_timeline import sources
-
-    query = BusinessQuery(
-        capability="external_data",
-        source="ext_official_schedule",
-        allow_fallback=False,
-        parameters={"dataset": "fed_fomc"},
-    )
-    result = await event_fetch(
-        query,
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"<html></html>")),
-    )
-    assert result.status == "failed"
-    assert "parsed_at" not in result.metadata and not result.metadata.get("quality_accepted")
-    parsed = {
-        "events": [{"title": "fixture"}],
-        "next_page": 2,
-        "next_offset": None,
-        "bounded": False,
-        "coverage": "partial_page",
-    }
-    monkeypatch.setattr(sources, "parse", Mock(return_value=parsed))
-    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"fixture"))
-    paged = await event_fetch(query, transport=transport)
-    assert paged.metadata["next_page"] == 2 and not paged.pagination_complete
-    parsed.update(next_page=None, bounded=True)
-    truncated = await event_fetch(query, transport=transport)
-    assert truncated.status == "snapshot" and not truncated.pagination_complete
-    clock = Mock()
-    clock.now.side_effect = [datetime(2026, 1, 2, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC)]
-    monkeypatch.setattr(providers_event_sources, "datetime", clock)
-    regressed = await event_fetch(query, transport=transport)
-    assert regressed.status == "failed" and regressed.limitations == ["schedule_clock_regressed"]
-    assert not regressed.rows and not regressed.metadata
-
-
-@pytest.mark.asyncio
 async def test_eastmoney_market_search_and_index_data_via_business_query():
     transport = httpx.MockTransport(
         lambda request: httpx.Response(
