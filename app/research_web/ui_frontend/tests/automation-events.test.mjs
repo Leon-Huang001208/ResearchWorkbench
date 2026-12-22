@@ -51,3 +51,22 @@ test('malformed event rows cannot enter the rendered list', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [{ ...row, rules: null }], total: 1 }));
   await assert.rejects(loadEvents(0), /格式异常/);
 });
+
+for (const user of [undefined, 'page-owner']) {
+  test(`event list and retry bind the page account when present (${user ?? 'local'})`, async t => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, '__RWB_USER_ID__');
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, '__RWB_USER_ID__', previous);
+      else delete globalThis.__RWB_USER_ID__;
+    });
+    globalThis.__RWB_USER_ID__ = user;
+    const headers = [];
+    t.mock.method(globalThis, 'fetch', async (_, options) => {
+      headers.push(new Headers(options.headers).get('X-RWB-Page-User'));
+      return new Response(null, { status: 401 });
+    });
+    await assert.rejects(loadEvents(0), /账号已变更/);
+    await assert.rejects(retryEvent(row, 'notify'), /账号已变更/);
+    assert.deepEqual(headers, [user ?? null, user ?? null]);
+  });
+}

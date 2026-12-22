@@ -20,6 +20,11 @@ const endpoint = '/api/research/automations/events';
 
 export class EventRequestError extends Error {}
 
+function pageHeaders(): Record<string, string> {
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
+  return user ? { 'X-RWB-Page-User': user } : {};
+}
+
 function validRow(row: EventRow): boolean {
   return !!row && typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id)
     && [row.object_id, row.source, row.revision].every(value => typeof value === 'string')
@@ -34,7 +39,8 @@ function validRow(row: EventRow): boolean {
 }
 
 export async function loadEvents(offset: number, signal: AbortSignal): Promise<EventPage> {
-  const response = await fetch(`${endpoint}?offset=${offset}&limit=${pageSize}`, { signal, cache: 'no-store' });
+  const response = await fetch(`${endpoint}?offset=${offset}&limit=${pageSize}`, { signal, cache: 'no-store', headers: pageHeaders() });
+  if (response.status === 401) throw new EventRequestError('登录已失效或账号已变更，请刷新页面。');
   if (response.status === 403) throw new EventRequestError('当前账号无权查看自动化事件。');
   if (response.status === 404) throw new EventRequestError('当前环境未启用自动化事件。');
   if (!response.ok) throw new EventRequestError('事件读取失败，请刷新。');
@@ -48,9 +54,10 @@ export async function retryEvent(row: EventRow, name: Subscriber): Promise<Event
   if (row.blocked || item?.status !== 'failed') throw new EventRequestError('仅失败的订阅可重试。');
   const response = await fetch(`${endpoint}/${encodeURIComponent(row.id)}/${name}/retry`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Research-User-Action': '?1' },
+    headers: { ...pageHeaders(), 'Content-Type': 'application/json', 'X-Research-User-Action': '?1' },
     body: JSON.stringify({ attempt: item.attempt }),
   });
+  if (response.status === 401) throw new EventRequestError('登录已失效或账号已变更，请刷新页面。');
   if (response.status === 409) throw new EventRequestError('订阅状态已变化，请刷新后核对。');
   if (response.status !== 202) throw new EventRequestError('重试未获确认，请刷新后核对。');
   const next = await response.json();
