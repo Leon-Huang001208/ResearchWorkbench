@@ -3527,3 +3527,13 @@ def test_trade_receipt_card_v6_plan_a_risk_and_no_l0():
     assert validate_feishu_card_payload(sell_card)["valid"] is True
     raw_sell = json.dumps(sell_card, ensure_ascii=False)
     assert "+5.33%" in raw_sell and "+8,000 元" in raw_sell and "L0" not in raw_sell
+
+
+def test_report_drawdown_matches_versioned_window() -> None:
+    from app.research_web.analytics_drawdown import MAX_DRAWDOWN
+    from app.research_web.research_skills.report_skills import _calc_return_and_drawdown
+
+    for window, expected_pct in [([80, 90], 0), ([100, 80, 90], -20), ([100, 120, 90], -25)]:
+        result = MAX_DRAWDOWN.calculate(window, initial_nav=None, version="1.0.0")
+        report = _calc_return_and_drawdown([{"close": value} for value in window])
+        assert report["max_drawdown_pct"] == round(result.signed_ratio * 100, 2) == expected_pct
