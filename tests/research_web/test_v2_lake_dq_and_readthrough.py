@@ -1475,3 +1475,12 @@ def test_datahub_query_bj_920000_auto_readthrough(
         assert res["row_count"] == 3
         assert res["provider_metadata"]["unified_lake_hit"] is True
         assert len(upstream_calls) == 0
+
+    with connect_research(db_path) as conn:
+        conn.execute("UPDATE adjustment_factors SET source='baostock'")
+    adjusted = q.model_copy(update={"parameters": {**q.parameters, "adjustment": "qfq"}})
+    plan = reader.plan_read_through(adjusted)
+    assert plan.local_result.metadata["local_store_sources"] == ["akshare", "baostock"]
+    assert reader.plan_read_through(adjusted, allowed_sources={"akshare"}) is None
+    assert reader.plan_read_through(adjusted.model_copy(update={"source": "akshare"})) is None
+    assert reader.plan_read_through(q).local_result.metadata["local_store_sources"] == ["akshare"]

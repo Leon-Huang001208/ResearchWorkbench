@@ -248,6 +248,7 @@ def _lake_dynamic_adjust_rows(
     *,
     adjust: str,
     as_of: str | None = None,
+    used_indices: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`."""
     if not bars:
@@ -267,6 +268,8 @@ def _lake_dynamic_adjust_rows(
         else:
             pos = bisect.bisect_right(f_dates, dt) - 1
             pos = max(pos, 0)
+            if used_indices is not None:
+                used_indices.add(pos)
             step_adj.append(f_adj[pos])
             step_cum.append(f_cum[pos])
 
@@ -1681,7 +1684,7 @@ class LocalDataReader:
                 fac_params.append(as_of_day)
             fac_rows = conn.execute(
                 f"""
-                SELECT trade_date, adj_factor, cum_factor
+                SELECT trade_date, adj_factor, cum_factor, source
                 FROM adjustment_factors
                 WHERE {' AND '.join(fac_clauses)}
                 ORDER BY trade_date ASC
@@ -1692,7 +1695,15 @@ class LocalDataReader:
                 (str(r["trade_date"]), float(r["adj_factor"]), float(r["cum_factor"]))
                 for r in fac_rows
             ]
-            bars_dicts = _lake_dynamic_adjust_rows(bars_dicts, factors, adjust=adj, as_of=as_of_day)
+            used_indices: set[int] = set()
+            bars_dicts = _lake_dynamic_adjust_rows(
+                bars_dicts, factors, adjust=adj, as_of=as_of_day, used_indices=used_indices
+            )
+            row_sources.update(_map_lake_source(fac_rows[i]["source"]) for i in used_indices)
+            if "" in row_sources or (exact_source is not None and row_sources != {exact_source}):
+                return None
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
+                return None
             if not bars_dicts:
                 return None
         else:
