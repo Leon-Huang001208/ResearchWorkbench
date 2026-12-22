@@ -10,6 +10,7 @@ import pytest
 from app.research_web.automation.models import AutomationCreate
 from app.research_web.automation.readiness import check_readiness
 from app.research_web.automation.service import AutomationService
+from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
 from app.research_web.market_store.models import DatasetIdentity, StoreScope
 from app.research_web.store import Store
 
@@ -179,3 +180,10 @@ async def test_concurrent_checks_restart_and_revision(tmp_path):
     revised = await submit(Result(version="b" * 64))
     await app.wait_for_idle()
     assert revised["id"] != first["id"] and executions == [first["id"], revised["id"]]
+
+
+def test_cancellation_preserves_operation_outcome():
+    outcome = OperationOutcome(committed=False, cancelled=True)
+    with pytest.raises(MarketStoreCancelled) as caught:
+        check(query_readiness=Mock(side_effect=MarketStoreCancelled(outcome)))
+    assert caught.value.outcome is outcome

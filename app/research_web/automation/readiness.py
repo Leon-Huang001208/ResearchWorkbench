@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 
 from core.observability import get_logger
 
+from ..market_store import MarketStoreCancelled
 from ..market_store.models import (
     DatasetIdentity,
     StoreScope,
@@ -95,6 +96,8 @@ def check_readiness(
             as_of=now,
             reader=reader,
         )
+    except MarketStoreCancelled:
+        raise
     except (OSError, RuntimeError, ValueError, TypeError, LookupError):
         log.warning("Automation readiness query failed")
         return ReadinessDecision("blocked", "query_failed")
