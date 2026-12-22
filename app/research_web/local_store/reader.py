@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from core.observability import get_logger
 
 from ..datahub import providers
-from ..datahub.contracts import RAW_STOCK_SEMANTICS, BusinessQuery
+from ..datahub.contracts import RAW_STOCK_SEMANTICS, BusinessQuery, is_concrete_source
 from ..datahub.providers import ProviderError, cn_stock_identity
 from ..datahub.providers_akshare import (
     CHINA_MACRO_SCHEMA,
@@ -203,7 +203,8 @@ class LocalReadThroughPlan:
 
 def _map_lake_source(raw_source: str) -> str:
     cleaned = str(raw_source or "").strip().lower()
-    return _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
+    source = _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
+    return source if is_concrete_source(source) else ""
 
 
 def _is_live_stock_quote_query(query: BusinessQuery) -> bool:
@@ -1924,7 +1925,7 @@ class LocalDataReader:
             if any(not str(row["source"] or "").strip() for row in rows_db):
                 return None
             sources = {_map_lake_source(row["source"]) for row in rows_db}
-            if len(sources) != 1:
+            if len(sources) != 1 or "" in sources:
                 return None
             mapped_source = sources.pop()
             if exact_source is not None and mapped_source != exact_source:

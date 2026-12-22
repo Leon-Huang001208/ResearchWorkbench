@@ -1147,6 +1147,10 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
 
     assert plan_both.local_result.metadata["local_store_sources"] == ["akshare", "baostock"]
 
+    with connect_research(db_path) as conn:
+        conn.execute("UPDATE bars_daily_raw SET source = 'auto' WHERE trade_date = '2026-12-09'")
+    assert reader.plan_read_through(bar_q_auto) is None
+
     # 2. Financials: exact matching statements & periods hit with proper schema_version
     fin_hit = reader.plan_read_through(
         BusinessQuery(

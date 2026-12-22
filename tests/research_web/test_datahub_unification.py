@@ -986,6 +986,52 @@ async def test_strict_source_rejects_mislabeled_local_or_cached_results(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["local", "replay", "primary"])
+async def test_auto_is_not_a_historical_source(tmp_path, monkeypatch, route):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(capability="market_bars", parameters={"asset": "600519.SH"})
+        meta = {
+            "unified_lake_hit": True,
+            "local_store_sources": ["baostock", "auto"],
+            "local_source_digests": {"baostock": "a" * 64, "auto": "a" * 64},
+        }
+        monkeypatch.setattr(hub, "source_configuration_digest", lambda _: "a" * 64)
+        if route == "local":
+            result = Result(provider_id="baostock", status="complete", metadata=meta)
+            hub.local_reader = SimpleNamespace(read_for_business_query=lambda *a, **kw: result)
+            monkeypatch.setattr(
+                hub,
+                "_authorize_query",
+                lambda *a, **kw: pytest.fail("invalid evidence reached broker"),
+            )
+            assert await hub._local_store_read("cli", query, None, system_scope=True) == (
+                None,
+                None,
+            )
+        else:
+            monkeypatch.setattr(
+                "app.research_web.datahub.resolve",
+                lambda *a, **kw: pytest.fail("invalid evidence reached broker"),
+            )
+            with pytest.raises(StoreError) as denied:
+                hub._authorize_query(
+                    "cli",
+                    query,
+                    cached=True,
+                    provider="auto" if route == "primary" else "baostock",
+                    authorization_fingerprint="a" * 64,
+                    cached_metadata=meta,
+                    system_scope=True,
+                )
+            assert denied.value.code == "data_cache_source_unknown"
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
 async def test_mixed_local_sources_recheck_each_authorization(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -1079,6 +1125,49 @@ async def test_gap_stitch_requires_all_missing_dates_from_same_provider(tmp_path
             "cli", "gap", query, local, ((first, last),), missing_dates=(first, last)
         )
         assert result.status == "complete" and len(result.rows) == 3
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["cancelled", "failed", "warehouse"])
+async def test_backtest_unsuccessful_receipts_keep_source(tmp_path, monkeypatch, outcome):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.research_web.market_store import MarketStoreError
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        original = BusinessQuery(
+            capability="market_bars", purpose="backtest", as_of="2025-01-06T00:00:00Z"
+        )
+        locked = original.model_copy(update={"source": "wind"})
+        fingerprint = original.fingerprint(include_refresh=True)
+        error, expected = {
+            "cancelled": (asyncio.CancelledError(), asyncio.CancelledError),
+            "failed": (RuntimeError("failure"), RuntimeError),
+            "warehouse": (MarketStoreError("warehouse_calendar_invalid"), StoreError),
+        }[outcome]
+
+        def fail(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(hub, "_authorize_query", fail)
+        with pytest.raises(expected):
+            await hub._query("cli", "locked", locked, request_fingerprint=fingerprint)
+        receipt = hub.snapshots.receipt("cli", "locked")
+        assert receipt["locked_source"] == "wind" and receipt["fingerprint"] == fingerprint
+        seen = []
+
+        def authorize(sid, query, **kwargs):
+            seen.append(query.source)
+            return SimpleNamespace(provider_id=query.source)
+
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        with pytest.raises(StoreError, match="不自动重发"):
+            await hub.query("cli", "locked", original, _system_scope=True)
+        assert seen == ["wind"]
     finally:
         await hub.close()
 

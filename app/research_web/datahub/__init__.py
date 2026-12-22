@@ -29,7 +29,7 @@ from .connections import (
     MySQLConnectionStore,
     canonical_source_id,
 )
-from .contracts import BusinessQuery, ToolExecutionRequest
+from .contracts import BusinessQuery, ToolExecutionRequest, is_concrete_source
 from .probes import probe_source
 from .providers_akshare import CHINA_MACRO_SCHEMA, FUND_FLOW_SCHEMA, SINA_FINANCIAL_SCHEMA
 from .providers_baostock import FINANCIAL_SCHEMA as BAOSTOCK_FINANCIAL_SCHEMA
@@ -865,7 +865,7 @@ class DataHub:
             raise StoreError("业务查询合同无效", "invalid_data_query", 400)
         checked = query
         if cached:
-            if not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", provider):
+            if not is_concrete_source(provider):
                 raise StoreError("缓存来源无法确认", "data_cache_source_unknown", 409)
             if query.source not in ("auto", provider) and not query.allow_fallback:
                 raise StoreError("缓存来源与指定来源不符", "data_cache_source_mismatch", 409)
@@ -875,6 +875,7 @@ class DataHub:
                 digests = meta.get("local_source_digests")
                 if (
                     not isinstance(sources, list)
+                    or not all(is_concrete_source(source) for source in sources)
                     or provider not in sources
                     or not isinstance(digests, dict)
                     or digests.get(provider) != authorization_fingerprint
@@ -1101,10 +1102,15 @@ class DataHub:
             if query.source not in ("auto", hit_source) and not query.allow_fallback:
                 log.info("datahub_local_source_mismatch", capability=query.capability)
                 return None, initial
-            if not isinstance(hit_source, str) or not hit_source or hit_source == "auto":
+            if not is_concrete_source(hit_source):
                 return None, initial
             meta = result.metadata
             sources = meta.get("local_store_sources", [hit_source])
+            if not isinstance(sources, list) or not all(
+                is_concrete_source(source) for source in sources
+            ):
+                log.info("datahub_local_source_unknown", capability=query.capability)
+                return None, initial
             if hit_source not in sources or (
                 query.source != "auto"
                 and not query.allow_fallback
@@ -2127,12 +2133,7 @@ class DataHub:
             if receipt and receipt.get("fingerprint") != fingerprint:
                 raise StoreError("同一资料调用标识不能用于不同参数")
             locked = receipt.get("locked_source") if receipt else None
-            if receipt and (
-                not isinstance(locked, str)
-                or not locked
-                or locked == "auto"
-                or query.source not in ("auto", locked)
-            ):
+            if receipt and (not is_concrete_source(locked) or query.source not in ("auto", locked)):
                 raise StoreError("回测来源证据不完整", "data_cache_source_unknown", 409)
             query = query.model_copy(
                 update={"source": locked or query.source, "allow_fallback": False}
@@ -3022,7 +3023,7 @@ class DataHub:
 
             touched = self.execution_sources.get((sid, call_id), set())
             await drain_sources(touched | {getattr(query, "source", "")})
-            cancelled_receipt = {"status": "cancelled", "fingerprint": fingerprint}
+            cancelled_receipt = {"status": "cancelled", "fingerprint": fingerprint, **lock}
             if (sid, call_id) in self.deadline_calls:
                 cancelled_receipt.update(status="failed", failure_code="deadline")
             committed = self.execution_commits.get((sid, call_id), [])
@@ -3052,14 +3053,18 @@ class DataHub:
             }
             code = str(exc) if str(exc) in allowed else "warehouse_query_rejected"
             self.snapshots.receipt(
-                sid, call_id, {"status": "failed", "fingerprint": fingerprint, "failure_code": code}
+                sid,
+                call_id,
+                {"status": "failed", "fingerprint": fingerprint, "failure_code": code, **lock},
             )
             log.warning("datahub_warehouse_query_rejected", code=code)
             raise StoreError(
                 "研究仓数据口径、重叠校验或授权未通过，未发布结果", code, 409
             ) from None
         except Exception as exc:
-            self.snapshots.receipt(sid, call_id, {"status": "failed", "fingerprint": fingerprint})
+            self.snapshots.receipt(
+                sid, call_id, {"status": "failed", "fingerprint": fingerprint, **lock}
+            )
             log.error("datahub_query_failed", session_id=sid, error_type=type(exc).__name__)
             raise
         finally:

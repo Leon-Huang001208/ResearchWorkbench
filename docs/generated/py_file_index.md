@@ -5016,6 +5016,8 @@ Classes:
 - `InternalBusinessQuery`
 
 Functions:
+- `is_concrete_source`
+  - Only a provider identifier can serve as provenance for historical data.
 - `hk_stock_symbol`
   - Recognize canonical Hong Kong equity symbols (e.g. 00700.HK).
 - `us_stock_symbol`

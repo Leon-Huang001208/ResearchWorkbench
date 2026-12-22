@@ -15,6 +15,16 @@ from .adjustment_contract import validate_adjustment_parameters
 
 log = get_logger(__name__)
 
+
+def is_concrete_source(value: object) -> bool:
+    """Only a provider identifier can serve as provenance for historical data."""
+    return (
+        isinstance(value, str)
+        and value != "auto"
+        and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value) is not None
+    )
+
+
 SCHEMA_VERSION = "1.0.0"
 RAW_STOCK_SEMANTICS = "cn_stock_daily_cny_share_v1"
 
