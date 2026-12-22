@@ -395,10 +395,17 @@ class ToolExecutionRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     scope: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    source_override: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
     refresh: bool = False
     call_id: str | None = Field(
         default=None, min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_.:-]+$"
     )
+
+    @model_validator(mode="after")
+    def concrete_source(self):
+        if self.source_override == "auto":
+            raise ValueError("临时指定来源须使用具体来源，自动选源请省略该字段")
+        return self
 
 
 class InternalCancel(BaseModel):

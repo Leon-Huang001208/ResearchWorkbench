@@ -4759,6 +4759,7 @@ Functions:
 - `_trim_sample_strings`
 - `bounded_sample`
   - Bound the model-facing sample; complete rows stay in rows.json.
+- `_apply_tool_overrides`
 
 
 ## `app/research_web/datahub/adjustment_contract.py`
@@ -5007,6 +5008,7 @@ Classes:
 - `TableOrder`
 - `TableQueryParameters`
 - `ToolExecutionRequest`
+  - methods: concrete_source
 - `InternalCancel`
 - `BusinessQuery`
   - Stable DSH-facing request; provider selection stays inside DataHub.

@@ -1051,6 +1051,33 @@ def test_sina_incremental_cum_factor_chaining_and_dynamic_compat_views(
     ]
 
 
+def test_calendar_read_through_checks_actual_source_for_every_day(tmp_path: Path) -> None:
+    lake = tmp_path / "calendar"
+    db = lake / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db, knowledge_path=lake / "knowledge" / "k.sqlite3")
+    reader = LocalDataReader(
+        root=tmp_path / "empty", lake_root=lake, enabled=True, require_workdisk=False
+    )
+    query = BusinessQuery(capability="trading_calendar", parameters={"market": "CN"})
+    with connect_research(db) as conn:
+        conn.executemany(
+            "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, ?)",
+            [("2026-12-09", "akshare"), ("2026-12-10", "akshare_em")],
+        )
+    plan = reader.plan_read_through(query)
+    assert plan is not None and plan.source == plan.local_result.provider_id == "akshare"
+    assert plan.local_result.source_url.endswith("/akshare")
+    assert reader.plan_read_through(query.model_copy(update={"source": "baostock"})) is None
+    assert reader.plan_read_through(query, allowed_sources={"baostock"}) is None
+    assert reader.plan_read_through(query, allowed_sources={"akshare"}) is not None
+    for source in ("baostock", " "):
+        with connect_research(db) as conn:
+            conn.execute(
+                "UPDATE trading_calendar SET source=? WHERE trade_date='2026-12-09'", (source,)
+            )
+        assert reader.plan_read_through(query) is None
+
+
 def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_path: Path) -> None:
     lake_root = tmp_path / "lake_filters"
     db_path = lake_root / "lake" / "research.sqlite3"
@@ -1117,6 +1144,8 @@ def test_local_data_reader_financials_filters_and_bars_all_row_source_check(tmp_
         and plan_both.status == "complete"
         and len(plan_both.local_result.rows) == 2
     )
+
+    assert plan_both.local_result.metadata["local_store_sources"] == ["akshare", "baostock"]
 
     # 2. Financials: exact matching statements & periods hit with proper schema_version
     fin_hit = reader.plan_read_through(
