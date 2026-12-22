@@ -4492,7 +4492,8 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   #app .app-shell.rwb-single-sidebar-shell,
   #app .app-shell.rwb-single-sidebar-shell.wide-page,
   #app .app-shell.rwb-single-sidebar-shell.context-open {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "navigation top" "navigation main";
+    grid-template-columns: 3.75rem minmax(0, 1fr);
     grid-template-rows: 2.75rem minmax(0, 1fr);
   }
 }

@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import re
 import time
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
@@ -105,24 +106,27 @@ class ProjectTasks:
         )
         return session
 
-    def _context(self, row):
-        project = ClawProjects(self.research, row["mode"]).get(row["project_id"])
-        if project["archived"]:
-            raise StoreError("项目已归档", "project_archived", 409)
-        for sid in [row["session_id"], *(f["session_id"] for f in row["files"])]:
-            session = self.session(sid)
-            if (
-                session["mode"] != row["mode"]
-                or session.get("project_id", "default") != row["project_id"]
-            ):
-                raise StoreError("会话所属项目已变化", "project_changed", 409)
-        remaining = 96 * 1024
-        files = []
+    def _project_session(self, row, sid):
+        session = self.session(sid)
+        if (
+            session["mode"] != row["mode"]
+            or session.get("project_id", "default") != row["project_id"]
+        ):
+            raise StoreError("会话所属项目已变化", "project_changed", 409)
+        return session
+
+    def _attachment(self, row, item, remaining):
         from .research_web_sources import source_file_identifier
 
-        for item in row["files"]:
-            source = self.store.session(item["session_id"])
-            relative = source["files"].get(item["file_id"], "")
+        sid, fid = item["session_id"], item["file_id"]
+        seen = set()
+        selected = None
+        while True:
+            if (sid, fid) in seen:
+                raise StoreError("引用来源循环", "reference_unavailable", 409)
+            seen.add((sid, fid))
+            source = self._project_session(row, sid)
+            relative = source["files"].get(fid, "")
             if PurePosixPath(relative).parts[:2] == ("inputs", "methods") or source_file_identifier(
                 source, relative
             ):
@@ -131,25 +135,53 @@ class ProjectTasks:
                     "dossier_evidence_alias_denied",
                     403,
                 )
-            receipt = self.store.data["receipts"].get(
-                f"{item['session_id']}:{source.get('delivery_key', '')}", {}
-            )
+            receipt = self.store.data["receipts"].get(f"{sid}:{source.get('delivery_key', '')}", {})
             parts = PurePosixPath(relative).parts
             if parts[:2] == ("outputs", "report-versions") or (
                 parts[:1] == ("outputs",) and receipt.get("research_contract")
             ):
                 raise StoreError("受控报告请通过报告交付流程处理", "controlled_report_denied", 403)
             try:
-                stream, name = self.store.open_file(item["session_id"], item["file_id"])
+                stream, name = self.store.open_file(sid, fid)
                 with stream:
                     data = stream.read(remaining + 1)
             except OSError as exc:
                 raise StoreError("资料无法读取", "reference_unavailable", 409) from exc
-            remaining -= len(data)
-            if remaining < 0:
+            if len(data) > remaining:
                 raise StoreError("所选资料合计超过 96 KiB", "context_too_large", 413)
             if hashlib.sha256(data).hexdigest() != item["sha256"]:
                 raise StoreError("资料已变化，请重新选择", "reference_changed", 409)
+            if selected is None:
+                selected = (data, name)
+            refs = source.get("file_references", {})
+            if not isinstance(refs, dict):
+                raise StoreError("引用来源无法确认", "reference_unavailable", 409)
+            if fid not in refs and not re.fullmatch(
+                r"inputs/reference-[0-9a-f]{32}\.[^/]+", relative
+            ):
+                return selected
+            ref = refs.get(fid)
+            if (
+                not isinstance(ref, dict)
+                or ref.get("id") != fid
+                or ref.get("sha256") != item["sha256"]
+                or not isinstance(ref.get("source_session_id"), str)
+                or not isinstance(ref.get("source_file_id"), str)
+            ):
+                log.warning("project_task_reference_unavailable", session_id=sid)
+                raise StoreError("引用来源无法确认", "reference_unavailable", 409)
+            sid, fid = ref["source_session_id"], ref["source_file_id"]
+
+    def _context(self, row):
+        project = ClawProjects(self.research, row["mode"]).get(row["project_id"])
+        if project["archived"]:
+            raise StoreError("项目已归档", "project_archived", 409)
+        self._project_session(row, row["session_id"])
+        remaining = 96 * 1024
+        files = []
+        for item in row["files"]:
+            data, name = self._attachment(row, item, remaining)
+            remaining -= len(data)
             files.append(
                 {
                     "name": name,

@@ -14990,6 +14990,7 @@ Imports:
 - `hashlib`
 - `pathlib`
 - `pydantic`
+- `re`
 - `store`
 - `time`
 - `typing`
@@ -15004,7 +15005,7 @@ Classes:
 - `ManualResult`
 - `Submission`
 - `ProjectTasks`
-  - methods: __init__, rows, _save, session, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
+  - methods: __init__, rows, _save, session, _project_session, _attachment, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
 
 
 ## `app/research_web/projection.py`
