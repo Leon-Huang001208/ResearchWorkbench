@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +25,28 @@ async def _check_source(sync, config):
     sync._claim(sync.default_root, config, create=False)
 
 
+@contextmanager
+def _exact_parent(root, parts):
+    # Sync keys come from scandir. APFS may open a different spelling of the same entry.
+    with directory(root) as root_fd:
+        fd = root_fd
+        try:
+            for index, part in enumerate(parts):
+                with os.scandir(fd) as entries:
+                    if not any(entry.name == part for entry in entries):
+                        fail("knowledge_intake_path_invalid", 422)
+                if index == len(parts) - 1:
+                    yield fd
+                    return
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                if fd != root_fd:
+                    os.close(fd)
+                fd = child
+        finally:
+            if fd != root_fd:
+                os.close(fd)
+
+
 def _inspect(sync, paths):
     observations, errors = {}, {}
     for path in dict.fromkeys(paths):
@@ -39,7 +62,7 @@ def _inspect(sync, paths):
             errors[path] = "knowledge_sync_extension_unsupported"
         else:
             try:
-                with directory(sync.default_root, tuple(parts[:-1])) as fd:
+                with _exact_parent(sync.default_root, parts) as fd:
                     observations[path] = sync._read_at(fd, parts[-1])
             except StoreError as exc:
                 errors[path] = exc.code
@@ -60,7 +83,7 @@ async def intake(sync, body):
     for path, value in list(observations.items()):
         parts = path.split("/")
         try:
-            with directory(sync.default_root, tuple(parts[:-1])) as fd:
+            with _exact_parent(sync.default_root, parts) as fd:
                 info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
                 if sync._signature(info) == value["signature"]:
                     continue
@@ -73,7 +96,8 @@ async def intake(sync, body):
     previous = {row["path"]: row for row in sync.store.rows(desired=True)}
     seen = {}
     for path, row in previous.items():
-        if not row["tombstone"] and path not in body.paths:
+        unchanged = path in observations and observations[path]["sha256"] == row["sha256"]
+        if not row["tombstone"] and (path not in body.paths or unchanged):
             seen.setdefault(row["sha256"], path)
     items, types = [], Counter()
     for path in body.paths:
