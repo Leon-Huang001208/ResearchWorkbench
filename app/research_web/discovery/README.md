@@ -102,3 +102,9 @@ raw跟踪继续复用discovery-tracking-v1与原Automation，不更换调度器�
 场景质量合同的schema2另绑定全部必需能力资源身份；required/discovered/loaded三类事实分开，
 未发现第二能力不能发送，未收到真实加载回调不能因报告可读宣称通过。raw news仅将源明确给出的
 规范asset_codes投影为关联，不从标题或简称猜证券。无关联的自选筛选显示缺口而非“没有自选资讯”。
+
+## 情报候选箱
+
+`POST /api/research/discovery/candidates` 用本人预览的 `feed_id`、`theme_id`、`horizon` 重新读取 Golddata 事件详情。GET 同路径只读。按上游事件 ID 聚合，最多 100 篇报道，保留发布者、链接、发布时间和内容摘要哈希。归档更正保留前版指纹并重置已读和处理状态。来源身份依赖发布者与上游报道 ID，缺 ID 时依次使用链接、内容指纹。缺稳定身份时更正可能呈现为新来源。
+
+`POST /api/research/discovery/candidates/{event_id}/actions` 要求 `expected_revision`、`group_id`、`action`。两种 POST 均须明确用户动作。`read` 与 `processed` 独立。`split` 提交非空真子集 `source_ids`，保留拆分映射并撤销分组授权。`authorize` 和 `revoke` 控制单组规则。授权或重新采集时，仅已发布、非预定、未陈旧、上游明确闭环且无阻塞、每篇有发布者、标题、链接及已到发布时间时，建立一条账号内研究待办。`reasons` 列出缺口。上游闭环不代表研究员核验。更正或撤权后旧待办转待复核，不会调用模型、调度器或通知渠道。此接口不主动轮询来源。

@@ -1,0 +1,190 @@
+"""Server-owned promotion identity, PIT observations and human decisions."""
+
+import hashlib
+import itertools
+import json
+import math
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.observability import get_logger
+
+from ..store import StoreError
+
+log = get_logger(__name__)
+RULE = "gross_margin_two_increases"
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    expected_version: str = Field(pattern="^[a-f0-9]{64}$")
+    decision: Literal["maintain", "revise", "withdraw"]
+    reason: str = Field(min_length=1, max_length=1000)
+    revised_body: str | None = Field(default=None, min_length=1, max_length=8000)
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def deny():
+    log.warning("logic_asset_promotion_denied")
+    raise StoreError("资产笔记尚未匹配或无权限", "logic_asset_denied", 403)
+
+
+def promote(store, body, ref, space_id, authorize):
+    note = body.intake_batch_id
+    if (
+        not isinstance(space_id, str)
+        or not space_id.strip()
+        or not note
+        or not note.strip()
+        or body.target_kind != "entity"
+    ):
+        deny()
+    if not isinstance(ref, dict) or set(ref) != {
+        "scope",
+        "issuer_id",
+        "security_id",
+        "fund_id",
+        "match_status",
+        "reference_version",
+    }:
+        deny()
+    scope = ref["scope"]
+    if scope not in ("issuer", "security", "fund") or ref["match_status"] != "matched":
+        deny()
+    for k in ("issuer_id", "security_id", "fund_id", "reference_version"):
+        if ref[k] is None and k not in (scope + "_id", "reference_version"):
+            continue
+        if (
+            k not in (scope + "_id", "security_id", "reference_version")
+            or not isinstance(ref[k], str)
+            or not ref[k].strip()
+        ):
+            deny()
+    data = body.model_dump(mode="json")
+    key = "asset_" + fingerprint([space_id, note])[:40]
+    original = fingerprint([data, ref])
+    with store.write_tx() as conn:
+        try:
+            allowed = authorize(space_id)
+        except Exception as exc:
+            log.warning("logic_asset_authorization_failed", error_type=type(exc).__name__)
+            raise StoreError("无法确认笔记权限", "logic_asset_denied", 403) from exc
+        if allowed is not True:
+            deny()
+        row = conn.execute("SELECT * FROM logic_claims WHERE id=?", (key,)).fetchone()
+        if row:
+            claim = store._serialize_claim(row)
+            if claim["metrics_snapshot"].get("_promotion", {}).get("original") != original:
+                raise StoreError("笔记内容或冻结引用已变化", "logic_asset_conflict", 409)
+            return claim
+        entity = store._find_entity_row(conn, data["target_id"])
+        if entity is None:
+            raise StoreError("目标标的不存在", "logic_entity_not_found", 404)
+        data.update(id=key, target_id=entity["id"])
+        return store._insert_claim_in_tx(
+            conn, data, promotion={"original": original, "asset_ref": ref}
+        )
+
+
+def observation(layer):
+    periods = layer.get("financial_periods") or {}
+    points = []
+    for day in sorted(periods, reverse=True):
+        try:
+            end = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if end.strftime("%m-%d") not in ("03-31", "06-30", "09-30", "12-31"):
+            continue
+        item = periods[day]
+        value = item.get("gross_margin_pct")
+        valid = type(value) in (int, float) and math.isfinite(value)
+        points.append(
+            {
+                "period": day,
+                "quarter": end.year * 4 + end.month // 3,
+                "value": value if valid else None,
+                "source": item.get("margin_source"),
+                "available_at": item.get("margin_available_at"),
+            }
+        )
+        if len(points) == 3:
+            break
+    points.reverse()
+    support = []
+    opposition = []
+    for a, b in itertools.pairwise(points):
+        if b["quarter"] - a["quarter"] != 1 or not all(
+            p["value"] is not None and p["source"] and p["available_at"] for p in (a, b)
+        ):
+            continue
+        (support if b["value"] > a["value"] else opposition).append([a["period"], b["period"]])
+    result = "insufficient"
+    if layer.get("available") and len(support) + len(opposition) == 2:
+        result = "unmet" if opposition else "met"
+    return {
+        "rule": RULE,
+        "result": result,
+        "points": points,
+        "support": support,
+        "opposition": opposition,
+    }
+
+
+def version(claim):
+    return fingerprint(
+        [
+            claim["id"],
+            claim["title"],
+            claim["body"],
+            claim["stance"],
+            claim["status"],
+            claim["verify_metric"],
+            claim["metrics_snapshot"].get("_condition"),
+        ]
+    )
+
+
+def transition(claim, observed, review, now):
+    snap = claim["metrics_snapshot"]
+    state = snap.setdefault("_condition", {"history": []})
+    updates = {}
+    if review:
+        if not state.get("pending") or review.expected_version != version(claim):
+            raise StoreError("复核版本已变化", "logic_review_conflict", 409)
+        if (review.decision == "revise") != (review.revised_body is not None):
+            raise StoreError("修订时须提交新正文", "logic_review_invalid", 422)
+        state["history"].append(
+            {
+                "at": now,
+                "decision": review.decision,
+                "reason": review.reason,
+                "observation": state["observation"],
+                "previous_body": claim["body"],
+                "revised_body": review.revised_body,
+            }
+        )
+        state["pending"] = False
+        updates["status_reason"] = review.reason
+        if review.decision == "withdraw":
+            updates["status"] = "dismissed"
+        if review.decision == "revise":
+            updates.update(body=review.revised_body, status="open")
+    else:
+        if (
+            claim["target_kind"] != "entity"
+            or claim["verify_metric"] != RULE
+            or claim["status"] == "dismissed"
+        ):
+            raise StoreError("主张未启用此条件", "logic_condition_invalid", 409)
+        if state.get("observation") == observed:
+            return None
+        state.update(observation=observed, pending=True, checked_at=now)
+    return updates

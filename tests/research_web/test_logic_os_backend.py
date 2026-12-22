@@ -1135,3 +1135,134 @@ def test_zip_batch_intake_harness_apply_and_workdisk_absent_fallback(tmp_path, m
     assert hresp.json()["added_questions"] == 1
     ent_detail = client.get("/api/research/logic/entities/002290.SZ").json()
     assert any("回款周期" in q["question"] for q in ent_detail["red_team_questions"])
+
+
+def test_asset_promotion_retry_authorization_and_transaction(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.research_web.logic.models import ClaimCreate, ClaimPatch
+
+    _, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+    svc = research.logic
+    entity = svc.store.ensure_entity("600519.SH")
+    body = ClaimCreate(
+        target_kind="entity",
+        target_id=entity["id"],
+        title="初稿",
+        body="原文",
+        intake_batch_id="note-a",
+    )
+    ref = {
+        "scope": "issuer",
+        "issuer_id": "company",
+        "security_id": "security",
+        "fund_id": None,
+        "reference_version": "v1",
+        "match_status": "matched",
+    }
+    calls = []
+
+    def authorize(space):
+        calls.append(space)
+        return True
+
+    def promote(request=body, scope=ref, space="a", auth=authorize):
+        return svc.create_asset_claim(request, asset_scope=scope, space_id=space, authorize=auth)
+
+    original = svc.store._insert_claim_in_tx
+
+    def fail(*args, **kwargs):
+        original(*args, **kwargs)
+        raise sqlite3.OperationalError("before commit")
+
+    with monkeypatch.context() as m:
+        m.setattr(svc.store, "_insert_claim_in_tx", fail)
+        with pytest.raises(StoreError) as err:
+            promote()
+        assert err.value.status == 503
+    assert svc.store.list_claims() == []
+    first = promote()  # caller loses the successful response before writing its reference
+    svc.update_claim(first["id"], ClaimPatch(body="研究员修订"))
+    with ThreadPoolExecutor(4) as pool:
+        rows = list(pool.map(lambda _: promote(), range(8)))
+    assert len(calls) == 10 and {r["id"] for r in rows} == {first["id"]}
+    assert all(r["body"] == "研究员修订" for r in rows)
+    assert len(svc.store.list_claims()) == 1
+    for args, status in [
+        ({"auth": lambda _: False}, 403),
+        ({"scope": dict(ref, match_status="pending")}, 403),
+        ({"request": body.model_copy(update={"body": "不同"})}, 409),
+        ({"scope": dict(ref, reference_version="v2")}, 409),
+    ]:
+        with pytest.raises(StoreError) as err:
+            promote(**args)
+        assert err.value.status == status
+    assert promote(space="b")["id"] != first["id"]
+    other = LogicService(SimpleNamespace(), tmp_path / "other")
+    other.store.ensure_entity("600519.SH")
+    assert (
+        other.create_asset_claim(body, asset_scope=ref, space_id="a", authorize=authorize)["body"]
+        == "原文"
+    )
+
+
+def test_condition_correction_and_human_review(tmp_path, monkeypatch):
+    client, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+    svc = research.logic
+    svc.ensure_bootstrapped()
+    entity = svc.store.ensure_entity("600519.SH")
+    claim = svc.store.create_claim(
+        {
+            "target_kind": "entity",
+            "target_id": entity["id"],
+            "title": "利润改善",
+            "body": "原判断",
+            "verify_metric": "gross_margin_two_increases",
+            "status": "supported",
+        }
+    )
+    periods = {
+        day: {"gross_margin_pct": val, "margin_source": "pit", "margin_available_at": "2025-12-01"}
+        for day, val in [("2025-03-31", 10), ("2025-06-30", 11), ("2025-09-30", 12)]
+    }
+    monkeypatch.setattr(
+        svc.pit, "get_layer1_forensic", lambda _: {"available": True, "financial_periods": periods}
+    )
+    path = "/api/research/logic/claims/" + claim["id"]
+
+    def check():
+        return client.post(path + "/condition", headers=USER_ACTION_HEADERS).json()
+
+    def review(row, decision, **values):
+        return client.post(
+            path + "/review",
+            headers=USER_ACTION_HEADERS,
+            json=dict(
+                expected_version=row["review_version"],
+                decision=decision,
+                reason="核实口径",
+                **values,
+            ),
+        )
+
+    assert client.post(path + "/condition").status_code == 403
+    a = check()
+    assert a["condition"]["observation"]["result"] == "met" and a["needs_review"]
+    assert (
+        client.patch(path, json={"status": "refuted"}, headers=USER_ACTION_HEADERS).status_code
+        == 409
+    )
+    assert review(a, "maintain").status_code == 200
+    assert not check()["needs_review"]
+    periods["2025-09-30"].update(gross_margin_pct=9, margin_available_at="2025-12-02")
+    b = check()
+    assert b["needs_review"] and b["body"] == "原判断" and b["status"] == "supported"
+    obs = b["condition"]["observation"]
+    assert obs["result"] == "unmet" and obs["support"] and obs["opposition"]
+    assert review(a, "withdraw").status_code == 409
+    assert review(b, "revise", revised_body="修订判断").json()["body"] == "修订判断"
+    del periods["2025-06-30"]
+    c = check()
+    assert c["condition"]["observation"]["result"] == "insufficient"
+    result = review(c, "withdraw").json()
+    assert result["status"] == "dismissed" and len(result["condition"]["history"]) == 3
