@@ -1,0 +1,169 @@
+import hashlib
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from app.research_web.report_workflows import (
+    ReportWorkflowService,
+    WorkflowError,
+)
+from app.research_web.report_workflows import collaboration_acl as acl
+from app.research_web.report_workflows.delivery_access import DeliveryLinks, Retention
+from app.research_web.report_workflows.external_harness import ExternalHarnessCoordinator
+from app.research_web.report_workflows.runtime import ReportWorkflowRuntime
+
+RUN = "a" * 32
+PDF = b"%PDF-1.7\ntest fixture"
+NAME = "approved.pdf"
+
+
+@pytest.fixture
+def delivery(tmp_path):
+    catalog = ReportWorkflowService(tmp_path)
+    service = SimpleNamespace()
+    runtime = ReportWorkflowRuntime(service, catalog, None)
+    manager = SimpleNamespace(
+        catalog=catalog,
+        runtime=runtime,
+        harness=ExternalHarnessCoordinator(service, catalog, runtime),
+    )
+    service.report_workflows = manager
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(research=service)))
+    directory = catalog.root / "runs" / RUN / "outputs"
+    directory.mkdir(parents=True)
+    (directory / NAME).write_bytes(PDF)
+    artifact = {"name": NAME, "sha256": hashlib.sha256(PDF).hexdigest()}
+    with catalog._exclusive():
+        catalog.data["runs"][RUN] = {
+            "id": RUN,
+            "workflow_id": "weekly",
+            "execution_mode": "external_harness",
+            "status": "completed",
+            "finalization_status": "finalized",
+            "artifacts": [artifact],
+            "external_finalization_binding": {"artifacts": [artifact]},
+        }
+        catalog._save()
+    deadline = time.time() + 3600
+    policy = {"current": Retention(original=deadline)}
+    links = DeliveryLinks(manager, lambda *_: policy["current"])
+    return SimpleNamespace(
+        manager=manager,
+        request=request,
+        links=links,
+        policy=policy,
+        deadline=deadline,
+        path=directory / NAME,
+    )
+
+
+def grant(d, **changes):
+    fields = {
+        "principal_type": "user",
+        "principal_id": "reader",
+        "filename": NAME,
+        "actions": ["read", "download"],
+    }
+    body = acl.CreateShareGrantRequest(**{**fields, **changes})
+    return acl.create_share_grant(RUN, body, d.request)["grant"]["id"]
+
+
+def test_revoked_link_stays_closed_after_new_grant(delivery):
+    d = delivery
+    original = grant(d)
+    key = d.links.issue(RUN, original, "reader", d.deadline)
+    assert d.links.download(key, "reader") == PDF
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "another")
+    acl.revoke_share_grant(RUN, original, acl.RevokeShareGrantRequest(), d.request)
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    fresh = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    assert d.links.download(fresh, "reader") == PDF
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"actions": ["read"]},
+        {"principal_type": "group"},
+        {"version_mode": "subscribe_future"},
+        {"resource_scope": "section"},
+        {"section_ref": "heading"},
+        {"filename": "other.pdf"},
+    ],
+)
+def test_only_exact_pdf_grant(delivery, change):
+    d = delivery
+    with pytest.raises(WorkflowError):
+        d.links.issue(RUN, grant(d, **change), "reader", d.deadline)
+
+
+def test_expiry_and_source_recheck(delivery, monkeypatch):
+    d = delivery
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline - 1)
+    d.policy["current"] = Retention(audit=d.deadline)
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    d.policy["current"] = Retention(original=d.deadline)
+    monkeypatch.setattr(time, "time", lambda: d.deadline - 1)
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+
+
+def test_modified_original_or_unbound_file(delivery):
+    d = delivery
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    d.path.write_bytes(b"%PDF-changed")
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    d.path.write_bytes(PDF)
+    with d.manager.catalog._exclusive():
+        d.manager.catalog.data["runs"][RUN]["external_finalization_binding"]["artifacts"] = []
+        d.manager.catalog._save()
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+
+
+def test_layer_expiry_never_extends_original_permission():
+    initial = Retention(original=10, summary=20, audit=30)
+    live = Retention(original=40, summary=15, audit=30)
+    assert initial.visible(live, 10) == {"summary", "audit"}
+    assert initial.visible(live, 15) == {"audit"}
+    assert not initial.visible(live, 30)
+    assert not initial.visible(Retention(), 1)
+    assert not initial.visible(live, float("nan"))
+
+
+def test_failed_registration_rolls_back(delivery, monkeypatch):
+    d = delivery
+    grant_id = grant(d)
+
+    def fail():
+        raise OSError("fixture")
+
+    monkeypatch.setattr(d.manager.catalog, "_save", fail)
+    with pytest.raises(OSError):
+        d.links.issue(RUN, grant_id, "reader", d.deadline)
+    assert not d.manager.catalog.data.get("delivery_links")
+
+
+def test_link_is_local_to_account_catalog(delivery, tmp_path):
+    d = delivery
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    other = SimpleNamespace(catalog=ReportWorkflowService(tmp_path / "other"))
+    with pytest.raises(WorkflowError):
+        DeliveryLinks(other, d.links.resolve).download(key, "reader")
+
+
+def test_permission_lost_during_read_returns_no_bytes(delivery):
+    d = delivery
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    policies = iter([d.policy["current"], Retention()])
+    links = DeliveryLinks(d.manager, lambda *_: next(policies))
+    with pytest.raises(WorkflowError):
+        links.download(key, "reader")
+    assert next(policies, None) is None
