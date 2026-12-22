@@ -230,7 +230,11 @@ async def test_published_catalog_external_discovery(tmp_path, monkeypatch):
         "draft_bindings": {"skill:test": cid},
     }
     plugins.data["versions"][digest] = package
-    monkeypatch.setattr(plugins, "_archive", lambda key: {})
+    monkeypatch.setattr(
+        plugins, "_archive", lambda key: {"components": [{"kind": "skill", "key": "test"}]}
+    )
+    monkeypatch.setattr(plugins, "_draft", lambda package, component: active)
+    active.update(catalog._draft(active))
     app = FastAPI()
     app.include_router(router)
     app.state.research = SimpleNamespace(
