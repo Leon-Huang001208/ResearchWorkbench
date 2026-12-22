@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from core.observability import get_logger
 
 from ..datahub import providers
-from ..datahub.contracts import RAW_STOCK_SEMANTICS, BusinessQuery
+from ..datahub.contracts import RAW_STOCK_SEMANTICS, BusinessQuery, is_concrete_source
 from ..datahub.providers import ProviderError, cn_stock_identity
 from ..datahub.providers_akshare import (
     CHINA_MACRO_SCHEMA,
@@ -203,9 +203,8 @@ class LocalReadThroughPlan:
 
 def _map_lake_source(raw_source: str) -> str:
     cleaned = str(raw_source or "").strip().lower()
-    if not cleaned:
-        return "baostock"
-    return _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
+    source = _LAKE_SOURCE_TO_DATAHUB.get(cleaned, cleaned)
+    return source if is_concrete_source(source) else ""
 
 
 def _is_live_stock_quote_query(query: BusinessQuery) -> bool:
@@ -250,6 +249,7 @@ def _lake_dynamic_adjust_rows(
     *,
     adjust: str,
     as_of: str | None = None,
+    used_indices: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`."""
     if not bars:
@@ -269,6 +269,8 @@ def _lake_dynamic_adjust_rows(
         else:
             pos = bisect.bisect_right(f_dates, dt) - 1
             pos = max(pos, 0)
+            if used_indices is not None:
+                used_indices.add(pos)
             step_adj.append(f_adj[pos])
             step_cum.append(f_cum[pos])
 
@@ -1648,7 +1650,9 @@ class LocalDataReader:
             return None
         matched_lake_symbol = str(raw_rows[0]["symbol"])
 
-        row_sources = {_map_lake_source(str(r["source"])) for r in raw_rows}
+        row_sources = {_map_lake_source(r["source"]) for r in raw_rows}
+        if "" in row_sources:
+            return None
         if exact_source is not None and row_sources != {exact_source}:
             return None
         if allowed_sources is not None and not row_sources.issubset(allowed_sources):
@@ -1681,7 +1685,7 @@ class LocalDataReader:
                 fac_params.append(as_of_day)
             fac_rows = conn.execute(
                 f"""
-                SELECT trade_date, adj_factor, cum_factor
+                SELECT trade_date, adj_factor, cum_factor, source
                 FROM adjustment_factors
                 WHERE {' AND '.join(fac_clauses)}
                 ORDER BY trade_date ASC
@@ -1692,7 +1696,15 @@ class LocalDataReader:
                 (str(r["trade_date"]), float(r["adj_factor"]), float(r["cum_factor"]))
                 for r in fac_rows
             ]
-            bars_dicts = _lake_dynamic_adjust_rows(bars_dicts, factors, adjust=adj, as_of=as_of_day)
+            used_indices: set[int] = set()
+            bars_dicts = _lake_dynamic_adjust_rows(
+                bars_dicts, factors, adjust=adj, as_of=as_of_day, used_indices=used_indices
+            )
+            row_sources.update(_map_lake_source(fac_rows[i]["source"]) for i in used_indices)
+            if "" in row_sources or (exact_source is not None and row_sources != {exact_source}):
+                return None
+            if allowed_sources is not None and not row_sources.issubset(allowed_sources):
+                return None
             if not bars_dicts:
                 return None
         else:
@@ -1844,6 +1856,7 @@ class LocalDataReader:
             metadata={
                 "local_store_hit": True,
                 "unified_lake_hit": True,
+                "local_store_sources": sorted(row_sources),
                 "local_store_dataset_id": f"unified_lake.bars_daily_raw.{adj}",
                 "availability_basis": str(raw_rows[0]["pit_basis"] or "vendor_native"),
                 "historical_point_in_time": True,
@@ -1903,12 +1916,20 @@ class LocalDataReader:
                 clauses.append("trade_date <= ?")
                 sql_params.append(end_d)
             rows_db = conn.execute(
-                f"SELECT market, trade_date, is_trading_day FROM trading_calendar WHERE {' AND '.join(clauses)} ORDER BY trade_date ASC",
+                f"SELECT market, trade_date, is_trading_day, source FROM trading_calendar WHERE {' AND '.join(clauses)} ORDER BY trade_date ASC",
                 sql_params,
             ).fetchall()
             if not rows_db:
                 return None
-            mapped_source = exact_source or "baostock"
+            # This result carries one authorization fingerprint. Never relabel a calendar.
+            if any(not str(row["source"] or "").strip() for row in rows_db):
+                return None
+            sources = {_map_lake_source(row["source"]) for row in rows_db}
+            if len(sources) != 1 or "" in sources:
+                return None
+            mapped_source = sources.pop()
+            if exact_source is not None and mapped_source != exact_source:
+                return None
             if allowed_sources is not None and mapped_source not in allowed_sources:
                 return None
             out_rows = [
@@ -1935,6 +1956,7 @@ class LocalDataReader:
                 metadata={
                     "local_store_hit": True,
                     "unified_lake_hit": True,
+                    "local_store_sources": [mapped_source],
                     "local_store_dataset_id": "unified_lake.trading_calendar",
                     "availability_basis": "official_release",
                     "historical_point_in_time": True,
@@ -1998,7 +2020,9 @@ class LocalDataReader:
             if not rows_db:
                 return None
 
-            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            row_sources = {_map_lake_source(r["source"]) for r in rows_db}
+            if "" in row_sources:
+                return None
             if exact_source is not None and row_sources != {exact_source}:
                 return None
             if allowed_sources is not None and not row_sources.issubset(allowed_sources):
@@ -2053,6 +2077,7 @@ class LocalDataReader:
             metadata: dict[str, Any] = {
                 "local_store_hit": True,
                 "unified_lake_hit": True,
+                "local_store_sources": sorted(row_sources),
                 "local_store_dataset_id": "unified_lake.financial_records_pit",
                 "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
                 "historical_point_in_time": True,
@@ -2125,7 +2150,9 @@ class LocalDataReader:
                     min_unbounded_rows=5,
                 ):
                     return None
-                c_sources = {_map_lake_source(str(r["source"])) for r in c_rows}
+                c_sources = {_map_lake_source(r["source"]) for r in c_rows}
+                if "" in c_sources:
+                    return None
                 if exact_source is not None and c_sources != {exact_source}:
                     return None
                 if allowed_sources is not None and not c_sources.issubset(allowed_sources):
@@ -2170,6 +2197,7 @@ class LocalDataReader:
                     metadata={
                         "local_store_hit": True,
                         "unified_lake_hit": True,
+                        "local_store_sources": sorted(c_sources),
                         "local_store_dataset_id": "unified_lake.bars_daily_raw.commodity",
                         "availability_basis": str(c_rows[0]["pit_basis"] or "exchange_close"),
                         "historical_point_in_time": True,
@@ -2216,7 +2244,9 @@ class LocalDataReader:
                 min_unbounded_rows=5,
             ):
                 return None
-            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            row_sources = {_map_lake_source(r["source"]) for r in rows_db}
+            if "" in row_sources:
+                return None
             if exact_source is not None and row_sources != {exact_source}:
                 return None
             if allowed_sources is not None and not row_sources.issubset(allowed_sources):
@@ -2259,6 +2289,7 @@ class LocalDataReader:
                 metadata={
                     "local_store_hit": True,
                     "unified_lake_hit": True,
+                    "local_store_sources": sorted(row_sources),
                     "local_store_dataset_id": "unified_lake.derivatives_daily_raw",
                     "availability_basis": str(rows_db[0]["pit_basis"] or "exchange_close"),
                     "historical_point_in_time": True,
@@ -2315,7 +2346,9 @@ class LocalDataReader:
                 min_unbounded_rows=5,
             ):
                 return None
-            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            row_sources = {_map_lake_source(r["source"]) for r in rows_db}
+            if "" in row_sources:
+                return None
             if exact_source is not None and row_sources != {exact_source}:
                 return None
             if allowed_sources is not None and not row_sources.issubset(allowed_sources):
@@ -2359,6 +2392,7 @@ class LocalDataReader:
                 metadata={
                     "local_store_hit": True,
                     "unified_lake_hit": True,
+                    "local_store_sources": sorted(row_sources),
                     "local_store_dataset_id": "unified_lake.bond_daily_raw",
                     "availability_basis": str(rows_db[0]["pit_basis"] or "exchange_close"),
                     "historical_point_in_time": True,
@@ -2416,7 +2450,9 @@ class LocalDataReader:
                 min_unbounded_rows=1,
             ):
                 return None
-            row_sources = {_map_lake_source(str(r["source"])) for r in rows_db}
+            row_sources = {_map_lake_source(r["source"]) for r in rows_db}
+            if "" in row_sources:
+                return None
             if exact_source is not None and row_sources != {exact_source}:
                 return None
             if allowed_sources is not None and not row_sources.issubset(allowed_sources):
@@ -2456,6 +2492,7 @@ class LocalDataReader:
                 metadata={
                     "local_store_hit": True,
                     "unified_lake_hit": True,
+                    "local_store_sources": sorted(row_sources),
                     "local_store_dataset_id": "unified_lake.fund_records_pit",
                     "availability_basis": str(rows_db[0]["pit_basis"] or "official_release"),
                     "historical_point_in_time": True,
