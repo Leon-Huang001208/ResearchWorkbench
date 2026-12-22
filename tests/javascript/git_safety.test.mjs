@@ -2454,3 +2454,35 @@ test('v1 migration also preserves objects and refs present only in its concurren
   const migrated=JSON.parse(fs.readFileSync(file));assert.equal(migrated.additionalBundleRefs['refs/heads/bundle-only'],oid);
   assert.equal(verifyBackupDirectory(p.directory,options).restoreVerified,true);
 });
+
+test('restore batches checkpoint refs and rejects incorrect readback', t => {
+  const {root, projectRoot, options} = fixture(t);
+  const tree = git(projectRoot, ['rev-parse', 'HEAD^{tree}']);
+  const input = Array.from({length: 130}, (_, i) => `create refs/t3/研究-${i} ${tree}\n`).join('');
+  assert.equal(spawnSync(gitPath, ['-C', projectRoot, 'update-ref', '--stdin'], {input}).status, 0);
+  git(projectRoot, ['tag', '-a', 'audit', '-m', 'fixture']);
+  const wrapper = path.join(root, 'count-git');
+  fs.writeFileSync(wrapper, `#!/bin/sh
+case "$*" in
+  *'/restored.git update-ref '*|*'/restored.git rev-parse '*|*'/restored.git for-each-ref '*|*'/restored.git cat-file '*)
+    echo call >> "$0.log"
+    case "$*" in
+      *' for-each-ref '*) if test -f "$0.badref"; then exit 0; fi ;;
+      *' cat-file --batch-check'*) if test -f "$0.missing"; then echo missing; exit 0; fi ;;
+    esac ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  options.gitPath = wrapper;
+  options.preservationRefs = {"refs/keep/tree": tree, "refs/keep/head": git(projectRoot, ["rev-parse", "HEAD"])};
+  const point = backupRepository({projectRoot}, options);
+  assert.equal(point.restoreVerified, true);
+  const calls = fs.readFileSync(wrapper + '.log', 'utf8').trim().split('\n').length;
+  t.diagnostic(`restore Git calls: ${calls}`);
+  assert.ok(calls > 0 && calls <= 5, `restore Git calls: ${calls}`);
+  for (const fault of ['.badref', '.missing']) {
+    fs.writeFileSync(wrapper + fault, '');
+    assert.throws(() => verifyBackupDirectory(point.directory, options), {code: 'RESTORE_REF_MISMATCH'});
+    fs.unlinkSync(wrapper + fault);
+  }
+});
