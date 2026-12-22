@@ -1396,14 +1396,15 @@ class DataHub:
                         defer_workload_limit=defer_limit,
                         system_scope=system_scope,
                     )
-                self._check_execution_budget(deadline)
-                accepted = (
+                eligible = (
                     result.status in {"complete", "snapshot"}
                     and bool(result.rows)
                     and not result.missing
                     and code is None
                     and self.source_configuration_digest(resolution.provider_id) == configuration
                 )
+                self._check_execution_budget(deadline)
+                accepted = eligible
                 return result
             except providers.ProviderError as exc:
                 code = str(exc)

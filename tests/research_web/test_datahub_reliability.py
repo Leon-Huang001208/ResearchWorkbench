@@ -483,6 +483,26 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(health.available(key))
         self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
 
+    async def test_probe_deadline_includes_final_configuration_read(self):
+        health, key, query, initial = self._expired_probe()
+        self.hub.query_deadlines[self.sid, "config"] = 101.0
+        with patch("app.research_web.datahub.time") as clock:
+            clock.monotonic.return_value = 100.0
+
+            def slow_digest(source):
+                clock.monotonic.return_value = 102.0
+                return "a" * 64
+
+            async def fetch(*args, **kwargs):
+                self.hub.source_configuration_digest = slow_digest
+                return Result(status="complete", rows=[{"metric": 1}])
+
+            with patch.object(self.hub, "_fetch_with_execution_health", fetch):
+                result, _ = await self.hub._execute_business(self.sid, "config", query, initial)
+        self.assertFalse(health.available(key))
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
+
     async def test_gap_cancellation_inherits_parent_deadline(self):
         query = BusinessQuery(capability="financials", source="tinysoft")
         self.hub.query_deadlines[self.sid, "parent"] = 101.0
