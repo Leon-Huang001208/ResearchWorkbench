@@ -60,7 +60,7 @@ def _page(raw, body):
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         fail("knowledge_text_encoding_review", 422)
-    if "\x00" in text or not text.strip():
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", text) or not text.strip():
         fail("knowledge_text_content_review", 422)
     ref = body.model_dump(include={"source_id", "path", "version", "sha256"})
     items = []

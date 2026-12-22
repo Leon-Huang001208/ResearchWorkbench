@@ -511,7 +511,16 @@ def test_local_passages_reject_changed_or_revoked(intake_api, monkeypatch):
 
 def test_local_passages_review_invalid_inputs(intake_api):
     request, _, inbox, _, _ = intake_api
-    for name, raw in [("binary.txt", b"\x00abc"), ("legacy.md", b"\xff"), ("other.pdf", b"pdf")]:
+    valid = _registered_text(request, inbox / "tabs.txt", b"one\ttwo\r\nthree")
+    assert request.parse(valid).json()["items"][0]["text"] == "one\ttwo\r\nthree"
+    for name, raw in [
+        ("binary.txt", b"\x00abc"),
+        ("control.txt", b"\x01\x02\x03\x04"),
+        ("del.md", b"before\x7fafter"),
+        ("c1.md", "mixed\u009btext".encode()),
+        ("legacy.md", b"\xff"),
+        ("other.pdf", b"pdf"),
+    ]:
         ref = _registered_text(request, inbox / name, raw)
         assert request.parse(ref).status_code == 422
     ref = _registered_text(request, inbox / "draft.md", b"~~~\n# open")
