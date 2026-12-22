@@ -332,6 +332,25 @@ class HarnessTokenStore:
                 ),
             )
 
+    def require_project_grant(self, record: TokenRecord) -> None:
+        """Recheck the authenticated grant after waiting for the tenant runtime."""
+        with self.accounts._connection() as db:
+            row = db.execute(
+                "SELECT t.scopes, t.expires_at FROM mcp_api_tokens t "
+                "JOIN accounts a ON a.id=t.user_id "
+                "WHERE t.id=? AND t.user_id=? AND t.revoked=0 AND a.enabled=1",
+                (record.grant_id, record.user_id),
+            ).fetchone()
+            if (
+                row is None
+                or CONFIGURED_DATA_SCOPE not in row["scopes"].split()
+                or (
+                    row["expires_at"] is not None
+                    and float(row["expires_at"]) <= self.accounts._now()
+                )
+            ):
+                raise ReadError("invalid_mcp_token")
+
     def record_token_used(
         self,
         token_id: str,
@@ -788,6 +807,10 @@ class HarnessMCP:
         backend = await self.datahub._backend(record.user_id)
         if backend.service_only:
             raise ReadError("embedded_research_disabled")
+        try:
+            self.tokens.require_project_grant(record)
+        except AccountError as exc:
+            raise ReadError("temporarily_unavailable") from exc
         return await self.datahub._request(
             backend,
             "GET" if action == "queue" else "POST",

@@ -642,3 +642,50 @@ def test_project_discovery_matches_call_scope(tmp_path):
                     assert response["error"]["code"] == -32601
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", ["revoke", "expire", "unavailable"])
+def test_project_grant_rechecked_after_backend_resolution(tmp_path, monkeypatch, change):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    now = [1000.0]
+    client, accounts, _, _, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id, ttl_days=1)
+    datahub = client.app.state.mcp_facade.harness.datahub
+    resolve = datahub._backend
+    forward = AsyncMock(return_value={})
+
+    async def resolve_and_invalidate(user_id):
+        backend = await resolve(user_id)
+        if change == "revoke":
+            assert tokens.revoke_token(alice.id, grant.id)
+        elif change == "expire":
+            now[0] = grant.expires_at
+        else:
+
+            def unavailable():
+                raise AccountError("account_store_failed", 503)
+
+            monkeypatch.setattr(accounts, "_connection", unavailable)
+        return backend
+
+    monkeypatch.setattr(datahub, "_backend", resolve_and_invalidate)
+    monkeypatch.setattr(datahub, "_request", forward)
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "claim_project_task", "arguments": {"task_id": str(uuid4())}},
+            },
+        )
+    forward.assert_not_awaited()
+    result = response.json()["result"]
+    assert result["isError"]
+    expected = "temporarily_unavailable" if change == "unavailable" else "invalid_mcp_token"
+    assert json.loads(result["content"][0]["text"])["error"]["code"] == expected
