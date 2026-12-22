@@ -54,6 +54,8 @@ def _utc(t: datetime) -> datetime:
 
 def _reason(row: FactorPair, signal: datetime, cutoff: datetime, purpose: Purpose) -> str | None:
     for v in (row.value, row.target):
+        if type(v) is int and float(v) != v:
+            raise ValueError("factor_integer_precision")
         if v is not None and (type(v) not in (int, float) or not math.isfinite(v)):
             raise ValueError("factor_nonfinite")
     if row.value is None or row.available_at is None:
@@ -82,7 +84,11 @@ def _reason(row: FactorPair, signal: datetime, cutoff: datetime, purpose: Purpos
 def _scaled(values: list[float]) -> list[float]:
     # Keep the product of sums of squares in range without shifting ranks.
     exponent = math.frexp(max(map(abs, values)))[1]
-    return [math.ldexp(v, -exponent) for v in values]
+    scaled = [math.ldexp(v, -exponent) for v in values]
+    # Remove a common offset before the mean rounds away small deviations.
+    low, high = min(scaled), max(scaled)
+    origin = low if low > 0 else min(high, 0.0)
+    return [v - origin for v in scaled]
 
 
 def _ranks(values: list[float]) -> list[float]:
@@ -100,6 +106,7 @@ def review_factor(
 ) -> FactorReview:
     """Report raw signed associations. Caller supplies the full universe and aligned targets."""
     try:
+        definition = FactorDefinition.model_validate(vars(definition), strict=True)
         signal, cutoff = _utc(signal_at), _utc(evaluated_at)
         if purpose not in ("risk_exposure", "forward_return") or cutoff < signal:
             raise ValueError("factor_review_invalid")
