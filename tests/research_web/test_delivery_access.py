@@ -12,6 +12,7 @@ from app.research_web.report_workflows import collaboration_acl as acl
 from app.research_web.report_workflows.delivery_access import DeliveryLinks, Retention
 from app.research_web.report_workflows.external_harness import ExternalHarnessCoordinator
 from app.research_web.report_workflows.runtime import ReportWorkflowRuntime
+from app.research_web.store import Store
 
 RUN = "a" * 32
 PDF = b"%PDF-1.7\ntest fixture"
@@ -189,3 +190,69 @@ def test_reject_symlink_even_with_identical_content(delivery, directory):
     path.symlink_to(moved, target_is_directory=directory)
     with pytest.raises(WorkflowError):
         d.links.download(key, "reader")
+
+
+def test_native_weekly_uses_bound_session(delivery, tmp_path, monkeypatch):
+    d = delivery
+    sid = "b" * 36
+    store = Store(tmp_path)
+    store.data["sessions"][sid] = {}
+    d.manager.runtime.service.store = store
+    outputs = store.directory(sid) / "outputs"
+    outputs.mkdir(parents=True)
+    original = d.path.rename(outputs / NAME)
+    with d.manager.catalog._exclusive():
+        row = d.manager.catalog.data["runs"][RUN]
+        binding = row.pop("external_finalization_binding")
+        row.update(execution_mode="native", session_id=sid, finalization_binding=binding)
+        d.manager.catalog._save()
+    monkeypatch.setattr(
+        "app.research_web.report_workflows.runtime.finalization_binding",
+        lambda service, session: binding,
+    )
+    key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+    assert d.links.download(key, "reader") == PDF
+    original.write_bytes(b"%PDF-changed")
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+    original.write_bytes(PDF)
+    with d.manager.catalog._exclusive():
+        d.manager.catalog.data["runs"][RUN]["session_id"] = "c" * 36
+        d.manager.catalog._save()
+    with pytest.raises(WorkflowError):
+        d.links.download(key, "reader")
+
+
+def test_owner_cannot_use_grant_revoked_in_last_resolve(delivery):
+    d = delivery
+    owner = "owner_default"
+    original = grant(d, principal_id=owner)
+    key = d.links.issue(RUN, original, owner, d.deadline)
+    calls = []
+
+    def resolve(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            acl.revoke_share_grant(RUN, original, acl.RevokeShareGrantRequest(), d.request)
+        return d.policy["current"]
+
+    with pytest.raises(WorkflowError):
+        DeliveryLinks(d.manager, resolve).download(key, owner)
+    assert len(calls) == 2
+
+
+def test_initial_retention_snapshot_survives_reused_resolver(delivery, monkeypatch):
+    d = delivery
+    cutoff = d.deadline - 60
+    policy = Retention(original=cutoff)
+    deadlines = iter([cutoff, d.deadline, d.deadline, d.deadline])
+
+    def resolve(*_):
+        policy.original = next(deadlines)
+        return policy
+
+    links = DeliveryLinks(d.manager, resolve)
+    key = links.issue(RUN, grant(d), "reader", d.deadline)
+    monkeypatch.setattr(time, "time", lambda: cutoff)
+    with pytest.raises(WorkflowError):
+        links.download(key, "reader")

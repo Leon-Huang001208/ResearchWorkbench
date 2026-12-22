@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.observability import get_logger
 
-from . import collaboration_acl
+from ..store import StoreError
+from . import collaboration_acl, weekly_quality
 from .external_harness import MAX_ARTIFACT_BYTES
 from .models import WorkflowError
 
@@ -40,6 +41,7 @@ class Retention(BaseModel):
 class _Link(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
     run_id: str = Field(pattern="^[a-f0-9]{32}$")
+    session_id: str | None = Field(default=None, min_length=1)
     grant_id: str = Field(min_length=1)
     issued: float = Field(gt=0)
     expires: float = Field(gt=0)
@@ -82,7 +84,7 @@ class DeliveryLinks:
         self.catalog = manager.catalog
         self.resolve = resolve
 
-    def _check(self, link, principal):
+    def _bound_run(self, link, principal):
         if link.principal != principal or not link.issued <= time.time() < link.expires:
             raise _denied()
         row = self.catalog.data["runs"].get(link.run_id) or {}
@@ -109,7 +111,21 @@ class DeliveryLinks:
             a.get("sha256") for a in binding.get("artifacts", []) if a.get("name") == link.filename
         ] != [link.revision]:
             raise _denied()
-        path = self.catalog.run_path(link.run_id) / "outputs" / link.filename
+        external = row.get("execution_mode") == "external_harness"
+        if external != (link.session_id is None) or (
+            not external and row.get("session_id") != link.session_id
+        ):
+            raise _denied()
+        return row, grant
+
+    def _check(self, link, principal):
+        row, grant = self._bound_run(link, principal)
+        root = (
+            self.catalog.run_path(link.run_id)
+            if link.session_id is None
+            else self.manager.runtime.service.store.directory(link.session_id)
+        )
+        path = root / "outputs" / link.filename
         if not path.is_file() or path.stat().st_size > MAX_ARTIFACT_BYTES:
             raise _denied()
         live = self.resolve(link.run_id, principal, link.filename)
@@ -138,11 +154,14 @@ class DeliveryLinks:
                 raise _denied()
         elif self.manager.runtime.public_run(row).get("finalization_status") != "finalized":
             raise _denied()
+        self._bound_run(link, principal)
         now = time.time()
         if not link.issued <= now < link.expires or "original" not in link.retention.visible(
             live, now
         ):
             raise _denied()
+
+        return root
 
     def issue(self, run_id: str, grant_id: str, principal: str, expires: float) -> str:
         with self.catalog._exclusive():
@@ -151,21 +170,29 @@ class DeliveryLinks:
             if not grant.get("filename"):
                 raise _denied()
             try:
+                initial = self.resolve(run_id, principal, grant["filename"])
+                if not isinstance(initial, Retention):
+                    raise _denied()
                 link = _Link(
                     run_id=run_id,
+                    session_id=(
+                        None
+                        if row.get("execution_mode") == "external_harness"
+                        else row.get("session_id")
+                    ),
                     grant_id=grant_id,
                     principal=principal,
                     issued=time.time(),
                     expires=expires,
                     filename=grant.get("filename"),
                     revision=grant.get("pinned_revision"),
-                    retention=self.resolve(run_id, principal, grant.get("filename")),
+                    retention=initial.model_dump(),
                 )
             except ValidationError:
                 raise _denied() from None
             try:
                 self._check(link, principal)
-            except OSError:
+            except (OSError, StoreError):
                 log.warning("delivery_link_issue_unavailable")
                 raise _denied() from None
             key = uuid4().hex
@@ -183,10 +210,10 @@ class DeliveryLinks:
         with self.catalog._exclusive():
             try:
                 link = _Link.model_validate(self.catalog.data.get("delivery_links", {}).get(key))
-                self._check(link, principal)
-                path = self.catalog.run_path(link.run_id) / "outputs" / link.filename
-                with path.open("rb") as stream:
-                    data = stream.read(MAX_ARTIFACT_BYTES + 1)
+                root = self._check(link, principal)
+                data = weekly_quality._read(
+                    root, "outputs/" + link.filename, limit=MAX_ARTIFACT_BYTES
+                )
                 if (
                     len(data) > MAX_ARTIFACT_BYTES
                     or not data.startswith(b"%PDF-")
@@ -194,7 +221,7 @@ class DeliveryLinks:
                 ):
                     raise _denied()
                 self._check(link, principal)
-            except (OSError, ValidationError):
+            except (OSError, StoreError, ValidationError):
                 log.warning("delivery_link_read_failed")
                 raise _denied() from None
             return data
