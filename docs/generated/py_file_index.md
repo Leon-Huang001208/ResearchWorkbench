@@ -4053,7 +4053,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -4061,6 +4061,31 @@ Functions:
 - `_descriptor_function`
 - `_optional_function_fingerprint`
 - `_is_host_process_entry`
+
+
+## `app/research_web/capabilities/discovery.py`
+
+Module docstring:
+> Published, account-local skill projections for external research clients.
+
+Imports:
+- `core.observability`
+- `importlib.metadata`
+- `institute`
+- `models`
+- `packages`
+- `packaging.requirements`
+- `tools`
+
+Functions:
+- `facets`
+  - Index only declared labels. Unclassified dimensions remain empty.
+- `_visible`
+- `_dependencies`
+- `published_skills`
+- `public_skill`
+- `matches`
+- `discovery_fields`
 
 
 ## `app/research_web/capabilities/institute.py`
@@ -4411,11 +4436,13 @@ Module docstring:
 > Local product package APIs; runtime mutations share ResearchService.lock.
 
 Imports:
+- `discovery`
 - `fastapi`
 - `fastapi.responses`
 - `models`
 - `packages`
 - `tools`
+- `typing`
 
 Functions:
 - `catalog`
@@ -12112,6 +12139,7 @@ Module docstring:
 > Fixed frozen GET adapter. No discovery, arbitrary URL, or execution fallback.
 
 Imports:
+- `capabilities.discovery`
 - `config`
 - `core.observability`
 - `datahub.contracts`
@@ -14721,7 +14749,7 @@ Imports:
 Classes:
 - `PluginService`
   - Package review never replaces component-specific runtime authorization.
-  - methods: __init__, save, _row, _archive, preview, detail, confirm_native, version_authorized, manages_capability, capability_authorized, native_authorized, list, synchronize, review, _reviewed, _idle, _mcp_active, _draft, enable, disable, disable_mcp, pin, before_message, before_message_async, hook_cancellation, cancel_hook, command, mcp_preview, mcp_install, _require_mcp_process_isolation, mcp_review_snapshot, mcp_review, uninstall
+  - methods: __init__, save, _row, _archive, preview, detail, confirm_native, version_authorized, manages_capability, capability_authorized, discovery_authorized, native_authorized, list, synchronize, review, _reviewed, _idle, _mcp_active, _draft, enable, disable, disable_mcp, pin, before_message, before_message_async, hook_cancellation, cancel_hook, command, mcp_preview, mcp_install, _require_mcp_process_isolation, mcp_review_snapshot, mcp_review, uninstall
 
 Functions:
 - `awaited`

@@ -347,3 +347,95 @@ def test_gateway_admin_identity_cannot_be_forged(tmp_path):
             headers={"Origin": "http://localhost", "X-RWB-Page-User": admin.id},
         )
         assert preview.status_code == 201, preview.text
+
+
+@pytest.mark.asyncio
+async def test_external_discovery_rejects_republished_plugin_skill(tmp_path):
+    from types import SimpleNamespace
+
+    from app.research_web.capabilities.catalog import CapabilityCatalog
+    from app.research_web.capabilities.discovery import published_skills
+    from app.research_web.capabilities.models import CapabilityError
+
+    catalog = CapabilityCatalog(tmp_path)
+    plugins = PluginService(tmp_path, catalog, idle_gate=lambda: True)
+    package = plugins.preview(bundle())
+    digest = package["digest"]
+    plugins.review(digest, package["permissions"], "admin")
+    await plugins.enable(digest)
+    bindings = plugins.data["versions"][digest]["bindings"]
+    cid = next(value["id"] for key, value in bindings.items() if key.startswith("skill:"))
+    service = SimpleNamespace(
+        capabilities=catalog,
+        plugins=plugins,
+        datahub=SimpleNamespace(catalog=lambda: {"sources": [], "bindings": []}),
+    )
+    assert published_skills(service, cid)["version"] == 1
+    draft = catalog.row(cid)["draft"]
+    catalog.edit(cid, {**draft, "instructions": draft["instructions"] + "\nUnapproved revision."})
+    assert "Unapproved" not in published_skills(service, cid)["current_version"]["instructions"]
+    catalog.publish(cid)
+    assert catalog.row(cid)["version"] == 2 and plugins.capability_authorized(cid)
+    assert cid not in {item["id"] for item in published_skills(service)["items"]}
+    with pytest.raises(CapabilityError) as denied:
+        published_skills(service, cid, include_references=True)
+    assert denied.value.code == "capability_not_found"
+
+
+@pytest.mark.asyncio
+async def test_reenable_rejects_edited_unpublished_plugin_draft(tmp_path):
+    from types import SimpleNamespace
+
+    from app.research_web.capabilities.catalog import CapabilityCatalog
+    from app.research_web.capabilities.discovery import published_skills
+    from app.research_web.capabilities.models import CapabilityError
+
+    catalog = CapabilityCatalog(tmp_path)
+    plugins = PluginService(tmp_path, catalog, idle_gate=lambda: True)
+    metadata = {
+        "description": "Read supplied text",
+        "category": "插件",
+        "inputs": [{"name": "question", "label": "输入", "type": "text", "required": True}],
+        "scenarios": ["Read supplied text"],
+        "default_formats": [],
+        "required_tools": ["unavailable_fixture_tool"],
+    }
+    package = plugins.preview(bundle(extra={"skills/read/capability.json": json.dumps(metadata)}))
+    digest = package["digest"]
+    plugins.review(digest, package["permissions"], "admin")
+    await plugins.enable(digest)
+    row = plugins.data["versions"][digest]
+    key = "skill:read"
+    assert key not in row["bindings"]
+    assert {i["code"] for i in row["component_issues"][key]} == {"tool_unavailable"}
+    cid = row["draft_bindings"][key]
+    draft = catalog.row(cid)["draft"]
+    edited = {
+        **draft,
+        "metadata": {**draft["metadata"], "required_tools": []},
+        "instructions": draft["instructions"] + "\nUnapproved revision.",
+    }
+    catalog.edit(cid, edited)
+    assert catalog.check(cid)["valid"]
+    await plugins.disable(digest)
+    await plugins.enable(digest)
+    service = SimpleNamespace(
+        capabilities=catalog,
+        plugins=plugins,
+        datahub=SimpleNamespace(catalog=lambda: {"sources": [], "bindings": []}),
+    )
+    assert cid not in {item["id"] for item in published_skills(service)["items"]}
+    with pytest.raises(CapabilityError) as denied:
+        published_skills(service, cid, include_references=True)
+    assert denied.value.code == "capability_not_found"
+    assert key not in row["bindings"] and catalog.row(cid)["version"] is None
+    assert row["component_issues"][key][0]["code"] == "plugin_draft_changed"
+    assert catalog.row(cid)["draft"] == edited
+
+    # Simulate a persisted pre-fix binding to the edited first publication.
+    catalog.publish(cid)
+    row["bindings"][key] = {"id": cid, "version": 1}
+    assert plugins.capability_authorized(cid)
+    assert not plugins.discovery_authorized(cid, 1)
+    with pytest.raises(CapabilityError, match=".+"):
+        published_skills(service, cid)
