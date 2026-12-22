@@ -70,7 +70,10 @@ class WatchlistRuns:
         identity = dict(space_id="team", actor_id=actor, pool_id=pool_id, **key.model_dump())
         # Each gateway has one team space, physically rooted in its own account store.
         path = self.pools.root / ("run-" + _digest(identity) + ".json")
+        receipt = path.with_suffix(".receipt")
         try:
+            if receipt.is_symlink() or (receipt.exists() and not path.exists()):
+                raise ValueError("missing_frozen_snapshot")
             if freeze and not path.exists():
                 symbols = _clean_symbols(pool["symbols"])
                 if not symbols:
@@ -95,7 +98,9 @@ class WatchlistRuns:
                 not isinstance(record, dict)
                 or any(record.get(k) != v for k, v in identity.items())
                 or any(
-                    type(record[k]) not in (float, int) or not math.isfinite(record[k])
+                    type(record[k]) not in (float, int)
+                    or not math.isfinite(record[k])
+                    or record[k] < 0
                     for k in ("pool_updated_at", "frozen_at")
                 )
                 or not record["symbols"]
@@ -105,6 +110,18 @@ class WatchlistRuns:
                 != set(identity) | {"symbols", "member_version", "pool_updated_at", "frozen_at"}
             ):
                 raise ValueError("invalid_watchlist_run")
+            # Acknowledge a freeze only after its independent execution receipt exists.
+            expected = {"snapshot_digest": _digest(record)}
+            if freeze and not receipt.exists():
+                self._pool(token, actor, pool_id)
+                _publish(receipt, expected)
+            if (
+                receipt.is_symlink()
+                or not receipt.is_file()
+                or receipt.stat().st_size > 256
+                or json.loads(receipt.read_bytes()) != expected
+            ):
+                raise ValueError("invalid_execution_receipt")
         except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             log.error("watchlist_run_unavailable", error_type=type(exc).__name__)
             raise SharedWatchlistsError("watchlist_run_unavailable", 503) from exc

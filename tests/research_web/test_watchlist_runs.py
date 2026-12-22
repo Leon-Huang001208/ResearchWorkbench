@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -95,3 +96,22 @@ def test_corrupt_snapshot_is_never_replaced(team):
         with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable"):
             runs.run(token, uid, pid, key, freeze=freeze)
     assert path.read_text() == "{}"
+
+
+def test_missing_file_and_invalid_time_cannot_refreeze(team):
+    accounts, pools, pid, uid, token = team
+    runs = WatchlistRuns(accounts, pools)
+    key = RunKey(purpose="report", execution_id="past")
+    original = runs.run(token, uid, pid, key, freeze=True)
+    path = next(pools.root.glob("run-*.json"))
+    pools.update_watchlist(pid, symbols=["new"])
+    for field in ("frozen_at", "pool_updated_at"):
+        for value in (None, "0", -1, True, float("inf")):
+            path.write_text(json.dumps({**original, field: value}))
+            with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable"):
+                runs.run(token, uid, pid, key, freeze=False)
+    path.unlink()
+    for freeze in (False, True):
+        with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable"):
+            runs.run(token, uid, pid, key, freeze=freeze)
+    assert not path.exists()
