@@ -644,7 +644,9 @@ def test_project_discovery_matches_call_scope(tmp_path):
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("change", ["revoke", "expire", "unavailable"])
+@pytest.mark.parametrize(
+    "change", ["revoke", "expire", "unavailable", "account_expired", "harness_disabled"]
+)
 def test_project_grant_rechecked_after_backend_resolution(tmp_path, monkeypatch, change):
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -663,6 +665,10 @@ def test_project_grant_rechecked_after_backend_resolution(tmp_path, monkeypatch,
             assert tokens.revoke_token(alice.id, grant.id)
         elif change == "expire":
             now[0] = grant.expires_at
+        elif change == "account_expired":
+            accounts.update_user_governance(alice.id, expires_at=now[0])
+        elif change == "harness_disabled":
+            accounts.update_user_governance(alice.id, allow_mcp_harness=False)
         else:
 
             def unavailable():
@@ -689,3 +695,118 @@ def test_project_grant_rechecked_after_backend_resolution(tmp_path, monkeypatch,
     assert result["isError"]
     expected = "temporarily_unavailable" if change == "unavailable" else "invalid_mcp_token"
     assert json.loads(result["content"][0]["text"])["error"]["code"] == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "revoke",
+        "expire",
+        "account_disabled",
+        "account_expired",
+        "harness_disabled",
+        "scope",
+        "unavailable",
+    ],
+)
+def test_skill_result_rechecks_authority_after_read(tmp_path, monkeypatch, change):
+    from app.research_web.mcp_facade.models import SCOPE
+
+    now = [1000.0]
+    client, accounts, _, _, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id, ttl_days=1)
+    datahub = client.app.state.mcp_facade.harness.datahub
+    read = datahub._request
+
+    async def invalidate_after_read(*args, **kwargs):
+        result = await read(*args, **kwargs)
+        if change == "revoke":
+            assert tokens.revoke_token(alice.id, grant.id)
+        elif change == "expire":
+            now[0] = grant.expires_at
+        elif change == "account_disabled":
+            accounts.set_enabled(alice.id, False)
+        elif change == "account_expired":
+            accounts.update_user_governance(alice.id, expires_at=now[0])
+        elif change == "harness_disabled":
+            accounts.update_user_governance(alice.id, allow_mcp_harness=False)
+        elif change == "scope":
+            with accounts._connection() as db:
+                db.execute("UPDATE mcp_api_tokens SET scopes=? WHERE id=?", (SCOPE, grant.id))
+        else:
+
+            def unavailable():
+                raise AccountError("account_store_failed", 503)
+
+            monkeypatch.setattr(accounts, "_connection", unavailable)
+        return result
+
+    monkeypatch.setattr(datahub, "_request", invalidate_after_read)
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": "guide",
+                "method": "tools/call",
+                "params": {
+                    "name": "get_skill_guide",
+                    "arguments": {"skill_id": "company-research"},
+                },
+            },
+        )
+    expected = "temporarily_unavailable" if change == "unavailable" else "invalid_mcp_token"
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": "guide",
+        "error": {"code": -32001, "message": expected},
+    }
+    assert "Company Research" not in response.text
+
+
+def test_skill_batch_rechecks_before_encoding_without_replacing_other_replies(
+    tmp_path, monkeypatch
+):
+    client, accounts, _, _, alice = _build_server(tmp_path)
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id)
+    gateway = client.app.state.mcp_facade.harness
+    dispatch = gateway._dispatch_one
+
+    async def revoke_on_ping(record, item):
+        reply = await dispatch(record, item)
+        if item.get("method") == "ping" and "id" in item:
+            assert tokens.revoke_token(alice.id, grant.id)
+        return reply
+
+    monkeypatch.setattr(gateway, "_dispatch_one", revoke_on_ping)
+    request = {"jsonrpc": "2.0", "id": 4, "method": "tools/call"}
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json=[
+                {**request, "params": {"name": "list_skills"}},
+                {"jsonrpc": "2.0", "method": "ping"},
+                {
+                    **request,
+                    "id": 5,
+                    "params": {
+                        "name": "get_skill_guide",
+                        "arguments": {"skill_id": "company-research"},
+                    },
+                },
+                {**request, "id": 6, "params": {"name": "get_skill_guide"}},
+                {**request, "method": "ping"},
+            ],
+        )
+    listing, guide, malformed, ping = response.json()
+    assert [item["id"] for item in response.json()] == [4, 5, 6, 4]
+    for item in (listing, guide):
+        assert item["error"] == {"code": -32001, "message": "invalid_mcp_token"}
+        assert "result" not in item
+    assert malformed["result"]["isError"]
+    assert ping["result"] == {}
+    assert "Company Research" not in response.text

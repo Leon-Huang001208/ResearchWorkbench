@@ -7,6 +7,7 @@ or a pre-opened browser tab.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -332,22 +333,22 @@ class HarnessTokenStore:
                 ),
             )
 
-    def require_project_grant(self, record: TokenRecord) -> None:
-        """Recheck the authenticated grant after waiting for the tenant runtime."""
+    def require_configured_grant(self, record: TokenRecord) -> None:
+        """Recheck the PAT and account in one snapshot after waiting for tenant I/O."""
         with self.accounts._connection() as db:
             row = db.execute(
-                "SELECT t.scopes, t.expires_at FROM mcp_api_tokens t "
-                "JOIN accounts a ON a.id=t.user_id "
-                "WHERE t.id=? AND t.user_id=? AND t.revoked=0 AND a.enabled=1",
+                "SELECT t.scopes, t.expires_at AS token_expiry, a.expires_at AS account_expiry "
+                "FROM mcp_api_tokens t JOIN accounts a ON a.id=t.user_id "
+                "WHERE t.id=? AND t.user_id=? AND t.revoked=0 AND a.enabled=1 "
+                "AND COALESCE(a.allow_mcp_harness, 1)=1",
                 (record.grant_id, record.user_id),
             ).fetchone()
+            now = self.accounts._now()
             if (
                 row is None
                 or CONFIGURED_DATA_SCOPE not in row["scopes"].split()
-                or (
-                    row["expires_at"] is not None
-                    and float(row["expires_at"]) <= self.accounts._now()
-                )
+                or (row["token_expiry"] is not None and float(row["token_expiry"]) <= now)
+                or (row["account_expiry"] is not None and float(row["account_expiry"]) <= now)
             ):
                 raise ReadError("invalid_mcp_token")
 
@@ -801,16 +802,20 @@ class HarnessMCP:
         except AccountError:
             return False
 
+    async def _recheck_configured_grant(self, record: TokenRecord) -> None:
+        try:
+            await asyncio.to_thread(self.tokens.require_configured_grant, record)
+        except AccountError as exc:
+            log.warning("mcp_harness_auth_store_unavailable")
+            raise ReadError("temporarily_unavailable") from exc
+
     async def _project_task(self, record, name, args):
         action, model, _ = PROJECT_ACTIONS[name]
         data = model.model_validate(args).model_dump()
         backend = await self.datahub._backend(record.user_id)
         if backend.service_only:
             raise ReadError("embedded_research_disabled")
-        try:
-            self.tokens.require_project_grant(record)
-        except AccountError as exc:
-            raise ReadError("temporarily_unavailable") from exc
+        await self._recheck_configured_grant(record)
         return await self.datahub._request(
             backend,
             "GET" if action == "queue" else "POST",
@@ -1101,7 +1106,8 @@ class HarnessMCP:
             record.grant_id, client_hint=hint, explicit_hint=explicit_hint
         )
 
-        if isinstance(parsed, list):
+        batch = isinstance(parsed, list)
+        if batch:
             if not parsed:
                 return JSONResponse(_rpc_error(None, -32600, "invalid_request"), status_code=400)
             if any(
@@ -1114,21 +1120,33 @@ class HarnessMCP:
                 return JSONResponse(
                     _rpc_error(None, -32600, "claim_requires_single_request"), status_code=400
                 )
-            responses = []
-            for item in parsed[:32]:
-                out = await self._dispatch_one(record, item)
-                if out is not None:
-                    responses.append(out)
-            if not responses:
-                return Response(status_code=202)
-            encoded = json.dumps(responses, ensure_ascii=False, separators=(",", ":")).encode(
-                "utf-8"
-            )
-        else:
-            out = await self._dispatch_one(record, parsed)
+
+        responses = []
+        skill_indexes = []
+        for item in parsed[:32] if batch else [parsed]:
+            out = await self._dispatch_one(record, item)
             if out is None:
-                return Response(status_code=202)
-            encoded = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                continue
+            if (
+                out.get("result", {}).get("isError") is False
+                and item["method"] == "tools/call"
+                and item["params"]["name"] in ("list_skills", "get_skill_guide")
+            ):
+                skill_indexes.append(len(responses))
+            responses.append(out)
+        if not responses:
+            return Response(status_code=202)
+
+        # Later calls can outlive the grant. IDs may repeat and notifications omit replies.
+        if skill_indexes:
+            try:
+                await self._recheck_configured_grant(record)
+            except ReadError as exc:
+                for index in skill_indexes:
+                    responses[index] = _rpc_error(responses[index]["id"], -32001, str(exc))
+        encoded = json.dumps(
+            responses if batch else responses[0], ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
 
         if len(encoded) > HARNESS_RESPONSE_BYTES:
             log.warning("mcp_harness_response_too_large", size=len(encoded))
