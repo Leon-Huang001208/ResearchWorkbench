@@ -939,3 +939,13 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 ## 统一 PIT 研究湖多资产优先直读（2026-12-19）
 
 `app/research_web/local_store/reader.py` 的 `LocalDataReader` 已扩展对 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（兼容 `RWB_PIT_LAKE_ROOT` 与 `RWB_RESEARCH_LAKE_ROOT`）的多资产只读直读：除 A 股/ETF/指数/交易日历/财报外，新增港股（`hk_stock`）、美股（`us_stock`）、国际商品（`XAUUSD`/`XAGUSD`/`BRENT`/`LMECU`/`WTI`/`COMEXGC`↔`GC.CMX`/`COMEXSI`/`COMEXHG`）、国内期货主连（`derivatives_data`）、可转债与债券（`bond_data`）以及场内 ETF 净值（`fund_data`），全部遵循既有 `_authorize_query` 与 `as_of` PIT 门禁；2026-12-20 补齐基于 `dim_assets.list_date` 与请求起止窗口的覆盖守卫（并对无独立 `trading_calendar` 的港美股避免将节假日误判为缺口），保障长区间 K 线直读命中且不截断。
+
+## 指定时点的企业与证券解析
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 域内对受信快照做只读时态解析，企业与证券按类型和稳定标识区分。未新增 HTTP 路由、持久层、外部数据源或跨域写入。","diagrams":[]} -->
+
+内部 Python 入口 `app.research_web.datahub.subject_identity.resolve_subject` 接受 `Subject(kind, uid)` 或不分大小写的完整名称、别名、代码。企业与证券分别用 `company` 和 `security`，稳定 ID 不从代码或名称生成。传入的 `Identifier` 和 `Issuance` 各自携带 `Evidence`，记录来源、原始记录 ID、有效区间和可知时间。仅在 `valid_from <= at < valid_to` 且 `known_at <= at` 时可见，时间均需时区，结束时间可空。调用方提供按查询时点还原的可信版本，避免把事后修订覆盖到历史。
+
+调用方必须按账号提供可信快照和逐条授权函数 `authorized(evidence)`，确认该时点身份目录覆盖后才传 `covered=True`。禁止从客户端接收这些参数。`matched` 仅表示唯一命中主体，`issuances` 仅列出两端有可见标识且关系证据也获准的发行事实，`related` 给出对端标识。空关系不证明没有发行关系。同名多主体或一券多发行人返回 `ambiguous`，不展开关系。`no_match` 仅表示授权可见范围内无命中。缺覆盖、无可见记录或权限读取失败时返回 `insufficient_evidence`。
+
+合成示例见 `tests/research_web/test_datahub_catalog.py` 的 `TestSubjectIdentity`。本阶段仅提供解析函数，未接入生产主数据快照、自动供数或 Knowledge 路由。现有证券候选、名称相同、上市区间和研究假设均不能充当发行证据。

@@ -1,5 +1,7 @@
 # WeKnora 的 DataHub 入站工具
 
+个人连接的项目委托不授予额外 DataHub 数据集访问权限。项目文件读取沿用原会话授权。
+
 主管理员可在个人 Harness 连接上接收作者指定的[报告局部改稿任务](research-web-mcp-facade.md#报告局部改稿)。数据查询沿用下述授权。
 
 > **2026-12-11 Harness MCP 通道接入**：`/mcp/harness` 复用既有 DataHub 业务任务契约与公开技能查询，仅向持有有效个人 PAT 的外部 Harness Agent 暴露 DataHub 与 Skills 工具。

@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+外部研究委托复用个人 MCP 连接。未开启 MCP 时可保存待分配任务，无新增安装步骤或凭据。
+
 报告局部改稿复用既有 Harness 接口。私网模式沿用 Server Doctor 的 MCP 开关和个人连接，外部编排器调用[局部改稿工具](research-web-mcp-facade.md#报告局部改稿)。也可使用固定报告项目已配置的同步 Webhook。18088 的模拟账户仅提供 Webhook 方式。
 
 Mac mini 常驻升级前可用 `./rwb resident status --json` 查看事务状态。`recovery_required` 表示仍有部署日志待处理。若恢复报 `resident_gateway_owner_unverified`，请保留现场并核查网关日志，勿删除归属记录或反复停服。跨主机重启后执行 `./rwb resident recover --json` 还原 `resident_snapshot` 时，控制器仅在 `prev_slot` 与 `research-web` 目录属主、非符号链接及 `st_ino` 严格一致的前提下刷新 APFS 变动后的 `st_dev`。另需通过正式入口的 `/api/server/health` 核验可用性。
@@ -128,7 +130,7 @@ Doctor能力。已核对web.in/web.lock/setup_web无需修改；同候选Mac安�
 
 L1 文本定位使用标准库，不新增安装项。可用合成 UTF-8 TXT 或 Markdown 登记后请求 `parse`，同步保持关闭。
 
-L0 盘点和登记复用既有绑定、固定收件目录和账号同步库，无新增依赖或迁移步骤。仅登记时保持同步关闭，在[资料入口](research-web-weknora.md#l0-批量盘点和引用登记)显式指定模式和相对路径。
+L0 盘点和登记复用既有绑定、固定收件目录和账号同步库，无新增依赖或迁移步骤。批次查询和撤销沿用同一 SQLite 库。仅登记时保持同步关闭，在[资料入口](research-web-weknora.md#l0-批量盘点和引用登记)显式指定模式和相对路径。
 
 现有一键安装只随产品打包薄适配与设置卡片，不安装 WeKnora、数据库、模型或 Go，Web 依赖锁保持。操作员可提供非秘密 `RESEARCH_WEKNORA_ORIGIN`；缺省为空，入口停用。地址仅接受无凭据、查询及片段的 HTTPS origin，HTTP 只接受 localhost／回环；不从用户请求接受任意上游 URL。tenant 子进程只传递操作员显式 origin，用户 JWT 仅由本机设置页进入受保护凭据后端，不放环境、锁、日志或模型。
 

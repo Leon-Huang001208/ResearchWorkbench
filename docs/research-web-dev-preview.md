@@ -29,6 +29,15 @@
 2. **页面角标**：开发预览版在 `</body>` 前注入兼容现有 CSP（`script-src 'self'`、内联 `<style data-rwb-dev-badge>`）的右下角橙色非交互胶囊 `DEV PREVIEW :18088`，不拦截鼠标事件，也不影响正式版或静态文件。
 3. **API 识别**：请求 `GET http://127.0.0.1:18088/api/research/resident` 会返回 `dev_preview: true`、`dev_ports` 与 `dev_home`；正式版 `http://127.0.0.1:8088/api/research/resident` 返回 `enabled: true` 与发布 `revision`。
 
+### 18088 报告活动诊断
+
+仅在 `RWB_DEV_PREVIEW=1` 且 `RWB_DEV_PREVIEW_WEB_PORT=18088` 时，`/api/research/resident` 随活动检查返回 `report_activity_witness`（`preview-report-activity-v1`）。`runtime_tasks` 覆盖任务登记、取消登记和执行锁，`executing_runs` 与 `persistent_waits` 分别描述执行中和持久等待的记录。未核实的字段保留 `null`。
+
+- `waiting` 表示内存和磁盘目录一致，无本地任务或执行锁，非终态仅有外部工作流未领取的 `dispatched` 或 `awaiting_review`，且均未关联会话。原有 `active` 和 `activity_witness.checks.reports` 仍为 `true`。
+- `busy` 表示存在执行证据。`idle` 只说明报告检查未发现活动。`unknown`、旧版本缺少字段、目录冲突或其他检查异常均须保留现场，不能按空闲处理。
+
+该快照不授予重启或发布权限。切换前仍须独立核对其他活动及维护条件，不能按记录年龄清除、取消或改写等待记录。
+
 ---
 
 ## 2. 隔离边界与安全护栏

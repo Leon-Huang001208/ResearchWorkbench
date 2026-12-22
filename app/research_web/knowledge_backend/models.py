@@ -216,6 +216,12 @@ class Intake(StrictModel):
     paths: list[str] = Field(min_length=1, max_length=128)
 
 
+class IntakeBatch(StrictModel):
+    mode: Literal["batch", "undo"]
+    source_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    batch_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class ParseText(StrictModel):
     mode: Literal["parse"]
     source_id: str = Field(pattern=r"^[a-f0-9]{64}$")
