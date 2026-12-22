@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
+
 国金 `get_index_kline` 和 `get_index_quote` 仍要求有效收盘。返回行缺少开、高、低任一项时报告 `partial`、缺失字段及 `index_incomplete_ohlc`。报价只检查最新返回行。
 
 报告编辑器按期次创建和撤销局部改稿任务。作者指定文件摘要、正文对象和连接。Harness 仅能读取分配给当前连接的任务，返回任务 ID 和新正文。写入时服务端在同一把目录锁下核对任务和版本，保存文件并结束任务。操作见[改稿连接](../../research-web-mcp-facade.md#报告局部改稿)。

@@ -1301,6 +1301,26 @@ def test_etf_universe_listing_filters_presets_and_missing_lake(tmp_path, monkeyp
     assert [x["symbol"] for x in q_gold["items"]] == ["518880.SH"]
 
 
+def test_etf_drawdown_window_and_recovery():
+    from app.research_web.analytics_drawdown import MAX_DRAWDOWN
+
+    for window, expected_pct in [([80, 90], 0), ([100, 80, 90], -20), ([100, 120, 90], -25)]:
+        result = MAX_DRAWDOWN.calculate(window, initial_nav=None, version="1.0.0")
+        strategy = routes_mod._compute_series_drawdown(list("abc")[: len(window)], window)
+        assert strategy[1] == round(result.signed_ratio * 100, 2) == expected_pct
+
+    assert routes_mod._compute_series_drawdown(list("abcde"), [100, 100, 80, 80, 100]) == (
+        [0, 0, -20, -20, 0],
+        -20,
+        "b",
+        "c",
+        2,
+        1,
+        2,
+    )
+    assert routes_mod._compute_series_drawdown([], []) == ([], 0, None, None, None, 0, 0)
+
+
 def test_etf_backtest_3tier_tr_split_dividend_and_cash_cn(tmp_path, monkeypatch):
     lake = tmp_path / "etf_lake"
     _make_phase2_etf_lake(lake)
