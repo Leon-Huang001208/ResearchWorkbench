@@ -3363,6 +3363,58 @@ def test_phase4b_unified_library_kb_ingest_viewpoint_verification_and_acl_trace(
     assert trace_after["timeline"] == []
 
 
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("none", "registered"),
+        ("approval", "changed"),
+        ("file", "changed"),
+        ("legacy", "reapproval"),
+    ],
+)
+def test_delivery_missing_pins_approval_and_existing_files(monkeypatch, change, expected):
+    from types import SimpleNamespace
+
+    from app.research_web.report_workflows import delivery_plans as plans
+
+    monkeypatch.setattr(plans, "_authorized", lambda *_: True)
+    monkeypatch.setattr(plans, "_verify_file", lambda *_: True)
+    manager = SimpleNamespace(runtime=SimpleNamespace(public_run=lambda row: row))
+    row = {
+        "id": "run",
+        "finalization_status": "finalized",
+        "finalization_binding": {"canonical_sha256": "a" * 64},
+        "artifacts": [{"name": "report.docx", "sha256": "b" * 64}],
+    }
+    target = {
+        "id": "target",
+        "channel": "personal_library",
+        "version_mode": "pinned_version",
+        "formats": ["pdf", "docx"],
+    }
+    ex = {
+        "targets_snapshot": [target],
+        "results": [],
+        "plan_id": None,
+        "plan_require_finalized": True,
+    }
+    plans._evaluate(manager, row, "owner", ex, None, set(), 1)
+    assert ex["results"][0]["status"] == "missing"
+    if change == "approval":
+        row["finalization_binding"]["canonical_sha256"] = "c" * 64
+    if change == "file":
+        row["artifacts"][0]["sha256"] = "d" * 64
+    if change == "legacy":
+        ex["results"][0]["manifest"] = None
+    row["artifacts"].append({"name": "report.pdf", "sha256": "e" * 64})
+    plans._evaluate(manager, row, "owner", ex, None, set(), 2)
+    result = ex["results"][0]
+    assert result["status"] == expected
+    if change == "none":
+        assert len(result["manifest"]["files"]) == 2
+        assert result["attempts"][0]["manifest"]["files"] == [row["artifacts"][0]]
+
+
 def test_phase4c_reusable_delivery_plans_acl_check_and_selective_retry(api) -> None:
     """Phase 4C: reusable multi-target delivery plan, finalization & 4A ACL enforcement, and selective retry."""
     from io import BytesIO

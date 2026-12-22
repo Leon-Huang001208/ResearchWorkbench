@@ -445,6 +445,7 @@ def _check(manager, row, principal, target, require_final, now):
     ):
         return "blocked_not_finalized", "请先完成定稿", None
     files = []
+    missing = []
     for fmt in target["formats"]:
         matches = [
             a
@@ -452,14 +453,17 @@ def _check(manager, row, principal, target, require_final, now):
             if Path(a.get("name", "")).suffix.lower() == "." + fmt
         ]
         if len(matches) != 1:
-            return "missing", f"请补齐或明确唯一的 {fmt.upper()} 附件", None
+            missing.append(f"请补齐或明确唯一的 {fmt.upper()} 附件")
+            continue
         item = matches[0]
         try:
             if not _verify_file(manager, row, item):
                 return "changed", f"{fmt.upper()} 内容或来源已变化，请重新核验", None
         except (OSError, StoreError) as exc:
             log.warning("delivery_file_unavailable", error_type=type(exc).__name__)
-            return "missing", f"{fmt.upper()} 无法读取，请检查来源", None
+            missing.append(f"{fmt.upper()} 无法读取，请检查来源")
+            if not item.get("sha256"):
+                continue
         files.append({"name": item["name"], "sha256": item["sha256"]})
     binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
     manifest = {
@@ -472,6 +476,8 @@ def _check(manager, row, principal, target, require_final, now):
         "scope_digest": _digest(target),
         "principal": principal,
     }
+    if missing:
+        return "missing", "；".join(missing), manifest
     if external:
         return "reapproval", "待确认实际收件范围与来源外发许可，已暂停", manifest
     return "registered", "已登记，送达待核实", manifest
@@ -518,12 +524,22 @@ def _evaluate(manager, row, principal, ex, plan, fail_ids, now):
             )
         ):
             status, message = "reapproval", "方案、收件范围或组合已变化，请重新审批"
-        if (
-            old.get("manifest")
-            and old["manifest"] != manifest
-            and status not in ("blocked_acl", "expired")
-        ):
-            status, message = "changed", "原版本不可用，禁止改用新版本"
+        pinned = old.get("manifest")
+        if status not in ("blocked_acl", "expired"):
+            if old.get("status") == "missing" and not pinned:
+                status, message = "reapproval", "缺件记录缺少原版本证据，请重新审批"
+                manifest = None
+            elif pinned and pinned != manifest:
+                # Only new formats may be added. Keep earlier attempts immutable.
+                supplement = (
+                    old["status"] == "missing"
+                    and manifest is not None
+                    and {**manifest, "files": pinned["files"]} == pinned
+                    and all(item in manifest["files"] for item in pinned["files"])
+                )
+                if not supplement:
+                    status, message = "changed", "原版本不可用，禁止改用新版本"
+                    manifest = pinned
         if status == "registered" and tid in fail_ids:
             status, message = "failed", "模拟登记失败，未发送"
         if status != "registered":
@@ -533,7 +549,7 @@ def _evaluate(manager, row, principal, ex, plan, fail_ids, now):
             "target_id": tid,
             "status": status,
             "message": message,
-            "manifest": old.get("manifest") or manifest,
+            "manifest": manifest or pinned,
             "attempt_count": old.get("attempt_count", 0) + 1,
             "last_attempt_at": now,
             "delivered_at": None,
