@@ -1611,6 +1611,16 @@ class CapabilityCatalog:
             "file_issues": issues,
         }
 
+    def matches_package(self, cid, value, *, version=None):
+        """Compare the normalized package payload, excluding publication bookkeeping."""
+        row = self.row(cid)
+        if row["kind"] != value["kind"]:
+            return False
+        record = row["draft"] if version is None else row["versions"].get(str(version), {})
+        expected = self._draft(value)
+        actual = {k: record[k] for k in expected if k in record}
+        return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
     def _create(self, value, source="manual", cid=None, origin=None, import_issues=()):
         self._unique(value.get("metadata", {}))
         cid = cid or uuid4().hex

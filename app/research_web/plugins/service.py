@@ -266,6 +266,35 @@ class PluginService:
             if any(binding["id"] == cid for binding in row["bindings"].values())
         )
 
+    def discovery_authorized(self, cid: str, version: int) -> bool:
+        """External reads require the exact approved binding, including after edits."""
+        managed = False
+        for digest, row in self.data["versions"].items():
+            if cid in row.get("draft_bindings", {}).values():
+                managed = True
+            for key, binding in row["bindings"].items():
+                if binding["id"] != cid:
+                    continue
+                managed = True
+                if (
+                    not self.data.get("pending")
+                    and type(binding.get("version")) is int
+                    and binding["version"] == version
+                    and self.version_authorized(digest)
+                ):
+                    # Historical bindings may predate the draft comparison on enable.
+                    try:
+                        package = self._archive(digest)
+                        for component in package["components"]:
+                            if component["kind"] + ":" + component["key"] == key:
+                                return self.capabilities.matches_package(
+                                    cid, self._draft(package, component), version=version
+                                )
+                    except StoreError as exc:
+                        log.warning("plugin_discovery_rejected", capability_id=cid, reason=exc.code)
+                    return False
+        return not managed
+
     def native_authorized(self, name, session_id=None):
         """Exact immutable native binding in this session's frozen package set."""
         pins = None
@@ -529,6 +558,17 @@ class PluginService:
                         cid = self.capabilities.create(draft)["id"]
                         row.setdefault("draft_bindings", {})[key] = cid
                         self.save()
+                    elif not self.capabilities.matches_package(cid, draft):
+                        log.warning("plugin_draft_changed", capability_id=cid, digest=digest)
+                        row.setdefault("component_issues", {})[key] = [
+                            {
+                                "code": "plugin_draft_changed",
+                                "message": "草稿与批准包不一致，已保留草稿并跳过发布。",
+                                "path": None,
+                            }
+                        ]
+                        self.save()
+                        continue
                     if hasattr(self.capabilities, "check"):
                         checks = self.capabilities.check(cid)
                         if not checks["valid"]:

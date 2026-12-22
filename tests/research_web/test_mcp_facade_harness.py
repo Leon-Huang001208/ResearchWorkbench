@@ -59,6 +59,9 @@ def _mock_transport(skills_payload: dict | None = None):
                     "items": [
                         {
                             "id": "company-research",
+                            "external_published": True,
+                            "version": 1,
+                            "catalog_visibility": "public",
                             "name": "Company Research",
                             "description": "Deep company research",
                             "kind": "skill",
@@ -76,11 +79,14 @@ def _mock_transport(skills_payload: dict | None = None):
                 200,
                 json={
                     "id": "company-research",
+                    "external_published": True,
+                    "version": 1,
+                    "catalog_visibility": "public",
                     "name": "Company Research",
                     "kind": "skill",
                     "enabled": True,
                     "builtin": True,
-                    "instructions": "# Company Research Guide",
+                    "current_version": {"instructions": "# Company Research Guide"},
                     "metadata": {"required_tools": ["get_stock_quote"]},
                 },
             )
