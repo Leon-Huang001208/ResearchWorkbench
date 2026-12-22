@@ -467,6 +467,27 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
                 await task
         self.assertFalse(health.available(key))
 
+    async def test_deadline_before_dispatch_preserves_expired_probe(self):
+        health, key, query, initial = self._expired_probe()
+        before = health.snapshot()
+        self.hub.query_deadlines[self.sid, "predispatch"] = 101.0
+        with patch("app.research_web.datahub.time") as clock:
+            clock.monotonic.return_value = 100.0
+
+            def slow_digest(source):
+                clock.monotonic.return_value = 102.0
+                return key[2]
+
+            self.hub.source_configuration_digest = slow_digest
+            with patch.object(self.hub, "_fetch_with_execution_health") as fetch:
+                result, _ = await self.hub._execute_business(
+                    self.sid, "predispatch", query, initial
+                )
+            fetch.assert_not_called()
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(health.snapshot(), before)
+        self.assertTrue(health.available(key))
+
     async def test_probe_rejects_late_complete_result(self):
         health, key, query, initial = self._expired_probe()
         self.hub.query_deadlines[self.sid, "late"] = 101.0

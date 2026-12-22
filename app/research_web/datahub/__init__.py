@@ -1394,11 +1394,11 @@ class DataHub:
             key = health_key(resolution)
             if key[2] != configuration:
                 raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
+            self._check_execution_budget(deadline)
             epoch = self.runtime_health.begin(key)
             accepted = False
             code = None
             try:
-                self._check_execution_budget(deadline)
                 result = await self._fetch_with_execution_health(
                     sid, request, configuration, business_query=business_query, deadline=deadline
                 )
