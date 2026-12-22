@@ -76,6 +76,7 @@ CONFIGURED_TOOL_ARGUMENTS = {
             "format_hint",
             "append",
             "mark_ready_for_review",
+            "submission_id",
         }
     ),
     "list_report_runs": frozenset({"workflow_id", "limit"}),
@@ -524,8 +525,9 @@ def register_tools(server, store, backend, datahub=None):
         format_hint: Annotated[str, Field(max_length=32)] | None = None,
         append: bool = False,
         mark_ready_for_review: bool = False,
+        submission_id: Annotated[str, Field(min_length=1, max_length=96)] | None = None,
     ) -> dict:
-        """Submit a produced report file (md/html/pdf/docx/xlsx/pptx/png/csv/json) to RWB. Use append=true for chunked uploads within the 64 KiB MCP envelope, or POST directly to callback_contract.http_artifact_upload for large binaries."""
+        """Submit a produced report file (md/html/pdf/docx/xlsx/pptx/png/csv/json) to RWB. Use append=true for chunked uploads within the 64 KiB MCP envelope, using one unique submission_id per chunk and reusing it for retries. Receipt confirms storage only."""
         if not callable(getattr(datahub, "submit_report_run_artifact", None)):
             raise ToolError("report_workflows_unavailable")
         return await data_operation(
@@ -537,6 +539,7 @@ def register_tools(server, store, backend, datahub=None):
             format_hint=format_hint,
             append=append,
             mark_ready_for_review=mark_ready_for_review,
+            submission_id=submission_id,
             configured=True,
         )
 
