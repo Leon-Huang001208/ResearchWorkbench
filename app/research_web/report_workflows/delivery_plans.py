@@ -446,14 +446,18 @@ def _check(manager, row, principal, target, require_final, now):
         return "blocked_not_finalized", "请先完成定稿", None
     files = []
     missing = []
+    missing_formats = []
     for fmt in target["formats"]:
         matches = [
             a
             for a in row.get("artifacts", [])
             if Path(a.get("name", "")).suffix.lower() == "." + fmt
         ]
-        if len(matches) != 1:
-            missing.append(f"请补齐或明确唯一的 {fmt.upper()} 附件")
+        if len(matches) > 1:
+            return "reapproval", f"存在多个 {fmt.upper()} 附件，请明确唯一原件后重新审批", None
+        if not matches:
+            missing_formats.append(fmt)
+            missing.append(f"请补齐 {fmt.upper()} 附件")
             continue
         item = matches[0]
         try:
@@ -463,7 +467,7 @@ def _check(manager, row, principal, target, require_final, now):
             log.warning("delivery_file_unavailable", error_type=type(exc).__name__)
             missing.append(f"{fmt.upper()} 无法读取，请检查来源")
             if not item.get("sha256"):
-                continue
+                return "reapproval", f"{fmt.upper()} 无法核对原件摘要，请重新审批", None
         files.append({"name": item["name"], "sha256": item["sha256"]})
     binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
     manifest = {
@@ -477,6 +481,7 @@ def _check(manager, row, principal, target, require_final, now):
         "principal": principal,
     }
     if missing:
+        manifest["missing_formats"] = missing_formats
         return "missing", "；".join(missing), manifest
     if external:
         return "reapproval", "待确认实际收件范围与来源外发许可，已暂停", manifest
@@ -526,7 +531,7 @@ def _evaluate(manager, row, principal, ex, plan, fail_ids, now):
             status, message = "reapproval", "方案、收件范围或组合已变化，请重新审批"
         pinned = old.get("manifest")
         if status not in ("blocked_acl", "expired"):
-            if old.get("status") == "missing" and not pinned:
+            if old.get("status") == "missing" and "missing_formats" not in (pinned or {}):
                 status, message = "reapproval", "缺件记录缺少原版本证据，请重新审批"
                 manifest = None
             elif pinned and pinned != manifest:
@@ -534,7 +539,12 @@ def _evaluate(manager, row, principal, ex, plan, fail_ids, now):
                 supplement = (
                     old["status"] == "missing"
                     and manifest is not None
-                    and {**manifest, "files": pinned["files"]} == pinned
+                    and {
+                        **manifest,
+                        "files": pinned["files"],
+                        "missing_formats": pinned["missing_formats"],
+                    }
+                    == pinned
                     and all(item in manifest["files"] for item in pinned["files"])
                 )
                 if not supplement:

@@ -3370,6 +3370,10 @@ def test_phase4b_unified_library_kb_ingest_viewpoint_verification_and_acl_trace(
         ("approval", "changed"),
         ("file", "changed"),
         ("legacy", "reapproval"),
+        ("duplicate", "reapproval"),
+        ("unreadable", "reapproval"),
+        ("ambiguous_history", "reapproval"),
+        ("duplicate_retry", "changed"),
     ],
 )
 def test_delivery_missing_pins_approval_and_existing_files(monkeypatch, change, expected):
@@ -3398,8 +3402,27 @@ def test_delivery_missing_pins_approval_and_existing_files(monkeypatch, change, 
         "plan_id": None,
         "plan_require_finalized": True,
     }
+    if change == "duplicate":
+        row["artifacts"].append({"name": "second.docx", "sha256": "f" * 64})
+    if change == "unreadable":
+        row["artifacts"][0].pop("sha256")
+
+        def unavailable(*args):
+            raise OSError("unavailable")
+
+        monkeypatch.setattr(plans, "_verify_file", unavailable)
     plans._evaluate(manager, row, "owner", ex, None, set(), 1)
-    assert ex["results"][0]["status"] == "missing"
+    first = ex["results"][0]
+    if change in ("duplicate", "unreadable"):
+        row["artifacts"] = [{"name": "report.docx", "sha256": "d" * 64}]
+        monkeypatch.setattr(plans, "_verify_file", lambda *_: True)
+    else:
+        assert first["status"] == "missing"
+    if change == "ambiguous_history":
+        first["manifest"].pop("missing_formats", None)
+        first["manifest"]["files"] = []
+    if change == "duplicate_retry":
+        row["artifacts"].append({"name": "second.docx", "sha256": "f" * 64})
     if change == "approval":
         row["finalization_binding"]["canonical_sha256"] = "c" * 64
     if change == "file":
@@ -3410,6 +3433,9 @@ def test_delivery_missing_pins_approval_and_existing_files(monkeypatch, change, 
     plans._evaluate(manager, row, "owner", ex, None, set(), 2)
     result = ex["results"][0]
     assert result["status"] == expected
+    if change in ("duplicate", "unreadable"):
+        assert first["status"] == "reapproval"
+        assert result["attempt_count"] == 1
     if change == "none":
         assert len(result["manifest"]["files"]) == 2
         assert result["attempts"][0]["manifest"]["files"] == [row["artifacts"][0]]
