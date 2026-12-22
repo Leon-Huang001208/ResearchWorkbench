@@ -362,14 +362,23 @@ class DataHub:
                     self._execution_health.pop(key)
         return latest
 
+    @staticmethod
+    def _check_execution_budget(deadline: float | None) -> None:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
+        if deadline is not None and time.monotonic() >= deadline:
+            raise providers.ProviderError("deadline")
+
     async def _fetch_with_execution_health(
-        self, sid, query, configuration_digest, *, business_query=None
+        self, sid, query, configuration_digest, *, business_query=None, deadline=None
     ):
         evidence_query = business_query or query
         try:
             result = await providers.fetch(
                 query, transport=self.transport, connections=self.connections
             )
+            self._check_execution_budget(deadline)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # Retain original execution failure, redact health.
@@ -1130,6 +1139,9 @@ class DataHub:
         fetched_ranges: list[list[str]] = []
         gap_sources: list[str] = []
 
+        parent_deadline = self.query_deadlines.get(
+            (sid, call_id), time.monotonic() + TOTAL_DEADLINE
+        )
         for idx, (gap_start, gap_end) in enumerate(missing_ranges):
             gap_params = {**query.parameters, "start_date": gap_start, "end_date": gap_end}
             gap_query = query.model_copy(update={"parameters": gap_params, "refresh": True})
@@ -1145,6 +1157,7 @@ class DataHub:
                     f"{call_id}:gap:{idx}",
                     gap_query,
                     gap_initial,
+                    parent_deadline=parent_deadline,
                     system_scope=system_scope,
                 )
             except (StoreError, providers.ProviderError) as exc:
@@ -1208,10 +1221,14 @@ class DataHub:
             metadata=merged_meta,
         )
 
-    async def _execute_business(self, sid, call_id, query, initial, *, system_scope=False):
+    async def _execute_business(
+        self, sid, call_id, query, initial, *, system_scope=False, parent_deadline=None
+    ):
         """Reauthorize each attempt; explicit fixed-source requests stay fixed."""
 
-        deadline = self.query_deadlines.get((sid, call_id), time.monotonic() + TOTAL_DEADLINE)
+        deadline = parent_deadline
+        if deadline is None:
+            deadline = self.query_deadlines.get((sid, call_id), time.monotonic() + TOTAL_DEADLINE)
         planning = self._can_plan_wind_gaps(query)
         planning_rejections = {}
         wind_plan = None
@@ -1365,8 +1382,9 @@ class DataHub:
             accepted = False
             code = None
             try:
+                self._check_execution_budget(deadline)
                 result = await self._fetch_with_execution_health(
-                    sid, request, configuration, business_query=business_query
+                    sid, request, configuration, business_query=business_query, deadline=deadline
                 )
                 code = failure_code(result)
                 if business_query is None:
@@ -1378,6 +1396,7 @@ class DataHub:
                         defer_workload_limit=defer_limit,
                         system_scope=system_scope,
                     )
+                self._check_execution_budget(deadline)
                 accepted = (
                     result.status in {"complete", "snapshot"}
                     and bool(result.rows)

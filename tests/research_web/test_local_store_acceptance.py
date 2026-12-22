@@ -2173,6 +2173,7 @@ def test_acceptance_r4_datahub_precedence_and_security_gates(tmp_path: Path, mon
         _configuration: str | None = None,
         *,
         business_query: Any = None,
+        deadline: float | None = None,
     ) -> Result:
         live_calls.append(getattr(query_obj, "source", "auto"))
         return Result(
