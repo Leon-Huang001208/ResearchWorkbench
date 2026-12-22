@@ -1275,3 +1275,95 @@ async def test_lake_adjustment_replay_authorizes_raw_baostock(tmp_path, adjustme
         assert query.parameters["adjustment"] == adjustment
     finally:
         await hub.close()
+
+
+def test_http_wind_override_skips_akshare_calendar_on_warehouse_miss(tmp_path, monkeypatch):
+    from app.research_web.datahub import providers, providers_akshare
+    from app.research_web.datahub.broker import Resolution
+    from app.research_web.datahub.research_warehouse import ResearchWarehouse
+    from app.research_web.datahub.storage_activity import StorageRunner
+
+    app = _offline_app(tmp_path)
+    calls = []
+    warehouse = ResearchWarehouse(tmp_path, keyring=None)
+    monkeypatch.setattr(warehouse, "_profile", lambda: {"enabled": True})
+    monkeypatch.setattr(warehouse, "_stored_calendar", lambda *args: None)
+    monkeypatch.setattr(warehouse, "missing_queries", lambda *args: None)
+    monkeypatch.setattr(warehouse, "ingest", lambda *args: None)
+
+    def authorize(sid, query, **kwargs):
+        return Resolution(query.source, query, [])
+
+    async def calendar(query):
+        calls.append((query.source, query.capability))
+        return Result(status="failed")
+
+    async def bars(query, **kwargs):
+        calls.append((query.source, query.capability))
+        return Result(
+            status="complete",
+            rows=[{"date": "2025-01-02", "close": 10}],
+            provider_id=query.source,
+        )
+
+    with TestClient(app) as client:
+        hub = app.state.research.datahub
+        monkeypatch.setattr(hub, "warehouse", warehouse)
+        if hub.storage_runner is None:
+            monkeypatch.setattr(hub, "storage_runner", StorageRunner())
+        monkeypatch.setattr(hub, "_latest_probes", lambda: {"wind": {"health": "healthy"}})
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        monkeypatch.setattr(providers_akshare, "fetch", calendar)
+        monkeypatch.setattr(providers, "fetch", bars)
+        response = client.post(
+            "/api/research/data/tools/get_stock_kline/execute",
+            json={
+                "session_id": client.post("/api/research/sessions", json={}).json()["id"],
+                "source_override": "wind",
+                "refresh": True,
+                "arguments": {
+                    "asset": "600519.SH",
+                    "start_date": "2025-01-02",
+                    "end_date": "2025-01-02",
+                    "adjustment": "none",
+                },
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert calls == [("wind", "market_bars")]
+        assert response.json()["provider"] == "wind"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["auto", "akshare"])
+async def test_warehouse_calendar_fetch_for_permitted_source(tmp_path, monkeypatch, source):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.research_web.datahub import providers_akshare
+    from app.research_web.datahub.research_warehouse import ResearchWarehouse
+
+    warehouse = ResearchWarehouse(tmp_path, keyring=None)
+    monkeypatch.setattr(warehouse, "_profile", lambda: {"enabled": True})
+    fetch = AsyncMock(return_value=Result(status="failed"))
+    monkeypatch.setattr(providers_akshare, "fetch", fetch)
+    query = BusinessQuery(
+        capability="market_bars",
+        source=source,
+        parameters={
+            "asset": "600519.SH",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2025-01-02",
+            "end_date": "2025-01-02",
+        },
+    )
+    await warehouse.prepare(
+        query,
+        runner=Mock(run=AsyncMock(return_value=None)),
+        authorize=Mock(),
+        configuration_digest=lambda _: "a" * 64,
+        touch_source=Mock(),
+    )
+    fetch.assert_awaited_once()
+    assert fetch.await_args.args[0].source == "akshare"
