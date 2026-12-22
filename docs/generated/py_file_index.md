@@ -11351,7 +11351,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 53 more
+- ... 54 more
 
 Classes:
 - `NewSession`
@@ -12127,6 +12127,7 @@ Imports:
 - `multiuser.resident_binding`
 - `os`
 - `pit_routes`
+- `project_tasks`
 - `pydantic`
 - `re`
 - `secrets`
@@ -12145,7 +12146,7 @@ Classes:
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _report_edit, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _project_task, _report_edit, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
@@ -14796,6 +14797,60 @@ Functions:
 - `build_process_specs`
   - Describe the same DSH/Web contract for Native and container supervisors.
 - `build_web_process_spec`
+
+
+## `app/research_web/project_task_routes.py`
+
+Module docstring:
+> Web ownership and gateway-only access to external research tasks.
+
+Imports:
+- `fastapi`
+- `project_tasks`
+- `store`
+
+Functions:
+- `_grant`
+- `_web`
+- `history`
+- `create`
+- `assign`
+- `review`
+- `revoke`
+- `queue`
+- `claim`
+- `submit`
+- `manual_package`
+- `manual_result`
+
+
+## `app/research_web/project_tasks.py`
+
+Module docstring:
+> Account-local research handoffs. All calls run under the research service lock.
+
+Imports:
+- `base64`
+- `claw_projects`
+- `core.observability`
+- `hashlib`
+- `pathlib`
+- `pydantic`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `Contract`
+- `Selection`
+- `TaskDraft`
+- `Assignment`
+- `TaskKey`
+- `Review`
+- `ManualResult`
+- `Submission`
+- `ProjectTasks`
+  - methods: __init__, rows, _save, session, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
 
 
 ## `app/research_web/projection.py`

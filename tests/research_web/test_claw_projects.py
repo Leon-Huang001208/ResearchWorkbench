@@ -12,7 +12,9 @@ from app.research_web.store import Store, StoreError
 def projects(tmp_path):
     store = Store(tmp_path)
     return ClawProjects(
-        SimpleNamespace(store=store, datahub=SimpleNamespace(summaries=lambda sid: []))
+        SimpleNamespace(
+            store=store, service_only=False, datahub=SimpleNamespace(summaries=lambda sid: [])
+        )
     )
 
 
@@ -91,3 +93,178 @@ def test_reference_root_open_failure_closes_source_and_returns_domain_error(proj
     with pytest.raises(StoreError):
         projects.reference(target["id"], source["id"], "a" * 24, "b" * 64)
     assert stream.closed
+
+
+def test_external_project_task_scope_and_receipt(projects):
+    from base64 import b64decode
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, TaskDraft
+
+    store = projects.store
+    sid = store.create("claw", "委托")["id"]
+    source = store.create("claw", "同项目")["id"]
+    folder = store.directory(source) / "inputs"
+    path = folder / "chosen.txt"
+    path.write_bytes(b"approved")
+    (folder / "other.txt").write_bytes(b"private")
+    item = next(f for f in projects.detail("default")["files"] if f["name"] == path.name)
+    grant, other = str(uuid4()), str(uuid4())
+    draft = TaskDraft(
+        request_id=str(uuid4()),
+        session_id=sid,
+        project_id="default",
+        goal="核对证据",
+        as_of="2026-12-22",
+        deliverable="结论与来源",
+        grant_id=grant,
+        files=[{"session_id": source, "file_id": item["id"], "sha256": item["sha256"]}],
+    )
+    tasks = ProjectTasks(projects.research)
+    original = store.session(source)["files"][item["id"]]
+    for protected in ("inputs/methods/guide.md", "inputs/web-" + "a" * 24 + ".txt"):
+        store.session(source)["files"][item["id"]] = protected
+        with pytest.raises(StoreError, match="须保留来源身份"):
+            tasks.create(draft)
+    store.session(source)["files"][item["id"]] = original
+    row = tasks.create(draft)
+    key = row["id"]
+    assert tasks.create(draft)["id"] == key
+    assert not tasks.queue(other)
+    assert tasks.queue(grant)[0]["id"] == key
+    with pytest.raises(StoreError):
+        tasks.claim(key, other)
+    path.write_bytes(b"changed")
+    with pytest.raises(StoreError):
+        tasks.claim(key, grant)
+    assert tasks.queue(grant)[0]["status"] == "waiting"
+    path.write_bytes(b"approved")
+    claim = tasks.claim(key, grant)
+    assert len(claim["files"]) == 1
+    assert b64decode(claim["files"][0]["base64"]) == b"approved"
+    assert "other.txt" not in str(claim) and grant not in str(claim)
+    assert tasks.claim(key, grant) == claim
+    receipt = str(uuid4())
+    with pytest.raises(StoreError):
+        tasks.submit(key, other, receipt, "冒领")
+    result = tasks.submit(key, grant, receipt, "证据已核对")
+    assert result["status"] == "received"
+    reopened = ProjectTasks(SimpleNamespace(store=Store(store.root)))
+    assert reopened.submit(key, grant, receipt, "证据已核对") == result
+    with pytest.raises(StoreError):
+        reopened.submit(key, grant, receipt, "改写")
+    with pytest.raises(StoreError):
+        reopened.claim(key, grant)
+
+
+def test_external_project_task_wait_cancel_and_save_failure(projects, monkeypatch):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, TaskDraft
+
+    store = projects.store
+    sid = store.create("fingpt", "研究")["id"]
+    tasks = ProjectTasks(projects.research)
+    draft = TaskDraft(
+        request_id=str(uuid4()),
+        session_id=sid,
+        project_id="default",
+        goal="对比",
+        as_of="2026",
+        deliverable="表格",
+    )
+    grant = str(uuid4())
+    row = tasks.create(draft)
+    assert row["status"] == "waiting" and tasks.queue(grant) == []
+    with pytest.raises(StoreError):
+        tasks.claim(row["id"], grant)
+    tasks.assign(row["id"], grant)
+    with monkeypatch.context() as patch:
+
+        def fail():
+            raise StoreError("保存失败")
+
+        patch.setattr(store, "save", fail)
+        with pytest.raises(StoreError):
+            tasks.claim(row["id"], grant)
+    assert tasks.queue(grant)[0]["status"] == "waiting"
+    ClawProjects(projects.research, "fingpt").move(
+        sid, ClawProjects(projects.research, "fingpt").create("其他项目")["id"]
+    )
+    with pytest.raises(StoreError):
+        tasks.claim(row["id"], grant)
+    tasks.cancel(row["id"])
+    assert not tasks.queue(grant)
+    store.soft_delete(sid)
+    store.mark_native_deleted(sid)
+    store.purge(sid)
+    assert row["id"] not in Store(store.root).data["external_project_tasks"]
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_handoff_rechecks_delivery_and_retirement(projects, manual, monkeypatch):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, Review, TaskDraft
+
+    monkeypatch.delenv("RWB_ALPHADESK_QA", raising=False)
+    store = projects.store
+    sid = store.create("fingpt", "任务")["id"]
+    source = store.create("fingpt", "资料")["id"]
+    path = store.directory(source) / "outputs" / "chosen.txt"
+    path.write_bytes(b"approved")
+    item = ClawProjects(projects.research, "fingpt").detail("default")["files"][0]
+    tasks = ProjectTasks(projects.research)
+    key, grant = str(uuid4()), str(uuid4())
+    tasks.create(
+        TaskDraft(
+            request_id=key,
+            session_id=sid,
+            project_id="default",
+            goal="核对",
+            as_of="今天",
+            deliverable="摘要",
+            grant_id=None if manual else grant,
+            files=[{"session_id": source, "file_id": item["id"], "sha256": item["sha256"]}],
+        )
+    )
+
+    def claim():
+        return tasks.manual_package(key) if manual else tasks.claim(key, grant)
+
+    row = store.session(source)
+    row["delivery_key"] = "active"
+    store.data["receipts"][source + ":active"] = {"research_contract": True}
+    with pytest.raises(StoreError, match="受控报告"):
+        claim()
+    del store.data["receipts"][source + ":active"]
+    row["files"][item["id"]] = "outputs/report-versions/old.txt"
+    with pytest.raises(StoreError, match="受控报告"):
+        claim()
+    row["files"][item["id"]] = "outputs/chosen.txt"
+    monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
+    store.session(sid)["execution_engine"] = "alphadesk"
+    with pytest.raises(StoreError, match="退役"):
+        claim()
+    assert tasks.rows[key]["status"] == "waiting"
+    monkeypatch.delenv("RWB_ALPHADESK_QA")
+    claim()
+    if manual:
+        from app.research_web.project_tasks import ManualResult
+
+        tasks.cancel(key)
+        with pytest.raises(StoreError):
+            claim()
+        with pytest.raises(StoreError):
+            tasks.manual_result(key, ManualResult(submission_id=key, result="撤回后录入"))
+    else:
+        tasks.submit(key, grant, key, "成果")
+        path.write_bytes(b"changed")
+        with pytest.raises(StoreError):
+            tasks.review(key, Review(submission_id=key, decision="accepted"))
+        with pytest.raises(StoreError):
+            tasks.review(key, Review(submission_id=grant, decision="rejected"))
+        assert (
+            tasks.review(key, Review(submission_id=key, decision="rejected"))["status"]
+            == "rejected"
+        )

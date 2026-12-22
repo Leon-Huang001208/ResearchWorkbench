@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+`/api/research/project-tasks` 支持 GET 按 session_id 查历史和 POST 新建。POST `/{key}/assign` 分配待领取任务，POST `/{key}/revoke` 撤回授权，POST `/{key}/review` 以 submission_id 核验指定成果，记录 accepted 或 rejected。POST `/{key}/manual-package` 将未分配任务转为人工交接并返回任务材料，POST `/{key}/manual-result` 录入人工成果。个人连接专用 GET `/queue`、POST `/claim` 和 POST `/submit` 均位于同一前缀下。
+
 国金 `get_index_kline` 和 `get_index_quote` 仍要求有效收盘。返回行缺少开、高、低任一项时报告 `partial`、缺失字段及 `index_incomplete_ohlc`。报价只检查最新返回行。
 
 报告编辑器按期次创建和撤销局部改稿任务。作者指定文件摘要、正文对象和连接。Harness 仅能读取分配给当前连接的任务，返回任务 ID 和新正文。写入时服务端在同一把目录锁下核对任务和版本，保存文件并结束任务。操作见[改稿连接](../../research-web-mcp-facade.md#报告局部改稿)。
