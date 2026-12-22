@@ -1,8 +1,10 @@
 """Persistent navigation remains independent of research execution and mode."""
 
+import asyncio
 import copy
 import hashlib
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -239,6 +241,38 @@ def test_visibility_is_rechecked_before_collecting_titles_and_files(workspace, m
     assert [d["session_id"] for d in detail["datasets"]] == [visible]
     assert workspace.list()["items"][0]["session_count"] == 1
     assert not store.data.get("claw_projects")
+
+
+@pytest.mark.parametrize(
+    ("mode", "code", "status"),
+    [("claw", "scenario_handoff_unready", 409), ("fingpt", "fingpt_retired", 410)],
+)
+def test_move_rechecks_session_before_saving(workspace, monkeypatch, mode, code, status):
+    from app.research_web.claw_routes import ProjectMove, move_session
+
+    service = workspace.research
+    store = service.store
+    project = ClawProjects(service, mode).create("目标项目")
+    sid = store.create(mode, "受限会话")["id"]
+    if mode == "claw":
+        store.session(sid)["scenario_handoff_id"] = str(uuid4())
+        store.save()
+    else:
+        monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
+    before = copy.deepcopy(store.data)
+    disk_before = store.index.read_bytes()
+    save = Mock(wraps=store.save)
+    monkeypatch.setattr(store, "save", save)
+    service.lock = asyncio.Lock()
+    service.notify = Mock()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(research=service)))
+    with pytest.raises(StoreError) as error:
+        asyncio.run(move_session(sid, ProjectMove(project_id=project["id"]), request))
+    assert (error.value.code, error.value.status) == (code, status)
+    save.assert_not_called()
+    service.notify.assert_not_called()
+    assert store.data == before
+    assert store.index.read_bytes() == disk_before
 
 
 @pytest.mark.parametrize("revoked", ["source", "target"])
