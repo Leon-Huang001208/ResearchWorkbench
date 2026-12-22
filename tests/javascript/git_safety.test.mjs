@@ -2527,14 +2527,15 @@ function batchFixture(t, conflict = false) {
   const {root, projectRoot, options} = cleanupFixture(t);
   const records = {}, verification = {command:'node --test sample',status:'passed',durationSeconds:1};
   const worktreeRoot = path.join(root,'trees');
-  for (const taskId of ['parent','one','two','three']) {
+  for (const taskId of ['parent','one','two','three',...(conflict === 'dependency' ? ['other'] : [])]) {
     const r = deliveryController.startDelivery({projectRoot,taskId,slug:'work',worktreeRoot});
     const dir = r.featureWorktree, {dev,ino} = fs.lstatSync(dir);
     const registration = path.join(projectRoot,'.git/leon-engineering/resource-closeout',taskId);
     fs.mkdirSync(registration,{recursive:true});
     fs.writeFileSync(path.join(registration,'resources.json'),JSON.stringify({taskId,roots:{[dir]:[dev,ino]}}),{mode:0o600});
-    if (taskId !== 'parent') {
-      fs.writeFileSync(path.join(dir, conflict && taskId !== 'three' ? 'tracked.txt' : taskId),taskId);
+    if (!['parent','other'].includes(taskId)) {
+      if (conflict === 'dependency' && taskId === 'two') git(dir,['merge','--ff-only',records.one.head]);
+      fs.writeFileSync(path.join(dir, conflict === true && taskId !== 'three' ? 'tracked.txt' : taskId),taskId);
       git(dir,['add','.']); git(dir,['commit','-m',taskId]);
     }
     records[taskId] = {...r,head:git(dir,['rev-parse','HEAD'])};
@@ -2607,4 +2608,31 @@ test('batch CLI requires one exact SHA and explicit verification', () => {
   assert.throws(()=>parseCli(ready),{code:'VERIFICATION_REQUIRED'});
   assert.throws(()=>parseCli([...ready,'--candidate','b'.repeat(40)]),{code:'CLI_OPTION_INVALID'});
   assert.equal(parseCli([...ready,'--verification-command','node --test','--verification-status','passed','--verification-duration-seconds','10']).options.verification.durationSeconds,10);
+});
+
+for (const retry of [false,true]) test(`batch protects ignored original during ${retry ? 'conflict retry' : 'initial merge'}`, async t => {
+  const {ready,collect,records,projectRoot} = batchFixture(t,retry);
+  for (const id of ['one','two','three']) await ready(id);
+  const dir = records.parent.featureWorktree;
+  if (retry) {
+    await assert.rejects(collect(),{code:'BATCH_MERGE_INCOMPLETE'});
+    git(dir,['merge','--abort']);
+  }
+  const before = git(dir,['rev-parse','HEAD']);
+  const name = retry ? 'three' : 'one';
+  fs.appendFileSync(path.join(projectRoot,'.git/info/exclude'),`\n/${name}\n`);
+  const original = path.join(dir,name);
+  fs.writeFileSync(original,'only local copy');
+  const outcome = await collect(retry ? 'one,three' : 'one,two,three').catch(error=>error);
+  assert.equal(fs.readFileSync(original,'utf8'),'only local copy');
+  assert.equal(git(dir,['rev-parse','HEAD']),before);
+  assert.equal(outcome.code,'WORKTREE_IGNORED_DATA');
+});
+
+test('batch refuses a dependency still bound to another unmerged parent', async t => {
+  const {ready,collect,call,records} = batchFixture(t,'dependency');
+  for (const id of ['one','two','three']) await ready(id);
+  await collect('one');
+  await assert.rejects(call('other','collect',{members:'two,three'}),{code:'BATCH_DEPENDENCY_MISSING'});
+  assert.equal(git(records.other.featureWorktree,['rev-parse','HEAD']),records.other.head);
 });
