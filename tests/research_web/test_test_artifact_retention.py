@@ -858,6 +858,7 @@ def test_failed_cleanup_does_not_delete_an_occupied_or_replaced_root(tmp_path, g
         "output-removed",
         "output-replaced",
         "junit-removed",
+        "junit-during-write",
         "double-io",
         "resume",
     ],
@@ -884,6 +885,8 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
 
         def fail_result(path, record):
             if path == result:
+                if guard == "junit-during-write":
+                    (receipt.parent / "fixture.xml").unlink()
                 if guard == "result":
                     save(path, record)
                 raise OSError(errno.EIO, "simulated result failure")
@@ -897,7 +900,7 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
             def launch(*args, **kwargs):
                 if guard.startswith("output-"):
                     kwargs["stdout"].write(b"xx")
-                if guard == "junit-removed":
+                if guard in {"junit-removed", "junit-during-write"}:
                     (receipt.parent / "fixture.xml").write_bytes(b"xx")
                 return Worker()
 
@@ -993,6 +996,7 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
             "output-removed": "interrupted_evidence_changed",
             "output-replaced": "interrupted_evidence_changed",
             "junit-removed": "interrupted_evidence_changed",
+            "junit-during-write": "interrupted_evidence_changed",
             "group": "worker_group_active",
             "result": "native_result_present",
         }.get(guard, "interruption_unproven")

@@ -617,9 +617,14 @@ def _usage_bytes(root: Path) -> int:
     return total
 
 
-def _bounded_hash(path: Path) -> str | None:
+def _bounded_hash(path: Path, *, missing: str | None = None) -> str | None:
     try:
         info = path.lstat()
+    except FileNotFoundError:
+        return missing
+    except OSError:
+        return None
+    try:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EVIDENCE_BYTES:
             return None
         digest = hashlib.sha256()
@@ -815,6 +820,7 @@ def run_batch(
         except RetentionError:
             stop_reason = "source_changed_during_test"
     owner = _load(receipt)
+    junit_digest = _bounded_hash(files["junit"], missing="absent")
     result = {
         "schemaVersion": 1,
         "taskId": task_id,
@@ -823,7 +829,7 @@ def run_batch(
         "batchId": batch_id,
         "nodeIds": node_ids,
         "exitCode": exit_code,
-        "junitSha256": _bounded_hash(files["junit"]),
+        "junitSha256": None if junit_digest == "absent" else junit_digest,
         "stdoutSha256": _bounded_hash(files["stdout"]),
         "stderrSha256": _bounded_hash(files["stderr"]),
     }
@@ -835,15 +841,8 @@ def run_batch(
             _save(files["result"], result)
         except OSError as error:
             # Only the launcher can attest to wait(). Never reconstruct a result.
-            try:
-                files["junit"].lstat()
-                junit_missing = False
-            except FileNotFoundError:
-                junit_missing = True
-            except OSError:
-                junit_missing = None
             owner.update(
-                junitMissing=junit_missing,
+                junitMissing=junit_digest == "absent",
                 outcome="failed",
                 actualExitCode=exit_code,
                 failureReason=stop_reason or "result_write_failed",
