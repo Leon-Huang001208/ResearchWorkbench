@@ -1,0 +1,119 @@
+"""Exercise real tenant stores, report ACLs and controlled file reads."""
+
+import hashlib
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.research_web.delivery_center import router
+from app.research_web.store import Store
+
+URL = "/api/research/delivery-center"
+
+
+def client_for(root):
+    app = FastAPI()
+    catalog = SimpleNamespace(data={"runs": {}}, root=root / "catalog", _exclusive=nullcontext)
+    manager = SimpleNamespace(catalog=catalog, require_weekly_owner=lambda: {"id": "reader"})
+    app.state.research = SimpleNamespace(
+        store=Store(root), service_only=False, report_workflows=manager
+    )
+    app.include_router(router)
+    return TestClient(app), app.state.research
+
+
+def add(service, title):
+    store = service.store
+    session = store.create("research", title)
+    sid = session["id"]
+    task = hashlib.sha256(sid.encode()).hexdigest()[:24]
+    files = []
+    for fmt in ["pdf", "xlsx"]:
+        path = f"outputs/行业跟踪.{fmt}"
+        (store.directory(sid) / path).write_bytes(b"abc")
+        fid = hashlib.sha256(path.encode()).hexdigest()[:24]
+        session["files"][fid] = path
+        files.append(
+            {
+                "id": fid,
+                "path": path,
+                "format": fmt,
+                "valid": True,
+                "sha256": hashlib.sha256(b"abc").hexdigest(),
+            }
+        )
+    session["delivery_key"] = "key"
+    store.data["receipts"][f"{sid}:key"] = {
+        "delivery": {
+            "task_id": task,
+            "required_formats": ["pdf", "xlsx"],
+            "status": "completed",
+            "files": files,
+        }
+    }
+    return session, task
+
+
+def test_tenant_search_and_lineage(tmp_path):
+    client, service = client_for(tmp_path / "one")
+    session, task = add(service, "项目甲")
+    add(service, "项目乙")
+    params = {"q": "跟踪.PDF", "view": "files"}
+    response = client.get(URL, params=params)
+    assert "no-store" in response.headers["cache-control"]
+    items = response.json()["items"]
+    assert {i["title"] for i in items} == {"项目甲", "项目乙"}
+    assert len(items) == 2 and "outputs/" not in response.text
+    assert client.get(f"{URL}/{task}").json()["source"]["id"] == session["id"]
+    other, _ = client_for(tmp_path / "two")
+    assert other.get(f"{URL}/{task}").status_code == 404
+    session["scenario_handoff_id"] = "revoked"
+    assert "项目甲" not in client.get(URL, params=params).text
+    assert client.get(f"{URL}/{task}").status_code == 404
+
+
+def test_missing_and_replaced(tmp_path):
+    client, service = client_for(tmp_path)
+    session, task = add(service, "晨会")
+    assert not client.get(URL, params={"status": "final"}).json()["items"]
+    root = service.store.directory(session["id"]) / "outputs"
+    (root / "行业跟踪.pdf").write_bytes(b"xyz")
+    (root / "行业跟踪.xlsx").unlink()
+    (row,) = client.get(URL, params={"status": "missing"}).json()["items"]
+    assert row["missing"] == ["pdf", "xlsx"] and not row["files"]
+    session["deleted_at"] = 1
+    assert client.get(f"{URL}/{task}").status_code == 404
+
+
+def test_report_scope_and_revocation(tmp_path):
+    client, service = client_for(tmp_path)
+    session, task = add(service, "内部周报")
+    session["report_workflow"] = {"workflow_id": "weekly", "run_id": "run"}
+    grant = {
+        "id": "grant",
+        "principal_type": "user",
+        "principal_id": "reader",
+        "actions": ["read"],
+        "status": "active",
+        "resource_scope": "report_body",
+    }
+    service.report_workflows.catalog.data["runs"]["run"] = {
+        "id": "run",
+        "workflow_id": "weekly",
+        "session_id": session["id"],
+        "finalization_status": "finalized",
+        "collaboration": {"grants": [grant]},
+    }
+    (row,) = client.get(URL, params={"status": "final"}).json()["items"]
+    assert row["source"] == {"id": "run", "kind": "report", "workflow": "weekly"}
+    assert [f["format"] for f in row["files"]] == ["pdf"]
+    grant["status"] = "revoked"
+    assert client.get(URL, params={"principal_id": "owner_default", "is_admin": True}).json() == {
+        "items": []
+    }
+    assert client.get(f"{URL}/{task}").status_code == 404
+    grant["status"] = "active"
+    service.report_workflows.require_weekly_owner = lambda: {"id": ""}
+    assert not client.get(URL).json()["items"]
