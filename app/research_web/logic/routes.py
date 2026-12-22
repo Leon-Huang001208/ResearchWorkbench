@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile
 
+from app.research_web.logic.discovery_claims import DiscoveryClaim, promote
 from core.observability import get_logger
 
 from ..store import StoreError
@@ -163,6 +164,12 @@ async def run_forensic_scan(
 
 
 # ---------- Claims ----------
+
+
+@router.post("/discovery-claims")
+async def create_discovery_claim(body: DiscoveryClaim, request: Request):
+    _require_user_action(request.headers.get("X-Research-User-Action"))
+    return promote(_svc(request), body)
 
 
 @router.post("/claims", status_code=201)

@@ -1445,6 +1445,10 @@ class LogicStore:
         target_kind = data["target_kind"]
         target_id = data["target_id"]
         stance = data.get("stance", "neutral")
+        if "_discovery" in (data.get("metrics_snapshot") or {}) and not claim_id.startswith(
+            "intel_"
+        ):
+            raise StoreError("情报来源须由待办生成", "discovery_claim_reserved", 422)
 
         source_id = data.get("source_id")
         if not source_id and data.get("source_label"):
