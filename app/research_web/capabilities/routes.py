@@ -1,6 +1,8 @@
 """Local product package APIs; runtime mutations share ResearchService.lock."""
 
-from fastapi import APIRouter, Request, UploadFile
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, UploadFile
 from fastapi.responses import Response
 
 from .discovery import published_skills
@@ -19,7 +21,13 @@ router = APIRouter(prefix="/api/research")
 
 
 @router.get("/capabilities")
-async def catalog(request: Request, kind: str | None = None, external: bool = False):
+async def catalog(
+    request: Request,
+    kind: str | None = None,
+    external: Annotated[
+        bool, Query(description="仅返回当前账户获授权、已启用且公开发布的 Skill")
+    ] = False,
+):
     if kind not in (None, "skill", "workflow", "method"):
         raise CapabilityError("未知能力类型")
     service = request.app.state.research
@@ -78,7 +86,14 @@ async def from_artifact(body: ArtifactInput, request: Request):
 
 @router.get("/capabilities/{cid}")
 async def detail(
-    cid: str, request: Request, external: bool = False, include_references: bool = False
+    cid: str,
+    request: Request,
+    external: Annotated[
+        bool, Query(description="仅返回当前账户获授权、已启用且公开发布的 Skill")
+    ] = False,
+    include_references: Annotated[
+        bool, Query(description="仅在 external=true 时附带发布版参考资料的文本正文")
+    ] = False,
 ):
     service = request.app.state.research
     if external:
