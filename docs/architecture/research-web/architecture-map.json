@@ -1224,6 +1224,7 @@
         "app/research_web/event_timeline/",
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
+        "app/research_web/analytics_history.py",
         "app/research_web/market_scoring/",
         "app/research_web/event_host_inputs.py",
         "app/research_web/event_datahub_bridge.py",

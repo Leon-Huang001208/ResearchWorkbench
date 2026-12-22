@@ -187,7 +187,7 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 
 同一入口的 `parse` 接收 `source_id`、`path`、`version`、`sha256` 及可选 `offset`、`limit`，返回原文、章节、位置和下一页偏移。
 
-`POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
+`POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。查询或撤销登记时须提供明确动作头、`source_id` 和 `batch_id`，分别指定 `mode` 为 `batch` 或 `undo`。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
 
 原 `POST /api/research/sessions/{sid}/messages` 的 Prompt 可携带 `knowledge_scope_id`，该字段要求 `X-Research-User-Action: ?1`，仅用于新会话首轮。知识工具仍只有 query 与 hit_id 两种模型输入；内部 DataKey 回调从持久 grant 选择正式分支，并核对原生桥从执行元数据注入的 `X-Research-Native-Session` 与获准根会话一致。模型自选 scope、伪装 caller 或复用另一请求命中均拒绝；正式失败不重试普通 current。新字段和权限条件没有新增路由、数据库或执行器，详见[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)。
 

@@ -3129,6 +3129,34 @@ Functions:
 - `_positive`
 
 
+## `app/research_web/analytics_history.py`
+
+Module docstring:
+> Diagnose signal-time evidence without granting historical or trading eligibility.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `typing`
+
+Classes:
+- `Observation`
+  - One source revision, with separate disclosure and system availability clocks.
+- `Calculation`
+  - Latest information used, including fitted parameters and preprocessing.
+- `Execution`
+- `Finding`
+- `HistoryReview`
+  - methods: status, formal_backtest_eligible
+
+Functions:
+- `_utc`
+- `review_history`
+  - Review a system replay. Inputs must be supplied by the authorized caller.
+
+
 ## `app/research_web/api_parameter_docs.py`
 
 Module docstring:
@@ -7187,6 +7215,36 @@ Classes:
   - methods: __init__, active, _finished, run, close
 
 
+## `app/research_web/datahub/subject_identity.py`
+
+Module docstring:
+> Read-only point-in-time identity lookup over trusted DataHub master records.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `typing`
+
+Classes:
+- `Evidence`
+  - methods: __post_init__, visible
+- `Subject`
+  - methods: __post_init__
+- `Identifier`
+  - methods: __post_init__
+- `Issuance`
+  - methods: __post_init__
+- `Resolution`
+
+Functions:
+- `_utc`
+- `_required`
+- `resolve_subject`
+  - Use a trusted, account-scoped snapshot. Coverage concerns identity lookup only.
+
+
 ## `app/research_web/datahub/task_contracts.py`
 
 Module docstring:
@@ -9914,6 +9972,7 @@ Classes:
 - `SyncConfiguration`
 - `Scan`
 - `Intake`
+- `IntakeBatch`
 - `ParseText`
 
 
@@ -10105,7 +10164,7 @@ Imports:
 
 Classes:
 - `SyncStore`
-  - methods: __init__, _safe, _admit, _prune_unpinned, connection, config, save_config, rows, observe, update, _checked_raw, stage, pin_snapshot, _raw, staged_snapshot, snapshot, preservation
+  - methods: __init__, _safe, _admit, _prune_unpinned, connection, _settings, _save_settings, config, save_config, intake_batch, rows, observe, update, _checked_raw, stage, pin_snapshot, _raw, staged_snapshot, snapshot, preservation
 
 
 ## `app/research_web/launch_runtime.py`

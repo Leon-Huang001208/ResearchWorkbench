@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Button, GlassModal } from './components';
+import { Button, Field, GlassModal, RefreshButton, Select } from './components';
 import './project-tasks.css';
 
 const root = '/api/research/project-tasks';
@@ -8,6 +8,29 @@ type Task = { id: string; manual?: boolean; goal: string; grant_id: string | nul
 type Source = { id: string; session_id: string; session_title: string; name: string; sha256: string; size: number };
 type Connection = { id: string; label: string; revoked: boolean; expires_at: number | null; scopes: string[] };
 type History = { items: Task[]; project_id: string; mode: string };
+
+const fileKey = (file: Source) => `${file.session_id}/${file.id}/${file.sha256}`;
+const usable = (item: Connection) => !item.revoked && (item.expires_at == null || item.expires_at * 1000 > Date.now())
+  && item.scopes.includes('rwb.data.configured');
+
+function RequiredText({ name, label, maxLength, rows, disabled }: {
+  name: string; label: string; maxLength: number; rows?: number; disabled?: boolean;
+}) {
+  const [error, setError] = useState('');
+  const message = `请填写${label}`;
+  const props = {
+    name, required: true, maxLength, disabled,
+    onInvalid: () => setError(message),
+    onChange: ({ currentTarget }: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const filled = Boolean(currentTarget.value.trim());
+      currentTarget.setCustomValidity(filled ? '' : message);
+      if (filled) setError('');
+    },
+  };
+  return <Field label={label} required error={error}>{attrs => rows
+    ? <textarea {...attrs} {...props} className="rwb-textarea" rows={rows} />
+    : <input {...attrs} {...props} className="rwb-input" />}</Field>;
+}
 
 async function request<T>(url: string, body?: object): Promise<T> {
   const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...(body ? {
@@ -29,6 +52,15 @@ export function ProjectTasks({ sessionId }: { sessionId: string }) {
   const [files, setFiles] = useState<Source[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [grant, setGrant] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [fileError, setFileError] = useState(false);
+  const [connectionError, setConnectionError] = useState('');
+  const [chosen, setChosen] = useState<string[]>([]);
+  const selected = files.filter(file => chosen.includes(fileKey(file)));
+  const missing = chosen.length - selected.length;
+  const invalidGrant = grant && !connections.some(item => item.id === grant && usable(item));
+  const locked = busy || stale;
   const pending = useRef<{ body: string; id: string } | null>(null);
   const historyUrl = `${root}?session_id=${encodeURIComponent(sessionId)}`;
 
@@ -41,42 +73,47 @@ export function ProjectTasks({ sessionId }: { sessionId: string }) {
 
   function refresh() {
     void run(async () => {
-      setConnections([]);
-      setFiles([]);
-      setGrant('');
+      setRefreshing(true);
       const current = await request<History>(historyUrl).catch(err => {
-        setHistory(undefined);
+        setStale(true);
         throw err;
       });
+      setStale(false);
       setHistory(current);
       const [project, tokens] = await Promise.allSettled([
         request<{ files: Source[] }>(`/api/research/projects/${encodeURIComponent(current.project_id)}?mode=${encodeURIComponent(current.mode)}`),
-        request<{ allowed: boolean; items: Connection[] }>('/api/server/me/mcp-tokens'),
+        request<{ allowed: boolean; dev_preview?: boolean; items: Connection[] }>('/api/server/me/mcp-tokens'),
       ]);
+      setFileError(project.status === 'rejected');
       setFiles(project.status === 'fulfilled' ? project.value.files : []);
-      const available = tokens.status === 'fulfilled' && tokens.value.allowed ? tokens.value.items.filter(
-        item => !item.revoked && (!item.expires_at || item.expires_at * 1000 > Date.now()) && item.scopes.includes('rwb.data.configured'),
-      ) : [];
-      setConnections(available);
-      setNotice([project.status === 'rejected' && '未能读取项目资料。', !available.length && '暂无可用连接，可先保存任务。'].filter(Boolean).join(''));
-    });
+      const problem = tokens.status === 'rejected' ? '连接列表读取失败，请刷新重试。'
+        : !tokens.value.allowed || tokens.value.dev_preview ? '当前账号或环境未开放外部连接。' : '';
+      setConnectionError(problem);
+      setConnections(!problem && tokens.status === 'fulfilled' ? tokens.value.items.filter(usable) : []);
+    }).finally(() => setRefreshing(false));
+  }
+
+  function checkGrant() {
+    if (grant && !connections.some(item => item.id === grant && usable(item))) {
+      throw new Error('无法确认所选连接有效，请刷新或重新选择。');
+    }
   }
 
   function save(form: HTMLFormElement) {
-    if (!history) return;
+    if (!history || locked || missing) return;
     const data = new FormData(form);
-    const selected = files.filter(file => data.has(`${file.session_id}/${file.id}/${file.sha256}`));
     const body = { session_id: sessionId, project_id: history.project_id, grant_id: grant || null,
       goal: data.get('goal'), as_of: data.get('as_of'), deliverable: data.get('deliverable'),
       files: selected.map(f => ({ session_id: f.session_id, file_id: f.id, sha256: f.sha256 })) };
     void run(async () => {
+      checkGrant();
       if (selected.length > 16 || selected.reduce((n, f) => n + f.size, 0) > 98304) throw new Error('所选资料最多 16 项，合计不超过 96 KiB');
       const text = JSON.stringify(body);
       if (pending.current?.body !== text) pending.current = { body: text, id: crypto.randomUUID() };
       const item = await request<Task>(root, { ...body, request_id: pending.current.id });
       pending.current = null;
       setHistory({ ...history, items: [...history.items.filter(t => t.id !== item.id), item] });
-      form.reset(); setGrant(''); setNotice(item.grant_id ? '任务已保存，等待指定连接领取。' : '任务已保存，尚未分配。');
+      form.reset(); setChosen([]); setGrant(''); setNotice(item.grant_id ? '任务已保存，等待指定连接领取。' : '任务已保存，尚未分配。');
     });
   }
 
@@ -108,6 +145,7 @@ export function ProjectTasks({ sessionId }: { sessionId: string }) {
 
   function change(task: Task, action: 'assign' | 'revoke' | 'accepted' | 'rejected') {
     void run(async () => {
+      if (action === 'assign') checkGrant();
       const review = action === 'accepted' || action === 'rejected';
       const payload = review ? { submission_id: task.submission_id, decision: action } : action === 'assign' ? { grant_id: grant } : {};
       const item = await request<Task>(`${root}/${task.id}/${review ? 'review' : action}`, payload);
@@ -117,48 +155,65 @@ export function ProjectTasks({ sessionId }: { sessionId: string }) {
   }
 
   return <>
-    <button type="button" className="button small" aria-haspopup="dialog" disabled={busy} onClick={() => { setGrant(''); setOpen(true); refresh(); }}>外部委托</button>
-    <GlassModal open={open} title="外部研究委托" onClose={() => setOpen(false)}>
+    <Button size="sm" aria-haspopup="dialog" disabled={busy} onClick={() => { setOpen(true); refresh(); }}>外部委托</Button>
+    <GlassModal open={open} title="外部研究委托" onClose={() => {
+      setOpen(false); setHistory(undefined); setChosen([]); setGrant('');
+    }}>
       <div className="project-tasks">
-        <div className="button-row"><Button disabled={busy} onClick={refresh}>刷新状态</Button><span role="status">{busy ? '处理中…' : notice}</span></div>
+        <div className="button-row"><RefreshButton label="刷新状态" loading={refreshing} disabled={busy} onClick={refresh} /><span role="status">{busy ? '处理中…' : notice}</span></div>
         {error && <p role="alert">{error}</p>}
         {open && history && <>
-          <label>执行连接<select className="rwb-select" name="connection" value={grant} disabled={busy} onChange={e => setGrant(e.target.value)}>
-            <option value="">暂不分配</option>{connections.map(c => <option key={c.id} value={c.id}>{c.label} · {c.id.slice(-6)}</option>)}
-          </select></label>
+          {stale && <p role="alert">委托状态更新失败，已保留草稿，请刷新后继续。</p>}
+          <Field label="执行连接" description={connectionError || (!connections.length ? '暂无可用连接，可先保存任务。' : undefined)}
+            error={invalidGrant ? '所选连接无法使用，请刷新、重新选择或改为暂不分配。' : undefined}>
+            {attrs => <Select {...attrs} name="connection" value={grant} disabled={locked} onChange={e => setGrant(e.target.value)}>
+              <option value="">暂不分配</option>
+              {invalidGrant && <option value={grant} disabled>原连接待确认 · {grant.slice(-6)}</option>}
+              {connections.filter(usable).map(c => <option key={c.id} value={c.id}>{c.label} · {c.id.slice(-6)}</option>)}
+            </Select>}
+          </Field>
           <form method="post" action={root} aria-label="新建研究委托" onSubmit={e => { e.preventDefault(); save(e.currentTarget); }}>
-            <fieldset disabled={busy}><legend>新建委托</legend>
-              <label>研究目标（必填）<textarea name="goal" required maxLength={4000} rows={3} /></label>
-              <label>研究时点（必填）<input name="as_of" required maxLength={100} /></label>
-              <label>成果要求（必填）<input name="deliverable" required maxLength={1000} /></label>
-              <details><summary>授权项目资料（可选，最多 16 项、合计 96 KiB）</summary>
-                {!files.length && <p>暂无可选文件</p>}
-                {files.map(f => { const id = `${f.session_id}/${f.id}/${f.sha256}`; return <label className="task-file" key={id}><input type="checkbox" name={id} />{f.session_title} / {f.name}（{Math.ceil(f.size / 1024)} KB）</label>; })}
+            <fieldset disabled={locked}><legend>新建委托</legend>
+              <RequiredText name="goal" label="研究目标" maxLength={4000} rows={3} />
+              <RequiredText name="as_of" label="研究时点" maxLength={100} />
+              <RequiredText name="deliverable" label="成果要求" maxLength={1000} />
+              {fileError && <p role="alert">项目资料读取失败，请刷新重试。</p>}
+              {missing > 0 && <div role="alert">有 {missing} 项已选附件{fileError ? '暂时无法核对' : '已删除或版本已变化'}，请刷新或移除后重新选择。
+                <Button size="sm" onClick={() => setChosen(selected.map(fileKey))}>移除未确认附件</Button>
+              </div>}
+              <details><summary>授权项目资料（已选 {chosen.length} 项，最多 16 项、合计 96 KiB）</summary>
+                {!fileError && !files.length && <p>暂无可选文件</p>}
+                {files.map(f => {
+                  const id = fileKey(f);
+                  return <label className="task-file" key={id}><input type="checkbox" name={id} checked={chosen.includes(id)}
+                    onChange={e => setChosen(e.target.checked ? [...chosen, id] : chosen.filter(key => key !== id))} />
+                    {f.session_title} / {f.name}（{Math.ceil(f.size / 1024)} KiB）</label>;
+                })}
               </details>
               <small>领取时仅交付以上要求和勾选的文件，不附带对话全文。内部方法、网页证据和受控报告不可作为普通附件。撤回授权无法收回已交付的副本。</small>
-              <Button type="submit" variant="primary" disabled={busy}>{grant ? '委托给所选连接' : '保存待分配任务'}</Button>
+              <Button type="submit" variant="primary" disabled={locked || Boolean(invalidGrant) || missing > 0}>{grant ? '委托给所选连接' : '保存待分配任务'}</Button>
             </fieldset>
           </form>
           <h3>本会话的委托（{history.items.length}）</h3>
           {[...history.items].reverse().map(task => <article key={task.id}>
-            <strong>{task.goal}</strong><p>{task.manual && '人工交接 · '}{!task.grant_id && task.status === 'waiting' ? '待分配' : task.manual && task.status === 'claimed' ? '已生成任务包' : states[task.status]} {task.grant_id && (connections.find(c => c.id === task.grant_id)?.label || '连接不可用')}</p>
+            <strong>{task.goal}</strong><p>{task.manual && '人工交接 · '}{!task.grant_id && task.status === 'waiting' ? '待分配' : task.manual && task.status === 'claimed' ? '已生成任务包' : states[task.status]} {task.grant_id && (connections.find(c => c.id === task.grant_id)?.label || (connectionError ? '连接状态未确认' : '连接已失效或不可用'))}</p>
             <p>{task.as_of} · {task.deliverable}</p>
-            {task.files.map(ref => <p key={`${ref.session_id}/${ref.file_id}`}>{files.find(f => f.id === ref.file_id && f.session_id === ref.session_id && f.sha256 === ref.sha256)?.name || '原版本不可用'} · {ref.sha256.slice(0, 12)}</p>)}
+            {task.files.map(ref => <p key={`${ref.session_id}/${ref.file_id}`}>{files.find(f => f.id === ref.file_id && f.session_id === ref.session_id && f.sha256 === ref.sha256)?.name || (fileError ? '附件版本未确认' : '原版本不可用')} · {ref.sha256.slice(0, 12)}</p>)}
             {!task.grant_id && (task.status === 'waiting' || (task.manual && task.status === 'claimed')) && <>
               <small>任务包包含上述要求和已授权附件。生成后仅支持人工交接，不会自动外发。</small>
-              <Button disabled={busy} onClick={() => download(task)}>{task.manual ? '重新下载任务包' : '转为人工交接并下载'}</Button>
+              <Button disabled={locked} onClick={() => download(task)}>{task.manual ? '重新下载任务包' : '转为人工交接并下载'}</Button>
             </>}
-            {task.manual && task.status === 'claimed' && <form method="post" action={root} onSubmit={e => { e.preventDefault(); receive(task, e.currentTarget); }}>
-              <label>成果正文<textarea name="result" required rows={4} maxLength={10000} disabled={busy} /></label>
-              <Button type="submit" disabled={busy}>录入成果并待核验</Button>
+            {task.manual && task.status === 'claimed' && <form method="post" action={root} aria-label={`录入成果：${task.goal}`} onSubmit={e => { e.preventDefault(); receive(task, e.currentTarget); }}>
+              <RequiredText label="成果正文" name="result" rows={4} maxLength={10000} disabled={locked} />
+              <Button type="submit" disabled={locked}>录入成果并待核验</Button>
             </form>}
             {task.result && <pre>{task.result}</pre>}
             {task.status === 'received' && <div className="button-row">
-              <Button disabled={busy} onClick={() => change(task, 'accepted')}>核验通过</Button>
-              <Button disabled={busy} onClick={() => change(task, 'rejected')}>核验未通过</Button>
+              <Button disabled={locked} onClick={() => change(task, 'accepted')}>核验通过</Button>
+              <Button disabled={locked} onClick={() => change(task, 'rejected')}>核验未通过</Button>
             </div>}
-            {task.status === 'waiting' && grant && grant !== task.grant_id && <Button disabled={busy} onClick={() => change(task, 'assign')}>分配给所选连接</Button>}
-            {['waiting','claimed'].includes(task.status) && <Button variant="danger" disabled={busy} onClick={() => change(task, 'revoke')}>撤回授权</Button>}
+            {task.status === 'waiting' && grant && !invalidGrant && grant !== task.grant_id && <Button disabled={locked} onClick={() => change(task, 'assign')}>分配给所选连接</Button>}
+            {['waiting','claimed'].includes(task.status) && <Button variant="danger" disabled={locked} onClick={() => change(task, 'revoke')}>撤回授权</Button>}
           </article>)}
         </>}
       </div>
