@@ -855,6 +855,9 @@ def test_failed_cleanup_does_not_delete_an_occupied_or_replaced_root(tmp_path, g
         "hash",
         "task",
         "keep",
+        "output-removed",
+        "output-replaced",
+        "junit-removed",
         "double-io",
         "resume",
     ],
@@ -890,7 +893,16 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
 
         with monkeypatch.context() as patch:
             patch.setattr(retention, "_checkout_identity", lambda *a, **kw: Path.cwd())
-            patch.setattr(retention.subprocess, "Popen", lambda *a, **kw: Worker())
+
+            def launch(*args, **kwargs):
+                if guard.startswith("output-"):
+                    kwargs["stdout"].write(b"xx")
+                if guard == "junit-removed":
+                    (receipt.parent / "fixture.xml").write_bytes(b"xx")
+                return Worker()
+
+            monkeypatch.setattr(retention, "MAX_EVIDENCE_BYTES", 1)
+            patch.setattr(retention.subprocess, "Popen", launch)
             patch.setattr(
                 retention, "_usage_bytes", lambda root: retention.MAX_ACTIVE_ROOT_BYTES + 1
             )
@@ -966,12 +978,21 @@ def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
             root.mkdir()
         if guard == "hash":
             (receipt.parent / "fixture.stdout").write_text("changed")
+        if guard == "output-removed":
+            (receipt.parent / "fixture.stdout").unlink()
+        if guard == "output-replaced":
+            (receipt.parent / "fixture.stdout").write_bytes(b"yy")
+        if guard == "junit-removed":
+            (receipt.parent / "fixture.xml").unlink()
         if guard == "task":
             identity["task_id"] = "wrong"
         reason = {
             "identity": "root_identity",
             "busy": "root_in_use",
             "hash": "interrupted_evidence_changed",
+            "output-removed": "interrupted_evidence_changed",
+            "output-replaced": "interrupted_evidence_changed",
+            "junit-removed": "interrupted_evidence_changed",
             "group": "worker_group_active",
             "result": "native_result_present",
         }.get(guard, "interruption_unproven")

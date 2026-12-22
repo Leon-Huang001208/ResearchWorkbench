@@ -835,7 +835,15 @@ def run_batch(
             _save(files["result"], result)
         except OSError as error:
             # Only the launcher can attest to wait(). Never reconstruct a result.
+            try:
+                files["junit"].lstat()
+                junit_missing = False
+            except FileNotFoundError:
+                junit_missing = True
+            except OSError:
+                junit_missing = None
             owner.update(
+                junitMissing=junit_missing,
                 outcome="failed",
                 actualExitCode=exit_code,
                 failureReason=stop_reason or "result_write_failed",
@@ -952,6 +960,17 @@ def _retire_root_under_lock(
     if interrupted is None:
         batch = _batch_result(result, proof_root, record, files, failed=failed)
     else:
+        for name, evidence in files.items():
+            if name == "junit" and record.get("junitMissing") is True:
+                try:
+                    Path(evidence["path"]).lstat()
+                except FileNotFoundError:
+                    continue
+                raise RetentionError("interrupted_evidence_changed")
+            if evidence["sha256"] is None or (
+                name == "junit" and record.get("junitMissing") is not False
+            ):
+                raise RetentionError("interrupted_evidence_changed")
         if record["outputHashes"] != {k: v["sha256"] for k, v in files.items()}:
             raise RetentionError("interrupted_evidence_changed")
         batch = None
