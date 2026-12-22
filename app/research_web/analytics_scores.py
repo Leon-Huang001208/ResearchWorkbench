@@ -7,22 +7,20 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from core.observability import get_logger
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/analytics", tags=["analytics"])
 Key = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")]
-Text = Annotated[str, Field(min_length=1, max_length=160)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 Number = Annotated[float, Field(ge=-1e15, le=1e15)]
 Weight = Annotated[float, Field(ge=1e-6, le=1e6)]
 
 
 class Contract(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", strict=True, allow_inf_nan=False, str_strip_whitespace=True
-    )
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
 class Component(Contract):
@@ -171,7 +169,10 @@ def _compare(current: dict, reference: dict) -> dict:
 
 @router.post("/scores/preview")
 def preview_score(body: ScorePreview) -> dict:
-    """Evaluate a private draft at a pinned version without granting historical eligibility."""
+    """按指定版本试算当前请求中的评分，不授予历史使用资格。
+
+    必须发送 `X-Research-User-Action: ?1` 和明确的 `Content-Length`，请求体最多 64 KiB。
+    不接受 `Transfer-Encoding`。指标标识与替代权重键必须精确匹配，不得有首尾空格。"""
     method = next(
         m for m in body.methods if (m.method_id, m.version) == (body.method_id, body.version)
     )

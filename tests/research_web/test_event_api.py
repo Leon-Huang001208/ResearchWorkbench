@@ -301,6 +301,8 @@ def test_analytics_score_rejects_ambiguous_or_untrusted_inputs(event_api):
         ("subject_type", "index"),
         ("certified", True),
         ("alternative_weights", {"risk": 1}),
+        ("alternative_weights", {"growth": 1, " growth ": 3, "risk": 1}),
+        ("alternative_weights", {" growth ": 3, "growth": 1, "risk": 1}),
     ]:
         reject({**score_preview_request(), key: value})
     for key, value in [

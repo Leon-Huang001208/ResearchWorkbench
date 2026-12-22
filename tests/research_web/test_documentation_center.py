@@ -490,7 +490,9 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert len(operations) == 625
     assert snapshot_ops == live_ops
     frameworks = next(d for d in snapshot["domains"] if d["slug"] == "frameworks")
-    assert "### POST /api/research/analytics/scores/preview" in frameworks["markdown"]
+    section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[1]
+    for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
+        assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
         "operations": 625,
         "parameters": live_params,
