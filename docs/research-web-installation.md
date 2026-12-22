@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+[存储留存预览](research-web-system-retention.md)复用私网网关管理员登录，无新增安装步骤。默认仅可读取当前账号仍有效的配额用量估计，缺少有效估计及清单时返回 503。知识证据读取仍需有效的 WeKnora 绑定，安装成功不代表具有原件下载权限。
+
 外部研究委托复用个人 MCP 连接。未开启 MCP 时可保存待分配任务，无新增安装步骤或凭据。
 
 报告局部改稿复用既有 Harness 接口。私网模式沿用 Server Doctor 的 MCP 开关和个人连接，外部编排器调用[局部改稿工具](research-web-mcp-facade.md#报告局部改稿)。也可使用固定报告项目已配置的同步 Webhook。18088 的模拟账户仅提供 Webhook 方式。

@@ -146,8 +146,20 @@ class BoundReadiness:
 
     @property
     def service(self):
-        # The reader contract only exposes read_range, never the unguarded service.
+        # Keep reads and policy rechecks behind the same Host binding.
         return self
+
+    def require_read_access(self, actor: str, scope: StoreScope) -> None:
+        if (
+            type(actor) is not str
+            or type(scope) is not StoreScope
+            or actor != self.actor
+            or scope != self.scope
+        ):
+            raise MarketStoreError("warehouse_access_denied")
+        self._check()
+        self.store.require_read_access(actor, scope)
+        self._check()
 
     def read_range(self, actor, scope, dataset, start, end, *, as_of):
         if (actor, scope, dataset) != (self.actor, self.scope, self.dataset) or start != end:

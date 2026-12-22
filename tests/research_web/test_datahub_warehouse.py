@@ -402,6 +402,49 @@ class BoundReceiptTests(unittest.TestCase):
         self.access.assert_not_called()
         self.load.assert_not_called()
 
+    def test_read_access_recheck_binds_identity_before_any_policy(self):
+        from unittest.mock import ANY
+
+        other = StoreScope("alice", "personal", "wind", "d" * 64)
+        with patch.object(self.reader.store, "require_read_access", create=True) as check:
+            for actor, scope in (
+                ("eve", self.scope),
+                ("alice", other),
+                (ANY, self.scope),
+                ("alice", ANY),
+            ):
+                with self.assertRaisesRegex(MarketStoreError, "^warehouse_access_denied$"):
+                    self.reader.service.require_read_access(actor, scope)
+            check.assert_not_called()
+            self.policy.assert_not_called()
+
+    def test_read_access_recheck_brackets_store_policy_and_propagates_cancellation(self):
+        from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
+
+        recheck = self.reader.service.require_read_access
+        with patch.object(self.reader.store, "require_read_access", create=True) as check:
+            self.policy.return_value = 1
+            with self.assertRaisesRegex(MarketStoreError, "^warehouse_access_denied$"):
+                recheck("alice", self.scope)
+            check.assert_not_called()
+            self.policy.side_effect = [True, False]
+            with self.assertRaisesRegex(MarketStoreError, "^warehouse_access_denied$"):
+                recheck("alice", self.scope)
+            check.assert_called_once_with("alice", self.scope)
+            self.policy.side_effect = None
+            self.policy.return_value = True
+            recheck("alice", self.scope)
+            self.assertEqual(check.call_count, 2)
+            check.side_effect = MarketStoreError("warehouse_access_denied")
+            with self.assertRaisesRegex(MarketStoreError, "^warehouse_access_denied$"):
+                recheck("alice", self.scope)
+            outcome = OperationOutcome(False, True)
+            check.side_effect = MarketStoreCancelled(outcome)
+            with self.assertRaises(MarketStoreCancelled) as raised:
+                recheck("alice", self.scope)
+            self.assertIs(raised.exception.outcome, outcome)
+        self.load.assert_not_called()
+
     def test_current_authority_before_and_after_reads(self):
         def read():
             return self.reader.service.read_range(

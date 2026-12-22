@@ -4165,6 +4165,7 @@ Imports:
 - `models`
 - `packages`
 - `packaging.requirements`
+- `packaging.utils`
 - `tools`
 
 Functions:
@@ -4174,6 +4175,7 @@ Functions:
 - `_dependencies`
 - `published_skills`
 - `public_skill`
+- `_requires_package`
 - `matches`
 - `discovery_fields`
 
@@ -6982,6 +6984,39 @@ Classes:
 Functions:
 - `invoke_worker`
 - `main`
+
+
+## `app/research_web/datahub/readiness_receipts.py`
+
+Module docstring:
+> Host-only binding for authorized facts and versioned validation history.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `threading`
+- `typing`
+
+Classes:
+- `RecordedValidation`
+  - A trusted ledger entry. recorded_at is when the verdict became observable.
+- `ReceiptHistory`
+  - Process-local history owned by the Host validator, never an API input.
+  - methods: __init__, record, read
+- `BoundReadiness`
+  - One authenticated Host binding. Never construct from tool arguments.
+  - methods: _check, service, require_read_access, read_range, lookup, query
+
+Functions:
+- `_utc`
+- `_select`
+- `bind_readiness`
 
 
 ## `app/research_web/datahub/reliability.py`
@@ -10094,7 +10129,6 @@ Functions:
 - `current_grant`
 - `grant_snapshot`
 - `active_scope`
-- `_preserved_fields`
 - `freeze`
 - `evidence`
 - `original`
@@ -10126,7 +10160,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, _preserved_session, preserved, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
@@ -14034,7 +14068,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 16 more
+- ... 17 more
 
 Classes:
 - `StrictBody`
@@ -14183,7 +14217,7 @@ Imports:
 Classes:
 - `StorageQuotaTracker`
   - Instance-scoped quota tracker for a gateway/pool pair.
-  - methods: __init__, _get_used_bytes_locked, get_used_bytes, try_reserve, reserve_chunk, release, invalidate
+  - methods: __init__, _get_used_bytes_locked, cached_usage_estimate, get_used_bytes, try_reserve, reserve_chunk, release, invalidate
 
 Functions:
 - `default_user_quota_bytes`
@@ -14383,6 +14417,25 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_retention_routes.py`
+
+Module docstring:
+> Administrator-only retention preview. No file operations.
+
+Imports:
+- `accounts`
+- `asyncio`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `quota`
+- `system_retention`
+
+Functions:
+- `_cached_estimate`
+- `retention`
 
 
 ## `app/research_web/navigation.py`
@@ -15021,6 +15074,30 @@ Functions:
 - `build_web_process_spec`
 
 
+## `app/research_web/project_plans.py`
+
+Module docstring:
+> Explicit long-term plans in the current account. Reading never dispatches work.
+
+Imports:
+- `claw_projects`
+- `core.observability`
+- `importlib`
+- `project_tasks`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `ExperimentRef`
+- `Plan`
+- `ProjectPlan`
+  - methods: __init__, _current, _reference, _view, read, save
+
+Functions:
+- `verify_experiment`
+
+
 ## `app/research_web/project_task_routes.py`
 
 Module docstring:
@@ -15028,8 +15105,11 @@ Module docstring:
 
 Imports:
 - `fastapi`
+- `project_plans`
 - `project_tasks`
+- `starlette.concurrency`
 - `store`
+- `typing`
 
 Functions:
 - `_grant`
@@ -15044,6 +15124,9 @@ Functions:
 - `submit`
 - `manual_package`
 - `manual_result`
+- `_plan`
+- `resume`
+- `save_plan`
 
 
 ## `app/research_web/project_tasks.py`
@@ -20285,6 +20368,29 @@ Functions:
 - `_summary`
 - `_engine_identity`
 - `_check_database_file`
+
+
+## `app/research_web/system_retention.py`
+
+Module docstring:
+> Read-only retention estimates over fresh, authorized observations.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+
+Classes:
+- `Asset`
+- `Inventory`
+- `RetentionSource`
+
+Functions:
+- `_bytes`
+- `_total`
+- `_estimates`
+- `_eligible`
+- `retention_preview`
 
 
 ## `app/research_web/tabbit.py`

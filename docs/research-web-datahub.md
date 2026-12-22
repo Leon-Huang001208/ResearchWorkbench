@@ -954,7 +954,7 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"沿用 Host 认证上下文、MarketStore 授权读取和 DataHub 单期就绪查询。验证历史仅在进程内由服务端持有，未新增路由、持久化表或外部访问。","diagrams":[]} -->
 
-在 `datahub.readiness_receipts` 中，Host 按认证上下文调用 `bind_readiness(actor=..., scope=..., dataset=..., service=..., authorize=..., receipts=history.read)`，通过返回对象的 `query(target_period=..., as_of=...)` 调用单期查询。Automation 可将此对象作为 `reader` 传给 `check_readiness`，同时注入 `datahub.readiness.query_readiness`。主体、配置、数据集、服务及回执都不得从任务参数绑定。`authorize(actor, scope, dataset)` 必须在每次调用时核对当前账号或共享权限、来源资格及配置，仅明确返回 `True` 才放行。读事实和回执前后均复核，仓库服务仍独立检查读取权限。
+在 `datahub.readiness_receipts` 中，Host 按认证上下文调用 `bind_readiness(actor=..., scope=..., dataset=..., service=..., authorize=..., receipts=history.read)`，通过返回对象的 `query(target_period=..., as_of=...)` 调用单期查询。Automation 可将此对象作为 `reader` 传给 `check_readiness`，同时注入 `datahub.readiness.query_readiness`。主体、配置、数据集、服务及回执都不得从任务参数绑定。`authorize(actor, scope, dataset)` 必须在每次调用时核对当前账号或共享权限、来源资格及配置，仅明确返回 `True` 才放行。绑定层在事实和回执读取前后核对授权。单期查询还在每次读取完成后调用 `reader.service.require_read_access(actor, scope)`，仅接受绑定主体与范围，再依次复核绑定授权、底层仓库读权限、绑定授权。任一层撤权即阻断，取消信号原样传递，无需重读事实。
 
 `ReceiptHistory` 由 Host 可信验证器持有。验证器对实际核验的整组事实构造 `EvidenceKey` 并调用 `history.record(ReadinessEvidence(...))`。回执包含采集时间、原件引用、验证时间、验证引用、规则版本和明确的通过或拒绝结论。服务端在收到时记录 UTC 时间。其他受信读取器须按完整键返回 `tuple[RecordedValidation, ...]`，含截止时可见的完整历史。只接受采集时间不晚于验证时间、验证时间不晚于登记时间的记录。迟到回执不能补写过去的就绪状态。复验按登记时间选择，后续拒绝阻止放行，冲突或倒序验证拒绝使用。进程内登记发现时钟回退或历史冲突后，该键在本实例中停止提供回执，避免继续使用旧的通过结论。
 

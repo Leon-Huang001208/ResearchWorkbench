@@ -1,5 +1,7 @@
 # AI 资讯自主引擎与本机桥接
 
+管理员查看[存储留存预览](research-web-system-retention.md)时，共享资讯日志只有在完整统计范围获准后才可计入估算。预览不会删除资讯历史或触发重新采集。
+
 > **2026-12-11 Harness MCP 与租户容量复核**：`/mcp/harness` 不触及 AI 资讯/热点共享存储；租户并发上限放宽至 10 不影响共享资讯服务。
 
 > **2026-12-11 多用户网关子路径复核**：`gateway.py` 对 `X-Forwarded-Prefix` 的前缀改写不改变 `/api/research/ai-news` 与 `/api/research/aihot` 共享阅读路由与权限边界。

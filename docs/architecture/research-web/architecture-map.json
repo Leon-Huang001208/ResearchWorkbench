@@ -287,7 +287,8 @@
         "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py",
-        "app/research_web/logic/"
+        "app/research_web/logic/",
+        "app/research_web/project_plans.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -1133,7 +1134,8 @@
         "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
-        "app/research_web/fingpt_retirement.py"
+        "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_retention.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -1143,7 +1145,8 @@
         "docs/architecture/research-web/03-data-files.md",
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-etf-weekly-production.md"
+        "docs/research-web-etf-weekly-production.md",
+        "docs/research-web-system-retention.md"
       ],
       "tests": [
         "tests/research_web/test_multiuser_accounts.py",
@@ -8511,6 +8514,27 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/retention",
+      "declaredPath": "/retention",
+      "prefix": "/api/server/system",
+      "source": "app/research_web/multiuser/system_retention_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",
