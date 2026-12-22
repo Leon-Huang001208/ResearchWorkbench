@@ -596,6 +596,7 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
     rows: list[dict] = []
     observed_at: str | None = None
     failures: list[str] = []
+    captures = {}
     for source_id in targets:
         try:
             capture = await fetch_china_calendar(
@@ -604,6 +605,13 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
                 end_date=end_date,
                 transport=transport,
             )
+            if capture.source_id != source_id:
+                raise StoreError("日历采集来源不符", "calendar_capture_mismatch", 502)
+            captures[source_id] = {
+                "captured_at": capture.captured_at,
+                "parsed_at": capture.parsed_at,
+                "raw_sha256": capture.raw_sha256,
+            }
             observed_at = observed_at or capture.observed_at
             for ev in capture.items:
                 rows.append(
@@ -634,6 +642,8 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
     result.limitations = failures
     result.metadata = {
         "scope": "china_calendar",
+        "schedule_captures": captures,
+        "historical_pit": False,
         "sources": list(targets),
         "failed_sources": failures,
     }

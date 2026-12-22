@@ -172,6 +172,98 @@ async def test_official_schedule_provider_uses_bounded_httpx_transport():
     schedule_payload = await fetch_official_schedule("fed_fomc", transport=transport)
     assert schedule_payload.source_id == "fed_fomc"
     assert schedule_payload.items
+    assert schedule_payload.captured_at <= schedule_payload.parsed_at
+    assert res.metadata["captured_at"] <= res.metadata["parsed_at"] == res.as_of
+    assert res.metadata["raw_sha256"] == schedule_payload.raw_sha256
+    assert res.metadata["historical_pit"] is False
+    assert res.metadata["coverage"] == "partial_page"
+    assert "ready_at" not in res.metadata and "validated_at" not in res.metadata
+
+
+@pytest.mark.asyncio
+async def test_china_schedule_preserves_each_capture_even_when_a_source_fails(monkeypatch):
+    import hashlib
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from app.research_web.datahub import providers, providers_market_calendar
+
+    clock = Mock()
+    stamps = [datetime(2026, 1, 1, 8, n, tzinfo=UTC) for n in range(4)]
+    clock.now.side_effect = stamps
+    monkeypatch.setattr(providers_market_calendar, "datetime", clock)
+    payload = b'{"result":{"data":[{"SECURITY_NAME":"QA","APPLY_DATE":"2026-01-04"}]}}'
+
+    def respond(request):
+        if request.url.host == "datacenter-web.eastmoney.com":
+            return httpx.Response(200, content=payload)
+        if request.url.host == "www.cls.cn":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(503)
+
+    query = BusinessQuery(
+        capability="external_data",
+        source="ext_official_schedule",
+        allow_fallback=False,
+        parameters={
+            "dataset": "china_calendar",
+            "arguments_json": json.dumps({"start_date": "2026-01-01", "end_date": "2026-01-06"}),
+        },
+    )
+    result = await providers.fetch(query, transport=httpx.MockTransport(respond))
+    assert result.status == "partial"
+    captures = result.metadata["schedule_captures"]
+    assert set(captures) == {"cn_ipo_schedule", "cn_industry_summit"}
+    assert captures["cn_industry_summit"]["captured_at"] == stamps[0].isoformat()
+    assert captures["cn_ipo_schedule"] == {
+        "captured_at": stamps[2].isoformat(),
+        "parsed_at": stamps[3].isoformat(),
+        "raw_sha256": hashlib.sha256(payload).hexdigest(),
+    }
+    assert result.rows[0]["observed_at"] == stamps[3].isoformat()
+    assert result.metadata["historical_pit"] is False
+
+
+@pytest.mark.asyncio
+async def test_official_schedule_failed_parse_has_no_success_receipt(monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from app.research_web.datahub import providers_event_sources
+    from app.research_web.event_timeline import sources
+
+    query = BusinessQuery(
+        capability="external_data",
+        source="ext_official_schedule",
+        allow_fallback=False,
+        parameters={"dataset": "fed_fomc"},
+    )
+    result = await event_fetch(
+        query,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=b"<html></html>")),
+    )
+    assert result.status == "failed"
+    assert "parsed_at" not in result.metadata and not result.metadata.get("quality_accepted")
+    parsed = {
+        "events": [{"title": "fixture"}],
+        "next_page": 2,
+        "next_offset": None,
+        "bounded": False,
+        "coverage": "partial_page",
+    }
+    monkeypatch.setattr(sources, "parse", Mock(return_value=parsed))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"fixture"))
+    paged = await event_fetch(query, transport=transport)
+    assert paged.metadata["next_page"] == 2 and not paged.pagination_complete
+    parsed.update(next_page=None, bounded=True)
+    truncated = await event_fetch(query, transport=transport)
+    assert truncated.status == "snapshot" and not truncated.pagination_complete
+    clock = Mock()
+    clock.now.side_effect = [datetime(2026, 1, 2, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC)]
+    monkeypatch.setattr(providers_event_sources, "datetime", clock)
+    regressed = await event_fetch(query, transport=transport)
+    assert regressed.status == "failed" and regressed.limitations == ["schedule_clock_regressed"]
+    assert not regressed.rows and not regressed.metadata
 
 
 @pytest.mark.asyncio
