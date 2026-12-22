@@ -94,6 +94,11 @@ class WatchlistRuns:
             if not path.exists():
                 raise SharedWatchlistsError("watchlist_run_not_found", 404)
             record = json.loads(path.read_bytes())
+            try:
+                members = _clean_symbols(record["symbols"])
+            except SharedWatchlistsError as exc:
+                # This input came from the frozen file, not the caller.
+                raise ValueError("invalid_frozen_members") from exc
             if (
                 not isinstance(record, dict)
                 or any(record.get(k) != v for k, v in identity.items())
@@ -104,7 +109,7 @@ class WatchlistRuns:
                     for k in ("pool_updated_at", "frozen_at")
                 )
                 or not record["symbols"]
-                or record["symbols"] != _clean_symbols(record["symbols"])
+                or record["symbols"] != members
                 or record["member_version"] != _digest(record["symbols"])
                 or set(record)
                 != set(identity) | {"symbols", "member_version", "pool_updated_at", "frozen_at"}

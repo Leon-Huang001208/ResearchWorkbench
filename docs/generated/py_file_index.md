@@ -7887,7 +7887,9 @@ Functions:
 - `disable_track`
 - `list_candidates`
 - `collect_candidate`
+  - 收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 - `candidate_action`
+  - 处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/discovery/service.py`
@@ -11575,7 +11577,9 @@ Functions:
 - `recompute_attribution`
 - `handoff_report_draft`
 - `check_condition`
+  - 复核主张条件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 - `review_condition`
+  - 提交主张复核决定需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/logic/service.py`

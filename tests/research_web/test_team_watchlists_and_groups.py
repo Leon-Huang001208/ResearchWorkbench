@@ -158,13 +158,16 @@ def test_corrupt_snapshot_is_never_replaced(team):
     accounts, pools, pid, uid, token = team
     runs = WatchlistRuns(accounts, pools)
     key = RunKey(purpose="report", execution_id="sample")
-    runs.run(token, uid, pid, key, freeze=True)
+    original = runs.run(token, uid, pid, key, freeze=True)
     path = next(pools.root.glob("run-*.json"))
-    path.write_text("{}")
-    for freeze in (False, True):
-        with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable"):
-            runs.run(token, uid, pid, key, freeze=freeze)
-    assert path.read_text() == "{}"
+    for damaged in ({}, {**original, "symbols": "A"}, {**original, "symbols": [{"name": 1}]}):
+        payload = json.dumps(damaged)
+        path.write_text(payload)
+        for freeze in (False, True):
+            with pytest.raises(SharedWatchlistsError, match="watchlist_run_unavailable") as exc:
+                runs.run(token, uid, pid, key, freeze=freeze)
+            assert exc.value.status == 503
+            assert path.read_text() == payload
 
 
 def test_missing_file_and_invalid_time_cannot_refreeze(team):

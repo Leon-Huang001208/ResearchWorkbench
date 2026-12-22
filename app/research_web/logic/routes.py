@@ -396,11 +396,13 @@ async def handoff_report_draft(
 
 @router.post("/claims/{claim_id}/condition")
 async def check_condition(claim_id: str, request: Request):
+    """复核主张条件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
     _require_user_action(request.headers.get("X-Research-User-Action"))
     return _svc(request).check_condition(claim_id)
 
 
 @router.post("/claims/{claim_id}/review")
 async def review_condition(claim_id: str, body: Review, request: Request):
+    """提交主张复核决定需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
     _require_user_action(request.headers.get("X-Research-User-Action"))
     return _svc(request).store.update_claim(claim_id, {}, review=body)

@@ -374,11 +374,13 @@ async def list_candidates(request: Request):
 
 @router.post("/candidates")
 async def collect_candidate(body: candidates.Selection, request: Request):
+    """收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
     _action(request)
     return await candidates.collect(_research(request).discovery, body)
 
 
 @router.post("/candidates/{event_id}/actions")
 async def candidate_action(event_id: TrackIdentifier, body: candidates.Action, request: Request):
+    """处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
     _action(request)
     return candidates.act(_research(request).store, event_id, body)
