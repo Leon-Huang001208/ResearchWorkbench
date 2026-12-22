@@ -10,5 +10,5 @@
 
 <!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"项目成员与文件引用链使用既有会话权限检查，工作流仍由原服务执行准入。","diagrams":[]} -->
 <!-- architecture-review {"group":"automations","structure":"unchanged","reason":"自动任务沿用现有能力准入方法，补查绑定技能的当前状态，不增加调度入口。","diagrams":[]} -->
-<!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"委托在转交前复查已有账号库和令牌状态，沿用个人连接与租户后端。","diagrams":[]} -->
+<!-- architecture-review {"group":"inbound-mcp-readonly","structure":"unchanged","reason":"委托转发前和技能结果编码前共用账号策略及个人令牌复核，沿用个人连接与租户后端。","diagrams":[]} -->
 <!-- architecture-review {"group":"event-research","structure":"unchanged","reason":"滚动 ROE 在现有 Analytics 层复用共享公式，仅接收已选版输入，无新存储或网络通道。","diagrams":[]} -->
