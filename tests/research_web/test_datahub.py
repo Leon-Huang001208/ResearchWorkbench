@@ -98,16 +98,16 @@ async def test_catalog_handles_probe_insert_during_digest_check(hub_module, tmp_
         return digest(source_id)
 
     try:
-        await hub.run_probe("cnstock_news", "initial-probe")
+        await hub.run_probe("cnstock", "initial-probe")
         hub.source_configuration_digest = pause_first_digest
         reader = asyncio.create_task(asyncio.to_thread(hub.catalog))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
-            pending = hub.start_probe("cnstock_news", "concurrent-probe")
+            pending = hub.start_probe("cnstock", "concurrent-probe")
         finally:
             resume.set()
         assert (await reader)["sources"]
-        result = await hub.run_probe("cnstock_news", "concurrent-probe")
+        result = await hub.run_probe("cnstock", "concurrent-probe")
         assert result["id"] == pending["id"]
         assert result["status"] == "completed"
     finally:
@@ -121,13 +121,13 @@ async def test_probe_reads_are_detached_from_retained_state(hub_module, tmp_path
         observed = []
         hub.add_probe_listener(lambda _source, snapshot: snapshot.clear())
         hub.add_probe_listener(lambda _source, snapshot: observed.append(snapshot))
-        record = await hub.run_probe("cnstock_news", "snapshot-probe")
+        record = await hub.run_probe("cnstock", "snapshot-probe")
         original = record.copy()
         assert observed == [original]
         record["status"] = "cancelled"
         hub.probe(record["id"])["health"] = "corrupt"
-        hub.start_probe("cnstock_news", "snapshot-probe")["failure_code"] = "corrupt"
-        latest = hub._latest_probes()["cnstock_news"]
+        hub.start_probe("cnstock", "snapshot-probe")["failure_code"] = "corrupt"
+        latest = hub._latest_probes()["cnstock"]
         assert latest == original
         latest.clear()
         assert hub.probe(original["id"]) == original
@@ -180,13 +180,13 @@ async def test_probe_retention_bounds_records_and_idempotency_keys(hub_module, t
     )
     completed = []
     for key in ("probe-key-one", "probe-key-two", "probe-key-three"):
-        completed.append(await hub.run_probe("cnstock_news", key))
+        completed.append(await hub.run_probe("cnstock", key))
 
     assert len(hub.probes) == 2
     assert len(hub.probe_keys) == 2
     with pytest.raises(StoreError, match="检测记录不存在"):
         hub.probe(completed[0]["id"])
-    replay = hub.start_probe("cnstock_news", "probe-key-three")
+    replay = hub.start_probe("cnstock", "probe-key-three")
     assert replay["id"] == completed[-1]["id"]
 
     now[0] += 11
@@ -1309,15 +1309,34 @@ async def test_cnstock_archive_snapshot(hub_module, tmp_path):
 
     try:
         assert resolve(news("auto")).provider_id == "cls"
+        for invalid in ("cnstock_news", "cnstock_flash"):
+            with pytest.raises(ValueError):
+                news(invalid)
+        with pytest.raises(ValueError):
+            news("cnstock", content_type="other")
+        with pytest.raises(ValueError, match="cnstock_source_required"):
+            news("auto", content_type="flash")
+        assert news("cnstock") == news("cnstock", content_type="all")
+        mixed = await hub.query(sid, "mixed", news("cnstock", limit=3))
+        combined = hub.rows(sid, mixed["dataset_id"])["items"]
+        assert [r["id"] for r in combined] == ["0", "1", "2"]
+        assert [r["content_type"] for r in combined] == ["news", "flash", "flash"]
+        assert [r["doc_type"] for r in combined] == ["news", "news_flash", "news_flash"]
+        articles = await hub.query(sid, "articles", news("cnstock", content_type="news"))
+        assert {r["channel"] for r in articles["sample"]} == {"公司", "公司快讯"}
+        mismatch = await hub.query(
+            sid, "mismatch", news("cnstock", channel="公司", content_type="flash")
+        )
+        assert mismatch["status"] == "empty"
         q = news(
-            "cnstock_news",
+            "cnstock",
             asset="600000.SH",
             query="浦发",
             channel="公司",
             start_date="20261221",
             end_date="2026-12-21",
         )
-        assert not q.allow_fallback and q.source == "cnstock_news"
+        assert not q.allow_fallback and q.source == "cnstock"
         executor = LocalExecutor(
             mode="rwb", data_home=tmp_path / "data", rwb_home=tmp_path / "bridge"
         )
@@ -1327,10 +1346,10 @@ async def test_cnstock_archive_snapshot(hub_module, tmp_path):
         assert decoded.metadata["via_local_data_bridge"]
         assert decoded.metadata["collector_status"] == "error"
         with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
-            bridge_client._decode_result(payload, news("cnstock_flash"))
+            bridge_client._decode_result(payload, news("cnstock", content_type="flash"))
         for invalid in (
             {"rows": []},
-            {"rows": [*payload["rows"], {"source": "cnstock_flash"}]},
+            {"rows": [*payload["rows"], {"source": "cls", "content_type": "news"}]},
             {"provider_id": "cls"},
         ):
             with pytest.raises(providers.ProviderError, match="local_data_bridge_invalid_response"):
@@ -1340,7 +1359,7 @@ async def test_cnstock_archive_snapshot(hub_module, tmp_path):
             "archive",
             "get_financial_news",
             {
-                "source": "cnstock_news",
+                "source": "cnstock",
                 "asset": "600000.SH",
                 "query": "浦发",
                 "channel": "公司",
@@ -1356,10 +1375,14 @@ async def test_cnstock_archive_snapshot(hub_module, tmp_path):
         assert len(rows) == 1 and rows[0]["content"] == "浦发银行 600000"
         assert rows[0]["published_at"] is None and rows[0]["date_basis"] == "ingested_at"
         assert rows[0]["publication_label"] == "刚刚"
-        assert (await hub.run_probe("cnstock_news", "local-probe"))["health"] == "degraded"
-        flash = await hub.query(sid, "flash", news("cnstock_flash", end_date="20261219"))
+        assert (await hub.run_probe("cnstock", "local-probe"))["health"] == "degraded"
+        flash = await hub.query(
+            sid, "flash", news("cnstock", content_type="flash", end_date="20261219")
+        )
         assert {r["channel"] for r in flash["sample"]} == {"快讯", "盯盘", "快讯·公司"}
-        empty = await hub.query(sid, "none", news("cnstock_flash", query="%' OR 1=1 --"))
+        empty = await hub.query(
+            sid, "none", news("cnstock", content_type="flash", query="%' OR 1=1 --")
+        )
         assert empty["status"] == "empty" and empty["data_success"] and not empty["sample"]
         assert catalog.CNSTOCK_ARCHIVE.read_bytes() == before
     finally:
@@ -1373,9 +1396,7 @@ async def test_cnstock_missing_archive_and_bridge(hub_module, monkeypatch):
     from app.research_web.datahub.broker import resolve
     from app.research_web.datahub.task_contracts import business_query
 
-    q = hub_module.BusinessQuery(
-        capability="search_news", source="cnstock_news", allow_fallback=True
-    )
+    q = hub_module.BusinessQuery(capability="search_news", source="cnstock", allow_fallback=True)
     with pytest.raises(StoreError):
         resolve(q)
     assert (await providers.fetch(q)).status == "failed"
@@ -1383,7 +1404,7 @@ async def test_cnstock_missing_archive_and_bridge(hub_module, monkeypatch):
     with pytest.raises(ValueError, match="cnstock_negative_only_unsupported"):
         business_query(
             "get_financial_news",
-            {"request_id": "bad", "source": "cnstock_news", "negative_only": True},
+            {"request_id": "bad", "source": "cnstock", "negative_only": True},
         )
 
     async def bridge(query):

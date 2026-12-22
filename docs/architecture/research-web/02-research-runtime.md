@@ -1,6 +1,6 @@
 # 研究协议、执行状态与恢复
 
-`get_financial_news` 的运行时契约支持 `cnstock_news` 与 `cnstock_flash`，仅显式使用这两项时接受 `channel`、`start_date`、`end_date`。保留原有租户桥接、权限和快照流程，空归档不切源。
+`get_financial_news` 的运行时契约将 `source="cnstock"` 的 `content_type` 映射为 `search_news` 数据集 `all`（默认）、`news` 或 `flash`。仅显式选择该来源时接受 `channel`、`start_date`、`end_date`。保留原有租户桥接、权限和快照流程，空归档不切源。
 
 `get_stock_quote` 和 `get_index_quote` 的 `indexes` 类型允许字符串、数组或 `null`。具体可用的指标仍取决于所选来源。
 
