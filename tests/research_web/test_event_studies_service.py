@@ -24,6 +24,7 @@ def _copy_implementation_sources(target):
     paths = [
         *root.joinpath("event_studies").glob("*.py"),
         *root.joinpath("market_scoring").glob("*.py"),
+        root / "analytics_drawdown.py",
         root / "event_host_inputs.py",
         root / "event_datahub_bridge.py",
     ]
@@ -40,6 +41,11 @@ def test_sealed_implementation_digest_includes_host_and_all_scoring_sources(tmp_
     original = service_module.implementation_digest()
     monkeypatch.setattr(service_module, "IMPLEMENTATION_ROOT", tmp_path)
     assert service_module.implementation_digest() == original
+    metric = tmp_path / "analytics_drawdown.py"
+    source = metric.read_bytes()
+    metric.write_bytes(source + b"\n# synthetic formula revision\n")
+    assert service_module.implementation_digest() != original
+    metric.write_bytes(source)
     path = tmp_path / "market_scoring/engine.py"
     path.write_bytes(path.read_bytes() + b"\n# synthetic compiler revision\n")
     assert service_module.implementation_digest() != original

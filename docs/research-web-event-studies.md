@@ -7,9 +7,21 @@
 该模块是 Host 内确定性计算，不创建第二研究引擎。文字解释仍由已有 DSH 研究链负责。首批研究身份固定为 SSE、CSI300、CHINEXT、SP500、NASDAQ、DJI、HSI、HSCEI、HSTECH；目录不是历史覆盖声明。
 
 封存的实现摘要按固定相对路径排序，绑定 `event_studies/*.py`、`market_scoring/*.py`、
-`event_host_inputs.py` 与 `event_datahub_bridge.py` 的逐文件字节SHA。开封前重新读取并比较；
+`analytics_drawdown.py`、`event_host_inputs.py` 与 `event_datahub_bridge.py` 的逐文件字节SHA。开封前重新读取并比较；
 缺文件或摘要变化在任何测试区间opened／compute claim之前拒绝。摘要不含mtime或环境绝对路径。
 历史VALIDATED证书的正式评分消费也必须匹配同一实现摘要，不能把旧算法的验证授予新算法。
+
+## Analytics 最大回撤 v1.0.0
+
+`analytics_drawdown.MAX_DRAWDOWN.calculate` 执行 `risk.max_drawdown`。调用方指定 `version="1.0.0"` 和 `initial_nav`。按给定时序取完整窗口内 `净值 / 截至当期的最高净值 - 1` 的最小值，不年化。返回版本、基准来源、初值、逐期比率、负向比率和峰谷位置。相同峰值取谷底前最近一次，相同最大损失取首次。窗口外的峰位置为 `None`。只接受非空、同单位、有限正值序列，拒绝未知版本，不填补缺失，不推断日期或历史可用性。
+
+| 入口 | 初值与窗口 | 原有输出 |
+| --- | --- | --- |
+| 事件研究 `metrics` | 单独传入初始资金，曲线仅含收盘观察。首日收盘碰巧等于初始资金仍算一期 | `max_drawdown` 为非负损失比率，越大越差。无效净值抛 `backtest_nav_invalid` |
+| 策略 `_compute_series_drawdown` | `initial_nav=None`，窗口首点即基准，完整模拟以 1 开始，压力窗口独立计算 | 负向百分数，展示保留两位，恢复期从谷底起算。保留空窗口既有返回 |
+| 公共绩效及报告（交叉验证） | `core.performance.max_drawdown` 使用传入序列，跳过非正与非有限数值，水下期阈值不影响回撤幅度 | 负向比率及最长水下期，报告 `max_drawdown_pct` 为负向百分数，少于两个有效点时为空 |
+
+例如初始资金 100、收盘 80 和 90，事件损失约 0.20，完整窗口报告为 −20%。仅观察 80 和 90 的窗口回撤为零。计算一致性不证明策略有效。共享公式源码纳入封存摘要，变更前的封存与验证证书不能沿用到新实现。
 
 ## 来源与研究
 
