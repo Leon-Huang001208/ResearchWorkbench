@@ -12,6 +12,7 @@ from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile
 from core.observability import get_logger
 
 from ..store import StoreError
+from .adjudication import Review
 from .intake_parser import MAX_ZIP_TOTAL_BYTES
 from .models import (
     AttributionRecomputeRequest,
@@ -391,3 +392,15 @@ async def handoff_report_draft(
 ):
     _require_user_action(x_research_user_action)
     return _svc(request).build_report_draft_handoff(body)
+
+
+@router.post("/claims/{claim_id}/condition")
+async def check_condition(claim_id: str, request: Request):
+    _require_user_action(request.headers.get("X-Research-User-Action"))
+    return _svc(request).check_condition(claim_id)
+
+
+@router.post("/claims/{claim_id}/review")
+async def review_condition(claim_id: str, body: Review, request: Request):
+    _require_user_action(request.headers.get("X-Research-User-Action"))
+    return _svc(request).store.update_claim(claim_id, {}, review=body)

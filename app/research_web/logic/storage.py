@@ -29,6 +29,7 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from ..store import StoreError
+from . import adjudication
 from .models import normalize_logic_symbol
 
 log = get_logger(__name__)
@@ -839,7 +840,7 @@ class LogicStore:
 
     @staticmethod
     def _serialize_claim(row: sqlite3.Row) -> dict[str, Any]:
-        return {
+        claim = {
             "id": row["id"],
             "target_kind": row["target_kind"],
             "target_id": row["target_id"],
@@ -864,6 +865,16 @@ class LogicStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+        snapshot = claim["metrics_snapshot"]
+        state = adjudication.condition_state(snapshot)
+        if state is not None:
+            claim["condition"] = state
+            claim["needs_review"] = state["pending"]
+            claim["review_version"] = adjudication.version(claim)
+        if claim["id"].startswith("asset_") and "_promotion" in snapshot:
+            claim["asset_ref"] = snapshot["_promotion"]["asset_ref"]
+        return claim
 
     @staticmethod
     def _serialize_intake(row: sqlite3.Row) -> dict[str, Any]:
@@ -1439,8 +1450,15 @@ class LogicStore:
         self,
         conn: sqlite3.Connection,
         data: dict[str, Any],
+        *,
+        promotion=None,
     ) -> dict[str, Any]:
         now = utc_now_iso()
+        snapshot = dict(data.get("metrics_snapshot") or {})
+        for key in ("_promotion", "_condition", adjudication.STATE_KEY):
+            snapshot.pop(key, None)
+        if promotion:
+            snapshot["_promotion"] = promotion
         claim_id = data.get("id") or f"clm_{uuid4().hex[:16]}"
         target_kind = data["target_kind"]
         target_id = data["target_id"]
@@ -1506,7 +1524,7 @@ class LogicStore:
                 data.get("verify_deadline"),
                 data.get("status", "open"),
                 data.get("status_reason", ""),
-                _dumps(data.get("metrics_snapshot", {})),
+                _dumps(snapshot),
                 source_id,
                 data.get("source_label", ""),
                 data.get("source_date"),
@@ -1523,12 +1541,27 @@ class LogicStore:
         with self.write_tx() as conn:
             return self._insert_claim_in_tx(conn, data)
 
-    def update_claim(self, claim_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+    def update_claim(
+        self, claim_id: str, updates: dict[str, Any], *, observed=None, review=None
+    ) -> dict[str, Any]:
         now = utc_now_iso()
         with self.write_tx() as conn:
             row = conn.execute("SELECT * FROM logic_claims WHERE id = ?", (claim_id,)).fetchone()
             if row is None:
                 raise StoreError("命题不存在", "logic_claim_not_found", 404)
+            claim = self._serialize_claim(row)
+            if observed is not None or review is not None:
+                updates = adjudication.transition(claim, observed, review, now)
+                if updates is None:
+                    return claim
+                conn.execute(
+                    "UPDATE logic_claims SET metrics_snapshot_json=? WHERE id=?",
+                    (_dumps(claim["metrics_snapshot"]), claim_id),
+                )
+            elif claim.get("needs_review") and set(updates).intersection(
+                {"status", "status_reason", "body", "title", "stance", "verify_metric"}
+            ):
+                raise StoreError("请先裁决待复核条件", "logic_review_required", 409)
             prev_status = str(row["status"])
             new_status = updates.get("status") or prev_status
 
