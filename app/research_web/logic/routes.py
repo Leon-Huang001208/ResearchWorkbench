@@ -9,10 +9,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile
 
+from app.research_web.logic.discovery_claims import DiscoveryClaim, promote
 from core.observability import get_logger
 
 from ..store import StoreError
-from .discovery_claims import DiscoveryClaim, promote
 from .intake_parser import MAX_ZIP_TOTAL_BYTES
 from .models import (
     AttributionRecomputeRequest,
