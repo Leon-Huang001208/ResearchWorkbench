@@ -310,8 +310,8 @@ class LogicPitBridge:
                         f"""
                         SELECT {', '.join(select_fields)}
                         FROM financial_records_pit
-                        WHERE symbol = ?
-                        ORDER BY business_date DESC, available_at DESC
+                        WHERE symbol = ? AND julianday(available_at) <= julianday('now')
+                        ORDER BY business_date DESC, julianday(available_at) DESC
                         LIMIT 48
                         """,
                         (sym,),
@@ -381,6 +381,10 @@ class LogicPitBridge:
                                 gm_pct = round(gv * 100.0, 2) if abs(gv) <= 2.0 else round(gv, 2)
                         if gm_pct is not None and entry["gross_margin_pct"] is None:
                             entry["gross_margin_pct"] = round(gm_pct, 2)
+                            entry["margin_source"] = (
+                                str(r["source"] or "") if "source" in cols else ""
+                            )
+                            entry["margin_available_at"] = str(r["available_at"] or "")
 
                         yoy_rev = _to_float(raw.get("yoy_rev_pct"))
                         if yoy_rev is not None and entry["yoy_rev_pct"] is None:
