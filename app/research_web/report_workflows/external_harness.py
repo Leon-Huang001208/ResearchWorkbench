@@ -1091,7 +1091,7 @@ class ExternalHarnessCoordinator:
                 [
                     f'1. 已锁定生产单 `run_id="{run_id}"`（如尚未认领可调 `claim_report_run(workflow_id="{workflow_id}", run_id="{run_id}")`）。',
                     f'2. 每完成关键步骤可调用 `update_report_run_status(run_id="{run_id}", status="running", step_updates=[{{"step_id": "...", "status": "completed", "note": "..."}}])` 实时同步步骤进度。',
-                    f'3. 生成文件后调用 `submit_report_run_artifact(run_id="{run_id}", filename=..., content=..., encoding="utf-8"|"base64", mark_ready_for_review=true)` 回传每个交付文件（大文件可用 `append=true` 分片或 POST 到 `/api/research/report-runs/{run_id}/artifacts`）。',
+                    f'3. 生成文件后调用 `submit_report_run_artifact(run_id="{run_id}", filename=..., content=..., encoding="utf-8"|"base64", mark_ready_for_review=true)` 回传每个交付文件（请用领取任务的同一连接，大文件用 `append=true` 分片，每块分配唯一 `submission_id`，重试沿用原标识）。',
                     f'4. 全部完成后调用 `update_report_run_status(run_id="{run_id}", status="awaiting_review", summary="...", data_status="passed", quality_status="passed")` 提交人工审阅定稿。',
                 ]
             )
@@ -1152,11 +1152,13 @@ class ExternalHarnessCoordinator:
                 ],
                 "http_artifact_upload": (
                     f"/api/research/report-runs/{quote(run_id, safe='')}/artifacts"
-                    if run_id
+                    if run_id and not (run_row and run_row.get("claim_grant"))
                     else None
                 ),
                 "http_status_update": (
-                    f"/api/research/report-runs/{quote(run_id, safe='')}/status" if run_id else None
+                    f"/api/research/report-runs/{quote(run_id, safe='')}/status"
+                    if run_id and not (run_row and run_row.get("claim_grant"))
+                    else None
                 ),
             },
             "clipboard_prompt": "\n".join(lines),
@@ -1190,6 +1192,7 @@ class ExternalHarnessCoordinator:
         self,
         workflow_id: str,
         *,
+        grant_id: str | None = None,
         trigger: str = "manual",
         period_label: str = "",
         agent_name: str = "",
@@ -1272,6 +1275,8 @@ class ExternalHarnessCoordinator:
                 "run_ref": f"runs/{run_id}",
                 "path": workspace["path"],
             }
+            if auto_claim and grant_id:
+                run_row["claim_grant"] = grant_id
             self.catalog.data["runs"][run_id] = run_row
             row["latest_run"] = run_id
             row["updated_at"] = ts
@@ -1363,10 +1368,23 @@ class ExternalHarnessCoordinator:
         result["run"] = self.runtime.public_run(updated)
         return result
 
+    @staticmethod
+    def _check_claim(row: dict[str, Any], grant_id: str | None, *, claiming: bool = False) -> None:
+        owner = row.get("claim_grant")
+        available = (
+            claiming and not owner and row.get("status") in {"dispatched", "revision_requested"}
+        )
+        if owner != grant_id and not available:
+            log.warning("report_claim_denied", run_id=row["id"])
+            raise WorkflowError("请使用领取该任务的连接", "report_grant_denied", 403)
+        if claiming and grant_id:
+            row["claim_grant"] = grant_id
+
     def claim_run(
         self,
         workflow_id: str,
         *,
+        grant_id: str | None = None,
         run_id: str | None = None,
         agent_name: str = "codex",
         period_label: str = "",
@@ -1375,8 +1393,6 @@ class ExternalHarnessCoordinator:
         current = now or datetime.now(UTC)
         clean_agent = (agent_name or "external-harness").strip()[:80]
         target_id: str | None = None
-        should_create = False
-        trigger = "mcp"
 
         with self.catalog._exclusive():
             row = self.catalog._row(workflow_id)
@@ -1396,14 +1412,16 @@ class ExternalHarnessCoordinator:
                     raise WorkflowError(
                         f"当前状态 {existing.get('status')} 不可认领", "run_not_claimable", 409
                     )
-                existing.update(
-                    status="running",
-                    agent_name=clean_agent,
-                    claimed_at=existing.get("claimed_at") or time.time(),
-                    updated_at=time.time(),
-                )
-                self._advance_schedule_window_locked(row, current)
-                self.catalog._save()
+                self._check_claim(existing, grant_id, claiming=True)
+                if existing.get("status") != "running":
+                    existing.update(
+                        status="running",
+                        agent_name=clean_agent,
+                        claimed_at=existing.get("claimed_at") or time.time(),
+                        updated_at=time.time(),
+                    )
+                    self._advance_schedule_window_locked(row, current)
+                    self.catalog._save()
                 target_id = run_id
             else:
                 workflow_runs = sorted(
@@ -1427,6 +1445,7 @@ class ExternalHarnessCoordinator:
                     None,
                 )
                 if open_run is not None:
+                    self._check_claim(open_run, grant_id, claiming=True)
                     open_run.update(
                         status="running",
                         agent_name=clean_agent,
@@ -1442,23 +1461,22 @@ class ExternalHarnessCoordinator:
                         (r for r in workflow_runs if r.get("status") == "running"), None
                     )
                     if running_run is not None:
+                        self._check_claim(running_run, grant_id, claiming=True)
                         target_id = running_run["id"]
                     else:
                         is_due, due_reason, _ = self._schedule_due_info(workflow_id, row, current)
                         trigger = (
                             "mcp_schedule" if is_due and due_reason == "schedule_due" else "mcp"
                         )
-                        should_create = True
-
-        if should_create:
-            return self.create_dispatched_run(
-                workflow_id,
-                trigger=trigger,
-                period_label=period_label,
-                agent_name=clean_agent,
-                auto_claim=True,
-                now=current,
-            )
+                        return self.create_dispatched_run(
+                            workflow_id,
+                            trigger=trigger,
+                            period_label=period_label,
+                            agent_name=clean_agent,
+                            auto_claim=True,
+                            grant_id=grant_id,
+                            now=current,
+                        )
 
         assert target_id is not None
         claimed = self.runtime._run(target_id)
@@ -1481,6 +1499,7 @@ class ExternalHarnessCoordinator:
         self,
         run_id: str,
         *,
+        grant_id: str | None = None,
         status: str | None = None,
         summary: str | None = None,
         data_status: str | None = None,
@@ -1502,6 +1521,11 @@ class ExternalHarnessCoordinator:
                 raise WorkflowError(
                     "仅支持更新外部 Harness 生产单状态", "invalid_execution_mode", 409
                 )
+            self._check_claim(row, grant_id)
+            if grant_id and row.get("status") not in {"running", "awaiting_review"}:
+                raise WorkflowError("任务已结束或待重新领取", "run_not_claimed", 409)
+            if grant_id and status == "dispatched":
+                raise WorkflowError("执行连接不能重新派单", "invalid_run_status", 409)
             if row.get("finalization_status") == "finalized":
                 raise WorkflowError(
                     "该期报告已正式定稿，不可修改状态", "run_already_finalized", 409
@@ -1614,6 +1638,8 @@ class ExternalHarnessCoordinator:
         self,
         run_id: str,
         *,
+        grant_id: str | None = None,
+        submission_id: str | None = None,
         filename: str,
         content_bytes: bytes,
         format_hint: str | None = None,
@@ -1632,6 +1658,35 @@ class ExternalHarnessCoordinator:
                 raise WorkflowError("报告运行不存在", "run_not_found", 404)
             if row.get("editor") and not editor_write:
                 raise WorkflowError("请通过本期编辑器保存修订", "editor_revision_required", 409)
+            self._check_claim(row, grant_id)
+            if submission_id:
+                fingerprint = _sha256_bytes(
+                    json.dumps(
+                        [
+                            safe_name,
+                            _sha256_bytes(content_bytes),
+                            format_hint,
+                            append,
+                            mark_ready_for_review,
+                        ]
+                    ).encode()
+                )
+                receipts = row.get("submission_receipts", {})
+                if submission_id in receipts:
+                    previous = receipts[submission_id]
+                    if previous["fingerprint"] != fingerprint:
+                        raise WorkflowError("提交标识已用于其他内容", "submission_conflict", 409)
+                    return {
+                        "artifact": copy.deepcopy(previous["artifact"]),
+                        "run": self.runtime.public_run(row),
+                        "receipt": {
+                            "status": "received",
+                            "submission_id": submission_id,
+                            "replayed": True,
+                        },
+                    }
+            if grant_id and row.get("status") not in {"running", "awaiting_review"}:
+                raise WorkflowError("任务已结束或待重新领取", "run_not_claimed", 409)
             if row.get("finalization_status") == "finalized":
                 raise WorkflowError(
                     "已正式定稿的运行不能再追加或覆盖产物", "run_already_finalized", 409
@@ -1640,47 +1695,45 @@ class ExternalHarnessCoordinator:
             version = int(row.get("version") or 1)
             manifest = self.catalog.manifest(workflow_id, version)
 
-        run_root = self.catalog.run_path(run_id)
-        outputs_dir = (run_root / "outputs").resolve()
-        outputs_dir.mkdir(parents=True, exist_ok=True)
-        dest = (outputs_dir / safe_name).resolve()
-        if not dest.is_relative_to(outputs_dir) or dest.is_symlink():
-            raise WorkflowError("产物保存路径无效", "invalid_artifact_path", 422)
+            run_root = self.catalog.run_path(run_id)
+            outputs_dir = (run_root / "outputs").resolve()
+            outputs_dir.mkdir(parents=True, exist_ok=True)
+            dest = (outputs_dir / safe_name).resolve()
+            if not dest.is_relative_to(outputs_dir) or dest.is_symlink():
+                raise WorkflowError("产物保存路径无效", "invalid_artifact_path", 422)
 
-        if append and dest.exists():
-            existing_bytes = dest.read_bytes()
-            combined = existing_bytes + content_bytes
-            if len(combined) > MAX_ARTIFACT_BYTES:
-                raise WorkflowError("追加后的产物超过 32 MiB 上限", "artifact_too_large", 413)
-            final_bytes = combined
-        else:
-            final_bytes = content_bytes
+            if append and dest.exists():
+                existing_bytes = dest.read_bytes()
+                combined = existing_bytes + content_bytes
+                if len(combined) > MAX_ARTIFACT_BYTES:
+                    raise WorkflowError("追加后的产物超过 32 MiB 上限", "artifact_too_large", 413)
+                final_bytes = combined
+            else:
+                final_bytes = content_bytes
 
-        _atomic_write(dest, final_bytes)
-        digest = _sha256_bytes(final_bytes)
-        canonical_fmt = _canonical_format(ext, format_hint)
-        encoded_name = quote(safe_name, safe="")
-        artifact_url = (
-            f"/api/research/report-runs/{quote(run_id, safe='')}/artifacts/{encoded_name}"
-        )
-        preview_url = f"{artifact_url}/preview" if ext in INLINE_PREVIEW_EXTENSIONS else None
+            _atomic_write(dest, final_bytes)
+            digest = _sha256_bytes(final_bytes)
+            canonical_fmt = _canonical_format(ext, format_hint)
+            encoded_name = quote(safe_name, safe="")
+            artifact_url = (
+                f"/api/research/report-runs/{quote(run_id, safe='')}/artifacts/{encoded_name}"
+            )
+            preview_url = f"{artifact_url}/preview" if ext in INLINE_PREVIEW_EXTENSIONS else None
 
-        artifact_entry = {
-            "name": safe_name,
-            "format": canonical_fmt,
-            "size": len(final_bytes),
-            "sha256": digest,
-            "url": artifact_url,
-            "preview_url": preview_url,
-            "valid": True,
-            "source": source_label,
-            "uploaded_at": time.time(),
-        }
+            artifact_entry = {
+                "name": safe_name,
+                "format": canonical_fmt,
+                "size": len(final_bytes),
+                "sha256": digest,
+                "url": artifact_url,
+                "preview_url": preview_url,
+                "valid": True,
+                "source": source_label,
+                "uploaded_at": time.time(),
+            }
 
-        required_formats = [fmt.value for fmt in manifest.delivery.formats]
+            required_formats = [fmt.value for fmt in manifest.delivery.formats]
 
-        with self.catalog._exclusive():
-            row = self.catalog.data["runs"][run_id]
             existing_list = [
                 item for item in row.get("artifacts", []) if item.get("name") != safe_name
             ]
@@ -1703,6 +1756,11 @@ class ExternalHarnessCoordinator:
                         row["quality_status"] = "passed" if not missing_formats else "incomplete"
                 elif row.get("status") == "dispatched":
                     row["status"] = "running"
+            if submission_id:
+                row.setdefault("submission_receipts", {})[submission_id] = {
+                    "fingerprint": fingerprint,
+                    "artifact": copy.deepcopy(artifact_entry),
+                }
             row["updated_at"] = time.time()
             self.catalog._save()
             updated = copy.deepcopy(row)
@@ -1717,6 +1775,7 @@ class ExternalHarnessCoordinator:
         )
         return {
             "artifact": artifact_entry,
+            "receipt": {"status": "received", "submission_id": submission_id, "replayed": False},
             "run": self.runtime.public_run(updated),
         }
 
@@ -1724,6 +1783,8 @@ class ExternalHarnessCoordinator:
         self,
         run_id: str,
         *,
+        grant_id: str | None = None,
+        submission_id: str | None = None,
         filename: str,
         content: str,
         encoding: str = "utf-8",
@@ -1747,6 +1808,8 @@ class ExternalHarnessCoordinator:
             run_id,
             filename=filename,
             content_bytes=raw,
+            grant_id=grant_id,
+            submission_id=submission_id,
             format_hint=format_hint,
             append=append,
             mark_ready_for_review=mark_ready_for_review,

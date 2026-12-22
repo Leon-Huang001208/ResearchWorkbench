@@ -15292,6 +15292,7 @@ Functions:
 - `delete_report_workflow`
 - `report_workflow_brief`
 - `dispatch_report_workflow`
+- `_report_grant`
 - `claim_report_workflow_run`
 - `prepare_weekly_production`
 - `update_report_workflow_draft`
@@ -15839,7 +15840,7 @@ Classes:
 - `_BlockPayload`
 - `ExternalHarnessCoordinator`
   - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
-  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
+  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, _check_claim, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
 
 Functions:
 - `_summarize_cell_groups`

@@ -827,3 +827,5 @@ AI 问答候选在现有 Host 内管理账号、证据和回执，通过私有�
 <!-- sync-note 2026-12-13: 同步核对多用户治理/安全审计、Harness 接入客户端遥测、统一财经日历与全站 7 站 UI_STANDARDS 视觉统一；单进程 FastAPI、DSH 与入站 MCP 系统拓扑保持不变。 -->
 
 <!-- sync-note 2026-12-13-track-d: V2 Track D（M5+M6）在 `research_engine/{quant,frameworks,backtest,ops}/` 交付日周频多因子引擎、22→精选常胜框架挖掘、顶层 Meta-Regime 动态调度器、组合风险预算器、交易复盘账本与 L0/L1/L2 运维模板，并通过既有只读 `pit_research_bridge.py` / `/mcp/harness` 与能力目录（179 内建包 / 143 公开 Skill）接入，单进程 FastAPI、DSH 与入站 MCP 系统拓扑保持不变。 -->
+
+固定报告由 RWB 管理版本、派单、接收与审阅。研究判断和工具选择由领取任务的外部 Harness 完成。

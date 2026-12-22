@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub 在既有目录及详情接口展示连接能力依据，Knowledge 在固定目录提供 L0 批量盘点与登记。",
-  "reason": "两者沿用既有入口，未改变 README 中的十个领域、48 个业务工具、数据源就绪检查和快速安装步骤。新增字段与资料登记流程分别在模块文档说明。"
+  "summary": "DataHub 展示连接能力依据，Knowledge 提供 L0 批量盘点与登记，固定报告 MCP 增加领取归属和分块提交回执。",
+  "reason": "沿用既有入口、入站权限与报告运行目录。README 中的十个领域、48 个业务工具、就绪检查、安装依赖和启动步骤均未改变，细节已同步模块文档。"
 }

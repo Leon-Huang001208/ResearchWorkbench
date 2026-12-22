@@ -507,3 +507,5 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"连接器标题的纯展示调整不改变 ETF 周报的数据链路、任务边界或生产流程。","diagrams":[]} -->
 
 <!-- sync-note 2026-12-21-reports-studio: 定期系列与各期次（含尚未回传成品的 `dispatched` 期次）均支持一键打开文档工作室，优先加载本期产物并回退至项目发布模板与 Excel 底稿，支持行内修改与 LibreOffice 中文 PDF 预览。 -->
+
+使用外部 MCP 领取周报时，由同一连接回传分块，重试沿用该块的 `submission_id`。接收回执不替代人工定稿和送达记录。
