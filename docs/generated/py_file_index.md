@@ -3783,6 +3783,31 @@ Classes:
   - methods: __init__, _session, list, _get, _no_external_permissions, prepare, _confirmation_receipt, confirm, _enable, prepare_update, confirm_update, dismiss
 
 
+## `app/research_web/automation/events.py`
+
+Module docstring:
+> Account-local event journal. Consumers execute in their owning modules.
+
+Imports:
+- `copy`
+- `core.observability`
+- `hashlib`
+- `itertools`
+- `json`
+- `models`
+- `pydantic`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `BusinessEvent`
+  - methods: validate_links
+- `RetrySubscription`
+- `EventJournal`
+  - methods: __init__, _get, _save, publish, list, transition
+
+
 ## `app/research_web/automation/models.py`
 
 Module docstring:
@@ -3827,6 +3852,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `events`
 - `fastapi`
 - `models`
 - `service`
@@ -3842,6 +3868,10 @@ Functions:
 - `create_automation`
 - `preview_report_schedule_migrations`
 - `apply_report_schedule_migrations`
+- `automation_events`
+  - 按登记倒序返回 items 和 total。默认每页 30 条，最多 100 条。
+- `retry_subscription`
+  - 须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
 - `automation`
 - `update_automation`
 - `delete_automation`

@@ -3575,6 +3575,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/automations/events",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/automations/events",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/automations/events/{event_id}/{subscriber}/retry",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/automations/events/{event_id}/{subscriber}/retry",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/automations/hot-brief-plans",
       "source": "app/research_web/automation/routes.py",
       "declaredPath": "/automations/hot-brief-plans",
