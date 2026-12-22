@@ -1,0 +1,38 @@
+"""Account-scoped management home. No execution endpoints."""
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from core.observability import get_logger
+
+from ..system_impact import ImpactSource, management_impact
+from .accounts import Account
+
+router = APIRouter(prefix="/api/server/system")
+log = get_logger(__name__)
+
+
+@router.get("/impact")
+async def impact(request: Request):
+    headers = {"Cache-Control": "no-store"}
+    account = getattr(request.state, "user", None)
+    if (
+        not isinstance(account, Account)
+        or not account.enabled
+        or not account.id
+        or request.headers.getlist("X-RWB-Page-User") != [account.id]
+        or any(key != account.id for key in request.query_params.getlist("rwb_user"))
+    ):
+        return JSONResponse({"code": "login_required"}, status_code=401, headers=headers)
+    reader = getattr(request.app.state, "system_impact_source", None)
+    try:
+        source = await reader(account.id) if reader else None
+        if not isinstance(source, ImpactSource):
+            raise TypeError("impact_missing")
+        result = management_impact(account, source)
+    except PermissionError:
+        return JSONResponse({"code": "access_denied"}, status_code=403, headers=headers)
+    except (OSError, ValueError, RuntimeError, LookupError, TypeError):
+        log.warning("system_impact_unavailable")
+        return JSONResponse({"code": "impact_unavailable"}, status_code=503, headers=headers)
+    return JSONResponse(result, headers=headers)
