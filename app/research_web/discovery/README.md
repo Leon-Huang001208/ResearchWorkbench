@@ -107,4 +107,4 @@ raw跟踪继续复用discovery-tracking-v1与原Automation，不更换调度器�
 
 `POST /api/research/discovery/candidates` 用本人预览的 `feed_id`、`theme_id`、`horizon` 重新读取 Golddata 事件详情。GET 同路径只读。按上游事件 ID 聚合，最多 100 篇报道，保留发布者、链接、发布时间和内容摘要哈希。归档更正保留前版指纹并重置已读和处理状态。来源身份依赖发布者与上游报道 ID，缺 ID 时依次使用链接、内容指纹。缺稳定身份时更正可能呈现为新来源。
 
-`POST /api/research/discovery/candidates/{event_id}/actions` 要求 `expected_revision`、`group_id`、`action`。两种 POST 均须明确用户动作。`read` 与 `processed` 独立。`split` 提交非空真子集 `source_ids`，保留拆分映射并撤销分组授权。`authorize` 和 `revoke` 控制单组规则。授权或重新采集时，仅已发布、非预定、未陈旧、上游明确闭环且无阻塞、每篇有发布者、标题、链接及已到发布时间时，建立一条账号内研究待办。`reasons` 列出缺口。上游闭环不代表研究员核验。更正或撤权后旧待办转待复核，不会调用模型、调度器或通知渠道。此接口不主动轮询来源。
+`POST /api/research/discovery/candidates/{event_id}/actions` 要求 `expected_revision`、`group_id`、`action`。两种 POST 均须明确用户动作。`read` 与 `processed` 独立。`split` 提交非空真子集 `source_ids`，保留拆分映射并撤销分组授权。`authorize` 和 `revoke` 控制单组规则。授权或重新采集时，仅已发布、非预定、未陈旧、上游明确闭环且无阻塞、每篇有发布者、标题、链接及已到发布时间时，建立一条账号内研究待办。`reasons` 列出缺口。上游闭环不代表研究员核验。更正或撤权后旧待办转待复核。显式重新授权且证据齐备时将旧待办转入 `task_history` 并按当前来源重建唯一有效待办，不会调用模型、调度器或通知渠道。此接口不主动轮询来源。

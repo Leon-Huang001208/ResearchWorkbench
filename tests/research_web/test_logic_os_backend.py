@@ -1206,6 +1206,18 @@ def test_asset_promotion_retry_authorization_and_transaction(tmp_path, monkeypat
     )
 
 
+def test_condition_filters_future_corrections_before_limit(tmp_path, monkeypatch):
+    _, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+    with sqlite3.connect(tmp_path / "pit_lake/lake/research.sqlite3") as conn:
+        conn.executemany(
+            "INSERT INTO financial_records_pit(symbol,business_date,available_at,gp_margin,source) VALUES ('002290.SZ','2025-12-31',?,?, 'pit')",
+            [("2026-04-21", 0.15), ("invalid", 0.9)] + [("2099-01-01T00:00:00Z", 0.88)] * 50,
+        )
+    layer = research.logic.pit.get_layer1_forensic("002290.SZ")
+    point = layer["financial_periods"]["2025-12-31"]
+    assert point["margin_available_at"] == "2026-04-21" and point["gross_margin_pct"] == 15
+
+
 def test_condition_correction_and_human_review(tmp_path, monkeypatch):
     client, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
     svc = research.logic
@@ -1261,8 +1273,12 @@ def test_condition_correction_and_human_review(tmp_path, monkeypatch):
     assert obs["result"] == "unmet" and obs["support"] and obs["opposition"]
     assert review(a, "withdraw").status_code == 409
     assert review(b, "revise", revised_body="修订判断").json()["body"] == "修订判断"
+    periods["2025-09-30"]["margin_available_at"] = "2099-01-01T08:00:00+08:00"
+    future = check()["condition"]["observation"]
+    assert future["result"] == "insufficient" and future["points"][-1]["value"] is None
     del periods["2025-06-30"]
     c = check()
     assert c["condition"]["observation"]["result"] == "insufficient"
+    assert c["condition"]["superseded"][-1]["observation"] == future
     result = review(c, "withdraw").json()
     assert result["status"] == "dismissed" and len(result["condition"]["history"]) == 3

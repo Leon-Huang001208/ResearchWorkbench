@@ -105,6 +105,14 @@ def evaluate(row, trigger):
         ):
             reasons.append("incomplete_sources")
         g["reasons"] = reasons
+        if (
+            trigger == g["id"]
+            and not reasons
+            and g["task"]
+            and g["task"]["status"] == "needs_review"
+        ):
+            g.setdefault("task_history", []).append(g["task"])
+            g["task"] = None
         if trigger in ("refresh", g["id"]) and not reasons and not g["task"]:
             g["task"] = {
                 "id": uuid4().hex,

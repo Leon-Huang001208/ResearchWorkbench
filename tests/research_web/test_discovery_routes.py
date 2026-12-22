@@ -410,6 +410,12 @@ def test_candidate_grouping_rule_split_and_correction(discovery_api):
     row = act(row, "split", source_ids=task["source_ids"][:1])
     assert row["groups"][0]["task"]["status"] == "needs_review"
     assert not row["groups"][1]["authorized"] and not row["groups"][1]["task"]
+    row = act(row, "authorize")
+    current = row["groups"][0]
+    assert current["task_history"] == [dict(task, status="needs_review")]
+    assert current["task"]["source_ids"] == task["source_ids"][1:]
+    assert current["task"]["status"] == "open" and current["task"]["id"] != task["id"]
+    assert act(row, "authorize") == row
     row = act(row, "read")
     articles[0]["content"] = "更正"
     updated = refresh()

@@ -310,8 +310,8 @@ class LogicPitBridge:
                         f"""
                         SELECT {', '.join(select_fields)}
                         FROM financial_records_pit
-                        WHERE symbol = ?
-                        ORDER BY business_date DESC, available_at DESC
+                        WHERE symbol = ? AND julianday(available_at) <= julianday('now')
+                        ORDER BY business_date DESC, julianday(available_at) DESC
                         LIMIT 48
                         """,
                         (sym,),

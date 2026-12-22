@@ -4,7 +4,7 @@ import hashlib
 import itertools
 import json
 import math
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -93,7 +93,20 @@ def promote(store, body, ref, space_id, authorize):
         )
 
 
+def available(value, cutoff):
+    if not isinstance(value, str):
+        return False
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=UTC)
+    return instant <= cutoff
+
+
 def observation(layer):
+    cutoff = datetime.now(UTC)
     periods = layer.get("financial_periods") or {}
     points = []
     for day in sorted(periods, reverse=True):
@@ -105,7 +118,11 @@ def observation(layer):
             continue
         item = periods[day]
         value = item.get("gross_margin_pct")
-        valid = type(value) in (int, float) and math.isfinite(value)
+        valid = (
+            type(value) in (int, float)
+            and math.isfinite(value)
+            and available(item.get("margin_available_at"), cutoff)
+        )
         points.append(
             {
                 "period": day,
@@ -186,5 +203,9 @@ def transition(claim, observed, review, now):
             raise StoreError("主张未启用此条件", "logic_condition_invalid", 409)
         if state.get("observation") == observed:
             return None
+        if state.get("pending"):
+            state.setdefault("superseded", []).append(
+                {"checked_at": state["checked_at"], "observation": state["observation"]}
+            )
         state.update(observation=observed, pending=True, checked_at=now)
     return updates
