@@ -5472,6 +5472,7 @@ const DATA_SOURCE_META: Record<
   ext_fed_text: { badge: '政', icon: '/static/icons/sources/ext_fed.png', padded: true, category: 'macro', summary: '美联储与欧央行官员讲话、会议纪要与政策原文' },
   ext_official_schedule: { badge: '日', svgIcon: 'calendarClock', tone: 'indigo', category: 'macro', summary: '国内外主要交易所休市与重要宏观发布日历' },
   // 资讯与舆情
+  cnstock: { displayName: '中国证券网', badge: '上', svgIcon: 'newspaper', tone: 'blue', category: 'news', summary: '上海证券报新闻与快讯的本地归档，非实时' },
   ext_cls: { badge: '财', icon: '/static/icons/sources/ext_cls.png', category: 'news', summary: '7×24 小时 A 股电报快讯与盘面异动' },
   cls: { badge: '财', icon: '/static/icons/sources/ext_cls.png', category: 'news', summary: '7×24 小时 A 股电报快讯与盘面异动' },
   ext_wallstreetcn: { badge: '华', icon: '/static/icons/sources/ext_wallstreetcn.png', category: 'news', summary: '全球宏观、美股与跨市场实时快讯' },
@@ -6425,7 +6426,7 @@ function DataSourcesSettingsTab({
     if (s.id === 'ext_registry') return false;
     if (!q) {
       if (PUBLIC_DUPLICATE_OR_META_IDS.has(s.id)) return false;
-      if (s.integration_completed === false || s.bucket === 'not_delivered' || s.error_code === 'blocked_dependency') {
+      if (s.integration_completed === false || s.bucket === 'not_delivered' || (s.error_code === 'blocked_dependency' && s.id !== 'cnstock')) {
         return false;
       }
     }
@@ -9028,7 +9029,7 @@ export function SettingsWorkbench({
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
     users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
     security: '安全 审计 封禁 ip 解封 锁定 登录 失败 限流 扫描 调用 排行 audit security',
-    data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
+    data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 中国证券网 上海证券报 cnstock 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
     knowledge: '知识库 weknora 研报 同步目录 入库 数据仓 postgresql pg mysql 数据库 warehouse',
     channels: '通知 渠道 飞书 企微 企业微信 钉钉 邮件 email webhook 推送 feishu wecom dingtalk',
     local: '本机 应用 excel word powerpoint ppt office chrome edge tabbit 浏览器 自动化 wps obsidian notion bloomberg 富途',

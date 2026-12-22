@@ -7,6 +7,7 @@ import {
   SegmentedControl,
   StateView,
   StatusBanner,
+  notifyToast,
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
@@ -18,9 +19,11 @@ type AnyRow = Record<string, any>;
 export interface StrategyMacroWorkspaceProps {
   loading?: boolean;
   macroLoading?: boolean;
+  creatingDraft?: boolean;
   error?: string;
   profile?: 'aggressive' | 'balanced';
   overview?: any | null;
+  alerts?: any | null;
   macroSixCycle?: any[];
   macroImpliedCycle?: any[];
   macroGoldDaily?: any[];
@@ -37,6 +40,10 @@ export interface StrategyMacroWorkspaceProps {
     name: string;
     holdings: Array<{ symbol: string; name?: string; weight_pct: number }>;
   }) => void;
+  onCreateReportDraft?: (options?: {
+    title?: string;
+    profile?: 'aggressive' | 'balanced';
+  }) => Promise<any> | void;
 }
 
 const NOOP = () => {};
@@ -470,9 +477,11 @@ function evaluateDualConsensus({
 export function StrategyMacroWorkspace({
   loading = false,
   macroLoading = false,
+  creatingDraft = false,
   error = '',
   profile = 'aggressive',
   overview = null,
+  alerts = null,
   macroSixCycle = [],
   macroImpliedCycle = [],
   macroGoldDaily = [],
@@ -486,10 +495,29 @@ export function StrategyMacroWorkspace({
   onRefresh = NOOP,
   onOpenAsset,
   onSendToEtfSim,
+  onCreateReportDraft,
 }: StrategyMacroWorkspaceProps) {
   const [sixSeriesId, setSixSeriesId] = useState<'dr007' | 'money' | 'credit' | 'growth'>('dr007');
   const [pulseSeriesKey, setPulseSeriesKey] = useState<string>('CN_BOND_10Y');
   const [pulseWindow, setPulseWindow] = useState<'60d' | '250d'>('60d');
+  const [draftPending, setDraftPending] = useState(false);
+
+  const urgentMacroAlerts = useMemo(() => {
+    const list: AnyRow[] = Array.isArray(alerts?.alerts) ? alerts.alerts : [];
+    return list.filter((item) => item?.kind === 'regime_shift_alert' || item?.severity === 'critical');
+  }, [alerts?.alerts]);
+
+  const handleCreateMacroDraft = async () => {
+    if (!onCreateReportDraft) return;
+    setDraftPending(true);
+    try {
+      await onCreateReportDraft({ profile });
+    } catch (err: any) {
+      notifyToast(String(err?.message || '生成配置周报草稿失败'), { tone: 'error' });
+    } finally {
+      setDraftPending(false);
+    }
+  };
 
   const pitAvailable = Boolean(overview && overview.available !== false);
   const marketState = overview?.market_state || {};
@@ -848,9 +876,46 @@ export function StrategyMacroWorkspace({
             ]}
             onChange={(next) => onProfileChange(next as 'aggressive' | 'balanced')}
           />
+          {onCreateReportDraft ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              pending={draftPending || creatingDraft}
+              disabled={draftPending || creatingDraft}
+              data-macro-report-draft=""
+              onClick={() => { void handleCreateMacroDraft(); }}
+            >
+              <ShellIcon name="document" />
+              <span>生成配置周报草稿 →</span>
+            </Button>
+          ) : null}
           <RefreshButton label="刷新宏观" loading={loading || macroLoading} onClick={() => onRefresh()} />
         </div>
       </header>
+
+      {urgentMacroAlerts.length > 0 ? (
+        <StatusBanner
+          tone={urgentMacroAlerts.some((a) => a.severity === 'critical') ? 'danger' : 'warning'}
+          title={
+            urgentMacroAlerts.length === 1
+              ? String(urgentMacroAlerts[0].title || '策略风控预警')
+              : `检测到 ${urgentMacroAlerts.length} 项高优先级策略预警`
+          }
+          data-macro-alert-banner=""
+          actions={
+            <a className="rwb-strat-inline-link" href="#/simulation/journal">
+              前往持仓与风控处理 →
+            </a>
+          }
+        >
+          {urgentMacroAlerts
+            .slice(0, 2)
+            .map((a) => String(a.detail || a.title || ''))
+            .filter(Boolean)
+            .join('；')}
+          {urgentMacroAlerts.length > 2 ? ` 等共 ${urgentMacroAlerts.length} 项` : ''}
+        </StatusBanner>
+      ) : null}
 
       {error ? (
         <StatusBanner tone="danger" title="宏观与配置数据加载异常">

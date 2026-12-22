@@ -2924,10 +2924,17 @@
           "description": "中国证券网归档截止日，含当日。"
         },
         {
+          "name": "content_type",
+          "type": "string",
+          "required": "可选，默认 'all'",
+          "constraint": "Literal['all', 'news', 'flash']",
+          "description": "中国证券网默认合并新闻和快讯，按时间倒序取前 N 条。news 仅新闻，flash 仅快讯。可叠加频道筛选。"
+        },
+        {
           "name": "source",
           "type": "string",
           "required": "可选，默认 'auto'",
-          "constraint": "Literal['auto', 'zhiqiu', 'golddata', 'cnstock_news', 'cnstock_flash']",
+          "constraint": "Literal['auto', 'zhiqiu', 'golddata', 'cnstock']",
           "description": "auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。中国证券网仅显式选源，无法与负面筛选组合。"
         },
         {
@@ -2976,6 +2983,12 @@
           "type": "list[str]",
           "unit": "状态清单",
           "description": "如实记录采样限制、缺口或凭据约束。"
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "unit": "中国证券网",
+          "description": "每条为 news 或 flash，快讯包含快讯、快讯·公司和盯盘频道。"
         },
         {
           "name": "channel / title / content / source_url / body_coverage",
@@ -3047,22 +3060,14 @@
         },
         {
           "priority": "7",
-          "source_id": "cnstock_news",
+          "source_id": "cnstock",
           "credential": "免凭据，需本机归档",
-          "coverage": "中国证券网历史新闻",
-          "fields": "标题、正文或摘要、频道、时间及链接",
-          "limitations": "仅显式选源，非实时。"
-        },
-        {
-          "priority": "8",
-          "source_id": "cnstock_flash",
-          "credential": "免凭据，需本机归档",
-          "coverage": "快讯、快讯·公司、盯盘",
-          "fields": "同上",
-          "limitations": "仅显式选源，允许空快照。"
+          "coverage": "中国证券网历史新闻与快讯",
+          "fields": "类型、频道、标题、正文或摘要、时间及链接",
+          "limitations": "仅显式选源，非实时，允许空结果。"
         }
       ],
-      "example": "{\n  \"name\": \"get_financial_news\",\n  \"arguments\": {\n    \"request_id\": \"fin-news-001\",\n    \"source\": \"cnstock_news\",\n    \"channel\": \"公司\",\n    \"limit\": 20\n  }\n}"
+      "example": "{\n  \"name\": \"get_financial_news\",\n  \"arguments\": {\n    \"request_id\": \"fin-news-001\",\n    \"source\": \"cnstock\",\n    \"content_type\": \"news\",\n    \"channel\": \"公司\",\n    \"limit\": 20\n  }\n}"
     },
     "get_intel_feed": {
       "summary": "读取 Golddata 情报雷达/事件/快讯流，以及知丘重要事件、早报、题材日报与市场热搜。",

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from core.observability import get_logger
 
 from .contracts import (
-    CNSTOCK_SOURCES,
+    CNSTOCK_SOURCE,
     BusinessQuery,
     TableFilter,
     TableOrder,
@@ -801,9 +801,13 @@ class FinancialNews(TaskArguments):
     )
     start_date: str | None = Field(default=None, description="中国证券网归档起始日期，含当日。")
     end_date: str | None = Field(default=None, description="中国证券网归档截止日期，含当日。")
-    source: Literal["auto", "zhiqiu", "golddata", "cnstock_news", "cnstock_flash"] = Field(
+    content_type: Literal["all", "news", "flash"] = Field(
+        default="all",
+        description="中国证券网归档类型，all 合并新闻和快讯，news 仅新闻，flash 仅快讯。",
+    )
+    source: Literal["auto", "zhiqiu", "golddata", "cnstock"] = Field(
         default="auto",
-        description="auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。cnstock_news、cnstock_flash 分别读取中国证券网本地新闻、快讯归档。",
+        description="auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。cnstock=中国证券网本地新闻和快讯归档。",
     )
     negative_only: bool = Field(default=False, description="仅筛选负面舆情（路由至知丘）。")
     top_k: int | None = Field(default=None, ge=1, le=100)
@@ -2915,7 +2919,8 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     if name == "get_financial_news":
         news_source = values.pop("source", "auto")
-        if news_source in CNSTOCK_SOURCES:
+        content_type = values.pop("content_type")
+        if news_source == CNSTOCK_SOURCE:
             if values.pop("negative_only", False):
                 raise ValueError("cnstock_negative_only_unsupported")
             if "asset" in values:
@@ -2926,9 +2931,9 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 capability="search_news",
                 source=news_source,
                 allow_fallback=False,
-                parameters={"dataset": CNSTOCK_SOURCES[news_source], **values},
+                parameters={"dataset": content_type, **values},
             )
-        if values.keys() & {"channel", "start_date", "end_date"}:
+        if content_type != "all" or values.keys() & {"channel", "start_date", "end_date"}:
             raise ValueError("cnstock_source_required")
         if values.get("asset") or news_source == "golddata":
             if not values.get("asset"):

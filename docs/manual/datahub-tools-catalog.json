@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "34efca4e0fcb3afa89c822cb5550b4efb64d1788",
+  "source_revision": "e0d2d03c2f47f1d10f75bc7e212bbaf7105fe995",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -530,8 +530,7 @@
           "badge_label": "公开可用",
           "implemented_sources": [
             "cls",
-            "cnstock_flash",
-            "cnstock_news",
+            "cnstock",
             "ext_fed_text",
             "ext_gjresearch",
             "ext_golddata",
@@ -540,8 +539,7 @@
           ],
           "public_sources": [
             "cls",
-            "cnstock_flash",
-            "cnstock_news",
+            "cnstock",
             "ext_fed_text",
             "ext_golddata",
             "ext_rss_feeds"

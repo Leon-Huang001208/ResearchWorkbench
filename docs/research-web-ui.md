@@ -76,6 +76,8 @@ DataHub 支持按 `BRK.B.US` 核对单只股票。页面输入联想仍由工作
 
 > **2026-12-18 统一 `rwb` 一键安装命令、显式自更新与本机空间可视化设置**：升级 `LocalBridgeStatusBar.tsx`、`AccountHistoryWorkspace.tsx` 与 `styles/settings-panel.css`（0 新增 bare `px>3` / `#hex`、零圆点），将一键接入命令升级为无 URL 令牌且携带入口 `RWB_URL`（适配反向代理子路径）的 `install.sh` / `install.ps1` 并支持自定义安装目录（`RWB_HOME`）；接入行角色与设备切换统一采用标准 `TightSelect` 液态下拉与 `32px` 方案 A 柔槽等高对齐，旧版 `< v2.6.0` 点「一键更新」自动展开接入区引导升级；在顶栏与设备行新增显式「一键更新 / 全部更新 / 更新」按钮（调用 `POST /api/server/data-bridge/self-update`）及安装盘剩余空间展示；在接入抽屉内新增「本机空间设置」直写面板（`GET/PUT /api/server/data-bridge/preferences` 配置本机缓存上限 MB 与只读研报目录，明确与 Mac mini 500 MB 服务端配额的边界）。
 
+设置 → 数据源 → 内置公开来源 → 资讯与舆情中，「中国证券网」只显示一次。新闻和快讯共用本地归档与探测状态。归档不可用时保留已接入的入口，便于查看原因；未交付项仍按默认规则隐藏。查询示例见 [DataHub](research-web-datahub.md)。
+
 > **2026-12-17 统一「设置 / 数据源」页与 Zero-Server-Secret 本机桥接顶栏**：新增 `LocalBridgeStatusBar.tsx`（SB-3 细线顶部状态条，0 新增 bare `px>3`/`#hex`、零圆点）并统一 `SettingsWorkbench.tsx` 的 `DataSourcesSettingsTab` 与 `DataSourceInlineEditor`，使普通用户与管理员共享同一套搜索、分组（已配置 / 可配置的数据源 / 内置公开来源 / 规划中数据源）、展开表单、保存/测源/删除体验及 Wind 卡片本机桥接指引；非主用户走 `/api/server/data-bridge/sources*`（支持单设备选择与全部在线设备同步广播，离线时阻断写/删/测源并提示启动本机数据桥），`app.mjs` 跳过非主用户的管理员连接拉取，旧 `TenantLocalDataSourcesPanel` 保留兼容导出。
 
 > **2026-12-16 第 19 问同一用户多设备协同视图（桌面 + iPhone 适配）**：升级 `AccountHistoryWorkspace.tsx`、`SettingsWorkbench.tsx`、`ReportsWorkspace.tsx` 与 `styles/phase3-ops-overlays.css`（0 新增 bare `px>3` / `#hex`、零新增状态圆点），在账号与设置页新增多设备节点清单（显示角色 `Badge`、平台、版本、数据源、研报挂载与缓存统计，支持单台测源/清缓存/断开及带 `--device-name` / `--device-role` 的一键安装命令）、新增 `AccessTerminalsPanel` 访问终端清单（区分 Mac / iPhone 等已登录浏览器并支持单台下线）与连接诊断摘要，并在本地研报页标注 `executed_by` 来源设备与多挂载设备选择器，补齐 `<= 37.5rem` 移动端单列堆叠与 `pointer: coarse` 触控目标尺寸。
@@ -1244,3 +1246,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 <!-- sync-note 2026-12-21-strategy-phase1a: 策略模块重构为「宏观与配置（`#/simulation/macro`）/ 框架与轮动（`#/simulation/cockpit`）/ 持仓与风控（`#/simulation/journal`）」三席位，新增 `Strategy{Macro,Frameworks,Journal}Workspace.tsx`、`styles/strategy-workspace.css` 与独立控制器 `strategy-hub.mjs`；`MarketWorkspace.tsx`/`market-hub.mjs` 回归纯市场三视图，旧版 4 项策略实验工具归档至 `SettingsWorkbench` 旧版存档并保留直达深链。 -->
 
 <!-- sync-note 2026-12-21-strategy-phase2: 策略模块扩展至第四席位「ETF 组合模拟（`#/simulation/etf`）」，新增纯 React 工作区 `StrategyEtfSimWorkspace.tsx`（快捷模板、2–8 只 ETF 权重配置、双轨净值/回撤交互图、分年度/成分贡献/6 大危机窗口压力测试与本地 3 方案对比）及 `StrategyMacroWorkspace.tsx` 一键带入联动；旧版工程 JSON 纸面回测无损迁至 `#/simulation/etf-legacy` 并同步更新 `SettingsWorkbench` 归档入口、`#/workbench/etf-paper` 重定向、`PrimaryRail`/`Topbar`/`page-guide-catalog.ts` 与路由完整性门禁。 -->
+
+<!-- sync-note 2026-12-22-strategy-phase3: 策略工作区 Phase 3 升级 `StrategyEtfSimWorkspace.tsx`（固定权重 / PIT 土壤动态择时 `regime_dynamic` 双模式、四类资产桶配置、可折叠 5×4 矩阵编辑器、动态 vs 静态对比条与五态归因/切换时间线、送入报告起草周报）、`StrategyMacroWorkspace.tsx`（高优先级预警发丝横幅与周报草稿按钮）、`StrategyJournalWorkspace.tsx`（风控预警与通知渠道预览/推送 `GlassModal` 弹窗）及 `ReportsWorkspace.tsx`（双存读取 `rwb.reports.logic_draft_handoff.v1` 区分 `strategy_workbench` 与 Logic OS 草稿），同步更新 `core.mjs`、`strategy-hub.mjs` 与 `styles/strategy-workspace.css`（0 新增 Token 违规）。 -->

@@ -11,7 +11,7 @@ from core.observability import get_logger
 from ..store import StoreError
 from .adjustment_contract import validate_adjustment_parameters
 from .catalog import build_catalog
-from .contracts import CNSTOCK_SOURCES, BusinessQuery
+from .contracts import CNSTOCK_SOURCE, BusinessQuery
 from .providers import ProviderError, cn_stock_identity
 from .providers_akshare import validate_supported_query
 from .providers_baostock import validate_supported_query as validate_baostock_query
@@ -99,7 +99,7 @@ DIRECT_CAPABILITY_ROUTES: dict[str, frozenset[str]] = {
     "global_indices": frozenset({"index_data", "market_bars"}),
     "eastmoney_fund": frozenset({"fund_data"}),
     "cls": frozenset({"search_news"}),
-    **{sid: frozenset({"search_news"}) for sid in CNSTOCK_SOURCES},
+    CNSTOCK_SOURCE: frozenset({"search_news"}),
     "zhiqiu_reports": frozenset({"search_research", "search_announcements"}),
     "zhiqiu_transcript": frozenset({"search_research"}),
     "zhiqiu_wechat": frozenset({"search_research", "search_news"}),
@@ -368,8 +368,8 @@ def resolve(
     if query.capability == "search_news":
         ordered = (
             [query.source]
-            if query.source in CNSTOCK_SOURCES
-            else [sid for sid in ordered if sid not in CNSTOCK_SOURCES]
+            if query.source == CNSTOCK_SOURCE
+            else [sid for sid in ordered if sid != CNSTOCK_SOURCE]
         )
     overseas = query.capability == "market_bars" and overseas_daily(query.parameters)
     if overseas and query.source == "auto":

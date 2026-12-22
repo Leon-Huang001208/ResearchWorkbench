@@ -91,7 +91,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     catalog = build_catalog()
     assert catalog["summary"] == {
         "capabilities": 23,
-        "sources": 85,
+        "sources": 84,
         "callable_sources": 56,
         "needs_configuration": 19,
         "unavailable": 0,
@@ -113,8 +113,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
         "szse",
         "cninfo",
         "cls",
-        "cnstock_flash",
-        "cnstock_news",
+        "cnstock",
         "zhiqiu_reports",
         "zhiqiu_wechat",
         "zhiqiu_transcript",
@@ -874,9 +873,11 @@ def test_catalog_api_and_manual_probe_are_idempotent_and_sanitized(tmp_path, mon
         catalog = client.get("/api/research/data/catalog")
         assert catalog.status_code == 200
         assert external == []
-        assert (
-            client.get("/api/research/data/capabilities/search_news").json()["source_count"] == 10
-        )
+        news = client.get("/api/research/data/capabilities/search_news").json()
+        assert news["source_count"] == 9
+        assert [
+            item["datasets"] for item in news["bindings"] if item["source_id"] == "cnstock"
+        ] == [["all", "news", "flash"]]
         assert client.get("/api/research/data/sources/cls").json()["bindings"]
         headers = {"Idempotency-Key": "probe-cls-0001"}
         first = client.post("/api/research/data/sources/cls/probes", headers=headers)

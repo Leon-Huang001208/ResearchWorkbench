@@ -1,0 +1,9 @@
+# 策略模块 Phase 3（动态择时回测 / 风控预警推送 / 周报草稿流转 / QDII 拆股复权回填）架构复核
+
+本记录对应 `feat/strategy-redesign-phase3` 分支的策略模块 Phase 3 交付：在既有四席位策略工作区基础上新增严格因果 T-1 五态土壤动态择时 ETF 回测、确定性风控预警与受控通知渠道预览/推送、策略工作台→研报中心配置周报草稿流转，以及纯标准库 QDII ETF（`513100.SH` / `513500.SH` / `159941.SZ`）2022 官方拆股复权因子回填脚本与文档中心同步变更。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 strategy-hub.mjs 与 React 壳层内扩展 StrategyEtfSimWorkspace.tsx（固定权重/PIT 土壤动态择时双模式、四类资产桶选择、可折叠 5×4 矩阵编辑器、动态 vs 静态对比条与五态归因/切换时间线、周报草稿交接）、StrategyMacroWorkspace.tsx（高优先级预警发丝横幅与周报草稿按钮）、StrategyJournalWorkspace.tsx（风控预警与渠道预览/推送弹窗，复用既有 #/settings/channels 路由）、ReportsWorkspace.tsx（兼容 localStorage/sessionStorage 双来源草稿横幅并完整保留 Logic OS 交接）及 styles/strategy-workspace.css（0 新增设计令牌违规）；不新增进程、壳层入口或鉴权模型。","diagrams":[]} -->
+
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"在既有 app/research_web/pit_cockpit_routes.py 纯标准库 sqlite3 (mode=ro) 边界内扩展 POST /api/research/pit-cockpit/etf-backtest（支持 regime_dynamic 严格 T-1 零前视择时）与 GET /etf-universe（识别 adjustment_factors 输出 adj_qfq 层级），并新增 GET /api/research/pit-cockpit/alerts、POST /api/research/pit-cockpit/alerts/push（强制 X-Research-User-Action: ?1，复用既有 DeliveryChannelStore/DeliveryTransport，未配置通道诚实返回 channel_not_configured 且零密钥泄露）与 POST /api/research/pit-cockpit/handoff/report-draft（HTTP 201，强制 X-Research-User-Action: ?1）；另新增纯标准库离线维护脚本 scripts/backfill_qdii_etf_adjustments.py（APFS UUID 与 .lake.lock 保护）。零 research_engine 导入、零新增数据库表或第三方依赖，运行时拓扑保持不变。","diagrams":[]} -->
+
+<!-- architecture-review {"group":"documentation","structure":"unchanged","reason":"同步刷新 api-reference.json、api-atlas.html、静态文档中心页面、architecture-map.json、readme-review.json、progress-data.json/CHANGELOG.md、py_file_index.md 及 ARCHITECTURE.md / DEVELOPMENT_MAP.md / 04-api.md / research-web-ui.md，未改变文档中心结构、构建管线或 CSP 边界。","diagrams":[]} -->

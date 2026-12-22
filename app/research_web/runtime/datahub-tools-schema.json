@@ -3305,6 +3305,7 @@
         "channel",
         "start_date",
         "end_date",
+        "content_type",
         "source",
         "negative_only",
         "top_k",
@@ -3382,15 +3383,25 @@
             "title": "End Date",
             "default": null
           },
+          "content_type": {
+            "default": "all",
+            "description": "中国证券网归档类型，all 合并新闻和快讯，news 仅新闻，flash 仅快讯。",
+            "enum": [
+              "all",
+              "news",
+              "flash"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          },
           "source": {
             "default": "auto",
-            "description": "auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。cnstock_news、cnstock_flash 分别读取中国证券网本地新闻、快讯归档。",
+            "description": "auto=公开快讯/个股资讯自动路由；zhiqiu=知丘重要新闻/舆情；golddata=个股资讯。cnstock=中国证券网本地新闻和快讯归档。",
             "enum": [
               "auto",
               "zhiqiu",
               "golddata",
-              "cnstock_news",
-              "cnstock_flash"
+              "cnstock"
             ],
             "title": "Source",
             "type": "string"

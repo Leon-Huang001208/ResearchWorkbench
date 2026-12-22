@@ -5540,6 +5540,20 @@
       "prefix": "/api/research/operations"
     },
     {
+      "method": "GET",
+      "path": "/api/research/pit-cockpit/alerts",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/alerts",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/pit-cockpit/alerts/push",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/alerts/push",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
       "method": "POST",
       "path": "/api/research/pit-cockpit/etf-backtest",
       "source": "app/research_web/pit_cockpit_routes.py",
@@ -5558,6 +5572,13 @@
       "path": "/api/research/pit-cockpit/factors",
       "source": "app/research_web/pit_cockpit_routes.py",
       "declaredPath": "/factors",
+      "prefix": "/api/research/pit-cockpit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/pit-cockpit/handoff/report-draft",
+      "source": "app/research_web/pit_cockpit_routes.py",
+      "declaredPath": "/handoff/report-draft",
       "prefix": "/api/research/pit-cockpit"
     },
     {

@@ -11,7 +11,7 @@ from datetime import date
 from core.observability import get_logger
 
 from . import catalog
-from .contracts import CNSTOCK_SOURCES, BusinessQuery
+from .contracts import CNSTOCK_SOURCE, BusinessQuery
 from .providers import ProviderError, Result
 
 log = get_logger(__name__)
@@ -21,17 +21,17 @@ def _filters(query: BusinessQuery):
     p = query.parameters
     if (
         query.capability != "search_news"
-        or query.source not in CNSTOCK_SOURCES
+        or query.source != CNSTOCK_SOURCE
         or query.as_of is not None
         or p.keys()
         - {"dataset", "query", "entity", "channel", "limit", "top_k", "start_date", "end_date"}
-        or p.get("dataset", CNSTOCK_SOURCES[query.source]) != CNSTOCK_SOURCES[query.source]
+        or p.get("dataset", "all") not in ("all", "news", "flash")
     ):
         raise ProviderError("cnstock_unsupported_query")
     limit = p.get("top_k", p.get("limit", 30))
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ProviderError("cnstock_invalid_limit")
-    args: dict = {"limit": limit + 1, "flash": int(query.source == "cnstock_flash")}
+    args: dict = {"limit": limit + 1, "kind": p.get("dataset", "all")}
     for key in ("query", "entity", "channel", "start_date", "end_date"):
         value = p.get(key, "")
         if not isinstance(value, str) or len(value) > 256:
@@ -65,9 +65,12 @@ WITH posts AS (
         substr(tail,instr(tail,char(10)||char(10))+2) AS content,
         date(coalesce(published_at,ingested_at),'+8 hours') AS day
  FROM posts WHERE instr(tail,char(10)||char(10))>0
+), classified AS (
+ SELECT *, CASE WHEN channel IN ('快讯','快讯·公司','盯盘') THEN 'flash' ELSE 'news' END AS content_type
+ FROM docs
 )
-SELECT id,title,source_url,ingested_at,body_coverage,published_at,publication_label,channel,content
-FROM docs WHERE (channel IN ('快讯','快讯·公司','盯盘'))=:flash
+SELECT id,title,source_url,ingested_at,body_coverage,published_at,publication_label,channel,content,content_type
+FROM classified WHERE (:kind='all' OR content_type=:kind)
  AND (:channel='' OR channel=:channel)
  AND (:start_date='' OR day>=:start_date) AND (:end_date='' OR day<=:end_date)
  AND instr(lower(title||char(10)||content),lower(:query))>0
@@ -117,7 +120,7 @@ def fetch(query: BusinessQuery) -> Result:
         item = dict(
             row,
             source=query.source,
-            doc_type="news_flash" if args["flash"] else "news",
+            doc_type="news_flash" if row["content_type"] == "flash" else "news",
             date_basis="published_at" if row["published_at"] else "ingested_at",
         )
         result.rows.append(item)
