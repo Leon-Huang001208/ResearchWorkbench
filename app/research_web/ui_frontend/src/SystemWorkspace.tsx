@@ -3,7 +3,7 @@ import { withBase } from './AccountHistoryWorkspace';
 import { Badge, RefreshButton, StateView, StatusBanner } from './components';
 import { DataTable, type DataTableRow } from './workspace-utils';
 import {
-  capacity, isDiagnostics, isImpact, isRow, kinds, label, readSystem, reference,
+  capacity, impactReasons, impactStates, isDiagnostics, isImpact, isRow, kinds, label, readSystem, reference,
   unknown, validCount, zones, type Diagnostics,
 } from './system-diagnostics';
 
@@ -72,9 +72,9 @@ export function ImpactReport({tasks, admin}: {tasks:Record<string,unknown>[]; ad
       任务运行:tech ? <details className="rwb-ops-details"><summary>{key}</summary>
         <div>报告关联 · {tech.report_link_verified === true ? '已核验' : unknown}</div>
         <div>交付尝试 · {validCount(tech.delivery_attempts) ? tech.delivery_attempts : unknown}</div></details> : key,
-      阶段:label({research:'研究',delivery:'交付'},r.stage), 状态:label({failed:'失败',blocked_version:'版本受阻',interrupted:'中断'},r.status),
+      阶段:label({research:'研究',delivery:'交付'},r.stage), 状态:label(impactStates,r.status),
       责任人:typeof r.responsible === 'string' && /^[\p{L}\p{N}_. -]{1,64}$/u.test(r.responsible) ? r.responsible : unknown,
-      已确认原因:label({service_stopped:'服务停止',service_restarted:'服务重启',blocked_version:'锁定版本不可用',report_failed:'报告运行失败'},r.reason),
+      已确认原因:label(impactReasons,r.reason),
       获准操作:actions.join('、') || '—',
     }};
   })} />;
@@ -83,6 +83,7 @@ export function ImpactReport({tasks, admin}: {tasks:Record<string,unknown>[]; ad
 type Props = {userId:string; admin?:boolean};
 function Readout({userId, admin, diagnostics=false, deny}: Props & {diagnostics?:boolean; deny:(reason:string)=>void}) {
   const [revision, refresh] = useState(0);
+  const [pending, setPending] = useState(true);
   const [result, setResult] = useState<Awaited<ReturnType<typeof readSystem>>>();
   useEffect(() => {
     const controller = new AbortController();
@@ -93,13 +94,13 @@ function Readout({userId, admin, diagnostics=false, deny}: Props & {diagnostics?
       clearTimeout(timer);
       if (!active) return;
       if (response.denied && response.error) deny(response.error);
-      else setResult(response);
+      else { setResult(response); setPending(false); }
     });
     return () => { active = false; clearTimeout(timer); controller.abort(); };
   }, [userId, diagnostics, revision, deny]);
   return <section className="rwb-settings-stack">
     <div className="rwb-sp-row"><strong className="rwb-sp-row-title">{diagnostics ? '环境、设备与存储' : '业务影响'}</strong>
-      <RefreshButton loading={!result} onClick={() => { setResult(undefined); refresh(n => n+1); }} /></div>
+      <RefreshButton loading={pending} onClick={() => { setPending(true); refresh(n => n+1); }} /></div>
     {!result ? <StateView variant="loading" title="正在读取" layout="table" /> : result.error ?
       <StateView variant="error" title={result.error} layout="table" /> :
       diagnostics && isDiagnostics(result.data) ? <SystemReport data={result.data} /> :
@@ -110,6 +111,11 @@ function Readout({userId, admin, diagnostics=false, deny}: Props & {diagnostics?
 function AccountView(props: Props) {
   const [open,setOpen] = useState(false);
   const [denied, deny] = useState('');
+  useEffect(() => {
+    const invalidate = () => deny('账号已变更，请重新登录');
+    window.addEventListener('rwb-session-invalidated', invalidate);
+    return () => window.removeEventListener('rwb-session-invalidated', invalidate);
+  }, []);
   if (denied) return <StateView variant="error" title={denied}
     action={<RefreshButton onClick={() => {setOpen(false); deny('');}} />} />;
   return <div className="rwb-settings-stack">

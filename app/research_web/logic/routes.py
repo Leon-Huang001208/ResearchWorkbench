@@ -168,6 +168,7 @@ async def run_forensic_scan(
 
 @router.post("/discovery-claims")
 async def create_discovery_claim(body: DiscoveryClaim, request: Request):
+    """须发送 X-Research-User-Action: ?1。收到 503 discovery_claim_link_pending 时用原请求重试关联。"""
     _require_user_action(request.headers.get("X-Research-User-Action"))
     return promote(_svc(request), body)
 

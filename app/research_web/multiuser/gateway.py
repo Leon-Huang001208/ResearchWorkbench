@@ -91,6 +91,8 @@ from .security import (
     ShieldDecision,
     _valid_ip_text,
 )
+from .system_impact_routes import configure as configure_system_impact
+from .system_impact_routes import router as system_impact_router
 
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -706,6 +708,8 @@ def create_gateway(
                     return denied
             return await facade.harness.handle(request)
 
+    configure_system_impact(app, pool, client)
+    app.include_router(system_impact_router)
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
     data_bridge = LocalDataBridgeBroker()
@@ -1049,6 +1053,11 @@ def create_gateway(
                         return error("administrator_required", 403)
                     if news_admin:
                         log.info("multiuser_ai_news_control_admitted", user_id=fresh.id)
+            impact = request.url.path == "/api/server/system/impact" and user is not None
+            if impact:
+                governance = await asyncio.to_thread(accounts.get_user_governance, user.id)
+                if governance.get("must_change_password"):
+                    return error("password_change_required", 403)
             # Preserve the attached owner's original UI/API version pair. Shared
             # news rollout remains independent from this authentication cutover.
             response = (
@@ -1056,6 +1065,18 @@ def create_gateway(
                 if original_reading(request)
                 else await call_next(request)
             )
+            if impact:
+                fresh = await asyncio.to_thread(accounts.authenticate, _session_token(request))
+                if (
+                    fresh is None
+                    or fresh.id != user.id
+                    or fresh.role != user.role
+                    or not fresh.enabled
+                ):
+                    return error("account_changed", 401)
+                governance = await asyncio.to_thread(accounts.get_user_governance, fresh.id)
+                if governance.get("must_change_password"):
+                    return error("password_change_required", 403)
             if news:
                 # AI responses are bounded complete JSON/XML/image reads, not tenant SSE.
                 fresh = await asyncio.to_thread(accounts.authenticate, _session_token(request))

@@ -594,7 +594,7 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
         return result
 
     rows: list[dict] = []
-    observed_at: str | None = None
+    latest_capture: datetime | None = None
     failures: list[str] = []
     captures = {}
     for source_id in targets:
@@ -607,12 +607,21 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
             )
             if capture.source_id != source_id:
                 raise StoreError("日历采集来源不符", "calendar_capture_mismatch", 502)
+            stamp = capture.captured_at if capture.captured_at is not None else capture.observed_at
+            try:
+                instant = datetime.fromisoformat(stamp)
+                if instant.tzinfo is None:
+                    raise ValueError("missing timezone")
+                instant = instant.astimezone(UTC)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise StoreError("日历采集时间无效", "calendar_capture_time_invalid", 502) from exc
+            if latest_capture is None or instant > latest_capture:
+                latest_capture = instant
             captures[source_id] = {
                 "captured_at": capture.captured_at,
                 "parsed_at": capture.parsed_at,
                 "raw_sha256": capture.raw_sha256,
             }
-            observed_at = observed_at or capture.observed_at
             for ev in capture.items:
                 rows.append(
                     {
@@ -636,10 +645,11 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
     rows.sort(key=lambda item: (str(item.get("date") or ""), str(item.get("id") or "")))
     result.rows = rows[:MAX_ROWS]
     result.provider_total = len(rows)
-    result.pagination_complete = len(rows) <= MAX_ROWS
+    truncated = len(rows) > MAX_ROWS
+    result.pagination_complete = not failures and not truncated
     result.pages_fetched = len(targets) - len(failures)
-    result.as_of = observed_at
-    result.limitations = failures
+    result.as_of = latest_capture.isoformat() if latest_capture is not None else None
+    result.limitations = failures + (["row_limit"] if truncated else [])
     result.metadata = {
         "scope": "china_calendar",
         "schedule_captures": captures,
@@ -649,7 +659,7 @@ async def _fetch_china_calendar_result(query: BusinessQuery, *, transport=None) 
     }
     if len(failures) == len(targets):
         result.status = "failed"
-    elif failures:
+    elif failures or truncated:
         result.status = "partial"
     else:
         result.status = "complete" if result.rows else "empty"

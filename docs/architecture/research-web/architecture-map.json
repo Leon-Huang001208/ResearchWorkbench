@@ -247,7 +247,8 @@
         "tests/e2e/research_web_phase3_pages.mjs",
         "tests/javascript/research_web_pit_cockpit.test.mjs",
         "tests/javascript/research_web_logic_os.test.mjs",
-        "tests/javascript/research_web_logic_os_phase2.test.mjs"
+        "tests/javascript/research_web_logic_os_phase2.test.mjs",
+        "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs"
       ]
     },
     {
@@ -334,7 +335,8 @@
         "tests/research_web/test_market_indices.py",
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_logic_os_backend.py",
-        "tests/research_web/test_logic_os_phase2.py"
+        "tests/research_web/test_logic_os_phase2.py",
+        "tests/research_web/test_logic_discovery_claims.py"
       ]
     },
     {
@@ -1133,7 +1135,8 @@
         "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
-        "app/research_web/fingpt_retirement.py"
+        "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_impact.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -1143,7 +1146,8 @@
         "docs/architecture/research-web/03-data-files.md",
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-etf-weekly-production.md"
+        "docs/research-web-etf-weekly-production.md",
+        "docs/research-web-system-impact.md"
       ],
       "tests": [
         "tests/research_web/test_multiuser_accounts.py",
@@ -1157,7 +1161,8 @@
         "tests/javascript/research_web_multiuser_storage.test.mjs",
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
-        "tests/research_web/test_weknora_cli.py"
+        "tests/research_web/test_weknora_cli.py",
+        "tests/research_web/test_system_impact.py"
       ],
       "diagrams": [
         "01-deployment",
@@ -8497,6 +8502,27 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/impact",
+      "source": "app/research_web/multiuser/system_impact_routes.py",
+      "declaredPath": "/impact",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/internal/system-impact",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/internal/system-impact",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/discovery-claims",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/discovery-claims",
+      "prefix": "/api/research/logic"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

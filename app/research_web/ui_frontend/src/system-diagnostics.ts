@@ -4,6 +4,19 @@ export const unknown = '未确认';
 export function label(map: Record<string, string>, value: unknown) {
   return typeof value === 'string' && Object.hasOwn(map, value) ? map[value] : unknown;
 }
+export const impactStates = {
+  failed: '失败', blocked_version: '版本受阻', interrupted: '中断', blocked: '已阻断',
+  incomplete: '不完整', invalid: '无效', disconnected: '连接中断', action_required: '待处理',
+};
+export const impactReasons = {
+  service_stopped: '服务停止', service_restarted: '服务重启', blocked_version: '锁定版本不可用',
+  report_failed: '报告运行失败', discovery_not_accepted: '跟踪结果未通过验收',
+  discovery_previous_run_unconfirmed: '上次跟踪运行尚未确认', discovery_daily_model_limit: '已达每日模型调用上限',
+  discovery_execution_unknown: '跟踪执行结果未知', discovery_execution_not_accepted: '跟踪执行未获接受',
+  session_failed: '会话失败', session_interrupted: '会话中断', session_blocked: '会话受阻',
+  session_incomplete: '会话不完整', session_invalid: '会话无效', session_disconnected: '会话连接中断',
+  session_blocked_version: '会话版本受阻',
+};
 export const zones = {
   core: '核心数据', sources: '来源原件', warehouse: '数据仓库', knowledge: '知识库',
   analytics: '分析数据', artifacts: '研究成果', runtime: '运行数据', cache: '缓存',

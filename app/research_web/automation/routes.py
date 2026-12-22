@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Path, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
 
 from .models import (
     AutomationCreate,
@@ -22,6 +23,28 @@ def service(request: Request):
     if not automation_feature_enabled():
         raise AutomationError("Automation 尚未启用", "automation_disabled", 404)
     return request.app.state.research.automations
+
+
+@router.post("/internal/system-impact", include_in_schema=False)
+def system_impact_snapshot(request: Request):
+    from ..system_impact import tenant_snapshot
+    from ..tenant_policy import enabled
+
+    user_id = os.environ.get("RWB_TENANT_USER")
+    if (
+        not enabled()
+        or not user_id
+        or os.environ.get("RWB_TENANT_SERVICE_ONLY") == "1"
+        or request.headers.getlist("X-RWB-Impact-User") != [user_id]
+    ):
+        raise HTTPException(403, "impact_scope_denied")
+    research = request.app.state.research
+    if (
+        not research.discovery_tracking_allowed()
+        or research.automations.eligibility != research.discovery_tracking.eligible
+    ):
+        raise HTTPException(403, "impact_scope_denied")
+    return tenant_snapshot(user_id, research.automations)
 
 
 @router.get("/automations")

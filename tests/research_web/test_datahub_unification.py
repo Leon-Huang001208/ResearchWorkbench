@@ -212,6 +212,8 @@ async def test_china_schedule_preserves_each_capture_even_when_a_source_fails(mo
     )
     result = await providers.fetch(query, transport=httpx.MockTransport(respond))
     assert result.status == "partial"
+    assert result.pagination_complete is False
+    assert result.as_of == stamps[2].isoformat()
     captures = result.metadata["schedule_captures"]
     assert set(captures) == {"cn_ipo_schedule", "cn_industry_summit"}
     assert captures["cn_industry_summit"]["captured_at"] == stamps[0].isoformat()
@@ -222,6 +224,64 @@ async def test_china_schedule_preserves_each_capture_even_when_a_source_fails(mo
     }
     assert result.rows[0]["observed_at"] == stamps[3].isoformat()
     assert result.metadata["historical_pit"] is False
+
+
+@pytest.mark.asyncio
+async def test_china_schedule_latest_instant_and_invalid_sources(monkeypatch):
+    from app.research_web.datahub import providers
+    from app.research_web.datahub import providers_market_calendar as calendar
+
+    stamps = dict(
+        zip(
+            calendar.CHINA_CALENDAR_SOURCES,
+            ("2026-01-01T18:00:00+08:00", "2026-01-01T11:00:00+00:00", "2026-01-01T06:30:00-04:00"),
+            strict=True,
+        )
+    )
+
+    async def fetch(source, **kwargs):
+        return calendar.CalendarCapture(
+            source, "2026-01-01T12:00:00Z", (), captured_at=stamps[source]
+        )
+
+    monkeypatch.setattr(calendar, "fetch_china_calendar", fetch)
+    query = BusinessQuery(
+        capability="external_data",
+        source="ext_official_schedule",
+        allow_fallback=False,
+        parameters={"dataset": "china_calendar"},
+    )
+    result = await providers.fetch(query)
+    assert result.as_of == "2026-01-01T11:00:00+00:00"
+    assert result.status == "empty" and result.pagination_complete
+    stamps.update(dict.fromkeys(stamps, "2026-01-01T11:00:00"))
+    result = await providers.fetch(query)
+    assert result.status == "failed" and not result.pagination_complete
+    assert result.as_of is None and result.pages_fetched == 0
+    assert not result.metadata["schedule_captures"]
+
+
+@pytest.mark.asyncio
+async def test_china_schedule_truncation_is_partial(monkeypatch):
+    from app.research_web.datahub import providers
+    from app.research_web.datahub import providers_market_calendar as calendar
+
+    async def fetch(source, **kwargs):
+        event = calendar.CalendarEvent(source, "2026-01-01", "QA", None)
+        return calendar.CalendarCapture(source, "2026-01-01T12:00:00Z", (event,))
+
+    monkeypatch.setattr(calendar, "fetch_china_calendar", fetch)
+    monkeypatch.setattr(providers, "MAX_ROWS", 1)
+    query = BusinessQuery(
+        capability="external_data",
+        source="ext_official_schedule",
+        allow_fallback=False,
+        parameters={"dataset": "china_calendar"},
+    )
+    result = await providers.fetch(query)
+    assert result.status == "partial" and not result.pagination_complete
+    assert len(result.rows) == 1 and result.provider_total == len(calendar.CHINA_CALENDAR_SOURCES)
+    assert result.limitations == ["row_limit"] and not result.metadata["failed_sources"]
 
 
 @pytest.mark.asyncio

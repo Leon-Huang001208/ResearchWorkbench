@@ -3829,11 +3829,13 @@ Imports:
 - `__future__`
 - `fastapi`
 - `models`
+- `os`
 - `service`
 - `typing`
 
 Functions:
 - `service`
+- `system_impact_snapshot`
 - `automations`
 - `hot_brief_plans`
   - Automation management adapter; Hot PG and its worker retain sole scheduling ownership.
@@ -11170,6 +11172,30 @@ Functions:
   - Decompose Alpha = Stock Return - SW1 Sector Beta and update source credit flywheel.
 
 
+## `app/research_web/logic/discovery_claims.py`
+
+Module docstring:
+> Explicit promotion of authorized Discovery tasks in the current account.
+
+Imports:
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `DiscoveryClaim`
+
+Functions:
+- `_conflict`
+- `_published`
+- `_current`
+- `promote`
+
+
 ## `app/research_web/logic/intake_engine.py`
 
 Module docstring:
@@ -11388,6 +11414,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `app.research_web.logic.discovery_claims`
 - `core.observability`
 - `fastapi`
 - `intake_parser`
@@ -11409,6 +11436,8 @@ Functions:
 - `update_entity`
 - `update_entity_resonance`
 - `run_forensic_scan`
+- `create_discovery_claim`
+  - 须发送 X-Research-User-Action: ?1。收到 503 discovery_claim_link_pending 时用原请求重试关联。
 - `create_claim`
 - `update_claim`
 - `list_intakes`
@@ -14004,7 +14033,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 16 more
+- ... 17 more
 
 Classes:
 - `StrictBody`
@@ -14353,6 +14382,24 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_impact_routes.py`
+
+Module docstring:
+> Account-scoped management home. No execution endpoints.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `httpx`
+- `system_impact`
+
+Functions:
+- `configure`
+- `impact`
 
 
 ## `app/research_web/navigation.py`
@@ -20255,6 +20302,31 @@ Functions:
 - `_summary`
 - `_engine_identity`
 - `_check_database_file`
+
+
+## `app/research_web/system_impact.py`
+
+Module docstring:
+> Read-only management home projection from current, tenant-scoped run snapshots.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `multiuser.accounts`
+- `typing`
+
+Classes:
+- `ImpactSource`
+
+Functions:
+- `_report`
+- `_impact_status`
+- `_impact_reason`
+- `management_impact`
+  - Call per request with the gateway account and matching backend snapshot.
+- `tenant_snapshot`
+  - Read only runs bound to the current tenant's approved tracking definitions.
 
 
 ## `app/research_web/tabbit.py`

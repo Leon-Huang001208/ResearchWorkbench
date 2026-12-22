@@ -46,6 +46,50 @@ def _report(run, source, allowed):
     return report
 
 
+def _impact_status(run):
+    status = run.get("research_status")
+    if status == "completed":
+        if run.get("delivery_status") == "failed":
+            return "failed"
+        if (
+            run.get("discovery_accepted") is False
+            and run.get("discovery_notification") == "action_required"
+        ):
+            return "action_required"
+    if status in (
+        "blocked_version",
+        "failed",
+        "interrupted",
+        "blocked",
+        "incomplete",
+        "invalid",
+        "disconnected",
+    ):
+        return status
+    return None
+
+
+def _impact_reason(status, code):
+    if code in ("service_stopped", "service_restarted"):
+        return code
+    if status == "action_required":
+        return "discovery_not_accepted"
+    if status == "blocked" and code in (
+        "discovery_previous_run_unconfirmed",
+        "discovery_daily_model_limit",
+    ):
+        return code
+    if status == "interrupted" and code == "discovery_execution_unknown":
+        return code
+    if status == "failed" and code == "discovery_execution_not_accepted":
+        return code
+    if status == "blocked_version" and code == status:
+        return status
+    if code == f"session_{status}":
+        return code
+    return "unknown"
+
+
 def management_impact(account: Account, source: ImpactSource) -> dict:
     """Call per request with the gateway account and matching backend snapshot."""
     if (
@@ -67,19 +111,18 @@ def management_impact(account: Account, source: ImpactSource) -> dict:
             continue
         if not allowed("run", key, "read"):
             continue
-        status = run.get("research_status")
-        delivery = status == "completed" and run.get("delivery_status") == "failed"
-        if not delivery and status not in ("blocked_version", "failed", "interrupted"):
+        status = _impact_status(run)
+        if status is None:
             continue
+        delivery = (
+            run.get("research_status") == "completed" and run.get("delivery_status") == "failed"
+        )
         code = run.get("delivery_failure_code" if delivery else "failure_code")
-        reason = "unknown"
-        if code in ("service_stopped", "service_restarted"):
-            reason = code
-        elif status == "blocked_version" and code == status:
-            reason = status
+        reason = _impact_reason(status, code)
         report = _report(run, source, allowed)
         if (
             report
+            and not delivery
             and status == "failed"
             and report.get("status") == "failed"
             and code == "report_failed"
@@ -89,12 +132,12 @@ def management_impact(account: Account, source: ImpactSource) -> dict:
         actions = []
         if report:
             actions.append("view_report")
-        if status == "failed" and allowed("run", key, "retry"):
+        if not delivery and status == "failed" and allowed("run", key, "retry"):
             actions.append("retry")
         item = {
             "run_id": key,
             "stage": "delivery" if delivery else "research",
-            "status": "failed" if delivery else status,
+            "status": status,
             "reason": reason,
             "responsible": owner if isinstance(owner, str) and owner.strip() else None,
             "actions": actions,
@@ -107,3 +150,39 @@ def management_impact(account: Account, source: ImpactSource) -> dict:
             }
         tasks.append(item)
     return {"tasks": tasks}
+
+
+def tenant_snapshot(user_id, automations):
+    """Read only runs bound to the current tenant's approved tracking definitions."""
+    runs = {}
+    with automations.definition_lock:
+        if automations.eligibility is None:
+            raise PermissionError("impact_scope_denied")
+        definitions = {
+            row["id"]: automations._definition_snapshot(row)
+            for row in automations.list()["items"]
+            if row.get("workspace_id") == "research" and automations._eligible(row)
+        }
+        for row in automations.list_runs()["items"]:
+            snapshot = row.get("definition_snapshot")
+            if not isinstance(snapshot, dict) or snapshot != definitions.get(
+                row.get("automation_id")
+            ):
+                continue
+            if _impact_status(row) is None:
+                continue
+            run = {
+                key: row.get(key)
+                for key in (
+                    "id",
+                    "research_status",
+                    "discovery_accepted",
+                    "discovery_notification",
+                    "delivery_status",
+                    "failure_code",
+                    "delivery_failure_code",
+                    "delivery_attempts",
+                )
+            }
+            runs[row["id"]] = run
+    return {"tenant_id": user_id, "runs": runs, "reports": {}}
