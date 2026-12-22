@@ -641,7 +641,16 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
       try { git(bare, ['index-pack', '--stdin'], options, {inputFd: packFd}); }
       finally { fs.closeSync(packFd); }
     }
-    for (const [ref, oid] of Object.entries(manifest.refs)) git(bare, ['update-ref', ref, oid], options);
+    const entries = Object.entries(manifest.refs);
+    const validOid = oid => typeof oid === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid) && !/^0+$/.test(oid);
+    for (const [ref, oid] of entries) {
+      if (!ref.startsWith('refs/') || ref.includes('\0') || !validOid(oid)) fail('RESTORE_REF_MISMATCH');
+    }
+    // Bound simultaneous ref locks in this disposable bare repository.
+    for (let i = 0; i < entries.length; i += 128) {
+      const input = entries.slice(i, i + 128).map(([ref, oid]) => `create ${ref}\0${oid}\0`).join('');
+      git(bare, ['update-ref', '--stdin', '-z'], options, {input});
+    }
     for (let index = 0; index < manifest.worktrees.length; index++) {
       const saved = manifest.worktrees[index];
       const restored = path.join(scratch, `worktree-${index}`);
@@ -674,9 +683,16 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
       if (hashes.staged !== saved.staged || hashes.unstaged !== saved.unstaged) fail('RESTORE_PATCH_MISMATCH');
     }
     if (git(bare, ['fsck', '--full', '--no-reflogs'], options, {allowFailure: true}).status !== 0) fail('RESTORE_FSCK_FAILED');
-    for (const [ref, oid] of Object.entries(manifest.refs)) if (output(git(bare, ['rev-parse', ref], options)) !== oid) fail('RESTORE_REF_MISMATCH');
+    const restoredRefs = refs({repositoryRoot: bare}, options);
+    for (const [ref, oid] of entries) if (restoredRefs[ref] !== oid) fail('RESTORE_REF_MISMATCH');
     const anchors = [...new Set([...Object.values(manifest.preservationRefs),...Object.values(manifest.additionalBundleRefs??{})])];
-    for (const oid of anchors) if (git(bare, ['cat-file', '-e', oid], options, {allowFailure: true}).status !== 0) fail('RESTORE_REF_MISMATCH');
+    if (anchors.length) {
+      if (!anchors.every(validOid)) fail('RESTORE_REF_MISMATCH');
+      const input = anchors.join('\n') + '\n';
+      const checked = git(bare, ['cat-file', '--batch-check=%(objectname)'], options, {input, allowFailure: true});
+      // Missing objects also yield exit code zero. Require an exact ordered response.
+      if (checked.status !== 0 || checked.stdout.toString('utf8') !== input) fail('RESTORE_REF_MISMATCH');
+    }
     if (anchors.length && git(bare, ['fsck', '--connectivity-only', '--no-reflogs', ...anchors], options, {allowFailure: true}).status !== 0) fail('RESTORE_FSCK_FAILED');
     for (const item of manifest.files) if (hashFile(path.join(directory, item.path)) !== item.sha256) fail('BACKUP_HASH_MISMATCH');
     verifySnapshotJournal(storedDirectory, manifest);
