@@ -348,7 +348,7 @@ Workflow 的“运行计划”由 `app/research_web/automation/` 提供通用 Au
 | POST `/automations/{id}/enable`、`/disable`、`/run` | 启停或手动触发；版本漂移与重叠均保留可审计 Run |
 | GET `/automation-runs`、POST `/automation-runs/{id}/retry` | 查询研究/投递双状态；手动重试创建关联的新 Run |
 | GET / PUT `/delivery-channels` | 管理非敏感渠道投影；秘密写入当前模式的凭据后端且不回显 |
-| POST `/automations/migrations/report-schedules/preview`、`/apply` | 逐项预览和原子迁移旧报告日程；失败不修改两边 |
+| POST `/automations/migrations/report-schedules/preview`、`/apply` | 只读模拟一次性和每周日程，对比已保存、旧调度和新调度的下一次 UTC 时间。专属执行人、正式周报策略、外部派发、已接管或时间不符时拒绝移交。应用时持目录锁复算，先保存停用的新计划，再停旧启新，异常时回滚。模拟不生成报告。 |
 | POST `/capabilities/creation-sessions` | `{kind:"skill"\|"workflow",goal}`，201，真实创建会话并返回未发送的 `draft` |
 | POST `/capabilities/from-artifact` | `{session_id,file_id}`，201，仅专用创建会话实际 outputs 产物导入为草稿 |
 

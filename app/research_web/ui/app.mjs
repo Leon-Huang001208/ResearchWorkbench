@@ -9,7 +9,7 @@ import { closedComposerMenu, openComposerMenu, composerMenuRows, composerMenuKey
 import { sessionMenuPosition } from './conversation-menus.mjs';
 import { createConversationNavigation } from './conversation-navigation.mjs';
 import { captureQuestionForm, actionQuestion, collectQuestionGroup, questionStateKey } from './questionnaire.mjs';
-import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
+import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, createDeliverySourceOpener, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { createWarehousePanel } from './research-warehouse.mjs';
 import { mountKnowledgeSettings } from './knowledge-settings.mjs';
@@ -95,7 +95,7 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
 const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
@@ -1769,6 +1769,7 @@ function render() {
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
+    const isReactDeliveryPage = Boolean(workbench && state.route.page === 'delivery');
     const isReactReportsPage = Boolean(workbench && state.route.page === 'reports');
     const isClawViewsPage = Boolean(
       workbench &&
@@ -1790,13 +1791,15 @@ function render() {
       isReactIntelPage ||
       isReactSimulationPage ||
       isReactSkillsPage ||
+      isReactDeliveryPage ||
       isReactReportsPage ||
       isReactOperationsPage ||
       isReactProgressPage ||
       isReactAccountHistoryPage;
     const page = isReactManaged ? '' : noticesHtml + mainPage();
     const overlays = workbench ? '' : sessionActions.overlaysHtml() + renderScenarioPanel(scenarioController.state);
-    const accountNamespace = String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
+    const currentAccountId = () => String(globalThis.__RWB_USER_ID__ || state.account?.id || 'single-user');
+    const accountNamespace = currentAccountId();
     const notices = isReactManaged
       ? workspaceNoticesModel({
           error: state.error,
@@ -2123,6 +2126,16 @@ function render() {
           : { strategyMacro: null, strategyFrameworks: null, strategyJournal: null, strategyEtf: null }),
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
+        delivery: isReactDeliveryPage ? {
+          accountId: accountNamespace,
+          log: safeLog,
+          openSource: createDeliverySourceOpener({
+            api, visibleSessions,
+            current: () => ({ accountId: currentAccountId(), page: state.route.page, generation: pageGeneration }),
+            reportsAllowed: () => canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__),
+            navigate: hash => { location.hash = hash; },
+          }),
+        } : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
         operations: isReactOperationsPage
           ? getPhase3Builders().buildOperationsModel(
@@ -2310,7 +2323,7 @@ function render() {
       runPostPaintEnhancements();
     });
   }
-  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
+  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', delivery: '成果交付中心', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
 }
 
 async function loadCatalog(names = defaultCatalogNames) {

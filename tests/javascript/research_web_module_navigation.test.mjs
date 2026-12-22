@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
+import { createDeliverySourceOpener, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
 import { icon, hasIcon } from '../../app/research_web/ui/icons.mjs';
 
@@ -122,4 +122,48 @@ test('strategy module exposes 4 canonical seats with macro default while preserv
     const active = secondaryEntries(route).filter(item => item.active);
     assert.deepEqual(active.map(item => item.id), [legacyView]);
   }
+});
+
+test('delivery opens only visible active sessions on the original page and account', async () => {
+  const original = { page: 'delivery', generation: 1, accountId: 'user' };
+  assert.equal(parseRoute('#/delivery').page, 'delivery');
+  assert.equal(PRIMARY_NAVIGATION.find(x => x.page === 'delivery').glyph, 'archive');
+  const source = { kind: 'session', id: 'a&b' };
+  let context = original;
+  const destinations = [];
+  const open = createDeliverySourceOpener({
+    current: () => context, navigate: hash => destinations.push(hash),
+    api: { sessions: async view => {
+      assert.equal(view, 'active');
+      return { items: [{ id: 'hidden', mode: 'claw' }, { id: source.id, mode: 'fingpt', research_mode: 'specialist' }] };
+    } },
+    visibleSessions: rows => rows.filter(row => row.id !== 'hidden'),
+  });
+  await open(source);
+  for (const id of ['hidden', 'missing']) await assert.rejects(open({ ...source, id }), /来源不可用/);
+  for (const change of [{ accountId: 'other' }, { generation: 2 }, { page: 'market' }]) {
+    const pending = open(source);
+    context = { ...original, ...change };
+    await assert.rejects(pending, /页面已变更/);
+    context = original;
+  }
+  assert.deepEqual(destinations, ['#/specialist?session=a%26b']);
+});
+
+test('delivery requires permission and opens the precise production run', async () => {
+  const source = { kind: 'report', workflow: 'weekly-1', id: 'ab'.repeat(16) };
+  const destinations = [];
+  let allowed = false;
+  const open = createDeliverySourceOpener({
+    current: () => ({ page: 'delivery', generation: 1, accountId: 'user' }),
+    reportsAllowed: () => allowed, navigate: hash => destinations.push(hash),
+  });
+  await assert.rejects(open(source), /来源不可用/);
+  allowed = true;
+  for (const change of [{ workflow: '../other' }, { id: 'ab' }, { id: 'x'.repeat(32) }]) {
+    await assert.rejects(open({ ...source, ...change }), /来源不可用/);
+  }
+  await open(source);
+  assert.deepEqual(destinations, [`#/reports/weekly-1?tab=production&run=${source.id}`]);
+  assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });

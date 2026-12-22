@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -331,7 +332,8 @@ async def test_start_resumes_confirmed_running_session_and_completes(tmp_path):
     assert resumed["summary"] == "完成摘要"
 
 
-def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_path):
+@pytest.fixture
+def migration_case(tmp_path):
     store = Store(tmp_path)
     manifest = SimpleNamespace(
         model_dump=lambda mode="json": {
@@ -342,6 +344,7 @@ def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_
         }
     )
     catalog = SimpleNamespace(
+        _exclusive=nullcontext,
         data={
             "workflows": {
                 "weekly-report": {
@@ -362,22 +365,64 @@ def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_
         _save=lambda: None,
     )
     research = SimpleNamespace(report_workflows=SimpleNamespace(catalog=catalog))
-    service = AutomationService(store, research=research, scheduler=False)
+    service = AutomationService(
+        store, research=research, scheduler=False, now=lambda: datetime(2026, 9, 10, tzinfo=UTC)
+    )
+    return service, catalog
 
+
+def test_report_schedule_migration_saves_automation_before_disabling_legacy(migration_case):
+    service, catalog = migration_case
+    snapshots = []
+    catalog._save = lambda: snapshots.append(
+        (
+            catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"],
+            service.list()["items"][0]["enabled"],
+        )
+    )
+    before = deepcopy(catalog.data)
     preview = service.preview_report_schedule_migrations()
+    item = preview["items"][0]
+    assert (
+        item["eligible"]
+        and item["automation_next_run_at"]
+        == item["legacy_next_run_at"]
+        == item["saved_next_run_at"]
+    )
+    assert catalog.data == before and not service.list()["items"] and not snapshots
     applied = service.apply_report_schedule_migrations(["weekly-report"])
 
     assert preview["items"][0]["workflow_id"] == "weekly-report"
     automation = service.list()["items"][0]
     assert automation["target"]["version"] == 3
+    assert snapshots == [(False, False)]
     assert automation["enabled"] is True
     assert catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"] is False
     assert applied["migrated"][0]["automation_id"] == automation["id"]
 
 
+def test_transfer_restores_catalog_when_store_stays_unwritable(migration_case, monkeypatch):
+    service, catalog = migration_case
+    persisted = []
+
+    def unavailable():
+        raise OSError("unavailable")
+
+    def save_catalog():
+        persisted.append(catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"])
+        monkeypatch.setattr(service.store, "save", unavailable)
+
+    catalog._save = save_catalog
+    with pytest.raises(AutomationError, match="恢复不完整"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert persisted == [False, True]
+    assert not service.list()["items"]
+
+
 def test_report_schedule_migration_rolls_back_both_indexes_on_failure(tmp_path):
     store = Store(tmp_path)
     catalog = SimpleNamespace(
+        _exclusive=nullcontext,
         data={
             "workflows": {
                 "broken": {
@@ -408,6 +453,41 @@ def test_report_schedule_migration_rolls_back_both_indexes_on_failure(tmp_path):
 
     assert service.list()["items"] == []
     assert catalog.data == before
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"next_run_at": "2026-09-04T10:00:00+00:00"}, "schedule_time_mismatch"),
+        ({"owner_id": "owner"}, "schedule_owner_required"),
+        ({"dispatch_mode": "mcp_pull"}, "schedule_external_dispatch"),
+        ({"next_run_at": None}, "schedule_migration_invalid"),
+        ({"kind": "once", "once_at": "2026-09-01T00:00:00+00:00"}, "schedule_time_mismatch"),
+    ],
+)
+def test_simulation_blocks_unsafe_transfer(migration_case, changes, reason):
+    service, catalog = migration_case
+    assert service.preview_report_schedule_migrations()["items"][0]["eligible"]
+    catalog.data["workflows"]["weekly-report"]["schedule"].update(changes)
+    before = deepcopy(catalog.data)
+    item = service.preview_report_schedule_migrations()["items"][0]
+    assert not item["eligible"] and item["reason"] == reason
+    with pytest.raises(AutomationError, match="迁移失败"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert catalog.data == before and not service.list()["items"]
+
+
+def test_transfer_crossing_due_time_rolls_back(migration_case):
+    service, catalog = migration_case
+    before = deepcopy(catalog.data)
+
+    def advance_clock():
+        service.now = lambda: datetime(2026, 9, 11, 10, tzinfo=UTC)
+
+    catalog._save = advance_clock
+    with pytest.raises(AutomationError, match="迁移失败"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert catalog.data == before and not service.list()["items"]
 
 
 @pytest.mark.asyncio
@@ -908,3 +988,22 @@ async def test_initial_checkpoint_failure_stops_only_verified_new_report(tmp_pat
     assert (
         service.list_runs()["items"][0]["failure_code"] == "automation_reference_persistence_failed"
     )
+
+
+@pytest.mark.asyncio
+async def test_weekly_transfer_runs_once_for_repeated_tick(migration_case):
+    service, catalog = migration_case
+    executions = []
+
+    async def execute(automation, run):
+        executions.append((automation["target"]["id"], run["scheduled_for"]))
+        return {"status": "completed", "summary": "fixture"}
+
+    service.executor = execute
+    service.apply_report_schedule_migrations(["weekly-report"])
+    assert not catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"]
+    due = datetime(2026, 9, 11, 10, tzinfo=UTC)
+    await asyncio.gather(service.tick(due), service.tick(due))
+    await service.wait_for_idle()
+    assert executions == [("weekly-report", due.isoformat())]
+    assert len(service.list_runs()["items"]) == 1
