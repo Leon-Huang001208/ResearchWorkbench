@@ -268,6 +268,8 @@
         "app/research_web/client.py",
         "app/research_web/projection.py",
         "app/research_web/claw_projects.py",
+        "app/research_web/project_tasks.py",
+        "app/research_web/project_task_routes.py",
         "app/research_web/claw_routes.py",
         "app/research_web/navigation.py",
         "app/research_web/aihot_routes.py",
@@ -3750,6 +3752,76 @@
       "source": "app/research_web/capabilities/routes.py",
       "declaredPath": "/capabilities/{cid}/versions/{version}/export",
       "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/project-tasks",
+      "declaredPath": "/project-tasks",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks",
+      "declaredPath": "/project-tasks",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/{key}/assign",
+      "declaredPath": "/project-tasks/{key}/assign",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/{key}/manual-package",
+      "declaredPath": "/project-tasks/{key}/manual-package",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/{key}/manual-result",
+      "declaredPath": "/project-tasks/{key}/manual-result",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/{key}/review",
+      "declaredPath": "/project-tasks/{key}/review",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/{key}/revoke",
+      "declaredPath": "/project-tasks/{key}/revoke",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/project-tasks/queue",
+      "declaredPath": "/project-tasks/queue",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/claim",
+      "declaredPath": "/project-tasks/claim",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/project-tasks/submit",
+      "declaredPath": "/project-tasks/submit",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
     },
     {
       "method": "GET",

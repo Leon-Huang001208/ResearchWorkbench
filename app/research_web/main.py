@@ -72,6 +72,7 @@ from .pit_cockpit_routes import router as pit_cockpit_router
 from .plugin_routes import router as plugin_router
 from .plugins.runtime_restart import router as plugin_runtime_router
 from .portfolio_decisions.routes import router as portfolio_decisions_router
+from .project_task_routes import router as project_task_router
 from .qa_attachments import ATTACHMENT_EXTENSIONS as QA_ATTACHMENT_EXTENSIONS
 from .report_routes import router as report_router
 from .report_studio import ReportStudioError
@@ -581,6 +582,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(automation_router)
     app.include_router(research_bots_router)
     app.include_router(claw_router)
+    app.include_router(project_task_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(portfolio_decisions_router)
