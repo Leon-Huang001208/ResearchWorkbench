@@ -12,6 +12,7 @@ from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile
 from core.observability import get_logger
 
 from ..store import StoreError
+from .discovery_claims import DiscoveryClaim, promote
 from .intake_parser import MAX_ZIP_TOTAL_BYTES
 from .models import (
     AttributionRecomputeRequest,
@@ -163,6 +164,12 @@ async def run_forensic_scan(
 
 
 # ---------- Claims ----------
+
+
+@router.post("/discovery-claims")
+async def create_discovery_claim(body: DiscoveryClaim, request: Request):
+    _require_user_action(request.headers.get("X-Research-User-Action"))
+    return promote(_svc(request), body)
 
 
 @router.post("/claims", status_code=201)
