@@ -75,6 +75,18 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 `text-lines-v1` 以空行分段，识别 Markdown 的井号标题和围栏代码块，未闭合围栏标记 `review_required`。章节标签最多保留 160 字，原文不截断，长段每 4096 字以内拆分，保留 CRLF。`start` 含、`end` 不含，均为去 BOM 后保留原始换行的 Unicode 码点偏移。`line_start` 和 `line_end` 从 1 起且含两端。用原引用和片段起点再次读取可核对 `passage_id`。该标识绑定来源、版本、方法和位置，不可独立授权。空白、无效 UTF-8、不支持的扩展名及含异常控制字符的内容返回 422。控制字符检查覆盖 C0、DEL 和 C1，保留制表符、回车和换行。仅含可打印字符的字节流按文本处理。片段不持久化，也不授予历史或正式报告资格。
 
+### 当前证据的提出者与转述路径
+
+在用户主动冻结时，可在 `session_id` 与 `hit_ids` 外提供最多 8 条 `attributions`。`hit_id` 绑定原始依据，`relay_hit_ids` 可按顺序列出最多 7 个转载或摘要命中，原始与转述命中必须互异且均属于本次选择。`subject` 为未消歧对象名，`proposer` 为原提出者，`statement` 记录陈述，`category` 保留预测、目标、披露等类型，`stance` 为 supports、challenges 或 context。可选 `conditions` 与带时区的 `verify_by` 分别记录适用条件和复核期限。`paths` 按从原始出处到阅读者的顺序记录中间转述者，直接引用使用 `[[]]`。每条最多 16 条不同路径，每条路径至多 8 个不同转述者。标注由用户提供，尚待核实，保存后与原件一起参与内容寻址。修改产生另一份冻结记录，旧记录不变。
+
+向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。普通保全 GET 和冻结回执只返回原有证据字段，不回显标注。原件下载仍按原合同执行。
+
+标注可附 `relation`，从 `subject` 经 `predicate` 指向 `target`，可附 `product` 和 `scope`。`basis` 由用户选择披露、多方印证、机构观点、推断或争议（`disclosure`、`corroboration`、`institution_view`、`inference`、`dispute`）。`valid_from` 含起点，`valid_to` 不含终点，省略表示未指定结束时间。`known_at` 与 `time_evidence` 保存用户提供的可得时间和依据。所有时间须含时区。
+
+`mode="attribution"` 可附 `relation_at`。经当前授权与来源复核后，仅列出在该时点已经可知且仍有效的待核关系，仅按返回记录计算文件与原始依据数。未标关系的记录不参加筛选。这是对用户声明的时间条件进行核对，不能据此确认历史身份、原文当时可见性或报告资格。修订须另行冻结，既有证据保持原样。
+
+用户主动向同一读取接口提交 `mode="security_candidates"`、非空 `query`（最多 80 字符）和可选 `limit`（1–50，默认 20），仅匹配当前账号已授权的天软 A 股离线目录，不刷新。`matched_count` 在截断前计算，`ambiguous` 表示多条，`candidate` 表示一条，`no_directory_match` 仅表示该目录无匹配。快照无效、过期、撤权或摘要变化返回 `insufficient_evidence`，计数为空且不返回候选和摘要。结果中的 `digest` 仅标识当次目录版本。离线接口未提供的目录时间不作推断。`subject_status` 始终为 `unverified`，不写入标注、不合并企业、不认定历史发行关系。
+
 ## Host 批准范围的单轮研究
 
 认证用户可先经原 `POST /api/research/knowledge/scopes` 批准原件、截止期和来源时间证据，再在全新研究会话的首条消息中提交 `Prompt.knowledge_scope_id`，同时携带 `X-Research-User-Action: ?1`。Host 在既有提交回执中原子保存 scope、完整请求摘要及实际提交摘要，并把会话标记为 `knowledge_single_turn`；该持久 grant 由 Host 派生，模型文本或 DataKey 不能创建。已受理的相同请求沿原幂等回执返回，新的追问不能复用此会话授权。

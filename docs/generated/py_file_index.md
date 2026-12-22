@@ -9795,6 +9795,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections`
+- `datetime`
 - `hashlib`
 - `math`
 - `storage`
@@ -9802,7 +9803,10 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
+
+Functions:
+- `_relation_visible`
 
 
 ## `app/research_web/knowledge_backend/diagnostics.py`
@@ -9871,8 +9875,15 @@ Classes:
 - `Freeze`
 - `CurrentQuery`
 - `CurrentRead`
+- `PendingRelation`
+  - methods: end
+- `Attribution`
+  - methods: deadline, meaningful, transmission
+- `SecurityCandidates`
+- `AttributionRead`
+  - methods: relation_time, distinct
 - `CurrentFreeze`
-  - methods: receipt_ids
+  - methods: cited, receipt_ids
 - `SyncConfiguration`
 - `Scan`
 - `Intake`
@@ -9929,6 +9940,7 @@ Functions:
 - `current_grant`
 - `grant_snapshot`
 - `active_scope`
+- `_preserved_fields`
 - `freeze`
 - `evidence`
 - `original`
@@ -9941,6 +9953,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asset_directory`
 - `asyncio`
 - `client`
 - `configuration`
@@ -9959,10 +9972,11 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
+- `_security_candidates`
 - `chunk_fingerprint`
 - `timestamp`
 
