@@ -644,3 +644,42 @@ async def test_report_claim_and_receipts_through_in_process_gateway(tmp_path):
         with pytest.raises(WorkflowError):
             await backend.submit_report_run_artifact(owner, run_id, filename="r.md", content="C")
         assert harness.artifact_file(run_id, "r.md")[0].read_bytes() == b"AB"
+
+
+@pytest.mark.parametrize("after_write", [True, False])
+def test_recover_interrupted_chunk(tmp_path, monkeypatch, after_write):
+    from app.research_web.report_workflows import external_harness
+
+    harness = _research_service(tmp_path).report_workflows.harness
+    key = harness.claim_run("test-report", grant_id="a")["run"]["id"]
+    harness.ingest_artifact(key, grant_id="a", filename="r.md", content_bytes=b"A")
+    args = {
+        "grant_id": "a",
+        "filename": "r.md",
+        "append": True,
+        "submission_id": "second",
+        "content_bytes": b"B",
+    }
+    save = harness.catalog._save
+
+    def interrupted(*unused):
+        if after_write and harness.catalog.data["runs"][key].get("pending_submission"):
+            return save()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        if after_write:
+            patch.setattr(harness.catalog, "_save", interrupted)
+        else:
+            patch.setattr(external_harness, "_atomic_write", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            harness.ingest_artifact(key, **args)
+    reopened = _FakeService(tmp_path).report_workflows.harness
+    with pytest.raises(WorkflowError, match="未完成"):
+        reopened.review_run(key, decision="approve")
+    with pytest.raises(WorkflowError, match="未完成"):
+        reopened.ingest_artifact(key, **{**args, "content_bytes": b"C"})
+    result = reopened.ingest_artifact(key, **args)
+    assert "pending_submission" not in result["run"]
+    assert reopened.ingest_artifact(key, **args)["receipt"]["replayed"]
+    assert reopened.artifact_file(key, "r.md")[0].read_bytes() == b"AB"
