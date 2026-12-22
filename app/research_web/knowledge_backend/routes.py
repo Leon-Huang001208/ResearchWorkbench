@@ -107,7 +107,17 @@ async def query(request: Request):
 @router.post("/api/research/knowledge/read")
 @router.post("/api/research/internal/data/knowledge-read")
 async def read(request: Request):
-    value = await body(request, models.CurrentRead | models.Read)
+    contract = models.CurrentRead | models.Read
+    if not request.url.path.startswith(INTERNAL):
+        contract = contract | models.AttributionRead | models.SecurityCandidates
+    value = await body(request, contract)
+    if isinstance(value, (models.AttributionRead, models.SecurityCandidates)):
+        if request.headers.get("X-Research-User-Action") != "?1":
+            fail("knowledge_user_action_required", 403)
+        if isinstance(value, models.SecurityCandidates):
+            directory = request.app.state.research.asset_workspace.directory
+            return await service(request).security_candidates(value, directory)
+        return await service(request).attribution(value)
     if isinstance(value, models.CurrentRead):
         return await service(request).current_read(
             value,
@@ -185,17 +195,22 @@ async def active_scope(host, sid):
     return scope
 
 
+def _preserved_fields(record):
+    # Reading annotations requires a live session and current source authorization.
+    return {key: value for key, value in record.items() if key != "attributions"}
+
+
 @router.post("/api/research/knowledge/freeze")
 async def freeze(request: Request):
     value = await body(request, models.CurrentFreeze | models.Freeze, action=True)
     if isinstance(value, models.CurrentFreeze):
-        return await service(request).current_freeze(value)
+        return _preserved_fields(await service(request).current_freeze(value))
     return await service(request).freeze(value)
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}")
 async def evidence(identifier: str, request: Request):
-    return service(request).store.read("evidence", identifier)
+    return _preserved_fields(service(request).store.read("evidence", identifier))
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}/original/{sha}")

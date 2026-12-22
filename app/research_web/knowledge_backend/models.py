@@ -71,9 +71,124 @@ class CurrentRead(StrictModel):
     hit_id: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class PendingRelation(StrictModel):
+    predicate: str = Field(max_length=100, pattern=r"\S")
+    target: str = Field(max_length=200, pattern=r"\S")
+    product: str | None = Field(default=None, max_length=200, pattern=r"\S")
+    scope: str | None = Field(default=None, max_length=500, pattern=r"\S")
+    basis: Literal["disclosure", "corroboration", "institution_view", "inference", "dispute"]
+    valid_from: str = Field(max_length=40)
+    valid_to: str | None = Field(default=None, max_length=40)
+    known_at: str = Field(max_length=40)
+    time_evidence: str = Field(max_length=1000, pattern=r"\S")
+
+    _times = field_validator("valid_from", "known_at")(SourceApproval.aware_time.__func__)
+
+    @field_validator("valid_to")
+    @classmethod
+    def end(cls, value, info):
+        if value is not None:
+            SourceApproval.aware_time(value)
+            start = info.data.get("valid_from")
+            if start and datetime.fromisoformat(value) <= datetime.fromisoformat(start):
+                raise ValueError("empty relation interval")
+        return value
+
+
+class Attribution(StrictModel):
+    relation: PendingRelation | None = None
+    hit_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    subject: str = Field(min_length=1, max_length=200)
+    relay_hit_ids: list[str] = Field(default_factory=list, max_length=7)
+    proposer: str = Field(min_length=1, max_length=200)
+    statement: str = Field(min_length=1, max_length=2000)
+    category: Literal[
+        "event",
+        "disclosure",
+        "statement",
+        "target",
+        "statistic",
+        "forecast",
+        "institution_view",
+        "ai_inference",
+        "user_view",
+        "assumption",
+        "calculation",
+        "counterevidence",
+        "conclusion",
+        "experience",
+    ]
+    stance: Literal["supports", "challenges", "context"]
+    paths: list[list[str]] = Field(min_length=1, max_length=16)
+    conditions: str | None = Field(default=None, max_length=1000)
+    verify_by: str | None = Field(default=None, max_length=40)
+
+    @field_validator("verify_by")
+    @classmethod
+    def deadline(cls, value):
+        return SourceApproval.aware_time(value) if value is not None else None
+
+    @field_validator("subject", "proposer", "statement")
+    @classmethod
+    def meaningful(cls, value):
+        if not value.strip():
+            raise ValueError("blank attribution")
+        return value.strip()
+
+    @field_validator("paths")
+    @classmethod
+    def transmission(cls, value):
+        for path in value:
+            if (
+                len(path) > 8
+                or len(set(path)) != len(path)
+                or any(not name or name != name.strip() or len(name) > 100 for name in path)
+            ):
+                raise ValueError("invalid relay path")
+        if len(set(map(tuple, value))) != len(value):
+            raise ValueError("duplicate relay path")
+        return value
+
+
+class SecurityCandidates(StrictModel):
+    mode: Literal["security_candidates"]
+    query: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class AttributionRead(StrictModel):
+    relation_at: str | None = Field(default=None, max_length=40)
+
+    @field_validator("relation_at")
+    @classmethod
+    def relation_time(cls, value):
+        return SourceApproval.aware_time(value) if value is not None else None
+
+    mode: Literal["attribution"]
+    session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    evidence_ids: list[str] = Field(min_length=1, max_length=8)
+
+    @field_validator("evidence_ids")
+    @classmethod
+    def distinct(cls, value):
+        return CurrentFreeze.receipt_ids(value)
+
+
 class CurrentFreeze(StrictModel):
     session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     hit_ids: list[str] = Field(min_length=1, max_length=8)
+
+    attributions: list[Attribution] = Field(default_factory=list, max_length=8)
+
+    @field_validator("attributions")
+    @classmethod
+    def cited(cls, value, info):
+        selected = set(info.data.get("hit_ids", []))
+        for item in value:
+            cited = [item.hit_id, *item.relay_hit_ids]
+            if len(cited) != len(set(cited)) or not selected.issuperset(cited):
+                raise ValueError("attribution must cite distinct selected receipts")
+        return value
 
     @field_validator("hit_ids")
     @classmethod

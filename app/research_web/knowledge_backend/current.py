@@ -5,9 +5,19 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import deque
+from datetime import datetime
 
 from ..store import StoreError
 from .storage import canonical, digest, fail
+
+
+def _relation_visible(relation, at):
+    return bool(
+        relation
+        and datetime.fromisoformat(relation["known_at"]) <= at
+        and datetime.fromisoformat(relation["valid_from"]) <= at
+        and (not relation["valid_to"] or at < datetime.fromisoformat(relation["valid_to"]))
+    )
 
 
 class CurrentResearch:
@@ -356,6 +366,82 @@ class CurrentResearch:
         self._session(body.session_id)
         return self._projection(row, source_status=state, content=True)
 
+    async def _attribution(self, body):
+        async with self.lock:
+            client, binding, kb_id = await self._current_authorized(body.session_id)
+            if not self.sync.status().get("enabled"):
+                fail("knowledge_sync_disabled", 409)
+            published = self.sync.current_documents()
+            checked = {}
+            items = []
+            for identifier in body.evidence_ids:
+                record = self.store.read("evidence", identifier)
+                if (
+                    record.get("purpose") != "current_research"
+                    or record.get("session_id") != body.session_id
+                    or any(
+                        record.get(k) != binding[k] for k in ("origin", "user_id", "workspace_id")
+                    )
+                ):
+                    fail("knowledge_evidence_identity_mismatch", 403)
+                if not record.get("attributions"):
+                    fail("knowledge_attribution_required", 422)
+                for claim in record["attributions"]:
+                    for hit in [claim["hit_id"], *claim["relay_hit_ids"]]:
+                        if hit not in record["receipt_ids"]:
+                            fail("knowledge_evidence_integrity")
+                        if hit not in checked:
+                            if len(checked) >= 8:
+                                fail("knowledge_attribution_budget", 413)
+                            row = self._receipt(body.session_id, hit, binding, kb_id)
+                            if not any(
+                                all(
+                                    doc[key] == row[key]
+                                    for key in ("document_id", "kb_id", "sha256", "path")
+                                )
+                                and doc["version"] == row["document_version"]
+                                for doc in published
+                            ):
+                                fail("knowledge_current_version_changed")
+                            if await self._receipt_status(client, row) != "current":
+                                fail("knowledge_current_version_changed")
+                            checked[hit] = row
+                    row = checked[claim["hit_id"]]
+                    relays = []
+                    for key in claim["relay_hit_ids"]:
+                        relay = self._projection(checked[key])
+                        relay.pop("snippet")
+                        relays.append(relay)
+                    items.append(
+                        {
+                            **claim,
+                            "relays": relays,
+                            **self._projection(row, content=True),
+                            "evidence_id": identifier,
+                            "subject_status": "unverified",
+                            "attribution_source": "user",
+                            "status": "pending_review",
+                        }
+                    )
+            if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
+                fail("knowledge_library_access_revoked", 403)
+            await self._still_authorized(binding)
+            if not self.sync.status().get("enabled"):
+                fail("knowledge_sync_disabled", 409)
+            self._current_config(binding, kb_id, published)
+            self._session(body.session_id)
+            if body.relation_at:
+                at = datetime.fromisoformat(body.relation_at)
+                items = [item for item in items if _relation_visible(item.get("relation"), at)]
+            documents = {row["sha256"] for item in items for row in [item, *item["relays"]]}
+            return {
+                "items": items,
+                "distinct_documents": len(documents),
+                "distinct_originals": len({item["sha256"] for item in items}),
+                "historical_eligible": False,
+                "formal_report_status": "NOT_ACCEPTED",
+            }
+
     async def _current_freeze(self, body):
         async with self.lock:
             client, binding, kb_id = await self._current_authorized(body.session_id)
@@ -399,6 +485,18 @@ class CurrentResearch:
                 {
                     "session_id": body.session_id,
                     "receipt_ids": body.hit_ids,
+                    **(
+                        {
+                            "attributions": [
+                                claim.model_dump(
+                                    exclude={"relation"} if claim.relation is None else set()
+                                )
+                                for claim in body.attributions
+                            ]
+                        }
+                        if body.attributions
+                        else {}
+                    ),
                     "purpose": "current_research",
                     "origin": binding["origin"],
                     "user_id": binding["user_id"],
