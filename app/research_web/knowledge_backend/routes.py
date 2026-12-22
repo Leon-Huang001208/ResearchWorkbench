@@ -190,17 +190,22 @@ async def active_scope(host, sid):
     return scope
 
 
+def _preserved_fields(record):
+    # Reading annotations requires a live session and current source authorization.
+    return {key: value for key, value in record.items() if key != "attributions"}
+
+
 @router.post("/api/research/knowledge/freeze")
 async def freeze(request: Request):
     value = await body(request, models.CurrentFreeze | models.Freeze, action=True)
     if isinstance(value, models.CurrentFreeze):
-        return await service(request).current_freeze(value)
+        return _preserved_fields(await service(request).current_freeze(value))
     return await service(request).freeze(value)
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}")
 async def evidence(identifier: str, request: Request):
-    return service(request).store.read("evidence", identifier)
+    return _preserved_fields(service(request).store.read("evidence", identifier))
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}/original/{sha}")

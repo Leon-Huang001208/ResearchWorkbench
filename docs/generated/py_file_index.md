@@ -9883,6 +9883,7 @@ Functions:
 - `current_grant`
 - `grant_snapshot`
 - `active_scope`
+- `_preserved_fields`
 - `freeze`
 - `evidence`
 - `original`

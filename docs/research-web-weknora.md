@@ -73,7 +73,7 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 在用户主动冻结时，可在 `session_id` 与 `hit_ids` 外提供最多 8 条 `attributions`。`hit_id` 绑定原始依据，`relay_hit_ids` 可按顺序列出最多 7 个转载或摘要命中，原始与转述命中必须互异且均属于本次选择。`subject` 为未消歧对象名，`proposer` 为原提出者，`statement` 记录陈述，`category` 保留预测、目标、披露等类型，`stance` 为 supports、challenges 或 context。可选 `conditions` 与带时区的 `verify_by` 分别记录适用条件和复核期限。`paths` 按从原始出处到阅读者的顺序记录中间转述者，直接引用使用 `[[]]`。每条最多 16 条不同路径，每条路径至多 8 个不同转述者。标注由用户提供，尚待核实，保存后与原件一起参与内容寻址。修改产生另一份冻结记录，旧记录不变。
 
-向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。既有本机保全下载仍按原合同执行。
+向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。普通保全 GET 和冻结回执只返回原有证据字段，不回显标注。原件下载仍按原合同执行。
 
 ## Host 批准范围的单轮研究
 

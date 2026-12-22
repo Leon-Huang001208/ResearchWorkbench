@@ -453,6 +453,7 @@ def _attributed(api):
     payload = {"session_id": sid, "hit_ids": [hit], "attributions": [claim]}
     result = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
     assert result.status_code == 200, result.text
+    assert "attributions" not in result.json()
     return (
         payload,
         {"mode": "attribution", "session_id": sid, "evidence_ids": [result.json()["id"]]},
@@ -636,4 +637,34 @@ def test_attribution_distinct_relay_files_share_original(api):
     sync.rows.pop()
     assert (
         client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 409
+    )
+
+
+def test_attribution_not_exposed_by_preservation_get(api):
+    client, _, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    identifier = read["evidence_ids"][0]
+    url = f"/api/research/knowledge/evidence/{identifier}"
+    upstream.active = False
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 403
+    )
+    response = client.get(url)
+    assert response.status_code == 200
+    manifest = response.json()
+    assert (
+        "attributions" not in manifest
+        and payload["attributions"][0]["statement"] not in response.text
+    )
+    assert (
+        manifest["id"] == identifier and manifest["excerpts"][0]["content"] == "A cited paragraph"
+    )
+    sha = manifest["documents"][0]["sha256"]
+    assert client.get(f"{url}/original/{sha}").content == upstream.original_bytes
+    upstream.active = True
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).json()["items"][0][
+            "category"
+        ]
+        == "forecast"
     )

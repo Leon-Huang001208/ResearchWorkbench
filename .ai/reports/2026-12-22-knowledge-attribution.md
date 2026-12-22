@@ -6,6 +6,8 @@
 
 `test_weknora_current_api.py` 中既有冻结和新增标注用例由 `scripts/test_artifact_retention.py run --mode wip` 执行。旧合同拒绝标注，4 项收到 422，接入后 5 项通过。读取中途停用同步曾返回 200，补充前后复核后 6 项通过。转载命中字段最初收到 422，绑定后 7 项通过，含三条转述路径、一份原始依据与两份不同转载、撤回转载后整批拒绝、跨会话及读取途中撤权。保留 Starlette 的 AnyIO 弃用警告。Black、Ruff、isort 和 Python 文件索引检查通过。
 
+独立评审发现普通保全读取可返回撤权后的标注。新增 HTTP 回归首次 1 项失败、7 项通过。普通保全读取和冻结回执现已排除标注，复测 8 项通过，保留原文、原件下载和恢复授权后的专用标注读取。
+
 本批沿用原账号与保全目录，无新增包、迁移、模型、外发或真实个人资料验证。正式候选验收另记。
 
 <!-- architecture-review {"group":"knowledge-backend","structure":"unchanged","reason":"在已有当前研究证据清单中保留用户标注，复用原命中、原件与会话授权校验。没有新存储、新服务或内部写入口。","diagrams":[]} -->
