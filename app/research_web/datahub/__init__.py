@@ -146,6 +146,20 @@ def _apply_tool_overrides(query: BusinessQuery, overrides: dict[str, Any] | None
         raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
 
 
+def _valid_gap_response(
+    result: providers.Result, expected_source: str, actual_source: str, required: frozenset[str]
+) -> bool:
+    dates = [str(row.get("date") or "")[:10] for row in result.rows]
+    return (
+        result.status in {"complete", "snapshot"}
+        and bool(required)
+        and len(dates) == len(required)
+        and set(dates) == required
+        and actual_source == expected_source
+        and result.provider_id in (None, expected_source)
+    )
+
+
 class DataHub:
     def __init__(
         self,
@@ -380,14 +394,23 @@ class DataHub:
                     self._execution_health.pop(key)
         return latest
 
+    @staticmethod
+    def _check_execution_budget(deadline: float | None) -> None:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise asyncio.CancelledError
+        if deadline is not None and time.monotonic() >= deadline:
+            raise providers.ProviderError("deadline")
+
     async def _fetch_with_execution_health(
-        self, sid, query, configuration_digest, *, business_query=None
+        self, sid, query, configuration_digest, *, business_query=None, deadline=None
     ):
         evidence_query = business_query or query
         try:
             result = await providers.fetch(
                 query, transport=self.transport, connections=self.connections
             )
+            self._check_execution_budget(deadline)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # Retain original execution failure, redact health.
@@ -1206,7 +1229,11 @@ class DataHub:
         fetched_ranges: list[list[str]] = []
         gap_sources: list[str] = []
 
-        for idx, (gap_start, gap_end) in enumerate(missing_ranges):
+        parent_deadline = self.query_deadlines.get(
+            (sid, call_id), time.monotonic() + TOTAL_DEADLINE
+        )
+        for gap_start, gap_end in missing_ranges:
+            required = frozenset(d for d in missing_dates if gap_start <= d <= gap_end)
             gap_params = {**query.parameters, "start_date": gap_start, "end_date": gap_end}
             gap_query = query.model_copy(
                 update={
@@ -1225,9 +1252,11 @@ class DataHub:
                 )
                 gap_res, gap_resolution = await self._execute_business(
                     sid,
-                    f"{call_id}:gap:{idx}",
+                    call_id,
                     gap_query,
                     gap_initial,
+                    parent_deadline=parent_deadline,
+                    gap_dates=required,
                     system_scope=system_scope,
                 )
             except (StoreError, providers.ProviderError) as exc:
@@ -1239,15 +1268,8 @@ class DataHub:
                 )
                 return None
 
-            dates = [str(row.get("date") or "")[:10] for row in gap_res.rows]
-            required = {d for d in missing_dates if gap_start <= d <= gap_end}
-            if (
-                gap_res.status not in {"complete", "snapshot"}
-                or not required
-                or set(dates) != required
-                or len(dates) != len(required)
-                or gap_resolution.provider_id != local_result.provider_id
-                or gap_res.provider_id not in (None, local_result.provider_id)
+            if not _valid_gap_response(
+                gap_res, local_result.provider_id, gap_resolution.provider_id, required
             ):
                 log.warning(
                     "datahub_local_gap_patch_incomplete",
@@ -1303,10 +1325,22 @@ class DataHub:
             metadata=merged_meta,
         )
 
-    async def _execute_business(self, sid, call_id, query, initial, *, system_scope=False):
+    async def _execute_business(
+        self,
+        sid,
+        call_id,
+        query,
+        initial,
+        *,
+        system_scope=False,
+        parent_deadline=None,
+        gap_dates: frozenset[str] | None = None,
+    ):
         """Reauthorize each attempt; explicit fixed-source requests stay fixed."""
 
-        deadline = self.query_deadlines.get((sid, call_id), time.monotonic() + TOTAL_DEADLINE)
+        deadline = parent_deadline
+        if deadline is None:
+            deadline = self.query_deadlines.get((sid, call_id), time.monotonic() + TOTAL_DEADLINE)
         planning = self._can_plan_wind_gaps(query)
         planning_rejections = {}
         wind_plan = None
@@ -1443,6 +1477,93 @@ class DataHub:
                 self.source_configuration_digest(resolution.provider_id),
             )
 
+        def finalize_authorization(resolution, before, using_wind_plan):
+            if self.source_configuration_digest(resolution.provider_id) != before:
+                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
+            self._authorize_query(
+                sid,
+                query.model_copy(
+                    update={"source": resolution.provider_id, "allow_fallback": False}
+                ),
+                defer_workload_limit=using_wind_plan,
+                system_scope=system_scope,
+            )
+            self._check_execution_budget(deadline)
+
+        async def fetch_upstream(
+            resolution, request, configuration, *, business_query=None, defer_limit=False
+        ):
+            if (
+                query.capability == "external_data"
+                and query.parameters.get("dataset", "catalog") == "catalog"
+            ):
+                result = await self._fetch_with_execution_health(
+                    sid, request, configuration, business_query=business_query
+                )
+                if business_query is not None:
+                    finalize_authorization(resolution, configuration, defer_limit)
+                return result
+            key = health_key(resolution)
+            if key[2] != configuration:
+                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
+            self._check_execution_budget(deadline)
+            epoch = self.runtime_health.begin(key)
+            accepted = False
+            code = None
+            try:
+                result = await self._fetch_with_execution_health(
+                    sid, request, configuration, business_query=business_query, deadline=deadline
+                )
+                code = failure_code(result)
+                if business_query is None:
+                    self._authorize_query(sid, request, system_scope=system_scope)
+                else:
+                    self._authorize_query(
+                        sid,
+                        business_query,
+                        defer_workload_limit=defer_limit,
+                        system_scope=system_scope,
+                    )
+                eligible = (
+                    result.status in {"complete", "snapshot"}
+                    and bool(result.rows)
+                    and not result.missing
+                    and code is None
+                    and self.source_configuration_digest(resolution.provider_id) == configuration
+                )
+                if business_query is not None:
+                    finalize_authorization(resolution, configuration, defer_limit)
+                else:
+                    self._check_execution_budget(deadline)
+                if gap_dates is not None:
+                    if code is not None:
+                        raise providers.ProviderError(code)
+                    required = gap_dates
+                    if business_query is None:
+                        # A warehouse plan can split one local gap into smaller requests.
+                        start = request.parameters["start_date"]
+                        end = request.parameters["end_date"]
+                        required = frozenset(day for day in gap_dates if start <= day <= end)
+                    if not _valid_gap_response(
+                        result, query.source, resolution.provider_id, required
+                    ):
+                        log.warning("datahub_gap_response_rejected", source=resolution.provider_id)
+                        raise providers.ProviderError("datahub_gap_response_invalid")
+                accepted = eligible
+                return result
+            except providers.ProviderError as exc:
+                code = str(exc)
+                raise
+            except TimeoutError:
+                code = "provider_timeout"
+                raise
+            except asyncio.CancelledError:
+                if time.monotonic() >= deadline:
+                    code = "deadline"
+                raise
+            finally:
+                self.runtime_health.record(key, accepted=accepted, code=code, epoch=epoch)
+
         async def fetch(resolution):
             self.execution_sources.setdefault((sid, call_id), set()).add(resolution.provider_id)
             before = self.source_configuration_digest(resolution.provider_id)
@@ -1508,7 +1629,7 @@ class DataHub:
                                 "取数期间来源授权已变化", "data_source_authorization_changed", 409
                             )
                         self._authorize_query(sid, gap_query, system_scope=system_scope)
-                        result = await self._fetch_with_execution_health(sid, gap_query, before)
+                        result = await fetch_upstream(resolution, gap_query, before)
                         if result.status not in {"complete", "snapshot"}:
                             if result.status == "empty":
                                 result.status = "partial"
@@ -1567,24 +1688,17 @@ class DataHub:
                         query.model_copy(update={"source": "wind", "allow_fallback": False}),
                         system_scope=system_scope,
                     )
-                result = await self._fetch_with_execution_health(
-                    sid,
+                result = await fetch_upstream(
+                    resolution,
                     resolution.query,
                     before,
+                    defer_limit=using_wind_plan,
                     business_query=query.model_copy(
                         update={"source": resolution.provider_id, "allow_fallback": False}
                     ),
                 )
-            if self.source_configuration_digest(resolution.provider_id) != before:
-                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
-            self._authorize_query(
-                sid,
-                query.model_copy(
-                    update={"source": resolution.provider_id, "allow_fallback": False}
-                ),
-                defer_workload_limit=using_wind_plan,
-                system_scope=system_scope,
-            )
+            else:
+                finalize_authorization(resolution, before, using_wind_plan)
             result.metadata = {**result.metadata, "execution_authorization_digest": before}
             if planned is not None:
                 result.metadata["plan"] = {
@@ -1596,11 +1710,6 @@ class DataHub:
                     ],
                     "fetch_range_count": len(planned),
                 }
-            self.runtime_health.record(
-                health_key(resolution),
-                accepted=result.status in {"complete", "snapshot", "empty"},
-                code=failure_code(result),
-            )
             return result
 
         remaining = min(TOTAL_DEADLINE, deadline - time.monotonic())
