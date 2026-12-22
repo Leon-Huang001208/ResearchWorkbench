@@ -79,7 +79,13 @@ def automation_events(
 
 @router.post("/automations/events/{event_id}/{subscriber}/retry", status_code=202)
 def retry_subscription(
-    event_id: str, subscriber: Subscriber, body: RetrySubscription, request: Request
+    event_id: str,
+    subscriber: Annotated[
+        Subscriber,
+        Path(description="本次重试的事件订阅方（archive 归档、analysis 分析、notify 通知）"),
+    ],
+    body: RetrySubscription,
+    request: Request,
 ):
     """须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
 

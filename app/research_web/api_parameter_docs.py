@@ -86,7 +86,6 @@ DEFAULTS: dict[str, str] = {
     "path:source_session_id": "来源研究会话 ID",
     "path:story_id": "AI 资讯故事 ID",
     "path:study_id": "事件研究 ID",
-    "path:subscriber": "本次重试的事件订阅方（archive 归档、analysis 分析、notify 通知）",
     "path:tool_name": "统一 DataHub 业务工具名称",
     "path:track_id": "发现跟踪任务 ID",
     "path:verification_id": "本机集成验证 ID",
