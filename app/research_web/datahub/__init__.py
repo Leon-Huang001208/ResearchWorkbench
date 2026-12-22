@@ -884,14 +884,14 @@ class DataHub:
                     if source != provider:
                         self._authorize_query(
                             sid,
-                            self._local_authorization_query(query, source, meta),
+                            DataHub._local_authorization_query(query, source, meta),
                             provider=source,
                             cached=True,
                             authorization_fingerprint=digests.get(source),
                             storage_read=True,
                             system_scope=system_scope,
                         )
-            checked = self._local_authorization_query(query, provider, meta).model_copy(
+            checked = DataHub._local_authorization_query(query, provider, meta).model_copy(
                 update={"source": provider, "allow_fallback": False}
             )
             if authorization_fingerprint != self.source_configuration_digest(provider):
@@ -1119,7 +1119,7 @@ class DataHub:
                 try:
                     resolutions[source] = self._authorize_query(
                         sid,
-                        self._local_authorization_query(query, source, meta).model_copy(
+                        DataHub._local_authorization_query(query, source, meta).model_copy(
                             update={"source": source, "allow_fallback": False}
                         ),
                         storage_read=True,
