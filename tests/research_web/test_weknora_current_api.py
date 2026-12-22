@@ -312,6 +312,14 @@ def intake_api(api, tmp_path):
             headers=headers,
         )
 
+    def parse(ref, **options):
+        return client.post(
+            "/api/research/knowledge/sync/scan",
+            json={"mode": "parse", **ref, **options},
+            headers=headers,
+        )
+
+    request.parse = parse
     return request, sync, inbox, upstream, native
 
 
@@ -429,3 +437,126 @@ def test_l0_existing_duplicate_is_independent_of_request_order(intake_api):
         result = request(paths, "inventory").json()
         assert result["duplicate_count"] == 2
         assert [item["duplicate_of"] for item in result["items"]] == ["a.md", "a.md"]
+
+
+def _registered_text(request, path, raw):
+    path.write_bytes(raw)
+    registration = request([path.name]).json()
+    item = registration["items"][0]
+    return {
+        "source_id": registration["source_id"],
+        **{key: item[key] for key in ("path", "version", "sha256")},
+    }
+
+
+def test_local_passages_exact_markdown_and_reference(intake_api):
+    request, sync, inbox, upstream, native = intake_api
+    text = "# 产能\r\n一季度\r\n二季度\r\n\r\n```md\r\n# 示例\r\n```\r\n## 修订\r\n待核"
+    ref = _registered_text(request, inbox / "note.md", text.encode("utf-8-sig"))
+    result = request.parse(ref).json()
+    assert result["level"] == "L1" and not result["historical_eligible"]
+    items = result["items"]
+    assert [item["kind"] for item in items] == [
+        "heading",
+        "paragraph",
+        "code",
+        "heading",
+        "paragraph",
+    ]
+    assert items[-1]["section"] == ["产能", "修订"]
+    assert (items[1]["line_start"], items[1]["line_end"]) == (2, 3)
+    assert all(text[x["start"] : x["end"]] == x["text"] for x in items)
+    assert request.parse(ref, offset=items[-1]["start"]).json()["items"] == items[-1:]
+    assert len(sync.history()) == 1 and all(x == "identity" for x in upstream.calls)
+    assert not any(x[0] == "session.prompt" for x in native.calls)
+
+
+def test_local_passages_pagination(intake_api):
+    request, _, inbox, _, _ = intake_api
+    text = "甲" * 4095 + "\r\n# 保留原文"
+    ref = _registered_text(request, inbox / "note.txt", text.encode())
+    first = request.parse(ref, limit=1).json()
+    second = request.parse(ref, offset=first["next_offset"]).json()
+    tail = second["items"][0]
+    assert first["items"][0]["text"] + tail["text"] == text
+    assert tail["line_start"] == 1 and tail["line_end"] == 2 and not tail["section"]
+    assert second["next_offset"] is None
+    assert request.parse(ref, offset=3).status_code == 422
+    ref = _registered_text(request, inbox / "gap.txt", b"\nfirst\n\nsecond")
+    first = request.parse(ref, limit=1).json()
+    assert first["next_offset"] == 8
+    assert request.parse(ref, offset=7).status_code == 422
+    assert request.parse(ref, offset=8).json()["items"][0]["text"] == "second"
+
+
+def test_local_passages_reject_changed_or_revoked(intake_api, monkeypatch):
+    request, sync, inbox, upstream, _ = intake_api
+    path = inbox / "note.md"
+    ref = _registered_text(request, path, b"private text")
+    assert request.parse(ref, source_id="0" * 64).status_code == 403
+    assert request.parse(ref, version=2).status_code == 409
+    path.write_bytes(b"changed")
+    assert request.parse(ref).status_code == 409
+    path.write_bytes(b"private text")
+    grants = iter([[{"id": "kb1"}], []])
+
+    async def bases():
+        return next(grants)
+
+    monkeypatch.setattr(upstream, "knowledge_bases", bases)
+    response = request.parse(ref)
+    assert response.status_code == 403 and "private text" not in response.text
+    assert len(sync.history()) == 1
+
+
+def test_local_passages_review_invalid_inputs(intake_api):
+    request, _, inbox, _, _ = intake_api
+    valid = _registered_text(request, inbox / "tabs.txt", b"one\ttwo\r\nthree")
+    assert request.parse(valid).json()["items"][0]["text"] == "one\ttwo\r\nthree"
+    for name, raw in [
+        ("binary.txt", b"\x00abc"),
+        ("control.txt", b"\x01\x02\x03\x04"),
+        ("del.md", b"before\x7fafter"),
+        ("c1.md", "mixed\u009btext".encode()),
+        ("legacy.md", b"\xff"),
+        ("other.pdf", b"pdf"),
+    ]:
+        ref = _registered_text(request, inbox / name, raw)
+        assert request.parse(ref).status_code == 422
+    ref = _registered_text(request, inbox / "draft.md", b"~~~\n# open")
+    assert request.parse(ref).json()["items"][0]["review_required"]
+
+
+def test_local_passages_replacement_during_final_check(intake_api, monkeypatch):
+    request, sync, inbox, upstream, _ = intake_api
+    path = inbox / "reading.txt"
+    ref = _registered_text(request, path, b"private before")
+    calls = 0
+
+    async def bases():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            path.write_bytes(b"new revision")
+        return [{"id": "kb1"}]
+
+    monkeypatch.setattr(upstream, "knowledge_bases", bases)
+    response = request.parse(ref)
+    assert response.status_code == 409 and "private before" not in response.text
+    assert path.read_bytes() == b"new revision" and len(sync.history()) == 1
+
+
+def test_local_passages_reject_alias_and_withdrawn_reference(intake_api):
+    request, sync, inbox, _, _ = intake_api
+    path = inbox / "registered.txt"
+    ref = _registered_text(request, path, b"original excerpt")
+    original = path.rename(inbox.parent / "outside.txt")
+    path.symlink_to(original)
+    denied = request.parse(ref)
+    assert denied.status_code == 400 and "original excerpt" not in denied.text
+    path.unlink()
+    original.rename(path)
+    sync.store.observe({}, present=set())
+    assert sync.history(path.name)[0]["tombstone"]
+    withdrawn = request.parse(ref)
+    assert withdrawn.status_code == 409 and "original excerpt" not in withdrawn.text
