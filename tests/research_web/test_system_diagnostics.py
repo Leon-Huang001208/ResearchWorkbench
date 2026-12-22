@@ -1,13 +1,18 @@
 """Offline gateway and system projection checks."""
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker, _DeviceBridgeState
+from app.research_web.multiuser.data_bridge import (
+    LocalDataBridgeBroker,
+    _DeviceBridgeState,
+    _PendingJob,
+)
 from app.research_web.multiuser.system_routes import router
 from app.research_web.system_diagnostics import diagnose
 
@@ -144,13 +149,14 @@ def test_private_fields_and_malformed_data_never_echo():
     assert report["facts"]["service.web"] == "unknown"
 
 
-def test_gateway_scope_and_redaction():
+def test_gateway_scope_and_redaction(monkeypatch):
     app = FastAPI()
     broker = LocalDataBridgeBroker()
     state = broker._state_unlocked("current")
     stale = _DeviceBridgeState(client_id="private-name", connected=True, last_seen_monotonic=-1000)
-    marker = object()
-    stale.queue.append(marker)
+    prune = Mock(side_effect=AssertionError("must not prune"))
+    monkeypatch.setattr(broker, "_prune_expired_unlocked", prune)
+    state.active_personal_client_id = stale.client_id
     state.devices[stale.client_id] = stale
     app.state.data_bridge = broker
     snapshot = AsyncMock(return_value={"environment": "testing"})
@@ -163,7 +169,10 @@ def test_gateway_scope_and_redaction():
         request.state.user = SimpleNamespace(id="current", role=role) if role else None
         return await call_next(request)
 
-    with TestClient(app) as client:
+    with asyncio.Runner() as runner, TestClient(app) as client:
+        job = _PendingJob("pending", {"capability": "fixture"}, runner.get_loop().create_future())
+        stale.queue.append(job)
+        before = vars(stale).copy()
         assert client.get(URL).status_code == 401
         assert client.get(URL, headers={"x-test-role": "member"}).status_code == 403
         assert (
@@ -175,9 +184,17 @@ def test_gateway_scope_and_redaction():
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         assert "private-name" not in response.text
         assert response.json()["devices"][0]["state"] == "offline"
-        assert stale.connected and list(stale.queue) == [marker]
+        repeat = client.get(URL, headers={"x-test-role": "admin"})
+        assert repeat.json() == response.json()
+        prune.assert_not_called()
+        assert vars(stale) == before and state.devices[stale.client_id] is stale
+        assert state.active_personal_client_id == stale.client_id
+        assert list(stale.queue) == [job] and not stale.in_flight
+        assert (
+            not job.future.done() and not job.confirmed and job.query == {"capability": "fixture"}
+        )
         assert set(broker._users) == {"current"}
-        snapshot.assert_awaited_once_with("current")
+        assert snapshot.await_args_list == [call("current"), call("current")]
         snapshot.side_effect = OSError("private-name")
         error = client.get(URL, headers={"x-test-role": "admin"})
         assert error.status_code == 503 and error.json() == {"code": "diagnostics_unavailable"}
