@@ -8980,10 +8980,13 @@ Imports:
 - `re`
 - `statistics`
 - `store`
+- `zoneinfo`
 
 Functions:
 - `prioritized_tools`
   - Order discovery only. Never expand the Host authorization or allowlist.
+- `_equity_research`
+  - Prepare bounded equity evidence before parallel topic searches compete for it.
 - `_application_research`
 - `_asset`
 - `resolved_asset`
@@ -15245,13 +15248,16 @@ Imports:
 
 Classes:
 - `TurnTools`
-  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, record_source, observation_sources, _supplement, _report_preview, _read_one, query, frozen_dataset, frozen_discovery, sources, read, report
+  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, _call, record_source, observation_sources, _supplement, _report_preview, _read_one, query, frozen_dataset, frozen_discovery, sources, read, report
 
 Functions:
 - `_tool`
 - `_source`
 - `_desk_document_sources`
   - Bind each displayed publication to its zero-based row in one owned snapshot.
+- `_market_window`
+  - Only completed observations, never intraday, total return or interpolated prices.
+- `_directory_matches`
 
 
 ## `app/research_web/quant_audit/__init__.py`

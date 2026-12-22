@@ -33,7 +33,7 @@ export function localQuery(question) {
   if(cn && /技术面|走势|K线|均线|行情回顾/.test(q)){
     const day=d=>new Date(d+8*3600000).toISOString().slice(0,10);
     const today=Date.now();
-    return ['get_stock_kline',{asset:cn,start_date:day(today-90*86400000),end_date:day(today)}];
+    return ['get_stock_kline',{asset:cn,start_date:day(today-90*86400000),end_date:day(today-86400000)}];
   }
   if(cn && /股价|行情|报价|现价/.test(q))return ['get_stock_quote',{assets:[cn]}];
   const keyword = q.replace(/最新|最近|查一下|公告|新闻|快讯|研报|资讯|[？?。，]/g, '').trim();
@@ -191,7 +191,11 @@ export function projectDesk(detail,tools,feedback) {
       addSources(a.sources);
       const entry=turn.steps.find(x=>x.callId===a.tool_call_id);
       if(entry)Object.assign(entry,{endSeq:e.seq,status:a.ok?'completed':'failed',ms:a.ms,detail:a.summary,
-        sourceIds:list(a.source_ids),reason:a.ok?'':({desk_asset_ambiguous:'名称无法匹配',data_row_too_large:'单条数据过大',data_empty:'无匹配记录',timeout:'超时',data_source_unavailable:'来源不可用',data_capability_unavailable:'暂不可用',data_pit_unavailable:'无该时点数据',qa_tool_rejected:'参数不匹配'})[a.code] || '缺少可用结果'});
+        sourceIds:list(a.source_ids),reason:a.ok?'':({desk_asset_ambiguous:'名称无法匹配',data_row_too_large:'单条数据过大',data_empty:'无匹配记录',
+          timeout:'超时',deadline:'超时',provider_timeout:'超时',data_query_deadline:'超时',
+          provider_busy:'数据源繁忙',vendor_busy:'数据源繁忙',datahub_busy:'数据源繁忙',vendor_unreachable:'数据源连接失败',
+          data_source_unavailable:'来源不可用',data_capability_unavailable:'暂不可用',data_pit_unavailable:'无该时点数据',
+          qa_tool_budget_exhausted:'本轮调用已达上限',qa_tool_rejected:'参数不匹配'})[a.code] || '缺少可用结果'});
     }
     if(e.event==='answer_source')addSources(value);
     if(e.event==='update')switch(a.id){

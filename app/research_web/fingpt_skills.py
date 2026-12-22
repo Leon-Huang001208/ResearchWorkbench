@@ -4,8 +4,9 @@ import asyncio
 import json
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from statistics import mean, stdev
+from zoneinfo import ZoneInfo
 
 from core.observability import get_logger
 
@@ -54,6 +55,104 @@ _APPLICATIONS = {
     "688111.SH": "金山办公", "002230.SZ": "科大讯飞", "300624.SZ": "万兴科技",
     "300418.SZ": "昆仑万维", "002362.SZ": "汉王科技", "300058.SZ": "蓝色光标",
 }
+
+# Coverage universe for an unqualified sector question, not index constituents.
+_ROBOTICS = {
+    "300124.SZ": "汇川技术", "002747.SZ": "埃斯顿", "300024.SZ": "机器人",
+    "688017.SH": "绿的谐波", "002472.SZ": "双环传动", "002527.SZ": "新时达",
+}
+
+
+async def _equity_research(turn, request, event):
+    """Prepare bounded equity evidence before parallel topic searches compete for it."""
+    text = request["question"].strip()
+    allowed = turn.query_names
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    if (turn.attachments or turn.automation or turn.report_allowed or turn.receipt.get("desk_skill")
+            or "get_stock_financials" not in allowed
+            or (turn.contract and turn.contract.get("as_of") != today.isoformat())
+            or re.search(r"海外|美国|美股|港股|全球|仅|只看|只分析|不要|不查|附件|不涉及|不需要|不含|不谈|不看|非A股|什么是|ETF|指数|基金|上文|以上|继续|结合前|上一|对比之前", text, re.I)):
+        return None
+    found = re.findall(r"(?<![\w.])((?:6\d{5}|(?:00|30)\d{4})(?:\.(?:SH|SZ))?)(?![A-Za-z0-9.])",
+                       re.sub(r"[\u4e00-\u9fff]", " ", text), re.I)
+    codes = list(dict.fromkeys(_asset(c) for c in found))
+    if len(codes) > 6 or len(found) != len(re.findall(r"\d{6}", text)) or any(
+        c != _asset(c[:6]) for c in codes
+    ):
+        return None
+    sector = (not codes and bool(re.search(r"机器人", text)) and
+              bool(re.search(r"板块|行情|行业|产业|赛道|主线|持续|前景|展望|人形|趋势|机会", text))
+              and not re.search(r"这只股|这家公司|机器人股份|沈阳新松", text))
+    if sector:
+        codes = list(_ROBOTICS)
+    elif not codes and "search_assets" in allowed and event is not None:
+        # Never send the complete question to a company directory. Only use a
+        # single short name and require an exact, unambiguous market identity.
+        cleaned = re.sub(r"^(?:(?:请|麻烦)(?:你)?|(?:帮我|给我))?\s*", "", text)
+        action = re.match(r"^(?:深度研究|研究一下|研究|分析一下|分析|查一下|查查|看看|评价一下|解读)\s*", cleaned)
+        if action:
+            cleaned = cleaned[action.end():]
+        stock_intent = bool(action) or bool(re.search(
+            r"估值|贵不贵|贵吗|股价|行情|财报|业绩|市盈率|市净率|基本面|个股|走势|K线|技术面|研报|公告|"
+            r"盈利预测|一致预期|评级|投资价值|能不能买|值得买|值得投资|资金流|融资融券|两融|怎么样|如何|\bPE\b|\bPB\b",
+            cleaned, re.I))
+        if not stock_intent:
+            return None
+        name = re.split(r"(?:的|最近|现在|目前|这只|这家|估值|股价|财报|业绩|盈利|营收|市盈率|市净率|基本面|怎么样|如何|前景|走势|行情|值得|还能|能否|贵吗|风险|研报|公告|股票|分析|[？?，。 ])", cleaned)[0]
+        if (not re.fullmatch(r"[\u4e00-\u9fff]{2,8}[AB]?", name) or name == "机器人"
+                or re.search(r"指数|宏观|基金|行业|板块|债券|策略|市场|经济|组合|数据|政策|黄金|利率|公司|产业|前景|展望|趋势|发展|研究|分析|离线|报告|这|上次|上面|你|我", name)):
+            return None
+        try:
+            resolved = await resolve_symbols(turn, {"code": name}, event)
+        except StoreError:
+            return None
+        codes = [resolved["code"]]
+    if not codes or any(not re.fullmatch(r"(?:6\d{5}\.SH|(?:00|30)\d{4}\.SZ)", c) for c in codes):
+        return None
+    plan = []
+
+    def add(tool, **args):
+        if tool in allowed:
+            plan.append({"name": tool, "arguments": args})
+
+    add("get_stock_quote", assets=codes, fields=["price", "change_pct", "pe_ttm", "pb"])
+    for code in codes:
+        add("get_stock_financials", asset=code, dataset="financial_highlights")
+    for code in codes:
+        add("get_stock_kline", asset=code, view="tencent_qfq_recent")
+    if sector:
+        for fund in ("562500", "510300"):
+            add("get_fund_detail", code=fund, dataset="nav", limit=100,
+                start_date=str(today-timedelta(days=125)), end_date=str(today-timedelta(days=1)))
+        add("search_research_reports", query="机器人", limit=6)
+        add("get_financial_news", query="机器人", limit=6)
+    elif len(codes) == 1:
+        add("get_stock_profile", asset=codes[0])
+        add("search_announcements", asset=codes[0], limit=4)
+        add("get_financial_news", asset=codes[0], limit=4)
+        if re.search(r"资金流|融资融券|两融", text):
+            add("get_stock_flow_margin", asset=codes[0],
+                dataset="margin_trading" if re.search("融资融券|两融", text) else "fund_flow")
+        if re.search(r"盈利预测|一致预期|评级", text):
+            add("get_stock_consensus", asset=codes[0])
+    for code in codes[:2]:
+        add("search_research_reports", asset=code, limit=3)
+    request["history"] = []
+    log.info("fingpt_equity_research", sector=sector, companies=len(codes), steps=len(plan))
+    return {
+        "id": "equity-research", "name": "机器人行业与公司对照" if sector else "个股研究",
+        "plan": plan,
+        "instructions": (
+            ("机器人板块研究样本为" + "、".join(f"{v} {k}" for k, v in _ROBOTICS.items()) +
+             "。样本不代表全部成分股。562500 与 510300 分别为机器人和沪深300 ETF 代理，"
+             "单位净值未复权，不是指数涨跌或总回报。只有起止日期一致时才能比较相对强弱。"
+             "分短期交易和中期业绩回答持续性，列出延续、走弱的条件，不能用成交额推断净资金流。"
+             if sector else "只研究本题证券 " + "、".join(codes) + "。") +
+            "先回答问题，逐家公司按相同报告期对照营收、利润、同比和估值，区分累计与单季、公司整体与细分业务。"
+            "报价列时间，前复权日线以最后已完成的交易日为准。change_pct_N 为最近 N 个观察间隔的百分比变化，"
+            "from_N 为起日。研报只有标题时不引用正文，注明预测和实际业绩的区别。缺少证据的字段不推算。"
+        ),
+    }
 
 
 def _application_research(turn, request):
@@ -230,17 +329,29 @@ def portfolio_metrics(values, periods=252):
 def normalize_inputs(name, inputs, contract=None):
     """Translate only unambiguous business identities, never provider permissions."""
     values=dict(inputs)
-    until=date.fromisoformat((contract or {}).get("as_of") or date.today().isoformat())
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    until=date.fromisoformat((contract or {}).get("as_of") or today.isoformat())
+    if name == "get_stock_quote" and values.get("asset") and not {"assets", "windcode"} & values.keys():
+        values["assets"] = [values.pop("asset")]
     if name.startswith("get_stock_") or name=="search_announcements":
         if values.get("asset"):
             values["asset"]=_asset(values["asset"])
         if isinstance(values.get("assets"),list):
             values["assets"]=[_asset(x) for x in values["assets"]]
-    if name in {"get_economic_series","get_stock_kline","get_index_kline"} and (
-        values.get("view","history")=="history" and not values.get("beginDate")
+    if name in {"get_economic_series","get_stock_kline","get_index_kline","get_stock_flow_margin"} and (
+        values.get("view","history")=="history" and not values.get("beginDate") and not values.get("count")
     ):
-        values.setdefault("end_date",str(until))
-        values.setdefault("start_date",str(until-timedelta(days=365 if name=="get_economic_series" else 90)))
+        stock = name in {"get_stock_kline", "get_stock_flow_margin"}
+        own_day = stock and re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", values.get("asset") or "")
+        end = until - timedelta(days=1) if own_day and until == today else until
+        values.setdefault("end_date", str(end))
+        if (own_day and name == "get_stock_kline" and values["end_date"] == str(today)
+                and until == today and not values.get("start_date") == str(today)):
+            values["end_date"] = str(end)
+        days = {"get_economic_series": 365, "get_stock_flow_margin": 29}.get(name, 90)
+        if not values.get("begin_date"):
+            anchor = date.fromisoformat(str(values["end_date"])) if stock else until
+            values.setdefault("start_date", str(anchor - timedelta(days=days)))
     if name=="get_stock_financials" and re.fullmatch(r"\d{6}\.(SH|SZ)",values.get("asset") or ""):
         if values.get("dataset","summary")=="summary" and not values.get("statements"):
             values["dataset"]="financial_highlights"
@@ -383,9 +494,9 @@ async def configure_desk(turn, request, event):
         raise StoreError("当前技能目录不可用，请检查 DataHub 中的 AlphaDesk 服务", "desk_skill_unavailable", 409)
     chosen, args = select_skill(items,request["question"],selection)
     if not chosen:
-        prepared = _application_research(turn, request)
+        prepared = _application_research(turn, request) or await _equity_research(turn, request, event)
         if prepared:
-            if request["mode"] == "quick" or re.search(r"主线|公司|测算|财报|验证", request["question"]):
+            if prepared["id"] == "equity-research" or request["mode"] == "quick" or re.search(r"主线|公司|测算|财报|验证", request["question"]):
                 request["recipe"] = prepared
             else:
                 # Deep/Agent planning chooses its own tasks. Give it the same sample universe.

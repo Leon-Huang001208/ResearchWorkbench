@@ -681,6 +681,136 @@ async def test_application_outlook_and_recheck_cover_companies_without_topic_lea
 
 
 @pytest.mark.asyncio
+async def test_equity_recipe_reserves_companies_before_topic_expansion(tmp_path):
+    from app.research_web.datahub import DataHub
+    from app.research_web.datahub.task_contracts import business_query
+    from app.research_web.fingpt_skills import configure_desk
+    from app.research_web.qa_tools import TurnTools
+    from app.research_web.store import Store
+
+    store = Store(tmp_path)
+    row = store.create("fingpt", "研究")
+    row["source_scope"] = ["datahub"]
+    hub = DataHub(store)
+    service = SimpleNamespace(store=store, datahub=hub)
+
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+
+    async def plan(question, scope=(), as_of=today):
+        receipt = {"delivery": {"task_id": "stocks", "required_formats": []},
+                   "research_contract": {"as_of": str(as_of)},
+                   "desk_question": question, "qa_tool_scope": list(scope)}
+        req = {"question": question, "mode": "agent", "history": [{"role": "user", "content": "AI应用前景如何"}]}
+        await configure_desk(TurnTools(service, row["id"], receipt, []), req, None)
+        steps = req.get("recipe", {}).get("plan", [])
+        if steps:
+            assert not req["history"]
+        for i, step in enumerate(steps):
+            business_query(step["name"], {**step["arguments"], "request_id": f"stock-{i}"})
+        return [(s["name"], s["arguments"]) for s in steps]
+
+    try:
+        for q in ("机器人行情能持续多久", "机器人前景如何"):
+            steps = await plan(q)
+            codes = {p["asset"] for n, p in steps if n == "get_stock_financials"}
+            assert len(codes) >= 6 and {"300124.SZ", "002747.SZ", "688017.SH"} <= codes
+            assert set(next(p["assets"] for n, p in steps if n == "get_stock_quote")) == codes
+            assert {p["asset"] for n, p in steps if n == "get_stock_kline"} == codes
+            assert {p["code"] for n, p in steps if n == "get_fund_detail" and p["dataset"] == "nav"} == {"562500", "510300"}
+            assert any(n == "search_research_reports" for n, _ in steps)
+        steps = await plan("300308.SZ 现在估值贵吗")
+        assert [p["asset"] for n, p in steps if n == "get_stock_financials"] == ["300308.SZ"]
+        assert not await plan("只看美股机器人行业前景")
+        assert not await plan("机器人行情能持续多久", ["get_economic_series"])
+        macro = await plan("写一个明年的宏观展望")
+        assert macro and all(name == "get_economic_series" for name, _ in macro)
+        assert not await plan("离线分析第2轮")
+        assert not await plan("机器人行情能持续多久", as_of=today - timedelta(days=1))
+        assert not await plan("机器人ETF 562500 净值")
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_desk_equity_lookup_is_exact_scoped_and_deduplicated():
+    from app.research_web.fingpt_skills import configure_desk
+    from app.research_web.qa_tools import MAX_TOOL_CALLS, TurnTools
+
+    calls = []
+    async def vendor(sid, rid, q, **kwargs):
+        calls.append(q.source)
+        await asyncio.sleep(0)
+        if q.source != "ext_alphadesk" or q.parameters["dataset"] != "desk_industry_graph":
+            raise StoreError("暂不可用", "data_capability_unavailable", 409)
+        return {"dataset_id": "lookup", "manifest_sha256": "a"*64, "name": "目录",
+                "retrieved_at": "2025-01-02T10:00:00Z",
+                "provider": q.source, "row_count": 3, "status": "snapshot", "data_success": True}
+
+    async def empty(*args):
+        return {"data_success": False}
+
+    rows = [{"n": "其他", "sym": "SZSE:300001", "code": "300001"},
+            {"n": "埃斯顿", "sym": "SSE:002747", "code": "002747"},
+            {"n": "埃斯顿", "sym": "SZSE:002747", "code": "002747"}]
+    service = SimpleNamespace(store=SimpleNamespace(session=lambda _: {"source_scope": ["datahub"]}, save=lambda: None),
+                              datahub=SimpleNamespace(query=vendor, query_system=empty,
+                                                      rows=lambda *a, **kw: {"items": rows, "total": len(rows)}))
+    receipt = {"delivery": {"task_id": "lookup", "required_formats": []}, "desk_question": "分析一下埃斯顿"}
+    turn = TurnTools(service, "session", receipt, [])
+    lookup = {"name": "search_assets", "arguments": {"query": "埃斯顿", "market": "CN", "limit": 8}}
+    answers = await asyncio.gather(*(turn.call(lookup, None) for _ in range(3)))
+    for result in answers:
+        assert [r["asset"] for r in result["data"].get("items", [])] == ["002747.SZ"]
+    assert len(calls) == turn.calls == 2
+
+    async def event(*a):
+        pass
+    request = {"question": receipt["desk_question"], "mode": "quick"}
+    await configure_desk(turn, request, event)
+    assert any(p["arguments"].get("asset") == "002747.SZ" for p in request["recipe"]["plan"])
+    restricted = TurnTools(service, "other", {**receipt, "qa_tool_scope": ["search_assets"]}, [])
+    assert not (await restricted.call(lookup, None))["sources"]
+    assert calls.count("ext_alphadesk") == 1
+    restricted.calls = MAX_TOOL_CALLS
+    response = await restricted.call({"name": "search_assets", "arguments": {"query": "汇川技术"}}, None)
+    assert response["errorCode"] == "qa_tool_budget_exhausted"
+    assert restricted.calls == MAX_TOOL_CALLS
+
+
+def test_desk_stock_contracts_and_market_dates():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from app.research_web.datahub.task_contracts import business_query
+
+    yesterday = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=1)
+    for tool in ("get_stock_kline", "get_stock_flow_margin"):
+        args = normalize_inputs(tool, {"asset": "300124"})
+        assert args.get("end_date") == str(yesterday)
+        business_query(tool, {**args, "request_id": "covered"})
+    assert normalize_inputs("get_stock_quote", {"asset": "002747"}) == {"assets": ["002747.SZ"]}
+    assert normalize_inputs("get_stock_kline", {"asset": "300124", "view": "tencent_qfq_recent"}) == {
+        "asset": "300124.SZ", "view": "tencent_qfq_recent"}
+
+
+def test_desk_equity_summaries_use_only_the_requested_series():
+    from datetime import timedelta
+    from app.research_web.qa_tools import _market_window
+
+    days = [str(date(2025, 1, 1) + timedelta(days=i)) for i in range(68)]
+    rows = [{"date": d, "unit_nav": 100+i, "cumulative_nav": 300+i} for i, d in enumerate(days)]
+    result = _market_window(rows[::-1], "562500", "unit_nav", days[-1])
+    assert result["date"] == days[-2] and result["unit_nav"] == 166
+    assert result["change_pct_20"] == round(100*(166/146-1), 2)
+    assert result["from_60"] == days[6]
+    assert _market_window([{"date": days[1], "unit_nav": -1}], "562500", "unit_nav", days[-1]) is None
+    bars = {"sz300124": {"qfqday": [[d, "1", str(100+i)] for i, d in enumerate(days)]}}
+    assert _market_window([{"data": bars}], "300124.SZ", "qfq", days[-1])["close"] == 166
+    assert _market_window([{"data": bars}], "300308.SZ", "qfq", days[-1]) is None
+
+
+@pytest.mark.asyncio
 async def test_empty_news_and_missing_report_source_use_separate_authorized_desk_queries(tmp_path):
     import httpx
 

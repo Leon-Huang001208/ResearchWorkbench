@@ -131,6 +131,17 @@ test('expired terminal returns to new research and retains only unsent text',asy
   assert.equal(ctl.state.error,'');
 });
 
+test('FinGPT separates exhausted calls, invalid input, timeout and busy sources',async()=>{
+  const {projectDesk}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
+  const events=[{event:'question',data:{content:'研究',mode:'agent'}}];
+  for(const code of ['qa_tool_budget_exhausted','qa_tool_rejected','timeout','provider_busy']){
+    events.push({event:'tool_call',data:{tool_call_id:code,tool_name:'get_stock_quote'}},
+      {event:'tool_call_result',data:{tool_call_id:code,ok:false,code}});
+  }
+  const r=projectDesk({qa_events:events.map((e,i)=>({...e,seq:i+1}))},[]);
+  assert.deepEqual(r.messages[0].turn.steps.map(s=>s.reason),['本轮调用已达上限','参数不匹配','超时','数据源繁忙']);
+});
+
 test('S1 and retracted text are isolated per AlphaDesk turn',async()=>{
   const {projectDesk}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
   const events=[];

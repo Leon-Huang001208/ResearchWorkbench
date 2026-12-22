@@ -102,7 +102,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
 
   let toolSequence = 0;
   let businessReads = 0;
-  const application = terminal && recipe?.id === 'application-research';
+  const companyStudy = terminal && ['application-research','equity-research'].includes(recipe?.id);
   let recipeBrief = '';
   let lastTaskId;
   const subSources=new Map();
@@ -226,7 +226,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     }
     const bounded = observations.map(([name, args, data]) => {
       if (data === undefined) return [name, args];
-      if (!application || !data.数据?.items) return [name, args, data];
+      if (!companyStudy || !data.数据?.items) return [name, args, data];
       const items = data.数据.items.map(item => {
         if(name!=='search_research_reports' && name!=='get_financial_news')return item;
         const {title, publisher, org, published_at, coverage, summary, content}=item;
@@ -370,7 +370,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     const names = allResearchTools.map((tool) => tool.function.name);
     const result = await chatStream({
       ...(terminal ? {phase:'planning'} : {}),
-      messages: [system(P.PLAN_SYSTEM(names)+(terminal?'针对具体问题安排子任务，行业前景覆盖细分场景、公司业绩、估值与事件、风险和证伪条件。用户限定范围时遵循原范围。':'')), ...historyTail, input(question + (application ? recipeBrief : frameworkContext))],
+      messages: [system(P.PLAN_SYSTEM(names)+(terminal?'针对具体问题安排子任务，行业前景覆盖细分场景、公司业绩、估值与事件、风险和证伪条件。用户限定范围时遵循原范围。':'')), ...historyTail, input(question + (companyStudy ? recipeBrief : frameworkContext))],
       maxTokens: 2000,
     });
     if(result.unavailable)emit('update',{id:'phase_gap',content:'规划请求中断，按基础任务继续取证。'});
@@ -419,7 +419,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       const previous = isAgent && notes.length ? `\n已完成研究笔记摘要：\n${notes.filter(Boolean).map((note) => clip(note, 600)).join('\n')}` : '';
       const note = await loop([system(P.SUBQ_SYSTEM()), ...historyTail, input(
         `总问题：${question}\n${outline}当前子问题：${sub.question}\n已登记来源：\n${sourceList()}\n建议工具：${sub.tools.join(',') || '自行判断'}${previous}${frameworkContext}`
-      )], { toolSchemas: scopedTools, maxRounds: application && ctx.sources.length >= 6 ? 0 : terminal ? 2 : 3,
+      )], { toolSchemas: scopedTools, maxRounds: companyStudy && ctx.sources.length >= 6 ? 0 : terminal ? 2 : 3,
         maxTokens: terminal ? 3200 : 4000, subId: sub.id });
       emit('update', { id: 'sub_question_source', sub_id: sub.id, content: terminal ? ctx.sources.filter(s=>subSources.get(sub.id)?.has(s.id)) : ctx.sources.slice(before) });
       if (isAgent) emit('update', {

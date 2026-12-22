@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 import re
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -15,7 +15,7 @@ from core.observability import get_logger
 from . import sandbox
 from .datahub import alphadesk_fallback as backup
 from .datahub.contracts import BUSINESS_TOOLS, CAPABILITY_PARAMETERS, BusinessQuery
-from .datahub.providers import ProviderError
+from .datahub.providers import ProviderError, cn_stock_identity, numeric
 from .datahub.task_contracts import TASKS, business_query
 from .qa_acceptance import acceptance_enabled
 from .qa_attachments import read_attachment
@@ -306,6 +306,63 @@ def _desk_document_sources(name, sample, dataset):
     return sources or [base]
 
 
+def _market_window(rows, code, kind, today):
+    """Only completed observations, never intraday, total return or interpolated prices."""
+    if kind == "qfq":
+        key = code[-2:].lower() + code[:6]
+        quotes = rows[0].get("data") if rows else None
+        quotes = quotes.get(key) if isinstance(quotes, dict) else None
+        bars = quotes.get("qfqday") if isinstance(quotes, dict) else None
+        if not isinstance(bars, list):
+            return None
+        pairs = ((bar[0], bar[2]) for bar in bars if isinstance(bar, list) and len(bar) >= 3)
+    else:
+        pairs = ((r.get("date"), r.get("unit_nav")) for r in rows)
+    values = {}
+    for day, raw in pairs:
+        try:
+            if not isinstance(day, str) or day >= today or date.fromisoformat(day).isoformat() != day:
+                continue
+            value = numeric(raw)
+        except (ValueError, ProviderError):
+            continue
+        if value and value > 0:
+            if day in values and value != values[day]:
+                return None
+            values[day] = value
+    if not values:
+        return None
+    days = sorted(values)
+    last = values[days[-1]]
+    item = {"code": code, "date": days[-1], "observations": len(days),
+            "basis": "腾讯前复权日线" if kind == "qfq" else "ETF 单位净值，未复权",
+            "close" if kind == "qfq" else "unit_nav": last}
+    for span in (5, 20, 60):
+        if len(days) > span:
+            first = days[-span-1]
+            item[f"from_{span}"] = first
+            item[f"change_pct_{span}"] = round((last / values[first] - 1) * 100, 2)
+    return item
+
+
+def _directory_matches(rows, term):
+    matches = {}
+    for row in rows:
+        code = row.get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code) or not row.get("n"):
+            continue
+        try:
+            asset = cn_stock_identity(code)
+        except ProviderError:
+            continue
+        symbol = ("SSE:" if asset.endswith(".SH") else "SZSE:") + code
+        if row.get("sym") != symbol or term not in {code, asset, row["n"]}:
+            continue
+        matches[asset] = {"name": row["n"], "asset": asset, "code": code, "asset_type": "stock",
+                          "exchange": asset[-2:], "as_of": row.get("as_of")}
+    return list(matches.values())
+
+
 class TurnTools:
     def __init__(self, service, sid, receipt, attachments):
         self.service, self.sid, self.receipt = service, sid, receipt
@@ -314,6 +371,7 @@ class TurnTools:
         self.attachments = set(attachments)
         self.contract = receipt.get("research_contract")
         self.calls = 0
+        self.desk_reads = {}
         self.backup_calls = set()
         self.backup_slots = asyncio.Semaphore(6)
         self.read_covers = set()
@@ -460,11 +518,36 @@ class TurnTools:
         return [source["id"] for source in context["registered_feed_sources"].values()]
 
     def reserve_call(self):
-        self.calls += 1
-        if self.calls > MAX_TOOL_CALLS:
+        if self.calls >= MAX_TOOL_CALLS:
             raise ValueError("qa_tool_budget_exhausted")
+        self.calls += 1
 
     async def call(self, params, _emit):
+        name, args = params["name"], params["arguments"]
+        if ("desk_question" in self.receipt and name in self.query_names and name in {
+            "search_assets", "get_stock_financials", "get_stock_quote", "get_stock_kline", "get_stock_profile",
+        } and isinstance(args, dict) and not self.automation):
+            raw = args["parameters"] if set(args) == {"parameters"} else args
+            if isinstance(raw, dict) and not raw.get("refresh"):
+                key = json.dumps([name, raw], sort_keys=True)
+                if key not in self.desk_reads:
+                    self.desk_reads[key] = asyncio.create_task(self._call(params))
+                task = self.desk_reads[key]
+                try:
+                    result = await task
+                except BaseException:
+                    if self.desk_reads.get(key) is task:
+                        self.desk_reads.pop(key)
+                    raise
+                if not result.get("sources") and self.desk_reads.get(key) is task:
+                    self.desk_reads.pop(key)
+                return copy.deepcopy(result)
+        return await self._call(params)
+
+    async def _call(self, params):
+        if self.calls >= MAX_TOOL_CALLS and "desk_question" in self.receipt:
+            log.info("fingpt_tool_budget_exhausted", count=self.calls)
+            return {"errorCode": "qa_tool_budget_exhausted"}
         self.reserve_call()
         name, args = params["name"], params["arguments"]
         if not isinstance(args, dict):
@@ -564,8 +647,21 @@ class TurnTools:
                 or self.receipt["delivery"].get("required_formats")):
             return None
         specs = backup.alternatives(name, args, query)
+        if (name == "search_assets" and query.source == "auto" and not query.as_of
+                and not query.required_semantics and query.purpose == "research"
+                and args.get("market", "CN") == "CN" and args.get("asset_type", "stock") == "stock"
+                and set(args) <= {"query", "market", "asset_type", "limit"}
+                and backup.local_research_allowed() and backup.valid_term(args.get("query"))):
+            async with self.backup_slots:
+                directory = await self._read_one(name, args, query, call_id, reason, (
+                    "desk_industry_graph", {"q": args["query"], "limit": 20},
+                ))
+            if directory:
+                return directory
         if reason == "financial_fields_missing":
             specs = [s for s in specs if s[0] == "backup_stock_financials"]
+        if reason == "valuation_fields_missing":
+            specs = [s for s in specs if s[0] == "backup_stock_quote"]
         if not specs:
             return None
         async def read(spec):
@@ -574,7 +670,8 @@ class TurnTools:
 
         answers = await asyncio.gather(*(read(s) for s in specs))
         usable = [a for a in answers if a]
-        if not usable and name == "get_stock_quote" and specs[0][0] == "backup_stock_quote":
+        if (not usable and name == "get_stock_quote" and reason != "valuation_fields_missing"
+                and specs[0][0] == "backup_stock_quote"):
             lookups = [
                 ("tradingview_market", {"tool": "yahoo_price", "params": {"symbol": c.replace(".SH", ".SS")}})
                 for c in specs[0][1]["codes"] if re.fullmatch(r"\d{6}\.(?:SH|SZ)", c)
@@ -637,7 +734,11 @@ class TurnTools:
         positions = []
         if manifest and manifest.get("row_count"):
             rows = self.service.datahub.rows(self.sid, manifest["dataset_id"], limit=20)["items"]
-            if spec[0] == "backup_cn_macro":
+            if name == "search_assets" and spec[0] == "desk_industry_graph":
+                items = _directory_matches(rows, args["query"].strip())
+                if len(items) != 1:
+                    return None
+            elif spec[0] == "backup_cn_macro":
                 offset, items = backup.macro_sample(rows, query.parameters)
             elif spec[0] == "backup_stock_kline" and rows:
                 data = rows[0]["data"]
@@ -683,6 +784,9 @@ class TurnTools:
             title = f"中国{metric} · {items[-1]['date']} 至 {observed}"
         elif spec[0] == "backup_stock_kline":
             observed = bars[-1][0]
+        elif spec[0] == "desk_industry_graph" and name == "search_assets":
+            observed = items[0].get("as_of")
+            title = f"证券目录 · {items[0]['name']} {items[0]['asset']}"
         source = {
             "id": "dataset:" + manifest["dataset_id"], "title": title,
             "provider": f"{provider} · {route}", "as_of": observed, "url": url,
@@ -739,7 +843,11 @@ class TurnTools:
             options["_bypass_local_store"] = True
         manifest = None
         try:
-            async with asyncio.timeout((4 if name == "get_stock_quote" else 12) if desk else None):
+            timeout = 4 if name == "get_stock_quote" else 12
+            if (name == "search_assets" and "query_external_dataset" in self.query_names
+                    and query.source == "auto" and not query.as_of and backup.local_research_allowed()):
+                timeout = 2.5
+            async with asyncio.timeout(timeout if desk else None):
                 manifest = await self.service.datahub.query(self.sid, call_id, query, **options)
             reason = backup.failure_reason(manifest) if desk else None
         except (StoreError, TimeoutError, ProviderError) as exc:
@@ -752,13 +860,28 @@ class TurnTools:
                 return extra
             return {"data": {"status": "unavailable", "code": reason}, "sources": []}
         did = manifest["dataset_id"]
-        rows = self.service.datahub.rows(self.sid, did, limit=20)
+        window = None
+        if desk and name == "get_fund_detail" and args.get("dataset") == "nav":
+            window = "unit_nav"
+        if desk and name == "get_stock_kline" and args.get("view") == "tencent_qfq_recent":
+            window = "qfq"
+        rows = self.service.datahub.rows(self.sid, did, limit=500 if window == "unit_nav" else 20)
+        if window == "unit_nav" and rows["total"] > 500:
+            tail = self.service.datahub.rows(self.sid, did, offset=rows["total"]-500, limit=500)
+            if str(tail["items"][-1].get("date")) > str(rows["items"][0].get("date")):
+                rows = tail
         if desk and name in {"get_stock_kline", "get_index_kline"} and rows["total"] > 20:
             newest = self.service.datahub.rows(self.sid, did, offset=rows["total"]-20, limit=20)
             if str(newest["items"][-1].get("date") or "") > str(rows["items"][0].get("date") or ""):
                 rows = newest
         sample = []
-        for row in rows["items"]:
+        if window:
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            item = _market_window(rows["items"], args.get("code") or args.get("asset"), window, today)
+            if not item:
+                return {"data": {"status": "unavailable", "code": "data_empty"}, "sources": []}
+            sample = [item]
+        for row in ([] if window else rows["items"]):
             if len(json.dumps([*sample, row], ensure_ascii=False).encode()) > 32000:
                 break
             sample.append(row)
@@ -797,6 +920,9 @@ class TurnTools:
         if desk and query.capability == "factor_macro" and query.parameters.get("series") in backup.MACRO:
             metric = backup.MACRO[query.parameters["series"]][0]
             source["title"] = f"中国{metric} · {source['title']}"
+        if window:
+            source["title"] = f"{sample[0]['code']} · {sample[0]['basis']}"
+            source["as_of"] = sample[0]["date"]
         if desk and name == "get_stock_financials" and args.get("dataset") == "financial_highlights":
             source["title"] = f"{args.get('asset')} · 东方财富财务指标"
             source["as_of"] = str(sample[0].get("REPORTDATE") or "")[:10] if sample else None
@@ -829,6 +955,13 @@ class TurnTools:
         self.record_source(source)
         if desk:
             refs = _desk_document_sources(name, sample, source)
+            if (name == "get_stock_quote" and query.source == "auto"
+                    and any(field in args.get("fields", []) and any(r.get(field) is None for r in sample)
+                            for field in ("pe_ttm", "pb"))):
+                extra = await self._supplement(name, args, query, call_id, "valuation_fields_missing")
+                if extra:
+                    refs.extend({**s, "item_offset": len(sample)} for s in extra["sources"])
+                    sample.extend(extra["data"]["items"])
             if (name == "get_stock_financials" and args.get("dataset") == "financial_highlights"
                     and self.receipt.get("company_comparison")):
                 extra = await self._supplement(name, args, query, call_id, "financial_fields_missing")
