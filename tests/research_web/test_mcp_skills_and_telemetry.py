@@ -178,7 +178,9 @@ def test_tool_catalog_includes_priority_ordered_source_bindings_and_last_run():
 
 
 @pytest.mark.asyncio
-async def test_published_catalog_external_discovery(tmp_path):
+async def test_published_catalog_external_discovery(tmp_path, monkeypatch):
+    import json
+
     from fastapi import FastAPI
     from fastapi.responses import JSONResponse
 
@@ -187,6 +189,10 @@ async def test_published_catalog_external_discovery(tmp_path):
     from app.research_web.capabilities.packages import encode_file
     from app.research_web.capabilities.routes import router
     from app.research_web.capabilities.seeds import builtin_initial_status, seed_packages
+    from app.research_web.mcp_facade.config import MATERIAL_BYTES
+    from app.research_web.mcp_facade.harness import HarnessMCP
+    from app.research_web.multiuser.accounts import AccountStore
+    from app.research_web.plugins.service import PluginService
 
     catalog = object.__new__(CapabilityCatalog)
     rows = {}
@@ -213,17 +219,25 @@ async def test_published_catalog_external_discovery(tmp_path):
     }
     text = "全文" * 6500
     active["files"] = [encode_file("references/check.md", text.encode())]
-    revoked = set()
+    plugins = PluginService(tmp_path, catalog)
+    digest = "a" * 64
+    binding = {"id": cid, "version": 2}
+    package = {
+        "state": "enabled",
+        "permissions": [],
+        "review": {"digest": digest, "permissions": []},
+        "bindings": {"skill:test": binding},
+        "draft_bindings": {"skill:test": cid},
+    }
+    plugins.data["versions"][digest] = package
+    monkeypatch.setattr(plugins, "_archive", lambda key: {})
     app = FastAPI()
     app.include_router(router)
     app.state.research = SimpleNamespace(
         capabilities=catalog,
         store=SimpleNamespace(root=tmp_path),
         datahub=SimpleNamespace(catalog=lambda: {"sources": [], "bindings": []}),
-        plugins=SimpleNamespace(
-            manages_capability=lambda key: key == cid,
-            capability_authorized=lambda key: key not in revoked,
-        ),
+        plugins=plugins,
     )
 
     @app.exception_handler(CapabilityError)
@@ -241,6 +255,21 @@ async def test_published_catalog_external_discovery(tmp_path):
         all_skills = await backend.list_skills(account)
         assert len({x["id"] for x in all_skills["skills"]}) == all_skills["total"] > 120
         assert "instructions" not in str(all_skills)
+        harness = HarnessMCP(
+            AccountStore(tmp_path / "accounts"), Pool(), client, origin="http://offline.invalid"
+        )
+        rpc = await harness._dispatch_one(
+            account,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "list_skills", "arguments": {}},
+            },
+        )
+        assert rpc["result"]["structuredContent"] == all_skills
+        assert json.loads(rpc["result"]["content"][0]["text"]) == all_skills
+        assert len(JSONResponse(rpc).body) < MATERIAL_BYTES
         result = await backend.list_skills(account, query="chain:算力链 task:资本开支")
         assert [x["id"] for x in result["skills"]] == [cid]
         assert (await backend.list_skills(account, query="industry:农林牧渔 method:行业周期"))[
@@ -268,12 +297,24 @@ async def test_published_catalog_external_discovery(tmp_path):
         ] == []
         with pytest.raises(ReadError, match="access_denied"):
             await backend.get_skill_guide(_make_record(configured=False), cid)
-        revoked.add(cid)
+        binding["version"] = 1
+        assert plugins.capability_authorized(cid)
+        assert (await backend.list_skills(account, query=cid))["total"] == 0
+        with pytest.raises(ReadError, match="skill_not_found"):
+            await backend.get_skill_guide(account, cid, include_references=True)
+        binding["version"] = 2
+        plugins.data["pending"] = {"action": "disable", "digest": digest}
+        assert not plugins.discovery_authorized(cid, 2)
+        plugins.data["pending"] = None
+        package["bindings"].clear()
+        assert not plugins.discovery_authorized(cid, 2)
+        package["bindings"]["skill:test"] = binding
+        package["state"] = "disabled"
         for state in ("enabled", "disabled"):
             rows[cid]["status"] = state
             assert (await backend.list_skills(account, query=cid))["total"] == 0
             with pytest.raises(ReadError, match="skill_not_found"):
                 await backend.get_skill_guide(account, cid)
-            revoked.clear()
+            package["state"] = "enabled"
         with pytest.raises(ReadError, match="skill_not_found"):
             await backend.get_skill_guide(account, "daily-market-brief")
