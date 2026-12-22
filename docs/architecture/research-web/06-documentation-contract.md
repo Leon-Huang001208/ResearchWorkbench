@@ -1,5 +1,9 @@
 # 图文更新清单契约与门禁
 
+## 项目委托的认证说明
+
+会话分域页与完整手册共用 OpenAPI 快照。更新委托路由后，核对网页账号与 Harness 连接的权限边界，并运行 `test_project_task_authentication_in_api_manual`，确保每项操作只有一条准确的认证说明。运行时仍由网关和后端校验授权。
+
 ## 用户文档与工程材料分层
 
 index.html 是 RWB 文档中心；architecture.html 保留旧阅读页。旧章节和 module-* 锚点通过
