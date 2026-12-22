@@ -91,3 +91,13 @@ HTTP服务读取VALIDATED证书时，另以研究服务的同一动态实现摘�
 来源授权或配置变化、原件损坏、单位冲突、迟到获知均拒绝资格。恢复到未知历史根时，`.event-qualification-reconciliation-required` 单调栅栏阻断所有资格回执与当前评分／窗口上下文；没有浏览器解除入口。来源不产出上述明确原生合同、缺真实日历时刻或缺历史证据时保持不可用，不把仅有交易日的标准时刻投影升级成真机／PIT证据。
 
 <!-- sync-note 2026-12-13: 同步核对统一财经日历新增 `calendar_sources.py` 与前端书签/自定义事件交互，六维评分原生资格、冻结快照校验与单调栅栏契约保持不变。 -->
+
+## Analytics 多版本评分试算
+
+`POST /api/research/analytics/scores/preview` 仅计算当前请求内的候选方案。要求 `X-Research-User-Action: ?1` 和明确的请求长度，最多 64 KiB。沿用研究服务的来源限制。试算不写入市场评分、验证报告或策略，不调用供应商和模型，不更改九个指数的六维等权规则。
+
+- 用 `subject` 和 `subject_type` 描述对象。`methods` 最多包含 8 组方案，用 `method_id` 和 `version` 精确选择。每组声明 `dimension`、`applies_to`、`limitations`、`missing` 和最多 48 个 `components`。每项绑定 `metric_id`、`metric_version`、`unit`、正权重 `weight`、上下界 `lower` / `upper` 及方向 `higher` / `lower`。
+- `current` 和可选 `previous` 提供不同的 `period` 标签及 `observations`。每条观测须绑定同版本、同单位的指标，附数值 `value`、来源引用 `source_ref`、输入版本 `input_version`。调用方负责期间先后关系和原始证据。缺项直接省略，真实零值照常计入。方法或指标重复、对象不适用、版本或单位不符、区间无效、未知字段均返回 422。
+- 先把值截到上下界内。正向分为 `100 × (值 − 下界) / (上界 − 下界)`，逆向分为 `100 × (上界 − 值) / (上界 − 下界)`。覆盖率按有效权重占全部权重的比例计算。`require_all` 缺任一项不出总分，`renormalize` 仅在有观测时按已覆盖权重归一。总分为各项归一分乘有效权重之和。
+- `period_change` 为本期减上期，列明新增与缺失观测。缺任一期贡献的单项差值为 `null`，覆盖范围变化时不可把分差全部解释为表现变化。可传完整 `alternative_weights`，键必须逐字匹配指标标识，含首尾空格时返回 422。`weight_sensitivity` 为替代权重得分减本期原权重得分。例如正向得 80、逆向得 20，权重 3 比 1 得 65，改成等权得 50，敏感性为 −15。
+- `definition_digest` 绑定本次选择的方法内容，另返回实现版本和 UTC 计算时间。请求内的版本名与来源均由调用方提供，未登记或认证。`research_validity` 和 `historical_eligibility` 均为 `unverified`，试算不能授予历史回测或投资准入资格。

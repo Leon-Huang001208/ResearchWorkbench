@@ -255,6 +255,7 @@
       "sources": [
         "app/research_web/__init__.py",
         "app/research_web/main.py",
+        "app/research_web/analytics_scores.py",
         "app/research_web/api_parameter_docs.py",
         "app/research_web/service.py",
         "app/research_web/service_manager.py",
@@ -3169,6 +3170,13 @@
     }
   ],
   "apis": [
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/scores/preview",
+      "source": "app/research_web/analytics_scores.py",
+      "declaredPath": "/scores/preview",
+      "prefix": "/api/research/analytics"
+    },
     {
       "method": "GET",
       "path": "/",
@@ -8421,7 +8429,7 @@
   "reading": {
     "repository": {
       "url": "https://github.com/Leon-Huang001208/ResearchWorkbench",
-      "revision": "8faf87cc2a19f656faced8dfacca40974daaab85"
+      "revision": "6323a4bf89108d31b25ade5bfabc5039fb8bc17f"
     },
     "levels": [
       {

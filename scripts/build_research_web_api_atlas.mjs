@@ -17,6 +17,7 @@ export function category(api) {
   if(route.startsWith('/api/research/ai-news/') || route.startsWith('/api/research/aihot/'))return 'AI资讯';
   if(route.startsWith('/api/research/hot/'))return '热点与事件';
   if (route.includes('/local-integrations')) return '本机集成';
+  if (route.startsWith('/api/research/analytics/')) return '研究框架';
   if (route.includes('/frameworks') || route.includes('/pit-cockpit') || route.includes('/logic')) return '研究框架';
   if (route.includes('/integrations')) return '集成协调器';
   if (route.includes('/automations')) return '自动化';
