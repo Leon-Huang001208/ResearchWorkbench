@@ -274,6 +274,11 @@ class ExecutionHealthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hub._latest_execution_health(), {})
 
     async def test_warehouse_hit_does_not_create_upstream_evidence(self):
+        key = (self.query.source, self.query.capability, self.digest)
+        for _ in range(3):
+            self.hub.runtime_health.record(key, accepted=False, code="provider_timeout")
+        before = self.hub.runtime_health.snapshot()
+        self.assertFalse(self.hub.runtime_health.available(key))
         self.hub.warehouse = SimpleNamespace(
             read=lambda *args: Result(
                 rows=[{"metric": 1}], status="complete", metadata={"warehouse_hit": True}
@@ -284,6 +289,7 @@ class ExecutionHealthTests(unittest.IsolatedAsyncioTestCase):
             "app.research_web.datahub.providers.fetch", side_effect=AssertionError("no upstream")
         ):
             await self.hub.query(self.sid, "warehouse", self.query)
+        self.assertEqual(self.hub.runtime_health.snapshot(), before)
         self.assertEqual(self.hub._latest_execution_health(), {})
 
 

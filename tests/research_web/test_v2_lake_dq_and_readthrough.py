@@ -624,6 +624,7 @@ def test_datahub_local_reader_readthrough_gap_stitch_and_quote_bypass(
         _configuration: str | None = None,
         *,
         business_query: Any = None,
+        deadline: float | None = None,
     ) -> Result:
         q_eff = business_query if business_query is not None else query_obj
         params = dict(
