@@ -74,10 +74,12 @@ async def sync_config(request: Request):
 
 @router.post("/api/research/knowledge/sync/scan")
 async def sync_scan(request: Request):
-    value = await body(request, models.Scan | models.Intake | models.ParseText, action=True)
+    value = await body(
+        request, models.Scan | models.Intake | models.IntakeBatch | models.ParseText, action=True
+    )
     if isinstance(value, models.ParseText):
         return await service(request).parse_text(value)
-    if isinstance(value, models.Intake):
+    if isinstance(value, (models.Intake, models.IntakeBatch)):
         return await service(request).intake(value)
     return await service(request).scan_sync()
 
