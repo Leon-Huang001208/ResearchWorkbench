@@ -6849,13 +6849,14 @@ Imports:
 - `collections.abc`
 - `core.observability`
 - `providers`
+- `threading`
 - `time`
 - `typing`
 
 Classes:
 - `CircuitBreaker`
   - Per-authority/endpoint health; a new configuration never inherits denial.
-  - methods: __init__, available, record, snapshot
+  - methods: __init__, available, begin, record, snapshot
 
 Functions:
 - `failure_code`

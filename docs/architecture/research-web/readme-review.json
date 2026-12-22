@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Knowledge 在原资料入口增设显式本地文本解析与版本定位。",
-  "reason": "未增加安装依赖、导航、MCP 工具或公开安装步骤，调用细节由资料模块文档说明。"
+  "summary": "Knowledge 在原资料入口增设显式本地文本解析与版本定位。DataHub 按上游能力暂停和试探恢复。",
+  "reason": "未增加安装依赖、导航、MCP 工具或公开安装步骤。资料解析和上游恢复策略由各模块文档说明。"
 }

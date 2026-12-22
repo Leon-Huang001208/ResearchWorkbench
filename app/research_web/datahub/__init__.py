@@ -1348,6 +1348,57 @@ class DataHub:
                 self.source_configuration_digest(resolution.provider_id),
             )
 
+        async def fetch_upstream(
+            resolution, request, configuration, *, business_query=None, defer_limit=False
+        ):
+            if (
+                query.capability == "external_data"
+                and query.parameters.get("dataset", "catalog") == "catalog"
+            ):
+                return await self._fetch_with_execution_health(
+                    sid, request, configuration, business_query=business_query
+                )
+            key = health_key(resolution)
+            if key[2] != configuration:
+                raise StoreError("取数期间来源授权已变化", "data_source_authorization_changed", 409)
+            epoch = self.runtime_health.begin(key)
+            accepted = False
+            code = None
+            try:
+                result = await self._fetch_with_execution_health(
+                    sid, request, configuration, business_query=business_query
+                )
+                code = failure_code(result)
+                if business_query is None:
+                    self._authorize_query(sid, request, system_scope=system_scope)
+                else:
+                    self._authorize_query(
+                        sid,
+                        business_query,
+                        defer_workload_limit=defer_limit,
+                        system_scope=system_scope,
+                    )
+                accepted = (
+                    result.status in {"complete", "snapshot"}
+                    and bool(result.rows)
+                    and not result.missing
+                    and code is None
+                    and self.source_configuration_digest(resolution.provider_id) == configuration
+                )
+                return result
+            except providers.ProviderError as exc:
+                code = str(exc)
+                raise
+            except TimeoutError:
+                code = "provider_timeout"
+                raise
+            except asyncio.CancelledError:
+                if time.monotonic() >= deadline:
+                    code = "deadline"
+                raise
+            finally:
+                self.runtime_health.record(key, accepted=accepted, code=code, epoch=epoch)
+
         async def fetch(resolution):
             self.execution_sources.setdefault((sid, call_id), set()).add(resolution.provider_id)
             before = self.source_configuration_digest(resolution.provider_id)
@@ -1413,7 +1464,7 @@ class DataHub:
                                 "取数期间来源授权已变化", "data_source_authorization_changed", 409
                             )
                         self._authorize_query(sid, gap_query, system_scope=system_scope)
-                        result = await self._fetch_with_execution_health(sid, gap_query, before)
+                        result = await fetch_upstream(resolution, gap_query, before)
                         if result.status not in {"complete", "snapshot"}:
                             if result.status == "empty":
                                 result.status = "partial"
@@ -1472,10 +1523,11 @@ class DataHub:
                         query.model_copy(update={"source": "wind", "allow_fallback": False}),
                         system_scope=system_scope,
                     )
-                result = await self._fetch_with_execution_health(
-                    sid,
+                result = await fetch_upstream(
+                    resolution,
                     resolution.query,
                     before,
+                    defer_limit=using_wind_plan,
                     business_query=query.model_copy(
                         update={"source": resolution.provider_id, "allow_fallback": False}
                     ),
@@ -1501,11 +1553,6 @@ class DataHub:
                     ],
                     "fetch_range_count": len(planned),
                 }
-            self.runtime_health.record(
-                health_key(resolution),
-                accepted=result.status in {"complete", "snapshot", "empty"},
-                code=failure_code(result),
-            )
             return result
 
         remaining = min(TOTAL_DEADLINE, deadline - time.monotonic())

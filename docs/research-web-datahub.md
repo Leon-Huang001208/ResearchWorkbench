@@ -196,6 +196,12 @@ SPDR 与其他黄金来源分别保存。本轮不增加来源 ID、配置或正
 
 官方数值响应按封闭合同展开：世界银行分页头与观测分开，未取完分页返回partial；BLS逐series的year/period/value保留，不把M13年均值冒充月份；iFinD历史time数组与table指标逐项核对长度后展开。未知单位保持provider_defined。完整源字节仍冻结，账号/刷新令牌入口不入仓；详见[原生快照](research-web-vendor-snapshots.md)。官方说明：[世界银行](https://datahelpdesk.worldbank.org/knowledgebase/articles/898581-api-basic-call-structures)、[BLS](https://www.bls.gov/developers/api_signature_v2.htm)、[iFinD](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/example.html)。
 
+## 上游能力暂停与恢复
+
+同一来源、能力和配置累计 3 次超时、上游不可达或限流后暂停 60 秒。完整有效的上游结果清零失败计数。冷却到期只允许一次真实请求试探，`runtime_health` 中 `probing=true` 表示试探在途，`available` 表示当前可接受调用。自动选源仍受授权与等价性限制，固定来源保持不变。
+
+只有授权复核通过、配置未变、无已识别失败码、非空且无缺失的 `complete` 或 `snapshot` 才能恢复。试探取消、超时或返回不完整会重新冷却。旧请求晚到、目录盘点、仓库及缓存命中均不能解除暂停。每个实际补缺请求独立计入。进程内最多记录 256 组，全部暂停或试探中时保留原状态，其他能力仍可调用，释放槽位前不记入新组。
+
 ## 研究仓及可靠性基座（2026-10-22，隔离实现）
 
 本阶段新增可选的 `MarketStore` 与可信 `WarehouseBridge` 注入接口，原有会话快照继续读取；正式数据根/数据库配置与自动采集尚未启用。仓库按明确交易日历检查内部缺口，原始日线按缺失连续区间补数后重新检查整窗覆盖；未知空结果不会证明停牌或无交易。显式 refresh 重取请求区间以发现修订；源间自动切换仅开放经过审核的沪深股票原始日线口径，复权行情和财务/资金流不依据同名字段猜测等价性。内核及权限/恢复合同见[研究仓](research-web-market-store.md)。
