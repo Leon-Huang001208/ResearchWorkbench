@@ -1,11 +1,5 @@
 """Read-only projection of account-scoped observations. No collection or dispatch."""
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-
-from core.observability import get_logger
-
-log = get_logger(__name__)
 ZONES = (
     "core",
     "sources",
@@ -195,22 +189,3 @@ def diagnose(bridge: dict, snapshot: dict) -> dict:
         "unknown": unknown,
         "check_first": sorted(problems),
     }
-
-
-def register_system_diagnostics(app: FastAPI, *, admin, data_bridge, read_snapshot=None) -> None:
-    """Mount in the authenticated gateway. Providers must return account-local facts only."""
-
-    @app.get("/api/server/system/diagnostics")
-    async def system_diagnostics(request: Request):
-        user = admin(request)
-        try:
-            bridge = await data_bridge.status(user.id)
-            snapshot = await read_snapshot(user.id) if read_snapshot else {}
-        except (OSError, RuntimeError, ValueError):
-            log.warning("system_diagnostics_unavailable")
-            return JSONResponse(
-                {"code": "diagnostics_unavailable"},
-                status_code=503,
-                headers={"Cache-Control": "no-store"},
-            )
-        return JSONResponse(diagnose(bridge, snapshot), headers={"Cache-Control": "no-store"})

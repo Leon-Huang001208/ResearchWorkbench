@@ -4,10 +4,12 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.research_web.system_diagnostics import diagnose, register_system_diagnostics
+from app.research_web.multiuser.data_bridge import LocalDataBridgeBroker, _DeviceBridgeState
+from app.research_web.multiuser.system_routes import router
+from app.research_web.system_diagnostics import diagnose
 
 URL = "/api/server/system/diagnostics"
 
@@ -144,26 +146,37 @@ def test_private_fields_and_malformed_data_never_echo():
 
 def test_gateway_scope_and_redaction():
     app = FastAPI()
-    bridge = SimpleNamespace(
-        status=AsyncMock(return_value={"devices": [{"device_name": "private-name"}]})
-    )
+    broker = LocalDataBridgeBroker()
+    state = broker._state_unlocked("current")
+    stale = _DeviceBridgeState(client_id="private-name", connected=True, last_seen_monotonic=-1000)
+    marker = object()
+    stale.queue.append(marker)
+    state.devices[stale.client_id] = stale
+    app.state.data_bridge = broker
     snapshot = AsyncMock(return_value={"environment": "testing"})
+    app.state.system_snapshot = snapshot
+    app.include_router(router)
 
-    def admin(request):
-        if request.headers.get("x-test-role") != "admin":
-            raise HTTPException(403)
-        return SimpleNamespace(id="current")
+    @app.middleware("http")
+    async def session(request, call_next):
+        role = request.headers.get("x-test-role")
+        request.state.user = SimpleNamespace(id="current", role=role) if role else None
+        return await call_next(request)
 
-    register_system_diagnostics(app, admin=admin, data_bridge=bridge, read_snapshot=snapshot)
     with TestClient(app) as client:
-        assert client.get(URL).status_code == 403
-        bridge.status.assert_not_awaited()
+        assert client.get(URL).status_code == 401
+        assert client.get(URL, headers={"x-test-role": "member"}).status_code == 403
+        assert (
+            client.get(URL + "?rwb_user=other", headers={"x-test-role": "admin"}).status_code == 401
+        )
         snapshot.assert_not_awaited()
         assert client.post(URL).status_code == 405
         response = client.get(URL + "?user_id=other", headers={"x-test-role": "admin"})
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         assert "private-name" not in response.text
-        bridge.status.assert_awaited_once_with("current")
+        assert response.json()["devices"][0]["state"] == "offline"
+        assert stale.connected and list(stale.queue) == [marker]
+        assert set(broker._users) == {"current"}
         snapshot.assert_awaited_once_with("current")
         snapshot.side_effect = OSError("private-name")
         error = client.get(URL, headers={"x-test-role": "admin"})

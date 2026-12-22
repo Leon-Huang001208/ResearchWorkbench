@@ -1,8 +1,8 @@
 # System 只读诊断
 
-多用户网关在 `admin` 和 `data_bridge` 就绪后调用 `register_system_diagnostics(app, admin=admin, data_bridge=data_bridge)`。仅提供 `GET /api/server/system/diagnostics`，沿用网关会话管理员检查，只读当前账号设备桥，不接受用户或路径选择。此注册由集成窗口完成。不得加入机器令牌白名单。
+多用户网关使用 `from .system_routes import router as system_router` 和 `app.include_router(system_router)`。在现有设备桥锁内只投影当前账号内存快照，不调用会清理过期任务的 `status`。仅提供 `GET /api/server/system/diagnostics`，沿用网关会话管理员检查，只读当前账号设备桥，不接受用户或路径选择。此注册由集成窗口完成。不得加入机器令牌白名单。
 
-可选异步 `read_snapshot(user_id)` 仅返回同一账号当前有权查看、仍有效的快照。撤权、过期、未经证实及其他空间的事实必须由提供方排除。默认没有提供方，环境、存储、应用与业务保持未知。禁止将请求体或设备自报作为授权依据。未开放导出、写入、任务分配或维护。
+可选异步 `app.state.system_snapshot(user_id)` 仅返回同一账号当前有权查看、仍有效的快照。撤权、过期、未经证实及其他空间的事实必须由提供方排除。默认没有提供方，环境、存储、应用与业务保持未知。禁止将请求体或设备自报作为授权依据。未开放导出、写入、任务分配或维护。
 
 - `assessments` 按桥的 `client_id` 给出独立的 `grant`（approved、revoked、pending）、`capable`、`busy`、`maintenance`。在线无法证明授权。设备序号仅用于本次展示。
 - `storage` 按逻辑区域给出 `mounted`、`identity_verified`、`free_bytes` 和可选 `reserve_bytes`。不打开目录、不建库、不做回退。`environment` 取 development、testing、production、sandbox。
