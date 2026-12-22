@@ -548,6 +548,110 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "failed")
         self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
 
+    async def test_gap_probe_requires_exact_dates_and_source(self):
+        from app.research_web.datahub.reliability import CircuitBreaker
+
+        first, last = "2025-01-02", "2025-01-03"
+        query = BusinessQuery(capability="financials")
+        key = ("tinysoft", "financials", "a" * 64)
+        for source, dates, valid in (
+            ("wind", (first, last), False),
+            ("tinysoft", (first,), False),
+            ("tinysoft", (first, first, last), False),
+            ("tinysoft", (first, last), True),
+        ):
+            with self.subTest(source=source, dates=dates):
+                now = [0.0]
+                health = self.hub.runtime_health = CircuitBreaker(
+                    clock=lambda now=now: now[0], threshold=1, cooldown=10
+                )
+                health.record(key, accepted=False, code="provider_timeout")
+                now[0] = 11
+                reply = Result(
+                    status="complete", provider_id=source, rows=[{"date": d} for d in dates]
+                )
+                with patch("app.research_web.datahub.providers.fetch", return_value=reply) as fetch:
+                    result = await self.hub._stitch_local_gaps(
+                        self.sid,
+                        "trial",
+                        query,
+                        Result(status="partial", provider_id="tinysoft"),
+                        ((first, last),),
+                        missing_dates=(first, last),
+                    )
+                fetch.assert_awaited_once()
+                self.assertEqual(result is not None, valid)
+                self.assertEqual(health.available(key), valid)
+                self.assertFalse(health.snapshot()[0]["probing"])
+
+    async def test_gap_cancel_drains_and_reports_parent_commits(self):
+        from types import SimpleNamespace
+
+        first, last = "2025-01-02", "2025-01-06"
+        version = "b" * 64
+        query = BusinessQuery(capability="financials")
+        entered, draining, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        touched = set()
+
+        async def drain(sources):
+            touched.update(sources)
+            draining.set()
+            await release.wait()
+
+        async def fetch(request, **kwargs):
+            if request.parameters["start_date"] == first:
+                return Result(status="complete", rows=[{"date": first}])
+            entered.set()
+            await asyncio.Event().wait()
+
+        async def run(fn, *args):
+            return fn(*args)
+
+        async def read(sid, query, resolution, *, call_id, **kwargs):
+            self.hub.warehouse = SimpleNamespace(
+                missing_queries=lambda q, *_: [q],
+                ingest=lambda *_: version,
+                read=lambda *_: Result(status="complete", rows=[{"date": first}]),
+            )
+            return (
+                await self.hub._stitch_local_gaps(
+                    sid,
+                    call_id,
+                    query,
+                    Result(status="partial", provider_id="tinysoft"),
+                    ((first, first), (last, last)),
+                    missing_dates=(first, last),
+                ),
+                resolution,
+            )
+
+        with (
+            patch.object(self.hub, "warehouse", None),
+            patch.object(self.hub, "_local_store_read", read),
+            patch.object(self.hub, "_storage", return_value=SimpleNamespace(run=run)),
+            patch("app.research_web.datahub.providers.fetch", fetch),
+            patch("app.research_web.datahub.worker_activity.drain_sources", drain),
+        ):
+            task = asyncio.create_task(self.hub._query(self.sid, "parent", query))
+            try:
+                await asyncio.wait_for(entered.wait(), 3)
+                task.cancel()
+                await asyncio.wait_for(draining.wait(), 3)
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                if not draining.is_set():
+                    task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        receipt = self.hub.snapshots.receipt(self.sid, "parent")
+        self.assertEqual(receipt["status"], "cancelled")
+        self.assertIn("tinysoft", touched)
+        self.assertEqual(receipt["warehouse_versions"], [version])
+        self.assertTrue(receipt["warehouse_committed"])
+        self.assertFalse(self.hub.execution_sources)
+        self.assertFalse(self.hub.execution_commits)
+
     async def test_gap_cancellation_inherits_parent_deadline(self):
         query = BusinessQuery(capability="financials", source="auto")
         dates = ("2025-01-02", "2025-01-06", "2025-01-09")

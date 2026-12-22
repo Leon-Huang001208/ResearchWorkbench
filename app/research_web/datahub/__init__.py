@@ -146,6 +146,20 @@ def _apply_tool_overrides(query: BusinessQuery, overrides: dict[str, Any] | None
         raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
 
 
+def _valid_gap_response(
+    result: providers.Result, expected_source: str, actual_source: str, required: frozenset[str]
+) -> bool:
+    dates = [str(row.get("date") or "")[:10] for row in result.rows]
+    return (
+        result.status in {"complete", "snapshot"}
+        and bool(required)
+        and len(dates) == len(required)
+        and set(dates) == required
+        and actual_source == expected_source
+        and result.provider_id in (None, expected_source)
+    )
+
+
 class DataHub:
     def __init__(
         self,
@@ -1218,7 +1232,8 @@ class DataHub:
         parent_deadline = self.query_deadlines.get(
             (sid, call_id), time.monotonic() + TOTAL_DEADLINE
         )
-        for idx, (gap_start, gap_end) in enumerate(missing_ranges):
+        for gap_start, gap_end in missing_ranges:
+            required = frozenset(d for d in missing_dates if gap_start <= d <= gap_end)
             gap_params = {**query.parameters, "start_date": gap_start, "end_date": gap_end}
             gap_query = query.model_copy(
                 update={
@@ -1237,10 +1252,11 @@ class DataHub:
                 )
                 gap_res, gap_resolution = await self._execute_business(
                     sid,
-                    f"{call_id}:gap:{idx}",
+                    call_id,
                     gap_query,
                     gap_initial,
                     parent_deadline=parent_deadline,
+                    gap_dates=required,
                     system_scope=system_scope,
                 )
             except (StoreError, providers.ProviderError) as exc:
@@ -1252,15 +1268,8 @@ class DataHub:
                 )
                 return None
 
-            dates = [str(row.get("date") or "")[:10] for row in gap_res.rows]
-            required = {d for d in missing_dates if gap_start <= d <= gap_end}
-            if (
-                gap_res.status not in {"complete", "snapshot"}
-                or not required
-                or set(dates) != required
-                or len(dates) != len(required)
-                or gap_resolution.provider_id != local_result.provider_id
-                or gap_res.provider_id not in (None, local_result.provider_id)
+            if not _valid_gap_response(
+                gap_res, local_result.provider_id, gap_resolution.provider_id, required
             ):
                 log.warning(
                     "datahub_local_gap_patch_incomplete",
@@ -1317,7 +1326,15 @@ class DataHub:
         )
 
     async def _execute_business(
-        self, sid, call_id, query, initial, *, system_scope=False, parent_deadline=None
+        self,
+        sid,
+        call_id,
+        query,
+        initial,
+        *,
+        system_scope=False,
+        parent_deadline=None,
+        gap_dates: frozenset[str] | None = None,
     ):
         """Reauthorize each attempt; explicit fixed-source requests stay fixed."""
 
@@ -1518,6 +1535,18 @@ class DataHub:
                     finalize_authorization(resolution, configuration, defer_limit)
                 else:
                     self._check_execution_budget(deadline)
+                if gap_dates is not None:
+                    required = gap_dates
+                    if business_query is None:
+                        # A warehouse plan can split one local gap into smaller requests.
+                        start = request.parameters["start_date"]
+                        end = request.parameters["end_date"]
+                        required = frozenset(day for day in gap_dates if start <= day <= end)
+                    if not _valid_gap_response(
+                        result, query.source, resolution.provider_id, required
+                    ):
+                        log.warning("datahub_gap_response_rejected", source=resolution.provider_id)
+                        raise providers.ProviderError("datahub_gap_response_invalid")
                 accepted = eligible
                 return result
             except providers.ProviderError as exc:

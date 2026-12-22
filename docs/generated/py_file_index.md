@@ -4811,6 +4811,7 @@ Functions:
 - `bounded_sample`
   - Bound the model-facing sample; complete rows stay in rows.json.
 - `_apply_tool_overrides`
+- `_valid_gap_response`
 
 
 ## `app/research_web/datahub/adjustment_contract.py`
