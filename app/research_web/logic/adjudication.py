@@ -15,6 +15,7 @@ from ..store import StoreError
 
 log = get_logger(__name__)
 RULE = "gross_margin_two_increases"
+STATE_KEY = "_rwb_logic_condition_v1"
 
 
 class Review(BaseModel):
@@ -155,6 +156,25 @@ def observation(layer):
     }
 
 
+def condition_state(snapshot):
+    state = snapshot.get(STATE_KEY) if isinstance(snapshot, dict) else None
+    if not isinstance(state, dict):
+        return None
+    obs = state.get("observation")
+    if (
+        type(state.get("pending")) is not bool
+        or not isinstance(state.get("history"), list)
+        or not isinstance(state.get("superseded", []), list)
+        or not isinstance(state.get("checked_at"), str)
+        or not isinstance(obs, dict)
+        or obs.get("rule") != RULE
+        or obs.get("result") not in ("met", "unmet", "insufficient")
+        or not all(isinstance(obs.get(k), list) for k in ("points", "support", "opposition"))
+    ):
+        return None
+    return state
+
+
 def version(claim):
     return fingerprint(
         [
@@ -164,14 +184,16 @@ def version(claim):
             claim["stance"],
             claim["status"],
             claim["verify_metric"],
-            claim["metrics_snapshot"].get("_condition"),
+            condition_state(claim["metrics_snapshot"]),
         ]
     )
 
 
 def transition(claim, observed, review, now):
     snap = claim["metrics_snapshot"]
-    state = snap.setdefault("_condition", {"history": []})
+    state = condition_state(snap)
+    if state is None:
+        state = snap[STATE_KEY] = {"history": []}
     updates = {}
     if review:
         if not state.get("pending") or review.expected_version != version(claim):

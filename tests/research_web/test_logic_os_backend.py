@@ -1282,3 +1282,152 @@ def test_condition_correction_and_human_review(tmp_path, monkeypatch):
     assert c["condition"]["superseded"][-1]["observation"] == future
     result = review(c, "withdraw").json()
     assert result["status"] == "dismissed" and len(result["condition"]["history"]) == 3
+
+
+def test_asset_note_real_logic_retry_and_space_isolation(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import Mock
+
+    from app.research_web.asset_scope import promote_asset_note
+    from app.research_web.logic.models import ClaimPatch
+    from tests.research_web.test_asset_workspace import mapped
+
+    store = Store(tmp_path)
+    logic = LogicService(SimpleNamespace(), tmp_path / "logic")
+    note = {"id": "n", "asset": "600519.SH", "text": "sample"}
+    store.data["asset_notes"]["n"] = note
+    store.save()
+    spaces = {"one", "two"}
+
+    def promote(space="one", scope="issuer"):
+        return promote_asset_note(
+            store,
+            logic,
+            "n",
+            space_id=space,
+            authorize=lambda current: current in spaces,
+            resolve=lambda _, symbol, kind: mapped(symbol, kind),
+            confirmed=True,
+            scope=scope,
+        )
+
+    with pytest.raises(StoreError) as exc:
+        promote()
+    assert exc.value.status == 404
+    entity = logic.store.ensure_entity(note["asset"])
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save", Mock(side_effect=OSError("lost writeback")))
+        with pytest.raises(OSError, match="lost writeback"):
+            promote()
+    assert "n" not in store.data["asset_claim_links"]["one"]
+    (claim,) = logic.store.list_claims()
+    assert claim["target_id"] == entity["id"]
+    logic.update_claim(claim["id"], ClaimPatch(body="edited"))
+    with ThreadPoolExecutor(4) as pool:
+        links = list(pool.map(lambda _: promote(), range(8)))
+    assert {link["claim_id"] for link in links} == {claim["id"]}
+    (retried,) = logic.store.list_claims()
+    assert retried["body"] == "edited"
+    assert links[0]["asset_ref"] == mapped(note["asset"], "issuer").model_dump(mode="json")
+
+    spaces.remove("one")
+    with pytest.raises(StoreError) as exc:
+        promote()
+    assert exc.value.status == 403
+    spaces.add("one")
+    with pytest.raises(StoreError) as exc:
+        promote(scope="security")
+    assert exc.value.status == 409
+    with monkeypatch.context() as patch:
+        patch.setitem(note, "text", "changed")
+        with pytest.raises(StoreError) as exc:
+            promote()
+    assert exc.value.status == 409
+
+    other = promote("two")
+    assert other["claim_id"] != claim["id"]
+    saved = Store(tmp_path).data["asset_claim_links"]
+    assert saved["one"]["n"] == links[0]
+    assert saved["two"]["n"] == other
+    assert len(logic.store.list_claims()) == 2
+
+
+@pytest.mark.parametrize("order", ["forward", "reverse", "boundary"])
+def test_margin_conflict_at_same_instant(tmp_path, monkeypatch, order):
+    from app.research_web.logic.adjudication import observation
+
+    _, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+    values = [("2026-04-21T00:00:00Z", 0.12), ("2026-04-21T08:00:00+08:00", 0.09)]
+    if order == "reverse":
+        values.reverse()
+    if order == "boundary":
+        values = values[1:] * 48 + values[:1]
+    with sqlite3.connect(tmp_path / "pit_lake/lake/research.sqlite3") as conn:
+        conn.executemany(
+            "INSERT INTO financial_records_pit(symbol,business_date,available_at,gp_margin,source) VALUES ('002290.SZ','2025-12-31',?,?, 'pit')",
+            values + [("2026-04-20", 0.18)],
+        )
+    layer = research.logic.pit.get_layer1_forensic("002290.SZ")
+    point = layer["financial_periods"]["2025-12-31"]
+    assert point["gross_margin_pct"] is None
+    assert observation(layer)["result"] == "insufficient"
+
+
+@pytest.mark.parametrize("legacy", [{}, {"pending": True}, "old"])
+def test_legacy_condition_is_not_a_review(tmp_path, monkeypatch, legacy):
+    _, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+    svc = research.logic
+    svc.ensure_bootstrapped()
+    store = svc.store
+    entity = store.ensure_entity("600519.SH")
+    row = store.create_claim(
+        {
+            "target_kind": "entity",
+            "target_id": entity["id"],
+            "title": "old",
+            "body": "v1",
+            "verify_metric": "gross_margin_two_increases",
+        }
+    )
+    with store.write_tx() as conn:
+        conn.execute(
+            "UPDATE logic_claims SET metrics_snapshot_json=? WHERE id=?",
+            (json.dumps({"_condition": legacy}), row["id"]),
+        )
+    item = next(c for c in store.list_claims() if c["id"] == row["id"])
+    assert not item.get("needs_review") and "condition" not in item
+    assert store.update_claim(row["id"], {"body": "v2"})["body"] == "v2"
+    checked = store.update_claim(
+        row["id"],
+        {},
+        observed={
+            "rule": "gross_margin_two_increases",
+            "result": "insufficient",
+            "points": [],
+            "support": [],
+            "opposition": [],
+        },
+    )
+    assert checked["needs_review"] and checked["metrics_snapshot"]["_condition"] == legacy
+
+
+@pytest.mark.parametrize(
+    "sources, expected",
+    [
+        (("alpha", "beta"), "alpha"),
+        (("beta", "alpha"), "alpha"),
+        ((" ", "alpha"), "alpha"),
+        ((" ", "  "), ""),
+    ],
+    ids=["forward", "reverse", "blank", "missing"],
+)
+def test_same_margin_stable_source(tmp_path, monkeypatch, sources, expected):
+    _, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=True)
+    with sqlite3.connect(tmp_path / "pit_lake/lake/research.sqlite3") as conn:
+        conn.executemany(
+            "INSERT INTO financial_records_pit(symbol,business_date,available_at,gp_margin,source) VALUES ('002290.SZ','2025-12-31','2026-04-21',0.12,?)",
+            [(source,) for source in sources],
+        )
+    point = research.logic.pit.get_layer1_forensic("002290.SZ")["financial_periods"]["2025-12-31"]
+    assert point["gross_margin_pct"] == 12
+    assert point["margin_source"] == expected

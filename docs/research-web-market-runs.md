@@ -6,4 +6,4 @@
 
 `asset_scope.resolve_asset_scope` 使用服务端按账号和时点授权的 DataHub `Resolution`、映射版本及该证券的基金映射。基金集合为空表示已证实非基金，未知时传 `None`。公司经营判断可跨证券，交易判断只属于证券，ETF 持仓只显示关联。`R29-AssetRef-v1` 保存 `scope`、`issuer_id`、`security_id`、`fund_id`、`match_status`、`reference_version`。待匹配没有 ID 和版本。
 
-用户确认后，服务端 `promote_asset_note` 用当前账号的 Store 和 Logic，传入服务端空间、同步授权回调和实时解析器。授权须覆盖当前账号、空间、笔记和提升操作。每次重试都调用 `create_asset_claim` 校验内容与冻结引用，去重依据为账号库、空间和笔记 ID。资产侧 `asset_claim_links` 分空间保存引用，不在旧笔记列表暴露。缺少真实授权映射时保持待匹配。网关装配、逻辑写入实现及业务执行方接线由集成窗口分别验收。
+用户确认后，服务端 `promote_asset_note` 用当前账号的 Store 和 Logic，传入服务端空间、同步授权回调和实时解析器。授权须覆盖当前账号、空间、笔记和提升操作。每次重试都调用 `create_asset_claim` 校验内容与冻结引用，去重依据为账号库、空间和笔记 ID。资产侧 `asset_claim_links` 分空间保存引用，不在旧笔记列表暴露。缺少真实授权映射时保持待匹配。网关直接挂载冻结和重放路由。写入主张前，Logic 必须能按证券代码解析到已存在的实体。资产回写丢失时用原笔记和范围重试，保留主张后续编辑。实验和报告各自负责核验执行权限并消费冻结成员。

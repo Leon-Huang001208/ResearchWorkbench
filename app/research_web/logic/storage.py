@@ -867,9 +867,10 @@ class LogicStore:
         }
 
         snapshot = claim["metrics_snapshot"]
-        if isinstance(snapshot, dict) and "_condition" in snapshot:
-            claim["condition"] = snapshot["_condition"]
-            claim["needs_review"] = snapshot["_condition"]["pending"]
+        state = adjudication.condition_state(snapshot)
+        if state is not None:
+            claim["condition"] = state
+            claim["needs_review"] = state["pending"]
             claim["review_version"] = adjudication.version(claim)
         if claim["id"].startswith("asset_") and "_promotion" in snapshot:
             claim["asset_ref"] = snapshot["_promotion"]["asset_ref"]
@@ -1454,7 +1455,7 @@ class LogicStore:
     ) -> dict[str, Any]:
         now = utc_now_iso()
         snapshot = dict(data.get("metrics_snapshot") or {})
-        for key in ("_promotion", "_condition"):
+        for key in ("_promotion", "_condition", adjudication.STATE_KEY):
             snapshot.pop(key, None)
         if promotion:
             snapshot["_promotion"] = promotion

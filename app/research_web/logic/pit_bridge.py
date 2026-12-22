@@ -308,14 +308,20 @@ class LogicPitBridge:
                 if select_fields:
                     f_rows = conn.execute(
                         f"""
-                        SELECT {', '.join(select_fields)}
+                        SELECT {', '.join(select_fields)}, julianday(available_at) AS instant
                         FROM financial_records_pit
                         WHERE symbol = ? AND julianday(available_at) <= julianday('now')
-                        ORDER BY business_date DESC, julianday(available_at) DESC
-                        LIMIT 48
+                        ORDER BY business_date DESC, instant DESC, available_at DESC
+                        LIMIT 49
                         """,
                         (sym,),
                     ).fetchall()
+                    # A tie across the row budget cannot establish a unique value.
+                    boundary = None
+                    if len(f_rows) > 48:
+                        extra = f_rows.pop()
+                        boundary = (extra["business_date"], extra["instant"])
+                    margin_times = {}
                     for r in f_rows:
                         bdate = str(r["business_date"] or "")
                         if not bdate:
@@ -379,12 +385,29 @@ class LogicPitBridge:
                             gv = _to_float(r["gp_margin"])
                             if gv is not None:
                                 gm_pct = round(gv * 100.0, 2) if abs(gv) <= 2.0 else round(gv, 2)
-                        if gm_pct is not None and entry["gross_margin_pct"] is None:
-                            entry["gross_margin_pct"] = round(gm_pct, 2)
-                            entry["margin_source"] = (
-                                str(r["source"] or "") if "source" in cols else ""
-                            )
-                            entry["margin_available_at"] = str(r["available_at"] or "")
+                        if gm_pct is not None:
+                            instant = r["instant"]
+                            value = round(gm_pct, 2)
+                            source = str(r["source"] or "").strip() if "source" in cols else ""
+                            if bdate not in margin_times:
+                                margin_times[bdate] = instant
+                                entry["gross_margin_pct"] = value
+                                entry["margin_source"] = source
+                                entry["margin_available_at"] = str(r["available_at"] or "")
+                            elif (
+                                margin_times[bdate] == instant
+                                and entry["gross_margin_pct"] == value
+                                and source
+                                and (not entry["margin_source"] or source < entry["margin_source"])
+                            ):
+                                # Equal facts must cite the same source regardless of insertion order.
+                                entry["margin_source"] = source
+                                entry["margin_available_at"] = str(r["available_at"] or "")
+                            if margin_times[bdate] == instant and (
+                                (bdate, instant) == boundary or entry["gross_margin_pct"] != value
+                            ):
+                                entry["gross_margin_pct"] = None
+                                entry["margin_source"] = None
 
                         yoy_rev = _to_float(raw.get("yoy_rev_pct"))
                         if yoy_rev is not None and entry["yoy_rev_pct"] is None:
