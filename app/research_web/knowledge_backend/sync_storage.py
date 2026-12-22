@@ -190,6 +190,8 @@ class SyncStore:
             return [dict(row) for row in db.execute(sql + " ORDER BY v.path,v.version", params)]
 
     def observe(self, observations, present):
+        # A partial L0 registration neither withdraws other paths nor counts as a sync scan.
+        registration = present is None
         with self.connection(write=True) as db:
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
             extra = 0
@@ -209,18 +211,35 @@ class SyncStore:
                     (path,),
                 ).fetchone()
                 if previous and previous["sha256"] == value["sha256"] and not previous["tombstone"]:
-                    db.execute("UPDATE files SET stable=2 WHERE path=? AND stable<2", (path,))
+                    if not registration:
+                        db.execute(
+                            "UPDATE files SET stable=stable+1 WHERE path=? AND stable<2", (path,)
+                        )
+                        if previous["state"] == "registered":
+                            db.execute(
+                                "UPDATE versions SET state='observing' WHERE path=? AND version=?",
+                                (path, previous["version"]),
+                            )
                     continue
                 version = previous["version"] + 1 if previous else 1
                 db.execute(
-                    "INSERT INTO versions VALUES(?,?,?,?,?,NULL,'observing',NULL)",
-                    (path, version, value["sha256"], value["md5"], value["size"]),
+                    "INSERT INTO versions VALUES(?,?,?,?,?,NULL,?,NULL)",
+                    (
+                        path,
+                        version,
+                        value["sha256"],
+                        value["md5"],
+                        value["size"],
+                        "registered" if registration else "observing",
+                    ),
                 )
                 db.execute(
-                    "INSERT INTO files VALUES(?,?,NULL,1,0) ON CONFLICT(path) DO UPDATE SET "
-                    "desired_version=excluded.desired_version,stable=1,tombstone=0",
-                    (path, version),
+                    "INSERT INTO files VALUES(?,?,NULL,?,0) ON CONFLICT(path) DO UPDATE SET "
+                    "desired_version=excluded.desired_version,stable=excluded.stable,tombstone=0",
+                    (path, version, 0 if registration else 1),
                 )
+            if registration:
+                return
             # Called only after an entire root walk succeeds; unsupported present files stay visible.
             for row in db.execute("SELECT path FROM files WHERE tombstone=0").fetchall():
                 if row[0] not in present:

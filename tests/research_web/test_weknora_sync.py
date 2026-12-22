@@ -495,3 +495,28 @@ async def test_pending_cursor_advances_after_deadline_and_survives_restart(tmp_p
     await resumed.scan()
     assert [row["path"] for row in resumed.current_documents()] == ["b-ready.txt"]
     assert len(upstream.uploads) == 2
+
+
+@pytest.mark.asyncio
+async def test_l0_scopes_identical_bytes_and_requires_two_real_sync_scans(tmp_path):
+    from app.research_web.knowledge_backend.intake import intake
+    from app.research_web.knowledge_backend.models import Intake
+
+    sources = []
+    for account in ("first", "second"):
+        root = tmp_path / account
+        root.mkdir()
+        sync, upstream, inbox, binding = service(root)
+        binding["user_id"] = account
+        (inbox / "same.md").write_bytes(b"same")
+        await sync.configure("kb1", True)
+        body = Intake(mode="register", paths=["same.md"])
+        result = await intake(sync, body)
+        sources.append(result["source_id"])
+        assert result["duplicate_count"] == 0
+        await intake(sync, body)
+        await sync.scan()
+        assert not upstream.uploads
+        await sync.scan()
+        assert len(upstream.uploads) == 1 and sync.current_documents()[0]["version"] == 1
+    assert sources[0] != sources[1]
