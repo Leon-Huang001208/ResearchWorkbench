@@ -271,3 +271,5 @@ MCP 手册按「数据工具（DataHub Tools）」统一命名列出 10 个业�
 <!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->
 <!-- sync-note 2026-12-14: 在 `scripts/documentation_center.py` 与 `scripts/build_research_web_api_atlas.mjs` 将 `/api/research/pit-cockpit` 映射至 `frameworks`（「研究框架」）并执行 `--sync .` 与 Atlas 构建（503 操作 / 511 参数），文档中心结构、页面清单与 CSP 边界保持不变。 -->
 <!-- sync-note 2026-12-21: 在 `scripts/documentation_center.py` 与 `scripts/build_research_web_api_atlas.mjs` 将 `/api/research/logic` 映射至 `frameworks`（「研究框架」）并执行 `--sync .` 与 Atlas 构建（610 操作 / 678 参数），文档中心结构、页面清单与 CSP 边界保持不变。 -->
+
+Analytics 试算接口按 `/api/research/analytics/` 前缀归入研究框架，手册与 API Atlas 共用该分类。

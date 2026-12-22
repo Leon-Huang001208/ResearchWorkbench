@@ -255,6 +255,7 @@
       "sources": [
         "app/research_web/__init__.py",
         "app/research_web/main.py",
+        "app/research_web/analytics_scores.py",
         "app/research_web/api_parameter_docs.py",
         "app/research_web/service.py",
         "app/research_web/service_manager.py",
@@ -3169,6 +3170,13 @@
     }
   ],
   "apis": [
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/scores/preview",
+      "source": "app/research_web/analytics_scores.py",
+      "declaredPath": "/scores/preview",
+      "prefix": "/api/research/analytics"
+    },
     {
       "method": "GET",
       "path": "/",

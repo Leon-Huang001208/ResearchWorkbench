@@ -181,3 +181,147 @@ def test_disabled_host_collection_is_not_enabled_by_source_consent(event_api, mo
     )
     assert response.status_code == 403
     assert service.event_timeline.records.list("source_schedule")["items"] == []
+
+
+def score_preview_request():
+    specs = [
+        {
+            "metric_id": k,
+            "metric_version": "v1",
+            "unit": "pct",
+            "lower": 0,
+            "upper": 100,
+            "weight": w,
+            "direction": d,
+        }
+        for k, w, d in [("growth", 3, "higher"), ("risk", 1, "lower")]
+    ]
+    method = {
+        "method_id": "quality",
+        "dimension": "质量",
+        "applies_to": "company",
+        "missing": "require_all",
+        "limitations": "仅用于合成测试",
+        "components": specs,
+    }
+
+    def snapshot(period, value):
+        return {
+            "period": period,
+            "observations": [
+                {
+                    "metric_id": k,
+                    "metric_version": "v1",
+                    "unit": "pct",
+                    "value": v,
+                    "source_ref": "synthetic",
+                    "input_version": period,
+                }
+                for k, v in [("growth", value), ("risk", 80)]
+            ],
+        }
+
+    return {
+        "subject": "sample",
+        "subject_type": "company",
+        "methods": [dict(method, version="v1", missing="renormalize"), dict(method, version="v2")],
+        "method_id": "quality",
+        "version": "v2",
+        "current": snapshot("2026Q2", 80),
+        "previous": snapshot("2026Q1", 60),
+        "alternative_weights": {"growth": 1, "risk": 1},
+    }
+
+
+_PREVIEW = "/api/research/analytics/scores/preview"
+_ACTION = {"X-Research-User-Action": "?1"}
+
+
+def test_analytics_score_explains_changes_without_certifying_inputs(event_api):
+    client, service, native = event_api
+    body = score_preview_request()
+    assert client.post(_PREVIEW, json=body).status_code == 403
+    assert client.post(_PREVIEW, content=b"x" * 65537, headers=_ACTION).status_code == 413
+    response = client.post(_PREVIEW, json=body, headers=_ACTION)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["method"]["version"] == "v2"
+    assert result["current"]["score"] == 65
+    assert [row["contribution"] for row in result["current"]["components"]] == [60, 5]
+    assert result["current"]["components"][0]["input"]["source_ref"] == "synthetic"
+    assert result["period_change"]["score_delta"] == 15
+    assert result["period_change"]["contribution_delta"] == {"growth": 15, "risk": 0}
+    assert result["weight_sensitivity"]["score_delta"] == -15
+    assert result["alternative"]["score"] == 50
+    assert result["scope"] == "request_only"
+    assert result["research_validity"] == result["historical_eligibility"] == "unverified"
+    assert not service.event_timeline.records.marker.exists()
+    assert not any(call[0] == "session.prompt" for call in native.calls)
+
+
+def test_analytics_score_missing_zero_and_clipping(event_api):
+    client, _, _ = event_api
+    body = score_preview_request()
+
+    def preview():
+        return client.post(_PREVIEW, json=body, headers=_ACTION).json()
+
+    obs = body["current"]["observations"]
+    obs.pop()
+    strict = preview()
+    assert strict["current"]["score"] is None
+    assert strict["current"]["coverage"] == 0.75
+    assert strict["period_change"]["score_delta"] is None
+    body["version"] = "v1"
+    partial = preview()
+    assert partial["definition_digest"] != strict["definition_digest"]
+    assert partial["current"]["score"] == 80
+    assert partial["current"]["components"][1]["reason"] == "observation_missing"
+    change = partial["period_change"]
+    assert change["observation_set_changed"] and change["no_longer_observed"] == ["risk"]
+    assert change["contribution_delta"]["risk"] is None
+    assert partial["previous"]["score"] == 50
+    for value, expected in [(0, 0), (-10, 0), (110, 100)]:
+        obs[0]["value"] = value
+        assert preview()["current"]["score"] == expected
+    obs.clear()
+    empty = preview()["current"]
+    assert empty["score"] is None and empty["coverage"] == 0
+
+
+def test_analytics_score_rejects_ambiguous_or_untrusted_inputs(event_api):
+    client, _, _ = event_api
+
+    def reject(body):
+        response = client.post(_PREVIEW, json=body, headers=_ACTION)
+        assert response.status_code == 422, response.text
+
+    for key, value in [
+        ("version", "v3"),
+        ("subject_type", "index"),
+        ("certified", True),
+        ("alternative_weights", {"risk": 1}),
+    ]:
+        reject({**score_preview_request(), key: value})
+    for key, value in [
+        ("value", True),
+        ("value", "NaN"),
+        ("unit", "USD"),
+        ("metric_version", "v2"),
+    ]:
+        body = score_preview_request()
+        body["current"]["observations"][0][key] = value
+        reject(body)
+    for key, value in [("lower", 100), ("weight", 0)]:
+        body = score_preview_request()
+        body["methods"][1]["components"][0][key] = value
+        reject(body)
+    body = score_preview_request()
+    for items in [
+        body["methods"],
+        body["methods"][1]["components"],
+        body["previous"]["observations"],
+    ]:
+        items.append(items[0])
+        reject(body)
+        items.pop()
