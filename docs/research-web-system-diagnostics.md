@@ -1,6 +1,6 @@
 # System 只读诊断
 
-多用户网关使用 `from .system_routes import router as system_router` 和 `app.include_router(system_router)`。在现有设备桥锁内只投影当前账号内存快照，不调用会清理过期任务的 `status`。仅提供 `GET /api/server/system/diagnostics`，沿用网关会话管理员检查，只读当前账号设备桥，不接受用户或路径选择。网关在通配代理之前注册诊断路由。不得加入机器令牌白名单。
+多用户网关使用 `from .system_routes import router as system_router` 和 `app.include_router(system_router)`。在现有设备桥锁内只投影当前账号内存快照，不调用会清理过期任务的 `status`。仅提供 `GET /api/server/system/diagnostics`，沿用网关会话管理员检查，只读当前账号设备桥，不接受用户或路径选择。网关在通配代理之前注册诊断路由。所有页面身份值均须匹配当前账号。网关读取前后检查强制改密状态，响应前复核会话、账号启用状态和角色，撤权时丢弃快照。不得加入机器令牌白名单。
 
 可选异步 `app.state.system_snapshot(user_id)` 仅返回同一账号当前有权查看、仍有效的快照。撤权、过期、未经证实及其他空间的事实必须由提供方排除。默认没有提供方，环境、存储、应用与业务保持未知。禁止将请求体或设备自报作为授权依据。未开放导出、写入、任务分配或维护。
 

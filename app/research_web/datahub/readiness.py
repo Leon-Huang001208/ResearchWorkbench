@@ -85,6 +85,8 @@ def query_readiness(
             actor, scope, dataset, target_period, target_period, as_of=cutoff
         )
         checkpoint()
+        reader.service.require_read_access(actor, scope)
+        checkpoint()
         if result.as_of != cutoff or not result.pit_complete:
             return ReadinessResult("blocked", "unverified_cutoff")
         facts = sorted(result.facts, key=lambda fact: fact.metric)
@@ -109,6 +111,8 @@ def query_readiness(
         version = digest(canonical([f.identity for f in facts]))
         key = EvidenceKey(actor, scope.key, dataset.key, target_period, version)
         proof = reader.lookup(key, cutoff)
+        checkpoint()
+        reader.service.require_read_access(actor, scope)
         checkpoint()
         if proof is None:
             return ReadinessResult("blocked", "missing_evidence")
