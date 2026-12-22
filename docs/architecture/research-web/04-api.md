@@ -1,5 +1,9 @@
 # Research Web 接口清单
 
+在[成果交付中心](../../delivery-center.md)，`GET /api/research/delivery-center` 按 `q`、`view=tasks|files` 和 `status=all|draft|final|missing` 筛选当前账号可读的成果。回跳前调用 `GET /api/research/delivery-center/{task_id}` 复核来源。失效、撤权或在受限租户中访问绑定报告均返回 404。两个接口只读，不提供下载地址。
+
+[报告交付登记](../../delivery-versions.md)沿用原方案、执行、历史与局部重试接口。逐目标复核授权、格式、版本和摘要后仅作内部登记。旧记录缺少版本清单时不能重试，原件失效时不替换为新版本。
+
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。

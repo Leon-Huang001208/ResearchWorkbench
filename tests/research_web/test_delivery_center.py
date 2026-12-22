@@ -87,7 +87,8 @@ def test_missing_and_replaced(tmp_path):
     assert client.get(f"{URL}/{task}").status_code == 404
 
 
-def test_report_scope_and_revocation(tmp_path):
+def test_report_scope_and_revocation(tmp_path, monkeypatch):
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
     client, service = client_for(tmp_path)
     session, task = add(service, "内部周报")
     session["report_workflow"] = {"workflow_id": "weekly", "run_id": "run"}
@@ -109,6 +110,10 @@ def test_report_scope_and_revocation(tmp_path):
     (row,) = client.get(URL, params={"status": "final"}).json()["items"]
     assert row["source"] == {"id": "run", "kind": "report", "workflow": "weekly"}
     assert [f["format"] for f in row["files"]] == ["pdf"]
+    with monkeypatch.context() as tenant:
+        tenant.setenv("RWB_TENANT_MODE", "1")
+        assert not client.get(URL).json()["items"]
+        assert client.get(f"{URL}/{task}").status_code == 404
     grant["status"] = "revoked"
     assert client.get(URL, params={"principal_id": "owner_default", "is_admin": True}).json() == {
         "items": []

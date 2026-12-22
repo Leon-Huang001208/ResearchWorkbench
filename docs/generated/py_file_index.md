@@ -7493,6 +7493,33 @@ Functions:
 - `expected_formats`
 
 
+## `app/research_web/delivery_center.py`
+
+Module docstring:
+> Live, tenant-local delivery index. No persisted search results or file URLs.
+
+Imports:
+- `copy`
+- `core.observability`
+- `delivery`
+- `fastapi`
+- `hashlib`
+- `pathlib`
+- `report_workflows.collaboration_acl`
+- `scenario_handoffs`
+- `store`
+- `typing`
+
+Functions:
+- `_report`
+- `_files`
+- `_rows`
+- `search`
+  - 按当前账号的来源权限检索任务或单件成果，不提供下载地址。
+- `resolve`
+  - 回跳前重新核验来源。任务不存在或已撤权时统一返回 404。
+
+
 ## `app/research_web/delivery_validation.py`
 
 Module docstring:
@@ -11528,6 +11555,7 @@ Imports:
 - `credential_backend`
 - `datahub.routes`
 - `datetime`
+- `delivery_center`
 - `discovery.routes`
 - `documentation`
 - `dossier_signal_routes`
@@ -11538,8 +11566,7 @@ Imports:
 - `fastapi`
 - `fastapi.exceptions`
 - `fastapi.responses`
-- `fastapi.staticfiles`
-- ... 55 more
+- ... 56 more
 
 Classes:
 - `NewSession`
@@ -15862,11 +15889,14 @@ Imports:
 - `copy`
 - `core.observability`
 - `fastapi`
+- `hashlib`
 - `json`
 - `models`
 - `os`
 - `pathlib`
 - `pydantic`
+- `scenario_handoffs`
+- `store`
 - `tempfile`
 - `threading`
 - `time`
@@ -15886,16 +15916,24 @@ Functions:
 - `_save_store`
 - `_normalize_target`
 - `_catalog_payload`
+- `_plan_owner`
 - `list_workflow_delivery_plans`
 - `save_workflow_delivery_plan`
 - `delete_workflow_delivery_plan`
-- `_match_run_artifacts`
-- `_dispatch_single_target`
-- `_summarize_execution`
+- `_validate_ids`
+- `_digest`
+- `_authorized`
+- `_source`
+- `_verify_file`
+- `_approved_at`
+- `_latest`
+- `_check`
+- `_summary`
+- `_evaluate`
+- `_visible`
 - `list_run_deliveries`
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
-  - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
 
 
 ## `app/research_web/report_workflows/document_preview.py`

@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from core.observability import get_logger
 
-from . import qa_execution
+from . import qa_execution, tenant_policy
 from .delivery import FORMATS
 from .report_workflows.collaboration_acl import evaluate_run_access
 from .scenario_handoffs import trusted_context
@@ -20,6 +20,8 @@ router = APIRouter(prefix="/api/research/delivery-center")
 
 
 def _report(service, session):
+    if tenant_policy.enabled():
+        return None
     binding = session["report_workflow"]
     manager = service.report_workflows
     principal = manager.require_weekly_owner()["id"]
@@ -143,6 +145,7 @@ def search(
     view: Literal["tasks", "files"] = "tasks",
     status: Literal["all", "draft", "final", "missing"] = "all",
 ):
+    """按当前账号的来源权限检索任务或单件成果，不提供下载地址。"""
     response.headers["Cache-Control"] = "private, no-store"
     query = q.strip().casefold()
     items = []
@@ -162,6 +165,7 @@ def search(
 
 @router.get("/{task_id}")
 def resolve(task_id: str, request: Request, response: Response):
+    """回跳前重新核验来源。任务不存在或已撤权时统一返回 404。"""
     response.headers["Cache-Control"] = "private, no-store"
     row = next(_rows(request.app.state.research, task_id), None) if task_id else None
     if not row:

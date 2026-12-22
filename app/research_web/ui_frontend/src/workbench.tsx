@@ -15,6 +15,7 @@ import { MarketWorkspace } from './MarketWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
 import { ProgressWorkspace } from './ProgressWorkspace';
+import { DeliveryCenter } from './DeliveryCenter';
 import { ReportsWorkspace } from './ReportsWorkspace';
 import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
 import {
@@ -77,6 +78,7 @@ export interface WorkbenchProps {
   strategyEtf?: StrategyEtfSimWorkspaceProps | null;
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
+  delivery?: Parameters<typeof DeliveryCenter>[0] | null;
   reports?: ReportsWorkspaceProps | null;
   operations?: OperationsWorkspaceProps | null;
   progress?: ProgressWorkspaceProps | null;
@@ -186,6 +188,7 @@ function Workbench({
   strategyEtf = null,
   simulation = null,
   skills = null,
+  delivery = null,
   reports = null,
   operations = null,
   progress = null,
@@ -217,6 +220,7 @@ function Workbench({
       strategyEtf ||
       simulation ||
       skills ||
+      delivery ||
       reports ||
       operations ||
       progress ||
@@ -287,6 +291,10 @@ function Workbench({
   ) : skills ? (
     <div className="page-content" key="rwb-skills-page">
       <SkillsWorkspace {...skills} notices={[...notices, ...(skills.notices || [])]} />
+    </div>
+  ) : delivery ? (
+    <div className="page-content" key="rwb-delivery-page" data-rwb-react-delivery="1">
+      <DeliveryCenter {...delivery} />
     </div>
   ) : reports ? (
     <div className="page-content" key="rwb-reports-page">

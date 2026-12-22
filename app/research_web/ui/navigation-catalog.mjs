@@ -6,6 +6,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/macro' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
+  { page: 'delivery', glyph: 'archive', title: '成果', href: '#/delivery' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
 

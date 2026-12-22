@@ -3,7 +3,7 @@ import { researchSessionPage } from './qa-navigation.mjs';
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
-const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
+const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
@@ -249,6 +249,30 @@ export async function prepareClawExampleDraft(controller, prompt, { navigate, cu
 }
 
 export const sessionHash = (session) => `#/${researchSessionPage(session)}?session=${segment(session.id)}`;
+export function createDeliverySourceOpener({ api, visibleSessions, current, reportsAllowed, navigate }) {
+  const { accountId, generation } = current();
+  function checkPage() {
+    const now = current();
+    if (!accountId || now.accountId !== accountId || now.generation !== generation || now.page !== 'delivery') {
+      throw new Error('成果页面已变更。');
+    }
+  }
+  return async source => {
+    checkPage();
+    if (source?.kind === 'session' && typeof source.id === 'string' && source.id) {
+      const { items } = await api.sessions('active');
+      checkPage();
+      const session = visibleSessions(items).find(item => item.id === source.id);
+      if (session && ['claw', 'fingpt'].includes(session.mode)) return navigate(sessionHash(session));
+    } else if (source?.kind === 'report' && reportsAllowed() &&
+        typeof source.workflow === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(source.workflow) &&
+        typeof source.id === 'string' && /^[a-f0-9]{32}$/.test(source.id)) {
+      return navigate(`#/reports/${segment(source.workflow)}?tab=production&run=${segment(source.id)}`);
+    }
+    throw new Error('成果来源不可用。');
+  };
+}
+
 export const isRunning = (status) => ['running', 'queued', 'pending', 'waiting', 'waiting_approval', 'awaiting_approval', 'waiting_input', 'busy', 'cancelling'].includes(status);
 
 export function reconcileSessionSummary(sessions, detail) {

@@ -87,7 +87,12 @@ function AccountResults({accountId, openSource, log}: Props) {
       <Button onClick={reload}>刷新</Button>
     </form>
     <div className="delivery-filters">
-      <SegmentedControl hideLegend label="查看方式" options={views} value={view} onChange={setView} />
+      <SegmentedControl hideLegend label="查看方式" options={views} value={view} onChange={next => {
+        if (next === view) return;
+        active.current?.abort();
+        setItems(undefined);
+        setView(next);
+      }} />
       <SegmentedControl hideLegend label="成果状态" options={filters} value={status} onChange={setStatus} />
     </div>
     {failed ? <StateView variant="error" title="无法核验成果，请刷新或检查访问权限" action={<Button onClick={reload}>重试</Button>} />

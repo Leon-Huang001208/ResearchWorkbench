@@ -1,5 +1,6 @@
 import React, { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ReportScheduleSimulation } from './ReportScheduleSimulation';
 import {
   Badge,
   Button,
@@ -3230,6 +3231,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
           <h2>旧报告日程</h2>
           <p className="rwb-muted-sm">迁移前旧接口持续可用；仅在对应 Automation 保存成功后停用旧日程。</p>
         </div>
+        <ReportScheduleSimulation />
         {legacyItems.length ? (
           <div className="rwb-plans-list">
             {legacyItems.map((item) => (

@@ -92,6 +92,7 @@ export {
   type SimulationWorkspaceComponentProps,
 } from './SimulationWorkspace';
 export { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
+export { DeliveryCenter } from './DeliveryCenter';
 export { ReportsWorkspace } from './ReportsWorkspace';
 export { OperationsWorkspace } from './OperationsWorkspace';
 export { ProgressWorkspace } from './ProgressWorkspace';
