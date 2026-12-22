@@ -3841,7 +3841,9 @@ Functions:
 - `preview_report_schedule_migrations`
 - `apply_report_schedule_migrations`
 - `automation_events`
+  - 按登记倒序返回 items 和 total。默认每页 30 条，最多 100 条。
 - `retry_subscription`
+  - 须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
 - `automation`
 - `update_automation`
 - `delete_automation`

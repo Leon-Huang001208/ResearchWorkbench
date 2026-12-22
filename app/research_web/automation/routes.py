@@ -73,6 +73,7 @@ def automation_events(
     offset: int = Query(0, ge=0, le=10000000),
     limit: int = Query(30, ge=1, le=100),
 ):
+    """按登记倒序返回 items 和 total。默认每页 30 条，最多 100 条。"""
     return EventJournal(service(request).store).list(offset, limit)
 
 
@@ -80,6 +81,10 @@ def automation_events(
 def retry_subscription(
     event_id: str, subscriber: Subscriber, body: RetrySubscription, request: Request
 ):
+    """须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
+
+    仅失败的指定订阅可重试。202 表示重新排队，状态或次数冲突返回 409。
+    """
     journal = EventJournal(service(request).store)
     if request.headers.get("X-Research-User-Action") != "?1":
         raise AutomationError("需要明确用户操作才可重试", "retry_not_admitted", 403)
