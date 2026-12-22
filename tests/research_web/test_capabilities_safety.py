@@ -1,6 +1,7 @@
 """Additional fail-closed import and publication recovery checks."""
 
 import hashlib
+import importlib.metadata
 import io
 import stat
 import zipfile
@@ -249,3 +250,58 @@ def test_workflow_linked_version_must_still_be_current(api):
     assert client.post(f"/api/research/capabilities/{cid}/publish").status_code == 200
     with pytest.raises(CapabilityError, match="关联版本"):
         service.capabilities.selection(flow)
+    catalog = service.capabilities
+    catalog.transition(flow, "disable")
+    for action in ("enable", "rollback"):
+        with pytest.raises(CapabilityError) as error:
+            catalog.transition(flow, action, 1)
+        assert error.value.code == "linked_version_conflict"
+        assert catalog.row(flow)["status"] == "disabled"
+    catalog.publish(flow)
+    assert catalog.selection(flow)["bindings"][0]["version"] == 2
+    with pytest.raises(CapabilityError, match="关联版本"):
+        catalog.transition(flow, "rollback", 1)
+    assert catalog.selection(flow)["version"] == 2
+
+
+def test_workflow_rechecks_linked_dependencies(api, monkeypatch):
+    client, _, service = api
+    catalog = service.capabilities
+    original = importlib.metadata.version
+    installed = "1.0"
+
+    def version(name):
+        if name != "fixture-linked":
+            return original(name)
+        if installed is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    skill = candidate()
+    skill["metadata"]["dependencies"] = ["fixture-linked>=1,<2"]
+    cid = create(client, skill)["id"]
+    catalog.publish(cid)
+    value = candidate(name="依赖工作流", slug="dependency-flow")
+    value.update(
+        kind="workflow",
+        instructions="",
+        steps=[{"title": "执行研究", "instruction": "使用关联Skill", "skill_id": cid, "tools": []}],
+    )
+    flow = create(client, value)["id"]
+    catalog.publish(flow)
+    before = catalog.selection(flow)
+    for installed, code in [("2.0", "dependency_version"), (None, "dependency_missing")]:
+        for selected in (cid, flow):
+            with pytest.raises(CapabilityError) as error:
+                catalog.selection(selected)
+            assert error.value.code == "blocked_dependencies"
+        check = catalog.check(flow)
+        assert check["status"] == "blocked_dependencies"
+        assert check["issues"][0]["code"] == code
+    catalog.transition(flow, "disable")
+    with pytest.raises(CapabilityError, match="依赖"):
+        catalog.transition(flow, "enable")
+    installed = "1.5"
+    catalog.transition(flow, "enable")
+    assert catalog.selection(flow) == before
