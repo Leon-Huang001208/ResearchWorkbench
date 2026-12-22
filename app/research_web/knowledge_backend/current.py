@@ -348,12 +348,18 @@ class CurrentResearch:
             if exc.code == "weknora_not_found" and exc.status == 404:
                 return "deleted"
             raise
-        if not any(
-            item["document_id"] == row["document_id"] and item["sha256"] == row["sha256"]
-            for item in self.sync.current_documents()
-        ):
-            return "superseded"
         return "current"
+
+    @staticmethod
+    def _published_status(row, state, published):
+        if state != "current":
+            return state
+        for doc in published:
+            if doc["version"] == row["document_version"] and all(
+                doc[key] == row[key] for key in ("document_id", "kb_id", "sha256", "path")
+            ):
+                return "current"
+        return "superseded"
 
     async def _current_read(self, body):
         client, binding, kb_id = await self._current_authorized(body.session_id)
@@ -364,6 +370,7 @@ class CurrentResearch:
             fail("knowledge_library_access_revoked", 403)
         self._current_config(binding, kb_id)
         self._session(body.session_id)
+        state = self._published_status(row, state, self.sync.current_documents())
         return self._projection(row, source_status=state, content=True)
 
     async def _attribution(self, body):
@@ -394,14 +401,7 @@ class CurrentResearch:
                             if len(checked) >= 8:
                                 fail("knowledge_attribution_budget", 413)
                             row = self._receipt(body.session_id, hit, binding, kb_id)
-                            if not any(
-                                all(
-                                    doc[key] == row[key]
-                                    for key in ("document_id", "kb_id", "sha256", "path")
-                                )
-                                and doc["version"] == row["document_version"]
-                                for doc in published
-                            ):
+                            if self._published_status(row, "current", published) != "current":
                                 fail("knowledge_current_version_changed")
                             if await self._receipt_status(client, row) != "current":
                                 fail("knowledge_current_version_changed")
@@ -453,7 +453,7 @@ class CurrentResearch:
                     fail("knowledge_evidence_integrity")
                 state = await self._freeze_source_status(client, row, raw)
                 files[row["sha256"] + ".bin"] = raw
-                documents[(row["document_id"], row["sha256"])] = {
+                documents[(row["document_id"], row["document_version"], row["sha256"])] = {
                     key: row[key]
                     for key in (
                         "document_id",
@@ -471,6 +471,7 @@ class CurrentResearch:
                         **row["chunk"],
                         "hit_id": row["id"],
                         "original_sha256": row["sha256"],
+                        "document_version": row["document_version"],
                         "content_sha256": digest(row["chunk"]["content"].encode()),
                         "source_status": state,
                     }
@@ -480,6 +481,11 @@ class CurrentResearch:
                 fail("knowledge_library_access_revoked", 403)
             self._current_config(binding, kb_id)
             self._session(body.session_id)
+            published = self.sync.current_documents()
+            for row, excerpt in zip(receipts, excerpts, strict=True):
+                excerpt["source_status"] = self._published_status(
+                    row, excerpt["source_status"], published
+                )
             return self.store.create(
                 "evidence",
                 {
@@ -527,14 +533,7 @@ class CurrentResearch:
             or (meta.get("file_hash") and meta["file_hash"] != hashlib.md5(raw).hexdigest())
         ):
             return "changed"
-        return (
-            "current"
-            if any(
-                item["document_id"] == row["document_id"] and item["sha256"] == row["sha256"]
-                for item in self.sync.current_documents()
-            )
-            else "superseded"
-        )
+        return "current"
 
     def registered_sources(self, sid):
         session = self.owner_store.session(sid)
