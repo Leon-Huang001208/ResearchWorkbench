@@ -369,3 +369,61 @@ async def test_freeze_keeps_live_authorization_required_for_pinned_bytes(current
     with pytest.raises(StoreError):
         await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]]))
     assert not (service.store.root / "knowledge-backend/evidence").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"version": 2}, {"path": "moved.pdf"}, {"kb_id": "kb2"}])
+async def test_same_bytes_do_not_upgrade_receipts(current, change):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    service.sync.rows[0].update(change)
+    result = await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert result["source_status"] == "superseded"
+    assert "source_superseded" in result["limitations"]
+    assert result["document_version"] == 1
+    frozen = await service.current_freeze(
+        models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+    )
+    assert frozen["excerpts"][0]["source_status"] == "superseded"
+    assert service.store.original(frozen["id"], hit["sha256"]) == upstream.original_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("freeze", [False, True])
+async def test_recheck_publication_after_final_authorization(current, freeze):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    bases = upstream.knowledge_bases
+    calls = 0
+
+    async def replace_on_recheck():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            service.sync.rows[0]["version"] += 1
+        return await bases()
+
+    upstream.knowledge_bases = replace_on_recheck
+    if freeze:
+        result = await service.current_freeze(
+            models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+        )
+        row = result["excerpts"][0]
+    else:
+        row = await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert row["source_status"] == "superseded"
+
+
+@pytest.mark.asyncio
+async def test_freeze_retains_both_versions_of_identical_file(current):
+    service, _, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    first = (await service.current_query(query))["items"][0]
+    service.sync.rows[0]["version"] += 1
+    second = (await service.current_query(query))["items"][0]
+    frozen = await service.current_freeze(
+        models.CurrentFreeze(session_id=sid, hit_ids=[first["hit_id"], second["hit_id"]])
+    )
+    assert [d["document_version"] for d in frozen["documents"]] == [1, 2]
+    assert [e["document_version"] for e in frozen["excerpts"]] == [1, 2]
+    assert [e["source_status"] for e in frozen["excerpts"]] == ["superseded", "current"]
