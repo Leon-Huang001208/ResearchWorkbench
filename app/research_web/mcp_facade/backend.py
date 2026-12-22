@@ -577,6 +577,7 @@ class DataHubBackend(FrozenBackend):
             "POST",
             f"/api/research/report-workflows/{clean_wf}/claim",
             body=body,
+            report_grant=record.grant_id,
         )
         log.info(
             "mcp_report_run_claimed",
@@ -624,6 +625,7 @@ class DataHubBackend(FrozenBackend):
             "PATCH",
             f"/api/research/report-runs/{clean_run}/status",
             body=body,
+            report_grant=record.grant_id,
         )
         log.info("mcp_report_run_status_updated", run_id=clean_run, status=status)
         return result
@@ -639,6 +641,7 @@ class DataHubBackend(FrozenBackend):
         format_hint: str | None = None,
         append: bool = False,
         mark_ready_for_review: bool = False,
+        submission_id: str | None = None,
     ) -> dict:
         """Upload/append a produced report file (utf-8 or base64) to a claimed report run."""
         if CONFIGURED_DATA_SCOPE not in record.scopes:
@@ -652,6 +655,8 @@ class DataHubBackend(FrozenBackend):
             "mark_ready_for_review": bool(mark_ready_for_review),
             "source_label": "mcp_harness",
         }
+        if submission_id is not None:
+            body["submission_id"] = submission_id
         if format_hint is not None:
             body["format_hint"] = str(format_hint).strip()[:32]
         backend = await self._backend(record.user_id)
@@ -660,6 +665,7 @@ class DataHubBackend(FrozenBackend):
             "POST",
             f"/api/research/report-runs/{clean_run}/artifacts/ingest",
             body=body,
+            report_grant=record.grant_id,
         )
         log.info(
             "mcp_report_run_artifact_submitted",
