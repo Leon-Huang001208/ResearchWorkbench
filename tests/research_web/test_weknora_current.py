@@ -369,3 +369,59 @@ async def test_freeze_keeps_live_authorization_required_for_pinned_bytes(current
     with pytest.raises(StoreError):
         await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]]))
     assert not (service.store.root / "knowledge-backend/evidence").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,change",
+    [
+        ("query", "exclude"),
+        ("query", "disable_first"),
+        ("read", "disable_first"),
+        ("freeze", "disable_first"),
+        ("query", "disable"),
+        ("read", "disable"),
+        ("freeze", "disable"),
+        ("read", "disabled_at_start"),
+        ("freeze", "disabled_at_start"),
+    ],
+)
+async def test_current_rechecks_grants_before_return_or_commit(current, operation, change):
+    service, upstream, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    if operation != "query":
+        hit = (await service.current_query(query))["items"][0]["hit_id"]
+    state = service.sync.status()
+    service.sync.status = lambda: state
+    if change == "disabled_at_start":
+        state["enabled"] = False
+    bases = upstream.knowledge_bases
+    checks = 0
+
+    async def revoke_before_return():
+        nonlocal checks
+        checks += 1
+        if checks == (1 if change == "disable_first" else 2):
+            if change == "exclude":
+                service.owner_store.session(sid)["source_scope"] = ["web"]
+            else:
+                state["enabled"] = False
+        return await bases()
+
+    upstream.knowledge_bases = revoke_before_return
+    upstream.calls.clear()
+    with pytest.raises(StoreError) as error:
+        if operation == "query":
+            await service.current_query(query)
+        elif operation == "read":
+            await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit))
+        else:
+            await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit]))
+    assert error.value.code == (
+        "research_source_excluded" if change == "exclude" else "knowledge_sync_disabled"
+    )
+    if change in {"disabled_at_start", "disable_first"}:
+        assert not any(isinstance(call, tuple) for call in upstream.calls)
+    if operation == "query":
+        assert not service.sync.pins and not list(service.store.records("receipts"))
+    assert not list(service.store.records("evidence"))
