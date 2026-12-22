@@ -497,6 +497,74 @@ test('repository/native locks are never removed, even with stale PID', t => {
   assert.equal(fs.readFileSync(path.join(common, 'index.lock'), 'utf8'), 'untouched');
 });
 
+// Simulate Git taking its object inventory before a concurrent checkpoint appears.
+// The final successful scan and the reads of checkpoint bytes use real Git.
+function checkpointScan(t, scenario) {
+  const {root, projectRoot, options} = fixture(t);
+  const wrapper = path.join(root, 'git-wrapper');
+  const calls = path.join(root, 'scans');
+  const prefix = 'refs/t3/orchestration-v2/checkpoints/session/';
+  if (scenario === 'existing') git(projectRoot, ['update-ref', prefix + '1', 'HEAD']);
+  fs.writeFileSync(wrapper, `#!/bin/sh
+set -eu
+case "$*" in
+  *' fsck --full --no-reflogs')
+    cd '${projectRoot}' || exit 1
+    echo scan >> '${calls}'
+    n=$(wc -l < '${calls}' | tr -d ' ')
+    if [ "$n" -gt 1 ] && [ '${scenario}' != repeated ]; then exec /usr/bin/git "$@"; fi
+    oid=$(/usr/bin/git commit-tree HEAD^{tree} -p HEAD -m "snapshot $n")
+    ref='${prefix}'$n
+    if [ '${scenario}' = unrelated ]; then ref=refs/other/$n; fi
+    /usr/bin/git update-ref "$ref" "$oid"
+    echo "dangling blob $(/usr/bin/git rev-parse HEAD:tracked.txt)"
+    echo "missing commit $oid"
+    case '${scenario}' in
+      stderr) echo private >&2 ;;
+      mixed) echo "missing tree $oid" ;;
+      other) echo 'private' ;;
+      many) for i in 1 2 3 4 5 6 7 8 9; do echo "missing commit $(printf '%040d' "$i")"; done ;;
+      status) exit 1 ;;
+    esac
+    exit 2 ;;
+  *' cat-file commit '*) if [ '${scenario}' = mismatch ]; then echo private; exit 0; fi ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  return {check: () => checkRepository({projectRoot}, {...options, gitPath: wrapper}),
+    count: () => fs.readFileSync(calls, 'utf8').trim().split('\n').length};
+}
+
+test('fsck retries a verified concurrent T3 checkpoint and records the failed scan', t => {
+  const scan = checkpointScan(t, 'valid');
+  const writes = t.mock.method(process.stderr, 'write', () => true);
+  assert.equal(scan.check().fsck, 'PASS');
+  assert.equal(scan.count(), 2);
+  const warning = JSON.parse(writes.mock.calls[0].arguments[0]);
+  assert.equal(warning.code, 'FSCK_CHECKPOINT_RETRY');
+  assert.equal(warning.integrity.exitCode, 2);
+  assert.equal(warning.integrity.missingOids.length, 1);
+});
+
+test('fsck cannot pass on repeated checkpoint races without a clean full scan', t => {
+  const scan = checkpointScan(t, 'repeated');
+  assert.throws(scan.check, {code: 'OBJECT_INTEGRITY_FAILED'});
+  assert.equal(scan.count(), 3);
+});
+
+for (const scenario of ['existing', 'unrelated', 'stderr', 'mixed', 'other', 'many', 'status', 'mismatch']) {
+  test(`fsck rejects ${scenario} without retry or raw output`, t => {
+    const scan = checkpointScan(t, scenario);
+    assert.throws(scan.check, error => {
+      assert.equal(error.code, 'OBJECT_INTEGRITY_FAILED');
+      assert.doesNotMatch(JSON.stringify(error.integrity), /private/);
+      if (scenario === 'many') assert.equal(error.integrity.missingOids.length, 8);
+      return true;
+    });
+    assert.equal(scan.count(), 1);
+  });
+}
+
 test('missing committed objects fail fsck without repair or log writes', t => {
   const {projectRoot, options} = fixture(t);
   const blob = git(projectRoot, ['rev-parse', 'HEAD:tracked.txt']);
@@ -2453,6 +2521,120 @@ test('v1 migration also preserves objects and refs present only in its concurren
   assert.doesNotThrow(()=>maintainBackups({projectRoot,action:'backup-migrate',apply:true},options));
   const migrated=JSON.parse(fs.readFileSync(file));assert.equal(migrated.additionalBundleRefs['refs/heads/bundle-only'],oid);
   assert.equal(verifyBackupDirectory(p.directory,options).restoreVerified,true);
+});
+
+function batchFixture(t, conflict = false) {
+  const {root, projectRoot, options} = cleanupFixture(t);
+  const records = {}, verification = {command:'node --test sample',status:'passed',durationSeconds:1};
+  const worktreeRoot = path.join(root,'trees');
+  for (const taskId of ['parent','one','two','three',...(conflict === 'dependency' ? ['other'] : [])]) {
+    const r = deliveryController.startDelivery({projectRoot,taskId,slug:'work',worktreeRoot});
+    const dir = r.featureWorktree, {dev,ino} = fs.lstatSync(dir);
+    const registration = path.join(projectRoot,'.git/leon-engineering/resource-closeout',taskId);
+    fs.mkdirSync(registration,{recursive:true});
+    fs.writeFileSync(path.join(registration,'resources.json'),JSON.stringify({taskId,roots:{[dir]:[dev,ino]}}),{mode:0o600});
+    if (!['parent','other'].includes(taskId)) {
+      if (conflict === 'dependency' && taskId === 'two') git(dir,['merge','--ff-only',records.one.head]);
+      fs.writeFileSync(path.join(dir, conflict === true && taskId !== 'three' ? 'tracked.txt' : taskId),taskId);
+      git(dir,['add','.']); git(dir,['commit','-m',taskId]);
+    }
+    records[taskId] = {...r,head:git(dir,['rev-parse','HEAD'])};
+  }
+  const call = (taskId,action,args={},extra={}) => runDelivery({projectRoot,taskId,action,...args},{...options,processProbe:()=>false,quotaProbe:()=>({allowed:true}),...extra});
+  const ready = id => call(id,'ready',{candidate:records[id].head,verification});
+  const collect = (members='one,two,three') => call('parent','collect',{members});
+  return {projectRoot,records,call,ready,collect,verification,worktreeRoot};
+}
+
+test('batch freezes verified commits, collects once and retires only after review and merge', async t => {
+  const {projectRoot,records,call,ready,collect,verification,worktreeRoot} = batchFixture(t);
+  await assert.rejects(call('one','ready',{candidate:records.two.head,verification}),{code:'BATCH_EVIDENCE_REQUIRED'});
+  const first = await ready('one');
+  assert.equal(first.due,false);
+  assert.equal((await ready('one')).dueAt,first.dueAt);
+  await assert.rejects(call('one','prepare'),{code:'BATCH_MEMBER_FROZEN'});
+  await assert.rejects(collect('one'),{code:'BATCH_NOT_DUE'});
+  assert.equal((await ready('two')).due,false);
+  assert.equal((await ready('three')).due,true);
+  await assert.rejects(collect('one,one,three'),{code:'BATCH_MEMBERS_INVALID'});
+  const dirty = path.join(records.two.featureWorktree,'dirty');
+  fs.writeFileSync(dirty,'changed');
+  await assert.rejects(collect(),{code:'WORKTREE_DIRTY'});
+  fs.unlinkSync(dirty);
+  const result = await collect();
+  assert.equal((await collect()).featureCommit,result.featureCommit);
+  await assert.rejects(ready('two'),{code:'BATCH_ALREADY_BOUND'});
+  const r = await call('parent','prepare',{worktreeRoot});
+  for (const id of result.members) git(projectRoot,['merge-base','--is-ancestor',records[id].head,r.integrationCommit]);
+  git(projectRoot,['merge','--ff-only',r.integrationCommit]); git(projectRoot,['push','origin','master']);
+  const meta = path.join(projectRoot,'.git/leon-engineering');
+  fs.writeFileSync(path.join(meta,'deliveries/parent.json'),JSON.stringify({...r,status:'ci_passed',mode:'pr',pullRequest:{url:'https://github.com/fixture/repo/pull/1'},ci:{status:'passed'}}));
+  fs.writeFileSync(path.join(meta,'git-safety/reviews/parent.json'),JSON.stringify({candidateCommit:r.integrationCommit,reviewedCommit:r.integrationCommit,status:'PASS',attestedAt:new Date().toISOString()}),{mode:0o600});
+  await assert.rejects(call('parent','cleanup',{},{processProbe:dir=>dir===records.one.featureWorktree}),{code:'WORKTREE_OCCUPIED'});
+  assert.equal((await call('parent','cleanup')).status,'cleaned');
+  for (const id of result.members) assert.equal(fs.existsSync(records[id].featureWorktree),false);
+});
+
+test('batch timeout and queue inspection preserve the first ready time and redact commands', async t => {
+  const {ready,call,collect} = batchFixture(t);
+  const first = await ready('one');
+  const clock = t.mock.method(Date,'now',()=>first.dueAt-1);
+  assert.equal((await call('parent','queue')).due,false);
+  clock.mock.mockImplementation(()=>first.dueAt);
+  const queue = await call('parent','queue');
+  assert.equal(queue.due,true);
+  assert.ok(!JSON.stringify(queue).includes('node --test sample'));
+  assert.deepEqual((await collect('one')).members,['one']);
+});
+
+test('batch conflict preserves both sources and allows deferring only unmerged members', async t => {
+  const {ready,collect,records,call} = batchFixture(t,true);
+  for (const id of ['one','two','three']) await ready(id);
+  await assert.rejects(collect(),{code:'BATCH_MERGE_INCOMPLETE'});
+  const dir = records.parent.featureWorktree;
+  assert.match(git(dir,['status','--porcelain']),/UU tracked.txt/);
+  git(dir,['merge','--abort']);
+  await assert.rejects(collect('two,three'),{code:'BATCH_ALREADY_BOUND'});
+  assert.deepEqual((await collect('one,three')).members,['one','three']);
+  assert.deepEqual((await call('parent','queue')).pending,['two']);
+  assert.equal(git(records.two.featureWorktree,['rev-parse','HEAD']),records.two.head);
+});
+
+test('batch CLI requires one exact SHA and explicit verification', () => {
+  const args = ['delivery','--project','/repo','--task-id','one'];
+  assert.equal(parseCli([...args,'--queue']).options.action,'queue');
+  assert.equal(parseCli([...args,'--collect','--members','one,two']).options.members,'one,two');
+  const ready = [...args,'--ready','--candidate','a'.repeat(40)];
+  assert.throws(()=>parseCli(ready),{code:'VERIFICATION_REQUIRED'});
+  assert.throws(()=>parseCli([...ready,'--candidate','b'.repeat(40)]),{code:'CLI_OPTION_INVALID'});
+  assert.equal(parseCli([...ready,'--verification-command','node --test','--verification-status','passed','--verification-duration-seconds','10']).options.verification.durationSeconds,10);
+});
+
+for (const retry of [false,true]) test(`batch protects ignored original during ${retry ? 'conflict retry' : 'initial merge'}`, async t => {
+  const {ready,collect,records,projectRoot} = batchFixture(t,retry);
+  for (const id of ['one','two','three']) await ready(id);
+  const dir = records.parent.featureWorktree;
+  if (retry) {
+    await assert.rejects(collect(),{code:'BATCH_MERGE_INCOMPLETE'});
+    git(dir,['merge','--abort']);
+  }
+  const before = git(dir,['rev-parse','HEAD']);
+  const name = retry ? 'three' : 'one';
+  fs.appendFileSync(path.join(projectRoot,'.git/info/exclude'),`\n/${name}\n`);
+  const original = path.join(dir,name);
+  fs.writeFileSync(original,'only local copy');
+  const outcome = await collect(retry ? 'one,three' : 'one,two,three').catch(error=>error);
+  assert.equal(fs.readFileSync(original,'utf8'),'only local copy');
+  assert.equal(git(dir,['rev-parse','HEAD']),before);
+  assert.equal(outcome.code,'WORKTREE_IGNORED_DATA');
+});
+
+test('batch refuses a dependency still bound to another unmerged parent', async t => {
+  const {ready,collect,call,records} = batchFixture(t,'dependency');
+  for (const id of ['one','two','three']) await ready(id);
+  await collect('one');
+  await assert.rejects(call('other','collect',{members:'two,three'}),{code:'BATCH_DEPENDENCY_MISSING'});
+  assert.equal(git(records.other.featureWorktree,['rev-parse','HEAD']),records.other.head);
 });
 
 test('restore batches checkpoint refs and rejects incorrect readback', t => {

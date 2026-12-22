@@ -324,6 +324,9 @@ class ReportWorkflowRuntime:
     def public_run(self, row: dict) -> dict:
         row = copy.deepcopy(row)
         if row.get("execution_mode") == "external_harness":
+            row.pop("claim_grant", None)
+            row.pop("submission_receipts", None)
+            row.pop("pending_submission", None)
             if row.get("finalization_status") == "finalized":
                 harness = getattr(getattr(self.service, "report_workflows", None), "harness", None)
                 if harness is not None and not harness.verify_external_finalization(row):

@@ -335,6 +335,31 @@ master
 
 一个并行任务对应一个明确 branch，原则上对应一个独立 worktree。合并后仅在确认提交已进入 `master`、worktree 没有未归并修改且没有进程占用时，才移除该 worktree 和失效短期分支。2026-10-07已启用master保护：PR、最新基线和Actions check（app15368）强制通过，管理员也受约束；平台条件门继续由任务回执校验。禁止强推/删除主线及未解决讨论由远端保护执行；各平台条件 CI 与真机证据仍是项目任务合同，不能宣称全部被远端无条件强制。
 
+## 多窗口批量集成
+
+同一 Mac mini 上的并行任务仍从最新主线分别 `--start`。分配一个集成窗口负责共享 README、索引、路由冲突及 18088 的构建和切换，沿用 UI 即时预览要求。已经发布的 PR 沿原任务交付。独立任务可以继续单独交付。
+
+1. 每个窗口运行本模块验证，提交到自己的受管分支。向集成窗口交接任务 ID、路径、基线与完整 HEAD、变更范围、依赖顺序、共享文件需求、实际验证命令、耗时和证据位置。命令不含凭据。登记后冻结该提交，成员不再独立 prepare 或推送。未绑定的成员返修后重新验证并登记新 HEAD，重新计时。
+2. 集成窗口收到首份就绪通知即按 `dueAt`（Unix 毫秒）设置一次会话提醒，每条新通知复核队列。满 3 个就绪模块或最早的模块满 15 分钟立即组批，先到为准。命令只返回时间和状态，不启动后台服务。检查依赖及冲突，按依赖顺序选取成员，剩余成员沿用原计时。另起干净父任务，按完整 SHA 合入，保留各提交历史。
+
+```bash
+P=/Users/leon/Developer/ResearchWorkbench-main
+batch_delivery() {
+  node "$P/scripts/git_safety.mjs" delivery --project "$P" --backup-root /Volumes/WorkDisk/Data/RWB/git-safety --task-id "$@"
+}
+# 模块窗口在本模块工作树运行，变量来自刚完成的本地验证
+batch_delivery "$TASK" --ready --candidate "$(/usr/bin/git rev-parse HEAD)" --verification-command "$COMMAND" --verification-status passed --verification-duration-seconds "$SECONDS_USED"
+# 集成窗口使用已登记的任务查询，父任务 ID 每批唯一
+batch_delivery "$TASK" --queue
+batch_delivery "$PARENT" --start --slug integration
+batch_delivery "$PARENT" --collect --members "$FIRST,$SECOND,$THIRD"
+```
+
+3. 冲突会保留现场和失败记录。在父树核对并解决冲突、提交后重跑同一 collect。需拆批时先保护人工修改，确认未完成合并已安全退出，再按原顺序重跑 collect，列表只能去掉尚未合入的成员。已合入的提交保留，后续问题在父任务返修并重新验收。禁止重置其他窗口或挪用已发布任务。
+4. 统一补齐共享改动，父任务按下文 prepare，对最终完整差异执行 Router、独立评审、一次 publish 和一份 PR 的所有所选检查。更新基线或返修后按新候选重验。合并后用 `--status --defer-cleanup` 确认，安全快进本地 master，切回主仓预览，再由父任务 `--cleanup`。逐个复核成员的登记身份、分支、HEAD、合入、未跟踪及忽略内容和占用。受阻时保留资源并重试。Git common 私有队列记录父任务、成员 SHA、命令摘要、退出时间和空间变化，成员沿用父 PR 的验证身份，原始启动回执不产生独立 PR 或 CI 结论。
+
+完整性检查仅在扫描期间新增的直接 T3 检查点能逐个解释所有缺失提交、对象内容复算一致且无其他错误时重跑。最多三次完整扫描，必须有一次 `git fsck --full --no-reflogs` 成功。其他损坏和持续失败仍阻断交付。
+
 ## 精确维护作业目标
 
 `ExactJobBinding` 仅绑定原生产目标或已登记私有演练根、label、plist、domain、端口及
