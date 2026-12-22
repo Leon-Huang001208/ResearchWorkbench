@@ -1,7 +1,32 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-21",
+  "asOf": "2026-12-22",
   "features": [
+    {
+      "id": "strategy-workspace-v2-phase3-dynamic-alerts-handoff",
+      "module": "策略",
+      "title": "策略模块 Phase 3：五态土壤动态择时回测、风控预警推送、周报草稿与 QDII 拆股复权",
+      "summary": "策略工作区完成 Phase 3 全链路闭环：ETF 组合模拟新增严格因果 T-1 五态土壤动态择时回测（mode=regime_dynamic）、四类资产桶与可折叠 5×4 矩阵编辑器、动态 vs 静态对比及切换时间线；持仓与风控新增确定性风控预警与受控交付渠道预览/推送弹窗（GET /alerts + POST /alerts/push，强制 X-Research-User-Action: ?1，零密钥泄露，未配置通道诚实提示）；宏观页与 ETF 模拟页一键生成配置周报草稿流转至研报中心（POST /handoff/report-draft）；新增纯标准库脚本回填 WorkDisk PIT 湖 513100.SH/513500.SH/159941.SZ 2022 拆股复权因子并升至 adj_qfq。",
+      "scope": "app/research_web/pit_cockpit_routes.py、scripts/backfill_qdii_etf_adjustments.py、app/research_web/ui/{core,strategy-hub}.mjs、app/research_web/ui_frontend/src/{StrategyEtfSimWorkspace,StrategyMacroWorkspace,StrategyJournalWorkspace,ReportsWorkspace}.tsx、styles/strategy-workspace.css、shell-dist 及文档中心产物。",
+      "next": "完成独立核验、macOS 全量验证与 GitHub CI 门禁后合入主线；Windows/Linux 原生验收保持 NOT_RUN 由对应平台接手。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md",
+      "updated": "2026-12-22",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "已在 macOS 本地完成离线单测、WorkDisk PIT 湖实盘回填与 18088 实盘联调、shell-dist 构建及 UI Token/路由/文档中心/约束门禁检查；通知渠道外发依赖用户在设置页配置有效渠道凭据；Windows/Linux 原生验收由对应平台接手。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "策略模块 Phase 3 架构总览",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/ARCHITECTURE.md"
+        }
+      ]
+    },
     {
       "id": "strategy-workspace-v2-phase2-etf-sim",
       "module": "策略",

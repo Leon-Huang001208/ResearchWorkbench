@@ -4368,6 +4368,7 @@ const LOGIC_DRAFT_HANDOFF_KEY = 'rwb.reports.logic_draft_handoff.v1';
 
 interface LogicDraftHandoffPayload {
   draft_id?: string;
+  source?: string;
   title: string;
   target_kind?: string;
   target_id?: string;
@@ -4376,22 +4377,25 @@ interface LogicDraftHandoffPayload {
   content?: string;
   summary?: string;
   sections?: Array<string | { title?: string; heading?: string }>;
+  as_of_date?: string;
+  generated_at?: string;
   created_at?: string;
 }
 
-function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
-  if (typeof window === 'undefined') return null;
+function parseDraftHandoffRaw(raw: string | null): LogicDraftHandoffPayload | null {
+  if (!raw) return null;
   try {
-    const raw = window.sessionStorage.getItem(LOGIC_DRAFT_HANDOFF_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== 'object') return null;
+    const source = parsed.source ? String(parsed.source) : undefined;
+    const isStrategy = source === 'strategy_workbench';
     const title = String(parsed.title || '').trim();
     const markdown = String(parsed.markdown ?? parsed.content ?? '').trim();
     if (!title && !markdown) return null;
     return {
       draft_id: parsed.draft_id ? String(parsed.draft_id) : undefined,
-      title: title || '来自 Logic OS 的研报草稿',
+      source,
+      title: title || (isStrategy ? '来自策略工作台的配置周报草稿' : '来自 Logic OS 的研报草稿'),
       target_kind: parsed.target_kind ? String(parsed.target_kind) : undefined,
       target_id: parsed.target_id ? String(parsed.target_id) : undefined,
       symbol: parsed.symbol ? String(parsed.symbol) : undefined,
@@ -4400,6 +4404,8 @@ function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
       sections: Array.isArray(parsed.sections)
         ? (parsed.sections as LogicDraftHandoffPayload['sections'])
         : undefined,
+      as_of_date: parsed.as_of_date ? String(parsed.as_of_date) : undefined,
+      generated_at: parsed.generated_at ? String(parsed.generated_at) : undefined,
       created_at: parsed.created_at ? String(parsed.created_at) : undefined,
     };
   } catch {
@@ -4407,9 +4413,32 @@ function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
   }
 }
 
+function readLogicDraftHandoff(): LogicDraftHandoffPayload | null {
+  if (typeof window === 'undefined') return null;
+  let localDraft: LogicDraftHandoffPayload | null = null;
+  let sessionDraft: LogicDraftHandoffPayload | null = null;
+  try {
+    localDraft = parseDraftHandoffRaw(window.localStorage?.getItem(LOGIC_DRAFT_HANDOFF_KEY) ?? null);
+  } catch {
+    localDraft = null;
+  }
+  try {
+    sessionDraft = parseDraftHandoffRaw(window.sessionStorage?.getItem(LOGIC_DRAFT_HANDOFF_KEY) ?? null);
+  } catch {
+    sessionDraft = null;
+  }
+  if (localDraft && sessionDraft) {
+    const localTs = Date.parse(localDraft.generated_at || localDraft.created_at || '') || 0;
+    const sessionTs = Date.parse(sessionDraft.generated_at || sessionDraft.created_at || '') || 0;
+    return localTs >= sessionTs ? localDraft : sessionDraft;
+  }
+  return localDraft || sessionDraft;
+}
+
 function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
   if (draft.summary) return draft.summary;
   const parts: string[] = [];
+  if (draft.as_of_date) parts.push(`截至 ${draft.as_of_date}`);
   if (draft.symbol) parts.push(`标的 ${draft.symbol}`);
   if (draft.sections?.length) parts.push(`含 ${draft.sections.length} 个结构化章节`);
   const firstBodyLine = (draft.markdown || '')
@@ -4418,6 +4447,9 @@ function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
     .find((line) => line.length >= 6 && line !== draft.title);
   if (firstBodyLine) {
     parts.push(firstBodyLine.length > 90 ? `${firstBodyLine.slice(0, 90)}…` : firstBodyLine);
+  }
+  if (draft.source === 'strategy_workbench') {
+    return parts.join(' · ') || '已从策略工作台带入配置周报草稿，可直接预览、复制或填入新建报告。';
   }
   return parts.join(' · ') || '已从 Logic OS 带入结构化研报草稿，可直接复制或填入新建报告。';
 }
@@ -4463,7 +4495,11 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     syncLogicDraft();
     if (typeof window === 'undefined') return;
     const onHashChange = () => {
-      if (window.location.hash.includes('from=logic')) {
+      if (
+        window.location.hash.startsWith('#/reports') ||
+        window.location.hash.includes('from=logic') ||
+        window.location.hash.includes('from=strategy')
+      ) {
         syncLogicDraft();
       }
     };
@@ -4476,7 +4512,12 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     setLogicDraftPreviewOpen(false);
     if (typeof window !== 'undefined') {
       try {
-        window.sessionStorage.removeItem(LOGIC_DRAFT_HANDOFF_KEY);
+        window.localStorage?.removeItem(LOGIC_DRAFT_HANDOFF_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+      try {
+        window.sessionStorage?.removeItem(LOGIC_DRAFT_HANDOFF_KEY);
       } catch {
         // Ignore storage errors.
       }
@@ -4486,10 +4527,11 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const applyLogicDraftToCreate = () => {
     if (!logicDraft) return;
     const draftMarkdown = logicDraft.markdown || logicDraft.content || logicDraft.title;
+    const isStrategyDraft = logicDraft.source === 'strategy_workbench';
     if (props.allowed) {
       setTemplateCreatePreset({
         mode: 'template',
-        templateId: logicDraft.draft_id || 'logic-os-draft',
+        templateId: logicDraft.draft_id || (isStrategyDraft ? 'strategy-workbench-draft' : 'logic-os-draft'),
         templateTitle: logicDraft.title,
         templateContent: draftMarkdown,
       });
@@ -4897,11 +4939,17 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     );
   }
 
+  const isStrategyDraft = logicDraft?.source === 'strategy_workbench';
   const logicDraftBanner = logicDraft ? (
     <StatusBanner
       tone="info"
-      title={`已带入逻辑草稿：${logicDraft.title}`}
+      title={
+        isStrategyDraft
+          ? `来自策略工作台的配置周报草稿：${logicDraft.title}`
+          : `已带入逻辑草稿：${logicDraft.title}`
+      }
       data-logic-draft-banner=""
+      data-draft-source={isStrategyDraft ? 'strategy_workbench' : 'logic_os'}
       onDismiss={dismissLogicDraft}
       dismissLabel="关闭草稿提示"
       actions={
@@ -4909,11 +4957,20 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           <Button
             size="sm"
             variant="ghost"
+            data-logic-draft-preview-btn=""
+            onClick={() => setLogicDraftPreviewOpen(true)}
+          >
+            <ShellIcon name="eye" />
+            <span>预览草稿</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
             data-logic-draft-copy=""
             onClick={() =>
               void copyText(
                 logicDraft.markdown || logicDraft.content || logicDraft.title,
-                '逻辑草稿全文',
+                isStrategyDraft ? '配置周报草稿全文' : '逻辑草稿全文',
               )
             }
           >

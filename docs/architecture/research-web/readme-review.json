@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "中国证券网新闻和快讯合并为 cnstock，复用既有资讯查询工具和数据源设置。",
-  "reason": "本次仅更新查询参数、目录、设置展示和使用手册，根 README 的产品定位、依赖与安装入口均适用。"
+  "summary": "Deliver Strategy Workspace Phase 3 (causal T-1 5-state regime-dynamic ETF backtest, deterministic risk alerts & controlled delivery-channel push, Strategy-to-Reports weekly allocation draft handoff, and WorkDisk PIT lake QDII ETF official 2022 split adjustment backfill); root README unchanged.",
+  "reason": "Feature iteration inside existing Research Web runtime, pure-stdlib SQLite mode=ro boundary, and delivery-channel transport; zero new third-party dependencies and no change to public installation entrypoints or top-level README quickstart."
 }

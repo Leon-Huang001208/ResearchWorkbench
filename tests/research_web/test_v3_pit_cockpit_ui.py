@@ -839,8 +839,8 @@ def test_reads_enforce_mode_ro_and_openapi_parameter_descriptions(tmp_path, monk
         p: v for p, v in schema["paths"].items() if p.startswith("/api/research/pit-cockpit")
     }
     assert (
-        len(cockpit_paths) == 10
-    )  # /overview, /patterns, /factors, /industries, /vetoes, /veto-check, /journal, /journal/{entry_id}, /etf-universe, /etf-backtest
+        len(cockpit_paths) == 13
+    )  # /overview, /patterns, /factors, /industries, /vetoes, /veto-check, /journal, /journal/{entry_id}, /etf-universe, /etf-backtest, /alerts, /alerts/push, /handoff/report-draft
     for path, item in cockpit_paths.items():
         for method, operation in item.items():
             for param in operation.get("parameters") or []:

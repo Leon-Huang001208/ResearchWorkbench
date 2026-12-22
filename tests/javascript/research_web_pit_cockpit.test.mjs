@@ -473,7 +473,7 @@ async function flushReact() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* API methods with userAction guards', async () => {
+test('core.mjs parses strategy routes/redirects and exposes all 15 pitCockpit* API methods with userAction guards', async () => {
   assert.deepEqual(parseRoute('#/market?view=cockpit'), {
     page: 'market',
     sessionId: null,
@@ -512,6 +512,9 @@ test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* A
     'pitCockpitCreateJournal',
     'pitCockpitUpdateJournal',
     'pitCockpitDeleteJournal',
+    'pitCockpitAlerts',
+    'pitCockpitPushAlerts',
+    'pitCockpitReportDraft',
   ]) {
     assert.equal(typeof api[methodName], 'function', `api.${methodName} must exist`);
   }
@@ -528,8 +531,11 @@ test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* A
   await api.pitCockpitCreateJournal({ symbol: '600519', action: 'buy', trade_date: '2026-12-12' });
   await api.pitCockpitUpdateJournal('tdj_1', { stop_loss_price: 1450 });
   await api.pitCockpitDeleteJournal('tdj_1');
+  await api.pitCockpitAlerts();
+  await api.pitCockpitPushAlerts({ min_severity: 'warning', dry_run: true });
+  await api.pitCockpitReportDraft({ profile: 'aggressive', include_macro: true, include_frameworks: true, include_journal: true });
 
-  assert.equal(calls.length, 12);
+  assert.equal(calls.length, 15);
   assert.equal(calls[0].url, '/api/research/pit-cockpit/overview?profile=balanced');
   assert.equal(calls[0].options.method, 'GET');
 
@@ -561,6 +567,17 @@ test('core.mjs parses strategy routes/redirects and exposes all 12 pitCockpit* A
   assert.equal(calls[11].url, '/api/research/pit-cockpit/journal/tdj_1');
   assert.equal(calls[11].options.method, 'DELETE');
   assert.equal(calls[11].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[12].url, '/api/research/pit-cockpit/alerts');
+  assert.equal(calls[12].options.method, 'GET');
+
+  assert.equal(calls[13].url, '/api/research/pit-cockpit/alerts/push');
+  assert.equal(calls[13].options.method, 'POST');
+  assert.equal(calls[13].options.headers['X-Research-User-Action'], '?1');
+
+  assert.equal(calls[14].url, '/api/research/pit-cockpit/handoff/report-draft');
+  assert.equal(calls[14].options.method, 'POST');
+  assert.equal(calls[14].options.headers['X-Research-User-Action'], '?1');
 });
 
 test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 4 seats and keep 3-item marketTabs intact', () => {
@@ -1294,6 +1311,442 @@ test('StrategyEtfSimWorkspace DOM contract renders stress portfolio_max_dd_pct, 
     await flushReact();
     assert.match(container.textContent, /本次组合回测未能生成结果/);
     assert.match(container.textContent, /599999\.SH：缺少历史日线数据/);
+  } finally {
+    handle?.dispose();
+    for (const [key, desc] of Object.entries(prevGlobals)) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test('strategy-workspace.css and Phase 3 Strategy TSX enforce zero bare px > 3, zero bare #hex, zero status dots', () => {
+  const cssRaw = readText('app/research_web/ui_frontend/src/styles/strategy-workspace.css');
+  const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const barePx = [...css.matchAll(/(?<![-\w.#])(\d+(?:\.\d+)?)px\b/g)].map((m) => Number(m[1])).filter((v) => v > 3);
+  assert.deepEqual(barePx, [], `strategy-workspace.css has bare px > 3: ${barePx.join(', ')}`);
+  const bareHex = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
+  assert.deepEqual(bareHex, [], `strategy-workspace.css has bare #hex colors: ${bareHex.join(', ')}`);
+
+  for (const rel of [
+    'app/research_web/ui_frontend/src/StrategyEtfSimWorkspace.tsx',
+    'app/research_web/ui_frontend/src/StrategyMacroWorkspace.tsx',
+    'app/research_web/ui_frontend/src/StrategyJournalWorkspace.tsx',
+  ]) {
+    const tsx = readText(rel);
+    assert.equal(tsx.includes('dangerouslySetInnerHTML'), false, `${rel} must not use dangerouslySetInnerHTML`);
+    assert.equal(/tiny-dot|status-dot|pulse-dot/.test(tsx), false, `${rel} must never render status dots`);
+  }
+});
+
+test('strategy-hub Phase 3 wires alerts silent fallback, pushAlerts, and createReportDraft -> localStorage + #/reports', async () => {
+  const store = new Map();
+  const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); },
+    },
+  });
+
+  try {
+    const apiLog = [];
+    let alertsShouldFail = true;
+    const api = {
+      async request() { return { data_success: true, rows: [] }; },
+      async pitCockpitOverview(profile) { return { available: true, profile }; },
+      async pitCockpitJournal() { return { available: true, entries: [], stats: {} }; },
+      async pitCockpitEtfUniverse() { return { available: true, total: 2, items: [] }; },
+      async pitCockpitAlerts() {
+        apiLog.push(['alerts']);
+        if (alertsShouldFail) throw new Error('alerts_endpoint_unavailable');
+        return {
+          available: true,
+          generated_at: '2026-12-22T01:00:00Z',
+          as_of_date: '2026-12-21',
+          counts: { critical: 1, warning: 1, info: 0, total: 2 },
+          alerts: [
+            { id: 'a1', kind: 'stop_loss_breach', severity: 'critical', title: '贵州茅台跌破止损线', detail: '跌破 1450', symbol: '600519.SH', trade_date: '2026-12-21', action_href: '#/simulation/journal' },
+            { id: 'a2', kind: 'regime_shift_alert', severity: 'warning', title: '市场土壤切换', detail: '震荡轮动 -> 主升浪', symbol: null, trade_date: '2026-12-21', action_href: '#/simulation/macro' },
+          ],
+          channels: [{ id: 'ch_feishu', name: '投研飞书群', kind: 'feishu', enabled: true }],
+        };
+      },
+      async pitCockpitPushAlerts(body) {
+        apiLog.push(['push_alerts', body]);
+        return { pushed: false, dry_run: Boolean(body.dry_run), alert_count: 2, title: '风控预警简报', markdown: '### 风控预警\n- 600519.SH 跌破止损', channel_id: body.channel_id || null };
+      },
+      async pitCockpitReportDraft(body) {
+        apiLog.push(['report_draft', body]);
+        return {
+          draft_id: 'draft_strat_1',
+          source: 'strategy_workbench',
+          title: '2026W51 策略配置周报草稿',
+          generated_at: '2026-12-22T02:00:00Z',
+          as_of_date: '2026-12-21',
+          summary: 'PIT 进攻配置 65% 权益预算',
+          sections: [{ id: 'macro', heading: '一、宏观土壤', markdown: '主升浪' }],
+          markdown: '# 2026W51 策略配置周报草稿\n\n## 一、宏观土壤\n主升浪',
+        };
+      },
+    };
+
+    const navigated = [];
+    const adapter = createStrategyHubAdapter({
+      api,
+      getState: () => ({ route: parseRoute('#/simulation/macro') }),
+      render() {},
+      onNavigate: (hash) => navigated.push(hash),
+    });
+
+    // Silent fallback when alerts fails during macro load
+    await adapter.activate(parseRoute('#/simulation/macro'));
+    assert.equal(adapter.state.error, '', 'alerts failure must fall back silently');
+    assert.equal(adapter.state.alerts, null);
+
+    // Alerts succeeds on journal load
+    alertsShouldFail = false;
+    await adapter.activate(parseRoute('#/simulation/journal'));
+    assert.equal(adapter.state.alerts.counts.total, 2);
+
+    const journalModel = strategyWorkspaceModel({ route: parseRoute('#/simulation/journal'), strategyHub: adapter }).strategyJournal;
+    assert.equal(journalModel.alerts.counts.critical, 1);
+    assert.equal(typeof journalModel.onPushAlerts, 'function');
+    const previewRes = await journalModel.onPushAlerts({ min_severity: 'warning', dry_run: true });
+    assert.equal(previewRes.dry_run, true);
+    assert.equal(previewRes.alert_count, 2);
+
+    // Strategy -> Reports weekly draft handoff writes localStorage + navigates to #/reports
+    const macroModel = strategyWorkspaceModel({ route: parseRoute('#/simulation/macro'), strategyHub: adapter }).strategyMacro;
+    assert.equal(typeof macroModel.onCreateReportDraft, 'function');
+    const draft = await macroModel.onCreateReportDraft({ profile: 'aggressive' });
+    assert.equal(draft.source, 'strategy_workbench');
+    assert.deepEqual(navigated, ['#/reports']);
+    const saved = JSON.parse(store.get('rwb.reports.logic_draft_handoff.v1') || 'null');
+    assert.ok(saved);
+    assert.equal(saved.source, 'strategy_workbench');
+    assert.equal(saved.draft_id, 'draft_strat_1');
+
+    // ETF Sim workspace also receives onCreateReportDraft
+    const etfModel = strategyWorkspaceModel({ route: parseRoute('#/simulation/etf'), strategyHub: adapter }).strategyEtf;
+    assert.equal(typeof etfModel.onCreateReportDraft, 'function');
+    adapter.cancel();
+  } finally {
+    if (prevLocalStorage) Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('Phase 3 DOM contracts: ETF regime_dynamic mode, Macro alert/draft, Journal alerts modal preview/push, and Reports handoff banner', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const dom = createMinimalDom();
+  const localMap = new Map();
+  const sessionMap = new Map();
+  dom.window.localStorage = {
+    getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+    setItem: (k, v) => { localMap.set(k, String(v)); },
+    removeItem: (k) => { localMap.delete(k); },
+  };
+  dom.window.sessionStorage = {
+    getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+    setItem: (k, v) => { sessionMap.set(k, String(v)); },
+    removeItem: (k) => { sessionMap.delete(k); },
+  };
+  dom.window.location = { hash: '#/reports' };
+
+  const prevGlobals = {};
+  for (const key of [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'KeyboardEvent', 'MouseEvent', 'FocusEvent',
+    'requestAnimationFrame', 'cancelAnimationFrame', 'localStorage', 'sessionStorage',
+  ]) {
+    prevGlobals[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: dom.window[key] });
+  }
+
+  const container = dom.document.createElement('div');
+  dom.document.body.appendChild(container);
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+
+  let handle = null;
+  try {
+    handle = shell.mountResearchShell(container, { marker: 'phase3-test' });
+    await flushReact();
+
+    // 1. StrategyEtfSimWorkspace: regime_dynamic mode + comparison strip + breakdown + switches + report draft
+    const etfRuns = [];
+    const etfDraftCalls = [];
+    const dynamicResult = {
+      available: true,
+      mode: 'regime_dynamic',
+      effective_start_date: '2021-01-04',
+      effective_end_date: '2026-12-21',
+      limiting_symbol: '511260.SH',
+      missing_dates_dropped: 0,
+      rebalance_freq: 'quarterly',
+      benchmark: '000300.SH',
+      fee_bps: 5,
+      data_warnings: [],
+      metrics: {
+        total_return_pct: 48.2,
+        cagr_pct: 8.15,
+        annualized_vol_pct: 9.2,
+        sharpe: 0.96,
+        calmar: 0.88,
+        max_drawdown_pct: -9.25,
+        benchmark_total_return_pct: -5.4,
+        benchmark_max_drawdown_pct: -42.1,
+        excess_return_pct: 53.6,
+        total_turnover_pct: 210,
+        total_fee_drag_pct: 0.21,
+      },
+      curve: [
+        { date: '2021-01-04', portfolio_nav: 1.0, benchmark_nav: 1.0, drawdown_pct: 0.0 },
+        { date: '2026-12-21', portfolio_nav: 1.482, benchmark_nav: 0.946, drawdown_pct: -2.1 },
+      ],
+      annual_returns: [{ year: '2025', portfolio_pct: 12.1, benchmark_pct: 4.5, excess_pct: 7.6 }],
+      holding_contributions: [],
+      stress_windows: [],
+      regime_summary: {
+        profile: 'aggressive',
+        assets: { equity: '510300.SH', bond: '511260.SH', gold: '518880.SH', cash: 'CASH_CN' },
+        matrix_used: {},
+        switch_count: 14,
+        switches: [
+          { date: '2025-10-08', from_regime: 'range_chop', to_regime: 'bull_main_wave' },
+          { date: '2026-04-15', from_regime: 'bull_main_wave', to_regime: 'bear_defensive' },
+        ],
+        regime_breakdown: [
+          { regime: 'bull_main_wave', label: '主升浪', days: 320, share_pct: 26.5, cumulative_return_pct: 31.4 },
+          { regime: 'bear_defensive', label: '熊市防御', days: 280, share_pct: 23.2, cumulative_return_pct: 4.8 },
+        ],
+        static_comparison: {
+          label: '静态60/40基准',
+          total_return_pct: 24.5,
+          cagr_pct: 4.45,
+          sharpe: 0.52,
+          max_drawdown_pct: -18.6,
+          excess_cagr_pct: 3.7,
+          max_dd_improvement_pct: 9.35,
+        },
+      },
+    };
+
+    handle.render({
+      children: h(shell.StrategyEtfSimWorkspace, {
+        universe: { available: true, total: 10, items: [] },
+        result: dynamicResult,
+        onRunBacktest: (payload) => { etfRuns.push(payload); },
+        onCreateReportDraft: (opts) => { etfDraftCalls.push(opts); },
+      }),
+    });
+    await flushReact();
+
+    // Switch mode SegmentedControl to regime_dynamic
+    const dynamicRadio = container.querySelectorAll('input[type="radio"]').find((r) => r.getAttribute('value') === 'regime_dynamic');
+    assert.ok(dynamicRadio, 'regime_dynamic mode option must exist');
+    dynamicRadio.click();
+    await flushReact();
+
+    assert.ok(container.querySelector('[data-regime-assets-picker]'), '4-bucket ETF selector must render in regime_dynamic mode');
+    assert.ok(container.querySelector('[data-regime-matrix-editor]'), 'collapsible 5-state matrix editor must render');
+    assert.ok(container.querySelector('[data-regime-comparison-strip]'), 'Dynamic vs Static comparison strip must render');
+    assert.ok(container.querySelector('[data-regime-breakdown]'), '5-state regime breakdown table must render');
+    assert.ok(container.querySelector('[data-regime-switches]'), 'collapsible switch timeline must render');
+    assert.match(container.textContent, /\+3\.70%/, 'excess CAGR must render');
+    assert.match(container.textContent, /\+9\.35%/, 'max DD improvement must render');
+    assert.match(container.textContent, /14 次/);
+    assert.match(container.textContent, /2025-10-08/);
+
+    // Trigger dynamic run and assert payload
+    const runDynamicBtn = container.querySelector('[data-etf-sim-run]');
+    assert.ok(runDynamicBtn);
+    runDynamicBtn.click();
+    await flushReact();
+    assert.equal(etfRuns.length, 1);
+    assert.equal(etfRuns[0].mode, 'regime_dynamic');
+    assert.equal(etfRuns[0].regime_profile, 'aggressive');
+    assert.deepEqual(etfRuns[0].regime_assets, { equity: '510300.SH', bond: '511260.SH', gold: '518880.SH', cash: 'CASH_CN' });
+
+    // Click "送入报告起草周报 →"
+    const etfDraftBtn = container.querySelector('[data-etf-report-draft]');
+    assert.ok(etfDraftBtn);
+    etfDraftBtn.click();
+    await flushReact();
+    assert.equal(etfDraftCalls.length, 1);
+    assert.equal(etfDraftCalls[0].etf_backtest_snapshot.mode, 'regime_dynamic');
+
+    // 2. StrategyMacroWorkspace: urgent alert StatusBanner + weekly draft button
+    const macroDraftCalls = [];
+    handle.render({
+      children: h(shell.StrategyMacroWorkspace, {
+        profile: 'balanced',
+        overview: { available: true, market_state: { regime_label: 'range_chop', as_of_date: '2026-12-21' }, allocation: { asset_bar: { equity_pct: 40, bond_pct: 32, gold_pct: 18, cash_pct: 10 } } },
+        alerts: {
+          available: true,
+          counts: { critical: 0, warning: 1, info: 0, total: 1 },
+          alerts: [{ id: 'a_shift', kind: 'regime_shift_alert', severity: 'warning', title: '市场土壤近期切换', detail: '震荡轮动 -> 主升浪', action_href: '#/simulation/macro' }],
+          channels: [],
+        },
+        onCreateReportDraft: (opts) => { macroDraftCalls.push(opts); },
+      }),
+    });
+    await flushReact();
+    const macroBanner = container.querySelector('[data-macro-alert-banner]');
+    assert.ok(macroBanner, 'Macro workspace must render StatusBanner for regime_shift_alert');
+    assert.match(macroBanner.textContent, /市场土壤近期切换/);
+    assert.ok(macroBanner.querySelector('a[href="#/simulation/journal"]'), 'Alert banner must link to #/simulation/journal');
+
+    const macroDraftBtn = container.querySelector('[data-macro-report-draft]');
+    assert.ok(macroDraftBtn);
+    macroDraftBtn.click();
+    await flushReact();
+    assert.deepEqual(macroDraftCalls, [{ profile: 'balanced' }]);
+
+    // 3. StrategyJournalWorkspace: Risk Alerts & Push Modal (preview dry_run=true + push dry_run=false channel_not_configured)
+    const pushPayloads = [];
+    handle.render({
+      children: h(shell.StrategyJournalWorkspace, {
+        journal: { available: true, entries: [], stats: {} },
+        alerts: {
+          available: true,
+          as_of_date: '2026-12-21',
+          counts: { critical: 1, warning: 1, info: 0, total: 2 },
+          alerts: [
+            { id: 'al_1', kind: 'stop_loss_breach', severity: 'critical', title: '600519.SH 击穿止损线', detail: '现价低于止损价', symbol: '600519.SH', trade_date: '2026-12-21', action_href: '#/simulation/journal' },
+            { id: 'al_2', kind: 'near_stop_loss', severity: 'warning', title: '300750.SZ 接近止损线', detail: '距止损 1.4%', symbol: '300750.SZ', trade_date: '2026-12-21', action_href: '#/simulation/journal' },
+          ],
+          channels: [],
+        },
+        onPushAlerts: async (payload) => {
+          pushPayloads.push(payload);
+          if (payload.dry_run) {
+            return { pushed: false, dry_run: true, alert_count: 2, title: '策略风控预警卡片', markdown: '### 风控摘要\n- **600519.SH** 击穿止损线' };
+          }
+          return { pushed: false, dry_run: false, reason: 'channel_not_configured', message: '尚未配置通知通道，请先在设置页启用' };
+        },
+      }),
+    });
+    await flushReact();
+
+    const alertsTrigger = container.querySelector('[data-journal-alerts-trigger]');
+    assert.ok(alertsTrigger);
+    assert.match(alertsTrigger.textContent, /风控预警 & 推送/);
+    assert.match(alertsTrigger.textContent, /2/);
+    alertsTrigger.click();
+    await flushReact();
+
+    const alertsModal = container.querySelector('[data-journal-alerts-modal]');
+    assert.ok(alertsModal);
+    assert.match(alertsModal.textContent, /600519\.SH 击穿止损线/);
+    assert.ok(alertsModal.querySelector('a[href="#/settings/channels"]'), 'Unconfigured channels hint must link to #/settings/channels');
+
+    const previewBtn = alertsModal.querySelector('[data-alerts-preview-btn]');
+    assert.ok(previewBtn);
+    previewBtn.click();
+    await flushReact();
+    assert.equal(pushPayloads.length, 1);
+    assert.equal(pushPayloads[0].dry_run, true);
+    assert.equal(pushPayloads[0].min_severity, 'warning');
+    const previewBox = alertsModal.querySelector('[data-alerts-markdown-preview]');
+    assert.ok(previewBox);
+    assert.match(previewBox.textContent, /风控摘要/);
+
+    const pushBtn = alertsModal.querySelector('[data-alerts-push-btn]');
+    assert.ok(pushBtn);
+    pushBtn.click();
+    await flushReact();
+    assert.equal(pushPayloads.length, 2);
+    assert.equal(pushPayloads[1].dry_run, false);
+    assert.match(alertsModal.textContent, /尚未配置通知通道/);
+
+    // 4. ReportsWorkspace: Strategy -> Reports weekly draft handoff banner + Logic OS intact
+    localMap.set('rwb.reports.logic_draft_handoff.v1', JSON.stringify({
+      draft_id: 'strat_draft_99',
+      source: 'strategy_workbench',
+      title: '2026W51 大类配置周报',
+      as_of_date: '2026-12-21',
+      summary: 'PIT 土壤切换至主升浪，建议提升权益预算至 65%',
+      markdown: '# 2026W51 大类配置周报\n\n- 权益 65%',
+      generated_at: '2026-12-22T02:00:00Z',
+    }));
+
+    handle.render({
+      children: h(shell.ReportsWorkspace, {
+        allowed: false,
+        items: [],
+        allItems: [],
+        reportView: 'local',
+      }),
+    });
+    await flushReact();
+
+    const stratBanner = container.querySelector('[data-logic-draft-banner]');
+    assert.ok(stratBanner, 'ReportsWorkspace must render strategy_workbench draft handoff banner');
+    assert.equal(stratBanner.getAttribute('data-draft-source'), 'strategy_workbench');
+    assert.match(stratBanner.textContent, /来自策略工作台的配置周报草稿：2026W51 大类配置周报/);
+    assert.ok(stratBanner.querySelector('[data-logic-draft-preview-btn]'));
+    assert.ok(stratBanner.querySelector('[data-logic-draft-copy]'));
+    assert.ok(stratBanner.querySelector('[data-logic-draft-apply]'));
+
+    // Open preview modal & confirm SafeMarkdown renders
+    stratBanner.querySelector('[data-logic-draft-preview-btn]').click();
+    await flushReact();
+    assert.match(container.querySelector('[data-logic-draft-preview]').textContent, /权益 65%/);
+
+    // Dismiss clears localStorage and removes banner
+    const dismissBtn = stratBanner.querySelector('button[aria-label="关闭草稿提示"]');
+    assert.ok(dismissBtn);
+    dismissBtn.click();
+    await flushReact();
+    assert.equal(localMap.has('rwb.reports.logic_draft_handoff.v1'), false);
+    assert.equal(container.querySelector('[data-logic-draft-banner]'), null);
+
+    // Confirm Logic OS draft handoff via sessionStorage still renders intact
+    sessionMap.set('rwb.reports.logic_draft_handoff.v1', JSON.stringify({
+      draft_id: 'logic_draft_1',
+      title: '光模块景气跟踪草稿',
+      markdown: '## 景气跟踪\n需求超预期',
+      created_at: '2026-12-22T03:00:00Z',
+    }));
+    handle.render({
+      children: h(shell.ReportsWorkspace, {
+        allowed: false,
+        items: [],
+        allItems: [],
+        reportView: 'team',
+      }),
+    });
+    // Trigger hashchange to resync without remounting
+    dom.window.location.hash = '#/reports?from=logic';
+    // Remount cleanly for deterministic read
+    handle.dispose();
+    handle = shell.mountResearchShell(container, { marker: 'phase3-logic-check' });
+    handle.render({
+      children: h(shell.ReportsWorkspace, {
+        allowed: false,
+        items: [],
+        allItems: [],
+        reportView: 'local',
+      }),
+    });
+    await flushReact();
+    const logicBanner = container.querySelector('[data-logic-draft-banner]');
+    assert.ok(logicBanner);
+    assert.equal(logicBanner.getAttribute('data-draft-source'), 'logic_os');
+    assert.match(logicBanner.textContent, /已带入逻辑草稿：光模块景气跟踪草稿/);
+    assert.equal(container.querySelectorAll('.tiny-dot, .status-dot, .pulse-dot').length, 0);
   } finally {
     handle?.dispose();
     for (const [key, desc] of Object.entries(prevGlobals)) {
