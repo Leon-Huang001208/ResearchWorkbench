@@ -272,9 +272,65 @@ function nativeLocks(repository) {
   return [...new Set(found)].sort();
 }
 function assertNativeUnlocked(repository) { if (nativeLocks(repository).length) fail('NATIVE_LOCKED'); }
+const checkpointPrefix = 'refs/t3/orchestration-v2/checkpoints/';
+function checkpointRefs(root, options) {
+  const result = git(root, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', checkpointPrefix], options, {allowFailure: true});
+  if (result.status !== 0 || result.stderr.length) return null;
+  const refs = new Map();
+  for (const line of result.stdout.toString('latin1').split('\n')) {
+    if (!line) continue;
+    const [name, oid, symbolic] = line.split(' ');
+    if (!name.startsWith(checkpointPrefix) || symbolic !== '') return null;
+    refs.set(name, oid);
+  }
+  return refs;
+}
+
+function verifiedCheckpointRace(root, options, before, missing) {
+  const after = checkpointRefs(root, options);
+  if (!after) return false;
+  const oldTargets = new Set(before.values());
+  const added = new Set();
+  for (const [ref, oid] of after) {
+    if (!before.has(ref) && !oldTargets.has(oid)) added.add(oid);
+  }
+  return missing.every(oid => {
+    if (!added.has(oid)) return false;
+    const object = git(root, ['cat-file', 'commit', oid], options, {allowFailure: true});
+    if (object.status !== 0 || object.stderr.length) return false;
+    return crypto.createHash(oid.length === 40 ? 'sha1' : 'sha256')
+      .update(`commit ${object.stdout.length}\0`).update(object.stdout).digest('hex') === oid;
+  });
+}
+
 function fsck(repository, options) {
-  const result=git(repository.repositoryRoot, ['fsck', '--full', '--no-reflogs'], options, {allowFailure: true});
-  if(result.status!==0)throw Object.assign(new Error('OBJECT_INTEGRITY_FAILED'),{code:'OBJECT_INTEGRITY_FAILED',integrity:{exitCode:result.status,signal:result.signal??null,stdoutBytes:result.stdout.length,stderrBytes:result.stderr.length,stdoutSha256:sha256(result.stdout),stderrSha256:sha256(result.stderr)}});
+  const root = repository.repositoryRoot;
+  const readOptions = {...options, readOnlyGit: true};
+  for (let attempt = 1; ; attempt++) {
+    const before = attempt < 3 ? checkpointRefs(root, readOptions) : null;
+    const result = git(root, ['fsck', '--full', '--no-reflogs'], readOptions, {allowFailure: true});
+    if (result.status === 0) return;
+    const {status, signal, stdout, stderr} = result;
+    const missingOids = [];
+    let eligible = status === 2 && !signal && stderr.length === 0;
+    for (const line of stdout.toString('utf8').replace(/\n$/, '').split('\n')) {
+      const row = /^(dangling|missing) (commit|tree|blob|tag) ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(line);
+      if (!row) { eligible = false; continue; }
+      if (row[1] === 'missing') {
+        if (row[2] !== 'commit' || missingOids.length >= 8) eligible = false;
+        if (missingOids.length < 8) missingOids.push(row[3]);
+      }
+    }
+    const integrity = {exitCode: status, signal: signal ?? null, stdoutBytes: stdout.length,
+      stderrBytes: stderr.length, stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr), missingOids};
+    // A concurrent ref can become visible after Git's object walk. Only a new
+    // complete scan may certify integrity, never the successful object reads.
+    if (eligible && before && missingOids.length && verifiedCheckpointRace(root, readOptions, before, missingOids)) {
+      process.stderr.write(JSON.stringify({code: 'FSCK_CHECKPOINT_RETRY', attempt, integrity}) + '\n');
+      continue;
+    }
+    throw Object.assign(new Error('OBJECT_INTEGRITY_FAILED'), {code: 'OBJECT_INTEGRITY_FAILED', integrity});
+  }
 }
 export function checkRepository({projectRoot}, options = {}) {
   const repository = discover(projectRoot, options);
@@ -641,7 +697,16 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
       try { git(bare, ['index-pack', '--stdin'], options, {inputFd: packFd}); }
       finally { fs.closeSync(packFd); }
     }
-    for (const [ref, oid] of Object.entries(manifest.refs)) git(bare, ['update-ref', ref, oid], options);
+    const entries = Object.entries(manifest.refs);
+    const validOid = oid => typeof oid === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid) && !/^0+$/.test(oid);
+    for (const [ref, oid] of entries) {
+      if (!ref.startsWith('refs/') || ref.includes('\0') || !validOid(oid)) fail('RESTORE_REF_MISMATCH');
+    }
+    // Bound simultaneous ref locks in this disposable bare repository.
+    for (let i = 0; i < entries.length; i += 128) {
+      const input = entries.slice(i, i + 128).map(([ref, oid]) => `create ${ref}\0${oid}\0`).join('');
+      git(bare, ['update-ref', '--stdin', '-z'], options, {input});
+    }
     for (let index = 0; index < manifest.worktrees.length; index++) {
       const saved = manifest.worktrees[index];
       const restored = path.join(scratch, `worktree-${index}`);
@@ -674,9 +739,16 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
       if (hashes.staged !== saved.staged || hashes.unstaged !== saved.unstaged) fail('RESTORE_PATCH_MISMATCH');
     }
     if (git(bare, ['fsck', '--full', '--no-reflogs'], options, {allowFailure: true}).status !== 0) fail('RESTORE_FSCK_FAILED');
-    for (const [ref, oid] of Object.entries(manifest.refs)) if (output(git(bare, ['rev-parse', ref], options)) !== oid) fail('RESTORE_REF_MISMATCH');
+    const restoredRefs = refs({repositoryRoot: bare}, options);
+    for (const [ref, oid] of entries) if (restoredRefs[ref] !== oid) fail('RESTORE_REF_MISMATCH');
     const anchors = [...new Set([...Object.values(manifest.preservationRefs),...Object.values(manifest.additionalBundleRefs??{})])];
-    for (const oid of anchors) if (git(bare, ['cat-file', '-e', oid], options, {allowFailure: true}).status !== 0) fail('RESTORE_REF_MISMATCH');
+    if (anchors.length) {
+      if (!anchors.every(validOid)) fail('RESTORE_REF_MISMATCH');
+      const input = anchors.join('\n') + '\n';
+      const checked = git(bare, ['cat-file', '--batch-check=%(objectname)'], options, {input, allowFailure: true});
+      // Missing objects also yield exit code zero. Require an exact ordered response.
+      if (checked.status !== 0 || checked.stdout.toString('utf8') !== input) fail('RESTORE_REF_MISMATCH');
+    }
     if (anchors.length && git(bare, ['fsck', '--connectivity-only', '--no-reflogs', ...anchors], options, {allowFailure: true}).status !== 0) fail('RESTORE_FSCK_FAILED');
     for (const item of manifest.files) if (hashFile(path.join(directory, item.path)) !== item.sha256) fail('BACKUP_HASH_MISMATCH');
     verifySnapshotJournal(storedDirectory, manifest);
@@ -2254,11 +2326,170 @@ function preservationAudit(repository, beforeRefs, beforeWorktrees, targets, opt
   }
   return advances;
 }
+// One queue per Git common directory. Only the parent uses the pinned PR controller.
+function batchOperation(repository, controller, common, action, params, options) {
+  const {projectRoot, taskId} = common;
+  options = {...options,readOnlyGit:true}; // Never substitute local replace refs when checking ancestry.
+  const file = path.join(state(repository), 'delivery-batches.json');
+  if (!fs.lstatSync(file, {throwIfNoEntry:false}) && !['ready', 'collect', 'queue'].includes(action)) return;
+  const queue = fs.lstatSync(file,{throwIfNoEntry:false}) ? recoveryJson(file).value : {version:1, members:[], batches:[]};
+  if (queue.version !== 1 || !Array.isArray(queue.members) || !Array.isArray(queue.batches)) fail('BATCH_QUEUE_INVALID');
+  const unique = rows => new Set(rows.map(row => row.id)).size === rows.length;
+  const oid = value => /^[a-f0-9]{40}$/.test(value);
+  if (!unique(queue.members) || !unique(queue.batches) || queue.members.some(row =>
+      !ID.test(row.id) || !oid(row.head) || !oid(row.base) || !Number.isSafeInteger(row.readyAt)) ||
+      queue.batches.some(b => !ID.test(b.id) || !Array.isArray(b.ids) || !b.ids.length ||
+        new Set(b.ids).size !== b.ids.length || b.ids.some(id => !queue.members.some(m => m.id === id && m.parent === b.id)))) fail('BATCH_QUEUE_INVALID');
+  const save = () => {
+    if (Buffer.byteLength(JSON.stringify(queue,null,2)) >= 16*1024*1024) fail('BATCH_QUEUE_FULL');
+    repository.assertLockOwned(); writePrivateJson(file, queue);
+  };
+  function snapshot() {
+    const pending = queue.members.filter(m => !m.parent);
+    const dueAt = pending.length ? Math.min(...pending.map(m => m.readyAt)) + 900000 : null;
+    return {pending:pending.map(m => m.id),dueAt,due:pending.length >= 3 || dueAt !== null && Date.now() >= dueAt};
+  }
+  if (action === 'queue') return {taskId,status:'queue',...snapshot(),members:queue.members.filter(m => !m.retired)};
+  const read = id => controller.readDeliveryReceipt({projectRoot, taskId:id});
+  const member = id => queue.members.find(row => row.id === id);
+  const batch = queue.batches.find(row => row.id === taskId);
+  const self = member(taskId);
+  const run = (cwd, ...args) => output(git(cwd, args, options));
+  const ancestor = (a,b) => {
+    const {status} = git(projectRoot,['merge-base','--is-ancestor',a,b],options,{allowFailure:true});
+    if (status !== 0 && status !== 1) fail('BATCH_ANCESTRY_UNKNOWN');
+    return status === 0;
+  };
+  const origin = () => run(projectRoot,'remote','get-url','origin');
+  function source(id) {
+    if (!ID.test(id)) fail('BATCH_ID_INVALID');
+    const r = read(id);
+    if (r.taskId !== id || r.repositoryRoot !== projectRoot || r.remoteUrl !== origin() || r.remote !== 'origin' ||
+        r.defaultBranch !== 'master' || r.status !== 'started' || r.mode !== null || r.pullRequest !== null ||
+        r.remoteCommit !== null || r.integrationCommit !== null || r.integrationWorktree !== null ||
+        r.integrationBranch !== null || r.integrationHistory?.length !== 0 || !oid(r.baseCommit) || !r.featureBranch.startsWith(`codex/${id}-`) ||
+        path.basename(r.featureWorktree) !== id || r.featureWorktree === projectRoot) fail('BATCH_SOURCE_INVALID');
+    return r;
+  }
+  function inspect(r) {
+    const dir = r.featureWorktree;
+    const registration = recoveryJson(path.join(retirementDirectory(repository,r.taskId),'resources.json')).value;
+    const identity = registration.roots?.[dir];
+    const info = fs.lstatSync(dir);
+    const entry = worktrees(repository,options).find(w => w.worktree === dir);
+    if (registration.taskId !== r.taskId || !info.isDirectory() || fs.realpathSync(dir) !== dir ||
+        identity?.[0] !== info.dev || identity?.[1] !== info.ino || !entry || entry.locked || entry.prunable ||
+        entry.branch !== `refs/heads/${r.featureBranch}` || discover(dir,options).commonDirectory !== repository.commonDirectory ||
+        run(dir,'rev-parse','HEAD') !== entry.HEAD || !ancestor(r.baseCommit,entry.HEAD)) fail('TASK_OWNERSHIP_MISMATCH');
+    const metadata = run(dir,'rev-parse','--absolute-git-dir');
+    const operations = ['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','sequencer','BISECT_START'];
+    if (run(dir,'status','--porcelain','--untracked-files=all') || operations.some(name => fs.existsSync(path.join(metadata,name)))) fail('WORKTREE_DIRTY');
+    return entry.HEAD;
+  }
+  if (action === 'ready') {
+    if (batch || self?.parent) fail('BATCH_ALREADY_BOUND');
+    const r = source(taskId), head = inspect(r);
+    if (head === r.baseCommit || head !== params.candidate || params.verification?.status !== 'passed' ||
+        !params.verification.command?.trim() || !Number.isSafeInteger(params.verification.durationSeconds) || params.verification.durationSeconds < 0) fail('BATCH_EVIDENCE_REQUIRED');
+    const row = {id:taskId, head, base:r.baseCommit, receiptSha256:sha256(JSON.stringify(r)), branch:r.featureBranch, dir:r.featureWorktree,
+      readyAt:self?.head === head ? self.readyAt : Date.now(), verification:{commandSha256:sha256(params.verification.command),durationSeconds:params.verification.durationSeconds,status:'passed'}};
+    if (self) Object.assign(self,row); else queue.members.push(row);
+    save();
+    return {taskId,status:'ready',...snapshot()};
+  }
+  if (self) fail('BATCH_MEMBER_FROZEN');
+  if (action === 'collect') {
+    const ids = params.members?.split(',') ?? [];
+    if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !ID.test(id) || !member(id))) fail('BATCH_MEMBERS_INVALID');
+    const rows = ids.map(member), parent = source(taskId);
+    const initial = inspect(parent);
+    assertNoIgnoredData(parent.featureWorktree,options);
+    const removed = batch?.ids.filter(id => !ids.includes(id)) ?? [];
+    if (batch && (batch.ids.filter(id => ids.includes(id)).join(',') !== params.members ||
+        removed.some(id => ancestor(member(id).head,initial)))) fail('BATCH_ALREADY_BOUND');
+    if (!batch && initial !== parent.baseCommit) fail('BATCH_PARENT_CHANGED');
+    for (const row of rows) {
+      const child = source(row.id);
+      if (row.parent && row.parent !== taskId || sha256(JSON.stringify(child)) !== row.receiptSha256 || child.featureBranch !== row.branch || child.featureWorktree !== row.dir ||
+          inspect(child) !== row.head || !ancestor(row.base,parent.baseCommit) || ancestor(row.head,parent.baseCommit)) fail('BATCH_MEMBER_CHANGED');
+    }
+    if (queue.members.some(m => !m.retired && !ids.includes(m.id) && !ancestor(m.head,parent.baseCommit) &&
+        rows.some(r => ancestor(m.head,r.head)))) fail('BATCH_DEPENDENCY_MISSING');
+    if (removed.length) {
+      for (const id of removed) delete member(id).parent;
+      batch.ids = ids;
+      batch.deferred = [...(batch.deferred ?? []),...removed];
+      save();
+    }
+    if (!batch) {
+      if (!snapshot().due) fail('BATCH_NOT_DUE');
+      queue.batches.push({id:taskId, ids});
+      for (const row of rows) row.parent = taskId;
+      save(); // A conflict is resumed on the same parent after an explicit resolution.
+    }
+    for (const row of rows) {
+      if (ancestor(row.head,inspect(parent))) continue;
+      assertNoIgnoredData(parent.featureWorktree,options);
+      repository.assertLockOwned();
+      const merged = git(parent.featureWorktree,['merge','--no-ff','--no-edit','--no-overwrite-ignore',row.head],options,{allowFailure:true});
+      if (merged.status !== 0) {
+        queue.batches.find(b => b.id === taskId).lastFailure = {member:row.id,at:Date.now(),exit:merged.status};
+        save(); fail('BATCH_MERGE_INCOMPLETE');
+      }
+    }
+    const head = inspect(parent);
+    if (!rows.every(row => ancestor(row.head,head))) fail('BATCH_MERGE_INCOMPLETE');
+    return {taskId,status:'collected',featureCommit:head,members:ids};
+  }
+  if (!batch) return;
+  const parent = read(taskId), rows = batch.ids.map(member);
+  if (rows.some(row => row?.parent !== taskId)) fail('BATCH_QUEUE_INVALID');
+  const tip = action === 'prepare' && parent.status === 'started' ? inspect(source(taskId)) : parent.integrationCommit;
+  if (!tip || !rows.every(row => ancestor(row.head,tip))) fail('BATCH_MERGE_INCOMPLETE');
+  if (['publish','prepare'].includes(action) && parent.integrationWorktree) {
+    const actual = run(parent.integrationWorktree,'rev-parse','HEAD');
+    if (!rows.every(row => ancestor(row.head,actual))) fail('BATCH_MERGE_INCOMPLETE');
+  }
+  if (action !== 'cleanup' || parent.status === 'cleaned') return;
+  const free = () => { const disk = fs.statfsSync(projectRoot); return disk.bavail * disk.bsize; };
+  // Called only after the ordinary parent review, CI, origin refresh and cleanup preflight.
+  if (parent.status !== 'ci_passed' || parent.ci?.status !== 'passed' || !ancestor(tip,'refs/remotes/origin/master')) fail('BRANCH_UNMERGED');
+  const review = assertReviewed(repository,parent);
+  if (parent.mode !== 'pr' || !parent.pullRequest?.url || !ancestor(tip,'refs/heads/master')) fail('BRANCH_UNMERGED');
+  batch.closeout = {integrationCommit:tip,reviewedAt:review.attestedAt,ci:parent.ci.status,pr:parent.pullRequest.url,
+    mergedInto:run(projectRoot,'rev-parse','refs/remotes/origin/master')};
+  for (const row of rows) {
+    if (row.retired) continue;
+    const child = source(row.id);
+    if (sha256(JSON.stringify(child)) !== row.receiptSha256 || child.featureWorktree !== row.dir || child.featureBranch !== row.branch || !ancestor(row.head,'refs/heads/master')) fail('BATCH_MEMBER_CHANGED');
+    if (run(projectRoot,'ls-remote','origin','refs/heads/'+row.branch)) fail('BATCH_REMOTE_BRANCH_EXISTS');
+    if (!row.removing || fs.lstatSync(row.dir,{throwIfNoEntry:false})) {
+      if (inspect(child) !== row.head) fail('BATCH_MEMBER_CHANGED');
+      assertNoIgnoredData(row.dir,options);
+      if ((options.processProbe ?? occupied)(row.dir)) fail('WORKTREE_OCCUPIED');
+      row.freeBefore ??= free(); row.removing = true; save();
+      if (inspect(child) !== row.head) fail('BATCH_MEMBER_CHANGED');
+      assertNoIgnoredData(row.dir,options);
+      if ((options.processProbe ?? occupied)(row.dir)) fail('WORKTREE_OCCUPIED');
+      repository.assertLockOwned();
+      git(projectRoot,['worktree','remove',row.dir],options);
+    }
+    if (worktrees(repository,options).some(w => w.worktree === row.dir || w.branch === 'refs/heads/'+row.branch)) fail('WORKTREE_OCCUPIED');
+    const branch = run(projectRoot,'for-each-ref','--format=%(objectname)','refs/heads/'+row.branch);
+    if (branch) {
+      if (branch !== row.head) fail('BATCH_MEMBER_CHANGED');
+      repository.assertLockOwned();
+      git(projectRoot,['branch','-d',row.branch],options);
+    }
+    row.retired = {scope:'source',at:Date.now(),integrationCommit:tip,freeAfter:free()}; save();
+  }
+}
+
 export async function runDelivery({projectRoot, taskId, action, reviewedCommit, ...params}, options = {}) {
   if (Object.hasOwn(params, 'deferCleanup') && (params.deferCleanup !== true || action !== 'status')) fail('DELIVERY_ARGUMENT_INVALID');
   options = {...options, startedAt: Date.now()};
   selectGitPath({...options, mutate: true});
-  if (!ID.test(taskId ?? '') || !['start', 'prepare', 'publish', 'status', 'cleanup'].includes(action)) fail('DELIVERY_ARGUMENT_INVALID');
+  if (!ID.test(taskId ?? '') || !['start', 'prepare', 'publish', 'status', 'cleanup', 'ready', 'collect', 'queue'].includes(action)) fail('DELIVERY_ARGUMENT_INVALID');
   let safetyCleanupDeferred = false;
   const result = await withRepositoryLock({projectRoot}, async repository => {
     fsck(repository, options);
@@ -2276,6 +2507,7 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
         if (typeof receipt.remoteUrl !== 'string' || currentRemote !== receipt.remoteUrl) fail('REMOTE_IDENTITY_CHANGED');
       }
       let result;
+      if (!['start','cleanup'].includes(action)) result = batchOperation(repository,controller,common,action,params,options);
       if (action === 'start') {
         const remoteHead = output(git(projectRoot, ['ls-remote', '--symref', 'origin', 'HEAD'], options));
         if (!/^ref:\s+refs\/heads\/master\s+HEAD$/m.test(remoteHead)) fail('DELIVERY_BRANCH_INVALID');
@@ -2336,6 +2568,7 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
           if (git(projectRoot, ['merge-base', '--is-ancestor', oid, 'refs/remotes/origin/master'], options, {allowFailure: true}).status !== 0) fail('BRANCH_UNMERGED');
         }
         validateCleanup({projectRoot, receipt}, options);
+        batchOperation(repository,controller,common,action,params,options);
         for (const item of validated.managed.filter(item => item.worktree !== receipt.featureWorktree && item.worktree !== receipt.integrationWorktree)) {
           if (fs.existsSync(item.worktree)) git(projectRoot, ['worktree', 'remove', item.worktree], options);
         }
@@ -2696,17 +2929,22 @@ export function parseCli(args) {
   const options = {};
   const values = new Map([['--project', 'projectRoot'], ['--task-id', 'taskId'], ['--recovery-backup', 'backupDirectory'], ['--preview-sha256', 'previewSha256'], ['--slug', 'slug'], ['--worktree-root', 'worktreeRoot'], ['--reviewed-commit', 'reviewedCommit'], ['--verification-command', 'verificationCommand'], ['--verification-status', 'verificationStatus'], ['--verification-duration-seconds', 'verificationDuration']]);
   values.set('--interruption-evidence', 'interruptionEvidence');
+  values.set('--candidate','candidate');
+  values.set('--members','members');
   values.set('--resident-root', 'residentRoot');
   values.set('--backup-root', 'backupRoot');
   for (let index = 0; index < rest.length; index++) {
     const item = rest[index];
-    if (['--start', '--prepare', '--publish', '--status', '--cleanup'].includes(item)) { if (options.action) fail('CLI_ACTION_INVALID'); options.action = item.slice(2); }
+    if (['--start', '--prepare', '--publish', '--status', '--cleanup', '--ready', '--collect', '--queue'].includes(item)) { if (options.action) fail('CLI_ACTION_INVALID'); options.action = item.slice(2); }
     else if (item === '--apply') options.apply = true;
     else if (item === '--repair') options.repair = true;
     else if (item === '--replace-prepared') options.replacePrepared = true;
     else if (item === '--amend-prepared') options.amendPrepared = true;
     else if (item === '--defer-cleanup') options.deferCleanup = true;
-    else if (values.has(item) && rest[index + 1] && !rest[index + 1].startsWith('--')) options[values.get(item)] = rest[++index];
+    else if (values.has(item) && rest[index + 1] && !rest[index + 1].startsWith('--')) {
+      if (Object.hasOwn(options,values.get(item))) fail('CLI_OPTION_INVALID');
+      options[values.get(item)] = rest[++index];
+    }
     else fail('CLI_OPTION_INVALID');
   }
   if (!options.projectRoot || (subcommand === 'delivery' && (!options.taskId || !options.action))) fail('CLI_ARGUMENT_REQUIRED');
@@ -2733,7 +2971,11 @@ export function parseCli(args) {
   if (options.reviewedCommit && (options.action !== 'status' || !/^[a-f0-9]{40}$/.test(options.reviewedCommit))) fail('CLI_REVIEW_INVALID');
   if (options.replacePrepared && options.action !== 'prepare' || options.repair && options.action !== 'publish') fail('CLI_OPTION_INVALID');
   if (options.amendPrepared && (options.action !== 'prepare' || options.replacePrepared || options.worktreeRoot)) fail('CLI_OPTION_INVALID');
-  if (options.action === 'publish') {
+  if ((options.action === 'ready') !== (options.candidate !== undefined) ||
+      (options.action === 'collect') !== (options.members !== undefined) ||
+      options.action === 'ready' && !/^[0-9a-f]{40}$/.test(options.candidate) ||
+      options.action === 'collect' && !options.members.split(',').every(id => ID.test(id))) fail('CLI_OPTION_INVALID');
+  if (['publish','ready'].includes(options.action)) {
     const durationSeconds = Number(options.verificationDuration);
     if (!options.verificationCommand || options.verificationStatus !== 'passed' || !Number.isInteger(durationSeconds) || durationSeconds < 0) fail('VERIFICATION_REQUIRED');
     options.verification = {command: options.verificationCommand, status: 'passed', durationSeconds};
@@ -2761,7 +3003,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const rendered = subcommand === 'delivery' ? Object.fromEntries([
       'taskId', 'status', 'mode', 'defaultBranch', 'baseCommit', 'featureBranch', 'featureWorktree', 'featureCommit',
       'integrationBranch', 'integrationWorktree', 'integrationCommit', 'remoteCommit', 'pullRequest', 'cleanup', 'cleanupScope',
-      'safetyAutoMergeDeferred', 'safetyCleanupDeferred', 'safetyBackup', 'safetyFsck', 'concurrentRefAdvances', 'preparedAmendment', 'gitStatus', 'lifecycleCloseout', 'worktreeRetirement'
+      'pending', 'dueAt', 'due', 'members', 'safetyAutoMergeDeferred', 'safetyCleanupDeferred', 'safetyBackup', 'safetyFsck', 'concurrentRefAdvances', 'preparedAmendment', 'gitStatus', 'lifecycleCloseout', 'worktreeRetirement'
     ].filter(key => result[key] !== undefined).map(key => [key, result[key]])) : result;
     if (subcommand === 'delivery' && result.ci) rendered.ci = {status: result.ci.status, runCount: result.ci.runs?.length ?? 0};
     process.stdout.write(JSON.stringify(rendered, null, 2) + '\n');

@@ -1,11 +1,17 @@
 # Research Web WorkDisk 本地数据存储与增量同步合同
 
 状态：`current`
-最后更新：2026-12-13
+最后更新：2026-12-22
 
 > **2026-12-13 Track A M1 统一选项 A 数据仓衔接**：`LocalDataReader` 扩展可选 `lake_root`（支持 `RWB_PIT_LAKE_ROOT` 或默认 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake`）与 `plan_read_through()`，在保留既有 `LocalDataStore` 分区读取的同时，纯标准库只读接入统一 `bars_daily_raw` + `adjustment_factors` 动态复权与 `trading_calendar` / `sync_gaps` 缺口规划；`get_stock_quote` 实时报价与 `refresh=True` 强制直连上游。
 
 本文定义 Research Web 的 WorkDisk 本地行情/研究数据底座（`app/research_web/local_store/`）的物理布局、分区与去重策略、读取优先级、Point-in-Time（PIT）语义门禁、增量同步调度、HTTP/CLI 接口及安全/回滚边界。容量预算量化模型见[WorkDisk 存储容量估算](research-web-storage-estimation.md)。
+
+## 来源核验与补缺
+
+统一湖按记录的 `source` 归一化别名。空来源拒绝命中。交易日历要求整段对应同一来源。日线等允许混合的窗口保留全部来源，DataHub 对每个来源检查当前权限和配置摘要。临时指定时每一行必须来自指定来源。
+
+仅在单来源、无历史时点限制且已知缺失日期时尝试同源补查。返回空集、重复日期、少日、额外日期或来源冲突时，放弃该次拼接，继续原查询流程。不会把失败的补缺记为完整命中。
 
 ## 目录边界与 WorkDisk 安全门禁
 

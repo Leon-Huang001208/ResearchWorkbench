@@ -393,3 +393,15 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 <!-- sync-note 2026-12-13-track-c-p1: `capabilities` 架构组内 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`）升级为 V2 防雪崩知识图谱内核并保持 V1 兼容；`app/research_web/research_skills/` 扩展 `kb_classify.py` 31 申万一级 1-Hop 路由并新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`，不改变能力目录生命周期、审批策略、原生投影或插件沙箱拓扑。 -->
 
 <!-- sync-note 2026-12-21-reports-studio: 报告工作流新增可插拔外部 Agent 执行层（`agent_executors.py`，内置 9 类常见 CLI/桌面端/本地模型并支持自定义接入）与无头 LibreOffice PDF/分页图预览（`document_preview.py`），不改变既有技能与能力包边界。 -->
+
+固定报告的连接归属仅限制该运行的进度与产物写入。领取不增加工具权限，推荐的技能仍需外部执行方自行核验。
+
+## 外部专业方法发现（2026-12-22）
+
+`list_skills` 与 `get_skill_guide` 共用账户内能力目录。既有 `id` 在同一账户内标识一项能力，`version` 为当前发布版本，`source` 保留登记来源。跨分类只返回一次。`catalog_visibility=public` 仍要求账户读取范围、启用、已发布和适用的插件批准。插件批准必须同时匹配包、能力 ID 和当前发布版本，旧批准不能覆盖重发版本。插件变更未完成或仅有草稿绑定时不外显。重新启用时，首次发布失败的草稿须与批准包生成的规范化内容一致。差异项保留草稿并提示 `plugin_draft_changed`，其他独立组件仍可启用。外部读取也逐项核对已发布快照与归档，防止历史错误绑定复用批准。内部方法、工作流、未批准插件及停用项不开放。发布不确定时停止读取。管理接口默认行为保持不变。
+
+`query` 可用普通关键词，也可用空格连接多个条件，例如 `chain:算力链 task:资本开支` 或 `industry:801010.SI method:行业周期`。`domain` 取研究院分部和组名，`object` 取原分类，`industry` 取申万一级名称与代码，`chain` 取已标注链条，`method` 取方法名称或行业周期共用框架，`task` 取场景。未登记维度留空。旧 `scope` 和 `institute_group` 筛选继续生效。大目录优先按条件发现，响应仍受 MCP 传输上限约束。
+
+`required_tools`、`dependencies`、`data_requirements` 是声明。`readiness` 汇总本机工具登记、Python 包版本、数据预检和已知运行绑定阻断，缺项见 `missing`。允许阅读不代表已授权执行，也不证明外部客户端具备依赖。指南只读发布版正文和参考索引，`include_references=true` 附带可解码的 UTF-8 参考正文。二进制只列路径，超出传输上限报错。RWB 不安装依赖、不读取个人 Skill 目录、不代替外部 Harness 选择和运行方法。
+
+离线基线 `0e95e949d` 的 13 组共 179 项（165 Skill、10 method、4 workflow），含 9 个研究包与 3 个场景方法包。143 项公开启用，36 项内部（其中 9 项停用）。ID、名称与非空指令全文分别无完全重复。研究准备包与自有资料准备方法用途相关，保留不同身份。169 项依赖工具，引用均在 78 项工具登记中，111 项声明数据要求。暂未验证语义等价、全行业分级、个人来源导入、历史固定版本分发和客户端实机兼容。

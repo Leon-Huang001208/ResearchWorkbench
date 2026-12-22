@@ -4053,7 +4053,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -4061,6 +4061,31 @@ Functions:
 - `_descriptor_function`
 - `_optional_function_fingerprint`
 - `_is_host_process_entry`
+
+
+## `app/research_web/capabilities/discovery.py`
+
+Module docstring:
+> Published, account-local skill projections for external research clients.
+
+Imports:
+- `core.observability`
+- `importlib.metadata`
+- `institute`
+- `models`
+- `packages`
+- `packaging.requirements`
+- `tools`
+
+Functions:
+- `facets`
+  - Index only declared labels. Unclassified dimensions remain empty.
+- `_visible`
+- `_dependencies`
+- `published_skills`
+- `public_skill`
+- `matches`
+- `discovery_fields`
 
 
 ## `app/research_web/capabilities/institute.py`
@@ -4411,11 +4436,13 @@ Module docstring:
 > Local product package APIs; runtime mutations share ResearchService.lock.
 
 Imports:
+- `discovery`
 - `fastapi`
 - `fastapi.responses`
 - `models`
 - `packages`
 - `tools`
+- `typing`
 
 Functions:
 - `catalog`
@@ -4775,7 +4802,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -4783,6 +4810,7 @@ Functions:
 - `_trim_sample_strings`
 - `bounded_sample`
   - Bound the model-facing sample; complete rows stay in rows.json.
+- `_apply_tool_overrides`
 
 
 ## `app/research_web/datahub/adjustment_contract.py`
@@ -5031,6 +5059,7 @@ Classes:
 - `TableOrder`
 - `TableQueryParameters`
 - `ToolExecutionRequest`
+  - methods: concrete_source
 - `InternalCancel`
 - `BusinessQuery`
   - Stable DSH-facing request; provider selection stays inside DataHub.
@@ -5038,6 +5067,8 @@ Classes:
 - `InternalBusinessQuery`
 
 Functions:
+- `is_concrete_source`
+  - Only a provider identifier can serve as provenance for historical data.
 - `hk_stock_symbol`
   - Recognize canonical Hong Kong equity symbols (e.g. 00700.HK).
 - `us_stock_symbol`
@@ -12113,6 +12144,7 @@ Module docstring:
 > Fixed frozen GET adapter. No discovery, arbitrary URL, or execution fallback.
 
 Imports:
+- `capabilities.discovery`
 - `config`
 - `core.observability`
 - `datahub.contracts`
@@ -14722,7 +14754,7 @@ Imports:
 Classes:
 - `PluginService`
   - Package review never replaces component-specific runtime authorization.
-  - methods: __init__, save, _row, _archive, preview, detail, confirm_native, version_authorized, manages_capability, capability_authorized, native_authorized, list, synchronize, review, _reviewed, _idle, _mcp_active, _draft, enable, disable, disable_mcp, pin, before_message, before_message_async, hook_cancellation, cancel_hook, command, mcp_preview, mcp_install, _require_mcp_process_isolation, mcp_review_snapshot, mcp_review, uninstall
+  - methods: __init__, save, _row, _archive, preview, detail, confirm_native, version_authorized, manages_capability, capability_authorized, discovery_authorized, native_authorized, list, synchronize, review, _reviewed, _idle, _mcp_active, _draft, enable, disable, disable_mcp, pin, before_message, before_message_async, hook_cancellation, cancel_hook, command, mcp_preview, mcp_install, _require_mcp_process_isolation, mcp_review_snapshot, mcp_review, uninstall
 
 Functions:
 - `awaited`
@@ -15358,6 +15390,7 @@ Functions:
 - `delete_report_workflow`
 - `report_workflow_brief`
 - `dispatch_report_workflow`
+- `_report_grant`
 - `claim_report_workflow_run`
 - `prepare_weekly_production`
 - `update_report_workflow_draft`
@@ -15905,7 +15938,7 @@ Classes:
 - `_BlockPayload`
 - `ExternalHarnessCoordinator`
   - Coordinate fixed report dispatches, MCP pull/claim, artifact ingestion, and review.
-  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
+  - methods: __init__, _effective_manifest, _read_yaml_safe, _package_dir, extract_blueprint, _schedule_due_info, list_workflows, build_brief, _advance_schedule_window_locked, create_dispatched_run, dispatch_with_webhook, _check_claim, claim_run, update_run_status, ingest_artifact, ingest_artifact_encoded, artifact_file, verify_external_finalization, review_run, quick_create_workflow
 
 Functions:
 - `_summarize_cell_groups`

@@ -29,7 +29,7 @@ from .connections import (
     MySQLConnectionStore,
     canonical_source_id,
 )
-from .contracts import BusinessQuery, ToolExecutionRequest
+from .contracts import BusinessQuery, ToolExecutionRequest, is_concrete_source
 from .probes import probe_source
 from .providers_akshare import CHINA_MACRO_SCHEMA, FUND_FLOW_SCHEMA, SINA_FINANCIAL_SCHEMA
 from .providers_baostock import FINANCIAL_SCHEMA as BAOSTOCK_FINANCIAL_SCHEMA
@@ -126,6 +126,24 @@ def bounded_sample(rows: list[dict], budget: int = SAMPLE_BUDGET_BYTES) -> list[
             break
         kept.append(candidate)
     return kept
+
+
+def _apply_tool_overrides(query: BusinessQuery, overrides: dict[str, Any] | None) -> BusinessQuery:
+    if not overrides:
+        return query
+    values = dict(overrides)
+    requested = values.pop("source_override", None)
+    if requested is not None:
+        if requested == "auto" or query.source not in ("auto", requested) or "source" in values:
+            log.info("datahub_tool_source_conflict", capability=query.capability)
+            raise StoreError("指定来源与工具固定来源冲突", "data_source_conflict", 400)
+        values.update(source=requested, allow_fallback=False)
+    if set(values) - {"refresh", "purpose", "quality", "source", "allow_fallback", "as_of"}:
+        raise StoreError("业务工具覆盖字段不受支持", "invalid_data_query", 400)
+    try:
+        return BusinessQuery.model_validate({**query.model_dump(), **values})
+    except ValueError as exc:
+        raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
 
 
 class DataHub:
@@ -822,6 +840,22 @@ class DataHub:
             ),
         }
 
+    @staticmethod
+    def _local_authorization_query(query, source, meta):
+        # BaoStock supplies raw bars. The lake computes the adjustment locally.
+        adjustment = query.parameters.get("adjustment")
+        if (
+            source == "baostock"
+            and query.capability == "market_bars"
+            and adjustment in {"qfq", "hfq"}
+            and meta.get("unified_lake_hit") is True
+            and meta.get("local_store_dataset_id") == f"unified_lake.bars_daily_raw.{adjustment}"
+        ):
+            return query.model_copy(
+                update={"parameters": {**query.parameters, "adjustment": "none"}}
+            )
+        return query
+
     def _authorize_query(
         self,
         sid,
@@ -830,6 +864,7 @@ class DataHub:
         provider=None,
         cached=False,
         authorization_fingerprint=None,
+        cached_metadata=None,
         excluded_sources=frozenset(),
         storage_read=False,
         defer_workload_limit=False,
@@ -839,9 +874,36 @@ class DataHub:
             raise StoreError("业务查询合同无效", "invalid_data_query", 400)
         checked = query
         if cached:
-            if not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", provider):
+            if not is_concrete_source(provider):
                 raise StoreError("缓存来源无法确认", "data_cache_source_unknown", 409)
-            checked = query.model_copy(update={"source": provider, "allow_fallback": False})
+            if query.source not in ("auto", provider) and not query.allow_fallback:
+                raise StoreError("缓存来源与指定来源不符", "data_cache_source_mismatch", 409)
+            meta = cached_metadata or {}
+            if meta.get("unified_lake_hit") or meta.get("local_store_stitched"):
+                sources = meta.get("local_store_sources")
+                digests = meta.get("local_source_digests")
+                if (
+                    not isinstance(sources, list)
+                    or not all(is_concrete_source(source) for source in sources)
+                    or provider not in sources
+                    or not isinstance(digests, dict)
+                    or digests.get(provider) != authorization_fingerprint
+                ):
+                    raise StoreError("历史来源证据不完整", "data_cache_source_unknown", 409)
+                for source in sources:
+                    if source != provider:
+                        self._authorize_query(
+                            sid,
+                            DataHub._local_authorization_query(query, source, meta),
+                            provider=source,
+                            cached=True,
+                            authorization_fingerprint=digests.get(source),
+                            storage_read=True,
+                            system_scope=system_scope,
+                        )
+            checked = DataHub._local_authorization_query(query, provider, meta).model_copy(
+                update={"source": provider, "allow_fallback": False}
+            )
             if authorization_fingerprint != self.source_configuration_digest(provider):
                 raise StoreError("缓存授权版本已变化", "data_cache_authorization_changed", 409)
         skipped = set(excluded_sources)
@@ -1023,6 +1085,7 @@ class DataHub:
                 result = plan.local_result
                 plan_status = getattr(plan, "status", "complete")
                 missing_ranges = tuple(getattr(plan, "missing_ranges", ()) or ())
+                missing_dates = tuple(getattr(plan, "missing_dates", ()) or ())
             else:
                 if not excluded:
                     result = await asyncio.to_thread(
@@ -1042,72 +1105,79 @@ class DataHub:
                 if result is None:
                     return None, initial
                 plan_status = "complete"
-                missing_ranges = ()
+                missing_ranges = missing_dates = ()
 
-            hit_source = result.provider_id or query.source
-            if not isinstance(hit_source, str) or not hit_source or hit_source == "auto":
+            hit_source = result.provider_id
+            if query.source not in ("auto", hit_source) and not query.allow_fallback:
+                log.info("datahub_local_source_mismatch", capability=query.capability)
                 return None, initial
-            try:
-                digest_before = self.source_configuration_digest(hit_source)
-                meta_preview = result.metadata or {}
-                auth_params = dict(query.parameters)
-                if (
-                    meta_preview.get("unified_lake_hit") is True
-                    and hit_source == "baostock"
-                    and query.capability == "market_bars"
-                    and auth_params.get("adjustment") in {"qfq", "hfq"}
-                ):
-                    auth_params["adjustment"] = "none"
-                resolution = self._authorize_query(
-                    sid,
-                    query.model_copy(
-                        update={
-                            "source": hit_source,
-                            "allow_fallback": False,
-                            "parameters": auth_params,
-                        }
-                    ),
-                    storage_read=True,
-                    system_scope=system_scope,
-                )
-            except StoreError as exc:
-                log.info(
-                    "datahub_local_store_source_rejected",
-                    source=hit_source,
-                    code=exc.code,
-                )
-                if query.source == "auto" or query.allow_fallback:
-                    excluded.add(hit_source)
-                    continue
-                raise
-            if digest_before != self.source_configuration_digest(hit_source):
-                raise StoreError("本地存储来源授权已变化", "data_source_authorization_changed", 409)
-            meta = result.metadata or {}
-            expected_digest = meta.get("configuration_digest")
-            if expected_digest is not None:
-                if expected_digest != digest_before:
-                    log.info("datahub_local_store_digest_mismatch", source=hit_source)
-                    if query.source == "auto" or query.allow_fallback:
-                        excluded.add(hit_source)
-                        continue
-                    return None, initial
-            else:
-                bound_key = (
+            if not is_concrete_source(hit_source):
+                return None, initial
+            meta = result.metadata
+            sources = meta.get("local_store_sources", [hit_source])
+            if not isinstance(sources, list) or not all(
+                is_concrete_source(source) for source in sources
+            ):
+                log.info("datahub_local_source_unknown", capability=query.capability)
+                return None, initial
+            if hit_source not in sources or (
+                query.source != "auto"
+                and not query.allow_fallback
+                and set(sources) != {query.source}
+            ):
+                return None, initial
+            digests = {}
+            bindings = {}
+            resolutions = {}
+            for source in sources:
+                digest = self.source_configuration_digest(source)
+                try:
+                    resolutions[source] = self._authorize_query(
+                        sid,
+                        DataHub._local_authorization_query(query, source, meta).model_copy(
+                            update={"source": source, "allow_fallback": False}
+                        ),
+                        storage_read=True,
+                        system_scope=system_scope,
+                    )
+                except StoreError as exc:
+                    log.info("datahub_local_store_source_rejected", source=source, code=exc.code)
+                    if query.source != "auto" and not query.allow_fallback:
+                        raise
+                    excluded.add(source)
+                    break
+                key = (
                     str(getattr(self.local_reader, "root", "")),
-                    hit_source,
+                    source,
                     str(meta.get("local_store_dataset_id") or ""),
                 )
-                prev_digest = self._local_store_bound_digests.get(bound_key)
-                if prev_digest is not None and prev_digest != digest_before:
-                    log.info("datahub_local_store_bound_digest_mismatch", source=hit_source)
-                    if query.source == "auto" or query.allow_fallback:
-                        excluded.add(hit_source)
-                        continue
-                    return None, initial
-                self._local_store_bound_digests[bound_key] = digest_before
-
-            if plan_status == "complete" or not missing_ranges:
+                expected = meta.get("configuration_digest")
+                if expected is None:
+                    expected = self._local_store_bound_digests.get(key)
+                    bindings[key] = digest
+                if expected is not None and expected != digest:
+                    log.info("datahub_local_store_digest_mismatch", source=source)
+                    if query.source != "auto" and not query.allow_fallback:
+                        return None, initial
+                    excluded.add(source)
+                    break
+                digests[source] = digest
+            if len(digests) != len(sources):
+                continue
+            if any(self.source_configuration_digest(k) != v for k, v in digests.items()):
+                raise StoreError("本地存储来源授权已变化", "data_source_authorization_changed", 409)
+            self._local_store_bound_digests.update(bindings)
+            resolution = resolutions[hit_source]
+            meta.update(local_store_sources=sources, local_source_digests=digests)
+            if plan_status == "complete":
                 return result, resolution
+            if (
+                not missing_ranges
+                or not missing_dates
+                or query.as_of is not None
+                or len(sources) != 1
+            ):
+                return None, initial
 
             # Partial local hit: fetch ONLY the missing calendar/today gap ranges from upstream & stitch
             stitched = await self._stitch_local_gaps(
@@ -1116,9 +1186,14 @@ class DataHub:
                 query,
                 result,
                 missing_ranges,
+                missing_dates=missing_dates,
                 system_scope=system_scope,
             )
             if stitched is not None:
+                if self.source_configuration_digest(hit_source) != digests[hit_source]:
+                    raise StoreError(
+                        "补缺期间来源授权已变化", "data_source_authorization_changed", 409
+                    )
                 return stitched, resolution
             return None, initial
         return None, initial
@@ -1131,6 +1206,7 @@ class DataHub:
         local_result: providers.Result,
         missing_ranges: tuple[tuple[str, str], ...],
         *,
+        missing_dates: tuple[str, ...],
         system_scope: bool = False,
     ) -> providers.Result | None:
         """Fetch only missing calendar/today date ranges from upstream and stitch with local rows."""
@@ -1144,7 +1220,14 @@ class DataHub:
         )
         for idx, (gap_start, gap_end) in enumerate(missing_ranges):
             gap_params = {**query.parameters, "start_date": gap_start, "end_date": gap_end}
-            gap_query = query.model_copy(update={"parameters": gap_params, "refresh": True})
+            gap_query = query.model_copy(
+                update={
+                    "parameters": gap_params,
+                    "refresh": True,
+                    "source": local_result.provider_id,
+                    "allow_fallback": False,
+                }
+            )
             try:
                 gap_initial = self._authorize_query(
                     sid,
@@ -1169,7 +1252,16 @@ class DataHub:
                 )
                 return None
 
-            if gap_res.status not in {"complete", "snapshot", "empty"}:
+            dates = [str(row.get("date") or "")[:10] for row in gap_res.rows]
+            required = {d for d in missing_dates if gap_start <= d <= gap_end}
+            if (
+                gap_res.status not in {"complete", "snapshot"}
+                or not required
+                or set(dates) != required
+                or len(dates) != len(required)
+                or gap_resolution.provider_id != local_result.provider_id
+                or gap_res.provider_id not in (None, local_result.provider_id)
+            ):
                 log.warning(
                     "datahub_local_gap_patch_incomplete",
                     gap_start=gap_start,
@@ -1182,6 +1274,9 @@ class DataHub:
             fetched_ranges.append([gap_start, gap_end])
             gap_sources.append(gap_resolution.provider_id)
 
+        if {str(row.get("date") or "")[:10] for row in upstream_rows} != set(missing_dates):
+            log.warning("datahub_local_gap_dates_incomplete")
+            return None
         # Deterministic stitch: local rows first, upstream gap rows override overlapping dates
         by_date: dict[str, dict[str, Any]] = {}
         for row in local_result.rows:
@@ -1692,21 +1787,7 @@ class DataHub:
             _, query = business_query(tool_name, payload)
         except ValueError as exc:
             raise StoreError("业务工具参数校验失败", "invalid_data_query", 400) from exc
-        if overrides:
-            allowed_overrides = {
-                "refresh",
-                "purpose",
-                "quality",
-                "source",
-                "allow_fallback",
-                "as_of",
-            }
-            if set(overrides) - allowed_overrides:
-                raise StoreError("业务工具覆盖字段不受支持", "invalid_data_query", 400)
-            try:
-                query = BusinessQuery.model_validate({**query.model_dump(), **overrides})
-            except ValueError as exc:
-                raise StoreError("业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
+        query = _apply_tool_overrides(query, overrides)
         bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
             if bypass_local:
@@ -1746,21 +1827,7 @@ class DataHub:
         merged_overrides = dict(overrides or {})
         if refresh:
             merged_overrides["refresh"] = True
-        if merged_overrides:
-            allowed_overrides = {
-                "refresh",
-                "purpose",
-                "quality",
-                "source",
-                "allow_fallback",
-                "as_of",
-            }
-            if set(merged_overrides) - allowed_overrides:
-                raise StoreError("业务工具覆盖字段不受支持", "invalid_data_query", 400)
-            try:
-                query = BusinessQuery.model_validate({**query.model_dump(), **merged_overrides})
-            except ValueError as exc:
-                raise StoreError("系统业务工具覆盖字段校验失败", "invalid_data_query", 400) from exc
+        query = _apply_tool_overrides(query, merged_overrides)
         bypass_local = tool_name == "get_stock_quote" and query.as_of is None
         try:
             if bypass_local:
@@ -1868,7 +1935,8 @@ class DataHub:
             return
         trade_date = str(current.get("as_of") or current.get("retrieved_at") or "")[:10]
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
+            "authorization_fingerprint": current.get("authorization_fingerprint"),
             "query_fingerprint": fingerprint,
             "dataset_id": current.get("dataset_id"),
             "provider": current.get("provider"),
@@ -1908,6 +1976,27 @@ class DataHub:
             )
         return None
 
+    def _market_history_authorized(self, sid, query, candidate):
+        meta = candidate.get("provider_metadata", {})
+        if not isinstance(meta, dict) or candidate.get("query_fingerprint") != query.fingerprint():
+            return False
+        try:
+            self._authorize_query(
+                sid,
+                query,
+                provider=candidate.get("provider"),
+                cached=True,
+                cached_metadata=meta,
+                authorization_fingerprint=candidate.get("authorization_fingerprint"),
+                storage_read=meta.get("local_store_hit") is True
+                or meta.get("warehouse_hit") is True,
+                system_scope=True,
+            )
+        except StoreError as exc:
+            log.info("datahub_market_history_rejected", code=exc.code)
+            return False
+        return True
+
     def _apply_market_preopen_session_policy(
         self, sid: str, query: BusinessQuery, current: dict
     ) -> dict:
@@ -1937,7 +2026,7 @@ class DataHub:
             return current
 
         saved = self._load_last_valid_market_session(target_fp)
-        if saved is not None:
+        if saved is not None and self._market_history_authorized(sid, query, saved):
             saved_rows = saved["rows"]
             saved_empty = (
                 self._is_preopen_empty_market_quotes(saved_rows)
@@ -1968,7 +2057,8 @@ class DataHub:
                 return {
                     **current,
                     "source": saved.get("source") or current.get("source"),
-                    "provider": saved.get("provider") or current.get("provider"),
+                    "provider": saved["provider"],
+                    "authorization_fingerprint": saved["authorization_fingerprint"],
                     "as_of": saved.get("as_of") or current.get("as_of"),
                     "retrieved_at": saved.get("retrieved_at") or current.get("retrieved_at"),
                     "status": saved.get("status") or "complete",
@@ -2008,22 +2098,7 @@ class DataHub:
                 continue
             if candidate.get("status") not in {"complete", "snapshot", "partial"}:
                 continue
-            cand_provider = candidate.get("provider")
-            is_public_market = cand_provider == "eastmoney_market" and (
-                current.get("provider") in (None, "eastmoney_market")
-            )
-            try:
-                self._authorize_query(
-                    sid,
-                    query,
-                    provider=cand_provider,
-                    cached=not is_public_market,
-                    authorization_fingerprint=(
-                        None if is_public_market else candidate.get("authorization_fingerprint")
-                    ),
-                    system_scope=True,
-                )
-            except StoreError:
+            if not self._market_history_authorized(sid, query, candidate):
                 continue
             cand_rows = self._read_snapshot_rows(sid, cand_did)
             if is_full_quotes and self._is_preopen_empty_market_quotes(cand_rows):
@@ -2075,6 +2150,7 @@ class DataHub:
                     query,
                     provider=candidate.get("provider"),
                     cached=True,
+                    cached_metadata=candidate.get("provider_metadata"),
                     authorization_fingerprint=candidate.get("authorization_fingerprint"),
                     system_scope=True,
                 )
@@ -2128,15 +2204,28 @@ class DataHub:
         ):
             return self._cached_system_index_snapshot(sid, query)
         # A receipt/cache is historical evidence, never current authorization.
-        self._authorize_query(
+        key = (sid, call_id)
+        receipt = self.snapshots.receipt(sid, call_id)
+        fingerprint = query.fingerprint(include_refresh=True)
+        if query.purpose == "backtest":
+            if receipt and receipt.get("fingerprint") != fingerprint:
+                raise StoreError("同一资料调用标识不能用于不同参数")
+            locked = receipt.get("locked_source") if receipt else None
+            if receipt and (not is_concrete_source(locked) or query.source not in ("auto", locked)):
+                raise StoreError("回测来源证据不完整", "data_cache_source_unknown", 409)
+            query = query.model_copy(
+                update={"source": locked or query.source, "allow_fallback": False}
+            )
+        selected = self._authorize_query(
             sid,
             query,
             storage_read=(self.warehouse is not None or self.local_reader is not None),
             system_scope=_system_scope,
         )
-        key = (sid, call_id)
-        receipt = self.snapshots.receipt(sid, call_id)
-        fingerprint = query.fingerprint(include_refresh=True)
+        if query.purpose == "backtest":
+            query = query.model_copy(
+                update={"source": selected.provider_id, "allow_fallback": False}
+            )
         if receipt:
             if receipt.get("fingerprint") not in (None, fingerprint):
                 raise StoreError("同一资料调用标识不能用于不同参数")
@@ -2152,6 +2241,7 @@ class DataHub:
                     query,
                     provider=manifest.get("provider"),
                     cached=True,
+                    cached_metadata=manifest.get("provider_metadata"),
                     authorization_fingerprint=manifest.get("authorization_fingerprint"),
                     storage_read=(
                         (self.warehouse is not None and meta.get("warehouse_hit") is True)
@@ -2169,7 +2259,10 @@ class DataHub:
         if acceptance_enabled() and not approved_fed_query(query):
             log.warning("datahub_acceptance_source_price_unknown")
             raise StoreError("验收数据来源费用尚未核算", SOURCE_ERROR, 409)
-        self.snapshots.receipt(sid, call_id, {"status": "pending", "fingerprint": fingerprint})
+        pending = {"status": "pending", "fingerprint": fingerprint}
+        if query.purpose == "backtest":
+            pending["locked_source"] = query.source
+        self.snapshots.receipt(sid, call_id, pending)
         task = asyncio.create_task(
             self._query(
                 sid,
@@ -2177,6 +2270,7 @@ class DataHub:
                 query,
                 system_scope=_system_scope,
                 bypass_local_store=_bypass_local_store,
+                request_fingerprint=fingerprint,
             ),
             name="datahub-query",
         )
@@ -2721,8 +2815,10 @@ class DataHub:
         *,
         system_scope: bool = False,
         bypass_local_store: bool = False,
+        request_fingerprint: str | None = None,
     ):
-        fingerprint = query.fingerprint(include_refresh=True)
+        fingerprint = request_fingerprint or query.fingerprint(include_refresh=True)
+        lock = {"locked_source": query.source} if query.purpose == "backtest" else {}
         try:
             resolution = self._authorize_query(
                 sid,
@@ -2870,6 +2966,7 @@ class DataHub:
                                 query,
                                 provider=candidate.get("provider"),
                                 cached=True,
+                                cached_metadata=candidate.get("provider_metadata"),
                                 authorization_fingerprint=candidate.get(
                                     "authorization_fingerprint"
                                 ),
@@ -2883,6 +2980,7 @@ class DataHub:
                             call_id,
                             {
                                 "status": "completed",
+                                **lock,
                                 "fingerprint": fingerprint,
                                 "dataset_id": candidate["dataset_id"],
                                 "cache_hit": True,
@@ -2985,6 +3083,7 @@ class DataHub:
                 call_id,
                 {
                     "status": "completed",
+                    **lock,
                     "fingerprint": fingerprint,
                     "dataset_id": manifest["dataset_id"],
                     "cache_hit": False,
@@ -3002,7 +3101,7 @@ class DataHub:
 
             touched = self.execution_sources.get((sid, call_id), set())
             await drain_sources(touched | {getattr(query, "source", "")})
-            cancelled_receipt = {"status": "cancelled", "fingerprint": fingerprint}
+            cancelled_receipt = {"status": "cancelled", "fingerprint": fingerprint, **lock}
             if (sid, call_id) in self.deadline_calls:
                 cancelled_receipt.update(status="failed", failure_code="deadline")
             committed = self.execution_commits.get((sid, call_id), [])
@@ -3032,14 +3131,18 @@ class DataHub:
             }
             code = str(exc) if str(exc) in allowed else "warehouse_query_rejected"
             self.snapshots.receipt(
-                sid, call_id, {"status": "failed", "fingerprint": fingerprint, "failure_code": code}
+                sid,
+                call_id,
+                {"status": "failed", "fingerprint": fingerprint, "failure_code": code, **lock},
             )
             log.warning("datahub_warehouse_query_rejected", code=code)
             raise StoreError(
                 "研究仓数据口径、重叠校验或授权未通过，未发布结果", code, 409
             ) from None
         except Exception as exc:
-            self.snapshots.receipt(sid, call_id, {"status": "failed", "fingerprint": fingerprint})
+            self.snapshots.receipt(
+                sid, call_id, {"status": "failed", "fingerprint": fingerprint, **lock}
+            )
             log.error("datahub_query_failed", session_id=sid, error_type=type(exc).__name__)
             raise
         finally:

@@ -549,12 +549,20 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(health.snapshot()[0]["last_failure_code"], "deadline")
 
     async def test_gap_cancellation_inherits_parent_deadline(self):
-        query = BusinessQuery(capability="financials", source="tinysoft")
+        query = BusinessQuery(capability="financials", source="auto")
+        dates = ("2025-01-02", "2025-01-06", "2025-01-09")
+        calls = []
         self.hub.query_deadlines[self.sid, "parent"] = 101.0
         with patch("app.research_web.datahub.time") as clock:
             clock.monotonic.return_value = 100.0
 
-            async def fetch(*args, **kwargs):
+            async def fetch(request, **kwargs):
+                calls.append(
+                    (request.source, request.allow_fallback, request.parameters["start_date"])
+                )
+                if len(calls) == 1:
+                    clock.monotonic.return_value = 100.5
+                    return Result(status="complete", rows=[{"date": dates[0], "metric": 1}])
                 clock.monotonic.return_value = 102.0
                 raise asyncio.CancelledError
 
@@ -566,9 +574,11 @@ class DataHubExecutionTests(unittest.IsolatedAsyncioTestCase):
                     self.sid,
                     "parent",
                     query,
-                    Result(status="partial"),
-                    (("2025-01-02", "2025-01-03"),),
+                    Result(status="partial", provider_id="tinysoft"),
+                    tuple((day, day) for day in dates),
+                    missing_dates=dates,
                 )
+        self.assertEqual(calls, [("tinysoft", False, day) for day in dates[:2]])
         state = self.hub.runtime_health.snapshot()[0]
         self.assertEqual(state["last_failure_code"], "deadline")
         self.assertEqual(state["failures"], 1)
