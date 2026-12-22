@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassCard, StateView, StatusBanner, type Tone } from './components';
+import { ProjectTasks } from './ProjectTasks';
 import { ShellIcon } from './icons';
 import type {
   FinGPTApprovalItem,
@@ -963,6 +964,7 @@ export function FinGPTWorkspace(props: FinGPTWorkspaceProps) {
             {sessionModel ? <span>{sessionModel}</span> : null}
           </div>
           <div className="button-row">
+            {page !== 'specialist' && <ProjectTasks key={`${accountNamespace}:${sessionId}`} sessionId={sessionId} />}
             {canUpgrade && page !== 'claw' ? (
               <button
                 type="button"

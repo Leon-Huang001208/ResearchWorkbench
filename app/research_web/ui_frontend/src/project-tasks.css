@@ -1,0 +1,7 @@
+.project-tasks, .project-tasks fieldset { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.project-tasks fieldset { margin: 0; padding: 0; border: 0; }
+.project-tasks .task-file { display: flex; gap: var(--space-2); align-items: center; padding-block: var(--space-1); }
+.project-tasks article { border-top: var(--space-px) solid var(--line); padding-block: var(--space-3); }
+.project-tasks pre { white-space: pre-wrap; font: inherit; }
+.project-tasks small { color: var(--muted); }
+.project-tasks [role=alert] { color: var(--color-danger); }

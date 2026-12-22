@@ -3129,6 +3129,34 @@ Functions:
 - `_positive`
 
 
+## `app/research_web/analytics_history.py`
+
+Module docstring:
+> Diagnose signal-time evidence without granting historical or trading eligibility.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `typing`
+
+Classes:
+- `Observation`
+  - One source revision, with separate disclosure and system availability clocks.
+- `Calculation`
+  - Latest information used, including fitted parameters and preprocessing.
+- `Execution`
+- `Finding`
+- `HistoryReview`
+  - methods: status, formal_backtest_eligible
+
+Functions:
+- `_utc`
+- `review_history`
+  - Review a system replay. Inputs must be supplied by the authorized caller.
+
+
 ## `app/research_web/api_parameter_docs.py`
 
 Module docstring:
@@ -7187,6 +7215,36 @@ Classes:
   - methods: __init__, active, _finished, run, close
 
 
+## `app/research_web/datahub/subject_identity.py`
+
+Module docstring:
+> Read-only point-in-time identity lookup over trusted DataHub master records.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `typing`
+
+Classes:
+- `Evidence`
+  - methods: __post_init__, visible
+- `Subject`
+  - methods: __post_init__
+- `Identifier`
+  - methods: __post_init__
+- `Issuance`
+  - methods: __post_init__
+- `Resolution`
+
+Functions:
+- `_utc`
+- `_required`
+- `resolve_subject`
+  - Use a trusted, account-scoped snapshot. Coverage concerns identity lookup only.
+
+
 ## `app/research_web/datahub/task_contracts.py`
 
 Module docstring:
@@ -9914,6 +9972,7 @@ Classes:
 - `SyncConfiguration`
 - `Scan`
 - `Intake`
+- `IntakeBatch`
 - `ParseText`
 
 
@@ -10105,7 +10164,7 @@ Imports:
 
 Classes:
 - `SyncStore`
-  - methods: __init__, _safe, _admit, _prune_unpinned, connection, config, save_config, rows, observe, update, _checked_raw, stage, pin_snapshot, _raw, staged_snapshot, snapshot, preservation
+  - methods: __init__, _safe, _admit, _prune_unpinned, connection, _settings, _save_settings, config, save_config, intake_batch, rows, observe, update, _checked_raw, stage, pin_snapshot, _raw, staged_snapshot, snapshot, preservation
 
 
 ## `app/research_web/launch_runtime.py`
@@ -11442,7 +11501,7 @@ Imports:
 - `fastapi.responses`
 - `fastapi.staticfiles`
 - `frameworks.base`
-- ... 53 more
+- ... 54 more
 
 Classes:
 - `NewSession`
@@ -11465,6 +11524,8 @@ Classes:
 
 Functions:
 - `_service_only_route_allowed`
+- `_preview_report_activity`
+  - Supplemental report-only snapshot. Never a restart or release permit.
 - `create_app`
 
 
@@ -12219,6 +12280,7 @@ Imports:
 - `multiuser.resident_binding`
 - `os`
 - `pit_routes`
+- `project_tasks`
 - `pydantic`
 - `re`
 - `secrets`
@@ -12237,7 +12299,7 @@ Classes:
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _report_edit, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _project_task, _report_edit, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
@@ -14889,6 +14951,60 @@ Functions:
 - `build_process_specs`
   - Describe the same DSH/Web contract for Native and container supervisors.
 - `build_web_process_spec`
+
+
+## `app/research_web/project_task_routes.py`
+
+Module docstring:
+> Web ownership and gateway-only access to external research tasks.
+
+Imports:
+- `fastapi`
+- `project_tasks`
+- `store`
+
+Functions:
+- `_grant`
+- `_web`
+- `history`
+- `create`
+- `assign`
+- `review`
+- `revoke`
+- `queue`
+- `claim`
+- `submit`
+- `manual_package`
+- `manual_result`
+
+
+## `app/research_web/project_tasks.py`
+
+Module docstring:
+> Account-local research handoffs. All calls run under the research service lock.
+
+Imports:
+- `base64`
+- `claw_projects`
+- `core.observability`
+- `hashlib`
+- `pathlib`
+- `pydantic`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `Contract`
+- `Selection`
+- `TaskDraft`
+- `Assignment`
+- `TaskKey`
+- `Review`
+- `ManualResult`
+- `Submission`
+- `ProjectTasks`
+  - methods: __init__, rows, _save, session, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
 
 
 ## `app/research_web/projection.py`
