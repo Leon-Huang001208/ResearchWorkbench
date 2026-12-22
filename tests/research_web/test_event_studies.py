@@ -204,9 +204,7 @@ def test_missing_bar_refuses_complete_simulation():
         replay(cal, proxy(cal), bars(cal)[:-1], {})
 
 
-def test_drawdown_contract_matches_core_report_and_strategy_units():
-    from app.research_web.pit_cockpit_routes import _compute_series_drawdown
-    from app.research_web.research_skills.report_skills import _calc_return_and_drawdown
+def test_drawdown_contract_matches_core_and_event_units():
     from core.performance import drawdown_series, max_drawdown
 
     check = unittest.TestCase()
@@ -216,17 +214,12 @@ def test_drawdown_contract_matches_core_report_and_strategy_units():
         check.assertAlmostEqual(result.signed_ratio, expected)
         assert result.signed_ratio == max_drawdown(window)[0]
         assert list(result.ratios) == drawdown_series(window)
-        report = _calc_return_and_drawdown([{"close": value} for value in window])
-        strategy = _compute_series_drawdown(list("abc")[: len(window)], window)
-        assert strategy[1] == report["max_drawdown_pct"] == expected * 100
         event = metrics([{"nav": str(value)} for value in window[1:]], window[0])
         assert event["max_drawdown"] == result.loss_ratio
         assert len(event["daily_returns"]) == len(window) - 1
 
 
-def test_drawdown_prior_capital_and_tie_breaks():
-    from app.research_web.pit_cockpit_routes import _compute_series_drawdown
-
+def test_drawdown_prior_capital():
     dd = MAX_DRAWDOWN.calculate([80, 90], initial_nav=100, version="1.0.0")
     assert (dd.version, dd.baseline, dd.peak_index, dd.trough_index) == (
         "1.0.0",
@@ -235,16 +228,6 @@ def test_drawdown_prior_capital_and_tie_breaks():
         0,
     )
     assert dd.loss_ratio == -metrics([{"nav": 80}], 100)["daily_returns"][0]
-    assert _compute_series_drawdown(list("abcde"), [100, 100, 80, 80, 100]) == (
-        [0, 0, -20, -20, 0],
-        -20,
-        "b",
-        "c",
-        2,
-        1,
-        2,
-    )
-    assert _compute_series_drawdown([], []) == ([], 0, None, None, None, 0, 0)
 
 
 def test_drawdown_rejects_invalid_data_and_unknown_version():

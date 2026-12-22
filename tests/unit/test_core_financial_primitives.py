@@ -166,3 +166,28 @@ def test_caller_parity_across_web_and_research_engine() -> None:
     assert _to_percent_by_unit_scale(0.15, "ratio") == 15.0
     assert _filter_rows_pit([{"trade_date": "2026-05-01"}], "2026-04-30") == []
     assert _calc_return_and_drawdown([{"close": 10.0}, {"close": 12.0}])["latest_close"] == 12.0
+
+
+def test_drawdown_report_and_strategy_match_versioned_window() -> None:
+    from app.research_web.analytics_drawdown import MAX_DRAWDOWN
+    from app.research_web.pit_cockpit_routes import _compute_series_drawdown
+    from app.research_web.research_skills.report_skills import _calc_return_and_drawdown
+
+    for window, expected_pct in [([80, 90], 0), ([100, 80, 90], -20), ([100, 120, 90], -25)]:
+        result = MAX_DRAWDOWN.calculate(window, initial_nav=None, version="1.0.0")
+        report = _calc_return_and_drawdown([{"close": value} for value in window])
+        strategy = _compute_series_drawdown(list("abc")[: len(window)], window)
+        assert result.signed_ratio == max_drawdown(window)[0]
+        assert round(result.signed_ratio * 100, 2) == expected_pct
+        assert strategy[1] == report["max_drawdown_pct"] == expected_pct
+
+    assert _compute_series_drawdown(list("abcde"), [100, 100, 80, 80, 100]) == (
+        [0, 0, -20, -20, 0],
+        -20,
+        "b",
+        "c",
+        2,
+        1,
+        2,
+    )
+    assert _compute_series_drawdown([], []) == ([], 0, None, None, None, 0, 0)
