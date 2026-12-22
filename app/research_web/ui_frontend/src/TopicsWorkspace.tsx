@@ -1056,22 +1056,6 @@ export function TopicsWorkspace({
   return (
     <div className="rwb-tp-root" data-rwb-topics-root="1">
       <div className="rwb-tp-shell">
-        <header className="rwb-tp-header">
-          <div className="rwb-tp-tabs">
-            <span className="rwb-tp-tab is-active">
-              {section === 'embeds' ? '研究看板' : '方法论'}
-              <span className="rwb-tp-tab-count">
-                · {section === 'embeds' ? CATALOG.embeds.length : CATALOG.frameworks.length}
-              </span>
-            </span>
-          </div>
-          <p className="rwb-tp-hint">
-            {section === 'embeds'
-              ? '同源交互式研究看板，内嵌页侧栏自动收至顶部，告别双左栏'
-              : '点击任一方法论查看完整步骤与指标映射，一键带入 FinGPT 研究'}
-          </p>
-        </header>
-
         {section === 'embeds' ? (
           <EmbedsCatalogGrid onOpen={(slug) => navigateTopics('embeds', slug)} />
         ) : (

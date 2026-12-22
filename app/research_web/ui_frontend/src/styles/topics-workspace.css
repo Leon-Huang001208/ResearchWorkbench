@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Topics Hub (专题：研究看板 · 13 / 方法论框架 · 60 / 逻辑与情景沙盒)
+   Topics Hub (专题 13 看板 / 策略 → 方法论 60 套)
    Strictly aligned with UI_STANDARDS.md & appearance.css tokens:
    - Real tokens only (--canvas, --surface, --text, --muted, --line, --control-line,
      --accent, --on-accent, --blue, --blue-soft, --green, --success-bg, --success-line)
@@ -32,73 +32,6 @@
   flex-direction: column;
   gap: 1.75rem;
   min-width: 0;
-}
-
-/* ---------- Top Tab Bar ---------- */
-.rwb-tp-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--line);
-}
-
-.rwb-tp-tabs {
-  display: flex;
-  align-items: center;
-  gap: 1.75rem;
-  min-width: 0;
-  flex-wrap: wrap;
-  overflow: visible;
-}
-
-.rwb-tp-tab {
-  position: relative;
-  appearance: none;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 0.5rem 0.125rem 0.75rem;
-  margin-bottom: -1px;
-  font: inherit;
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--muted);
-  cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  transition: color 0.16s var(--glass-ease), border-color 0.16s var(--glass-ease);
-}
-
-.rwb-tp-tab:hover {
-  color: var(--text);
-}
-
-.rwb-tp-tab.is-active {
-  color: var(--text);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
-}
-
-.rwb-tp-tab-count {
-  font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.rwb-tp-tab.is-active .rwb-tp-tab-count {
-  color: var(--text);
-}
-
-.rwb-tp-hint {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--muted);
-  padding-bottom: 0.75rem;
 }
 
 /* ---------- Open-Canvas Group Sections & Sculpted Standalone Cards ---------- */
@@ -854,7 +787,6 @@
 }
 
 @media (pointer: coarse) {
-  .rwb-tp-tab,
   .rwb-tp-chip,
   .rwb-tp-embed-link {
     min-height: 2.75rem;
@@ -862,7 +794,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rwb-tp-tab,
   .rwb-tp-card,
   .rwb-tp-card-cta,
   .rwb-tp-card-cta-icon,
@@ -875,7 +806,7 @@
   }
 }
 
-:root[data-motion='reduced'] .rwb-tp-tab,
+:root[data-motion='reduced'] .rwb-tp-card,
 :root[data-motion='reduced'] .rwb-tp-card,
 :root[data-motion='reduced'] .rwb-tp-card-cta,
 :root[data-motion='reduced'] .rwb-tp-card-cta-icon,
