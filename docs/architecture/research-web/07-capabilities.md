@@ -393,3 +393,5 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 <!-- sync-note 2026-12-13-track-c-p1: `capabilities` 架构组内 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`）升级为 V2 防雪崩知识图谱内核并保持 V1 兼容；`app/research_web/research_skills/` 扩展 `kb_classify.py` 31 申万一级 1-Hop 路由并新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`，不改变能力目录生命周期、审批策略、原生投影或插件沙箱拓扑。 -->
 
 <!-- sync-note 2026-12-21-reports-studio: 报告工作流新增可插拔外部 Agent 执行层（`agent_executors.py`，内置 9 类常见 CLI/桌面端/本地模型并支持自定义接入）与无头 LibreOffice PDF/分页图预览（`document_preview.py`），不改变既有技能与能力包边界。 -->
+
+固定报告的连接归属仅限制该运行的进度与产物写入。领取不增加工具权限，推荐的技能仍需外部执行方自行核验。
