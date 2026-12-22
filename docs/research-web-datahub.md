@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-22 资讯中心 25 路外部媒体源全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`，均为 `businessDomain: "financial_docs"`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 补齐快讯/RSS 端点，使 `EXTERNAL_SOURCES` 由 57 增至 69、连接中心总清单行由 67 增至 79；所有 25 路资讯源统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
+
 ## FinGPT 工具与来源
 
 已授权的单用户开发实例从自身运行目录的 `fingpt-wiki.json` 读取面对面知识库配置。该文件仅本机当前用户可读写，包含空间编号和已确认的人物节点映射。查询通过已登录用户的飞书 CLI 只读执行，不写回云文档。飞书同步的研究集合和术语仍经原服务读取。实例配置、令牌、文档内容与临时快照不纳入源码。

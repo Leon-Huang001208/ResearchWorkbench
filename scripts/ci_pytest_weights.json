@@ -290,6 +290,7 @@
     "tests/research_web/test_must_change_password_r2d5.py": 0.5,
     "tests/research_web/test_native_argument_adapters.py": 0.5,
     "tests/research_web/test_native_sdk_bootstrap_ci.py": 0.5,
+    "tests/research_web/test_news_center.py": 0.5,
     "tests/research_web/test_nyfed_sofrai_reference.py": 17.149,
     "tests/research_web/test_opinions.py": 0.58,
     "tests/research_web/test_owned_company_policy.py": 7.22,

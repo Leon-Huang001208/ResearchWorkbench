@@ -426,6 +426,26 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>media.removeEventListener('change',update);
   },[]);
   useLayoutEffect(()=>{setDraft(p.draft);},[p.draft,p.sessionId]);
+  useEffect(()=>{
+    const consumePrefill=()=>{
+      try{
+        const raw=window.sessionStorage.getItem('rwb.fingpt.prefill.v1');
+        if(!raw)return;
+        window.sessionStorage.removeItem('rwb.fingpt.prefill.v1');
+        const payload=JSON.parse(raw);
+        const prompt=typeof payload?.prompt==='string'?payload.prompt.trim():'';
+        if(!prompt)return;
+        setPinned(undefined);setLocal(false);setRecord(undefined);setPending('');
+        setDraft(prompt);t.setDraft(prompt);
+        requestAnimationFrame(()=>{input.current?.focus();});
+      }catch{
+        t.log('prefill_load_failed');
+      }
+    };
+    consumePrefill();
+    window.addEventListener('rwb:fingpt-prefill',consumePrefill);
+    return ()=>window.removeEventListener('rwb:fingpt-prefill',consumePrefill);
+  },[p.sessionId]);
   useLayoutEffect(()=>{
     const container=terminal.current?.parentElement;
     const dock=document.querySelector('.rwb-icon-dock');

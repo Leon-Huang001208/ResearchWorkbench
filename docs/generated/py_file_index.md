@@ -7681,6 +7681,67 @@ Functions:
 - `observed`
 
 
+## `app/research_web/discovery/news_center.py`
+
+Module docstring:
+> Multi-source News Center aggregator backed by registered DataHub external media sources.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `dataclasses`
+- `datahub.external_sources`
+- `datetime`
+- `email.utils`
+- `hashlib`
+- `html`
+- `httpx`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `sources`
+- `store`
+- `time`
+- `typing`
+- `unicodedata`
+- `urllib.parse`
+- `xml.etree`
+- `zoneinfo`
+
+Classes:
+- `MediaFeedSpec`
+- `_AccountNewsCenter`
+  - Per-account 48h cache and SWR refresh coordinator for the News Center.
+  - methods: __init__, _load_cache, _save_cache, _rebuild_snapshot, _fetch_feed, _fetch_sogou_weixin, refresh, _schedule_background_refresh, get_feed
+- `NewsCenterService`
+  - Account-scoped coordinator for the multi-source News Center.
+  - methods: __init__, _for_research, get_feed
+
+Functions:
+- `_cls_sign`
+- `_strip_html`
+- `_split_title`
+- `_parse_ts_ms`
+- `_classify`
+- `_score_of`
+- `_norm_title`
+- `_bigrams`
+- `_endpoint_url`
+- `parse_rss_xml`
+  - Parse RSS 2.0 / RDF / Atom feeds safely without external entity expansion.
+- `build_events`
+  - Cluster items by inverted-bigram Jaccard similarity (>=0.45, 12h window) and score heat.
+- `build_snapshot`
+  - Project clustered events, top hot cards, 6h category trend, 24h words, digest and source health.
+- `_fetch_text`
+- `_fetch_json`
+- `registered_media_sources`
+  - Return every News Center feed bound to its registered DataHub external source.
+
+
 ## `app/research_web/discovery/opinions.py`
 
 Module docstring:
@@ -7762,6 +7823,7 @@ Imports:
 - `hot_insights`
 - `hot_routes`
 - `models`
+- `news_center`
 - `opinions`
 - `pydantic`
 - `re`
@@ -7790,6 +7852,7 @@ Functions:
 - `research_chart_image`
 - `research_chart_excel`
 - `feed`
+- `news_center`
 - `opinions`
 - `opinion_detail`
 - `prepare`

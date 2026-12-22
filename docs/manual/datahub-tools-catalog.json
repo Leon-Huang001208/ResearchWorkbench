@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "e0d2d03c2f47f1d10f75bc7e212bbaf7105fe995",
+  "source_revision": "cbf58e9d8f72e8c6245d733767b66923a4349953",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -747,6 +747,7 @@
           "availability": "credential_required",
           "badge_label": "需配置凭据",
           "implemented_sources": [
+            "ext_alphadesk",
             "ext_daole",
             "ext_finance_mcp",
             "ext_gjresearch",
@@ -756,6 +757,7 @@
           ],
           "public_sources": [],
           "credential_sources": [
+            "ext_alphadesk",
             "ext_daole",
             "ext_finance_mcp",
             "ext_gjresearch",

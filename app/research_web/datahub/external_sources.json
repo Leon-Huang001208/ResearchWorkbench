@@ -902,6 +902,12 @@
           "id": "employment-calendar",
           "url": "https://www.bls.gov/schedule/news_release/empsit.htm",
           "method": "GET"
+        },
+        {
+          "id": "rss",
+          "url": "https://www.bls.gov/feed/bls_latest.rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -1078,10 +1084,16 @@
           "id": "hot-list",
           "url": "https://api3.cls.cn/v1/hot_list",
           "method": "GET"
+        },
+        {
+          "id": "roll-list",
+          "url": "https://www.cls.cn/v1/roll/get_roll_list",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ],
       "notes": [
-        "hot-list 调用需要原采集代码的参数与 clsSign 签名。"
+        "hot-list 与 roll-list 调用需要原采集代码的参数与 clsSign 签名。"
       ]
     },
     {
@@ -1129,6 +1141,12 @@
           "id": "priority-flash",
           "url": "https://1b8d6028d99849668a6d8755c79e650f.z3c.jin10.com/top/flashsByTime?time_type=time&sort=priority",
           "method": "GET"
+        },
+        {
+          "id": "flash-list",
+          "url": "https://flash-api.jin10.com/get_flash_list?channel=-8200&vip=1",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -1831,6 +1849,222 @@
       ],
       "notes": [
         "仅允许 HTTPS 白名单公开 RSS 源，禁止内网地址与重定向。"
+      ]
+    },
+    {
+      "id": "cnbc",
+      "name": "CNBC 财经新闻",
+      "category": "新闻",
+      "purpose": "海外财经与美股市场公开 RSS 快讯。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "marketwatch",
+      "name": "MarketWatch",
+      "category": "新闻",
+      "purpose": "道琼斯 MarketWatch 国际市场头条公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "wsj",
+      "name": "WSJ 市场",
+      "category": "新闻",
+      "purpose": "华尔街日报市场频道公开 RSS 头条。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，仅抓取公开标题与摘要，不绕过付费墙。"
+      ]
+    },
+    {
+      "id": "ft",
+      "name": "FT 市场",
+      "category": "新闻",
+      "purpose": "英国金融时报市场频道公开 RSS 头条。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.ft.com/markets?format=rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，仅抓取公开标题与摘要，不绕过付费墙。"
+      ]
+    },
+    {
+      "id": "investing",
+      "name": "Investing.com",
+      "category": "新闻",
+      "purpose": "英为财情全球市场新闻公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.investing.com/rss/news.rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "bbc",
+      "name": "BBC 商业",
+      "category": "新闻",
+      "purpose": "BBC 国际商业与宏观经济公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "ecb",
+      "name": "欧洲央行 ECB",
+      "category": "宏观数据/新闻",
+      "purpose": "欧洲央行官方新闻与政策发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.ecb.europa.eu/rss/press.html",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "bea",
+      "name": "美国经济分析局 BEA",
+      "category": "宏观数据/新闻",
+      "purpose": "美国 GDP、PCE 等官方宏观数据发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://apps.bea.gov/rss/rss.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "eia",
+      "name": "美国能源信息署 EIA",
+      "category": "宏观数据/新闻",
+      "purpose": "EIA Today in Energy 能源与原油官方动态 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.eia.gov/rss/todayinenergy.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "boj",
+      "name": "日本央行 BoJ",
+      "category": "宏观数据/新闻",
+      "purpose": "日本央行货币政策与最新公告官方 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA 官方新闻",
+      "category": "新闻",
+      "purpose": "NVIDIA 官方新闻稿与算力产品发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://nvidianews.nvidia.com/releases.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "sogou-weixin",
+      "name": "搜狗微信公开检索",
+      "category": "新闻",
+      "purpose": "财经关键词公众号当日文章公开检索，遇反爬验证码自动熔断暂停 2 小时。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "search",
+          "url": "https://weixin.sogou.com/weixin?type=2&ie=utf8&query={query}",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "每轮按关键词检索并设间隔；遇验证码立即停止抓取并熔断 2 小时，不绕过反爬验证。"
       ]
     }
   ],

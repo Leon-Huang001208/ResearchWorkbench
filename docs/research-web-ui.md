@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-22 资讯中心（AlphaDesk 模式）替换与左侧图标栏分隔线**：新增 `AlphaDeskNewsCenter.tsx` 与 `styles/news-center.css`（严格遵循 `UI_STANDARDS.md`，0 新增 bare `px > 3` / `#hex`、零圆点、零彩边），作为 `#/intel/discovery` 默认「实时资讯」视图并保留既有「机构观点」页签；展示 4 项 KPI 指标、24H 半衰期多源独立热度 Top 10 网格、5 组 29 类左侧导航、多源去重聚合时间线及右侧 4 块（今日要闻 / 24H 热词 / 6H 分类热度 / 信源状态）；每条快讯与热点卡均提供「全文」（内置 `GlassModal` 阅读抽屉）、「送入逻辑拆解」（沿用 `handoffToLogicIntake` → `#/frameworks?intake=1`）与「AI 解读」（写入 `rwb.fingpt.prefill.v1` → `#/fingpt?view=ask`，在 `FinGPTTerminal.tsx` 中预填并聚焦 `#fingpt-question` 而不自动发送）；`shell.css` / `workspace-polish.css` 在最左侧图标 Dock `.primary-rail.rwb-icon-dock` 右缘增加 `1px solid var(--line)` 分隔线以清晰区分 FinGPT 等二级侧栏。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 检索失败分别显示数据源繁忙、超时、调用达到上限和参数不匹配。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

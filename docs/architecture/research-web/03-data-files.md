@@ -1,5 +1,7 @@
 # DataHub、研究资料与实际文件
 
+> **2026-12-22 资讯中心缓存与外部媒体源清单**：`app/research_web/datahub/external_sources.json` 扩展至 69 个外部来源（含资讯中心全部 25 路 HTTPS 外部媒体源），不保存任何凭据或私钥；`app/research_web/discovery/news_center.py` 在当前账号存储根 `<store_root>/discovery/news-center-cache.json` 原子写入 48 小时滚动窗口 SWR 缓存（零数据库迁移、非主租户 fail-closed 不访问宿主机外网或共享缓存）。
+
 ## FinGPT 会话资料与导出
 
 FinGPT 聚合的研报按标题去重，快照行号与送入模型的顺序分开记录。PDF 首页形成独立证据并保存文件摘要。本机认证信息和其他会话的文件路径不得进入证据。

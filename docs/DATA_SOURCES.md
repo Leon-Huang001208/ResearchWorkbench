@@ -1,5 +1,13 @@
 # 数据源清单
 
+## 资讯中心 25 路外部媒体源（2026-12-22，macOS 本机）
+
+资讯中心（`GET /api/research/discovery/news-center`、`app/research_web/discovery/news_center.py`）全部 25 路实时快讯与官方/财经 RSS 来源均统一登记于 [external_sources.json](../app/research_web/datahub/external_sources.json)（总计 69 个外部来源，设置 → 数据源 → 已整理外部来源自动可见），抓取层仅按 DataHub 登记端点发起只读 HTTPS 请求，不接受任意 URL，不绕过反爬/验证页。
+
+- **新增登记 12 源（12 路，`businessDomain: "financial_docs"`）**：`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`（触发微信验证页时自动熔断 2 小时，仅如实汇报状态）。
+- **既有来源复用与端点补全（10 源 13 路）**：`ext_cls`（补齐 `roll-list`，含电报/热榜 2 路）、`ext_wallstreetcn`（仅使用 `api-one-wscn.awtmt.com`，禁用退役主机，含快讯/热榜 2 路）、`ext_jin10`（补齐 `flash-list`，含快讯/精选 2 路）、`ext_bls`（补齐官方 RSS），以及既有 `ext_eastmoney`、`ext_ths`、`ext_sina`、`ext_coindesk`、`ext_cointelegraph`、`ext_fed`。
+- **macOS 本机实测核验（2026-12-22）**：并发直连 25 路来源中 **22/25 在线**，单次聚合 399 条事件 / 477 条原始快讯；3 路公开上游返回真实限流/拒绝（`ext_coindesk` `HTTP 429`、`ext_bls` `HTTP 403`、`ext_eia` `HTTP 403`），前端信源状态栏均按简短 `HTTP <code>` 如实展示，不伪报在线。
+
 ## FinGPT 与 AlphaDesk 数据对照（2026-12-22，macOS 本机）
 
 这张表覆盖原版当次公布的 26 个业务工具。工作台工具表示已有 DataHub 路由，供应商由账号授权、市场、日期和口径决定。右侧参考文件依据每次返回的 `provider`、`dataset_id` 和数据期展示，不能据工具名认定数据来自公司自有库。
