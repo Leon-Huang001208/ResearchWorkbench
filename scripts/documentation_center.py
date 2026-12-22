@@ -1591,7 +1591,15 @@ def _openapi_render_domain(slug, title, ops, schemas):
         lines.extend(
             [
                 "",
-                "- 认证：账号会话",
+                (
+                    "- 认证：指定的 Harness 授权连接（通过 `/mcp/harness` 调用）"
+                    if (method, path) in {
+                        ("GET", "/api/research/project-tasks/queue"),
+                        ("POST", "/api/research/project-tasks/claim"),
+                        ("POST", "/api/research/project-tasks/submit"),
+                    }
+                    else "- 认证：账号会话"
+                ),
                 f"- 幂等键：{'必填' if idem_required else '不需要'}",
                 f"- 成功返回：{', '.join(f'`{code}`' for code in succ_codes)}",
             ]

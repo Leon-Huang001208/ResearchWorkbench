@@ -241,7 +241,7 @@ def test_harness_mcp_supports_all_protocols_and_exposes_only_datahub_and_skills(
         )
         assert notif.status_code == 202
 
-        # tools/list works WITHOUT MCP-Protocol-Version header and exposes ONLY DataHub + Skills.
+        # tools/list works WITHOUT MCP-Protocol-Version header and exposes tools according to scope.
         listed = client.post(
             "/mcp/harness",
             json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
@@ -443,3 +443,202 @@ def test_harness_mcp_rate_limit_env_is_clamped(monkeypatch):
     assert _resolve_harness_rate_limit_per_min() == 1
     monkeypatch.setenv("RWB_HARNESS_RATE_LIMIT_PER_MIN", "not-a-number")
     assert _resolve_harness_rate_limit_per_min() == 240
+
+
+def test_project_tasks_through_personal_gateway(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+
+    from app.research_web.project_task_routes import router
+    from app.research_web.store import Store, StoreError
+
+    client, accounts, pool, admin, alice = _build_server(tmp_path)
+    tokens = HarnessTokenStore(accounts)
+    owner, grant = tokens.create_token(alice.id)
+    other, _ = tokens.create_token(alice.id)
+    foreign, _ = tokens.create_token(admin.id)
+    app = FastAPI()
+    store = Store(tmp_path / "alice")
+    sid = store.create("fingpt", "合成会话")["id"]
+    import hashlib
+
+    path = store.directory(sid) / "inputs" / "sample.txt"
+    path.write_bytes(b"a" * (96 * 1024 + 1))
+    selected = {
+        "session_id": sid,
+        "file_id": store.files(sid)[0]["id"],
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    app.state.research = SimpleNamespace(store=store, lock=asyncio.Lock())
+    app.include_router(router)
+
+    @app.exception_handler(StoreError)
+    async def handle(request, exc):
+        return JSONResponse({"error": {"code": exc.code}}, status_code=exc.status)
+
+    pool.running[alice.id] = Backend("http://127.0.0.1:9999", "synthetic")
+    pool.running.pop(admin.id)
+    key = str(uuid4())
+    with TestClient(app) as web:
+        response = web.post(
+            "/api/research/project-tasks",
+            json={
+                "request_id": key,
+                "session_id": sid,
+                "project_id": "default",
+                "files": [selected],
+                "goal": "目标",
+                "as_of": "今日",
+                "deliverable": "摘要",
+                "grant_id": grant.id,
+            },
+        )
+        assert response.status_code == 413
+        assert not store.data.get("external_project_tasks")
+        body = json.loads(response.request.content)
+        path.write_bytes(b"a" * (96 * 1024))
+        body["files"][0]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        response = web.post("/api/research/project-tasks", json=body)
+        assert response.status_code == 201, response.text
+        assert (
+            web.get(
+                "/api/research/project-tasks/queue", headers={"X-RWB-Report-Grant": grant.id}
+            ).status_code
+            == 403
+        )
+        with client:
+            upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+            client.app.state.mcp_facade.harness.datahub.client = upstream
+
+            def call(token, name, args):
+                return client.post(
+                    "/mcp/harness",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": name, "arguments": args},
+                    },
+                )
+
+            args = {"task_id": key}
+            batch = client.post(
+                "/mcp/harness",
+                headers={"Authorization": f"Bearer {owner}"},
+                json=[
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "claim_project_task", "arguments": args},
+                    }
+                ],
+            )
+            assert batch.status_code == 400
+            assert batch.json()["error"]["message"] == "claim_requires_single_request"
+            assert store.data["external_project_tasks"][key]["status"] == "waiting"
+            assert call(foreign, "list_project_tasks", {}).json()["result"]["isError"]
+            assert call(other, "list_project_tasks", {}).json()["result"]["structuredContent"] == {
+                "items": []
+            }
+            assert call(other, "claim_project_task", args).json()["result"]["isError"]
+            assert call(other, "claim_project_task", {**args, "grant_id": grant.id}).json()[
+                "result"
+            ]["isError"]
+            assert (
+                call(owner, "claim_project_task", args).json()["result"]["structuredContent"][
+                    "goal"
+                ]
+                == "目标"
+            )
+            result = {**args, "submission_id": str(uuid4()), "result": "成果" * 5000}
+            assert (
+                call(owner, "submit_project_result", result).json()["result"]["structuredContent"][
+                    "status"
+                ]
+                == "received"
+            )
+            review_url = f"/api/research/project-tasks/{key}/review"
+            decision = {"submission_id": result["submission_id"], "decision": "accepted"}
+            assert web.post(review_url, json=decision).json()["status"] == "accepted"
+            assert web.post(review_url, json=decision).status_code == 200
+            assert (
+                call(owner, "submit_project_result", result).json()["result"]["structuredContent"][
+                    "status"
+                ]
+                == "received"
+            )
+            assert tokens.revoke_token(alice.id, grant.id)
+            assert call(owner, "submit_project_result", result).status_code == 401
+            client.portal.call(upstream.aclose)
+        assert (
+            web.get("/api/research/project-tasks", params={"session_id": sid}).json()["items"][0][
+                "result"
+            ]
+            == "成果" * 5000
+        )
+
+        root = "/api/research/project-tasks"
+        assert web.post(f"{root}/{key}/manual-package").status_code == 409
+        manual = str(uuid4())
+        assert (
+            web.post(root, json={**body, "request_id": manual, "grant_id": None}).status_code == 201
+        )
+        url = f"{root}/{manual}"
+        result = {"submission_id": str(uuid4()), "result": "人工提交"}
+        assert web.post(url + "/manual-result", json=result).status_code == 409
+        package = web.post(url + "/manual-package").json()
+        assert package["task"]["id"] == manual
+        assert package["task"]["files"][0]["sha256"] == body["files"][0]["sha256"]
+        assert "grant_id" not in str(package) and "session_id" not in str(package)
+        assert web.post(url + "/manual-package").json() == package
+        assert web.post(url + "/assign", json={"grant_id": grant.id}).status_code == 409
+        assert web.post(url + "/manual-result", json=result).json()["status"] == "received"
+        assert web.post(url + "/manual-result", json=result).status_code == 200
+        assert (
+            web.post(url + "/manual-result", json={**result, "result": "更改"}).status_code == 409
+        )
+        decision["submission_id"] = result["submission_id"]
+        assert web.post(url + "/review", json=decision).json()["status"] == "accepted"
+        assert web.post(url + "/manual-package").status_code == 409
+
+
+def test_project_discovery_matches_call_scope(tmp_path):
+    import asyncio
+    from dataclasses import replace
+
+    from app.research_web.mcp_facade.models import SCOPE
+
+    client, accounts, _, _, alice = _build_server(tmp_path)
+    tokens = HarnessTokenStore(accounts)
+    token, _ = tokens.create_token(alice.id)
+    record = tokens.verify_token(token, issuer="synthetic", resource="synthetic")
+    gateway = client.app.state.mcp_facade.harness
+    names = {"list_project_tasks", "claim_project_task", "submit_project_result"}
+
+    async def check():
+        for identity, allowed in [(record, True), (replace(record, scopes=(SCOPE,)), False)]:
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+            response = await gateway._dispatch_one(identity, request)
+            visible = {tool["name"] for tool in response["result"]["tools"]}
+            assert visible & names == (names if allowed else set())
+            assert {"list_skills", "get_skill_guide"} <= visible
+            assert not {"get_report_edit_task", "apply_report_edit"} & visible
+            for name in names:
+                call = {
+                    **request,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": {"grant_id": "invalid"}},
+                }
+                response = await gateway._dispatch_one(identity, call)
+                if allowed:
+                    assert response["result"]["isError"]
+                else:
+                    assert response["error"]["code"] == -32601
+
+    asyncio.run(check())

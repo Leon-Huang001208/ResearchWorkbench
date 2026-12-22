@@ -2,6 +2,8 @@
 
 迭代图 08 的内部 CI 拓扑采用独立代码审阅与同哈希自动视觉证据。需要更新业务、部署或其他结构时，按文档门禁完成实际用户审阅。
 
+[研究会话 API 手册](../outputs/research-web-architecture/reference-api-sessions.html)列出项目研究委托的十项操作。查询队列、领取任务和提交成果需要指定的 Harness 授权连接，其余七项操作使用账号会话。
+
 面向使用者的入口为 [RWB 文档中心](../outputs/research-web-architecture/index.html)：
 快速开始 → 数据/Skill/MCP 指南 → 分业务域参考。架构图与源码索引独立放在设计栏目；
 本目录继续保留专项工程合同和历史验收记录，不作为新用户教程首页。

@@ -470,6 +470,11 @@ class Store:
             ) from exc
 
         removed = {
+            "external_project_tasks": {
+                key
+                for key, value in self.data.get("external_project_tasks", {}).items()
+                if value.get("session_id") == sid
+            },
             "data_queries": {
                 key
                 for key, value in self.data["data_queries"].items()

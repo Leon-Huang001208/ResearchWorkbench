@@ -457,6 +457,31 @@ def test_center_links_and_legacy_fragments_have_destinations():
     assert aliases <= set(document("index.html").ids) & set(document("architecture.html").ids)
 
 
+def test_project_task_authentication_in_api_manual():
+    snapshot = json.loads((ROOT / "docs/manual/api-reference.json").read_text())
+    markdown = next(d["markdown"] for d in snapshot["domains"] if d["slug"] == "sessions")
+    sections = {
+        block.splitlines()[0]: block.splitlines()
+        for block in markdown.split("\n### ")
+        if block.startswith(("GET /api/research/project-tasks", "POST /api/research/project-tasks"))
+    }
+    harness = {
+        "GET /api/research/project-tasks/queue",
+        "POST /api/research/project-tasks/claim",
+        "POST /api/research/project-tasks/submit",
+    }
+    assert len(sections) == 10 and harness <= sections.keys()
+    for operation, lines in sections.items():
+        expected = (
+            "指定的 Harness 授权连接（通过 `/mcp/harness` 调用）"
+            if operation in harness
+            else "账号会话"
+        )
+        assert [line for line in lines if line.startswith("- 认证：")] == [
+            f"- 认证：{expected}"
+        ], operation
+
+
 def test_one_snapshot_preserves_all_operation_anchors():
     from app.research_web.main import create_app
 
@@ -487,17 +512,17 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 625
+    assert len(operations) == 635
     assert snapshot_ops == live_ops
     frameworks = next(d for d in snapshot["domains"] if d["slug"] == "frameworks")
     section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[1]
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 625,
+        "operations": 635,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 616,
+        "untyped_response_operations": 626,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -509,7 +534,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 616 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 626 个操作的响应结构尚未登记"
         in api_manual
     )
 

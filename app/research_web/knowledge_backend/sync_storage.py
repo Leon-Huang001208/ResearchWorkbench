@@ -154,17 +154,59 @@ class SyncStore:
                 if db is not None:
                     db.close()
 
+    @staticmethod
+    def _settings(db):
+        row = db.execute("SELECT payload FROM settings WHERE id=1").fetchone() if db else None
+        if not row:
+            return None, []
+        config = json.loads(row[0])
+        batches = config.pop("_intake_batches", [])
+        return config, batches
+
+    def _save_settings(self, db, config, batches):
+        payload = json.dumps(
+            {**config, "_intake_batches": batches[-32:]}, ensure_ascii=False, allow_nan=False
+        )
+        self._admit(2 * len(payload.encode()))
+        db.execute(
+            "INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+            (payload,),
+        )
+
     def config(self):
         with self.connection() as db:
-            row = db.execute("SELECT payload FROM settings WHERE id=1").fetchone() if db else None
-            return json.loads(row[0]) if row else None
+            return self._settings(db)[0]
 
     def save_config(self, value):
         with self.connection(write=True) as db:
-            db.execute(
-                "INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                (json.dumps(value, ensure_ascii=False, allow_nan=False),),
-            )
+            # A scanner may have read its configuration before another process registered a batch.
+            self._save_settings(db, value, self._settings(db)[1])
+
+    def intake_batch(self, config, source_id, batch_id, *, undo):
+        with self.connection(write=undo) as db:
+            current, batches = self._settings(db)
+            if current != config:
+                fail("knowledge_sync_configuration_changed")
+            for batch in batches:
+                if batch["batch_id"] == batch_id and batch["source_id"] == source_id:
+                    break
+            else:
+                fail("knowledge_intake_batch_unknown", 404)
+            if not undo or batch["undone"]:
+                return batch
+            for item in batch["added"]:
+                changed = db.execute(
+                    "UPDATE files SET tombstone=1 WHERE path=:path AND desired_version=:version "
+                    "AND stable=0 AND tombstone=0 AND current_version IS NULL AND EXISTS ("
+                    "SELECT 1 FROM versions WHERE path=:path AND version=:version AND sha256=:sha256 "
+                    "AND state='registered' AND document_id IS NULL)",
+                    item,
+                )
+                if changed.rowcount:
+                    batch["removed"].append(item["path"])
+            batch["undone"] = True
+            self._save_settings(db, current, batches)
+            return batch
 
     def rows(self, *, current=False, path=None, desired=False, sha256=None):
         with self.connection() as db:
@@ -189,7 +231,7 @@ class SyncStore:
                 sql += " WHERE " + " AND ".join(conditions)
             return [dict(row) for row in db.execute(sql + " ORDER BY v.path,v.version", params)]
 
-    def observe(self, observations, present):
+    def observe(self, observations, present, *, batch=None, config=None):
         # A partial L0 registration neither withdraws other paths nor counts as a sync scan.
         registration = present is None
         with self.connection(write=True) as db:
@@ -210,6 +252,10 @@ class SyncStore:
                     "ON v.path=f.path AND v.version=f.desired_version WHERE f.path=?",
                     (path,),
                 ).fetchone()
+                if batch is not None:
+                    actual = (previous["version"], previous["tombstone"]) if previous else None
+                    if actual != value["expected"]:
+                        fail("knowledge_intake_registration_changed")
                 if previous and previous["sha256"] == value["sha256"] and not previous["tombstone"]:
                     if not registration:
                         db.execute(
@@ -222,6 +268,10 @@ class SyncStore:
                             )
                     continue
                 version = previous["version"] + 1 if previous else 1
+                if batch is not None and (previous is None or previous["tombstone"]):
+                    batch["added"].append(
+                        {"path": path, "version": version, "sha256": value["sha256"]}
+                    )
                 db.execute(
                     "INSERT INTO versions VALUES(?,?,?,?,?,NULL,?,NULL)",
                     (
@@ -239,6 +289,11 @@ class SyncStore:
                     (path, version, 0 if registration else 1),
                 )
             if registration:
+                if batch is not None:
+                    current, batches = self._settings(db)
+                    if current != config:
+                        fail("knowledge_sync_configuration_changed")
+                    self._save_settings(db, current, [*batches, batch])
                 return
             # Called only after an entire root walk succeeds; unsupported present files stay visible.
             for row in db.execute("SELECT path FROM files WHERE tombstone=0").fetchall():

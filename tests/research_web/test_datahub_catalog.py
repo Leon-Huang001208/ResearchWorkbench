@@ -1440,3 +1440,187 @@ async def test_index_daily_uses_bounded_sina_feed_when_sdk_is_unreachable(monkey
     assert result.metadata["upstream_id"] == "sina"
     assert "money.finance.sina.com.cn" in result.source_url
     assert result.fields["volume"]["unit"] == "provider_defined"
+
+
+class TestSubjectIdentity:
+    """Synthetic master data, independent of current market listings."""
+
+    @pytest.fixture(autouse=True)
+    def setup_identity(self):
+        from app.research_web.datahub.subject_identity import (
+            Evidence,
+            Identifier,
+            Issuance,
+            Subject,
+        )
+
+        self.start = datetime.fromisoformat("2020-01-01T00:00:00+08:00")
+        self.at = datetime.fromisoformat("2021-01-01T00:00:00+08:00")
+        self.company = Subject("company", "1")
+        self.stock = Subject("security", "1")
+        self.bond = Subject("security", "2")
+        self.other = Subject("company", "2")
+
+        def proof(key):
+            return Evidence("registry", key, self.start, self.start)
+
+        self.rows = [
+            Identifier(self.company, "name", "示例", proof("name")),
+            Identifier(self.company, "alias", "样本", proof("alias")),
+            Identifier(self.stock, "code", "001.X", proof("stock")),
+            Identifier(self.bond, "code", "002.X", proof("bond")),
+        ]
+        self.links = [
+            Issuance(self.company, self.stock, proof("a")),
+            Issuance(self.company, self.bond, proof("b")),
+        ]
+
+    def lookup(self, query, **kwargs):
+        from app.research_web.datahub.subject_identity import resolve_subject
+
+        args = {
+            "at": self.at,
+            "identifiers": self.rows,
+            "issuances": self.links,
+            "authorized": lambda proof: proof.source == "registry",
+            "covered": True,
+        }
+        return resolve_subject(query, **(args | kwargs))
+
+    def test_alias_and_typed_id_preserve_evidence(self):
+        result = self.lookup("样本")
+        assert result.status == "matched"
+        assert result.matches == (self.rows[1],)
+        assert result.issuances == tuple(self.links)
+        assert result.related == tuple(self.rows[2:])
+        assert self.lookup(self.company).matches == tuple(self.rows[:2])
+        assert self.lookup(self.stock) == self.lookup("001.x")
+        assert self.lookup(self.stock).related == tuple(self.rows[:2])
+
+    def test_rename_and_code_reuse(self):
+        from dataclasses import replace
+
+        old = self.rows[2]
+        self.rows[2] = replace(old, evidence=replace(old.evidence, valid_to=self.at))
+        self.rows.append(
+            replace(
+                old,
+                subject=self.bond,
+                evidence=replace(old.evidence, record_id="new", valid_from=self.at),
+            )
+        )
+        self.rows[0] = replace(
+            self.rows[0], evidence=replace(self.rows[0].evidence, valid_to=self.at)
+        )
+        assert self.lookup("001.X", at=self.start).matches[0].subject == self.stock
+        assert self.lookup("001.X", at=self.at).matches[0].subject == self.bond
+        assert self.lookup("示例").status == "no_match"
+        assert self.lookup(self.stock).status == "no_match"
+        assert self.lookup(self.company).issuances == (self.links[1],)
+
+    def test_independent_bitemporal_relationship(self):
+        from dataclasses import replace
+
+        edge = self.links[0]
+        for proof in [
+            replace(edge.evidence, known_at=self.at),
+            replace(edge.evidence, valid_from=self.at),
+        ]:
+            self.links[0] = replace(edge, evidence=proof)
+            assert not self.lookup(self.stock, at=self.start).issuances
+            assert self.lookup(self.stock).issuances == (self.links[0],)
+        self.links[0] = replace(edge, evidence=replace(edge.evidence, valid_to=self.at))
+        assert not self.lookup(self.stock).issuances
+        assert self.lookup(self.stock).status == "matched"
+
+    def test_homonyms_and_conflicting_issuers(self):
+        from dataclasses import replace
+
+        self.rows.append(
+            replace(
+                self.rows[0],
+                subject=self.other,
+                evidence=replace(self.rows[0].evidence, record_id="other"),
+            )
+        )
+        assert self.lookup("示例").status == "ambiguous"
+        assert not self.lookup("示例").issuances
+        assert self.lookup(self.stock).status == "matched"
+        self.links.append(
+            replace(
+                self.links[0],
+                company=self.other,
+                evidence=replace(self.links[0].evidence, record_id="conflict"),
+            )
+        )
+        for query in (self.stock, self.company, self.other):
+            result = self.lookup(query)
+            assert result.status == "ambiguous" and not result.issuances and not result.related
+        assert self.lookup(self.bond).status == "matched"
+
+    def test_record_permission_is_rechecked(self):
+        for denied in [{"a"}, {"name", "alias"}]:
+            result = self.lookup(
+                self.stock, authorized=lambda proof, blocked=denied: proof.record_id not in blocked
+            )
+            assert result.status == "matched" and not result.related and not result.issuances
+        assert self.lookup(
+            self.stock, authorized=lambda proof: proof.record_id != "stock"
+        ) == self.lookup("unknown")
+        assert self.lookup(self.stock).issuances == (self.links[0],)
+
+    def test_unavailable_or_failed_authority(self):
+        def fail(proof):
+            if proof.record_id == "b":
+                raise PermissionError
+            return True
+
+        for kwargs in [
+            {"covered": False},
+            {"identifiers": []},
+            {"authorized": fail},
+            {"authorized": lambda _: "yes"},
+        ]:
+            result = self.lookup(self.company, **kwargs)
+            assert result.status == "insufficient_evidence"
+            assert not result.matches and not result.issuances and not result.related
+
+    def test_invalid_evidence_and_input(self):
+        from dataclasses import replace
+
+        for kwargs in [
+            {"source": " "},
+            {"record_id": ""},
+            {"valid_to": self.start},
+            {"known_at": datetime(2020, 1, 1)},
+        ]:
+            with pytest.raises(ValueError):
+                replace(self.rows[0].evidence, **kwargs)
+        with pytest.raises(ValueError):
+            self.lookup(" ")
+        with pytest.raises(ValueError):
+            self.lookup("示例", at=datetime(2020, 1, 1))
+        with pytest.raises(ValueError):
+            replace(self.links[0], security=self.company)
+
+    def test_fold_uses_absolute_time(self):
+        from dataclasses import replace
+        from zoneinfo import ZoneInfo
+
+        first = datetime(2026, 11, 1, 1, 45, tzinfo=ZoneInfo("America/New_York"))
+        second = first.replace(minute=30, fold=1)
+        edge = self.links[0]
+        future = replace(edge.evidence, known_at=second)
+        self.links[0] = replace(edge, evidence=future)
+        assert not self.lookup(self.stock, at=first).issuances
+        assert self.lookup(self.stock, at=second).issuances == (self.links[0],)
+        interval = replace(edge.evidence, valid_from=first, valid_to=second)
+        assert interval.visible(first) and not interval.visible(second)
+        with pytest.raises(ValueError):
+            replace(interval, valid_from=second, valid_to=first)
+
+    def test_missing_permission_mapping_discards_partial_results(self):
+        permissions = dict.fromkeys(["name", "alias", "stock", "bond", "a"], True)
+        result = self.lookup(self.company, authorized=lambda proof: permissions[proof.record_id])
+        assert result.status == "insufficient_evidence"
+        assert not result.matches and not result.issuances and not result.related

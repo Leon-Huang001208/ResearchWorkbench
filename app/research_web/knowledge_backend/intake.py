@@ -77,11 +77,25 @@ async def intake(sync, body):
     if not config or config["source_root"] != str(sync.default_root):
         fail("knowledge_intake_source_required", 409)
     await _check_source(sync, config)
+    source_id = _source_id(sync, config)
+    if body.mode in ("batch", "undo"):
+        if body.source_id != source_id:
+            fail("knowledge_intake_source_mismatch", 403)
+        result = sync.store.intake_batch(config, source_id, body.batch_id, undo=body.mode == "undo")
+        log.info(
+            "knowledge_intake_batch",
+            batch_id=body.batch_id,
+            mode=body.mode,
+            removed=len(result["removed"]),
+        )
+        return result
     observations, errors = await asyncio.to_thread(_inspect, sync, body.paths)
     await _check_source(sync, config)
     _recheck_files(sync, observations, errors)
-    source_id = _source_id(sync, config)
     previous = {row["path"]: row for row in sync.store.rows(desired=True)}
+    for path, value in observations.items():
+        row = previous.get(path)
+        value["expected"] = (row["version"], row["tombstone"]) if row else None
     seen = {}
     for path, row in previous.items():
         unchanged = path in observations and observations[path]["sha256"] == row["sha256"]
@@ -99,7 +113,7 @@ async def intake(sync, body):
         unchanged = old and not old["tombstone"] and old["sha256"] == sha
         version = prior if unchanged else prior + 1
         match = seen.setdefault(sha, path)
-        status = "unchanged" if unchanged else "revision" if old else "new"
+        status = "unchanged" if unchanged else "revision" if old and not old["tombstone"] else "new"
         item = {
             "path": path,
             "title": Path(path).stem,
@@ -113,10 +127,18 @@ async def intake(sync, body):
         items.append(item)
         types[Path(path).suffix.lower()] += 1
         previous[path] = {**item, "tombstone": False}
-    if body.mode == "register" and observations:
-        sync.store.observe(observations, present=None)
     counts = Counter(item["status"] for item in items)
     batch_id = uuid4().hex
+    if body.mode == "register":
+        batch = {
+            "source_id": source_id,
+            "batch_id": batch_id,
+            "counts": dict(counts),
+            "added": [],
+            "removed": [],
+            "undone": False,
+        }
+        sync.store.observe(observations, present=None, batch=batch, config=config)
     log.info("knowledge_intake_finished", batch_id=batch_id, mode=body.mode, counts=dict(counts))
     return {
         "batch_id": batch_id,

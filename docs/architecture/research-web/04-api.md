@@ -4,6 +4,8 @@
 
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
 
+`/api/research/project-tasks` 支持 GET 按 session_id 查历史和 POST 新建。POST `/{key}/assign` 分配待领取任务，POST `/{key}/revoke` 撤回授权，POST `/{key}/review` 以 submission_id 核验指定成果，记录 accepted 或 rejected。POST `/{key}/manual-package` 将未分配任务转为人工交接并返回任务材料，POST `/{key}/manual-result` 录入人工成果。个人连接专用 GET `/queue`、POST `/claim` 和 POST `/submit` 均位于同一前缀下。
+
 国金 `get_index_kline` 和 `get_index_quote` 仍要求有效收盘。返回行缺少开、高、低任一项时报告 `partial`、缺失字段及 `index_incomplete_ohlc`。报价只检查最新返回行。
 
 报告编辑器按期次创建和撤销局部改稿任务。作者指定文件摘要、正文对象和连接。Harness 仅能读取分配给当前连接的任务，返回任务 ID 和新正文。写入时服务端在同一把目录锁下核对任务和版本，保存文件并结束任务。操作见[改稿连接](../../research-web-mcp-facade.md#报告局部改稿)。
@@ -105,6 +107,10 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 ## 常驻状态与网关健康解耦（2026-12-02）
 
+18088 开发预览的 `GET /api/research/resident` 另提供 [报告活动诊断](../../research-web-dev-preview.md#18088-报告活动诊断)。`report_activity_witness.state` 在持久等待时为 `waiting`。执行中、证据不足或旧服务未返回此字段时，维护方须保留现场。此字段不改变全局活动判定、报告状态或发布准入。
+
+<!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"沿用现有 resident 只读端点和报告运行时，18088 附加任务与持久等待的分类，无新增路由、服务、存储写入或维护权限。","diagrams":[]} -->
+
 `/api/research/resident` 与网关 `/api/server/health` 同步支持 `deploy-journal.json` 维护状态与 `<home>/resident/service.json` 配置读取；`revision` 按 `RESEARCH_RESIDENT_REVISION` -> `.rwb-release.json` -> `install/manifest.json` -> 活跃常驻槽位 Git `HEAD` 顺序解析，避免在 Web 子进程环境变量中强行注入 `RESEARCH_RESIDENT_REVISION`。`LegacyBinding` 与 `multiuser/resident.py` 在发现 `<home>/current` 时优先解析当前槽位、读取 `service.json` 并按配置绑定私有网关端口，同时保持现有代理路由集合不变。
 
 ## 响应模型只用于文档（2026-11-24）
@@ -183,7 +189,7 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 
 同一入口的 `parse` 接收 `source_id`、`path`、`version`、`sha256` 及可选 `offset`、`limit`，返回原文、章节、位置和下一页偏移。
 
-`POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
+`POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。查询或撤销登记时须提供明确动作头、`source_id` 和 `batch_id`，分别指定 `mode` 为 `batch` 或 `undo`。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
 
 原 `POST /api/research/sessions/{sid}/messages` 的 Prompt 可携带 `knowledge_scope_id`，该字段要求 `X-Research-User-Action: ?1`，仅用于新会话首轮。知识工具仍只有 query 与 hit_id 两种模型输入；内部 DataKey 回调从持久 grant 选择正式分支，并核对原生桥从执行元数据注入的 `X-Research-Native-Session` 与获准根会话一致。模型自选 scope、伪装 caller 或复用另一请求命中均拒绝；正式失败不重试普通 current。新字段和权限条件没有新增路由、数据库或执行器，详见[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)。
 
