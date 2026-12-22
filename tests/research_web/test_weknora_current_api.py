@@ -802,11 +802,9 @@ def test_attribution_not_exposed_by_preservation_get(api):
 
 
 def test_attribution_offline_candidates(api, monkeypatch):
-    from app.research_web.asset_directory import AssetDirectory
-
     client, host, _, _ = api
     directory = host.asset_workspace.directory
-    rows = AssetDirectory.validate_items(
+    rows = directory.validate_items(
         {
             "items": [
                 {
