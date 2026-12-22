@@ -1851,7 +1851,8 @@ class DataHub:
             return
         trade_date = str(current.get("as_of") or current.get("retrieved_at") or "")[:10]
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
+            "authorization_fingerprint": current.get("authorization_fingerprint"),
             "query_fingerprint": fingerprint,
             "dataset_id": current.get("dataset_id"),
             "provider": current.get("provider"),
@@ -1891,6 +1892,27 @@ class DataHub:
             )
         return None
 
+    def _market_history_authorized(self, sid, query, candidate):
+        meta = candidate.get("provider_metadata", {})
+        if not isinstance(meta, dict) or candidate.get("query_fingerprint") != query.fingerprint():
+            return False
+        try:
+            self._authorize_query(
+                sid,
+                query,
+                provider=candidate.get("provider"),
+                cached=True,
+                cached_metadata=meta,
+                authorization_fingerprint=candidate.get("authorization_fingerprint"),
+                storage_read=meta.get("local_store_hit") is True
+                or meta.get("warehouse_hit") is True,
+                system_scope=True,
+            )
+        except StoreError as exc:
+            log.info("datahub_market_history_rejected", code=exc.code)
+            return False
+        return True
+
     def _apply_market_preopen_session_policy(
         self, sid: str, query: BusinessQuery, current: dict
     ) -> dict:
@@ -1920,7 +1942,7 @@ class DataHub:
             return current
 
         saved = self._load_last_valid_market_session(target_fp)
-        if saved is not None:
+        if saved is not None and self._market_history_authorized(sid, query, saved):
             saved_rows = saved["rows"]
             saved_empty = (
                 self._is_preopen_empty_market_quotes(saved_rows)
@@ -1951,7 +1973,8 @@ class DataHub:
                 return {
                     **current,
                     "source": saved.get("source") or current.get("source"),
-                    "provider": saved.get("provider") or current.get("provider"),
+                    "provider": saved["provider"],
+                    "authorization_fingerprint": saved["authorization_fingerprint"],
                     "as_of": saved.get("as_of") or current.get("as_of"),
                     "retrieved_at": saved.get("retrieved_at") or current.get("retrieved_at"),
                     "status": saved.get("status") or "complete",
@@ -1991,22 +2014,7 @@ class DataHub:
                 continue
             if candidate.get("status") not in {"complete", "snapshot", "partial"}:
                 continue
-            cand_provider = candidate.get("provider")
-            is_public_market = cand_provider == "eastmoney_market" and (
-                current.get("provider") in (None, "eastmoney_market")
-            )
-            try:
-                self._authorize_query(
-                    sid,
-                    query,
-                    provider=cand_provider,
-                    cached=not is_public_market,
-                    authorization_fingerprint=(
-                        None if is_public_market else candidate.get("authorization_fingerprint")
-                    ),
-                    system_scope=True,
-                )
-            except StoreError:
+            if not self._market_history_authorized(sid, query, candidate):
                 continue
             cand_rows = self._read_snapshot_rows(sid, cand_did)
             if is_full_quotes and self._is_preopen_empty_market_quotes(cand_rows):

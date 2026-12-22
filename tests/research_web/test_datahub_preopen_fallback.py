@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.research_web.datahub import DataHub
 from app.research_web.datahub.contracts import BusinessQuery
-from app.research_web.store import Store
+from app.research_web.store import Store, StoreError
 
 
 def test_preopen_detectors_distinguish_preopen_call_auction_and_live():
@@ -92,6 +92,7 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
         {
             "dataset_id": "did-day1-quotes",
             "provider": "eastmoney_market",
+            "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
             "source": "eastmoney_market",
             "as_of": "2026-12-10T15:00:00+08:00",
             "status": "complete",
@@ -106,6 +107,7 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
         {
             "dataset_id": "did-day1-flows",
             "provider": "eastmoney_market",
+            "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
             "source": "eastmoney_market",
             "as_of": "2026-12-10T15:00:00+08:00",
             "status": "complete",
@@ -121,6 +123,7 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
         {
             "dataset_id": "did-day2-preopen-quotes",
             "provider": "eastmoney_market",
+            "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
             "source": "eastmoney_market",
             "as_of": "2026-12-11T09:10:00+08:00",
             "status": "complete",
@@ -138,6 +141,7 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
         {
             "dataset_id": "did-day2-preopen-flows",
             "provider": "eastmoney_market",
+            "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
             "source": "eastmoney_market",
             "as_of": "2026-12-11T09:10:00+08:00",
             "status": "complete",
@@ -156,6 +160,7 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
         {
             "dataset_id": "did-day2-live-quotes",
             "provider": "eastmoney_market",
+            "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
             "source": "eastmoney_market",
             "as_of": "2026-12-11T09:31:00+08:00",
             "status": "complete",
@@ -169,3 +174,43 @@ def test_last_valid_session_persists_survives_prune_and_switches_to_live(tmp_pat
     saved_json = json.loads(saved_path.read_text(encoding="utf-8"))
     assert saved_json["trade_date"] == "2026-12-11"
     assert saved_json["rows"][0]["price"] == 1535.0
+
+
+def test_preopen_rechecks_saved_and_rolling_authority(tmp_path, monkeypatch):
+    hub = DataHub(Store(tmp_path))
+    query = BusinessQuery(
+        capability="market_snapshot", parameters={"asset_type": "stock", "exchange": "ALL"}
+    )
+    live = {
+        "dataset_id": "live",
+        "provider": "eastmoney_market",
+        "status": "complete",
+        "query_fingerprint": query.fingerprint(),
+        "authorization_fingerprint": hub.source_configuration_digest("eastmoney_market"),
+    }
+    blank = {"dataset_id": "blank", "provider": "wind", "status": "empty"}
+    monkeypatch.setattr(
+        hub,
+        "_read_snapshot_rows",
+        lambda sid, did: [{"price": 10, "amount": 100}] if did == "live" else [],
+    )
+    monkeypatch.setattr(hub, "list", lambda sid: [live])
+    apply = hub._apply_market_preopen_session_policy
+    apply("market", query, live)
+    assert apply("market", query, blank)["provider"] == "eastmoney_market"
+    with monkeypatch.context() as patch:
+        patch.setattr(hub, "source_configuration_digest", lambda source: "changed")
+        assert apply("market", query, blank) is blank
+    seen = []
+
+    def deny(sid, q, **kwargs):
+        seen.append(kwargs["provider"])
+        raise StoreError("撤权", "data_outside_declared_scope", 403)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hub, "_authorize_query", deny)
+        assert apply("market", query, blank) is blank
+        assert seen == ["eastmoney_market", "eastmoney_market"]
+    live.pop("authorization_fingerprint")
+    apply("market", query, live)
+    assert apply("market", query, blank) is blank
