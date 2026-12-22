@@ -718,6 +718,11 @@ def test_attribution_offline_candidates(api, monkeypatch):
     assert one["status"] == "candidate" and one["subject_status"] == "unverified"
     assert one["items"][0]["asset"] == "600001.SH" and one["provider"] == "tinysoft"
     assert search("合成乙")["status"] == "no_directory_match"
+    snapshot["items"] = [rows[0], {**rows[1], "code": 600002}]
+    invalid = search("600001.SH")
+    assert invalid["status"] == "insufficient_evidence" and invalid["matched_count"] is None
+    assert not invalid["items"] and "digest" not in invalid
+    snapshot["items"] = rows
     for state in ("stale", "unavailable"):
         snapshot["status"] = state
         result = search("合成甲")
@@ -727,3 +732,59 @@ def test_attribution_offline_candidates(api, monkeypatch):
     sequence = iter([snapshot, {"status": "unavailable"}])
     monkeypatch.setattr(directory, "offline_snapshot", lambda: next(sequence))
     assert search("合成甲")["status"] == "insufficient_evidence"
+
+
+def test_attribution_pending_relation_times(api):
+    client, _, _, _ = api
+    payload, read, headers = _attributed(api)
+    relation = {
+        "predicate": "供应",
+        "target": "合成乙",
+        "scope": "华东",
+        "product": "合成材料",
+        "valid_from": "2026-01-01T00:00:00+08:00",
+        "valid_to": "2026-06-01T00:00:00+08:00",
+        "known_at": "2026-02-01T00:00:00+08:00",
+        "time_evidence": "原件第二节披露日期",
+        "basis": "disclosure",
+    }
+
+    def freeze(value):
+        payload["attributions"][0]["relation"] = value
+        return client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+
+    for invalid in (
+        {"valid_to": relation["valid_from"]},
+        {"known_at": "2026-01-01"},
+        {"target": " "},
+        {"confirmed": True},
+    ):
+        assert freeze({**relation, **invalid}).status_code == 422
+    result = freeze(relation)
+    assert result.status_code == 200, result.text
+    read["evidence_ids"].append(result.json()["id"])
+    read["relation_at"] = "2026-01-31T16:00:00Z"
+
+    def view():
+        response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    visible = view()
+    assert len(visible["items"]) == 1 and visible["items"][0]["relation"] == relation
+    assert visible["items"][0]["status"] == "pending_review" and not visible["historical_eligible"]
+    for stamp in ("2026-01-31T15:59:59Z", "2026-05-31T16:00:00Z"):
+        read["relation_at"] = stamp
+        hidden = view()
+        assert (
+            hidden["items"] == []
+            and hidden["distinct_originals"] == hidden["distinct_documents"] == 0
+        )
+    future = {**relation, "valid_from": "2026-03-01T00:00:00+08:00", "valid_to": None}
+    read["evidence_ids"].append(freeze(future).json()["id"])
+    read["relation_at"] = "2026-02-28T15:59:59Z"
+    assert [item["relation"] for item in view()["items"]] == [relation]
+    read["relation_at"] = "2026-02-28T16:00:00Z"
+    assert [item["relation"] for item in view()["items"]] == [relation, future]
+    read["relation_at"] = "2026-06-01T00:00:00+08:00"
+    assert [item["relation"] for item in view()["items"]] == [future]

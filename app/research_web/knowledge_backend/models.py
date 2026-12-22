@@ -71,7 +71,32 @@ class CurrentRead(StrictModel):
     hit_id: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class PendingRelation(StrictModel):
+    predicate: str = Field(max_length=100, pattern=r"\S")
+    target: str = Field(max_length=200, pattern=r"\S")
+    product: str | None = Field(default=None, max_length=200, pattern=r"\S")
+    scope: str | None = Field(default=None, max_length=500, pattern=r"\S")
+    basis: Literal["disclosure", "corroboration", "institution_view", "inference", "dispute"]
+    valid_from: str = Field(max_length=40)
+    valid_to: str | None = Field(default=None, max_length=40)
+    known_at: str = Field(max_length=40)
+    time_evidence: str = Field(max_length=1000, pattern=r"\S")
+
+    _times = field_validator("valid_from", "known_at")(SourceApproval.aware_time.__func__)
+
+    @field_validator("valid_to")
+    @classmethod
+    def end(cls, value, info):
+        if value is not None:
+            SourceApproval.aware_time(value)
+            start = info.data.get("valid_from")
+            if start and datetime.fromisoformat(value) <= datetime.fromisoformat(start):
+                raise ValueError("empty relation interval")
+        return value
+
+
 class Attribution(StrictModel):
+    relation: PendingRelation | None = None
     hit_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     subject: str = Field(min_length=1, max_length=200)
     relay_hit_ids: list[str] = Field(default_factory=list, max_length=7)
@@ -132,6 +157,13 @@ class SecurityCandidates(StrictModel):
 
 
 class AttributionRead(StrictModel):
+    relation_at: str | None = Field(default=None, max_length=40)
+
+    @field_validator("relation_at")
+    @classmethod
+    def relation_time(cls, value):
+        return SourceApproval.aware_time(value) if value is not None else None
+
     mode: Literal["attribution"]
     session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     evidence_ids: list[str] = Field(min_length=1, max_length=8)

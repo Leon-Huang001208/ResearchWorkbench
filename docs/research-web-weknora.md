@@ -75,6 +75,10 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。普通保全 GET 和冻结回执只返回原有证据字段，不回显标注。原件下载仍按原合同执行。
 
+标注可附 `relation`，从 `subject` 经 `predicate` 指向 `target`，可附 `product` 和 `scope`。`basis` 由用户选择披露、多方印证、机构观点、推断或争议（`disclosure`、`corroboration`、`institution_view`、`inference`、`dispute`）。`valid_from` 含起点，`valid_to` 不含终点，省略表示未指定结束时间。`known_at` 与 `time_evidence` 保存用户提供的可得时间和依据。所有时间须含时区。
+
+`mode="attribution"` 可附 `relation_at`。经当前授权与来源复核后，仅列出在该时点已经可知且仍有效的待核关系，仅按返回记录计算文件与原始依据数。未标关系的记录不参加筛选。这是对用户声明的时间条件进行核对，不能据此确认历史身份、原文当时可见性或报告资格。修订须另行冻结，既有证据保持原样。
+
 用户主动向同一读取接口提交 `mode="security_candidates"`、非空 `query`（最多 80 字符）和可选 `limit`（1–50，默认 20），仅匹配当前账号已授权的天软 A 股离线目录，不刷新。`matched_count` 在截断前计算，`ambiguous` 表示多条，`candidate` 表示一条，`no_directory_match` 仅表示该目录无匹配。快照无效、过期、撤权或摘要变化返回 `insufficient_evidence`，计数为空且不返回候选和摘要。结果中的 `digest` 仅标识当次目录版本。离线接口未提供的目录时间不作推断。`subject_status` 始终为 `unverified`，不写入标注、不合并企业、不认定历史发行关系。
 
 ## Host 批准范围的单轮研究

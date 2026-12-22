@@ -52,6 +52,9 @@ def _security_candidates(body, directory):
     snapshot = directory.offline_snapshot()
     if snapshot["status"] != "ready" or not snapshot.get("digest") or not snapshot.get("items"):
         return insufficient
+    if any(not isinstance(row.get("code"), str) for row in snapshot["items"]):
+        log.warning("knowledge_directory_invalid_code")
+        return insufficient
     hits = ranked_hits(snapshot["items"], body.query)
     current = directory.offline_snapshot()
     if current["status"] != "ready" or current["digest"] != snapshot["digest"]:

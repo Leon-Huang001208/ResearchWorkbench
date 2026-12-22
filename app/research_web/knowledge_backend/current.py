@@ -5,9 +5,19 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import deque
+from datetime import datetime
 
 from ..store import StoreError
 from .storage import canonical, digest, fail
+
+
+def _relation_visible(relation, at):
+    return bool(
+        relation
+        and datetime.fromisoformat(relation["known_at"]) <= at
+        and datetime.fromisoformat(relation["valid_from"]) <= at
+        and (not relation["valid_to"] or at < datetime.fromisoformat(relation["valid_to"]))
+    )
 
 
 class CurrentResearch:
@@ -420,9 +430,13 @@ class CurrentResearch:
                 fail("knowledge_sync_disabled", 409)
             self._current_config(binding, kb_id, published)
             self._session(body.session_id)
+            if body.relation_at:
+                at = datetime.fromisoformat(body.relation_at)
+                items = [item for item in items if _relation_visible(item.get("relation"), at)]
+            documents = {row["sha256"] for item in items for row in [item, *item["relays"]]}
             return {
                 "items": items,
-                "distinct_documents": len({item["sha256"] for item in checked.values()}),
+                "distinct_documents": len(documents),
                 "distinct_originals": len({item["sha256"] for item in items}),
                 "historical_eligible": False,
                 "formal_report_status": "NOT_ACCEPTED",
@@ -472,7 +486,14 @@ class CurrentResearch:
                     "session_id": body.session_id,
                     "receipt_ids": body.hit_ids,
                     **(
-                        {"attributions": [claim.model_dump() for claim in body.attributions]}
+                        {
+                            "attributions": [
+                                claim.model_dump(
+                                    exclude={"relation"} if claim.relation is None else set()
+                                )
+                                for claim in body.attributions
+                            ]
+                        }
                         if body.attributions
                         else {}
                     ),

@@ -9770,6 +9770,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections`
+- `datetime`
 - `hashlib`
 - `math`
 - `storage`
@@ -9778,6 +9779,9 @@ Imports:
 Classes:
 - `CurrentResearch`
   - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
+
+Functions:
+- `_relation_visible`
 
 
 ## `app/research_web/knowledge_backend/diagnostics.py`
@@ -9844,11 +9848,13 @@ Classes:
 - `Freeze`
 - `CurrentQuery`
 - `CurrentRead`
+- `PendingRelation`
+  - methods: end
 - `Attribution`
   - methods: deadline, meaningful, transmission
 - `SecurityCandidates`
 - `AttributionRead`
-  - methods: distinct
+  - methods: relation_time, distinct
 - `CurrentFreeze`
   - methods: cited, receipt_ids
 - `SyncConfiguration`
