@@ -1,5 +1,15 @@
 # Research Web DataHub
 
+## 单次指定来源与历史复用
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"现有业务工具执行接口增加可选的单次来源参数。会话和系统域继续经相同的查询、Broker、读取器与快照路径，逐源复核授权。","diagrams":[]} -->
+
+`POST /api/research/data/tools/{tool_name}/execute` 的会话与系统域请求都支持顶层 `source_override`。例如查询日线时可提交 `{"scope":"cli","source_override":"wind","arguments":{"asset":"600519.SH","start_date":"2025-01-02","end_date":"2025-01-03"}}`。省略该字段沿用工具原有策略。指定时只允许本次访问该来源，不写默认配置。仓库仍可复用本地交易日历。严格指定其他来源时，日历缺失也不会联网调用 AKShare。工具已固定其他来源时返回 `data_source_conflict`。来源未授权或口径不匹配时保留 Broker 的拒绝原因。业务参数 `arguments.source` 保持原义。
+
+响应的 `provider`、`retrieved_at` 和 `as_of` 分别标识执行来源、取数时间和数据时点。统一湖混合结果的全部来源（含实际用于复权的因子来源）见 `provider_metadata.local_store_sources`。缓存复用时逐一复核配置摘要和授权。`auto` 只表示请求时自动选源，不能充当历史来源。盘前上一个有效交易日的独立缓存和滚动快照均按原来源复核，缺失授权证据时跳过。缺少相关证据的旧统一湖及拼接快照不能复用，同一调用标识重放失败时应使用新标识重新查询。
+
+回测回执分开记录原始请求指纹和首次选定的来源。相同调用标识重放时复核原来源授权，优先级变化不触发重新选源。缺少锁定来源的旧回测回执拒绝复用。回测查询保持指定的历史时点，不跨源补查。此约束不提供已经被覆盖的历史版本。缺少可验证时点的查询仍可能返回 `data_pit_unavailable`。
+
 ## 注册发现与按连接验证
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用现有业务工具、来源绑定和进程内取数证据，在目录与详情按实际连接区分能力状态。探测按配置摘要隔离，不新增存储、路由或授权入口。","diagrams":[]} -->

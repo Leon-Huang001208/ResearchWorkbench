@@ -15,6 +15,16 @@ from .adjustment_contract import validate_adjustment_parameters
 
 log = get_logger(__name__)
 
+
+def is_concrete_source(value: object) -> bool:
+    """Only a provider identifier can serve as provenance for historical data."""
+    return (
+        isinstance(value, str)
+        and value != "auto"
+        and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value) is not None
+    )
+
+
 SCHEMA_VERSION = "1.0.0"
 RAW_STOCK_SEMANTICS = "cn_stock_daily_cny_share_v1"
 
@@ -395,10 +405,17 @@ class ToolExecutionRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     scope: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    source_override: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
     refresh: bool = False
     call_id: str | None = Field(
         default=None, min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_.:-]+$"
     )
+
+    @model_validator(mode="after")
+    def concrete_source(self):
+        if self.source_override == "auto":
+            raise ValueError("临时指定来源须使用具体来源，自动选源请省略该字段")
+        return self
 
 
 class InternalCancel(BaseModel):

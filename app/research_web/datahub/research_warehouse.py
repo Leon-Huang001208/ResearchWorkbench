@@ -395,7 +395,9 @@ class ResearchWarehouse:
         if calendar is not None:
             self._calendars = [*self._calendars[-15:], calendar]
             return
-        if query.as_of is not None:
+        if query.as_of is not None or (
+            query.source not in {"auto", "akshare"} and not query.allow_fallback
+        ):
             return
         from .providers_akshare import fetch
 
