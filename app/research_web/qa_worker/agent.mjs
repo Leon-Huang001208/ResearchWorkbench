@@ -58,10 +58,10 @@ function compactMessages(messages) {
   });
 }
 
-export async function runAgent({ mode, question, history = [], framework, tools, toolCatalog = [], emit, chatStream, runTool, terminal = false, recipe = null }) {
+export async function runAgent({ mode, question, history = [], framework, tools, toolCatalog = [], emit, chatStream, runTool, terminal = false, recipe = null, companyGuide = '' }) {
   const started = Date.now();
   const ctx = { sources: [], ids: new Map(), warnings: new Set() };
-  const comprehensive = terminal && /展望|前景|深度分析|研究报告|完整报告|详细分析/.test(question)
+  const comprehensive = terminal && /展望|前景|深度分析|研究报告|完整报告|详细分析|行业研究|行业分析|商业化|公司测算|主线/.test(question)
     && !/一句话|简短|简述|简答|简要|摘要|只列/.test(question);
   const researchTools = tools.filter((item) => item.function.name !== REPORT_TOOL);
   const allResearchTools = terminal ? [...researchTools,...toolCatalog] : researchTools;
@@ -101,10 +101,14 @@ export async function runAgent({ mode, question, history = [], framework, tools,
   }
 
   let toolSequence = 0;
+  let businessReads = 0;
+  const application = terminal && recipe?.id === 'application-research';
+  let recipeBrief = '';
   let lastTaskId;
   const subSources=new Map();
   async function execTool(call, allowedNames, subId) {
     const name = call.function.name;
+    if (!name.startsWith('list_')) businessReads++;
     const common = { tool_call_id: `tool-${++toolSequence}`, tool_name: name, sub_id: subId };
     const group = /news|reports|announcement|transcript/.test(name) ? '研究调研' :
       /external|framework|research_source/.test(name) ? '研究洞察' : '基础数据库';
@@ -167,15 +171,15 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     const summary = fallback ? fallback+' 补查 · '+count+' 条' : '完成检索 · '+count+' 条';
     emit('tool_call_result', {
       ...common, ok: !oversized, ms: Date.now() - ts, summary: oversized ? '结果过大' : terminal && count!==undefined ? summary : '工具已返回',
-      ...(fallback ? {fallback, primary_error:response.data.primary_error} : {}),
+      ...(fallback ? {fallback, primary_error:response.data.primary_error, attempted:response.data.attempted} : {}),
       source_ids: ids, sources,
     });
     if (name === REPORT_TOOL && isObject(response.artifact)) {
       emit('update', { id: 'report_artifact', content: response.artifact });
     }
     return JSON.stringify({
-      来源: sources.map(({ id, evidence_id, row_offset, title }) => row_offset===undefined
-        ? { id, evidence_id } : { id, evidence_id, row_offset, title }),
+      来源: sources.map(({ id, evidence_id, row_offset, title, provider, asof }) => row_offset===undefined
+        ? { id, evidence_id, ...(terminal ? {title,provider,asof} : {}) } : { id, evidence_id, row_offset, title }),
       数据: oversized ? null : response.data ?? null,
       ...(oversized ? { error: 'qa_tool_result_too_large', message: '请缩小查询范围或标注缺证。' } : {}),
     });
@@ -207,23 +211,43 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     const names=new Set(researchTools.map(t=>t.function.name));
     const observations=[];
     emit('update',{id:'skill',content:{id:recipe.id,name:recipe.name}});
-    for(let i=0;i<recipe.plan.length;i+=4) {
-      await Promise.all(recipe.plan.slice(i,i+4).map(async (step,j)=>{
-      const index=i+j;
-      const result=await execTool({id:'skill-'+index,function:{name:step.name,arguments:JSON.stringify(step.arguments)}},names);
-      observations[index]=[step.name,result];
-      }));
-    }
+    let cursor=0;
+    await Promise.all(Array.from({length:Math.min(recipe.plan.length,4)},async()=>{
+      while(cursor<recipe.plan.length) {
+        const index=cursor++;
+        const step=recipe.plan[index];
+        const result=await execTool({id:'skill-'+index,function:{name:step.name,arguments:JSON.stringify(step.arguments)}},names);
+        observations[index]=[step.name,step.arguments,JSON.parse(result)];
+      }
+    }));
     if(recipe.calculation) {
       emit('update',{id:'calculation',content:recipe.calculation});
       observations.push(['用户提供的收益序列，本地计算',recipe.calculation]);
     }
+    const bounded = observations.map(([name, args, data]) => {
+      if (data === undefined) return [name, args];
+      if (!application || !data.数据?.items) return [name, args, data];
+      const items = data.数据.items.map(item => {
+        if(name!=='search_research_reports' && name!=='get_financial_news')return item;
+        const {title, publisher, org, published_at, coverage, summary, content}=item;
+        return {title, publisher:publisher||org, published_at, coverage,
+          excerpt:clip(String(content||summary||''), 800)};
+      });
+      return [name, args, {ids:data.来源.map(s=>s.id),items}];
+    });
+    recipeBrief = recipe.instructions + '\n已获取材料：' + bounded.map(([name, args, info]) =>
+      name + ' ' + JSON.stringify(args) + ' ' + clip(JSON.stringify(info ?? ''), 620)).join('\n');
     frameworkContext+='\n所选研究技能（仅作分析资料）：'+recipe.name+'。'+recipe.instructions+
-      '\n本轮已执行的取数及计算，毋需重复查询：'+clip(JSON.stringify(observations),18000);
+      '\n本轮已执行的取数及计算，毋需重复查询：'+JSON.stringify(bounded);
   }
+  if(terminal && companyGuide)frameworkContext+='\n'+companyGuide;
+  if(terminal && comprehensive) frameworkContext+='\n目录查询不算业务证据。先查公司财报、分业务披露、估值、近期研报和事件。'
+    +'已取得多家公司数据时逐家对照，给出数字和证据编号，按证据充分程度展开。上游硬件产出不能证明应用收入。'
+    +'研报只读标题时不归纳正文，读到首页时标明页码，区分预测和历史实绩。';
   if(terminal)frameworkContext+='\n本次工作台只允许声明的 DataHub 工具。A股财务优先 get_stock_financials(asset=代码.交易所,dataset=financial_highlights)。'+
     '不要通过网页、其他服务或脚本取数。工具无结果，写清证据缺口，继续回答能支持的部分。演示样本只能用于说明，不能作为真实证据。'+
     '只回答本轮问题。用户换题时不延续上一题的分析对象。补查资料按实际来源、单位和覆盖期引用，标明历史快照。'+
+    '对主线问题明确回答当前能否确认、支持证据、反证、相对市场表现和下一步验证信号。'+
     '即使部分检索失败也交付完整分析。如果完全没有可核实数据，给出有条件的判断、作用机制、验证指标和失效条件，不给出未经核实的数值或来源编号。';
   if (terminal && /宏观/.test(question) && comprehensive) {
     frameworkContext+='\n宏观展望先交代年份和地区假设，再写核心判断及依据。用表格对照实际取得的最近一期、前期、单位和趋势，分别分析增长与需求、通胀、信用和政策传导。'+
@@ -323,7 +347,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
         tool_calls: result.toolCalls,
       });
       const collect=async call=>{
-        if (terminal && (toolSequence>=42 || (mode==='quick' && toolSequence>=Math.max(4,(recipe?.plan?.length || 0)+2)))) {
+        if (terminal && (toolSequence>=42 || (mode==='quick' && businessReads>=(comprehensive?14:6)))) {
           round=maxRounds-1;
           return {role:'tool',tool_call_id:call.id,content:'检索已达本轮上限，请按现有证据成稿。'};
         }
@@ -346,7 +370,7 @@ export async function runAgent({ mode, question, history = [], framework, tools,
     const names = allResearchTools.map((tool) => tool.function.name);
     const result = await chatStream({
       ...(terminal ? {phase:'planning'} : {}),
-      messages: [system(P.PLAN_SYSTEM(names)+(terminal?'针对具体问题安排子任务，行业前景覆盖细分场景、公司业绩、估值与事件、风险和证伪条件。用户限定范围时遵循原范围。':'')), ...historyTail, input(question + frameworkContext)],
+      messages: [system(P.PLAN_SYSTEM(names)+(terminal?'针对具体问题安排子任务，行业前景覆盖细分场景、公司业绩、估值与事件、风险和证伪条件。用户限定范围时遵循原范围。':'')), ...historyTail, input(question + (application ? recipeBrief : frameworkContext))],
       maxTokens: 2000,
     });
     if(result.unavailable)emit('update',{id:'phase_gap',content:'规划请求中断，按基础任务继续取证。'});
@@ -395,7 +419,8 @@ export async function runAgent({ mode, question, history = [], framework, tools,
       const previous = isAgent && notes.length ? `\n已完成研究笔记摘要：\n${notes.filter(Boolean).map((note) => clip(note, 600)).join('\n')}` : '';
       const note = await loop([system(P.SUBQ_SYSTEM()), ...historyTail, input(
         `总问题：${question}\n${outline}当前子问题：${sub.question}\n已登记来源：\n${sourceList()}\n建议工具：${sub.tools.join(',') || '自行判断'}${previous}${frameworkContext}`
-      )], { toolSchemas: scopedTools, maxRounds: terminal ? 2 : 3, maxTokens: terminal ? 1600 : 4000, subId: sub.id });
+      )], { toolSchemas: scopedTools, maxRounds: application && ctx.sources.length >= 6 ? 0 : terminal ? 2 : 3,
+        maxTokens: terminal ? 3200 : 4000, subId: sub.id });
       emit('update', { id: 'sub_question_source', sub_id: sub.id, content: terminal ? ctx.sources.filter(s=>subSources.get(sub.id)?.has(s.id)) : ctx.sources.slice(before) });
       if (isAgent) emit('update', {
         id: 'work_note', sub_id: sub.id, content: { title: `子任务 ${sub.id} · ${sub.question}`, body: note },

@@ -1,6 +1,8 @@
 """Bounded, turn-local alternate reads for transient FinGPT source failures."""
 
 import asyncio
+import hashlib
+import json
 import math
 import re
 from calendar import monthrange
@@ -10,6 +12,8 @@ from datetime import UTC, date, datetime
 from core.observability import get_logger
 
 from ..store import StoreError
+from .desk_sources import report_rows
+from .harness_reader import ALLOWED as HARNESS_READS
 from .external_sources import local_research_allowed
 from .providers import ProviderError, cn_stock_identity, numeric
 from .task_contracts import business_query
@@ -19,6 +23,10 @@ TRANSIENT = frozenset({
     "provider_busy", "vendor_busy", "datahub_busy", "provider_timeout", "vendor_unreachable",
     "vendor_rate_limited", "deadline", "data_query_deadline", "timeout",
 })
+SUPPLEMENT = TRANSIENT | {
+    "data_capability_unavailable", "data_capability_not_integrated", "data_empty",
+    "data_partial", "http_429", "http_502", "http_503", "http_504",
+}
 MACRO = {
     "cpi": ("CPI 同比", "%", "NATIONAL_SAME"),
     "pmi": ("制造业 PMI", "指数", "MAKE_INDEX"),
@@ -63,17 +71,141 @@ def backup_spec(name, args, query):
             and set(args) <= {"asset", "view", "limit", "page"} and args.get("page", 1) == 1):
         return "backup_announcements", {"code": args["asset"]}
     if name in {"get_financial_news", "search_research_reports"} and (
-        set(args) <= {"query", "limit", "source"} and (args.get("query") or "").strip()
+        set(args) <= {"query", "limit", "source", "start_date", "end_date", "asset"}
     ):
+        term = (args.get("query") or (args.get("asset") or "").split(".")[0]).strip()
+        if not valid_term(term) or (args.get("asset") and args.get("query")):
+            return None
         dataset = "backup_news" if name == "get_financial_news" else "backup_reports"
-        return dataset, {"query": args["query"], "limit": min(20, args.get("limit", 20))}
+        return dataset, {"query": term, "limit": min(20, args.get("limit", 20))}
     return None
+
+
+def valid_term(term):
+    return (isinstance(term, str) and re.fullmatch(r"[\w .\-、（）]{1,80}", term)
+            and term.strip() and not re.search(r"(?i)rwb_pat_|sk-|bearer|token|password|1[3-9]\d{9}", term))
+
+
+def alternatives(name, args, query):
+    """Exhaust relevant independent datasets, never retry denied/pinned or PIT requests."""
+    if (query.as_of or query.purpose != "research" or args.get("source", "auto") != "auto"
+            or query.source == "ext_alphadesk" or not local_research_allowed()):
+        return []
+    spec = backup_spec(name, args, query)
+    result = [spec] if spec else []
+    code = args.get("asset", "")
+    if spec and spec[0] in {"backup_news", "backup_reports"}:
+        params = spec[1]
+        term = params["query"]
+        if spec[0] == "backup_reports":
+            window = {k: str(date.fromisoformat(args[v])) for k, v in (("from","start_date"), ("to","end_date")) if args.get(v)}
+            result = [
+                ("desk_reports", {"q": term, "all": "1", **window}), spec,
+                ("desk_local_reports", {"q": term, "size": params["limit"]}),
+            ]
+        else:
+            result.extend([
+                ("backup_news_search", params), ("backup_flash", params),
+                ("desk_news", {"q": term, "limit": params["limit"]}),
+                ("ifind_news", {"tool": "search_news", "params": {"query": term, "size": min(10, params["limit"])}}),
+            ])
+    elif name == "get_index_quote" and args.get("index_set") in {"core-v1", "global-v1", "terminal-v2", "global-extended-v1"}:
+        result.extend([("desk_indices", {}), ("desk_global_board", {})])
+    elif name == "get_index_quote" and args.get("index") and not args.get("begin"):
+        symbol = args["index"]
+        result.extend([("backup_index_sector", {"query": symbol + " 指数行情"}),
+                       ("ifind_index", {"tool": "index_data", "params": {"query": symbol + " 指数行情"}})])
+    elif name == "get_economic_calendar" and not args:
+        result.append(("desk_calendar", {}))
+    elif name == "get_economic_series" and args.get("series", "").startswith("us_"):
+        series = {"us_dff":"DFF", "us_dgs10":"DGS10", "us_cpi":"CPIAUCSL",
+                  "us_unrate":"UNRATE", "us_sofr":"SOFR"}.get(args["series"])
+        if series:
+            result.append(("backup_macro_edb", {"series": series}))
+    elif name == "get_industry_chain_metrics" and valid_term(args.get("query")):
+        result.extend([("desk_industry_graph", {"q": args["query"], "limit": 20}),
+                       ("backup_index_sector", {"query": args["query"] + " 板块成分"})])
+    elif spec and spec[0] == "backup_stock_quote":
+        codes = spec[1]["codes"]
+        if all(re.fullmatch(r"\d{6}\.(SH|SZ)", c) for c in codes):
+            syms = ",".join(("SSE:" if c.endswith("SH") else "SZSE:") + c[:6] for c in codes)
+            result.append(("desk_quotes", {"syms": syms}))
+    elif name == "get_fund_detail" and re.fullmatch(r"\d{6}", args.get("code") or ""):
+        if args.get("dataset", "profile") == "profile":
+            result.append(("desk_fund", {"fund": args["code"]}))
+    elif re.fullmatch(r"[036]\d{5}\.(SH|SZ)", code or ""):
+        if spec and spec[0] == "backup_announcements":
+            result.append(("ifind_news", {"tool": "search_notice", "params": {"query": code + " 上市公司公告", "size": 8}}))
+        indicator = {
+            "get_stock_financials": ("get_stock_financials", "营业收入 归母净利润 扣非净利润 毛利率"),
+            "get_stock_profile": ("get_stock_info", "主营业务"),
+            "get_stock_risk_metrics": ("get_risk_indicators", "波动率 最大回撤 Beta"),
+            "get_stock_holders_events": ("get_stock_shareholders", "前十大股东 持股数量"),
+        }.get(name)
+        if indicator and (name != "get_stock_financials" or spec):
+            tool, terms = indicator
+            if tool == "get_stock_shareholders" and args.get("dataset") == "events":
+                tool, terms = "get_stock_events", "上市公司重大事件"
+            payload = {"query": code + " " + terms}
+            result.extend([("backup_stock_indicators", {"tool": tool, **payload}),
+                           ("ifind_stock", {"tool": tool, "params": payload})])
+    elif name in {"get_stock_profile", "get_stock_financials", "get_stock_quote"}:
+        assets = args.get("assets", [code])
+        if len(assets) == 1 and re.fullmatch(r"(?:[A-Z.]{1,8}\.US|\d{5}\.HK)", assets[0] or ""):
+            symbol = assets[0].rsplit(".", 1)[0]
+            if assets[0].endswith(".HK"):
+                symbol = "HKEX:" + symbol
+            result.append(("desk_company", {"symbol": symbol}))
+    if (name in HARNESS_READS and "arguments_json" not in args
+            and not query.required_semantics and name != "get_economic_series"
+            and (not args.get("query") or valid_term(args["query"]))):
+        # Verified remote research library and consensus are independent of the
+        # public report index. Let those searches start before the other reads.
+        item = ("backup_harness", {"tool": name, "arguments": args})
+        if name in {"search_research_reports", "get_stock_consensus"}:
+            result.insert(0, item)
+        else:
+            result.append(item)
+    return result
+
+
+def company_periods(rows, asset):
+    """Match identical report periods. Don't compute growth from a loss or zero base."""
+    by_date = {str(row["REPORTDATE"])[:10]: row for row in rows
+               if row.get("REPORTDATE") and str(row.get("SECURITY_CODE")) == str(asset)[:6]}
+    items = []
+    for period in sorted(by_date, reverse=True)[:4]:
+        date.fromisoformat(period)
+        other = by_date.get(str(int(period[:4]) - 1) + period[4:], {})
+        row = by_date[period]
+        item = {"证券": asset, "累计报告期": period, "加权ROE(%)": row.get("WEIGHTAVG_ROE")}
+        for field, label in (("TOTAL_OPERATE_INCOME", "营收"), ("PARENT_NETPROFIT", "归母净利润")):
+            value, prior = numeric(row.get(field)), numeric(other.get(field))
+            if value is None:
+                continue
+            item[label + "(亿元)"] = round(value / 1e8, 3)
+            if prior is not None:
+                item["上年同期" + label + "(亿元)"] = round(prior / 1e8, 3)
+                if prior > 0:
+                    item[label + "同比(%)"] = round((value / prior - 1) * 100, 2)
+        items.append(item)
+    return items
 
 
 def backup_request(dataset, args):
     """Revalidate at the provider boundary. Never forward chat history or raw error strings."""
     if dataset == "backup_cn_macro" and not args:
         return "get_macro_overview", {"country": "cn"}
+    if dataset == "backup_macro_edb" and set(args) == {"series"}:
+        if args["series"] in {"DFF", "DGS10", "CPIAUCSL", "UNRATE", "SOFR"}:
+            return "get_macro_data", {"query": "美国经济指标 " + args["series"], "fred_series": args["series"]}
+    if dataset == "backup_index_sector" and set(args) == {"query"} and valid_term(args["query"]):
+        return "get_index_sector_data", args
+    if dataset == "backup_stock_indicators" and set(args) == {"query", "tool"} and valid_term(args["query"]):
+        if args["tool"] in {"get_stock_summary", "search_stocks", "get_stock_performance", "get_stock_info",
+                            "get_stock_shareholders", "get_stock_financials", "get_risk_indicators",
+                            "get_stock_events", "get_esg_data"}:
+            return "ifind_stock_query", args
     if dataset == "backup_stock_quote" and set(args) == {"codes"}:
         codes = args["codes"]
         if isinstance(codes, list) and 1 <= len(codes) <= 10:
@@ -82,16 +214,21 @@ def backup_request(dataset, args):
         "backup_stock_financials": ("get_financial_data", {"periods": 6}),
         "backup_stock_kline": ("get_historical_k_data", {"days": 60}),
         "backup_announcements": ("get_stock_announcements", {"days": 30}),
+        "backup_technical": ("get_technical_indicators", {}),
     }
     if dataset in stock and set(args) == {"code"}:
         tool, options = stock[dataset]
         return tool, {"code": cn_stock_identity(args["code"]), **options}
-    if dataset in {"backup_news", "backup_reports"} and set(args) == {"query", "limit"}:
+    if dataset in {"backup_news", "backup_reports", "backup_flash", "backup_news_search"} and set(args) == {"query", "limit"}:
         text, limit = args["query"], args["limit"]
         if (type(limit) is int and 1 <= limit <= 20 and isinstance(text, str)
                 and re.fullmatch(r"[\w .\-、（）]{1,80}", text) and text.strip()):
             if dataset == "backup_reports":
                 return "search_reports", {**args, "sort": "latest"}
+            if dataset == "backup_flash":
+                return "get_news_flash", {"keyword": text, "limit": limit}
+            if dataset == "backup_news_search":
+                return "search_news_notices", {"query": text, "days": 30, "type": "news", "size": min(10, limit)}
             return "get_news_feed", args
     raise ProviderError("external_parameters_invalid")
 
@@ -137,12 +274,23 @@ def project_backup(dataset, row, args):
         return []
     if dataset == "backup_cn_macro":
         return macro_rows(data, sources)
+    if dataset in {"backup_index_sector", "backup_technical", "backup_stock_indicators"}:
+        return [row] if isinstance(data, dict) and not data.get("error") else []
+    if isinstance(data, dict) and data.get("markdown"):
+        if "指标搜索" in sources[0]["title"]:
+            return []
+        return [row]
     if dataset in {"backup_stock_kline", "backup_stock_financials"}:
         if data.get("code") != args["code"]:
             return []
     items = data.get("rows") if isinstance(data, dict) else data
     if not isinstance(items, list):
         return []
+    if dataset == "backup_reports":
+        return report_rows(items, args)
+    if dataset == "backup_macro_edb":
+        return [{"series": args["fred_series"], "date": r["date"], "value": r["value"], "sources": sources}
+                for r in reversed(items) if isinstance(r, dict) and r.get("date") and r.get("value") is not None]
     if dataset == "backup_stock_kline":
         if data.get("columns") != ["date", "open", "high", "low", "close", "volume"]:
             return []
@@ -177,12 +325,15 @@ def project_backup(dataset, row, args):
     else:
         rows = []
         for index, doc in enumerate(items[:20]):
-            if not isinstance(doc, dict) or not isinstance(doc.get("title"), str) or not doc["title"].strip():
+            if not isinstance(doc, dict):
+                continue
+            title = doc.get("title") or doc.get("text") or ""
+            if not isinstance(title, str) or not title.strip():
                 continue
             src = sources[index] if dataset == "backup_news" and index < len(sources) else sources[0]
             rows.append({
-                "title": doc["title"][:240], "publisher": doc.get("broker") or src["provider"],
-                "published_at": doc.get("date") or (src.get("asof") if dataset == "backup_news" else None),
+                "title": title.strip()[:240], "publisher": doc.get("broker") or src["provider"],
+                "published_at": doc.get("date") or doc.get("time") or (src.get("asof") if dataset == "backup_news" else None),
                 "url": doc.get("page") or doc.get("url") or src.get("url"),
                 "content": str(doc.get("text") or "")[:360], "dataset": dataset,
             })
@@ -191,6 +342,10 @@ def project_backup(dataset, row, args):
 
 
 def failure_reason(manifest):
+    if manifest.get("status") == "empty":
+        return "data_empty"
+    if manifest.get("status") == "partial" and not manifest.get("data_success"):
+        return "data_partial"
     if manifest.get("status") != "failed" or manifest.get("data_success"):
         return None
     # Only an execution failure qualifies. Skipped candidates may lack permissions.
@@ -205,10 +360,8 @@ async def read_backup(turn, spec, call_id):
     dataset, args = spec
     # Same receipt ID joins the in-flight DataHub task; a later caller is reauthorized
     # against the completed receipt. No shared cache across turns, sessions or accounts.
-    if dataset == "backup_cn_macro":
-        call_id = "qa:" + turn.receipt["delivery"]["task_id"] + ":cn"
-    else:
-        call_id += ":alt"
+    identity = json.dumps([dataset, args], sort_keys=True).encode()
+    call_id = "alt:" + hashlib.sha256(turn.receipt["delivery"]["task_id"].encode() + identity).hexdigest()[:40]
     try:
         if call_id not in turn.backup_calls:
             turn.reserve_call()
@@ -220,7 +373,7 @@ async def read_backup(turn, spec, call_id):
         query = query.model_copy(update={"refresh": True})
         token = _admitted.set(query.fingerprint(include_refresh=True))
         try:
-            async with asyncio.timeout(10.5):
+            async with asyncio.timeout(15 if dataset == "backup_harness" else 10.5):
                 manifest = await turn.service.datahub.query(turn.sid, call_id, query)
         finally:
             _admitted.reset(token)

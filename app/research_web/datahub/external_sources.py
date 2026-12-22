@@ -61,7 +61,8 @@ def inventory_rows(source_id: str = "ext_registry") -> list[dict[str, Any]]:
                             if "businessDomain" in ep
                             else {}
                         ),
-                        "parameters": re.findall(r"\{(\w+)\}", ep["url"]),
+                        "parameters": ep.get("params", re.findall(r"\{(\w+)\}", ep["url"])),
+                        **({"purpose": ep["purpose"]} if sid == "ext_alphadesk" and "purpose" in ep else {}),
                         "requires_credentials": bool(ep.get("auth") or ep.get("specialAuth")),
                         "transport_status": (
                             "credential_transport_blocked"

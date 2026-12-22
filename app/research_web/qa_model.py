@@ -104,6 +104,12 @@ async def stream_model(client, config, params, emit):
     reservation = reserve(config, max_tokens)
     if reservation is not None:
         body["stream_options"] = {"include_usage": True}
+    elif provider == "openai-compatible" and model.lower().startswith("minimax-m3.1") and params.get("phase"):
+        # The native AlphaDesk adapter budgets reasoning and visible text together.
+        # Limit this parameter shape to the same model family and ordinary desk turns.
+        body.pop("max_tokens")
+        body["max_completion_tokens"] = 16000 if params["phase"] == "answer" else 8192
+        body["reasoning_effort"] = "low"
     text, reasoning, tools, finished, size = [], [], {}, False, 0
     visible = _AnswerText()
     truncated = False
@@ -150,6 +156,11 @@ async def stream_model(client, config, params, emit):
                 if choice.get("finish_reason") == "content_filter":
                     raise ValueError("qa_model_response_incomplete")
                 if choice.get("finish_reason") == "length":
+                    if reservation is None and params.get("phase") in {"planning", "note", "outline", "review"}:
+                        # Drop partial tool frames and notes. A failed auxiliary request
+                        # must not erase evidence already captured by sibling tasks.
+                        log.warning("fingpt_auxiliary_length_limit", phase=params["phase"])
+                        return {"content": "", "toolCalls": [], "unavailable": True}
                     if params.get("phase") != "answer" or reservation is not None:
                         raise ValueError("qa_model_response_incomplete")
                     truncated = True

@@ -49,6 +49,67 @@ def prioritized_tools(question, allowed, selected):
 
 ARG_NAMES = {"query", "country", "codes", "code", "focus", "period", "type", "returns", "periods"}
 
+# Illustrative research universes, never estimates, picks or claimed segment revenue.
+_APPLICATIONS = {
+    "688111.SH": "金山办公", "002230.SZ": "科大讯飞", "300624.SZ": "万兴科技",
+    "300418.SZ": "昆仑万维", "002362.SZ": "汉王科技", "300058.SZ": "蓝色光标",
+}
+
+
+def _application_research(turn, request):
+    if (turn.attachments or turn.automation or turn.report_allowed or turn.receipt.get("desk_skill")
+            or "get_stock_financials" not in turn.query_names):
+        return None
+    question = request["question"]
+    follow = r"^(?:请|再|帮我|还是|重新|补充一下|补上|补充|补下|看下|验证一下|核实一下|多找点|加上|把|你)*\s*(?:数据|公司侧|公司测|公司层面|财报|研报|公司对比|公司数据|来源|证据|估值|实际数据|上市公司)"
+    topic = question
+    if re.match(follow, question) and len(question) <= 40:
+        for item in reversed(request.get("history", [])):
+            if item["role"] == "user" and not re.match(follow, item["content"]):
+                topic = item["content"]
+                break
+    if not re.search(r"(?:AI|人工智能)\s*(?:大模型)?应用", topic, re.I):
+        return None
+    scope = topic + " " + question
+    if (not re.search(r"前景|展望|趋势|商业化|研究|行业|赛道|分析|如何|怎么样|公司|估值|主线|机会|逻辑", scope)
+            or re.search(r"欧美|美国|海外|美股|港股|仅|只看|只分析|不要|不查|附件|一句话|简短|不涉及|不需要|不含|不谈|不看|非A股|什么是", scope)):
+        return None
+    mentioned = [k for k, v in _APPLICATIONS.items() if v in scope or k[:6] in scope]
+    if re.search(r"\d{6}", scope) and not mentioned:
+        return None
+    codes = mentioned or list(_APPLICATIONS)
+    plan = []
+    def add(name, **kwargs):
+        if name in turn.query_names:
+            plan.append({"name": name, "arguments": kwargs})
+
+    add("get_stock_quote", assets=codes, fields=["price", "change_pct", "pe_ttm", "pb"])
+    add("search_research_reports", query="AI应用", limit=6)
+    add("get_financial_news", query="AI应用", limit=6)
+    for code in codes:
+        add("get_stock_financials", asset=code, dataset="financial_highlights")
+    for code in codes[:2]:
+        add("search_research_reports", asset=code, limit=3)
+    add("get_stock_consensus", asset=codes[0])
+    # Re-checks repeat the user's question, not the stale answer, its figures or a preceding topic.
+    request["history"] = []
+    if topic != question:
+        request["question"] = topic + "\n本轮要求：" + question
+    log.info("fingpt_application_research", companies=len(codes), steps=len(plan))
+    return {
+        "id": "application-research", "name": "AI 应用行业与公司验证", "plan": plan,
+        "instructions": (
+            "当前题目是 AI 应用商业化。以下为对照样本，不代表行业全体：" +
+            "、".join(f"{_APPLICATIONS[c]} {c}" for c in codes) +
+            "。先做有证据的行业判断，再写细分场景、公司业绩与估值对比、订单或产品催化、风险和证伪条件。"
+            "单独列公司对比表，逐家标注报告期、营收、同比、归母、扣非、毛利率与来源。"
+            "整列无数据则省略。按有数字的公司解释差异，区分累计与单季、全公司与 AI 业务。"
+            "比较同一口径，不把未披露的 AI 收入当作零。基于已核验的公司收入做增量收入敏感性测算，"
+            "列明假设、计算公式和局限，不当作预测。研报区分标题与已读页码，引用券商和发布日期。"
+            "不以美国半导体历史产出证明应用需求，不附加其他题目的展望。"
+        ),
+    }
+
 
 def _asset(value):
     value = str(value).upper().strip()
@@ -321,6 +382,16 @@ async def configure_desk(turn, request, event):
     if selection and not items:
         raise StoreError("当前技能目录不可用，请检查 DataHub 中的 AlphaDesk 服务", "desk_skill_unavailable", 409)
     chosen, args = select_skill(items,request["question"],selection)
+    if not chosen:
+        prepared = _application_research(turn, request)
+        if prepared:
+            if request["mode"] == "quick" or re.search(r"主线|公司|测算|财报|验证", request["question"]):
+                request["recipe"] = prepared
+            else:
+                # Deep/Agent planning chooses its own tasks. Give it the same sample universe.
+                request["companyGuide"] = prepared["instructions"]
+            receipt["company_comparison"] = True
+            picked = [p["name"] for p in prepared["plan"]] + picked
     # Use the existing China macro recipe for a broad outlook. Don't turn a
     # geography-specific question, a document-only brief or a follow-up into one.
     question = request["question"]
@@ -330,7 +401,7 @@ async def configure_desk(turn, request, event):
         and not turn.attachments and not turn.automation and not turn.report_allowed
         and "get_economic_series" in turn.query_names
     )
-    if outlook and not chosen and not selection:
+    if outlook and not chosen and not selection and "recipe" not in request:
         chosen = next((s for s in items if s["id"] == "macro-brief"), None)
         args = {"country": "cn"}
         if chosen:
@@ -371,7 +442,14 @@ async def configure_desk(turn, request, event):
         if name=="query_external_dataset":
             desc += " AlphaDesk 数据使用 source=ext_alphadesk。可用数据集为 " + "、".join(
                 k for k in _FIELDS if k not in {"research_skills","featured_cases","recorded_case"}
-            ) + "。业务参数放入 arguments_json。"
+            ) + (
+                "。业务参数放入 arguments_json。可用 catalog 发现其他只读数据集。"
+                "查飞书同步的面对面人物资料用 desk_persona_catalog(q)，原文节选用 desk_wiki(person,kind可选,q可选)，"
+                "研究框架及多维表格目录用 desk_collections(collection可选,q可选)，术语用 desk_terms(q)。"
+                "仅在用户指定人物、观点或相应知识库时使用。人物设定和历史观点不能证明当前事实。"
+            )
+        elif name == "get_industry_chain_metrics":
+            desc += " semi_ip 只表示美国半导体和电子元件产出，不能验证软件、AI 应用收入或渗透率。"
         tool = {"type": "function", "function": {"name": name, "description": desc, "parameters": schema}}
         if name in ranked and len(request["tools"]) < 32:
             request["tools"].append(tool)

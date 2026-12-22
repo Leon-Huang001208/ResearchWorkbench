@@ -264,6 +264,8 @@ def _source(row):
 def _desk_document_sources(name, sample, dataset):
     """Bind each displayed publication to its zero-based row in one owned snapshot."""
     base = _source(dataset)
+    if name == "query_external_dataset" and any(row.get("title") for row in sample if isinstance(row, dict)):
+        name = "search_research_reports"
     if name not in {
         "get_financial_news", "search_research_reports", "read_research_report",
         "search_announcements", "get_earnings_transcript", "get_intel_feed", "search_wechat_articles",
@@ -279,10 +281,10 @@ def _desk_document_sources(name, sample, dataset):
         if not isinstance(title, str) or not title.strip():
             continue
         item = {**base, "title": title.strip()[:240], "row_offset": i}
-        publisher = row.get("publisher") or row.get("institution") or row.get("broker_name")
+        publisher = row.get("publisher") or row.get("institution") or row.get("broker_name") or row.get("org")
         if isinstance(publisher, str) and publisher.strip():
             item["provider"] = publisher.strip()[:100]
-        day = row.get("document_date") or row.get("published_at") or row.get("report_date")
+        day = row.get("document_date") or row.get("published_at") or row.get("report_date") or row.get("notice_date")
         if isinstance(day, str) and re.match(r"^\d{4}-?\d{2}-?\d{2}", day):
             item["asof"] = day[:32]
         url = row.get("url") or row.get("source_url")
@@ -313,6 +315,8 @@ class TurnTools:
         self.contract = receipt.get("research_contract")
         self.calls = 0
         self.backup_calls = set()
+        self.backup_slots = asyncio.Semaphore(6)
+        self.read_covers = set()
         self.report_written = False
         self.acquired = {}
         automation = self.store.session(sid).get("automation_research_scope")
@@ -469,7 +473,7 @@ class TurnTools:
         try:
             if name in self.query_names and "desk_question" in self.receipt:
                 params = args["parameters"] if set(args) == {"parameters"} else args
-                async with asyncio.timeout(23):
+                async with asyncio.timeout(32):
                     return await self.query(name, params, call_id)
             if name in self.query_names and set(args) == {"parameters"}:
                 return await self.query(name, args["parameters"], call_id)
@@ -559,14 +563,79 @@ class TurnTools:
         if (self.automation or "query_external_dataset" not in self.query_names
                 or self.receipt["delivery"].get("required_formats")):
             return None
-        spec = backup.backup_spec(name, args, query)
-        if not spec:
+        specs = backup.alternatives(name, args, query)
+        if reason == "financial_fields_missing":
+            specs = [s for s in specs if s[0] == "backup_stock_financials"]
+        if not specs:
             return None
+        async def read(spec):
+            async with self.backup_slots:
+                return await self._read_one(name, args, query, call_id, reason, spec)
+
+        answers = await asyncio.gather(*(read(s) for s in specs))
+        usable = [a for a in answers if a]
+        if not usable and name == "get_stock_quote" and specs[0][0] == "backup_stock_quote":
+            lookups = [
+                ("tradingview_market", {"tool": "yahoo_price", "params": {"symbol": c.replace(".SH", ".SS")}})
+                for c in specs[0][1]["codes"] if re.fullmatch(r"\d{6}\.(?:SH|SZ)", c)
+            ]
+            usable = [a for a in await asyncio.gather(*(read(s) for s in lookups)) if a]
+        if not usable:
+            return None
+        result = usable[0]
+        result["data"]["attempted"] = [s[0] for s in specs]
+        if name not in {"get_financial_news", "search_research_reports", "search_announcements", "get_stock_quote"}:
+            return result
+        # Reference offsets are positions in each original snapshot, never positions
+        # in the merged list. Clip the latter independently in the worker.
+        items, refs, seen = [], [], set()
+        # Interleave providers so a full first page cannot crowd out other sources.
+        ranked = ((a, i) for i in range(max(len(a["data"]["items"]) for a in usable))
+                  for a in usable if i < len(a["data"]["items"]))
+        for response, i in ranked:
+            item = response["data"]["items"][i]
+            key = (item.get("title") or item.get("content") or json.dumps(item, sort_keys=True))[:240]
+            if key in seen or len(items) >= min(args.get("limit", 20), 20):
+                continue
+            seen.add(key)
+            for ref in response["sources"]:
+                if ref.get("item_offset", ref.get("row_offset", 0)) == i:
+                    refs.append({**ref, "item_offset": len(items)})
+            items.append(item)
+        result["data"].update(items=items, total=len(items))
+        result["sources"] = refs
+        if name == "search_research_reports" and items:
+            await self._report_preview(items, refs, call_id)
+        return result
+
+    async def _report_preview(self, items, refs, call_id):
+        for i, item in enumerate(items):
+            report_id = item.get("report_id")
+            if (not isinstance(report_id, str) or not re.fullmatch(r"AP\d{10,30}", report_id)
+                    or report_id in self.read_covers or len(self.read_covers) >= 4):
+                continue
+            self.read_covers.add(report_id)
+            manifest = await backup.read_backup(self, ("backup_report_excerpt", {"report_id": report_id}), call_id)
+            if manifest and manifest.get("row_count"):
+                docs = self.service.datahub.rows(self.sid, manifest["dataset_id"], limit=1)["items"]
+                if docs and docs[0].get("report_id") == report_id:
+                    page = docs[0]
+                    item.update(content=page["content"], coverage=page["coverage"])
+                    source = {"id": "dataset:" + manifest["dataset_id"], "title": item["title"] + " · PDF 第 1 页",
+                              "provider": item.get("publisher") or item.get("org") or "东方财富", "as_of": item.get("published_at"),
+                              "url": page["url"], "sha256": manifest["manifest_sha256"]}
+                    self.record_source(source)
+                    refs.append({**_source(source), "item_offset": i})
+            break
+
+    async def _read_one(self, name, args, query, call_id, reason, spec):
         log.info("fingpt_supplement_requested", tool=name, reason=reason, dataset=spec[0])
         manifest = await backup.read_backup(self, spec, call_id)
-        route = "AlphaDesk"
+        route = ("RWB MCP" if spec[0] == "backup_harness" else "本机金融工具"
+                 if spec[0].startswith(("ifind_", "tradingview_")) else "AlphaDesk")
         items, offset = [], None
-        if manifest:
+        positions = []
+        if manifest and manifest.get("row_count"):
             rows = self.service.datahub.rows(self.sid, manifest["dataset_id"], limit=20)["items"]
             if spec[0] == "backup_cn_macro":
                 offset, items = backup.macro_sample(rows, query.parameters)
@@ -578,6 +647,16 @@ class TurnTools:
                     items = [{**data, "rows": bars}]
             else:
                 items = rows[:args.get("limit", 20)]
+                if name in {"search_research_reports", "get_financial_news", "get_economic_series"} and (
+                    args.get("start_date") or args.get("end_date")
+                ):
+                    start = str(args.get("start_date") or "").replace("-", "")
+                    end = str(args.get("end_date") or "99991231").replace("-", "")
+                    for i, row in enumerate(items):
+                        day = str(row.get("published_at") or row.get("date") or row.get("report_date") or "")[:10]
+                        if day and start <= day.replace("-", "") <= end:
+                            positions.append(i)
+                    items = [items[i] for i in positions]
         if not items and spec[0] == "backup_cn_macro":
             previous = backup.recent_macro(self, query)
             if previous:
@@ -590,7 +669,10 @@ class TurnTools:
         provider = manifest["provider"]
         observed = manifest.get("as_of")
         url = None
-        if route == "AlphaDesk":
+        if route == "RWB MCP":
+            provider = manifest.get("provider_metadata", {}).get("provider") or route
+            title = f"{name} · {args.get('asset') or args.get('query') or provider}"
+        elif route != "同会话历史快照":
             publication = (rows[offset or 0].get("sources") or [{}])[0]
             title = publication.get("title") or title
             provider = publication.get("provider") or provider
@@ -608,6 +690,10 @@ class TurnTools:
         }
         self.record_source(source)
         refs = _desk_document_sources(name, items, source)
+        for ref in refs:
+            if positions and "row_offset" in ref:
+                ref["item_offset"] = ref["row_offset"]
+                ref["row_offset"] = positions[ref["item_offset"]]
         if offset is not None:
             refs[0]["row_offset"] = offset
             # One overview row is expanded into a list of dates starting at item 0.
@@ -653,12 +739,12 @@ class TurnTools:
             options["_bypass_local_store"] = True
         manifest = None
         try:
-            async with asyncio.timeout(12 if desk else None):
+            async with asyncio.timeout((4 if name == "get_stock_quote" else 12) if desk else None):
                 manifest = await self.service.datahub.query(self.sid, call_id, query, **options)
             reason = backup.failure_reason(manifest) if desk else None
         except (StoreError, TimeoutError, ProviderError) as exc:
             reason = "timeout" if isinstance(exc, TimeoutError) else getattr(exc, "code", str(exc))
-            if not desk or reason not in backup.TRANSIENT:
+            if not desk or reason not in backup.SUPPLEMENT:
                 raise
         if reason:
             extra = await self._supplement(name, args, query, call_id, reason)
@@ -667,6 +753,10 @@ class TurnTools:
             return {"data": {"status": "unavailable", "code": reason}, "sources": []}
         did = manifest["dataset_id"]
         rows = self.service.datahub.rows(self.sid, did, limit=20)
+        if desk and name in {"get_stock_kline", "get_index_kline"} and rows["total"] > 20:
+            newest = self.service.datahub.rows(self.sid, did, offset=rows["total"]-20, limit=20)
+            if str(newest["items"][-1].get("date") or "") > str(rows["items"][0].get("date") or ""):
+                rows = newest
         sample = []
         for row in rows["items"]:
             if len(json.dumps([*sample, row], ensure_ascii=False).encode()) > 32000:
@@ -707,7 +797,16 @@ class TurnTools:
         if desk and query.capability == "factor_macro" and query.parameters.get("series") in backup.MACRO:
             metric = backup.MACRO[query.parameters["series"]][0]
             source["title"] = f"中国{metric} · {source['title']}"
+        if desk and name == "get_stock_financials" and args.get("dataset") == "financial_highlights":
+            source["title"] = f"{args.get('asset')} · 东方财富财务指标"
+            source["as_of"] = str(sample[0].get("REPORTDATE") or "")[:10] if sample else None
+            sample = backup.company_periods(sample, args.get("asset"))
+        if desk and name == "get_industry_chain_metrics" and query.source == "ext_tech_industry":
+            source["title"] = f"FRED · {query.parameters.get('metric')} · 硬件或上游参考"
         if desk and query.source == "ext_alphadesk" and rows["items"]:
+            if query.parameters.get("dataset") in {"desk_persona_catalog", "desk_wiki", "desk_collections", "desk_terms"}:
+                source["provider"] = "AlphaDesk · 飞书知识库"
+                source["title"] = "面对面资料" if query.parameters["dataset"].startswith(("desk_persona", "desk_wiki")) else "飞书同步资料"
             # A method may include a long source document. Keep the snapshot intact,
             # clip the model excerpt, and show the original publisher on the right.
             first = rows["items"][0]
@@ -729,6 +828,15 @@ class TurnTools:
             return {"data": {"status": "unavailable", "code": "data_row_too_large"}, "sources": []}
         self.record_source(source)
         if desk:
+            refs = _desk_document_sources(name, sample, source)
+            if (name == "get_stock_financials" and args.get("dataset") == "financial_highlights"
+                    and self.receipt.get("company_comparison")):
+                extra = await self._supplement(name, args, query, call_id, "financial_fields_missing")
+                if extra:
+                    other = extra["data"]["items"][0].get("data", {})
+                    if other.get("rows"):
+                        refs.extend({**s, "item_offset": len(sample)} for s in extra["sources"])
+                        sample.append({"补充口径": other.get("unit"), "F10": other["rows"][:2]})
             return {
                 "data": {
                     "status": manifest["status"],
@@ -737,7 +845,7 @@ class TurnTools:
                     "total": rows["total"],
                     "limitations": manifest.get("limitations", [])[:3],
                 },
-                "sources": _desk_document_sources(name, sample, source),
+                "sources": refs,
             }
         return {
             "data": {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核了 FinGPT 的来源补查、宏观展望和成稿恢复。数据范围与适用条件已写入问答说明和来源清单。",
+  "summary": "复核了 FinGPT 公司验证、多来源检索、个人 RWB MCP 及研报首页读取。接入范围已写入问答说明和来源清单。",
   "reason": "继续使用 README 已列明的 AlphaDesk 和 DataHub 入口，安装步骤、可选引擎和公开工具未变。"
 }

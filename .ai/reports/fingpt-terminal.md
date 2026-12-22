@@ -38,6 +38,10 @@ macOS Web 功能开发，分支 `codex/fingpt-alphadesk-chat`，起点 `7907ffc5
 
 ## 架构复核
 
+本机实测华安 RWB 的工具发现与账号目录，知丘研报和一致预期可返回数据，部分请求有实例校验错误或超时。飞书知识库通过实例目录约束检索。主线问题的首次模型运行在多轮检索后未成稿，改为复用已有材料、单独复核并对齐原模型输出参数。第二次实测完成 12 项取数，形成含六家公司、估值和情景测算的正文。未作逐项投资结论审查。
+
+行业问题从目录导航扩展到财务、行情、事件和研报。沿用既有 DataHub 外部数据集、会话回执和来源投影。个人 Harness 以受限业务参数回查，模型不能访问账户配置。硬件序列取最新有效观察，研报首页单独留证。测试覆盖日期窗口、跨题跟进、公司样本以及未读到正文时的降级。
+
 <!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"沿用已有问答子进程、宿主工具和会话账本。按回调编号实现有界并发，未新增网络服务或模型凭据路径。","diagrams":[]} -->
 <!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"沿用现有会话与消息路由，增加终端、引擎与配方选择字段，历史会话继续按原执行归属恢复。","diagrams":[]} -->
 <!-- architecture-review {"group":"runtime","structure":"unchanged","reason":"固定 DSH 通过既有认证的 session/follow 提供用户可见增量，保留准入和停止检查，无新宿主进程。","diagrams":[]} -->

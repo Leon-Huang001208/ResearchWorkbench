@@ -14,6 +14,7 @@ from core.observability import get_logger
 from ..store import StoreError
 from .alphadesk_fallback import backup_request, check_backup, project_backup
 from .contracts import BusinessQuery
+from .desk_sources import desk_rows, desk_url, report_excerpt
 from .external_sources import local_research_allowed, readable_endpoints
 from .providers import MAX_RESPONSE_BYTES, ProviderError, Result
 
@@ -60,6 +61,8 @@ def request_for(dataset: str, raw: str | None) -> tuple[str, dict | None]:
     args = json.loads(raw or "{}")
     if not isinstance(args, dict):
         raise ProviderError("external_arguments_forbidden")
+    if dataset.startswith("desk_"):
+        return desk_url(endpoints[dataset], args), None
     if dataset.startswith("backup_"):
         url = endpoints[dataset]["url"]
         if url != _ORIGIN + "/api/capabilities/call":
@@ -435,9 +438,36 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
     try:
         dataset = query.parameters["dataset"]
         check_backup(query)
+        if dataset == "desk_wiki":
+            from .desk_wiki import wiki_result
+
+            if transport is not None or query.as_of or query.purpose != "research":
+                raise ProviderError("local_adapter_isolated")
+            return await wiki_result(query, _text)
+        if dataset in {"rwb_directory", "rwb_sources", "backup_harness"}:
+            from .harness_reader import fetch_harness
+
+            return await fetch_harness(query, transport, _text)
+        if dataset.startswith(("desk_", "ifind_", "tradingview_", "backup_")) and (
+            query.as_of is not None or query.purpose == "backtest"
+        ):
+            raise ProviderError("data_pit_unavailable")
+        if dataset != "ifind_stock_query" and dataset.startswith(("ifind_", "tradingview_")):
+            from .local_finance import local_result
+
+            if transport is not None:
+                raise ProviderError("local_adapter_isolated")
+            return await local_result(query, _text)
+        if dataset == "backup_report_excerpt":
+            endpoint = next(e for e in readable_endpoints(SOURCE) if e["id"] == dataset)
+            rows = await report_excerpt(endpoint, json.loads(query.parameters["arguments_json"]), transport, _text)
+            raw = json.dumps(rows, ensure_ascii=False).encode()
+            return Result(provider_id=SOURCE, status="snapshot" if rows else "empty", rows=rows,
+                          source_url=rows[0]["url"] if rows else "", raw=[raw], raw_bytes=len(raw),
+                          pages_fetched=1, limitations=["仅取研报首页正文，原文链接及文件摘要见快照。"])
         url, body = request_for(dataset, query.parameters.get("arguments_json"))
         # A local strategy catalog includes hundreds of schemas, never code or repository files.
-        response_limit = 4 * MAX_RESPONSE_BYTES if dataset == "research_skills" else MAX_RESPONSE_BYTES
+        response_limit = (8 if dataset.startswith("desk_") else 4 if dataset == "research_skills" else 1) * MAX_RESPONSE_BYTES
         async with asyncio.timeout(22), httpx.AsyncClient(
             transport=transport, trust_env=False, follow_redirects=False, timeout=15
         ) as client, client.stream("POST" if body else "GET", url, json=body) as response:
@@ -447,7 +477,10 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
                 if len(buffer) + len(chunk) > response_limit:
                     raise ProviderError("response_too_large")
                 buffer.extend(chunk)
-        rows = project(dataset, json.loads(buffer))
+        if dataset.startswith("desk_"):
+            rows = desk_rows(dataset, json.loads(buffer), json.loads(query.parameters.get("arguments_json") or "{}"), _text)
+        else:
+            rows = project(dataset, json.loads(buffer))
         if dataset.startswith("backup_") and rows:
             rows = project_backup(dataset, rows[0], body["arguments"])
         # Save only projected evidence. Raw recording events may contain private fields.
@@ -458,11 +491,11 @@ async def fetch(query: BusinessQuery, *, transport=None) -> Result:
         result.raw = [raw]
         result.raw_bytes = len(raw)
         result.pages_fetched = 1
-        result.source_url = url
+        result.source_url = url.split("?", 1)[0]
         result.status = "snapshot" if rows else "empty"
         result.limitations = (
             ["AlphaDesk 补查快照，可能来自原库缓存。按实际数据期引用，不代表完整历史或历史可得时点。"]
-            if dataset.startswith("backup_") else ["本机研究库快照，案例为历史录制，不代表实时数据。"]
+            if dataset.startswith(("backup_", "desk_")) else ["本机研究库快照，案例为历史录制，不代表实时数据。"]
         )
     except (
         StoreError,

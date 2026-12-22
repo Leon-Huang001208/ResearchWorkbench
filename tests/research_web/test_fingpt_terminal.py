@@ -642,3 +642,166 @@ def test_alphadesk_backup_contracts_reject_wrong_security_units_and_empty_eviden
     assert project_backup("backup_stock_kline", record, {"code": "600000.SH"})
     assert not project_backup("backup_stock_kline", record, {"code": "600001.SH"})
     assert not project_backup("backup_reports", {"data": {"matched": 0, "rows": []}, "sources": [source]}, {})
+
+
+@pytest.mark.asyncio
+async def test_application_outlook_and_recheck_cover_companies_without_topic_leakage(tmp_path):
+    from app.research_web.datahub import DataHub
+    from app.research_web.fingpt_skills import configure_desk
+    from app.research_web.qa_tools import TurnTools
+    from app.research_web.store import Store
+
+    store = Store(tmp_path)
+    row = store.create("fingpt", "行业")
+    row["source_scope"] = ["datahub"]
+    hub = DataHub(store)
+    service = SimpleNamespace(store=store, datahub=hub)
+    async def configure(question, history, scope=()):
+        receipt = {"delivery": {"task_id": "industry", "required_formats": []},
+                   "desk_question": question, "qa_tool_scope": list(scope)}
+        req = {"question": question, "history": history, "mode": "quick"}
+        await configure_desk(TurnTools(service, row["id"], receipt, []), req, None)
+        return req
+
+    try:
+        history = [{"role": "user", "content": "写一个明年的宏观展望"}]
+        for question in ("AI应用前景如何", "数据验证还是不行", "补上公司侧的测算"):
+            req = await configure(question, history.copy())
+            assert req.get("recipe"), "行业研究不应由三个目录调用和一个硬件指标耗尽预算"
+            plan = req["recipe"]["plan"]
+            assets = {s["arguments"]["asset"] for s in plan if s["name"] == "get_stock_financials"}
+            assert {"688111.SH", "002230.SZ", "300624.SZ"} <= assets and len(assets) >= 5
+            assert {"get_stock_quote", "get_financial_news", "search_research_reports"} <= {s["name"] for s in plan}
+            assert "宏观展望" not in str(req["history"])
+            history.append({"role": "user", "content": question})
+        assert not (await configure("只分析美国 AI 应用前景", [])).get("recipe")
+        assert not (await configure("AI应用前景如何", [], ["get_economic_series"])).get("recipe")
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_empty_news_and_missing_report_source_use_separate_authorized_desk_queries(tmp_path):
+    import httpx
+
+    from app.research_web.datahub import DataHub
+    from app.research_web.qa_tools import TurnTools
+    from app.research_web.store import Store
+
+    calls = set()
+    def respond(req):
+        if req.url.host == "www.cls.cn":
+            return httpx.Response(200, json={"errno": 0, "data": {"roll_data": [
+                {"id": 1, "ctime": 1788326831, "title": "其他板块", "content": "无关记录"}
+            ]}})
+        if req.url.host == "pdf.dfcfw.com":
+            assert req.method == "GET" and req.url.path == "/pdf/H3_AP202511010000000000_1.pdf"
+            calls.add("pdf")
+            return httpx.Response(404)
+        assert req.url.host == "127.0.0.1" and req.url.port == 3010
+        if req.url.path == "/api/reports":
+            calls.add("reports")
+            return httpx.Response(200, json={"items": [
+                {"title": "AI应用年度展望", "broker": "乙证券", "date": "2025-11-01", "id": "AP202511010000000000"},
+                {"title": "AI应用旧报告", "broker": "旧机构", "date": "2023-03-01"},
+            ]})
+        if req.method == "GET":
+            return httpx.Response(503)
+        method = json.loads(req.content)["name"]
+        calls.add(method)
+        if method != "get_news_flash":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"ok": True, "result": {
+            "data": [{"text": "AI应用新增订单", "time": "2025-11-01"}],
+            "sources": [{"title": "快讯", "provider": "东方财富"}],
+        }})
+
+    store = Store(tmp_path)
+    row = store.create("fingpt", "行业")
+    row["source_scope"] = ["datahub"]
+    hub = DataHub(store, transport=httpx.MockTransport(respond))
+    receipt = {"desk_question": "AI应用前景如何", "delivery": {"task_id": "news", "required_formats": []}}
+    turn = TurnTools(SimpleNamespace(store=store, datahub=hub), row["id"], receipt, [])
+    try:
+        news = await turn.call({"name": "get_financial_news", "arguments": {"query": "AI应用"}}, None)
+        assert "AI应用新增订单" in str(news["sources"])
+        assert {"get_news_feed", "search_news_notices", "get_news_flash"} <= calls
+        reports = await turn.call({"name": "search_research_reports", "arguments": {
+            "query": "AI应用", "start_date": "2025-01-01", "end_date": "2025-12-31",
+        }}, None)
+        assert [r["title"] for r in reports["sources"]] == ["AI应用年度展望"]
+        assert reports["sources"][0]["provider"] == "乙证券"
+        assert "旧报告" not in str(reports)
+        assert {"reports", "pdf"} <= calls
+        assert "未读取正文" in reports["data"]["items"][0]["coverage"]
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_harness_permissions_local_routes_and_company_units():
+    import httpx
+
+    from app.research_web.datahub.alphadesk_fallback import company_periods
+    from app.research_web.datahub.harness_reader import ALLOWED, _rpc
+    from app.research_web.datahub.local_finance import local_parameters
+    from app.research_web.datahub.providers import ProviderError
+    from app.research_web.datahub.providers_alphadesk import request_for
+
+    assert {"get_stock_financials", "get_stock_consensus", "search_research_reports"} <= ALLOWED
+    assert not ALLOWED.intersection({"query_database_table", "query_external_dataset", "apply_report_edit"})
+    with pytest.raises(ProviderError):
+        local_parameters("ifind_stock", json.dumps({"tool": "get_stock_financials", "params": {"url": "test"}}))
+    with pytest.raises(ProviderError):
+        request_for("desk_reports", json.dumps({"q": "AI", "url": "https://example.test/"}))
+    with pytest.raises(ProviderError):
+        request_for("desk_fund", json.dumps({"fund": "../orders"}))
+    period = company_periods([
+        {"SECURITY_CODE": "688111", "REPORTDATE": "2025-09-30", "TOTAL_OPERATE_INCOME": 120000000, "PARENT_NETPROFIT": 2000},
+        {"SECURITY_CODE": "688111", "REPORTDATE": "2024-09-30", "TOTAL_OPERATE_INCOME": 100000000, "PARENT_NETPROFIT": -2000},
+    ], "688111.SH")[0]
+    assert period["营收(亿元)"] == 1.2 and period["营收同比(%)"] == 20.0
+    assert "归母净利润同比(%)" not in period
+
+    def reply(req):
+        return httpx.Response(200, json={"id": json.loads(req.content)["id"], "result": {
+            "isError": False, "structuredContent": {"value": "fixture-secret"},
+        }})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        with pytest.raises(ProviderError, match="invalid_response"):
+            await _rpc(client, "https://example.test/harness", "fixture-secret", "tools/call", {})
+
+
+@pytest.mark.asyncio
+async def test_desk_wiki_projects_selected_corpus_only(tmp_path, monkeypatch):
+    from app.research_web.datahub import desk_wiki
+    from app.research_web.datahub.providers import ProviderError
+    from app.research_web.datahub.providers_alphadesk import _text
+    from app.research_web.datahub.task_contracts import business_query
+
+    monkeypatch.setenv("RWB_DEV_PREVIEW_HOME", str(tmp_path))
+    f = tmp_path / "run/fingpt-wiki.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps({"space": "1234567890123", "nodes": {"样本研究员": "testNode01"}}))
+    f.chmod(0o600)
+    calls = []
+    async def respond(*args):
+        calls.append(args)
+        if args[0] == "docs":
+            assert "testPart01" in args
+            return {"document": {"content": "### 一段\n现金流与资本支出。", "revision_id": 3}}
+        if args[-1] == "testNode01":
+            return {"nodes": [{"node_token": "testChapter01", "title": "著作", "has_child": True}]}
+        return {"nodes": [{"node_token": "testPart01", "title": "著作 · 第一部分"}]}
+    monkeypatch.setattr(desk_wiki, "_cli", respond)
+    def query(params):
+        return business_query("query_external_dataset", {
+            "source": "ext_alphadesk", "dataset": "desk_wiki", "request_id": "wiki", "arguments_json": params,
+        })[1]
+    result = await desk_wiki.wiki_result(query({"person": "样本研究员", "q": "现金流"}), _text)
+    assert result.rows[0]["revision"] == 3 and "现金流" in result.rows[0]["content"]
+    assert b"testPart01" not in result.raw[0]
+    with pytest.raises(ProviderError):
+        await desk_wiki.wiki_result(query({"node_token": "arbitrary"}), _text)
+    assert len(calls) == 3

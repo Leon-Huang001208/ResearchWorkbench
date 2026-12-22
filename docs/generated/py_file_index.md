@@ -4792,7 +4792,11 @@ Imports:
 - `contextvars`
 - `core.observability`
 - `datetime`
+- `desk_sources`
 - `external_sources`
+- `harness_reader`
+- `hashlib`
+- `json`
 - `math`
 - `providers`
 - `re`
@@ -4803,6 +4807,11 @@ Functions:
 - `check_backup`
 - `backup_spec`
   - No model-selected destinations, frozen cutoffs, other markets or pinned sources.
+- `valid_term`
+- `alternatives`
+  - Exhaust relevant independent datasets, never retry denied/pinned or PIT requests.
+- `company_periods`
+  - Match identical report periods. Don't compute growth from a loss or zero base.
 - `backup_request`
   - Revalidate at the provider boundary. Never forward chat history or raw error strings.
 - `macro_rows`
@@ -5061,6 +5070,54 @@ Functions:
   - Shared snapshot contract for asset pages and the ``get_stock_quote`` tool.
 
 
+## `app/research_web/datahub/desk_sources.py`
+
+Module docstring:
+> Read-only AlphaDesk market endpoints. Endpoint paths come only from the inventory.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `httpx`
+- `io`
+- `providers`
+- `re`
+- `urllib.parse`
+
+Functions:
+- `desk_url`
+- `_clean`
+- `report_rows`
+- `_cover`
+- `report_excerpt`
+  - Only an ID selected from a DataHub search may be requested. No arbitrary PDF URLs.
+- `desk_rows`
+  - Keep business data only. No previous chats, saved analyses, keys or local paths.
+
+
+## `app/research_web/datahub/desk_wiki.py`
+
+Module docstring:
+> Read the configured AlphaDesk interview collection as the signed-in Feishu user.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `external_sources`
+- `json`
+- `os`
+- `pathlib`
+- `providers`
+- `re`
+
+Functions:
+- `_cli`
+- `_nodes`
+- `wiki_result`
+
+
 ## `app/research_web/datahub/domains.py`
 
 Module docstring:
@@ -5222,6 +5279,32 @@ Functions:
 - `fetch_index_data`
 
 
+## `app/research_web/datahub/harness_reader.py`
+
+Module docstring:
+> Read existing, bounded business tools on the owner's configured RWB Harness.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `desk_sources`
+- `httpx`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `socket`
+- `task_contracts`
+- `tomllib`
+- `urllib.parse`
+- `uuid`
+
+Functions:
+- `_credentials`
+- `_rpc`
+- `fetch_harness`
+
+
 ## `app/research_web/datahub/intraday_contract.py`
 
 Module docstring:
@@ -5234,6 +5317,31 @@ Imports:
 
 Functions:
 - `validate_definitions`
+
+
+## `app/research_web/datahub/local_finance.py`
+
+Module docstring:
+> DataHub adapters for the signed-in user's installed read-only financial tools.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `desk_sources`
+- `external_sources`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `providers`
+- `re`
+- `shutil`
+
+Functions:
+- `local_parameters`
+- `_ifind`
+- `_tradingview`
+- `local_result`
 
 
 ## `app/research_web/datahub/market_reader.py`
@@ -5538,6 +5646,7 @@ Imports:
 - `asyncio`
 - `contracts`
 - `core.observability`
+- `desk_sources`
 - `external_sources`
 - `httpx`
 - `json`
@@ -8875,6 +8984,7 @@ Imports:
 Functions:
 - `prioritized_tools`
   - Order discovery only. Never expand the Host authorization or allowlist.
+- `_application_research`
 - `_asset`
 - `resolved_asset`
 - `resolve_symbols`
@@ -15135,7 +15245,7 @@ Imports:
 
 Classes:
 - `TurnTools`
-  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, record_source, observation_sources, _supplement, query, frozen_dataset, frozen_discovery, sources, read, report
+  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, record_source, observation_sources, _supplement, _report_preview, _read_one, query, frozen_dataset, frozen_discovery, sources, read, report
 
 Functions:
 - `_tool`
