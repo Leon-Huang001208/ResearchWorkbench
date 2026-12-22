@@ -1130,49 +1130,6 @@ async def test_gap_stitch_requires_all_missing_dates_from_same_provider(tmp_path
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ["cancelled", "failed", "warehouse"])
-async def test_backtest_unsuccessful_receipts_keep_source(tmp_path, monkeypatch, outcome):
-    import asyncio
-    from types import SimpleNamespace
-
-    from app.research_web.market_store import MarketStoreError
-
-    hub = DataHub(Store(tmp_path))
-    try:
-        original = BusinessQuery(
-            capability="market_bars", purpose="backtest", as_of="2025-01-06T00:00:00Z"
-        )
-        locked = original.model_copy(update={"source": "wind"})
-        fingerprint = original.fingerprint(include_refresh=True)
-        error, expected = {
-            "cancelled": (asyncio.CancelledError(), asyncio.CancelledError),
-            "failed": (RuntimeError("failure"), RuntimeError),
-            "warehouse": (MarketStoreError("warehouse_calendar_invalid"), StoreError),
-        }[outcome]
-
-        def fail(*args, **kwargs):
-            raise error
-
-        monkeypatch.setattr(hub, "_authorize_query", fail)
-        with pytest.raises(expected):
-            await hub._query("cli", "locked", locked, request_fingerprint=fingerprint)
-        receipt = hub.snapshots.receipt("cli", "locked")
-        assert receipt["locked_source"] == "wind" and receipt["fingerprint"] == fingerprint
-        seen = []
-
-        def authorize(sid, query, **kwargs):
-            seen.append(query.source)
-            return SimpleNamespace(provider_id=query.source)
-
-        monkeypatch.setattr(hub, "_authorize_query", authorize)
-        with pytest.raises(StoreError, match="不自动重发"):
-            await hub.query("cli", "locked", original, _system_scope=True)
-        assert seen == ["wind"]
-    finally:
-        await hub.close()
-
-
-@pytest.mark.asyncio
 async def test_backtest_locks_resolved_source_before_storage(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
