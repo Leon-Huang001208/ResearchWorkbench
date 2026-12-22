@@ -125,6 +125,8 @@ L0 引用登记沿用账号同步库的 files 和 versions。相同路径及 SHA
 
 单轮研究的 `knowledge_scope_id`、完整请求摘要和实际提交摘要保存在原账号 Store 的同一提交回执，`knowledge_single_turn` 与回执一同保存，写入失败恢复原会话状态。正式命中仍是内容寻址会话 receipts，附 scope 和原生 grant 身份；读取时同时复核当前授权与实际原件／分块。此分支可以使用已批准的多库范围，不把同步单库清单当作授权替代；普通 current 的版本和回执保持，旧记录无需迁移。来源时点及正式报告资格不由 grant 自动提升。[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)
 
+用户可在冻结时将提出者、陈述类型、支持或反驳立场及转述路径绑定所选命中。标注纳入不可变 evidence 清单，不另建索引，不回写原件。
+
 账号数据根的 `knowledge-backend/` 惰性保存绑定元数据、内容寻址 scopes、会话命中 receipts 及 evidence；owner 由服务端 Store 根摘要派生，不接收客户端 owner／root。JWT 只进入独立凭据后端。scope 绑定上游 origin、用户／空间、报告期、显式确认的时间证据、下载原件 SHA-256 与完整分块指纹；上游 file_hash 是 MD5，不能冒充此 SHA。
 
 证据冻结独立写入所选原件及精确分块，先复核范围和字节，再原子发布 manifest；后续删除／重解析不改旧证据。原件每件8 MiB、事务32 MiB、manifest256 KiB；单次超限拒绝，pending 中断目录按未知保护。保全持锁流式校验历史文件，不把64 MiB作为整个历史的准入上限。现有私网全账号保全包括这些记录和文件；Doctor 不创建根、不读凭据或联网。旧会话附件、DataHub、档案与报告资源不自动迁移。[合同](../../research-web-weknora.md)
