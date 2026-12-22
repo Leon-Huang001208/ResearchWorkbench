@@ -332,6 +332,8 @@ MCP 市场、MCP Runtime 与 Automation 默认启用后仍是 Tool/Workflow 内�
 
 ## 设置闭环阶段3：当前能力范围
 
+同一数据要求有多个候选来源时，任一来源完整满足即可。都未满足时依次报告待探测、语义待核实、状态未知、语义不等价或无可用依赖。来源状态冲突和非列表数据集不作为可用证据。
+
 Metadata增加严格data_requirements：能力/dataset、硬/可选、频率、复权、历史时点、单位/币种及省略章节。仅fund-evaluation（公开NAV有限评价）、industry-research（公开快讯+可选财务）、chanlun（Wind前复权日线+独立比较回执）声明本轮合同；精确原始builtin才发布继任版本，保留历史/自定义草稿，chanlun新版本仍disabled待独立证据。旧数据依赖声明不足保留unverified，不推断注册工具代表专业数据可用。
 
 

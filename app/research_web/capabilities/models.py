@@ -117,10 +117,19 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
     bindings = catalog.get("bindings")
     if not isinstance(sources, list) or not isinstance(bindings, list):
         return result("unverified", [{"code": "data_state_unknown"}])
-    by_source = {row.get("id"): row for row in sources if isinstance(row, dict)}
+    by_source = {}
+    for row in sources:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            continue
+        source_id = row["id"]
+        # Conflicting facts for the same identity cannot be resolved by order.
+        if source_id in by_source and by_source[source_id] != row.get("readiness"):
+            by_source[source_id] = None
+        else:
+            by_source[source_id] = row.get("readiness")
     missing, omitted, blocked = [], [], []
     for requirement in requirements:
-        code, admitted = "data_dependency_unavailable", False
+        failures = set()
         for binding in bindings:
             if (
                 not isinstance(binding, dict)
@@ -129,10 +138,19 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
                 continue
             if binding.get("implemented") is not True:
                 continue
-            if requirement.dataset and requirement.dataset not in binding.get("datasets", []):
+            if requirement.dataset:
+                datasets = binding.get("datasets")
+                if not isinstance(datasets, list):
+                    log.warning("capability_data_binding_invalid")
+                    failures.add("data_state_unknown")
+                    continue
+                if requirement.dataset not in datasets:
+                    continue
+            source_id = binding.get("source_id")
+            readiness = by_source.get(source_id) if isinstance(source_id, str) else None
+            if not isinstance(readiness, dict):
+                failures.add("data_state_unknown")
                 continue
-            source = by_source.get(binding.get("source_id"), {})
-            readiness = source.get("readiness", {})
             keys = (
                 "integration_completed",
                 "configured",
@@ -141,7 +159,7 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
                 "callable",
             )
             if any(type(readiness.get(key)) is not bool for key in keys):
-                code = "data_state_unknown"
+                failures.add("data_state_unknown")
                 continue
             if not all(readiness[key] for key in keys):
                 continue
@@ -179,17 +197,30 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
                 unknown = unknown or actual is None
                 mismatch = mismatch or (actual is not None and actual != requirement.currency)
             if mismatch:
-                code = "data_semantics_not_equivalent"
+                failures.add("data_semantics_not_equivalent")
                 continue
             if unknown:
-                code = "data_semantics_unverified"
+                failures.add("data_semantics_unverified")
                 continue
             if readiness.get("health") != "healthy":
-                code = "data_probe_required"
+                failures.add("data_probe_required")
                 continue
-            admitted = True
             break
-        if not admitted:
+        else:
+            # An unverified alternative can still satisfy this requirement.
+            code = next(
+                (
+                    reason
+                    for reason in (
+                        "data_probe_required",
+                        "data_semantics_unverified",
+                        "data_state_unknown",
+                        "data_semantics_not_equivalent",
+                    )
+                    if reason in failures
+                ),
+                "data_dependency_unavailable",
+            )
             missing.append(
                 {
                     "capability": requirement.capability,
