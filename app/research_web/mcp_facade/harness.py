@@ -37,7 +37,7 @@ from ..project_tasks import Contract, Submission, TaskKey
 from .backend import DataHubBackend, ReadError
 from .models import CONFIGURED_DATA_SCOPE, SCOPE, TokenRecord
 from .pit_routes import PIT_TOOLS, validate_arguments
-from .tools import CONDITIONAL_DEFAULT_FIELDS
+from .tools import CONDITIONAL_DEFAULT_FIELDS, SKILL_GUIDE_DESCRIPTION, SKILL_LIST_DESCRIPTION
 
 log = get_logger(__name__)
 
@@ -484,7 +484,7 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "list_skills",
-            "description": "List enabled public Research Workbench skills (built-in and user-created) with institute routing and bound DataHub tools.",
+            "description": SKILL_LIST_DESCRIPTION,
             "inputSchema": _schema_without_extra(
                 {
                     "type": "object",
@@ -502,13 +502,14 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "get_skill_guide",
-            "description": "Read full SKILL.md instructions, required DataHub tools, inputs, and optional reference index for one enabled public skill.",
+            "description": SKILL_GUIDE_DESCRIPTION,
             "inputSchema": _schema_without_extra(
                 {
                     "type": "object",
                     "properties": {
                         "skill_id": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]{0,99}$"},
                         "include_references": {"type": "boolean", "default": False},
+                        "expected_version": {"type": ["integer", "null"], "minimum": 1},
                     },
                     "required": ["skill_id"],
                 }
@@ -897,7 +898,10 @@ class HarnessMCP:
                 raise ValueError("invalid_skill_id")
             include_refs = bool(arguments.get("include_references", False))
             return await self.datahub.get_skill_guide(
-                record, skill_id, include_references=include_refs
+                record,
+                skill_id,
+                include_references=include_refs,
+                expected_version=arguments.get("expected_version"),
             )
 
         if name in PIT_TOOLS:
