@@ -369,3 +369,67 @@ async def test_freeze_keeps_live_authorization_required_for_pinned_bytes(current
     with pytest.raises(StoreError):
         await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]]))
     assert not (service.store.root / "knowledge-backend/evidence").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["read", "freeze"])
+async def test_disabled_document_cannot_replay_pinned_receipt(current, operation):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    document = upstream.document
+
+    async def disabled(identifier):
+        return {**await document(identifier), "enable_status": "disabled"}
+
+    upstream.document = disabled
+    with pytest.raises(StoreError) as error:
+        if operation == "read":
+            await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+        else:
+            await service.current_freeze(
+                models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+            )
+    assert error.value.code == "knowledge_document_not_ready"
+    assert not list(service.store.records("evidence"))
+    assert service.sync.snapshot(hit["sha256"]) == upstream.original_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change", ["disabled", "library", "withdrawn", "version", "path", "digest"]
+)
+async def test_registered_sources_require_current_publication(current, change):
+    service, _, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    sync = service.sync
+    assert [item["id"] for item in service.registered_sources(sid)] == [hit["source_id"]]
+    if change in {"disabled", "library"}:
+        state = sync.status()
+        state.update({"enabled": False} if change == "disabled" else {"knowledge_base_id": "kb2"})
+        sync.status = lambda: state
+    elif change == "withdrawn":
+        sync.rows.clear()
+    else:
+        sync.rows[0].update(
+            {
+                "version": {"version": 2},
+                "path": {"path": "other.pdf"},
+                "digest": {"sha256": "0" * 64},
+            }[change]
+        )
+    assert service.registered_sources(sid) == []
+    assert service.store.read("receipts", hit["hit_id"])["sha256"] == hit["sha256"]
+
+
+@pytest.mark.asyncio
+async def test_offline_registry_does_not_replay_cached_text_after_remote_revocation(current):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    upstream.active = False
+    with pytest.raises(StoreError) as error:
+        await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert error.value.status == 403
+    (source,) = service.registered_sources(sid)
+    assert source["id"] == hit["source_id"] and source["sha256"] == hit["sha256"]
+    assert "content" not in source and source["title"] != hit["title"]
+    assert hit["snippet"] not in str(source)
