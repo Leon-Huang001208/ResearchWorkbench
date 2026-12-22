@@ -33487,6 +33487,7 @@ Functions:
 - `run_batch`
 - `_retire_root_under_lock`
 - `retire_root`
+- `recover_interrupted`
 - `main`
 
 
