@@ -2070,3 +2070,1141 @@ def test_strategy_report_draft_handoff(tmp_path, monkeypatch):
     assert miss_body["source"] == "strategy_workbench"
     assert miss_body["title"] == "离线快照测试周报"
     assert [s["id"] for s in miss_body["sections"]] == ["macro_soil"]
+
+
+# ---------------------------------------------------------------------------
+# R29.5 C: Formal strategy experiments, PIT irreproducibility, revision rerun,
+# and Harness R29.8 server-side principal/workspace/version verification
+# ---------------------------------------------------------------------------
+
+
+def _make_r29_5_app(
+    tmp_path: Path,
+    *,
+    principal_holder: dict[str, Any],
+    clock: Any = None,
+) -> tuple[TestClient, Any]:
+    from app.research_web.strategy_experiments import (
+        StrategyExperimentStore,
+    )
+    from app.research_web.strategy_experiments import router as experiments_router
+
+    store = StrategyExperimentStore(
+        tmp_path / "strategy-experiments",
+        clock=clock or (lambda: 1797900000.0),
+    )
+    app = FastAPI()
+    app.state.strategy_experiments_store = store
+
+    @app.middleware("http")
+    async def inject_gateway_principal(request, call_next):
+        if "strategy_principal" in principal_holder:
+            request.state.strategy_principal = principal_holder["strategy_principal"]
+        if "user" in principal_holder:
+            request.state.user = principal_holder["user"]
+        if "workspace_id" in principal_holder:
+            request.state.workspace_id = principal_holder["workspace_id"]
+        return await call_next(request)
+
+    app.include_router(experiments_router)
+    return TestClient(app), store
+
+
+def _base_r29_5_payload(
+    sample: dict[str, Any], *, known_as_of: str = "2026-12-23T08:00:00Z"
+) -> dict[str, Any]:
+    return {
+        "title": "周三沪深300动量与回撤实验",
+        "claims": [
+            {
+                "claim_id": "claim_macro_liquidity",
+                "claim_version": "v3",
+                "content_sha256": "a" * 64,
+                "target_kind": "theme",
+                "target_id": "liquidity-cycle",
+                "stance": "bullish",
+                "status": "supported",
+                "review_state": "clean",
+                "known_at": "2026-12-22T09:00:00Z",
+            }
+        ],
+        "rule_mappings": [
+            {
+                "rule_id": "rule_entry_trend",
+                "rule_version": "r1.2",
+                "claim_id": "claim_macro_liquidity",
+                "mapping_type": "entry",
+                "expression": "liquidity_regime == 'easing' and drawdown >= -0.25",
+                "parameters": {"max_drawdown_guard": -0.25},
+            }
+        ],
+        "sample": sample,
+        "metrics": [
+            {
+                "metric_id": "risk.max_drawdown",
+                "metric_version": "1.0.0",
+                "unit": "signed_ratio",
+            },
+            {
+                "metric_id": "return.period",
+                "metric_version": "1.0.0",
+                "unit": "decimal_return",
+                "implementation_sha256": "b" * 64,
+            },
+        ],
+        "parameters": {
+            "horizon_days": 20,
+            "cost_bps": 10,
+            "rebalance_freq": "weekly",
+        },
+        "known_as_of": known_as_of,
+        "intervals": [
+            {
+                "interval_id": "int_2025_q4_510300",
+                "symbol": "510300.SH",
+                "start_date": "2025-10-01",
+                "end_date": "2025-12-31",
+                "observations": [
+                    {
+                        "observation_id": "obs_nav_1",
+                        "revision": "rev-1",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "100",
+                        "observed_at": "2025-10-10T07:00:00Z",
+                        "published_at": "2025-10-10T08:00:00Z",
+                        "known_at": "2025-10-10T08:30:00Z",
+                    },
+                    {
+                        "observation_id": "obs_nav_2",
+                        "revision": "rev-1",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "80",
+                        "observed_at": "2025-11-10T07:00:00Z",
+                        "published_at": "2025-11-10T08:00:00Z",
+                        "known_at": "2025-11-10T08:30:00Z",
+                    },
+                    {
+                        "observation_id": "obs_nav_3",
+                        "revision": "rev-1",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "90",
+                        "observed_at": "2025-12-10T07:00:00Z",
+                        "published_at": "2025-12-10T08:00:00Z",
+                        "known_at": "2025-12-10T08:30:00Z",
+                    },
+                    # Future restatement after cutoff MUST be excluded and never alter Wed run
+                    {
+                        "observation_id": "obs_nav_2_future_restatement",
+                        "revision": "rev-2-late",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "50",
+                        "observed_at": "2025-11-10T07:00:00Z",
+                        "published_at": "2026-12-24T01:00:00Z",
+                        "known_at": "2026-12-24T01:30:00Z",
+                    },
+                ],
+            },
+            {
+                # Missing contemporaneous history: only a post-cutoff current revision exists -> MUST be irreproducible
+                "interval_id": "int_2024_q1_510500",
+                "symbol": "510500.SH",
+                "start_date": "2024-01-01",
+                "end_date": "2024-03-31",
+                "observations": [
+                    {
+                        "observation_id": "obs_ret_current_only",
+                        "revision": "rev-current-2026",
+                        "metric_id": "return.period",
+                        "metric_version": "1.0.0",
+                        "unit": "decimal_return",
+                        "value": 0.12,
+                        "observed_at": "2024-03-29T07:00:00Z",
+                        "published_at": "2026-12-24T09:00:00Z",
+                        "known_at": "2026-12-24T09:05:00Z",
+                    }
+                ],
+            },
+        ],
+    }
+
+
+def test_r29_5_c_draft_vs_formal_lock_pit_irreproducible_revision_and_compare(tmp_path: Path):
+    from app.research_web.shared_watchlists import SharedWatchlistsStore
+    from app.research_web.strategy_experiments import (
+        AuthorizedPrincipal,
+        freeze_watchlist_sample,
+    )
+
+    # 1. Market watchlist pool exists and can evolve live
+    wl_store = SharedWatchlistsStore(tmp_path / "shared", clock=lambda: 1797900000.0)
+    pool = wl_store.create_watchlist(
+        name="宽基核心池",
+        symbols=[
+            {"symbol": "510300.SH", "name": "沪深300ETF"},
+            {"symbol": "510500.SH", "name": "中证500ETF"},
+        ],
+    )
+    frozen_wed = freeze_watchlist_sample(
+        pool, pool_version="wl-v1", frozen_at="2026-12-23T07:00:00Z"
+    )
+
+    principal_alice = AuthorizedPrincipal(subject="user_alice", workspace_id="ws_alpha")
+    holder: dict[str, Any] = {"strategy_principal": principal_alice}
+    now_clock = {"t": 1797900000.0}
+    client, _store = _make_r29_5_app(
+        tmp_path, principal_holder=holder, clock=lambda: now_clock["t"]
+    )
+    act_headers = {"X-Research-User-Action": "?1"}
+
+    # 2. Mutable draft follows live upstream objects
+    draft_resp = client.post(
+        "/api/research/strategy-experiments/drafts",
+        headers=act_headers,
+        json={
+            "title": "宽基轮动草稿",
+            "watchlist_pool_id": pool["id"],
+            "parameters": {"horizon_days": 20},
+        },
+    )
+    assert draft_resp.status_code == 201, draft_resp.text
+    draft = draft_resp.json()
+
+    # 3. Wednesday formal experiment locks all 6 inputs
+    wed_payload = _base_r29_5_payload(frozen_wed.model_dump())
+    wed_payload["draft_id"] = draft["draft_id"]
+    wed_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={**act_headers, "Idempotency-Key": "wed-run-001"},
+        json=wed_payload,
+    )
+    assert wed_resp.status_code == 201, wed_resp.text
+    wed_run = wed_resp.json()
+    assert wed_run["run_sequence"] == 1
+    assert wed_run["frozen_version"] == f"v1:{wed_run['input_manifest_sha256']}"
+    assert wed_run["research_only"] is True
+    assert wed_run["trading_authorized"] is False
+    assert wed_run["formal_backtest_certified"] is False
+    assert wed_run["reproducibility_status"] == "partially_reproducible"
+    assert wed_run["result"]["backfilled_with_current_data"] is False
+
+    intervals_by_id = {it["interval_id"]: it for it in wed_run["result"]["interval_results"]}
+    # Interval 1: 100 -> 80 -> 90 using strictly <= cutoff observations -> max drawdown -0.2 (future 50 excluded!)
+    int1 = intervals_by_id["int_2025_q4_510300"]
+    assert int1["status"] == "reproducible"
+    assert int1["excluded_future_observation_ids"] == ["obs_nav_2_future_restatement"]
+    dd = int1["computed_metrics"]["risk.max_drawdown"]
+    assert dd["metric_version"] == "1.0.0"
+    assert dd["unit"] == "signed_ratio"
+    assert abs(dd["signed_ratio"] - (-0.2)) < 1e-12
+    assert dd["peak_index"] == 0
+    assert dd["trough_index"] == 1
+    assert len(dd["implementation_sha256"]) == 64
+
+    # Interval 2: only post-cutoff observation -> explicitly irreproducible, NEVER backfilled
+    int2 = intervals_by_id["int_2024_q1_510500"]
+    assert int2["status"] == "irreproducible"
+    assert int2["backfilled_with_current_data"] is False
+    assert int2["computed_metrics"] == {}
+    assert "missing_historical_evidence" in int2["irreproducible_reasons"]
+    assert "future_evidence_excluded" in int2["irreproducible_reasons"]
+
+    # Idempotency retry returns exact same run; conflicting payload returns 409
+    retry_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={**act_headers, "Idempotency-Key": "wed-run-001"},
+        json=wed_payload,
+    )
+    assert retry_resp.status_code == 201
+    assert retry_resp.json()["run_id"] == wed_run["run_id"]
+
+    conflict_payload = {**wed_payload, "title": "篡改载荷重试"}
+    conflict_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={**act_headers, "Idempotency-Key": "wed-run-001"},
+        json=conflict_payload,
+    )
+    assert conflict_resp.status_code == 409
+    assert conflict_resp.json()["error"]["code"] == "idempotency_key_conflict"
+
+    # 4. Upstream live Market watchlist & draft mutate later; Wednesday formal run stays immutable!
+    updated_pool = wl_store.update_watchlist(
+        pool["id"],
+        symbols=[
+            {"symbol": "510300.SH", "name": "沪深300ETF"},
+            {"symbol": "510500.SH", "name": "中证500ETF"},
+            {"symbol": "159915.SZ", "name": "创业板ETF"},
+        ],
+    )
+    patch_draft = client.patch(
+        f"/api/research/strategy-experiments/drafts/{draft['draft_id']}",
+        headers=act_headers,
+        json={"parameters": {"horizon_days": 60}},
+    )
+    assert patch_draft.status_code == 200
+    assert patch_draft.json()["revision"] == 2
+
+    wed_after = client.get(f"/api/research/strategy-experiments/runs/{wed_run['run_id']}").json()
+    assert wed_after["locked_inputs"]["sample"]["pool_version"] == "wl-v1"
+    assert [m["symbol"] for m in wed_after["locked_inputs"]["sample"]["members"]] == [
+        "510300.SH",
+        "510500.SH",
+    ]
+    assert wed_after["locked_inputs"]["parameters"]["horizon_days"] == 20
+
+    # Deterministic replay succeeds even when wall clock advances
+    now_clock["t"] = 1797999999.0
+    replay_resp = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/replay",
+        headers=act_headers,
+    )
+    assert replay_resp.status_code == 200
+    replay_body = replay_resp.json()
+    assert replay_body["verified"] is True
+    assert replay_body["input_manifest_sha256"] == wed_run["input_manifest_sha256"]
+    assert replay_body["result_sha256"] == wed_run["result_sha256"]
+
+    # 5. Thursday revision creates a brand-new linked run (NEVER overwrites Wednesday run)
+    frozen_thu = freeze_watchlist_sample(
+        updated_pool, pool_version="wl-v2", frozen_at="2026-12-24T08:00:00Z"
+    )
+    thu_resp = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act_headers,
+        json={
+            "revision_note": "周四更新流动性主张至 v4、纳入创业板样本并推进 cutoff 至周四午间",
+            "title": "周四修订版沪深300动量与回撤实验",
+            "claims": [
+                {
+                    "claim_id": "claim_macro_liquidity",
+                    "claim_version": "v4",
+                    "content_sha256": "c" * 64,
+                    "target_kind": "theme",
+                    "target_id": "liquidity-cycle",
+                    "stance": "neutral",
+                    "status": "supported",
+                    "review_state": "needs_review",
+                    "known_at": "2026-12-24T07:30:00Z",
+                }
+            ],
+            "sample": frozen_thu.model_dump(),
+            "parameters": {"horizon_days": 60, "cost_bps": 10, "rebalance_freq": "weekly"},
+            "known_as_of": "2026-12-24T10:00:00Z",
+        },
+    )
+    assert thu_resp.status_code == 201, thu_resp.text
+    thu_run = thu_resp.json()
+    assert thu_run["run_id"] != wed_run["run_id"]
+    assert thu_run["parent_run_id"] == wed_run["run_id"]
+    assert thu_run["root_run_id"] == wed_run["run_id"]
+    assert thu_run["run_sequence"] == 2
+    assert thu_run["reproducibility_status"] == "reproducible"
+    # At Thu 10:00Z cutoff, both restatement (50 -> -0.5 dd) and 2024 Q1 late observation are now known
+    thu_intervals = {it["interval_id"]: it for it in thu_run["result"]["interval_results"]}
+    assert (
+        abs(
+            thu_intervals["int_2025_q4_510300"]["computed_metrics"]["risk.max_drawdown"][
+                "signed_ratio"
+            ]
+            - (-0.5)
+        )
+        < 1e-12
+    )
+    assert thu_intervals["int_2024_q1_510500"]["status"] == "reproducible"
+
+    # Wednesday run is STILL untouched and reproducible at its original -0.2 drawdown
+    wed_still = client.get(f"/api/research/strategy-experiments/runs/{wed_run['run_id']}").json()
+    assert wed_still["input_manifest_sha256"] == wed_run["input_manifest_sha256"]
+    assert wed_still["result_sha256"] == wed_run["result_sha256"]
+
+    # 6. Side-by-side comparison surfaces all 6 input diffs and refuses fake delta on irreproducible interval
+    cmp_resp = client.get(
+        "/api/research/strategy-experiments/compare",
+        params={"base_run_id": wed_run["run_id"], "target_run_id": thu_run["run_id"]},
+    )
+    assert cmp_resp.status_code == 200, cmp_resp.text
+    cmp_body = cmp_resp.json()
+    assert cmp_body["same_lineage"] is True
+    assert cmp_body["input_diffs"]["claims"]["changed"][0]["base_version"] == "v3"
+    assert cmp_body["input_diffs"]["claims"]["changed"][0]["target_version"] == "v4"
+    assert cmp_body["input_diffs"]["claims"]["changed"][0]["target_review_state"] == "needs_review"
+    assert cmp_body["input_diffs"]["sample"]["added_symbols"] == ["159915.SZ"]
+    assert cmp_body["input_diffs"]["parameters"]["changed"]["horizon_days"] == {
+        "base": 20,
+        "target": 60,
+    }
+    assert cmp_body["input_diffs"]["known_as_of"]["changed"] is True
+    assert cmp_body["reproducibility_diff"] == {
+        "base_status": "partially_reproducible",
+        "target_status": "reproducible",
+        "changed": True,
+    }
+    cmp_ints = {it["interval_id"]: it for it in cmp_body["interval_comparisons"]}
+    assert cmp_ints["int_2025_q4_510300"]["comparable"] is True
+    assert (
+        abs(cmp_ints["int_2025_q4_510300"]["metric_deltas"]["risk.max_drawdown"]["delta"] - (-0.3))
+        < 1e-12
+    )
+    assert cmp_ints["int_2024_q1_510500"]["comparable"] is False
+    assert cmp_ints["int_2024_q1_510500"]["reason"] == "irreproducible_in_base_or_target"
+
+
+def test_r29_5_c_pit_guards_tamper_detection_and_harness_access_verification(tmp_path: Path):
+    from app.research_web.strategy_experiments import (
+        AuthorizedPrincipal,
+        StrategyExperimentError,
+        verify_experiment_access,
+    )
+
+    principal_alice_a = AuthorizedPrincipal(subject="user_alice", workspace_id="ws_alpha")
+    principal_alice_b = AuthorizedPrincipal(subject="user_alice", workspace_id="ws_beta")
+    principal_bob_a = AuthorizedPrincipal(subject="user_bob", workspace_id="ws_alpha")
+    holder: dict[str, Any] = {}
+    client, store = _make_r29_5_app(tmp_path, principal_holder=holder)
+    act_headers = {"X-Research-User-Action": "?1"}
+
+    sample = {
+        "source_pool_id": "twl_core",
+        "pool_name": "核心池",
+        "pool_version": "wl-v1",
+        "frozen_at": "2026-12-23T07:00:00Z",
+        "members": [
+            {"symbol": "510300.SH", "name": "沪深300ETF", "note": ""},
+            {"symbol": "510500.SH", "name": "中证500ETF", "note": ""},
+        ],
+    }
+
+    # 1. Fail-closed when gateway did not inject principal, even if client spoofs headers/body
+    spoof_resp = client.get(
+        "/api/research/strategy-experiments/runs/exp_fake/verify",
+        params={"frozen_version": f"v1:{'0' * 64}"},
+        headers={
+            "X-RWB-Page-User": "user_alice",
+            "X-RWB-Tenant-User": "user_alice",
+            "X-Workspace-Id": "ws_alpha",
+        },
+    )
+    assert spoof_resp.status_code == 403
+    assert spoof_resp.json()["error"]["code"] == "principal_unauthenticated"
+
+    # Inject Alice @ ws_alpha via server middleware
+    holder["strategy_principal"] = principal_alice_a
+
+    # Missing explicit X-Research-User-Action on write returns 403
+    no_action = client.post(
+        "/api/research/strategy-experiments/runs",
+        json=_base_r29_5_payload(sample),
+    )
+    assert no_action.status_code == 403
+    assert no_action.json()["error"]["code"] == "explicit_user_action_required"
+
+    # Naive timestamp (no timezone) rejected with 422
+    naive_payload = _base_r29_5_payload(sample, known_as_of="2026-12-23T08:00:00")
+    assert (
+        client.post(
+            "/api/research/strategy-experiments/runs", headers=act_headers, json=naive_payload
+        ).status_code
+        == 422
+    )
+
+    # Extra client-supplied owner_subject in payload rejected (extra="forbid")
+    extra_owner = {**_base_r29_5_payload(sample), "owner_subject": "user_bob"}
+    assert (
+        client.post(
+            "/api/research/strategy-experiments/runs", headers=act_headers, json=extra_owner
+        ).status_code
+        == 422
+    )
+
+    # Claim known AFTER cutoff -> entire experiment marked irreproducible (no metrics fabricated)
+    after_cutoff_payload = _base_r29_5_payload(sample, known_as_of="2026-12-21T00:00:00Z")
+    irrep_resp = client.post(
+        "/api/research/strategy-experiments/runs", headers=act_headers, json=after_cutoff_payload
+    )
+    assert irrep_resp.status_code == 201, irrep_resp.text
+    irrep_run = irrep_resp.json()
+    assert irrep_run["reproducibility_status"] == "irreproducible"
+    assert "claim_known_after_cutoff" in irrep_run["result"]["irreproducible_reasons"]
+    assert "sample_frozen_after_cutoff" in irrep_run["result"]["irreproducible_reasons"]
+    assert irrep_run["result"]["summary_metrics"] == {}
+
+    # Create partially reproducible run for Alice @ ws_alpha
+    run_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act_headers,
+        json=_base_r29_5_payload(sample),
+    )
+    assert run_resp.status_code == 201, run_resp.text
+    run = run_resp.json()
+    run_id = run["run_id"]
+    ver = run["frozen_version"]
+
+    # 2. Harness R29.8 public server-side verification: positive case
+    ok_verdict = verify_experiment_access(
+        store,
+        principal=principal_alice_a,
+        experiment_id=run_id,
+        frozen_version=ver,
+    )
+    assert ok_verdict.visible is True
+    assert ok_verdict.valid is True
+    assert ok_verdict.integrity_ok is True
+    assert ok_verdict.reason == "ok"
+    assert ok_verdict.reproducibility_status == "partially_reproducible"
+    assert ok_verdict.research_only is True
+    assert ok_verdict.trading_authorized is False
+
+    # Strict `require_fully_reproducible=True` rejects partially reproducible run
+    strict_verdict = verify_experiment_access(
+        store,
+        principal=principal_alice_a,
+        experiment_id=run_id,
+        frozen_version=ver,
+        require_fully_reproducible=True,
+    )
+    assert strict_verdict.visible is True
+    assert strict_verdict.valid is False
+    assert strict_verdict.integrity_ok is True
+    assert strict_verdict.reason == "experiment_partially_reproducible"
+
+    # Fully irreproducible run is visible but NOT valid for formal reuse
+    irrep_verdict = verify_experiment_access(
+        store,
+        principal=principal_alice_a,
+        experiment_id=irrep_run["run_id"],
+        frozen_version=irrep_run["frozen_version"],
+    )
+    assert irrep_verdict.visible is True
+    assert irrep_verdict.valid is False
+    assert irrep_verdict.integrity_ok is True
+    assert irrep_verdict.reason == "experiment_irreproducible"
+
+    # Wrong frozen_version fails cleanly
+    wrong_ver = f"v1:{'f' * 64}"
+    mismatch = verify_experiment_access(
+        store,
+        principal=principal_alice_a,
+        experiment_id=run_id,
+        frozen_version=wrong_ver,
+    )
+    assert mismatch.visible is True
+    assert mismatch.valid is False
+    assert mismatch.reason == "frozen_version_mismatch"
+
+    # Cross-subject, cross-workspace, and missing run MUST return identical fail-closed verdict (no existence oracle)
+    cross_subject = verify_experiment_access(
+        store, principal=principal_bob_a, experiment_id=run_id, frozen_version=ver
+    )
+    cross_workspace = verify_experiment_access(
+        store, principal=principal_alice_b, experiment_id=run_id, frozen_version=ver
+    )
+    missing = verify_experiment_access(
+        store, principal=principal_alice_a, experiment_id="exp_nonexistent", frozen_version=ver
+    )
+    for v in (cross_subject, cross_workspace, missing):
+        assert v.visible is False
+        assert v.valid is False
+        assert v.integrity_ok is False
+        assert v.reason == "experiment_not_visible"
+        assert v.input_manifest_sha256 is None
+        assert v.owner_subject is None
+        assert v.workspace_id is None
+
+    # HTTP endpoint honors ONLY server-injected principal even when client spoofs Alice headers while gateway injects Bob
+    holder["strategy_principal"] = principal_bob_a
+    http_spoof = client.get(
+        f"/api/research/strategy-experiments/runs/{run_id}/verify",
+        params={"frozen_version": ver},
+        headers={"X-RWB-Page-User": "user_alice", "X-Workspace-Id": "ws_alpha"},
+    )
+    assert http_spoof.status_code == 200
+    assert http_spoof.json()["visible"] is False
+    assert http_spoof.json()["valid"] is False
+    assert http_spoof.json()["reason"] == "experiment_not_visible"
+
+    # Passing raw dict instead of AuthorizedPrincipal raises fail-closed 403
+    try:
+        verify_experiment_access(
+            store,
+            principal={"subject": "user_alice", "workspace_id": "ws_alpha"},  # type: ignore[arg-type]
+            experiment_id=run_id,
+            frozen_version=ver,
+        )
+        raise AssertionError("expected StrategyExperimentError")
+    except StrategyExperimentError as exc:
+        assert exc.code == "principal_invalid"
+        assert exc.status == 403
+
+    # 3. Revoked run is visible to owner but invalid
+    store.set_run_status(principal_alice_a, run_id, "revoked")
+    revoked_verdict = verify_experiment_access(
+        store, principal=principal_alice_a, experiment_id=run_id, frozen_version=ver
+    )
+    assert revoked_verdict.visible is True
+    assert revoked_verdict.valid is False
+    assert revoked_verdict.reason == "experiment_inactive"
+    store.set_run_status(principal_alice_a, run_id, "active")
+
+    # 4. On-disk tamper is detected by both replay and verify_experiment_access
+    raw_disk = json.loads(store.path.read_text(encoding="utf-8"))
+    raw_disk["runs"][run_id]["locked_inputs"]["parameters"]["horizon_days"] = 999
+    store.path.write_text(json.dumps(raw_disk), encoding="utf-8")
+
+    holder["strategy_principal"] = principal_alice_a
+    tampered_replay = client.post(
+        f"/api/research/strategy-experiments/runs/{run_id}/replay",
+        headers=act_headers,
+    )
+    assert tampered_replay.status_code == 409
+    assert tampered_replay.json()["error"]["code"] == "experiment_replay_mismatch"
+
+    tampered_verdict = verify_experiment_access(
+        store, principal=principal_alice_a, experiment_id=run_id, frozen_version=ver
+    )
+    assert tampered_verdict.visible is True
+    assert tampered_verdict.valid is False
+    assert tampered_verdict.integrity_ok is False
+    assert tampered_verdict.reason == "experiment_integrity_invalid"
+
+
+def test_r29_5_c_tenant_backend_binding_revocation_and_formula_drift(
+    tmp_path: Path, monkeypatch: Any
+):
+    import os
+
+    from app.research_web import strategy_experiments as exp_mod
+
+    # 1. Non-tenant mode MUST NOT trust `request.state.user` (does not cross gateway/backend processes)
+    holder: dict[str, Any] = {
+        "user": SimpleNamespace(id="gw_user_1"),
+        "workspace_id": "research",
+    }
+    client, store = _make_r29_5_app(tmp_path, principal_holder=holder)
+    act_headers = {"X-Research-User-Action": "?1"}
+    sample = {
+        "source_pool_id": "twl_core",
+        "pool_name": "核心池",
+        "pool_version": "wl-v1",
+        "frozen_at": "2026-12-23T07:00:00Z",
+        "members": [
+            {"symbol": "510300.SH", "name": "沪深300ETF", "note": ""},
+            {"symbol": "510500.SH", "name": "中证500ETF", "note": ""},
+        ],
+    }
+
+    unauth_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act_headers,
+        json=_base_r29_5_payload(sample),
+    )
+    assert unauth_resp.status_code == 403
+    assert unauth_resp.json()["error"]["code"] == "principal_unauthenticated"
+
+    # 2. Real tenant backend mode (`RWB_TENANT_MODE=1` + 0600 `gateway.key` + `RWB_TENANT_USER` + generation)
+    key_file = tmp_path / "gateway.key"
+    tenant_key = "k" * 48
+    key_file.write_text(tenant_key, encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    gen_v1 = "a" * 32
+
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
+    monkeypatch.setenv("RWB_TENANT_USER", "tenant_alice")
+    monkeypatch.setenv("RWB_TENANT_GENERATION", gen_v1)
+    monkeypatch.delenv("RWB_TENANT_WORKSPACE", raising=False)
+    holder.clear()
+
+    # Missing or wrong gateway key fails closed even when client spoofs headers
+    bad_key_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={
+            **act_headers,
+            "X-RWB-Tenant-Gateway-Key": "wrong" * 10,
+            "X-RWB-Tenant-User": "tenant_alice",
+            "X-RWB-Page-User": "tenant_alice",
+        },
+        json=_base_r29_5_payload(sample),
+    )
+    assert bad_key_resp.status_code == 403
+    assert bad_key_resp.json()["error"]["code"] == "tenant_backend_auth_denied"
+
+    # Valid gateway key authenticates strictly as `RWB_TENANT_USER` + default workspace `"research"`
+    gw_headers = {**act_headers, "X-RWB-Tenant-Gateway-Key": tenant_key}
+    resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={
+            **gw_headers,
+            # Client spoofing another user / workspace / sponsor delegation is completely ignored
+            "X-RWB-Tenant-User": "tenant_bob",
+            "X-Workspace-Id": "ws_hijack",
+            "X-Delegated-By": "admin_sponsor",
+        },
+        json=_base_r29_5_payload(sample),
+    )
+    assert resp.status_code == 201, resp.text
+    run = resp.json()
+    assert run["owner_subject"] == "tenant_alice"
+    assert run["workspace_id"] == "research"
+
+    # HTTP verify endpoint succeeds with valid gateway key
+    ok_http = client.get(
+        f"/api/research/strategy-experiments/runs/{run['run_id']}/verify",
+        params={"frozen_version": run["frozen_version"]},
+        headers={"X-RWB-Tenant-Gateway-Key": tenant_key},
+    )
+    assert ok_http.status_code == 200
+    assert ok_http.json()["visible"] is True
+    assert ok_http.json()["valid"] is True
+
+    # In-process Harness caller resolves bound tenant principal via `resolve_service_principal`
+    bound_principal = exp_mod.resolve_service_principal(gateway_key=tenant_key)
+    assert bound_principal.subject == "tenant_alice"
+    assert bound_principal.workspace_id == "research"
+    assert bound_principal.generation == gen_v1
+
+    # Sponsor / subject override delegation is strictly forbidden in tenant mode
+    for bad_kwargs, expected_code in (
+        ({"gateway_key": tenant_key, "local_subject": "tenant_bob"}, "tenant_principal_mismatch"),
+        ({"gateway_key": tenant_key, "workspace_id": "ws_other"}, "tenant_workspace_mismatch"),
+        ({"gateway_key": "x" * 48}, "tenant_backend_auth_denied"),
+    ):
+        try:
+            exp_mod.resolve_service_principal(**bad_kwargs)
+            raise AssertionError(f"expected {expected_code}")
+        except exp_mod.StrategyExperimentError as exc:
+            assert exc.code == expected_code
+            assert exc.status == 403
+
+    # Mismatched subject / workspace / stale generation on `verify_experiment_access` fail closed (403)
+    for bad_principal, expected_code in (
+        (
+            exp_mod.AuthorizedPrincipal(
+                subject="tenant_bob", workspace_id="research", generation=gen_v1
+            ),
+            "tenant_principal_mismatch",
+        ),
+        (
+            exp_mod.AuthorizedPrincipal(
+                subject="tenant_alice", workspace_id="ws_other", generation=gen_v1
+            ),
+            "tenant_workspace_mismatch",
+        ),
+        (
+            exp_mod.AuthorizedPrincipal(
+                subject="tenant_alice", workspace_id="research", generation="b" * 32
+            ),
+            "tenant_generation_mismatch",
+        ),
+    ):
+        try:
+            exp_mod.verify_experiment_access(
+                store,
+                principal=bad_principal,
+                experiment_id=run["run_id"],
+                frozen_version=run["frozen_version"],
+            )
+            raise AssertionError(f"expected {expected_code}")
+        except exp_mod.StrategyExperimentError as exc:
+            assert exc.code == expected_code
+            assert exc.status == 403
+
+    # Mid-flight revocation via `revocation_check` (2nd check after replay) fails closed (403)
+    calls = {"n": 0}
+
+    def revoke_on_second_check(_p: Any) -> bool:
+        calls["n"] += 1
+        return calls["n"] == 1
+
+    try:
+        exp_mod.verify_experiment_access(
+            store,
+            principal=bound_principal,
+            experiment_id=run["run_id"],
+            frozen_version=run["frozen_version"],
+            revocation_check=revoke_on_second_check,
+        )
+        raise AssertionError("expected principal_revoked")
+    except exp_mod.StrategyExperimentError as exc:
+        assert exc.code == "principal_revoked"
+        assert exc.status == 403
+    assert calls["n"] == 2
+
+    # Missing RWB_TENANT_USER fails closed
+    monkeypatch.setenv("RWB_TENANT_USER", "")
+    missing_user_resp = client.get(
+        f"/api/research/strategy-experiments/runs/{run['run_id']}/verify",
+        params={"frozen_version": run["frozen_version"]},
+        headers={"X-RWB-Tenant-Gateway-Key": tenant_key},
+    )
+    assert missing_user_resp.status_code == 403
+    assert missing_user_resp.json()["error"]["code"] == "tenant_subject_missing"
+
+    # Cross-tenant store binding mismatch (e.g. another tenant process pointing at Alice's store) fails closed
+    monkeypatch.setenv("RWB_TENANT_USER", "tenant_bob")
+    bob_principal = exp_mod.resolve_service_principal(gateway_key=tenant_key)
+    try:
+        exp_mod.verify_experiment_access(
+            store,
+            principal=bob_principal,
+            experiment_id=run["run_id"],
+            frozen_version=run["frozen_version"],
+        )
+        raise AssertionError("expected tenant_store_mismatch")
+    except exp_mod.StrategyExperimentError as exc:
+        assert exc.code == "tenant_store_mismatch"
+        assert exc.status == 403
+
+    # Restore Alice tenant user, then simulate gateway key file removal (revocation) -> 403
+    monkeypatch.setenv("RWB_TENANT_USER", "tenant_alice")
+    key_file.unlink()
+    revoked_key_resp = client.get(
+        f"/api/research/strategy-experiments/runs/{run['run_id']}/verify",
+        params={"frozen_version": run["frozen_version"]},
+        headers={"X-RWB-Tenant-Gateway-Key": tenant_key},
+    )
+    assert revoked_key_resp.status_code == 403
+    assert revoked_key_resp.json()["error"]["code"] == "tenant_binding_revoked"
+
+    # Restore key file and test built-in MaxDrawdown implementation drift -> replay & verify fail-closed
+    key_file.write_text(tenant_key, encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setattr(exp_mod, "_max_drawdown_implementation_sha256", lambda: "9" * 64)
+    drifted_replay = client.post(
+        f"/api/research/strategy-experiments/runs/{run['run_id']}/replay",
+        headers=gw_headers,
+    )
+    assert drifted_replay.status_code == 409
+    assert drifted_replay.json()["error"]["code"] == "experiment_replay_mismatch"
+
+    drifted_verify = exp_mod.verify_experiment_access(
+        store,
+        principal=bound_principal,
+        experiment_id=run["run_id"],
+        frozen_version=run["frozen_version"],
+    )
+    assert drifted_verify.visible is True
+    assert drifted_verify.valid is False
+    assert drifted_verify.integrity_ok is False
+    assert drifted_verify.reason == "experiment_integrity_invalid"
+
+
+def test_r29_5_c_review_regressions_pit_ordering_rollback_compare_and_storage_safety(
+    tmp_path: Path,
+):
+    from app.research_web import strategy_experiments as exp_mod
+
+    principal = exp_mod.AuthorizedPrincipal(
+        subject="user_reg", workspace_id="research", granted_by="service_local"
+    )
+    holder: dict[str, Any] = {"strategy_principal": principal}
+    client, store = _make_r29_5_app(tmp_path, principal_holder=holder)
+    act_headers = {"X-Research-User-Action": "?1"}
+
+    sample = {
+        "source_pool_id": "twl_reg",
+        "pool_name": "回归样本",
+        "pool_version": "wl-v1",
+        "frozen_at": "2026-12-23T07:00:00Z",
+        "members": [{"symbol": "510300.SH", "name": "沪深300ETF", "note": ""}],
+    }
+
+    # 1. Microsecond vs whole-second ordering & same-instant revision deduplication (P1 #1 & #4a)
+    micro_payload = {
+        "title": "微秒时序与修订去重回归",
+        "claims": [
+            {
+                "claim_id": "c1",
+                "claim_version": "v1",
+                "content_sha256": "a" * 64,
+                "target_kind": "entity",
+                "target_id": "510300.SH",
+                "stance": "bullish",
+                "status": "supported",
+                "review_state": "clean",
+                "known_at": "2026-12-22T00:00:00Z",
+            }
+        ],
+        "rule_mappings": [
+            {
+                "rule_id": "r1",
+                "rule_version": "v1",
+                "claim_id": "c1",
+                "mapping_type": "entry",
+                "expression": "score > 0",
+            }
+        ],
+        "sample": sample,
+        "metrics": [
+            {
+                "metric_id": "risk.max_drawdown",
+                "metric_version": "1.0.0",
+                "unit": "signed_ratio",
+            },
+            {
+                "metric_id": "alpha.score",
+                "metric_version": "1.0.0",
+                "unit": "points",
+                "implementation_sha256": "d" * 64,
+            },
+        ],
+        "parameters": {"k": 1},
+        "known_as_of": "2026-12-23T08:00:00Z",
+        "intervals": [
+            {
+                "interval_id": "int_micro",
+                "symbol": "510300.SH",
+                "start_date": "2025-10-01",
+                "end_date": "2025-10-31",
+                "observations": [
+                    # Earlier whole-second NAV=100; later +500ms NAV=80 (ASCII '.' < 'Z' would invert string sort!)
+                    {
+                        "observation_id": "nav_t0",
+                        "revision": "rev-1",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "100",
+                        "observed_at": "2025-10-10T08:30:00Z",
+                        "published_at": "2025-10-10T08:30:00Z",
+                        "known_at": "2025-10-10T08:30:00Z",
+                    },
+                    {
+                        "observation_id": "nav_t1_old",
+                        "revision": "rev-1",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "120",
+                        "observed_at": "2025-10-10T08:30:00.500000Z",
+                        "published_at": "2025-10-10T08:30:00.500000Z",
+                        "known_at": "2025-10-10T08:31:00Z",
+                    },
+                    # Later revision at +500ms known_at MUST beat whole-second known_at
+                    {
+                        "observation_id": "nav_t1_new",
+                        "revision": "rev-2",
+                        "metric_id": "risk.max_drawdown",
+                        "metric_version": "1.0.0",
+                        "unit": "signed_ratio",
+                        "value": "80",
+                        "observed_at": "2025-10-10T08:30:00.500000Z",
+                        "published_at": "2025-10-10T08:30:00.500000Z",
+                        "known_at": "2025-10-10T08:31:00.500000Z",
+                    },
+                    # Non-drawdown metric same-instant restatement MUST deduplicate old revision
+                    {
+                        "observation_id": "score_old",
+                        "revision": "rev-1",
+                        "metric_id": "alpha.score",
+                        "metric_version": "1.0.0",
+                        "unit": "points",
+                        "value": 10.0,
+                        "observed_at": "2025-10-10T08:30:00Z",
+                        "published_at": "2025-10-10T08:30:00Z",
+                        "known_at": "2025-10-10T08:31:00Z",
+                    },
+                    {
+                        "observation_id": "score_new",
+                        "revision": "rev-2",
+                        "metric_id": "alpha.score",
+                        "metric_version": "1.0.0",
+                        "unit": "points",
+                        "value": 25.0,
+                        "observed_at": "2025-10-10T08:30:00Z",
+                        "published_at": "2025-10-10T08:30:00Z",
+                        "known_at": "2025-10-10T08:31:00.500000Z",
+                    },
+                    # Unknown availability time & version mismatch excluded cleanly
+                    {
+                        "observation_id": "score_missing_clock",
+                        "revision": "rev-bad-clock",
+                        "metric_id": "alpha.score",
+                        "metric_version": "1.0.0",
+                        "unit": "points",
+                        "value": 999.0,
+                        "published_at": None,
+                        "known_at": None,
+                    },
+                    {
+                        "observation_id": "score_wrong_ver",
+                        "revision": "rev-bad-ver",
+                        "metric_id": "alpha.score",
+                        "metric_version": "2.0.0",
+                        "unit": "points",
+                        "value": 888.0,
+                        "published_at": "2025-10-10T08:30:00Z",
+                        "known_at": "2025-10-10T08:30:00Z",
+                    },
+                ],
+            }
+        ],
+    }
+    resp = client.post(
+        "/api/research/strategy-experiments/runs", headers=act_headers, json=micro_payload
+    )
+    assert resp.status_code == 201, resp.text
+    run1 = resp.json()
+    res1 = run1["result"]["interval_results"][0]
+    assert res1["status"] == "reproducible"
+    assert res1["excluded_unknown_time_observation_ids"] == ["score_missing_clock"]
+    assert res1["excluded_version_mismatch_observation_ids"] == ["score_wrong_ver"]
+    assert abs(res1["computed_metrics"]["risk.max_drawdown"]["signed_ratio"] - (-0.2)) < 1e-12
+    assert res1["computed_metrics"]["alpha.score"]["count"] == 1
+    assert res1["computed_metrics"]["alpha.score"]["latest_value"] == 25.0
+    assert res1["computed_metrics"]["alpha.score"]["mean_value"] == 25.0
+
+    # 2. Failed later metric in multi-metric interval rolls back summary_metrics cleanly (P1 #2)
+    bad_nav_payload = json.loads(json.dumps(micro_payload))
+    bad_nav_payload["intervals"][0]["observations"][0]["value"] = "-5"
+    bad_resp = client.post(
+        "/api/research/strategy-experiments/runs", headers=act_headers, json=bad_nav_payload
+    )
+    assert bad_resp.status_code == 201, bad_resp.text
+    bad_run = bad_resp.json()
+    assert bad_run["reproducibility_status"] == "irreproducible"
+    assert bad_run["result"]["summary_metrics"] == {}
+    assert "invalid_metric_input" in bad_run["result"]["irreproducible_reasons"]
+
+    # 3. compare_runs rejects fake deltas when unit or interval definition changes (P1 #4b)
+    unit_rev = client.post(
+        f"/api/research/strategy-experiments/runs/{run1['run_id']}/revise",
+        headers=act_headers,
+        json={
+            "revision_note": "将 alpha.score 单位改为 bps",
+            "metrics": [
+                {
+                    "metric_id": "risk.max_drawdown",
+                    "metric_version": "1.0.0",
+                    "unit": "signed_ratio",
+                },
+                {
+                    "metric_id": "alpha.score",
+                    "metric_version": "1.0.0",
+                    "unit": "bps",
+                    "implementation_sha256": "e" * 64,
+                },
+            ],
+            "intervals": [
+                {
+                    "interval_id": "int_micro",
+                    "symbol": "510300.SH",
+                    "start_date": "2025-10-01",
+                    "end_date": "2025-10-31",
+                    "observations": [
+                        {
+                            "observation_id": "score_bps",
+                            "revision": "rev-1",
+                            "metric_id": "alpha.score",
+                            "metric_version": "1.0.0",
+                            "unit": "bps",
+                            "value": 250.0,
+                            "published_at": "2025-10-10T08:30:00Z",
+                            "known_at": "2025-10-10T08:30:00Z",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert unit_rev.status_code == 201, unit_rev.text
+    unit_cmp = client.get(
+        "/api/research/strategy-experiments/compare",
+        params={"base_run_id": run1["run_id"], "target_run_id": unit_rev.json()["run_id"]},
+    ).json()
+    assert unit_cmp["interval_comparisons"][0]["metric_deltas"]["alpha.score"] == {
+        "comparable": False,
+        "reason": "metric_unit_changed",
+        "base_unit": "points",
+        "target_unit": "bps",
+    }
+
+    win_rev = client.post(
+        f"/api/research/strategy-experiments/runs/{run1['run_id']}/revise",
+        headers=act_headers,
+        json={
+            "revision_note": "修改区间结束日期",
+            "intervals": [
+                {
+                    "interval_id": "int_micro",
+                    "symbol": "510300.SH",
+                    "start_date": "2025-10-01",
+                    "end_date": "2025-11-30",
+                    "observations": [
+                        {
+                            "observation_id": "score_win",
+                            "revision": "rev-1",
+                            "metric_id": "alpha.score",
+                            "metric_version": "1.0.0",
+                            "unit": "points",
+                            "value": 30.0,
+                            "published_at": "2025-10-10T08:30:00Z",
+                            "known_at": "2025-10-10T08:30:00Z",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert win_rev.status_code == 201, win_rev.text
+    win_cmp = client.get(
+        "/api/research/strategy-experiments/compare",
+        params={"base_run_id": run1["run_id"], "target_run_id": win_rev.json()["run_id"]},
+    ).json()
+    assert win_cmp["interval_comparisons"][0]["comparable"] is False
+    assert win_cmp["interval_comparisons"][0]["reason"] == "interval_definition_changed"
+
+    # 4. Whitespace-only Idempotency-Key is rejected with 422 (P2 #1)
+    blank_idem = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers={**act_headers, "Idempotency-Key": "   "},
+        json=micro_payload,
+    )
+    assert blank_idem.status_code == 422
+    assert blank_idem.json()["error"]["code"] == "idempotency_key_invalid"
+
+    # 5. _resolve_store caches and shares the same Store/RLock instance (P1 #3)
+    fake_app = SimpleNamespace(
+        state=SimpleNamespace(research=SimpleNamespace(store=SimpleNamespace(root=tmp_path / "c")))
+    )
+    fake_req = SimpleNamespace(app=fake_app)
+    s1 = exp_mod._resolve_store(fake_req)  # type: ignore[arg-type]
+    s2 = exp_mod._resolve_store(fake_req)  # type: ignore[arg-type]
+    assert s1 is s2
+
+    # 6. Symlink storage file and malformed non-dict record fail closed with 503 (P2 #2/#3)
+    sym_root = tmp_path / "sym-root"
+    sym_root.mkdir()
+    target_file = tmp_path / "outside.json"
+    target_file.write_text("{}", encoding="utf-8")
+    (sym_root / "strategy_experiments.json").symlink_to(target_file)
+    sym_store = exp_mod.StrategyExperimentStore(sym_root)
+    try:
+        sym_store.list_runs(principal)
+        raise AssertionError("expected symlink rejection")
+    except exp_mod.StrategyExperimentError as exc:
+        assert exc.code == "strategy_experiments_storage_unsafe"
+        assert exc.status == 503
+
+    corrupt_root = tmp_path / "corrupt-root"
+    corrupt_root.mkdir()
+    (corrupt_root / "strategy_experiments.json").write_text(
+        json.dumps({"drafts": {}, "runs": {"bad": "not-a-dict"}, "idempotency": {}}),
+        encoding="utf-8",
+    )
+    corrupt_store = exp_mod.StrategyExperimentStore(corrupt_root)
+    try:
+        corrupt_store.list_runs(principal)
+        raise AssertionError("expected corrupt rejection")
+    except exp_mod.StrategyExperimentError as exc:
+        assert exc.code == "strategy_experiments_storage_corrupt"
+        assert exc.status == 503
+
+    # Verify unused store fixture remains valid
+    assert store.list_runs(principal)
