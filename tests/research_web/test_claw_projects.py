@@ -268,3 +268,61 @@ def test_handoff_rechecks_delivery_and_retirement(projects, manual, monkeypatch)
             tasks.review(key, Review(submission_id=key, decision="rejected"))["status"]
             == "rejected"
         )
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_handoff_rechecks_reference_chain(projects, manual):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, TaskDraft
+
+    store = projects.store
+    origin, middle, target = [
+        store.create("claw", label)["id"] for label in ("来源", "引用", "委托")
+    ]
+    path = store.directory(origin) / "outputs" / "report.md"
+    path.write_bytes(b"approved")
+    file = projects.detail("default")["files"][0]
+    first = projects.reference(middle, origin, file["id"], file["sha256"])
+    copy = projects.reference(target, middle, first["id"], file["sha256"])
+    key, grant = str(uuid4()), str(uuid4())
+    tasks = ProjectTasks(projects.research)
+    draft = TaskDraft(
+        request_id=key,
+        session_id=target,
+        project_id="default",
+        goal="核对",
+        as_of="今天",
+        deliverable="摘要",
+        grant_id=None if manual else grant,
+        files=[{"session_id": target, "file_id": copy["id"], "sha256": file["sha256"]}],
+    )
+
+    def claim():
+        return tasks.manual_package(key) if manual else tasks.claim(key, grant)
+
+    store.session(origin)["delivery_key"] = "active"
+    receipts = store.data["receipts"]
+    receipts[origin + ":active"] = {"research_contract": True}
+    with pytest.raises(StoreError, match="受控报告"):
+        tasks.create(draft)
+    del receipts[origin + ":active"]
+    tasks.create(draft)
+    receipts[origin + ":active"] = {"research_contract": True}
+    with pytest.raises(StoreError, match="受控报告"):
+        claim()
+    del receipts[origin + ":active"]
+    refs = store.session(middle)["file_references"]
+    ref = refs.pop(first["id"])
+    with pytest.raises(StoreError, match="来源无法确认"):
+        claim()
+    refs[first["id"]] = {**ref, "source_session_id": target, "source_file_id": copy["id"]}
+    with pytest.raises(StoreError, match="循环"):
+        claim()
+    refs[first["id"]] = ref
+    path.write_bytes(b"modified")
+    with pytest.raises(StoreError, match="变化"):
+        claim()
+    assert tasks.rows[key]["status"] == "waiting"
+    path.write_bytes(b"approved")
+    assert len(claim()["files"]) == 1
