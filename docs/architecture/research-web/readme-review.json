@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub exposes per-connection capability evidence through its existing catalog and detail endpoints.",
-  "reason": "The README still describes the same ten domains, 48 business tools, and source readiness checks. Verification metadata adds no installation step, dependency, or new tool. The DataHub module guide covers the new fields."
+  "summary": "DataHub supports a one-request source selection and checks local and cached provenance.",
+  "reason": "The README still describes the same ten domains, 48 business tools and read-only snapshots. The optional execution field and history checks are documented in the DataHub and local store guides. Installation and dependencies are unchanged."
 }

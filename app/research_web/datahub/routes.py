@@ -370,14 +370,18 @@ async def execute_data_tool(tool_name: str, body: ToolExecutionRequest, request:
         raise StoreError("业务工具不存在", "unknown_business_tool", 404)
     hub = request.app.state.research.datahub
     call_id = body.call_id or f"tool-{uuid4().hex[:16]}"
+    overrides: dict[str, Any] = (
+        {"source_override": body.source_override} if body.source_override else {}
+    )
     if body.session_id is not None:
-        overrides = {"refresh": True} if body.refresh else None
+        if body.refresh:
+            overrides["refresh"] = True
         result = await hub.execute_tool(
             body.session_id,
             call_id,
             tool_name,
             body.arguments,
-            overrides=overrides,
+            overrides=overrides or None,
         )
         scope_or_sid = body.session_id
         is_system = False
@@ -391,6 +395,7 @@ async def execute_data_tool(tool_name: str, body: ToolExecutionRequest, request:
             body.arguments,
             refresh=body.refresh,
             call_id=call_id,
+            overrides=overrides or None,
         )
         scope_or_sid = scope_key
         is_system = True
