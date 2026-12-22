@@ -111,7 +111,7 @@ class KnowledgeSyncService:
         except OSError:
             fail("knowledge_sync_root_unavailable", 503)
 
-    def _claim(self, root, config):
+    def _claim(self, root, config, *, create=True):
         self._root(root)
         claim = canonical(
             {
@@ -122,7 +122,7 @@ class KnowledgeSyncService:
             }
         )
         with directory(root) as fd:
-            if SOURCE_MARKER not in os.listdir(fd):
+            if create and SOURCE_MARKER not in os.listdir(fd):
                 try:
                     write_new(fd, SOURCE_MARKER, claim)
                     sync_directory(fd)
@@ -145,15 +145,7 @@ class KnowledgeSyncService:
             fail("knowledge_sync_root_restricted", 422)
         async with self.lock:
             client, binding = await self._authorized()
-            bases = await client.knowledge_bases()
-            selected_base = next((row for row in bases if row.get("id") == kb_id), None)
-            if selected_base is None:
-                fail("knowledge_sync_kb_denied", 403)
-            if selected_base.get("source_tenant_id") or (
-                selected_base.get("tenant_id") is not None
-                and str(selected_base["tenant_id"]) != str(binding["workspace_id"])
-            ):
-                fail("knowledge_sync_kb_denied", 403)
+            await self._check_base(client, binding, kb_id)
             previous = self.store.config()
             if previous and previous["knowledge_base_id"] != kb_id:
                 fail("knowledge_sync_source_bound", 409)
@@ -169,9 +161,22 @@ class KnowledgeSyncService:
             log.info("knowledge_sync_configured", enabled=enabled)
             return self.status()
 
+    @staticmethod
+    async def _check_base(client, binding, kb_id):
+        bases = await client.knowledge_bases()
+        selected_base = next((row for row in bases if row.get("id") == kb_id), None)
+        if selected_base is None:
+            fail("knowledge_sync_kb_denied", 403)
+        if selected_base.get("source_tenant_id") or (
+            selected_base.get("tenant_id") is not None
+            and str(selected_base["tenant_id"]) != str(binding["workspace_id"])
+        ):
+            fail("knowledge_sync_kb_denied", 403)
+
     def status(self):
         config = self.store.config() or {}
-        rows = self.store.rows(desired=True)
+        # The offline status endpoint cannot recheck the library grant for L0-only rows.
+        rows = [row for row in self.store.rows(desired=True) if row["state"] != "registered"]
         current_rows = self.store.rows(current=True)
         current_ids = {row["path"]: row["document_id"] for row in current_rows}
         items = [
