@@ -1522,6 +1522,8 @@ class ExternalHarnessCoordinator:
                     "仅支持更新外部 Harness 生产单状态", "invalid_execution_mode", 409
                 )
             self._check_claim(row, grant_id)
+            if row.get("pending_submission"):
+                raise WorkflowError("请先重试未完成的提交", "submission_pending", 409)
             if grant_id and row.get("status") not in {"running", "awaiting_review"}:
                 raise WorkflowError("任务已结束或待重新领取", "run_not_claimed", 409)
             if grant_id and status == "dispatched":
@@ -1659,6 +1661,7 @@ class ExternalHarnessCoordinator:
             if row.get("editor") and not editor_write:
                 raise WorkflowError("请通过本期编辑器保存修订", "editor_revision_required", 409)
             self._check_claim(row, grant_id)
+            fingerprint = None
             if submission_id:
                 fingerprint = _sha256_bytes(
                     json.dumps(
@@ -1702,17 +1705,37 @@ class ExternalHarnessCoordinator:
             if not dest.is_relative_to(outputs_dir) or dest.is_symlink():
                 raise WorkflowError("产物保存路径无效", "invalid_artifact_path", 422)
 
-            if append and dest.exists():
-                existing_bytes = dest.read_bytes()
-                combined = existing_bytes + content_bytes
-                if len(combined) > MAX_ARTIFACT_BYTES:
-                    raise WorkflowError("追加后的产物超过 32 MiB 上限", "artifact_too_large", 413)
-                final_bytes = combined
+            pending = row.get("pending_submission")
+            if pending and (
+                pending["id"] != submission_id or pending["fingerprint"] != fingerprint
+            ):
+                raise WorkflowError("请先重试未完成的提交", "submission_pending", 409)
+            current = dest.read_bytes() if dest.exists() and (append or submission_id) else None
+            before = _sha256_bytes(current) if current is not None else None
+            recovered = pending is not None and before == pending["after"]
+            if recovered and current is not None:
+                final_bytes = current
             else:
-                final_bytes = content_bytes
-
-            _atomic_write(dest, final_bytes)
+                if pending and before != pending["before"]:
+                    raise WorkflowError("未完成提交的产物已变化", "submission_diverged", 409)
+                final_bytes = (current or b"") + content_bytes if append else content_bytes
+                if len(final_bytes) > MAX_ARTIFACT_BYTES:
+                    raise WorkflowError("追加后的产物超过 32 MiB 上限", "artifact_too_large", 413)
             digest = _sha256_bytes(final_bytes)
+            if submission_id and not pending:
+                # Persist intent before replacing bytes. A retry can finish either side of the rename.
+                row["pending_submission"] = {
+                    "id": submission_id,
+                    "fingerprint": fingerprint,
+                    "before": before,
+                    "after": digest,
+                }
+                self.catalog._save()
+            if not recovered:
+                _atomic_write(dest, final_bytes)
+            else:
+                log.info("report_submission_recovered", run_id=run_id)
+            row.pop("pending_submission", None)
             canonical_fmt = _canonical_format(ext, format_hint)
             encoded_name = quote(safe_name, safe="")
             artifact_url = (
@@ -1886,6 +1909,8 @@ class ExternalHarnessCoordinator:
                 raise WorkflowError("仅支持审阅外部 Harness 生产单", "invalid_execution_mode", 409)
             workflow_id = row["workflow_id"]
             period_label = row.get("period_label") or ""
+            if row.get("pending_submission"):
+                raise WorkflowError("请先重试未完成的提交", "submission_pending", 409)
 
             if row.get("editor"):
                 if row["updated_at"] != expected_updated_at:
