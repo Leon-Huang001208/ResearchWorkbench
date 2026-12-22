@@ -8,6 +8,8 @@
 import { safeLog } from './core.mjs';
 import { executeDataTool } from './datahub-client.mjs';
 
+export const REPORT_DRAFT_HANDOFF_KEY = 'rwb.reports.logic_draft_handoff.v1';
+
 export const STRATEGY_HUB_VIEWS = Object.freeze([
   { id: 'macro', label: '宏观与配置', href: '#/simulation/macro' },
   { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit' },
@@ -39,6 +41,10 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     industries: null,
     vetoes: null,
     journal: null,
+    alerts: null,
+    alertsLoading: false,
+    pushingAlerts: false,
+    creatingDraft: false,
     factorCategory: '',
     factorAudit: 'passed',
     factorQuery: '',
@@ -69,6 +75,7 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
 
   let generation = 0;
   let overviewSeq = 0;
+  let alertsSeq = 0;
   let factorsSeq = 0;
   let industriesSeq = 0;
   let vetoesSeq = 0;
@@ -113,6 +120,101 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     }
   }
 
+  async function fetchAlerts(ticket) {
+    if (typeof api.pitCockpitAlerts !== 'function') return null;
+    const seq = ++alertsSeq;
+    state.alertsLoading = true;
+    try {
+      const res = await api.pitCockpitAlerts();
+      if (ticket !== generation || seq !== alertsSeq) return null;
+      if (res && typeof res === 'object') {
+        state.alerts = res;
+        return res;
+      }
+      return null;
+    } catch (err) {
+      safeLog('strategy_hub_alerts_failed', { status: err?.code || 'failed' });
+      return null;
+    } finally {
+      if (seq === alertsSeq) {
+        state.alertsLoading = false;
+      }
+    }
+  }
+
+  async function refreshAlerts() {
+    const res = await fetchAlerts(generation);
+    onChange();
+    return res;
+  }
+
+  async function pushAlerts(payload = {}) {
+    if (typeof api.pitCockpitPushAlerts !== 'function') {
+      return {
+        pushed: false,
+        dry_run: Boolean(payload?.dry_run),
+        alert_count: 0,
+        reason: 'api_unavailable',
+        message: '预警推送接口暂不可用',
+      };
+    }
+    state.pushingAlerts = true;
+    onChange();
+    try {
+      return await api.pitCockpitPushAlerts(payload);
+    } catch (err) {
+      safeLog('strategy_hub_push_alerts_failed', { status: err?.code || 'failed' });
+      throw err;
+    } finally {
+      state.pushingAlerts = false;
+      onChange();
+    }
+  }
+
+  async function createReportDraft(options = {}) {
+    if (typeof api.pitCockpitReportDraft !== 'function') return null;
+    state.creatingDraft = true;
+    onChange();
+    try {
+      const body = {
+        profile: options.profile || state.profile || 'aggressive',
+        include_macro: options.include_macro !== false,
+        include_frameworks: options.include_frameworks !== false,
+        include_journal: options.include_journal !== false,
+        ...(options.title ? { title: options.title } : {}),
+        ...(options.etf_backtest_snapshot ? { etf_backtest_snapshot: options.etf_backtest_snapshot } : {}),
+      };
+      const draft = await api.pitCockpitReportDraft(body);
+      const handoffPayload = {
+        ...(draft && typeof draft === 'object' ? draft : {}),
+        source: draft?.source || 'strategy_workbench',
+        created_at: draft?.generated_at || draft?.created_at || new Date().toISOString(),
+      };
+      try {
+        globalThis.localStorage?.setItem(REPORT_DRAFT_HANDOFF_KEY, JSON.stringify(handoffPayload));
+      } catch {
+        // Ignore storage errors silently
+      }
+      try {
+        globalThis.sessionStorage?.removeItem(REPORT_DRAFT_HANDOFF_KEY);
+      } catch {
+        // Ignore storage errors silently
+      }
+      if (typeof onNavigate === 'function') {
+        onNavigate('#/reports');
+      } else if (globalThis.location) {
+        globalThis.location.hash = '#/reports';
+      }
+      return handoffPayload;
+    } catch (err) {
+      safeLog('strategy_hub_report_draft_failed', { status: err?.code || 'failed' });
+      throw err;
+    } finally {
+      state.creatingDraft = false;
+      onChange();
+    }
+  }
+
   async function loadMacro({ refresh = false } = {}) {
     const ticket = ++generation;
     state.loading = true;
@@ -121,6 +223,7 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     onChange();
 
     const needsOverview = refresh || !state.overview || state.overviewProfile !== state.profile;
+    const needsAlerts = refresh || !state.alerts;
     const bindMacro = (args, assign) =>
       safeTool('get_macro_allocation_signals', args, { scope: 'market', refresh }).then((r) => {
         if (ticket === generation && r.ok && r.rows.length) {
@@ -131,6 +234,7 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
 
     await Promise.allSettled([
       needsOverview ? fetchOverview(state.profile, ticket).then(() => { if (ticket === generation) onChange(); }) : Promise.resolve(),
+      needsAlerts ? fetchAlerts(ticket).then(() => { if (ticket === generation) onChange(); }) : Promise.resolve(),
       bindMacro({ view: 'six_cycle' }, (rows) => { state.macroSixCycle = rows; }),
       bindMacro({ view: 'implied_cycle' }, (rows) => { state.macroImpliedCycle = rows; }),
       bindMacro({ view: 'gold_daily', limit: 60 }, (rows) => { state.macroGoldDaily = rows; }),
@@ -221,6 +325,7 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     const [, journal] = await Promise.all([
       needsOverview ? fetchOverview(state.profile, ticket) : Promise.resolve(),
       safePitGet(() => api.pitCockpitJournal?.({}), null, { errorMessage: '持仓与止损账本读取失败' }),
+      fetchAlerts(ticket),
     ]);
 
     if (ticket !== generation) return;
@@ -432,6 +537,11 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
           .catch(() => {}),
       );
     }
+    if (typeof api.pitCockpitAlerts === 'function') {
+      tasks.push(
+        fetchAlerts(generation).catch(() => {}),
+      );
+    }
     await Promise.all(tasks);
   }
 
@@ -516,6 +626,7 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     state.loading = false;
     state.macroLoading = false;
     state.etfLoading = false;
+    state.alertsLoading = false;
   }
 
   return {
@@ -533,6 +644,9 @@ export function createStrategyHubController({ api, onChange = () => {}, onNaviga
     loadEtf,
     runEtfBacktest,
     sendToEtfSim,
+    refreshAlerts,
+    pushAlerts,
+    createReportDraft,
   };
 }
 
@@ -564,6 +678,9 @@ export function createStrategyHubAdapter({
     onSendToEtfSim: (draft) => { hub.sendToEtfSim(draft); },
     onRunEtfBacktest: (payload) => hub.runEtfBacktest(payload),
     onRefreshEtfUniverse: () => { void hub.loadEtf({ refresh: true }); },
+    onRefreshAlerts: () => hub.refreshAlerts(),
+    onPushAlerts: (payload) => hub.pushAlerts(payload),
+    onCreateReportDraft: (options) => hub.createReportDraft(options),
     onOpenAsset,
   });
 
@@ -571,9 +688,11 @@ export function createStrategyHubAdapter({
     return {
       loading: hub.state.loading,
       macroLoading: hub.state.macroLoading,
+      creatingDraft: hub.state.creatingDraft,
       error: hub.state.error,
       profile: hub.state.profile,
       overview: hub.state.overview,
+      alerts: hub.state.alerts,
       macroSixCycle: hub.state.macroSixCycle,
       macroImpliedCycle: hub.state.macroImpliedCycle,
       macroGoldDaily: hub.state.macroGoldDaily,
@@ -587,6 +706,7 @@ export function createStrategyHubAdapter({
       onRefresh: callbacks.onRefresh,
       onOpenAsset: callbacks.onOpenAsset,
       onSendToEtfSim: callbacks.onSendToEtfSim,
+      onCreateReportDraft: callbacks.onCreateReportDraft,
     };
   }
 
@@ -621,10 +741,17 @@ export function createStrategyHubAdapter({
     return {
       loading: hub.state.loading,
       busy: hub.state.busy,
+      alertsLoading: hub.state.alertsLoading,
+      pushingAlerts: hub.state.pushingAlerts,
+      creatingDraft: hub.state.creatingDraft,
       error: hub.state.error,
       overview: hub.state.overview,
       journal: hub.state.journal,
+      alerts: hub.state.alerts,
       onRefresh: callbacks.onRefresh,
+      onRefreshAlerts: callbacks.onRefreshAlerts,
+      onPushAlerts: callbacks.onPushAlerts,
+      onCreateReportDraft: callbacks.onCreateReportDraft,
       onCreateJournal: callbacks.onCreateJournal,
       onUpdateJournal: callbacks.onUpdateJournal,
       onDeleteJournal: callbacks.onDeleteJournal,
@@ -637,14 +764,17 @@ export function createStrategyHubAdapter({
     return {
       loading: hub.state.etfLoading,
       running: hub.state.etfRunning,
+      creatingDraft: hub.state.creatingDraft,
       error: hub.state.etfError,
       universe: hub.state.etfUniverse,
       result: hub.state.etfResult,
       overview: hub.state.overview,
+      alerts: hub.state.alerts,
       macroMultiAsset: hub.state.macroMultiAsset,
       initialDraft: hub.state.etfInitialDraft,
       onRunBacktest: callbacks.onRunEtfBacktest,
       onRefreshUniverse: callbacks.onRefreshEtfUniverse,
+      onCreateReportDraft: callbacks.onCreateReportDraft,
       onOpenAsset: callbacks.onOpenAsset,
     };
   }

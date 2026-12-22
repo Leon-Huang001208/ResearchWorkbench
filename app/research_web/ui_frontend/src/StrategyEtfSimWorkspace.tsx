@@ -18,6 +18,24 @@ import './styles/strategy-workspace.css';
 
 type AnyRow = Record<string, any>;
 
+export type StrategyEtfSimMode = 'static' | 'regime_dynamic';
+
+export interface StrategyEtfRegimeAssets {
+  equity: string;
+  bond: string;
+  gold: string;
+  cash: string;
+}
+
+export interface StrategyRegimeBucketWeights {
+  equity: number;
+  bond: number;
+  gold: number;
+  cash: number;
+}
+
+export type StrategyRegimeWeightsMatrix = Record<string, StrategyRegimeBucketWeights>;
+
 export interface StrategyEtfSimHoldingDraft {
   symbol: string;
   name?: string;
@@ -30,7 +48,11 @@ export interface StrategyEtfSimDraft {
 }
 
 export interface StrategyEtfSimRunPayload {
-  holdings: Array<{ symbol: string; weight_pct: number }>;
+  mode?: StrategyEtfSimMode;
+  holdings?: Array<{ symbol: string; weight_pct: number }>;
+  regime_profile?: 'aggressive' | 'balanced';
+  regime_assets?: StrategyEtfRegimeAssets;
+  regime_weights_override?: StrategyRegimeWeightsMatrix;
   lookback?: string;
   start_date?: string;
   end_date?: string;
@@ -42,14 +64,21 @@ export interface StrategyEtfSimRunPayload {
 export interface StrategyEtfSimWorkspaceProps {
   loading?: boolean;
   running?: boolean;
+  creatingDraft?: boolean;
   error?: string;
   universe?: any | null;
   result?: any | null;
   overview?: any | null;
+  alerts?: any | null;
   macroMultiAsset?: any[];
   initialDraft?: StrategyEtfSimDraft | null;
   onRunBacktest?: (payload: StrategyEtfSimRunPayload) => Promise<any> | void;
   onRefreshUniverse?: () => void;
+  onCreateReportDraft?: (options?: {
+    title?: string;
+    profile?: 'aggressive' | 'balanced';
+    etf_backtest_snapshot?: any;
+  }) => Promise<any> | void;
   onOpenAsset?: (symbol: string) => void;
 }
 
@@ -82,6 +111,90 @@ const DEFAULT_HOLDINGS: StrategyEtfSimHoldingDraft[] = [
   { symbol: '518880.SH', name: '黄金ETF', weight_pct: 19 },
   { symbol: 'CASH_CN', name: '现金(中债1Y)', weight_pct: 9 },
 ];
+
+const CANONICAL_REGIMES = [
+  { key: 'bull_main_wave', label: '主升浪' },
+  { key: 'rebound_rotation', label: '反弹轮动' },
+  { key: 'range_chop', label: '震荡轮动' },
+  { key: 'bubble_overheat', label: '过热泡沫' },
+  { key: 'bear_defensive', label: '熊市防御' },
+] as const;
+
+const REGIME_LABELS: Record<string, string> = {
+  bull_main_wave: '主升浪',
+  rebound_rotation: '反弹轮动',
+  range_chop: '震荡轮动',
+  bubble_overheat: '过热泡沫',
+  bear_defensive: '熊市防御',
+};
+
+const DEFAULT_REGIME_ASSETS: StrategyEtfRegimeAssets = {
+  equity: '510300.SH',
+  bond: '511260.SH',
+  gold: '518880.SH',
+  cash: 'CASH_CN',
+};
+
+const REGIME_BUCKET_OPTIONS: Record<keyof StrategyEtfRegimeAssets, ReadonlyArray<{ value: string; label: string }>> = {
+  equity: [
+    { value: '510300.SH', label: '沪深300ETF (510300.SH)' },
+    { value: '510500.SH', label: '中证500ETF (510500.SH)' },
+    { value: '512100.SH', label: '中证1000ETF (512100.SH)' },
+    { value: '159915.SZ', label: '创业板ETF (159915.SZ)' },
+    { value: '510880.SH', label: '红利ETF (510880.SH)' },
+    { value: '513100.SH', label: '纳指ETF (513100.SH)' },
+    { value: '513180.SH', label: '恒生科技ETF (513180.SH)' },
+  ],
+  bond: [
+    { value: '511260.SH', label: '十年国债ETF (511260.SH)' },
+    { value: '511090.SH', label: '30年国债ETF (511090.SH)' },
+    { value: '511010.SH', label: '国债ETF (511010.SH)' },
+    { value: '511380.SH', label: '可转债ETF (511380.SH)' },
+  ],
+  gold: [
+    { value: '518880.SH', label: '黄金ETF (518880.SH)' },
+    { value: '159934.SZ', label: '易方达黄金ETF (159934.SZ)' },
+    { value: '518800.SH', label: '国泰黄金ETF (518800.SH)' },
+  ],
+  cash: [
+    { value: 'CASH_CN', label: '现金(中债1Y) (CASH_CN)' },
+    { value: '511360.SH', label: '短融ETF (511360.SH)' },
+    { value: '511880.SH', label: '银华日利 (511880.SH)' },
+    { value: '511990.SH', label: '华宝添益 (511990.SH)' },
+  ],
+};
+
+const DEFAULT_REGIME_MATRICES: Record<'aggressive' | 'balanced', StrategyRegimeWeightsMatrix> = {
+  aggressive: {
+    bull_main_wave: { equity: 85, bond: 5, gold: 5, cash: 5 },
+    rebound_rotation: { equity: 70, bond: 12, gold: 10, cash: 8 },
+    range_chop: { equity: 40, bond: 32, gold: 18, cash: 10 },
+    bubble_overheat: { equity: 20, bond: 40, gold: 25, cash: 15 },
+    bear_defensive: { equity: 10, bond: 48, gold: 27, cash: 15 },
+  },
+  balanced: {
+    bull_main_wave: { equity: 65, bond: 18, gold: 10, cash: 7 },
+    rebound_rotation: { equity: 52, bond: 25, gold: 13, cash: 10 },
+    range_chop: { equity: 30, bond: 38, gold: 20, cash: 12 },
+    bubble_overheat: { equity: 15, bond: 45, gold: 25, cash: 15 },
+    bear_defensive: { equity: 5, bond: 50, gold: 28, cash: 17 },
+  },
+};
+
+function cloneMatrix(profile: 'aggressive' | 'balanced'): StrategyRegimeWeightsMatrix {
+  const src = DEFAULT_REGIME_MATRICES[profile];
+  const out: StrategyRegimeWeightsMatrix = {};
+  for (const r of CANONICAL_REGIMES) {
+    out[r.key] = { ...src[r.key] };
+  }
+  return out;
+}
+
+function regimeDisplayLabel(code?: string | null): string {
+  const raw = String(code || '').trim();
+  if (!raw) return '--';
+  return REGIME_LABELS[raw] ? `${REGIME_LABELS[raw]} (${raw})` : raw;
+}
 
 const BENCHMARK_OPTIONS = [
   { value: '000300.SH', label: '沪深300 (000300.SH)' },
@@ -453,6 +566,7 @@ const DualTrackBacktestChart = memo(function DualTrackBacktestChart({
 export function StrategyEtfSimWorkspace({
   loading = false,
   running = false,
+  creatingDraft = false,
   error = '',
   universe = null,
   result = null,
@@ -461,8 +575,16 @@ export function StrategyEtfSimWorkspace({
   initialDraft = null,
   onRunBacktest,
   onRefreshUniverse = NOOP,
+  onCreateReportDraft,
   onOpenAsset,
 }: StrategyEtfSimWorkspaceProps) {
+  const [simMode, setSimMode] = useState<StrategyEtfSimMode>('static');
+  const [regimeProfile, setRegimeProfile] = useState<'aggressive' | 'balanced'>('aggressive');
+  const [regimeAssets, setRegimeAssets] = useState<StrategyEtfRegimeAssets>(DEFAULT_REGIME_ASSETS);
+  const [regimeMatrix, setRegimeMatrix] = useState<StrategyRegimeWeightsMatrix>(() => cloneMatrix('aggressive'));
+  const [isMatrixCustomized, setIsMatrixCustomized] = useState(false);
+  const [draftPending, setDraftPending] = useState(false);
+
   const [planName, setPlanName] = useState('PIT 当前配置模拟');
   const [holdings, setHoldings] = useState<StrategyEtfSimHoldingDraft[]>(DEFAULT_HOLDINGS);
   const [etfSearch, setEtfSearch] = useState('');
@@ -505,6 +627,66 @@ export function StrategyEtfSimWorkspace({
   );
   const weightSumValid = Math.abs(weightSum - 100) <= 0.15;
   const holdingsValid = holdings.length >= 2 && holdings.length <= 8 && holdings.every((h) => Number(h.weight_pct) > 0);
+
+  const matrixRowSums = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const r of CANONICAL_REGIMES) {
+      const row = regimeMatrix[r.key] || DEFAULT_REGIME_MATRICES[regimeProfile][r.key];
+      out[r.key] = Number(
+        ((Number(row.equity) || 0) + (Number(row.bond) || 0) + (Number(row.gold) || 0) + (Number(row.cash) || 0)).toFixed(1),
+      );
+    }
+    return out;
+  }, [regimeMatrix, regimeProfile]);
+
+  const matrixAllValid = useMemo(
+    () => CANONICAL_REGIMES.every((r) => Math.abs((matrixRowSums[r.key] ?? 0) - 100) <= 0.1),
+    [matrixRowSums],
+  );
+
+  const handleRegimeProfileChange = (next: 'aggressive' | 'balanced') => {
+    setRegimeProfile(next);
+    setRegimeMatrix(cloneMatrix(next));
+    setIsMatrixCustomized(false);
+    setLocalError('');
+  };
+
+  const handleMatrixCellChange = (
+    regimeKey: string,
+    bucket: keyof StrategyRegimeBucketWeights,
+    rawVal: string,
+  ) => {
+    const parsed = rawVal === '' ? 0 : Math.max(0, Math.min(100, Number(rawVal)));
+    setRegimeMatrix((prev) => ({
+      ...prev,
+      [regimeKey]: {
+        ...(prev[regimeKey] || DEFAULT_REGIME_MATRICES[regimeProfile][regimeKey]),
+        [bucket]: Number.isFinite(parsed) ? parsed : 0,
+      },
+    }));
+    setIsMatrixCustomized(true);
+  };
+
+  const handleResetMatrix = () => {
+    setRegimeMatrix(cloneMatrix(regimeProfile));
+    setIsMatrixCustomized(false);
+    setLocalError('');
+  };
+
+  const handleCreateWeeklyDraft = async () => {
+    if (!onCreateReportDraft || !result?.available) return;
+    setDraftPending(true);
+    try {
+      await onCreateReportDraft({
+        profile: simMode === 'regime_dynamic' ? regimeProfile : (overview?.profile === 'balanced' ? 'balanced' : 'aggressive'),
+        etf_backtest_snapshot: result,
+      });
+    } catch (err: any) {
+      notifyToast(String(err?.message || '生成周报草稿失败'), { tone: 'error' });
+    } finally {
+      setDraftPending(false);
+    }
+  };
 
   const searchCandidates = useMemo(() => {
     const existing = new Set(holdings.map((h) => h.symbol.toUpperCase()));
@@ -608,21 +790,41 @@ export function StrategyEtfSimWorkspace({
 
   const handleRun = async () => {
     setLocalError('');
-    if (!holdingsValid) {
-      setLocalError('请保持 2–8 只标的且每只权重 > 0%。');
-      return;
-    }
-    if (!weightSumValid) {
-      setLocalError(`当前权重合计 ${weightSum.toFixed(1)}%，请点击「归一化至100%」后再运行回测。`);
-      return;
-    }
     const fee = Math.max(0, Math.min(100, toNum(feeBps) ?? 5));
-    const payload: StrategyEtfSimRunPayload = {
-      holdings: holdings.map((h) => ({ symbol: h.symbol, weight_pct: Number(h.weight_pct) })),
-      rebalance_freq: rebalanceFreq,
-      benchmark,
-      fee_bps: fee,
-    };
+    let payload: StrategyEtfSimRunPayload;
+
+    if (simMode === 'regime_dynamic') {
+      if (!matrixAllValid) {
+        setLocalError('五态土壤权重矩阵中存在行合计不等于 100% 的状态，请修正后再运行动态回测。');
+        return;
+      }
+      payload = {
+        mode: 'regime_dynamic',
+        regime_profile: regimeProfile,
+        regime_assets: { ...regimeAssets },
+        ...(isMatrixCustomized ? { regime_weights_override: regimeMatrix } : {}),
+        rebalance_freq: rebalanceFreq,
+        benchmark,
+        fee_bps: fee,
+      };
+    } else {
+      if (!holdingsValid) {
+        setLocalError('请保持 2–8 只标的且每只权重 > 0%。');
+        return;
+      }
+      if (!weightSumValid) {
+        setLocalError(`当前权重合计 ${weightSum.toFixed(1)}%，请点击「归一化至100%」后再运行回测。`);
+        return;
+      }
+      payload = {
+        mode: 'static',
+        holdings: holdings.map((h) => ({ symbol: h.symbol, weight_pct: Number(h.weight_pct) })),
+        rebalance_freq: rebalanceFreq,
+        benchmark,
+        fee_bps: fee,
+      };
+    }
+
     if (lookback === 'CUSTOM') {
       if (customStart && customEnd && customStart >= customEnd) {
         setLocalError('自定义回测起始日期必须早于截止日期。');
@@ -684,10 +886,57 @@ export function StrategyEtfSimWorkspace({
 
   const lakeUnavailable = Boolean(universe && universe.available === false);
   const metrics = result?.metrics || null;
+  const regimeSummary = result?.regime_summary || null;
+  const staticComparison = regimeSummary?.static_comparison || null;
   const dataWarnings: string[] = Array.isArray(result?.data_warnings) ? result.data_warnings : [];
   const activeResultBenchmark = result?.benchmark || benchmark;
   const benchmarkLabel =
     BENCHMARK_OPTIONS.find((b) => b.value === activeResultBenchmark)?.label || activeResultBenchmark;
+
+  const regimeBreakdownCols: DataTableColumn[] = [
+    { key: 'regime', label: '土壤状态', align: 'left' },
+    { key: 'days', label: '持续交易日', align: 'right' },
+    { key: 'share', label: '时间占比', align: 'right' },
+    { key: 'cumRet', label: '状态内累计收益', align: 'right' },
+  ];
+
+  const regimeBreakdownRows: DataTableRow[] = (
+    Array.isArray(regimeSummary?.regime_breakdown) ? regimeSummary.regime_breakdown : []
+  ).map((item: AnyRow, idx: number) => ({
+    id: String(item.regime || idx),
+    cells: {
+      regime: (
+        <span>
+          <strong>{item.label || REGIME_LABELS[item.regime] || item.regime || '--'}</strong>{' '}
+          <span className="rwb-strat-muted rwb-strat-num">{item.regime || ''}</span>
+        </span>
+      ),
+      days: <span className="rwb-strat-num">{item.days ?? '--'}</span>,
+      share: <span className="rwb-strat-num">{fmtPct(item.share_pct, 1, false)}</span>,
+      cumRet: <span className={pctToneClass(item.cumulative_return_pct)}>{fmtPct(item.cumulative_return_pct)}</span>,
+    },
+  }));
+
+  const regimeSwitchCols: DataTableColumn[] = [
+    { key: 'date', label: '切换日期', align: 'left' },
+    { key: 'transition', label: '土壤切换路径', align: 'left' },
+  ];
+
+  const regimeSwitchRows: DataTableRow[] = (
+    Array.isArray(regimeSummary?.switches) ? regimeSummary.switches : []
+  ).map((sw: AnyRow, idx: number) => ({
+    id: `${sw.date || 'sw'}-${idx}`,
+    cells: {
+      date: <strong className="rwb-strat-num">{sw.date || '--'}</strong>,
+      transition: (
+        <span className="rwb-strat-pill-row">
+          <Badge tone="neutral" size="sm">{regimeDisplayLabel(sw.from_regime)}</Badge>
+          <span className="rwb-strat-muted" aria-hidden="true">→</span>
+          <Badge tone="info" size="sm">{regimeDisplayLabel(sw.to_regime)}</Badge>
+        </span>
+      ),
+    },
+  }));
 
   /* ── Result Tables ── */
   const annualCols: DataTableColumn[] = [
@@ -865,6 +1114,33 @@ export function StrategyEtfSimWorkspace({
           </div>
         </div>
         <div className="rwb-strat-header-actions">
+          <SegmentedControl
+            label="回测模式"
+            hideLegend
+            size="sm"
+            value={simMode}
+            options={[
+              { value: 'static', label: '固定权重再平衡' },
+              { value: 'regime_dynamic', label: 'PIT 土壤动态择时' },
+            ]}
+            onChange={(next) => {
+              setSimMode(next as StrategyEtfSimMode);
+              setLocalError('');
+            }}
+          />
+          {result?.available && onCreateReportDraft ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              pending={draftPending || creatingDraft}
+              disabled={draftPending || creatingDraft}
+              data-etf-report-draft=""
+              onClick={() => { void handleCreateWeeklyDraft(); }}
+            >
+              <ShellIcon name="document" />
+              <span>送入报告起草周报 →</span>
+            </Button>
+          ) : null}
           <RefreshButton label="刷新标的池" loading={loading} onClick={() => onRefreshUniverse()} />
         </div>
       </header>
@@ -887,28 +1163,257 @@ export function StrategyEtfSimWorkspace({
         </StateView>
       ) : (
         <>
-          {/* Quick Presets & Holdings Builder */}
-          <GlassCard
-            title="1. 组合权重配置器"
-            subtitle="支持 2–8 只 ETF / 虚拟现金(中债1Y)，严格内连接对齐历史区间，绝不前向填充伪造收益"
-            actions={
-              <div className="rwb-strat-toolbar-group">
-                <Button size="sm" variant="ghost" onClick={handleEqualize}>
-                  等权
+          {/* Quick Presets & Holdings Builder (Static vs Regime Dynamic) */}
+          {simMode === 'regime_dynamic' ? (
+            <GlassCard
+              title="1. PIT 土壤动态择时配置器"
+              subtitle="严格因果（t 日使用 t-1 日土壤状态，零未来函数），四类资产按五态矩阵动态切换并扣除真实换手费率"
+              actions={
+                <div className="rwb-strat-toolbar-group">
+                  <SegmentedControl
+                    label="动态配置档位"
+                    hideLegend
+                    size="sm"
+                    value={regimeProfile}
+                    options={[
+                      { value: 'aggressive', label: '进攻配置' },
+                      { value: 'balanced', label: '均衡配置' },
+                    ]}
+                    onChange={(next) => handleRegimeProfileChange(next as 'aggressive' | 'balanced')}
+                  />
+                  <Badge tone={matrixAllValid ? 'success' : 'warning'} size="sm">
+                    {matrixAllValid ? '矩阵校验 100%' : '存在行合计 ≠ 100%'}
+                  </Badge>
+                </div>
+              }
+            >
+              {/* 4-Bucket ETF Selector */}
+              <div className="rwb-strat-preset-bar" role="group" aria-label="现金桶切换">
+                <span className="rwb-strat-muted" style={{ fontSize: 'var(--text-xs)' }}>现金桶快捷切换：</span>
+                <Button
+                  size="sm"
+                  variant={regimeAssets.cash === 'CASH_CN' ? 'primary' : 'secondary'}
+                  onClick={() => setRegimeAssets((prev) => ({ ...prev, cash: 'CASH_CN' }))}
+                >
+                  含现金1Y
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  onClick={() => setHoldings((prev) => normalizeWeightsTo100(prev))}
+                  variant={regimeAssets.cash !== 'CASH_CN' ? 'primary' : 'secondary'}
+                  onClick={() => setRegimeAssets((prev) => ({ ...prev, cash: '511360.SH' }))}
                 >
-                  归一化至100%
+                  纯场内ETF
                 </Button>
-                <Badge tone={weightSumValid ? 'success' : 'warning'} size="sm">
-                  权重和 <span className="rwb-strat-num">{weightSum.toFixed(1)}%</span>
-                </Badge>
               </div>
-            }
-          >
+
+              <div className="rwb-strat-regime-assets" data-regime-assets-picker="">
+                {(
+                  [
+                    ['equity', '权益桶 (equity)'],
+                    ['bond', '国债桶 (bond)'],
+                    ['gold', '黄金桶 (gold)'],
+                    ['cash', '现金桶 (cash)'],
+                  ] as const
+                ).map(([bucketKey, label]) => (
+                  <Field key={bucketKey} label={label}>
+                    {(attrs) => (
+                      <Select
+                        {...attrs}
+                        aria-label={label}
+                        value={regimeAssets[bucketKey]}
+                        onChange={(e) =>
+                          setRegimeAssets((prev) => ({ ...prev, [bucketKey]: e.target.value }))
+                        }
+                      >
+                        {REGIME_BUCKET_OPTIONS[bucketKey].map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                ))}
+              </div>
+
+              {/* Collapsible 5-State Regime Weight Matrix Editor */}
+              <details className="rwb-strat-details" data-regime-matrix-editor="">
+                <summary>
+                  <span>五态土壤权重矩阵编辑（5 状态 × 4 资产）</span>
+                  <span className="rwb-strat-pill-row">
+                    {isMatrixCustomized ? <Badge tone="info" size="sm">已自定义</Badge> : null}
+                    <Badge tone={matrixAllValid ? 'success' : 'warning'} size="sm">
+                      {matrixAllValid ? '全行 = 100%' : '请调整至 100%'}
+                    </Badge>
+                  </span>
+                </summary>
+                <div className="rwb-strat-details-body">
+                  <div className="rwb-strat-hint-row">
+                    <span>每行代表该土壤状态下的目标仓位（%），须精确合计为 100%。</span>
+                    <Button size="sm" variant="ghost" data-regime-matrix-reset="" onClick={handleResetMatrix}>
+                      恢复默认矩阵
+                    </Button>
+                  </div>
+                  <div className="rwb-strat-matrix-scroll">
+                    <table className="rwb-strat-matrix-table" aria-label="五态土壤权重矩阵">
+                      <thead>
+                        <tr>
+                          <th>土壤状态</th>
+                          <th>权益 %</th>
+                          <th>国债 %</th>
+                          <th>黄金 %</th>
+                          <th>现金 %</th>
+                          <th>行合计</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {CANONICAL_REGIMES.map((reg) => {
+                          const row = regimeMatrix[reg.key] || DEFAULT_REGIME_MATRICES[regimeProfile][reg.key];
+                          const sum = matrixRowSums[reg.key] ?? 0;
+                          const rowOk = Math.abs(sum - 100) <= 0.1;
+                          return (
+                            <tr key={reg.key}>
+                              <td>
+                                <strong>{reg.label}</strong>
+                                <div className="rwb-strat-muted rwb-strat-num" style={{ fontSize: 'var(--text-2xs)' }}>
+                                  {reg.key}
+                                </div>
+                              </td>
+                              {(['equity', 'bond', 'gold', 'cash'] as const).map((bucket) => (
+                                <td key={bucket}>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="1"
+                                    aria-label={`${reg.label} ${bucket} 权重`}
+                                    className="rwb-strat-input rwb-strat-matrix-input rwb-strat-num"
+                                    value={row[bucket]}
+                                    onChange={(e) => handleMatrixCellChange(reg.key, bucket, e.target.value)}
+                                  />
+                                </td>
+                              ))}
+                              <td className="rwb-strat-num">
+                                <Badge tone={rowOk ? 'success' : 'danger'} size="sm">
+                                  {sum.toFixed(1)}%
+                                </Badge>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </details>
+
+              {/* Parameters & Run Bar */}
+              <div className="rwb-strat-params-bar">
+                <div className="rwb-strat-toolbar-group">
+                  <SegmentedControl
+                    label="回测时间窗口"
+                    hideLegend
+                    size="sm"
+                    value={lookback}
+                    options={[
+                      { value: '1Y', label: '1Y' },
+                      { value: '3Y', label: '3Y' },
+                      { value: '5Y', label: '5Y' },
+                      { value: 'MAX', label: '全样本' },
+                      { value: 'CUSTOM', label: '自定义' },
+                    ]}
+                    onChange={(next) => setLookback(next as '1Y' | '3Y' | '5Y' | 'MAX' | 'CUSTOM')}
+                  />
+                  {lookback === 'CUSTOM' ? (
+                    <>
+                      <input
+                        type="date"
+                        aria-label="起始日期"
+                        className="rwb-strat-input rwb-strat-date-input"
+                        value={customStart}
+                        onChange={(e) => setCustomStart(e.target.value)}
+                      />
+                      <span className="rwb-strat-muted">~</span>
+                      <input
+                        type="date"
+                        aria-label="截止日期"
+                        className="rwb-strat-input rwb-strat-date-input"
+                        value={customEnd}
+                        onChange={(e) => setCustomEnd(e.target.value)}
+                      />
+                    </>
+                  ) : null}
+                </div>
+
+                <div className="rwb-strat-toolbar-group">
+                  <Select
+                    aria-label="定期再平衡频率"
+                    value={rebalanceFreq}
+                    onChange={(e) => setRebalanceFreq(e.target.value as 'monthly' | 'quarterly' | 'none')}
+                  >
+                    <option value="monthly">月度再平衡</option>
+                    <option value="quarterly">季度再平衡</option>
+                    <option value="none">仅土壤切换调仓</option>
+                  </Select>
+                  <Select
+                    aria-label="对比基准"
+                    value={benchmark}
+                    onChange={(e) => setBenchmark(e.target.value)}
+                  >
+                    {BENCHMARK_OPTIONS.map((b) => (
+                      <option key={b.value} value={b.value}>{b.label}</option>
+                    ))}
+                  </Select>
+                  <Field label="交易费率 (bps)" className="rwb-strat-fee-field">
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        className="rwb-strat-input rwb-strat-num"
+                        value={feeBps}
+                        onChange={(e) => setFeeBps(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    pending={running}
+                    disabled={running || !matrixAllValid}
+                    data-etf-sim-run=""
+                    onClick={() => { void handleRun(); }}
+                  >
+                    <ShellIcon name="play" />
+                    <span>{running ? '回测中…' : '运行动态择时回测'}</span>
+                  </Button>
+                </div>
+              </div>
+            </GlassCard>
+          ) : (
+            <GlassCard
+              title="1. 组合权重配置器"
+              subtitle="支持 2–8 只 ETF / 虚拟现金(中债1Y)，严格内连接对齐历史区间，绝不前向填充伪造收益"
+              actions={
+                <div className="rwb-strat-toolbar-group">
+                  <Button size="sm" variant="ghost" onClick={handleEqualize}>
+                    等权
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setHoldings((prev) => normalizeWeightsTo100(prev))}
+                  >
+                    归一化至100%
+                  </Button>
+                  <Badge tone={weightSumValid ? 'success' : 'warning'} size="sm">
+                    权重和 <span className="rwb-strat-num">{weightSum.toFixed(1)}%</span>
+                  </Badge>
+                </div>
+              }
+            >
             {/* Quick Preset Bar */}
             <div className="rwb-strat-preset-bar" role="group" aria-label="快捷配置模板">
               <span className="rwb-strat-muted" style={{ fontSize: 'var(--text-xs)' }}>快捷模板：</span>
@@ -1152,7 +1657,8 @@ export function StrategyEtfSimWorkspace({
                 </Button>
               </div>
             </div>
-          </GlassCard>
+            </GlassCard>
+          )}
 
           {/* Results View */}
           {running && !result ? (
@@ -1268,6 +1774,97 @@ export function StrategyEtfSimWorkspace({
                   </span>
                 </div>
               </div>
+
+              {/* Dynamic vs Static Regime Summary (when mode === 'regime_dynamic') */}
+              {regimeSummary ? (
+                <section className="rwb-strat-tier" aria-label="土壤动态择时对比与状态拆解">
+                  {staticComparison ? (
+                    <div className="rwb-strat-compare-strip" data-regime-comparison-strip="">
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">动态 vs 静态年化 CAGR</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <span className={pctToneClass(metrics.cagr_pct)}>{fmtPct(metrics.cagr_pct)}</span>
+                          <span className="rwb-strat-muted">vs</span>
+                          <span>{fmtPct(staticComparison.cagr_pct)}</span>
+                        </span>
+                        <span className="rwb-strat-summary-sub rwb-strat-num">
+                          超额 CAGR{' '}
+                          <strong className={pctToneClass(staticComparison.excess_cagr_pct)}>
+                            {fmtPct(staticComparison.excess_cagr_pct)}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">动态 vs 静态夏普比率</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <span>{fmtNum(metrics.sharpe, 2)}</span>
+                          <span className="rwb-strat-muted">vs</span>
+                          <span>{fmtNum(staticComparison.sharpe, 2)}</span>
+                        </span>
+                        <span className="rwb-strat-summary-sub">
+                          静态基线：{staticComparison.label || '静态配置'}
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">动态 vs 静态最大回撤</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <span className="rwb-strat-danger">{fmtPct(metrics.max_drawdown_pct, 2, false)}</span>
+                          <span className="rwb-strat-muted">vs</span>
+                          <span>{fmtPct(staticComparison.max_drawdown_pct, 2, false)}</span>
+                        </span>
+                        <span className="rwb-strat-summary-sub rwb-strat-num">
+                          回撤改善{' '}
+                          <strong className={pctToneClass(staticComparison.max_dd_improvement_pct)}>
+                            {fmtPct(staticComparison.max_dd_improvement_pct)}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="rwb-strat-summary-cell">
+                        <span className="rwb-strat-summary-label">土壤切换次数 / 档位</span>
+                        <span className="rwb-strat-summary-value rwb-strat-num">
+                          <span>{regimeSummary.switch_count ?? 0} 次</span>
+                          <Badge tone="neutral" size="sm">
+                            {regimeSummary.profile === 'balanced' ? '均衡配置' : '进攻配置'}
+                          </Badge>
+                        </span>
+                        <span className="rwb-strat-summary-sub">严格 T-1 滞后因果切换</span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <GlassCard
+                    title="2A. 五态土壤分状态归因表"
+                    subtitle="统计各 PIT 土壤状态下的持续天数、占比与区间累计收益"
+                    data-regime-breakdown=""
+                  >
+                    <DataTable
+                      ariaLabel="五态土壤分状态归因表"
+                      columns={regimeBreakdownCols}
+                      rows={regimeBreakdownRows}
+                      dense
+                      emptyTitle="暂无土壤状态拆解数据"
+                    />
+                  </GlassCard>
+
+                  <details className="rwb-strat-details" data-regime-switches="">
+                    <summary>
+                      <span>土壤择时切换时间线（共 {regimeSummary.switch_count ?? regimeSwitchRows.length} 次）</span>
+                      <span className="rwb-strat-muted" style={{ fontSize: 'var(--text-xs)' }}>
+                        展示最近 {regimeSwitchRows.length} 次切换
+                      </span>
+                    </summary>
+                    <div className="rwb-strat-details-body">
+                      <DataTable
+                        ariaLabel="土壤择时切换时间线表"
+                        columns={regimeSwitchCols}
+                        rows={regimeSwitchRows}
+                        dense
+                        emptyTitle="回测区间内未发生土壤状态切换"
+                      />
+                    </div>
+                  </details>
+                </section>
+              ) : null}
 
               {/* Dual-Track Chart */}
               <GlassCard title="2. 组合净值与动态回撤曲线" subtitle={`对比基准：${benchmarkLabel}`}>
