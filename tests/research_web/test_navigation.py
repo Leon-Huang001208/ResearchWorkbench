@@ -292,3 +292,19 @@ def test_cycle_does_not_hide_other_files(workspace):
         source_session_id=middle, source_file_id=ref["id"]
     )
     assert workspace.detail("default")["files"] == [item]
+
+
+def test_moved_origin_blocks_reference_chain(workspace):
+    store = workspace.store
+    origin, middle, target = [
+        store.create("claw", title)["id"] for title in ("来源", "中转", "目标")
+    ]
+    (store.directory(origin) / "outputs" / "sample.md").write_bytes(b"sample")
+    item = workspace.detail("default")["files"][0]
+    ref = workspace.reference(middle, origin, item["id"], item["sha256"])
+    workspace.move(origin, workspace.create("其他项目")["id"])
+    assert not workspace.detail("default")["files"]
+    with pytest.raises(StoreError) as error:
+        workspace.reference(target, middle, ref["id"], item["sha256"])
+    assert error.value.code == "reference_unavailable"
+    assert not store.files(target)

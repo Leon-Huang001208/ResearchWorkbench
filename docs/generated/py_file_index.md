@@ -3157,6 +3157,34 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_roe.py`
+
+Module docstring:
+> Run the existing consolidated parent-profit TTM definition on pinned filings.
+
+Imports:
+- `collections.abc`
+- `core`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `hashlib`
+- `json`
+- `pathlib`
+- `zoneinfo`
+
+Classes:
+- `FilingAmount`
+- `RollingROE`
+  - methods: replay
+
+Functions:
+- `_utc`
+- `trace_roe`
+  - Accept only the exact window of authorized, previously selected consolidated revisions.
+
+
 ## `app/research_web/analytics_scores.py`
 
 Module docstring:
@@ -3783,6 +3811,31 @@ Classes:
   - methods: __init__, _session, list, _get, _no_external_permissions, prepare, _confirmation_receipt, confirm, _enable, prepare_update, confirm_update, dismiss
 
 
+## `app/research_web/automation/events.py`
+
+Module docstring:
+> Account-local event journal. Consumers execute in their owning modules.
+
+Imports:
+- `copy`
+- `core.observability`
+- `hashlib`
+- `itertools`
+- `json`
+- `models`
+- `pydantic`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `BusinessEvent`
+  - methods: validate_links
+- `RetrySubscription`
+- `EventJournal`
+  - methods: __init__, _get, _save, publish, list, transition
+
+
 ## `app/research_web/automation/models.py`
 
 Module docstring:
@@ -3827,6 +3880,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `events`
 - `fastapi`
 - `models`
 - `service`
@@ -3842,6 +3896,10 @@ Functions:
 - `create_automation`
 - `preview_report_schedule_migrations`
 - `apply_report_schedule_migrations`
+- `automation_events`
+  - 按登记倒序返回 items 和 total。默认每页 30 条，最多 100 条。
+- `retry_subscription`
+  - 须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
 - `automation`
 - `update_automation`
 - `delete_automation`
@@ -4602,13 +4660,14 @@ Imports:
 - `mimetypes`
 - `os`
 - `pathlib`
+- `re`
 - `store`
 - `time`
 - `uuid`
 
 Classes:
 - `ClawProjects`
-  - methods: __init__, _projects, get, members, list, _save_projects, _name, create, update, move, detail, reference
+  - methods: __init__, _projects, get, _visible, _check_reference, members, list, _save_projects, _name, create, update, move, detail, reference
 
 
 ## `app/research_web/claw_routes.py`
@@ -12332,7 +12391,7 @@ Classes:
   - methods: public
 - `HarnessTokenStore`
   - Durable per-user Bearer PAT store inside the existing accounts.sqlite3 database.
-  - methods: __init__, create_token, list_tokens, active_token_counts, revoke_token, revoke_all_tokens, verify_token, record_token_used, connectivity_summary
+  - methods: __init__, create_token, list_tokens, active_token_counts, revoke_token, revoke_all_tokens, verify_token, require_project_grant, record_token_used, connectivity_summary
 - `HarnessDataHubBackend`
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`

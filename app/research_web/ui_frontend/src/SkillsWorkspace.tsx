@@ -18,6 +18,7 @@ import {
   type Tone,
 } from './components';
 import { ShellIcon } from './icons';
+import { AutomationEvents } from './AutomationEvents';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { sanitizeHref } from './workspace-utils';
 import type {
@@ -2893,6 +2894,8 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
       >
         由 Hot 的 PostgreSQL 队列管理计划与运行，保存后另行启用。
       </StatusBanner>
+
+      <AutomationEvents />
 
       {props.automationFormOpen ? (
         <GlassCard

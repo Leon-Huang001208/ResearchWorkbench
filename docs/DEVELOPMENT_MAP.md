@@ -1,5 +1,10 @@
 # Research Workbench Development Map
 
+## 项目访问复核与滚动 ROE 回放（2026-12-23）
+
+- `app/research_web/claw_projects.py` 检查成员与引用链，`mcp_facade/harness.py` 复查个人委托令牌，`service.py` 的 `capability_readiness` 检查绑定技能。对应回归见 `tests/research_web/` 中的 `test_navigation.py`、`test_mcp_facade_harness.py`、`test_capabilities_admission.py`。
+- `app/research_web/analytics_roe.py` 提供 `trace_roe` 与 `RollingROE.replay`，合并口径、时点、单位和回放一致性见 `tests/research_web/test_analytics_roe.py`。
+
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
 - 后端与回填：`app/research_web/pit_cockpit_routes.py` Phase 1A 扩展 `/overview`/`/industries`/`/journal` 并新增 `/patterns`/`/vetoes`/`/veto-check`；Phase 2 新增 `GET /etf-universe` 与 `POST /etf-backtest`；Phase 3 扩展 `POST /etf-backtest` 支持 `mode="regime_dynamic"` 严格 T-1 零前视动态择时与 `/etf-universe` `adj_qfq` 检测，新增 `GET /alerts`、`POST /alerts/push`（`X-Research-User-Action: ?1` + 既有交付渠道传输）及 `POST /handoff/report-draft`（HTTP 201）；新增纯标准库 `scripts/backfill_qdii_etf_adjustments.py` 与 `tests/unit/test_backfill_qdii_etf_adjustments.py` 完成 WorkDisk PIT 湖 QDII ETF（`513100.SH`/`513500.SH`/`159941.SZ`）2022 拆股复权因子回填；核心回归位于 `tests/research_web/test_strategy_workspace_v2.py` 与 `test_v3_pit_cockpit_ui.py`。
