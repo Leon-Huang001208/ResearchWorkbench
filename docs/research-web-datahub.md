@@ -1,5 +1,15 @@
 # Research Web DataHub
 
+## 注册发现与按连接验证
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用现有业务工具、来源绑定和进程内取数证据，在目录与详情按实际连接区分能力状态。探测按配置摘要隔离，不新增存储、路由或授权入口。","diagrams":[]} -->
+
+通过 `/api/research/data/catalog` 的 `business_domains` 和能力的 `canonical_tools` 发现已有工具。目录及来源、能力详情的 `bindings[].verification` 使用同一套定义。`registered` 表示存在绑定，`eligible` 要求已经实现、允许且来源可调用，`available` 还要求至少一条当前连接有该能力的有效成功记录。查询仍经原业务工具、授权和 Broker，未验证不阻止首次合法调用。`summary.callable_sources` 不能当作已验证来源数量。
+
+`connections` 列出 `connection_ref`、`status` 和 `available`。单连接使用 `default`，多账号用来源和配置项 ID 的摘要作关联标识，不返回账号名。知丘按实际命中账号归属。缺少可信匹配的池级结果只留在 `execution_evidence`（引用为空），不推断首个账号成功。状态区分 `unconfigured`、`unverified`、`success`、`empty`、`partial`、`failed`。来源级探测、目录和缓存均不能验证具体能力。改配使整个来源旧证据失效，探测幂等键也按配置隔离。授权复核失败或最长 300 秒过期后须重新取数。
+
+验证只表明该能力近期有成功样本，不保证全部数据集、市场、历史覆盖或时点真实性。历史日线多口径、北交所缺口及分段来源仍须分别核对。
+
 `get_financial_news` 显式指定 `source="cnstock"` 时，通过 `search_news` 只读查询 Market Pulse 的 `/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3`。原来只查新闻或快讯的调用改用 `content_type="news"` 或 `content_type="flash"`。默认 `all` 在同一次查询中合并排序后截取，逐行返回 `content_type` 和原频道。数据库缺失时目录显示依赖不可用。默认选源不包含归档。查询只匹配标题和正文，快讯覆盖快讯、快讯·公司、盯盘。采集状态见 `provider_metadata`，停更时保留历史快照并提示风险。非主租户需由本人运行的 RWB 模式桥接端提供归档，客户端校验快照的来源及各行来源。独立版桥接端未接入该归档。
 
 `get_commodity_spot` 支持按品种自动选源：国际贵金属与大宗商品基准（`XAUUSD`/`XAGUSD`/`WTI`/`BRENT`/`LMECU`/`COMEXGC`/`COMEXSI`/`COMEXHG`）默认走免密钥 `ext_global_commodity`（新浪全球商品日 K + 最新报价合并，周末凌晨盘后镜像报价自动去重），其中 `XAUUSD` 允许回退至已授权华源 MySQL `goldtiming.gold` 或显式 `source=mysql`；国内上金所现货（`AU9999`/`AUTD`/`SHAU`/`PT9995`/`IAU9999`）走 `ext_gjresearch`（`gjresearch_derivatives.py` 显式字段与索引过滤）。`get_futures_kline` 与 `get_bond_market_data`/`get_bond_basicinfo` 同步改用国金显式字段与索引条件（股指期货使用 `INDEX_CODE`，期货主连映射 `shfAU`/`cfeIF`/`cfeTL` 等，可转债使用小写 `sh`/`sz` 前缀并在 `market_bars(asset_type=bond)` 优先 `ext_gjresearch`）。`get_commodity_fundamentals` 默认切至免密钥 FRED CSV（`dataset=fred_commodity`），保留显式 `worldbank_pink_sheet` 与 `cftc_disaggregated` 并如实透传上游错误码。

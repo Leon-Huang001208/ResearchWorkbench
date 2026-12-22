@@ -112,6 +112,11 @@ def build_connection_center(catalog: dict, connections) -> dict:
             actions.insert(0, "configure")
             if status.get("configured") or connections._path(canonical).exists():
                 actions.append("delete")
+        verification = [
+            binding["verification"]
+            for binding in catalog.get("bindings", [])
+            if binding["source_id"] == source_id and "verification" in binding
+        ]
         sources.append(
             {
                 "id": source_id,
@@ -124,10 +129,14 @@ def build_connection_center(catalog: dict, connections) -> dict:
                 "secret_configured": bool(status.get("secret_configured", False)),
                 "probe_status": readiness["health"],
                 "execution_evidence": descriptor.get("execution_evidence", []),
-                "execution_verified": readiness["callable"]
-                and any(
-                    item.get("status") == "success"
-                    for item in descriptor.get("execution_evidence", [])
+                "execution_verified": (
+                    any(item["available"] for item in verification)
+                    if verification
+                    else readiness["callable"]
+                    and any(
+                        item.get("status") == "success"
+                        for item in descriptor.get("execution_evidence", [])
+                    )
                 ),
                 "execution_scope": "listed_capabilities_only",
                 "integration_completed": readiness["integration_completed"],
