@@ -7,6 +7,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/macro' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
+  { page: 'topics', glyph: 'layers', title: '专题', href: '#/topics' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
 
@@ -64,4 +65,9 @@ export const simulationTabs = [
   ['cockpit', '框架与轮动', '#/simulation/cockpit'],
   ['journal', '持仓与风控', '#/simulation/journal'],
   ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+  ['methods', '方法论', '#/simulation/methods'],
+];
+
+export const topicsTabs = [
+  ['embeds', '研究看板', '#/topics'],
 ];

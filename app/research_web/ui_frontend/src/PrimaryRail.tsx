@@ -102,6 +102,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit', icon: 'shield' },
       { id: 'journal', label: '持仓与风控', href: '#/simulation/journal', icon: 'listChecks' },
       { id: 'etf', label: 'ETF 组合模拟', href: '#/simulation/etf', icon: 'pieChart' },
+      { id: 'methods', label: '方法论', href: '#/simulation/methods', icon: 'book' },
     ],
   },
   {
@@ -114,6 +115,15 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'workflows', label: '固定报告', href: '#/reports?view=workflows', icon: 'clock' },
       { id: 'library', label: '报告库', href: '#/reports?view=library', icon: 'folder' },
       { id: 'templates', label: '模板库', href: '#/reports?view=templates', icon: 'layers' },
+    ],
+  },
+  {
+    page: 'topics',
+    title: '专题',
+    href: '#/topics',
+    icon: 'navTopics',
+    items: [
+      { id: 'embeds', label: '研究看板', href: '#/topics', icon: 'layers' },
     ],
   },
   {

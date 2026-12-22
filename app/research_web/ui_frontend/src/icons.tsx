@@ -48,6 +48,13 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M8.5 12.25h7M8.5 15.75h4.75" />
     </>
   ),
+  navTopics: (
+    <>
+      <polygon points="12 3.5 20.5 8 12 12.5 3.5 8 12 3.5" fill="currentColor" fillOpacity="0.16" />
+      <path d="m3.5 12 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16 8.5 4.5 8.5-4.5" />
+    </>
+  ),
   navCapability: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="currentColor" fillOpacity="0.13" />

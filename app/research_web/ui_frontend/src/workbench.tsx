@@ -16,6 +16,7 @@ import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { ReportsWorkspace } from './ReportsWorkspace';
+import { TopicsWorkspace, type TopicsWorkspaceProps } from './TopicsWorkspace';
 import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
 import {
   SimulationWorkspace,
@@ -78,6 +79,7 @@ export interface WorkbenchProps {
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
   reports?: ReportsWorkspaceProps | null;
+  topics?: TopicsWorkspaceProps | null;
   operations?: OperationsWorkspaceProps | null;
   progress?: ProgressWorkspaceProps | null;
   accountHistory?: AccountHistoryWorkspaceProps | null;
@@ -187,6 +189,7 @@ function Workbench({
   simulation = null,
   skills = null,
   reports = null,
+  topics = null,
   operations = null,
   progress = null,
   accountHistory = null,
@@ -218,6 +221,7 @@ function Workbench({
       simulation ||
       skills ||
       reports ||
+      topics ||
       operations ||
       progress ||
       accountHistory,
@@ -291,6 +295,10 @@ function Workbench({
   ) : reports ? (
     <div className="page-content" key="rwb-reports-page">
       <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
+    </div>
+  ) : topics ? (
+    <div className="page-content" key="rwb-topics-page" data-rwb-react-topics="1">
+      <TopicsWorkspace {...topics} />
     </div>
   ) : operations ? (
     <div className="page-content" key="rwb-operations-page">

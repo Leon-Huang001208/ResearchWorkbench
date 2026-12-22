@@ -11,9 +11,12 @@ Product-Progress: not-required — 既有情报工作区实时资讯视图升级
 - **前端界面与联动**：新增 `app/research_web/ui_frontend/src/AlphaDeskNewsCenter.tsx`、`app/research_web/ui_frontend/src/styles/news-center.css`，更新 `IntelWorkspace.tsx`、`FinGPTTerminal.tsx`、`styles/shell.css` 与 `styles/workspace-polish.css`。
 - **文档、架构清单与 CI 分片**：同步 `architecture-map.json`、`docs/manual/api-reference.json`、`docs/generated/py_file_index.md`、`outputs/research-web-architecture/*`、相关模块文档及 `scripts/{select_ci_pytest_shard.py,ci_pytest_weights.json,ci_scope.py}`。
 
+- **专题研究看板（`#/topics`）与策略方法论（`#/simulation/methods`）**：在 `frameworks/embeds/` 补齐 `aisupply`、`jznc`（附同源只读 `snapshot-shim.js` / `snapshots.json`）及 `gold/app.html`、`dollar/app.html` 完整独立入口，同步在 `FrameworkRegistry` 注册 13 套看板；前端在「报告」与「能力」之间新增一级入口「专题（`#/topics`）」、在「策略」末项新增「方法论（`#/simulation/methods`）」（60 套方法论并一键带入 FinGPT），采用 `appearance.css` 真实 Token 重构独立卡片并自动把 Goldar / AInvest 内嵌左侧栏收至顶部横向条（零双左栏）；向 `external_sources.json` 补齐 `eastmoney` 全球报价/日线端点并新增 `gold-api`、`noaa-enso`、`sge`、`naver-finance` 4 源（`EXTERNAL_SOURCES` 合计 73 源 / 83 清单行）。
+
 ## 架构复核结论
 
-<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 IntelWorkspace 实时资讯路由内替换为严格遵循 UI_STANDARDS 的原生 React 资讯中心组件，通过 sessionStorage 预填既有 FinGPTTerminal 草稿，并为现有左侧图标 Dock 补齐 1px 分隔线，不新增前端壳层、路由入口或独立服务。","diagrams":[]} -->
-<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"仅在既有 external_sources.json 登记 12 路外部媒体源并补充 3 路既有源的快讯与 RSS 端点，沿用 DataHub 单源连接中心投影与只读授权边界，无新增 Provider 进程、存储表或凭据链路。","diagrams":[]} -->
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有单侧栏壳层与 React 工作台路由内替换实时资讯视图、新增专题（#/topics）与策略方法论（#/simulation/methods）子页，复用既有 FinGPTTerminal 预填协议与同源 iframe 挂载，不新增壳层进程或独立前端构建链。","diagrams":[]} -->
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"仅在既有 external_sources.json 增补 16 路公开只读外部媒体与专题看板数据源并完善既有源端点，沿用 DataHub 单源连接中心投影与只读授权边界，无新增 Provider 进程、存储表或凭据链路。","diagrams":[]} -->
 <!-- architecture-review {"group":"discovery","structure":"unchanged","reason":"在现有 discovery 包与路由前缀下新增只读聚合模块 news_center.py 与 GET /api/research/discovery/news-center，复用按账号隔离存储根维护 48h SWR 缓存并遵守非主租户 fail-closed 边界，无新增调度器、模型调用或跨模块依赖。","diagrams":[]} -->
+<!-- architecture-review {"group":"frameworks","structure":"unchanged","reason":"仅在既有 frameworks/embeds 静态挂载目录下增补 aisupply/jznc 静态看板与 gold/dollar 独立交互入口 app.html 并在 FrameworkRegistry 登记，原有 index.html、rwb-framework-v1 桥接契约与 HTTP 路由拓扑保持不变。","diagrams":[]} -->
 <!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"仅将新增的离线单元测试 tests/research_web/test_news_center.py 登记到既有 CI pytest 分片清单、权重表与 discovery 作用域映射，不新增 workflow、job、runner 或修改任何门禁策略。","diagrams":[]} -->

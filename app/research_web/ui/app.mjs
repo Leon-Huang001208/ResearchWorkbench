@@ -1775,11 +1775,16 @@ function render() {
     );
     const isReactSimulationPage = Boolean(
       workbench &&
-        ((state.route.page === 'simulation' && !isStrategyHubView) ||
+        ((state.route.page === 'simulation' && !isStrategyHubView && state.route.simulationView !== 'methods') ||
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
     const isReactReportsPage = Boolean(workbench && state.route.page === 'reports');
+    const isReactTopicsPage = Boolean(
+      workbench &&
+        (state.route.page === 'topics' ||
+          (state.route.page === 'simulation' && state.route.simulationView === 'methods')),
+    );
     const isClawViewsPage = Boolean(
       workbench &&
         ((state.route.page === 'fingpt' && state.route.clawView === 'projects') ||
@@ -1801,6 +1806,7 @@ function render() {
       isReactSimulationPage ||
       isReactSkillsPage ||
       isReactReportsPage ||
+      isReactTopicsPage ||
       isReactOperationsPage ||
       isReactProgressPage ||
       isReactAccountHistoryPage;
@@ -2136,6 +2142,13 @@ function render() {
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
+        topics: isReactTopicsPage
+          ? {
+              section: state.route.page === 'simulation' && state.route.simulationView === 'methods' ? 'methods' : 'embeds',
+              frameworkSlug: state.route.page === 'topics' ? state.route.topicSlug || '' : '',
+              accountNamespace,
+            }
+          : null,
         operations: isReactOperationsPage
           ? getPhase3Builders().buildOperationsModel(
               state.route.page === 'research-bots'
@@ -2322,7 +2335,7 @@ function render() {
       runPostPaintEnhancements();
     });
   }
-  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench` + previewSuffix;
+  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', topics: '专题研究', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench` + previewSuffix;
 }
 
 async function loadCatalog(names = defaultCatalogNames) {

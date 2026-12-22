@@ -1,6 +1,6 @@
 # Research Web DataHub
 
-> **2026-12-22 资讯中心 25 路外部媒体源全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`，均为 `businessDomain: "financial_docs"`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 补齐快讯/RSS 端点，使 `EXTERNAL_SOURCES` 由 57 增至 69、连接中心总清单行由 67 增至 79；所有 25 路资讯源统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
+> **2026-12-22 资讯中心 25 路外部媒体源与专题看板 4 路外部接口全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）与 4 个专题看板公开数据源（`ext_gold_api`、`ext_noaa_enso`、`ext_sge`、`ext_naver_finance`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 与 `ext_eastmoney`（`global-quotes` / `global-kline`）补齐端点，使 `EXTERNAL_SOURCES` 由 57 增至 73、连接中心总清单行由 67 增至 83；所有外部来源均统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
 
 ## FinGPT 工具与来源
 

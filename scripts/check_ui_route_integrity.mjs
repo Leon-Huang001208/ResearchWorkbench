@@ -18,6 +18,7 @@ const KNOWN_PAGES = new Set([
   'specialist',
   'claw',
   'reports',
+  'topics',
   'market',
   'assets',
   'simulation',
@@ -159,11 +160,13 @@ function expectedGuideIdForHref(href) {
   if (p === 'simulation/macro') return 'simulation-macro';
   if (p === 'simulation/journal') return 'simulation-journal';
   if (p === 'simulation/etf') return 'simulation-etf';
+  if (p === 'simulation/methods') return 'simulation-methods';
   if (p === 'simulation/etf-legacy') return 'simulation-etf-legacy';
   if (p === 'simulation/strategies') return 'simulation-strategies';
   if (p === 'simulation/events') return 'simulation-events';
   if (p === 'simulation/scores') return 'simulation-scores';
   if (p === 'reports') return 'reports';
+  if (p === 'topics') return 'topics';
   if (p === 'skills') return kind === 'connector' ? 'skills-connector' : 'skills';
   return '';
 }

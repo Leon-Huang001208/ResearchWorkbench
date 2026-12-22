@@ -1,5 +1,7 @@
 # 研究框架
 
+> **2026-12-22 专题研究看板中心（`#/topics`）与策略方法论（`#/simulation/methods`）**：在 `app/research_web/frameworks/embeds/` 补齐 `aisupply`（AI 供给侧研究）与 `jznc`（见证逆潮 · 付鹏全球资产框架，配同目录 `snapshot-shim.js` 与 `snapshots.json` 只读快照垫片），并为 `gold` / `dollar` 新增独立交互入口 `app.html`（保持原有 `index.html` 与 `rwb-framework-v1` 桥接契约完全不变）；同步在 `FrameworkRegistry` 注册 `aisupply` 与 `jznc`（共 13 套看板）。前端新增一级入口「专题（`#/topics`）」集中呈现 13 套独立雕塑感看板卡片（同源内嵌时将 Goldar / AInvest 内部左侧栏自动转为顶部横向页签，彻底消除双左栏），并在「策略」下新增末项「方法论（`#/simulation/methods`）」承载 60 套结构化投研方法论与一键预填 FinGPT 研究闭环。
+
 选取纳斯达克 100 作为比较基准时，应分别核实价格指数 `NDX.GI` 和全收益指数 `XNDX.GI` 的可用序列。目录记录只确认身份。
 
 资产页国金港股的当日前收仅用于单日行情展示，报价栏最多三位小数的精度不约束研究计算。研究框架需要跨期可比序列时，应另行验证公司行动和复权数据，不能把日线展示口径推广到周月收益。

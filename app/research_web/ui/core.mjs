@@ -3,7 +3,7 @@ import { researchSessionPage } from './qa-navigation.mjs';
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
-const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
+const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
@@ -46,6 +46,11 @@ export function parseRoute(hash = '') {
     route.reportRunId = /^[a-f0-9]{32}$/.test(params.get('run') || '') ? params.get('run') : '';
     route.reportQuery = (params.get('q') || '').slice(0, 120);
     route.reportStatus = ['due', 'enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
+  }
+  if (page === 'topics') {
+    route.topicSection = 'embeds';
+    const rawFw = (params.get('fw') || sectionSegment || '').trim();
+    route.topicSlug = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(rawFw) ? rawFw : '';
   }
   if (page === 'market') {
     route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'workbench', 'cockpit'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
@@ -138,7 +143,7 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'methods', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
       route.simulationView = 'macro';

@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs, topicsTabs } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -90,6 +90,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
       ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];
     selected = ['local', 'team'].includes(route.reportView) ? 'library' : route.reportView || 'desk';
+  } else if (key === 'topics') {
+    rows = topicsTabs.map(row => [...row]);
+    selected = route.topicSection || 'embeds';
   } else if (key === 'skills') {
     const kind = route.capabilityKind || 'skill', view = route.capabilityView || 'library';
     rows = [['skill','技能'],['connector','连接器'],['plugin','插件']].map(([id,label])=>[id,label,`#/skills?kind=${id}`]);

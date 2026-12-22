@@ -25,7 +25,7 @@ def query(source="ext_fred", dataset="series", **params):
 
 
 def test_inventory_preserves_all_sources_and_reference_boundary():
-    assert len(EXTERNAL_SOURCES) == 69
+    assert len(EXTERNAL_SOURCES) == 73
     assert EXTERNAL_SOURCES["ext_alphadesk"]["status"] == "local_only"
     assert "ext_golddata_intel" in EXTERNAL_SOURCES and "ext_official_schedule" in EXTERNAL_SOURCES
     for media_source in (
@@ -53,7 +53,7 @@ def test_inventory_preserves_all_sources_and_reference_boundary():
         "ext_sogou_weixin",
     ):
         assert media_source in EXTERNAL_SOURCES
-    assert len(inventory_rows()) == 79
+    assert len(inventory_rows()) == 83
     assert len([row for row in inventory_rows() if row["status"] == "reference_only"]) == 10
     catalog = build_catalog(environ={}, connection_statuses={})
     by_id = {source["id"]: source for source in catalog["sources"]}
@@ -420,7 +420,7 @@ async def test_source_catalog_is_offline_and_does_not_fetch_credentials():
 
     result = await fetch(query("ext_registry", "catalog"), transport=httpx.MockTransport(reject))
     assert result.status == "snapshot"
-    assert len(result.rows) == 79
+    assert len(result.rows) == 83
 
 
 @pytest.mark.asyncio
