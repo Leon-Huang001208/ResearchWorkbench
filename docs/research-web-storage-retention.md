@@ -39,6 +39,10 @@ python scripts/test_artifact_retention.py run \
 实际非零退出码、结果、JUnit 缺失和必要日志保持原事实，不把清理当作测试通过，也不由后续 PASS 覆盖旧失败。
 这类清理与错误修正后的继续执行无需逐次确认，不要求整棵根的逐文件 hash 或恢复副本。
 
+超过根预算即停止继续累计，仍复查根身份并等待本批 pytest 终止。若原生结果写入报错，执行器在任务锁内将真实 wait 退出码、进程组、租约路径、根 nonce、失败原因和输出摘要写入根外失败租约。若原生结果已落盘（例如目录同步失败），走原 `retire` 并保持失败。
+
+仅当原生结果缺失且有上述失败记录时，在原环境用 `python scripts/test_artifact_retention.py recover-interrupted --parent 原父目录 --receipt 原租约 --task-id 原任务 --candidate 原完整SHA --batch-id 原批次`。该命令要求进程组已消失、输出摘要一致、任务锁可取、目录身份一致且无占用，沿原隔离删除流程执行。回收后仍返回 1，`outcome=failed`、`batchResult=null`，不生成结果文件。指定保留、旧 active、未取得 wait 或失败记录也写不出时保留现场。进程列表、JUnit 和终端摘要均不能代替 wait。
+
 确需保留复现现场时，运行时显式加 `--keep-failed REASON`，写明保留用途；用途结束后按原身份和无占用条件清理。
 身份不明、仍在执行或占用的目录、业务原件及其他任务资源不删除。若多个夹具累计超限，缩小批次或将重夹具逐项运行；
 源码修正后绑定新候选，沿同一任务继续，不重开任务、退款或清零历史累计。

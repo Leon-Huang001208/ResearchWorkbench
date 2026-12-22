@@ -840,3 +840,153 @@ def test_failed_cleanup_does_not_delete_an_occupied_or_replaced_root(tmp_path, g
         retire_root(receipt, *files, open_files=lambda _root: guard == "busy", exit_code=1)
     assert root.exists()
     assert json.loads(receipt.read_text())["status"] != "retired"
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        "recover",
+        "legacy",
+        "lock",
+        "group",
+        "busy",
+        "identity",
+        "result",
+        "hash",
+        "task",
+        "keep",
+        "double-io",
+        "resume",
+    ],
+)
+def test_interrupted_result_requires_managed_wait(tmp_path, monkeypatch, guard):
+    parent = tmp_path / "temp"
+    receipt = tmp_path / "proof/lease.json"
+    result = receipt.parent / "fixture.result.json"
+    identity = {"task_id": "retention-test", "candidate": CANDIDATE, "batch_id": "fixture"}
+    nodes = ["tests/test_fixture.py::test_safe"]
+    if guard == "legacy":
+        root = product_create_root(parent, receipt, **identity, node_ids=nodes)
+    else:
+        save = retention._save
+
+        class Worker:
+            pid = 4242
+
+            def wait(self, timeout):
+                return 0
+
+            def poll(self):
+                return 0
+
+        def fail_result(path, record):
+            if path == result:
+                if guard == "result":
+                    save(path, record)
+                raise OSError(errno.EIO, "simulated result failure")
+            if guard == "double-io" and record["status"] == "failed":
+                raise OSError(errno.EIO, "simulated lease failure")
+            save(path, record)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(retention, "_checkout_identity", lambda *a, **kw: Path.cwd())
+            patch.setattr(retention.subprocess, "Popen", lambda *a, **kw: Worker())
+            patch.setattr(
+                retention, "_usage_bytes", lambda root: retention.MAX_ACTIVE_ROOT_BYTES + 1
+            )
+            patch.setattr(retention, "_save", fail_result)
+            with pytest.raises(
+                OSError if guard == "double-io" else RetentionError,
+                match="simulated lease failure" if guard == "double-io" else "result_write_failed",
+            ):
+                retention.run_batch(
+                    parent,
+                    receipt,
+                    **identity,
+                    node_ids=nodes,
+                    python=Path(sys.executable),
+                    keep_failed="inspect" if guard == "keep" else None,
+                )
+        root = Path(json.loads(receipt.read_text())["root"])
+
+    def probe(pid, sig):
+        assert (pid, sig) == (4242, 0)
+        if guard != "group":
+            raise ProcessLookupError
+
+    monkeypatch.setattr(retention.os, "killpg", probe)
+    monkeypatch.setattr(retention, "_has_open_files", lambda path: guard == "busy")
+
+    def recover():
+        return retention.recover_interrupted(receipt, parent=parent, **identity)
+
+    if guard == "lock":
+        with (
+            retention._task_lock(parent, identity["task_id"]),
+            pytest.raises(RetentionError, match="task_lock_busy"),
+        ):
+            recover()
+    elif guard in ("recover", "resume"):
+        if guard == "resume":
+            with monkeypatch.context() as patch:
+                patch.setattr(retention, "_has_open_files", lambda path: True)
+                with pytest.raises(RetentionError, match="root_in_use"):
+                    recover()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "retention",
+                "recover-interrupted",
+                "--receipt",
+                str(receipt),
+                "--parent",
+                str(parent),
+                "--task-id",
+                identity["task_id"],
+                "--candidate",
+                CANDIDATE,
+                "--batch-id",
+                "fixture",
+            ],
+        )
+        assert retention.main() == 1
+        record = json.loads(receipt.read_text())
+        assert record["failure"] == {
+            "exitCode": 0,
+            "reason": "active_root_budget_during_test",
+            "junitPresent": False,
+        }
+        assert record["status"] == "retired" and record["outcome"] == "failed"
+        assert record["batchResult"] is None and not result.exists() and not root.exists()
+        return
+    else:
+        if guard == "identity":
+            root.rename(root.with_name("original"))
+            root.mkdir()
+        if guard == "hash":
+            (receipt.parent / "fixture.stdout").write_text("changed")
+        if guard == "task":
+            identity["task_id"] = "wrong"
+        reason = {
+            "identity": "root_identity",
+            "busy": "root_in_use",
+            "hash": "interrupted_evidence_changed",
+            "group": "worker_group_active",
+            "result": "native_result_present",
+        }.get(guard, "interruption_unproven")
+        with pytest.raises(RetentionError, match=reason):
+            recover()
+    assert root.exists() and result.exists() == (guard == "result")
+
+
+def test_budget_probe_stops_after_limit(tmp_path, monkeypatch):
+    (tmp_path / "large").write_bytes(b"xx")
+
+    def walk(*args, **kwargs):
+        yield str(tmp_path), [], ["large"]
+        pytest.fail("continued scanning after budget was exceeded")
+
+    monkeypatch.setattr(retention, "MAX_ACTIVE_ROOT_BYTES", 1)
+    monkeypatch.setattr(retention.os, "walk", walk)
+    assert retention._usage_bytes(tmp_path) == 2
