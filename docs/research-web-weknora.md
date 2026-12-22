@@ -95,6 +95,12 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 `mode="attribution"` 可附 `relation_at`。经当前授权与来源复核后，仅列出在该时点已经可知且仍有效的待核关系，仅按返回记录计算文件与原始依据数。未标关系的记录不参加筛选。这是对用户声明的时间条件进行核对，不能据此确认历史身份、原文当时可见性或报告资格。修订须另行冻结，既有证据保持原样。
 
+### 当前研究成果复核
+
+向 `POST /api/research/knowledge/read` 提交 `mode="reuse"`、当前 `session_id` 和 1–8 个不同的 `evidence_ids`，需明确动作头 `X-Research-User-Action: ?1`。同归因读取一样，逐次复核整批权限与版本。不能传关系时间或命中筛选来隐藏所选材料中的反证。返回范围仅限本次选择，未选资料可能包含相反证据。
+
+`groups` 仅列含结论或经验的对象名，按用户填写的同名文本归组，身份待核，不推断观点间的因果或反驳关系。每组 `items` 保留同名标注和原文、条件、版本、定位及转述链。`candidate_indices` 指向结论与经验，`challenge_indices` 指向反证或反对立场，均从 0 起，允许重叠。候选给出条件缺失提示 `conditions_missing` 和按服务端 `checked_at` 判断的 `review_due`，到期为真，无期限为 null。候选仍待人工复核，不进入跨会话记忆，不授予历史或正式报告资格。
+
 用户主动向同一读取接口提交 `mode="security_candidates"`、非空 `query`（最多 80 字符）和可选 `limit`（1–50，默认 20），仅匹配当前账号已授权的天软 A 股离线目录，不刷新。`matched_count` 在截断前计算，`ambiguous` 表示多条，`candidate` 表示一条，`no_directory_match` 仅表示该目录无匹配。快照无效、过期、撤权或摘要变化返回 `insufficient_evidence`，计数为空且不返回候选和摘要。结果中的 `digest` 仅标识当次目录版本。离线接口未提供的目录时间不作推断。`subject_status` 始终为 `unverified`，不写入标注、不合并企业、不认定历史发行关系。
 
 ## Host 批准范围的单轮研究
