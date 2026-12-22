@@ -16,6 +16,11 @@ function apiBase(): string {
 }
 
 export function WorkflowDeliveryPlansSection({ workflowId }: { workflowId: string }) {
+  return <WorkflowDeliveryPlans key={workflowId} workflowId={workflowId} />;
+}
+
+function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
+  const generation = useRef(0);
   const [data, setData] = useState<WorkflowDeliveryPlansResponse | null>(null);
   const [together, setTogether] = useState(false);
   const [planName, setPlanName] = useState('周五周报标准多目标交付方案');
@@ -27,20 +32,24 @@ export function WorkflowDeliveryPlansSection({ workflowId }: { workflowId: strin
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
+    const request = ++generation.current;
+    setData(null);
     if (!workflowId) return;
     setError('');
     try {
       const resp = await reportRequest<WorkflowDeliveryPlansResponse>(
         `${apiBase()}/report-workflows/${encodeURIComponent(workflowId)}/delivery-plans`,
       );
-      setData(resp);
+      if (request === generation.current) setData(resp);
     } catch (err) {
+      if (request !== generation.current) return;
       setError(err instanceof Error ? err.message : '加载交付方案失败');
     }
   }, [workflowId]);
 
   useEffect(() => {
     void load();
+    return () => { generation.current += 1; };
   }, [load]);
 
   async function createStandardPreset() {

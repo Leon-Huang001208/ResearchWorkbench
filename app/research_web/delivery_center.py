@@ -3,9 +3,9 @@
 import hashlib
 from copy import deepcopy
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 
 from core.observability import get_logger
 
@@ -36,8 +36,9 @@ def _report(service, session):
     ):
         return None
     # The ACL evaluator normally builds excerpts. This index needs metadata only.
-    run["artifacts"] = []
-    collab = run.get("collaboration") or {}
+    original = run
+    run = {**run, "artifacts": []}
+    collab = dict(run.get("collaboration") or {})
     collab["grants"] = [
         g for g in collab.get("grants", []) if not g.get("section_ref") and not g.get("filename")
     ]
@@ -50,7 +51,7 @@ def _report(service, session):
 
     if not allowed("report_body"):
         return None
-    return run, allowed("workbook")
+    return manager.runtime.public_run(original), allowed("workbook")
 
 
 def _files(store, session, delivery, workbook):
@@ -142,8 +143,10 @@ def search(
     request: Request,
     response: Response,
     q: str = Query("", max_length=128),
-    view: Literal["tasks", "files"] = "tasks",
-    status: Literal["all", "draft", "final", "missing"] = "all",
+    view: Literal["tasks", "files"] = Query("tasks", description="按任务或单件文件展示成果"),
+    status: Literal["all", "draft", "final", "missing"] = Query(
+        "all", description="筛选全部、草稿、定稿或缺件成果"
+    ),
 ):
     """按当前账号的来源权限检索任务或单件成果，不提供下载地址。"""
     response.headers["Cache-Control"] = "private, no-store"
@@ -164,7 +167,11 @@ def search(
 
 
 @router.get("/{task_id}")
-def resolve(task_id: str, request: Request, response: Response):
+def resolve(
+    task_id: Annotated[str, Path(description="待复核来源的成果任务 ID")],
+    request: Request,
+    response: Response,
+):
     """回跳前重新核验来源。任务不存在或已撤权时统一返回 404。"""
     response.headers["Cache-Control"] = "private, no-store"
     row = next(_rows(request.app.state.research, task_id), None) if task_id else None

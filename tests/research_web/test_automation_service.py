@@ -401,6 +401,24 @@ def test_report_schedule_migration_saves_automation_before_disabling_legacy(migr
     assert applied["migrated"][0]["automation_id"] == automation["id"]
 
 
+def test_transfer_restores_catalog_when_store_stays_unwritable(migration_case, monkeypatch):
+    service, catalog = migration_case
+    persisted = []
+
+    def unavailable():
+        raise OSError("unavailable")
+
+    def save_catalog():
+        persisted.append(catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"])
+        monkeypatch.setattr(service.store, "save", unavailable)
+
+    catalog._save = save_catalog
+    with pytest.raises(AutomationError, match="恢复不完整"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert persisted == [False, True]
+    assert not service.list()["items"]
+
+
 def test_report_schedule_migration_rolls_back_both_indexes_on_failure(tmp_path):
     store = Store(tmp_path)
     catalog = SimpleNamespace(

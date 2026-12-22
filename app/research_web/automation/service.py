@@ -1286,9 +1286,24 @@ class AutomationService:
                 self._remove_job(automation_id)
             self.store.data = store_before
             catalog.data = catalog_before
-            self.store.save()
-            catalog._save()
+            failed = []
+            for index, save in (("automation", self.store.save), ("catalog", catalog._save)):
+                try:
+                    save()
+                except Exception as restore_error:  # noqa: BLE001 - always attempt both restores
+                    failed.append(index)
+                    log.error(
+                        "automation_schedule_restore_failed",
+                        index=index,
+                        error_type=type(restore_error).__name__,
+                    )
             log.warning("automation_schedule_migration_failed", error_type=type(exc).__name__)
+            if failed:
+                raise AutomationError(
+                    "日程移交失败，恢复不完整。请核对新旧日程后再重试。",
+                    "schedule_recovery_required",
+                    500,
+                ) from exc
             raise AutomationError(
                 "旧报告日程迁移失败；原日程保持不变",
                 "schedule_migration_failed",

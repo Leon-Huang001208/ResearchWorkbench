@@ -1,6 +1,6 @@
 # 成果交付中心 · 任务和单件检索
 
-在已完成账号隔离的 Research Web 实例注册 `delivery_center.router`。使用 `GET /api/research/delivery-center`，可传 `q`、`view=tasks|files` 和 `status=all|draft|final|missing`。结果按收据检查时间倒序。仅覆盖声明格式的会话收据和有会话绑定的报告。文件通过核验仅表示收据和当前内容匹配。定稿来自报告当前运行的定稿状态，不代表外发审批或送达。
+在已完成账号隔离的 Research Web 实例注册 `delivery_center.router`。使用 `GET /api/research/delivery-center`，可传 `q`、`view=tasks|files` 和 `status=all|draft|final|missing`。结果按收据检查时间倒序。仅覆盖声明格式的会话收据和有会话绑定的报告。文件通过核验仅表示收据和当前内容匹配。定稿以报告运行时重新核验正文、快照及附件绑定后的结果为准，不代表外发审批或送达。
 
 挂载 `DeliveryCenter` 时传入当前 `accountId`、项目日志函数 `log` 和 `openSource`。后者按 session 的 id 打开原会话，按 report 的 workflow 和 id 打开原运行，使用原模块鉴权入口。页面在跳转前重新请求 `GET /api/research/delivery-center/{task_id}`。被删除、来源失效或撤权统一返回 404。无新预览、下载或发送接口。报告要求绑定主管理员与正文读取权，工作簿另外检查。仅获单文件或章节授权的报告暂不展示。受限租户模式排除绑定报告，已有任务链接返回 404。受限服务模式不扩展路由白名单。
 

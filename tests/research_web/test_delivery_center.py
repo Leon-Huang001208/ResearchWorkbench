@@ -107,9 +107,14 @@ def test_report_scope_and_revocation(tmp_path, monkeypatch):
         "finalization_status": "finalized",
         "collaboration": {"grants": [grant]},
     }
+    runtime = SimpleNamespace(public_run=lambda run: run)
+    service.report_workflows.runtime = runtime
     (row,) = client.get(URL, params={"status": "final"}).json()["items"]
     assert row["source"] == {"id": "run", "kind": "report", "workflow": "weekly"}
     assert [f["format"] for f in row["files"]] == ["pdf"]
+    runtime.public_run = lambda run: {**run, "finalization_status": "invalidated"}
+    assert not client.get(URL, params={"status": "final"}).json()["items"]
+    assert client.get(f"{URL}/{task}").json()["finalized"] is False
     with monkeypatch.context() as tenant:
         tenant.setenv("RWB_TENANT_MODE", "1")
         assert not client.get(URL).json()["items"]
