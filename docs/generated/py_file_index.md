@@ -9822,6 +9822,32 @@ Functions:
 - `knowledge_diagnostic`
 
 
+## `app/research_web/knowledge_backend/intake.py`
+
+Module docstring:
+> Explicit L0 intake from the bound inbox. No upstream content or parsing calls.
+
+Imports:
+- `asyncio`
+- `collections`
+- `contextlib`
+- `core.observability`
+- `datahub.security`
+- `os`
+- `pathlib`
+- `storage`
+- `store`
+- `sync`
+- `uuid`
+
+Functions:
+- `_check_source`
+- `_exact_parent`
+- `_inspect`
+- `intake`
+  - Caller holds both binding and sync locks through final authorization and commit.
+
+
 ## `app/research_web/knowledge_backend/models.py`
 
 Module docstring:
@@ -9830,6 +9856,7 @@ Module docstring:
 Imports:
 - `datetime`
 - `pydantic`
+- `typing`
 
 Classes:
 - `StrictModel`
@@ -9847,6 +9874,7 @@ Classes:
   - methods: receipt_ids
 - `SyncConfiguration`
 - `Scan`
+- `Intake`
 
 
 ## `app/research_web/knowledge_backend/routes.py`
@@ -9907,7 +9935,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, current_freeze, configure_sync, intake, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
@@ -9978,7 +10006,7 @@ Imports:
 Classes:
 - `KnowledgeSyncService`
   - Owns mutable source state; the existing Host owns its worker and credentials.
-  - methods: __init__, close, matches_binding, _authorized, _root, _claim, configure, status, current_documents, history, snapshot, pin_snapshot, preservation, _signature, _read_at, _collect, _source, _changed_source, _verify, _process, scan
+  - methods: __init__, close, matches_binding, _authorized, _root, _claim, configure, _check_base, status, current_documents, history, snapshot, pin_snapshot, preservation, _signature, _read_at, _collect, _source, _changed_source, _verify, _process, scan
 
 Functions:
 - `_now`

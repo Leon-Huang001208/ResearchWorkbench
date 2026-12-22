@@ -61,6 +61,14 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 当前资料的 `available_at`／`time_evidence` 未知，结果固定 `historical_eligible=false`、`source_time_unknown`；检索命中与冻结均不授予历史 PIT、回测或正式报告资格。质量链只登记可信 Host 回执，沿原来源选择与准入复核；固定报告继续使用下述显式批准的 scope 流程。
 
+### L0 批量盘点和引用登记
+
+在已绑定的固定目录内，向 `POST /api/research/knowledge/sync/scan` 发送 `X-Research-User-Action: ?1` 和 `{"mode":"inventory","paths":["报告/a.pdf","笔记/b.md"]}`。每段路径须与目录项原名完全一致，大小写或 Unicode 等价拼写不符时单项失败。每批 1–128 个相对路径，请求体上限 64 KiB。`inventory` 预览，不写文件版本。`register` 重新读取当时内容并登记，允许同步关闭时使用。仅需盘点的来源应保持 `enabled=false`。空对象 `{}` 仍为主动同步，可能上传原件。
+
+按请求顺序返回 `items`，含相对路径、文件名标题、大小、SHA-256、版本和前序版本。`new`、`revision`、`unchanged`、`failed` 分别表示新路径、修订、已有内容及单项失败。`duplicate_of` 指向同来源同内容的相对路径，优先指向内容未变的已登记路径，原路径重放可指向自身。`counts` 和 `types` 按请求项统计，`total_bytes` 按成功读取的唯一路径合计。失败项返回 `error`，修正后可只重试失败路径。批次号用于日志关联，结果由调用方保存。登记复用账号同步版本表，局部提交不撤回其他文件，原件按引用保管，不复制旧字节或改写原件。原件被外部覆盖后，版本记录不能恢复旧字节。
+
+来源标识绑定账号、目录、WeKnora 服务、用户、空间和库。读前和登记前复核当前身份、库权限和目录归属，来源校验失败时整批拒绝。盘点与登记只向 WeKnora 校验授权，不发送文件名或正文，不触发解析、模型、证据冻结或历史资格。登记不计入两次稳定同步观察。已启用的后台同步仍按独立授权运行。作者和发布日期未知，标题仅取文件名，不能据此推断披露时间。
+
 ## Host 批准范围的单轮研究
 
 认证用户可先经原 `POST /api/research/knowledge/scopes` 批准原件、截止期和来源时间证据，再在全新研究会话的首条消息中提交 `Prompt.knowledge_scope_id`，同时携带 `X-Research-User-Action: ?1`。Host 在既有提交回执中原子保存 scope、完整请求摘要及实际提交摘要，并把会话标记为 `knowledge_single_turn`；该持久 grant 由 Host 派生，模型文本或 DataKey 不能创建。已受理的相同请求沿原幂等回执返回，新的追问不能复用此会话授权。
@@ -85,7 +93,7 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 | `GET /api/research/knowledge/bases` | 显式读取该用户当前可见库，返回 `items`；不做问答或建库。 |
 | `GET /api/research/knowledge/sync` | 当前账号的启用状态、固定目录、current／pending／error计数、最后扫描与有界跳过原因；不触发扫描。 |
 | `POST /api/research/knowledge/sync/config` | 明确用户动作；`knowledge_base_id`、`enabled` 绑定当前用户可见的自有知识库及固定目录，不接收 root。 |
-| `POST /api/research/knowledge/sync/scan` | 明确用户动作；空对象请求，执行一次有界扫描并返回结果，失败保留错误码与旧 current。 |
+| `POST /api/research/knowledge/sync/scan` | 明确用户动作；空对象执行一次有界同步，指定 mode 与 paths 则执行 L0 盘点或登记并返回结果，失败保留错误码与旧 current。 |
 | `POST /api/research/knowledge/scopes` | 明确用户动作；确认来源可得时点与时间证据，锁定报告期、截止、原件及完整分块指纹。 |
 | `POST /api/research/knowledge/search` | `{session_id, query}` 检索当前同步清单并生成会话命中回执；保留普通检索与已批准 scope 的 Top 8 原文流程，不返回生成答案。 |
 | `POST /api/research/knowledge/read` | `{session_id, hit_id}` 读取同会话回执并复核源状态；保留当前授权文档读取及 scope 冻结字节复核。 |

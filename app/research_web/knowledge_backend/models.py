@@ -1,6 +1,7 @@
 """Small explicit contracts; report approval cannot be supplied by a tool callback."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
@@ -93,3 +94,8 @@ class SyncConfiguration(StrictModel):
 
 class Scan(StrictModel):
     pass
+
+
+class Intake(StrictModel):
+    mode: Literal["inventory", "register"]
+    paths: list[str] = Field(min_length=1, max_length=128)
