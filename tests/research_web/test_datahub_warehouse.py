@@ -283,5 +283,161 @@ async def test_backtest_unsuccessful_receipts_keep_source(tmp_path, monkeypatch,
         await hub.close()
 
 
+class BoundReceiptTests(unittest.TestCase):
+    def setUp(self):
+        from collections import namedtuple
+        from unittest.mock import Mock
+
+        from app.research_web.datahub.readiness_receipts import ReceiptHistory, bind_readiness
+
+        self.scope = StoreScope("alice", "personal", "wind", "a" * 64)
+        self.dataset = DatasetIdentity(
+            "market_bars", "000001.SZ", "CN", "daily", "CNY", "none", "raw", "b" * 64
+        )
+        self.period = date(2026, 1, 2)
+        self.t = datetime(2026, 1, 2, 8, tzinfo=UTC)
+        self.limit = self.t.replace(hour=12)
+        key_type = namedtuple("Key", "actor scope_key dataset_key target_period version")
+        proof_type = namedtuple(
+            "Proof", "key captured_at capture_ref validated_at validation_ref ruleset accepted"
+        )
+        self.key = key_type("alice", self.scope.key, self.dataset.key, self.period, "c" * 64)
+        self.proof = proof_type(
+            self.key, self.t, "capture", self.t.replace(hour=9), "check", "rules-v1", True
+        )
+        self.history = ReceiptHistory()
+        self.policy = Mock(return_value=True)
+        self.load = Mock(side_effect=self.history.read)
+        self.backend = InMemoryMarketStore(emit_events=False)
+        self.access = Mock(return_value=True)
+        self.reader = bind_readiness(
+            actor="alice",
+            scope=self.scope,
+            dataset=self.dataset,
+            service=MarketStoreService(self.backend, self.access),
+            authorize=self.policy,
+            receipts=self.load,
+        )
+
+    def test_actual_recording_time_and_scope_partition(self):
+        self.history.record(self.proof)
+        self.assertIsNone(self.reader.lookup(self.key, self.limit))
+        now = datetime.now(UTC)
+        self.assertEqual(self.reader.lookup(self.key, now), self.proof)
+        self.assertIsNone(self.reader.lookup(self.key._replace(version="d" * 64), now))
+        self.assertIsNone(
+            self.reader.lookup(self.key._replace(target_period=date(2026, 1, 3)), now)
+        )
+
+    def test_clock_regression_invalidates_old_pass(self):
+        with patch("app.research_web.datahub.readiness_receipts.datetime") as clock:
+            clock.now.side_effect = [self.limit, self.limit.replace(hour=11)]
+            self.history.record(self.proof)
+            with self.assertRaises(MarketStoreError):
+                self.history.record(
+                    self.proof._replace(
+                        accepted=False,
+                        validation_ref="reject",
+                        validated_at=self.t.replace(hour=10),
+                    )
+                )
+        with self.assertRaises(MarketStoreError):
+            self.reader.lookup(self.key, self.limit)
+
+    def test_later_rejection_supersedes_pass_only_when_visible(self):
+        from app.research_web.datahub.readiness_receipts import RecordedValidation
+
+        denied = self.proof._replace(
+            accepted=False, validated_at=self.t.replace(hour=10), validation_ref="reject"
+        )
+        first = RecordedValidation(self.proof.validated_at, self.proof)
+        self.load.side_effect = None
+        self.load.return_value = (RecordedValidation(self.limit, denied), first, first)
+        self.assertEqual(self.reader.lookup(self.key, self.t.replace(hour=11)), self.proof)
+        self.assertIs(self.reader.lookup(self.key, self.limit).accepted, False)
+
+    def test_conflicts_malformed_and_wrong_version_rejected(self):
+        from app.research_web.datahub.readiness_receipts import RecordedValidation
+
+        self.load.side_effect = None
+        first = RecordedValidation(self.proof.validated_at, self.proof)
+        for change in (
+            {"accepted": False},
+            {"accepted": 1},
+            {"key": self.key._replace(version="d" * 64)},
+            {"capture_ref": "other"},
+            {"validation_ref": ""},
+            {"ruleset": None},
+            {"validated_at": self.limit.replace(hour=13)},
+            {"validated_at": self.t.replace(tzinfo=None)},
+        ):
+            with self.subTest(change=change), self.assertRaises(MarketStoreError):
+                self.load.return_value = (
+                    first,
+                    RecordedValidation(self.limit, self.proof._replace(**change)),
+                )
+                self.reader.lookup(self.key, self.limit)
+        self.load.return_value = (
+            first,
+            RecordedValidation(first.recorded_at, self.proof._replace(accepted=False)),
+        )
+        with self.assertRaises(MarketStoreError):
+            self.reader.lookup(self.key, self.limit)
+
+    def test_binding_denies_other_principals_and_datasets_before_io(self):
+        from dataclasses import replace
+
+        for change in ({"actor": "eve"}, {"scope_key": "d" * 64}, {"dataset_key": "e" * 64}):
+            with self.assertRaises(MarketStoreError):
+                self.reader.lookup(self.key._replace(**change), self.limit)
+        with self.assertRaises(MarketStoreError):
+            self.reader.service.read_range(
+                "alice",
+                self.scope,
+                replace(self.dataset, asset="000002.SZ"),
+                self.period,
+                self.period,
+                as_of=self.limit,
+            )
+        self.access.assert_not_called()
+        self.load.assert_not_called()
+
+    def test_current_authority_before_and_after_reads(self):
+        def read():
+            return self.reader.service.read_range(
+                "alice", self.scope, self.dataset, self.period, self.period, as_of=self.limit
+            )
+
+        self.policy.return_value = 1
+        with self.assertRaises(MarketStoreError):
+            read()
+        self.access.assert_not_called()
+        self.policy.return_value = True
+        self.access.return_value = False
+        with self.assertRaises(MarketStoreError):
+            read()
+        self.access.return_value = True
+        self.policy.side_effect = [True, False, True, False]
+        with self.assertRaises(MarketStoreError):
+            read()
+        with self.assertRaises(MarketStoreError):
+            self.reader.lookup(self.key, self.limit)
+        self.load.assert_called_once()
+
+    def test_cancellation_and_backend_failure(self):
+        from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
+
+        outcome = OperationOutcome(False, True)
+        for callback in (self.load, self.policy):
+            callback.side_effect = MarketStoreCancelled(outcome)
+            with self.assertRaises(MarketStoreCancelled) as raised:
+                self.reader.lookup(self.key, self.limit)
+            self.assertIs(raised.exception.outcome, outcome)
+            callback.side_effect = None
+        self.load.side_effect = RuntimeError("private-fixture")
+        with self.assertRaisesRegex(MarketStoreError, "^invalid_receipt_history$"):
+            self.reader.lookup(self.key, self.limit)
+
+
 if __name__ == "__main__":
     unittest.main()
