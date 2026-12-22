@@ -25,7 +25,7 @@ from .models import (
     merge_snapshots,
     parse_batch,
 )
-from .operation import checkpoint, record_committed
+from .operation import MarketStoreCancelled, checkpoint, record_committed
 
 log = get_logger(__name__)
 
@@ -315,6 +315,8 @@ class MarketStoreService:
     def _check(self, actor, scope, action):
         try:
             permitted = self._authorize(actor, scope, action) is True
+        except MarketStoreCancelled:
+            raise
         except Exception:  # noqa: BLE001 - untrusted policy callbacks fail closed.
             log.warning("market_store_authorization_failed")
             raise MarketStoreError("warehouse_access_denied") from None

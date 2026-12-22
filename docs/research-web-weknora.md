@@ -1,5 +1,7 @@
 # WeKnora 研究资料底座与报告证据
 
+当前研究的新冻结清单以 `document_ref` 关联摘录与文档，仅在该清单内有效。知识库、文档、版本、发布路径、原件摘要或分块摘要不同即分别保留，路径不出现在文档投影中。相同字节仍复用原件，旧清单不回写。
+
 本合同定义 RWB 现有研究资料适配中的原件、解析、索引和检索边界。独立 WeKnora 应用使用完整产品能力；RWB 继续保留金融快照、Word 模板、Excel 底稿、正式报告、冻结证据及现有看板。FinGPT、Claw 保留产品入口，执行内核的替换按同题验证决定；确定性程序继续完成计算、图表、Word 装配和质量检查。
 
 ## 完整功能模式（2026-11-22）
@@ -81,6 +83,10 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 `text-lines-v1` 以空行分段，识别 Markdown 的井号标题和围栏代码块，未闭合围栏标记 `review_required`。章节标签最多保留 160 字，原文不截断，长段每 4096 字以内拆分，保留 CRLF。`start` 含、`end` 不含，均为去 BOM 后保留原始换行的 Unicode 码点偏移。`line_start` 和 `line_end` 从 1 起且含两端。用原引用和片段起点再次读取可核对 `passage_id`。该标识绑定来源、版本、方法和位置，不可独立授权。空白、无效 UTF-8、不支持的扩展名及含异常控制字符的内容返回 422。控制字符检查覆盖 C0、DEL 和 C1，保留制表符、回车和换行。仅含可打印字符的字节流按文本处理。片段不持久化，也不授予历史或正式报告资格。
 
+### 当前命中的版本状态
+
+读取和冻结在最后一次授权复核后比对已发布记录的库、文档、路径、版本和 SHA-256。内容相同但版本或路径改变也标为 `superseded`，仍保留原回执内容。仅有待发布修订不改变状态。已观察到的 `changed`、`deleted` 或 `unavailable` 优先。冻结摘录带 `document_version`，相同字节的不同版本分别列出，原件仍按摘要去重。归因读取要求全部引用仍为当前版本。
+
 ### 当前证据的提出者与转述路径
 
 在用户主动冻结时，可在 `session_id` 与 `hit_ids` 外提供最多 8 条 `attributions`。`hit_id` 绑定原始依据，`relay_hit_ids` 可按顺序列出最多 7 个转载或摘要命中，原始与转述命中必须互异且均属于本次选择。`subject` 为未消歧对象名，`proposer` 为原提出者，`statement` 记录陈述，`category` 保留预测、目标、披露等类型，`stance` 为 supports、challenges 或 context。可选 `conditions` 与带时区的 `verify_by` 分别记录适用条件和复核期限。`paths` 按从原始出处到阅读者的顺序记录中间转述者，直接引用使用 `[[]]`。每条最多 16 条不同路径，每条路径至多 8 个不同转述者。标注由用户提供，尚待核实，保存后与原件一起参与内容寻址。修改产生另一份冻结记录，旧记录不变。
@@ -90,6 +96,12 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 标注可附 `relation`，从 `subject` 经 `predicate` 指向 `target`，可附 `product` 和 `scope`。`basis` 由用户选择披露、多方印证、机构观点、推断或争议（`disclosure`、`corroboration`、`institution_view`、`inference`、`dispute`）。`valid_from` 含起点，`valid_to` 不含终点，省略表示未指定结束时间。`known_at` 与 `time_evidence` 保存用户提供的可得时间和依据。所有时间须含时区。
 
 `mode="attribution"` 可附 `relation_at`。经当前授权与来源复核后，仅列出在该时点已经可知且仍有效的待核关系，仅按返回记录计算文件与原始依据数。未标关系的记录不参加筛选。这是对用户声明的时间条件进行核对，不能据此确认历史身份、原文当时可见性或报告资格。修订须另行冻结，既有证据保持原样。
+
+### 当前研究成果复核
+
+向 `POST /api/research/knowledge/read` 提交 `mode="reuse"`、当前 `session_id` 和 1–8 个不同的 `evidence_ids`，需明确动作头 `X-Research-User-Action: ?1`。同归因读取一样，逐次复核整批权限与版本。不能传关系时间或命中筛选来隐藏所选材料中的反证。返回范围仅限本次选择，未选资料可能包含相反证据。
+
+`groups` 仅列含结论或经验的对象名，按用户填写的同名文本归组，身份待核，不推断观点间的因果或反驳关系。每组 `items` 保留同名标注和原文、条件、版本、定位及转述链。`candidate_indices` 指向结论与经验，`challenge_indices` 指向反证或反对立场，均从 0 起，允许重叠。候选给出条件缺失提示 `conditions_missing` 和按服务端 `checked_at` 判断的 `review_due`，到期为真，无期限为 null。候选仍待人工复核，不进入跨会话记忆，不授予历史或正式报告资格。
 
 用户主动向同一读取接口提交 `mode="security_candidates"`、非空 `query`（最多 80 字符）和可选 `limit`（1–50，默认 20），仅匹配当前账号已授权的天软 A 股离线目录，不刷新。`matched_count` 在截断前计算，`ambiguous` 表示多条，`candidate` 表示一条，`no_directory_match` 仅表示该目录无匹配。快照无效、过期、撤权或摘要变化返回 `insufficient_evidence`，计数为空且不返回候选和摘要。结果中的 `digest` 仅标识当次目录版本。离线接口未提供的目录时间不作推断。`subject_status` 始终为 `unverified`，不写入标注、不合并企业、不认定历史发行关系。
 

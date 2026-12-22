@@ -247,6 +247,92 @@ def test_drawdown_rejects_invalid_data_and_unknown_version():
     assert max_drawdown([100, 0, float("nan"), 75]) == (-0.25, 1)
 
 
+def _nav_sample():
+    from app.research_web.analytics_lineage import NavPoint, NavSeries
+
+    t = datetime(2024, 1, 1, tzinfo=ZoneInfo("Asia/Shanghai"))
+    series = NavSeries("account-a", "portfolio-a", "provider", "total-return", "CNY")
+    points = [
+        NavPoint(
+            series,
+            t + timedelta(days=i),
+            str(value),
+            f"v{i}",
+            t + timedelta(days=i, hours=1),
+            t + timedelta(days=i, hours=2),
+        )
+        for i, value in enumerate((100, 80, 90))
+    ]
+    return points, {"as_of": points[-1].known_at, "version": "1.0.0"}
+
+
+def test_drawdown_evidence_retains_prior_and_trace():
+    from app.research_web.analytics_lineage import trace_drawdown
+
+    points, args = _nav_sample()
+    window = points[1:]
+    saved = trace_drawdown(window, prior=points[0], **args)
+    window.clear()
+    assert saved.result.loss_ratio == 1 - 80 / 100
+    assert saved.result.version == "1.0.0"
+    assert saved.peak == points[0] and saved.trough == points[1]
+    assert saved.points == tuple(points[1:])
+    assert saved.replay(scope="account-a") == saved.result
+    rising = trace_drawdown(points[1:], prior=None, **args)
+    assert rising.result.loss_ratio == 0 and rising.peak is None and rising.trough is None
+    assert rising.input_id != saved.input_id
+
+
+def test_drawdown_evidence_rejects_mixed_series_and_unavailable_inputs():
+    from dataclasses import replace
+
+    from app.research_web.analytics_lineage import trace_drawdown
+
+    points, args = _nav_sample()
+    prior, first, last = points
+    check = unittest.TestCase()
+    for field in ("scope", "subject", "source", "basis", "currency"):
+        mixed = replace(prior, series=replace(prior.series, **{field: "other"}))
+        with check.assertRaisesRegex(ValueError, "series"):
+            trace_drawdown([first, last], prior=mixed, **args)
+    for row in (
+        replace(last, revision=" "),
+        replace(last, known_at=last.known_at.replace(tzinfo=None)),
+        replace(last, published_at=last.known_at + timedelta(microseconds=1)),
+        replace(last, known_at=last.known_at + timedelta(microseconds=1)),
+        first,
+        prior,
+    ):
+        with check.assertRaises(ValueError):
+            trace_drawdown([first, row], prior=None, **args)
+    with check.assertRaises(ValueError):
+        trace_drawdown([first, last], prior=first, **args)
+
+
+def test_drawdown_evidence_pins_revision_and_implementation():
+    from dataclasses import replace
+
+    from app.research_web.analytics_lineage import trace_drawdown
+
+    points, args = _nav_sample()
+    saved = trace_drawdown(points, prior=None, **args)
+    changed = (*points[:-1], replace(points[-1], revision="revised"))
+    other = trace_drawdown(changed, prior=None, **args)
+    assert saved.result == other.result and saved.input_id != other.input_id
+    check = unittest.TestCase()
+    for bad in (
+        replace(saved, implementation="other"),
+        replace(saved, points=changed),
+        replace(saved, result=replace(saved.result, signed_ratio=0)),
+    ):
+        with check.assertRaises(ValueError):
+            bad.replay(scope="account-a")
+    with check.assertRaises(PermissionError):
+        saved.replay(scope="account-b")
+    with check.assertRaisesRegex(ValueError, "version"):
+        trace_drawdown(points, prior=None, as_of=args["as_of"], version="latest")
+
+
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(
         unittest.FunctionTestCase(fn)
