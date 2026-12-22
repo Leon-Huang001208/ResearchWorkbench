@@ -2387,6 +2387,7 @@ function batchOperation(repository, controller, common, action, params, options)
     if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !ID.test(id) || !member(id))) fail('BATCH_MEMBERS_INVALID');
     const rows = ids.map(member), parent = source(taskId);
     const initial = inspect(parent);
+    assertNoIgnoredData(parent.featureWorktree,options);
     const removed = batch?.ids.filter(id => !ids.includes(id)) ?? [];
     if (batch && (batch.ids.filter(id => ids.includes(id)).join(',') !== params.members ||
         removed.some(id => ancestor(member(id).head,initial)))) fail('BATCH_ALREADY_BOUND');
@@ -2396,7 +2397,7 @@ function batchOperation(repository, controller, common, action, params, options)
       if (row.parent && row.parent !== taskId || sha256(JSON.stringify(child)) !== row.receiptSha256 || child.featureBranch !== row.branch || child.featureWorktree !== row.dir ||
           inspect(child) !== row.head || !ancestor(row.base,parent.baseCommit) || ancestor(row.head,parent.baseCommit)) fail('BATCH_MEMBER_CHANGED');
     }
-    if (queue.members.some(m => !m.parent && !ids.includes(m.id) && !ancestor(m.head,parent.baseCommit) &&
+    if (queue.members.some(m => !m.retired && !ids.includes(m.id) && !ancestor(m.head,parent.baseCommit) &&
         rows.some(r => ancestor(m.head,r.head)))) fail('BATCH_DEPENDENCY_MISSING');
     if (removed.length) {
       for (const id of removed) delete member(id).parent;
@@ -2412,8 +2413,9 @@ function batchOperation(repository, controller, common, action, params, options)
     }
     for (const row of rows) {
       if (ancestor(row.head,inspect(parent))) continue;
+      assertNoIgnoredData(parent.featureWorktree,options);
       repository.assertLockOwned();
-      const merged = git(parent.featureWorktree,['merge','--no-ff','--no-edit',row.head],options,{allowFailure:true});
+      const merged = git(parent.featureWorktree,['merge','--no-ff','--no-edit','--no-overwrite-ignore',row.head],options,{allowFailure:true});
       if (merged.status !== 0) {
         queue.batches.find(b => b.id === taskId).lastFailure = {member:row.id,at:Date.now(),exit:merged.status};
         save(); fail('BATCH_MERGE_INCOMPLETE');
