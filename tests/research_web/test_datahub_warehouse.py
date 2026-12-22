@@ -2,16 +2,23 @@
 
 import json
 import unittest
-from datetime import UTC, date, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from test_api import isolated_keyring  # noqa: F401 — shared autouse pytest fixture
 
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.providers import Result
+from app.research_web.datahub.readiness import (
+    ReadinessEvidence,
+    ReadinessReader,
+    ReadinessResult,
+    query_readiness,
+)
 from app.research_web.market_store import (
     Batch,
     DatasetIdentity,
@@ -22,6 +29,151 @@ from app.research_web.market_store import (
     RawOriginal,
     StoreScope,
 )
+
+
+class ReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.scope = StoreScope("alice", "personal", "wind", "a" * 64)
+        self.dataset = DatasetIdentity(
+            "market_bars",
+            "000001.SZ",
+            "CN",
+            "daily",
+            "CNY",
+            "none",
+            "raw",
+            "b" * 64,
+            ("open", "close"),
+        )
+        self.backend = InMemoryMarketStore(emit_events=False)
+        self.allowed = True
+        self.service = MarketStoreService(
+            self.backend,
+            lambda actor, scope, action: self.allowed
+            and (actor, scope, action) == ("alice", self.scope, "read"),
+        )
+        self.t = datetime(2026, 1, 5, 8, tzinfo=UTC)
+        self.period = self.t.date()
+        self.minute = timedelta(minutes=1)
+        self.lookup = Mock(side_effect=self.receipt)
+        self.changes = {}
+        self.raw = RawOriginal(b"fixture")
+        self.facts = tuple(
+            Fact(
+                metric,
+                self.period,
+                "daily",
+                "1",
+                self.t,
+                self.t + self.minute,
+                "v1",
+                self.raw.sha256,
+            )
+            for metric in self.dataset.metrics
+        )
+
+    def commit(self, *facts):
+        self.backend.commit_batch(self.scope, self.dataset, Batch(facts, (self.raw,)))
+
+    def receipt(self, key, cutoff):
+        return replace(
+            ReadinessEvidence(
+                key, self.t, "capture-1", self.t + 2 * self.minute, "validation-1", "dq-v1", True
+            ),
+            **self.changes,
+        )
+
+    def query(self, **kwargs):
+        args = {
+            "actor": "alice",
+            "scope": self.scope,
+            "source_id": "wind",
+            "dataset": self.dataset,
+            "target_period": self.period,
+            "as_of": self.t + 2 * self.minute,
+            "reader": ReadinessReader(self.service, self.lookup),
+        }
+        return query_readiness(**{**args, **kwargs})
+
+    def test_exact_cutoff_and_revalidation_keep_version(self):
+        self.commit(*self.facts)
+        result = self.query()
+        self.assertEqual(
+            (result.status, result.known_at, result.ready_at),
+            ("ready", self.t + self.minute, self.t + 2 * self.minute),
+        )
+        self.assertRegex(result.version, "^[0-9a-f]{64}$")
+        self.assertEqual(result.evidence_refs, ("capture-1", "validation-1"))
+        self.changes = {"validation_ref": "validation-2", "validated_at": self.t + 3 * self.minute}
+        self.assertEqual(self.query(as_of=self.t + 3 * self.minute).version, result.version)
+
+    def test_authorization_checked_on_every_read_before_lookup(self):
+        self.commit(*self.facts)
+        self.assertEqual(self.query().status, "ready")
+        self.allowed = False
+        self.assertEqual(self.query().reason, "access_denied")
+        self.allowed = True
+        for args in (
+            {"actor": "eve"},
+            {"source_id": "auto"},
+            {"scope": replace(self.scope, config_digest="d" * 64)},
+            {"as_of": self.t.replace(tzinfo=None)},
+        ):
+            self.assertEqual(self.query(**args).status, "blocked")
+        self.assertEqual(self.lookup.call_count, 1)
+
+    def test_incomplete_wrong_day_and_late_ingestion_never_lookup_proof(self):
+        self.commit(self.facts[0])
+        self.assertEqual(self.query().status, "pending")
+        self.commit(self.facts[1])
+        self.assertEqual(self.query(as_of=self.t).status, "pending")
+        self.assertEqual(self.query(target_period=date(2026, 1, 6)).status, "pending")
+        self.lookup.assert_not_called()
+
+    def test_validation_after_cutoff_reveals_no_future_verdict_or_refs(self):
+        self.commit(*self.facts)
+        self.changes = {"accepted": False}
+        pending = self.query(as_of=self.t + self.minute)
+        self.assertEqual(
+            pending, ReadinessResult("pending", "awaiting_validation", self.t + self.minute)
+        )
+        self.assertEqual(self.query().status, "blocked")
+
+    def test_invalid_or_absent_receipts_fail_closed(self):
+        self.commit(*self.facts)
+        for change in (
+            {"accepted": 1},
+            {"ruleset": ""},
+            {"capture_ref": ""},
+            {"validated_at": self.t},
+            {"validated_at": None},
+            {"validation_ref": None},
+            {"captured_at": self.t.replace(tzinfo=None)},
+        ):
+            self.changes = change
+            self.assertEqual(self.query().status, "blocked")
+        self.lookup.side_effect = [None, RuntimeError("private")]
+        self.assertEqual(self.query().reason, "missing_evidence")
+        self.assertEqual(self.query(), ReadinessResult("blocked", "reader_failed"))
+
+    def test_revision_requires_matching_evidence(self):
+        self.commit(*self.facts)
+        old = self.query()
+        key = self.lookup.call_args.args[0]
+        self.commit(
+            replace(
+                self.facts[0],
+                source_version="v2",
+                value_json="2",
+                ingested_at=self.t + 2 * self.minute,
+            )
+        )
+        self.changes = {"key": key}
+        self.assertEqual(self.query().reason, "evidence_mismatch")
+        self.changes = {}
+        new = self.query()
+        self.assertEqual(new.status, "ready")
+        self.assertNotEqual(old.version, new.version)
 
 
 class WarehouseBridgeTests(unittest.TestCase):
