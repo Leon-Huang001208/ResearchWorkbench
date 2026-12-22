@@ -1526,3 +1526,527 @@ def test_etf_backtest_validation_missing_lake_and_mode_ro(tmp_path, monkeypatch)
     for target, kwargs in connect_calls:
         assert "mode=ro" in target
         assert kwargs.get("uri") is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 Offline Tests: Regime-Dynamic ETF Backtest, Alerts + Push, Report Handoff
+# ---------------------------------------------------------------------------
+
+
+def _seed_regime_history(db_path: Path, dates: list[str], labels_by_idx: list[str]) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS market_regime_daily (
+                trade_date TEXT PRIMARY KEY,
+                regime_label TEXT,
+                trend_score REAL
+            )
+            """)
+        conn.executemany(
+            "INSERT OR REPLACE INTO market_regime_daily (trade_date, regime_label, trend_score) VALUES (?, ?, ?)",
+            [(dt, lbl, 50.0) for dt, lbl in zip(dates, labels_by_idx, strict=True)],
+        )
+        conn.commit()
+
+
+def test_etf_backtest_regime_dynamic_strict_causality_and_override(tmp_path, monkeypatch):
+    lake = tmp_path / "etf_regime_lake"
+    db_path = _make_phase2_etf_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+
+    with sqlite3.connect(db_path) as conn:
+        common_days = [
+            r[0]
+            for r in conn.execute(
+                "SELECT trade_date FROM bars_daily_raw WHERE symbol = '511260.SH' ORDER BY trade_date ASC"
+            ).fetchall()
+        ]
+    # Cycle through all 5 canonical regimes across the window
+    cycle = [
+        "bull_main_wave",
+        "rebound_rotation",
+        "range_chop",
+        "bubble_overheat",
+        "bear_defensive",
+    ]
+    labels = [cycle[(i // 60) % len(cycle)] for i in range(len(common_days))]
+    _seed_regime_history(db_path, common_days, labels)
+
+    client = TestClient(create_app())
+
+    # 1. Static mode backward compatibility includes mode='static' & regime_summary=None
+    static_resp = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "holdings": [
+                {"symbol": "510300.SH", "weight_pct": 60.0},
+                {"symbol": "511260.SH", "weight_pct": 40.0},
+            ],
+            "lookback": "MAX",
+        },
+    )
+    assert static_resp.status_code == 200, static_resp.text
+    static_body = static_resp.json()
+    assert static_body["mode"] == "static"
+    assert static_body["regime_summary"] is None
+
+    # 2. Dynamic mode auto-derives holdings from default regime_assets
+    dyn_agg_resp = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "mode": "regime_dynamic",
+            "regime_profile": "aggressive",
+            "lookback": "MAX",
+            "rebalance_freq": "quarterly",
+            "fee_bps": 5.0,
+        },
+    )
+    assert dyn_agg_resp.status_code == 200, dyn_agg_resp.text
+    dyn_agg = dyn_agg_resp.json()
+    assert dyn_agg["available"] is True
+    assert dyn_agg["mode"] == "regime_dynamic"
+    rs = dyn_agg["regime_summary"]
+    assert rs is not None
+    assert rs["profile"] == "aggressive"
+    assert rs["assets"] == {
+        "equity": "510300.SH",
+        "bond": "511260.SH",
+        "gold": "518880.SH",
+        "cash": "CASH_CN",
+    }
+    assert rs["switch_count"] >= 4
+    assert len(rs["switches"]) == min(rs["switch_count"], 40)
+    assert len(rs["regime_breakdown"]) == 5
+    assert sum(row["days"] for row in rs["regime_breakdown"]) == dyn_agg["trading_days"] - 1
+    assert abs(sum(row["share_pct"] for row in rs["regime_breakdown"]) - 100.0) < 0.2
+    sc = rs["static_comparison"]
+    assert sc["cagr_pct"] is not None
+    assert sc["excess_cagr_pct"] == round(dyn_agg["metrics"]["cagr_pct"] - sc["cagr_pct"], 2)
+    assert sc["max_dd_improvement_pct"] == round(
+        abs(sc["max_drawdown_pct"]) - abs(dyn_agg["metrics"]["max_drawdown_pct"]), 2
+    )
+
+    # 3. STRICT CAUSALITY check A: mutating market_regime_daily on the FINAL day must NOT alter results
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE market_regime_daily SET regime_label = 'bubble_overheat' WHERE trade_date = ?",
+            (common_days[-1],),
+        )
+        conn.commit()
+    dyn_agg_after_tail = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "mode": "regime_dynamic",
+            "regime_profile": "aggressive",
+            "lookback": "MAX",
+            "rebalance_freq": "quarterly",
+            "fee_bps": 5.0,
+        },
+    ).json()
+    assert dyn_agg_after_tail["metrics"] == dyn_agg["metrics"]
+    assert dyn_agg_after_tail["curve"] == dyn_agg["curve"]
+    assert dyn_agg_after_tail["regime_summary"]["switches"] == rs["switches"]
+
+    # 4. Balanced profile & custom regime_weights_override
+    dyn_bal = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "mode": "regime_dynamic",
+            "regime_profile": "balanced",
+            "regime_weights_override": {
+                "bull_main_wave": {"equity": 90.0, "bond": 4.0, "gold": 3.0, "cash": 3.0},
+            },
+            "lookback": "MAX",
+            "rebalance_freq": "none",
+            "fee_bps": 0.0,
+        },
+    ).json()
+    assert dyn_bal["available"] is True
+    assert dyn_bal["regime_summary"]["profile"] == "balanced"
+    assert dyn_bal["regime_summary"]["matrix_used"]["bull_main_wave"]["equity"] == 90.0
+    assert dyn_bal["regime_summary"]["matrix_used"]["bear_defensive"]["equity"] == 5.0
+
+    # 5. Validation errors -> 422
+    bad_payloads = [
+        {"mode": "static"},  # missing holdings
+        {"mode": "regime_dynamic", "regime_assets": {"equity": "510300.SH"}},  # missing buckets
+        {
+            "mode": "regime_dynamic",
+            "regime_weights_override": {
+                "unknown_regime": {"equity": 50.0, "bond": 50.0, "gold": 0.0, "cash": 0.0}
+            },
+        },
+        {
+            "mode": "regime_dynamic",
+            "regime_weights_override": {
+                "bull_main_wave": {"equity": 50.0, "bond": 10.0, "gold": 0.0, "cash": 0.0}
+            },
+        },
+    ]
+    for bad in bad_payloads:
+        assert client.post("/api/research/pit-cockpit/etf-backtest", json=bad).status_code == 422
+
+    # 6. Tier-1 adjustment_factors visibility in /etf-universe (518880.SH is adj_qfq with 0 warnings)
+    univ = client.get("/api/research/pit-cockpit/etf-universe?limit=50").json()
+    by_sym = {x["symbol"]: x for x in univ["items"]}
+    assert by_sym["518880.SH"]["return_tier"] == "adj_qfq"
+    assert by_sym["518880.SH"]["warnings"] == []
+
+
+def test_etf_backtest_regime_dynamic_zero_lookahead_on_crash_day(tmp_path, monkeypatch):
+    """Prove day t cannot see day t's regime flip (only day t-1), and protects starting day t+1."""
+    lake = tmp_path / "causal_crash_lake"
+    db_path = lake / "lake" / "research.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    days = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"]
+    # Equity crashes -50% on day 2 (2026-01-07) and another -50% on day 3 (2026-01-08)
+    eq_px = [100.0, 100.0, 50.0, 25.0, 25.0]
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript("""
+            CREATE TABLE bars_daily_raw (symbol TEXT, trade_date TEXT, asset_type TEXT, close REAL, amount REAL);
+            CREATE TABLE bond_daily_raw (symbol TEXT, trade_date TEXT, close REAL);
+            CREATE TABLE market_regime_daily (trade_date TEXT PRIMARY KEY, regime_label TEXT);
+            """)
+        for dt, px in zip(days, eq_px, strict=True):
+            conn.execute(
+                "INSERT INTO bars_daily_raw VALUES ('510300.SH', ?, 'etf', ?, 1e9)", (dt, px)
+            )
+            conn.execute(
+                "INSERT INTO bars_daily_raw VALUES ('511260.SH', ?, 'etf', 100.0, 1e9)", (dt,)
+            )
+            conn.execute(
+                "INSERT INTO bars_daily_raw VALUES ('518880.SH', ?, 'etf', 100.0, 1e9)", (dt,)
+            )
+            conn.execute("INSERT INTO bond_daily_raw VALUES ('CN_BOND_1Y', ?, 0.0)", (dt,))
+        # Pre-start day 2026-01-02 and days 0,1 are bull_main_wave (100% equity);
+        # Regime flips to bear_defensive (0% equity) ON crash day 2026-01-07!
+        conn.executemany(
+            "INSERT INTO market_regime_daily VALUES (?, ?)",
+            [
+                ("2026-01-02", "bull_main_wave"),
+                ("2026-01-05", "bull_main_wave"),
+                ("2026-01-06", "bull_main_wave"),
+                ("2026-01-07", "bear_defensive"),
+                ("2026-01-08", "bear_defensive"),
+                ("2026-01-09", "bear_defensive"),
+            ],
+        )
+        conn.commit()
+
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+    client = TestClient(create_app())
+    resp = client.post(
+        "/api/research/pit-cockpit/etf-backtest",
+        json={
+            "mode": "regime_dynamic",
+            "regime_weights_override": {
+                "bull_main_wave": {"equity": 100.0, "bond": 0.0, "gold": 0.0, "cash": 0.0},
+                "bear_defensive": {"equity": 0.0, "bond": 100.0, "gold": 0.0, "cash": 0.0},
+            },
+            "lookback": "MAX",
+            "rebalance_freq": "none",
+            "fee_bps": 0.0,
+        },
+    ).json()
+    assert resp["available"] is True
+    nav_by_date = {pt["date"]: pt["portfolio_nav"] for pt in resp["curve"]}
+    # Day 2026-01-07 MUST still suffer the full -50% crash (NAV 1.0 -> 0.5) because regime flipped ON 2026-01-07
+    assert nav_by_date["2026-01-06"] == 1.0
+    assert nav_by_date["2026-01-07"] == 0.5
+    # Day 2026-01-08 switches to bear_defensive (0% equity) BEFORE day 2026-01-08's -50% crash -> NAV stays 0.5!
+    assert nav_by_date["2026-01-08"] == 0.5
+    assert resp["regime_summary"]["switches"] == [
+        {"date": "2026-01-08", "from_regime": "bull_main_wave", "to_regime": "bear_defensive"}
+    ]
+
+
+def test_strategy_alerts_scan_and_controlled_channel_push(tmp_path, monkeypatch):
+    lake = tmp_path / "alerts_lake"
+    db_path = _make_v2_lake(lake)
+    # Add: (1) an OPEN entry breaching stop loss; (2) a recent 5-day regime shift
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO trade_decision_journal
+            (entry_id, symbol, action, trade_date, framework_id, stop_loss_price, snapshot_7d_json, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "tdj_open_breach",
+                "300750.SZ",
+                "buy",
+                "2026-09-10",
+                "fw_alpha_one",
+                95.0,  # latest_close is 85.0 -> distance_to_stop_pct < 0 (critical!)
+                json.dumps({"status": "OPEN", "fill_price": 100.0, "position_size_pct": 10.0}),
+                "跌破止损位预警测试",
+                "2026-09-10T09:30:00Z",
+            ),
+        )
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO market_regime_daily
+            (trade_date, regime_label, trend_score, fan_rotation_speed, bubble_temp_score,
+             growth_vs_value_20d, large_vs_small_20d, sentiment_phase, details_json)
+            VALUES (?, ?, 40.0, NULL, 30.0, 1.0, 0.0, 'ferment', '{}')
+            """,
+            [
+                ("2026-12-18", "rebound_rotation"),
+                ("2026-12-17", "rebound_rotation"),
+            ],
+        )
+        conn.commit()
+
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+    app = FastAPI()
+    app.include_router(routes_mod.router)
+
+    def _fake_enrich(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for e in entries:
+            item = dict(e)
+            if item["symbol"] == "603986.SH":
+                item["logic_alert"] = {"tone": "warning", "label": "景气度边际放缓"}
+            elif item["symbol"] == "688981.SH":
+                item["logic_alert"] = {"tone": "danger", "label": "法证红灯证伪"}
+            out.append(item)
+        return out
+
+    dispatched: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    class _FakeChannelStore:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = {r["id"]: r for r in rows}
+
+        def list(self) -> dict[str, Any]:
+            return {"items": list(self._rows.values())}
+
+        def get(self, channel_id: str) -> dict[str, Any]:
+            return dict(self._rows[channel_id])
+
+    async def _fake_transport(channel: dict[str, Any], event: dict[str, Any]) -> None:
+        dispatched.append((channel, event))
+
+    channel_store = _FakeChannelStore(
+        [
+            {
+                "id": "ch_feishu_1",
+                "name": "飞书投研群",
+                "kind": "feishu_app",
+                "enabled": True,
+                "configured": True,
+                "secret": "SUPER_SECRET_NEVER_EXPOSE",
+                "credential_ref": {"service": "ResearchWorkbench.Delivery", "account": "x"},
+            },
+            {
+                "id": "ch_disabled",
+                "name": "备用邮件",
+                "kind": "smtp",
+                "enabled": False,
+                "configured": True,
+            },
+        ]
+    )
+    app.state.research = SimpleNamespace(
+        logic=SimpleNamespace(enrich_cockpit_journal=_fake_enrich),
+        delivery_channels=channel_store,
+        automations=SimpleNamespace(
+            channels=channel_store,
+            dispatcher=SimpleNamespace(transport=_fake_transport),
+        ),
+    )
+    client = TestClient(app)
+
+    # 1. GET /alerts deterministic scan & zero secret leakage
+    resp = client.get("/api/research/pit-cockpit/alerts")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is True
+    assert "SUPER_SECRET_NEVER_EXPOSE" not in resp.text
+    assert "credential_ref" not in resp.text
+    assert body["channels"] == [
+        {"id": "ch_feishu_1", "name": "飞书投研群", "kind": "feishu_app", "enabled": True},
+        {"id": "ch_disabled", "name": "备用邮件", "kind": "smtp", "enabled": False},
+    ]
+
+    kinds = {a["kind"] for a in body["alerts"]}
+    assert {
+        "stop_loss_breach",
+        "near_stop_loss",
+        "holding_veto_triggered",
+        "holding_logic_alert",
+        "regime_shift_alert",
+    }.issubset(kinds)
+    assert body["counts"]["critical"] >= 3  # breach + veto + danger logic alert
+    assert body["counts"]["warning"] >= 3  # near_stop + warning logic alert + regime_shift
+    assert body["counts"]["total"] == len(body["alerts"])
+
+    # 2. POST /alerts/push guards: 403 without header, 422 on extra field
+    assert (
+        client.post("/api/research/pit-cockpit/alerts/push", json={"dry_run": True}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/research/pit-cockpit/alerts/push",
+            headers={"X-Research-User-Action": "?1"},
+            json={"dry_run": True, "extra_bad": 1},
+        ).status_code
+        == 422
+    )
+
+    # 3. dry_run=True preview (no outbound dispatch)
+    dry = client.post(
+        "/api/research/pit-cockpit/alerts/push",
+        headers={"X-Research-User-Action": "?1"},
+        json={"min_severity": "critical", "dry_run": True},
+    ).json()
+    assert dry["pushed"] is False
+    assert dry["dry_run"] is True
+    assert dry["alert_count"] == body["counts"]["critical"]
+    assert dry["channel_id"] == "ch_feishu_1"
+    assert "策略风控预警简报" in dry["markdown"]
+    assert len(dispatched) == 0
+
+    # 4. dry_run=False live push via DeliveryTransport
+    live = client.post(
+        "/api/research/pit-cockpit/alerts/push",
+        headers={"X-Research-User-Action": "?1"},
+        json={"channel_id": "ch_feishu_1", "min_severity": "warning", "dry_run": False},
+    ).json()
+    assert live["pushed"] is True
+    assert live["dry_run"] is False
+    assert live["channel_id"] == "ch_feishu_1"
+    assert len(dispatched) == 1
+    assert dispatched[0][1]["kind"] == "strategy_risk_alerts"
+
+    # 5. Disabled or unconfigured channel honestly returns channel_not_configured (NEVER fakes success)
+    disabled_push = client.post(
+        "/api/research/pit-cockpit/alerts/push",
+        headers={"X-Research-User-Action": "?1"},
+        json={"channel_id": "ch_disabled", "min_severity": "warning", "dry_run": False},
+    ).json()
+    assert disabled_push["pushed"] is False
+    assert disabled_push["reason"] == "channel_not_configured"
+
+    # 6. Missing automation store degrades cleanly on GET /alerts and honestly refuses push
+    bare_app = FastAPI()
+    bare_app.include_router(routes_mod.router)
+    bare_client = TestClient(bare_app)
+    bare_alerts = bare_client.get("/api/research/pit-cockpit/alerts").json()
+    assert bare_alerts["available"] is True
+    assert bare_alerts["channels"] == []
+    bare_push = bare_client.post(
+        "/api/research/pit-cockpit/alerts/push",
+        headers={"X-Research-User-Action": "?1"},
+        json={"dry_run": False},
+    ).json()
+    assert bare_push["pushed"] is False
+    assert bare_push["reason"] == "channel_not_configured"
+
+
+def test_strategy_report_draft_handoff(tmp_path, monkeypatch):
+    lake = tmp_path / "draft_lake"
+    _make_v2_lake(lake)
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", str(lake))
+    client = TestClient(create_app())
+
+    # 1. Requires X-Research-User-Action: ?1 and forbids extra fields
+    assert client.post("/api/research/pit-cockpit/handoff/report-draft", json={}).status_code == 403
+    assert (
+        client.post(
+            "/api/research/pit-cockpit/handoff/report-draft",
+            headers={"X-Research-User-Action": "?1"},
+            json={"unexpected_key": True},
+        ).status_code
+        == 422
+    )
+
+    # 2. Full weekly allocation report draft with ETF dynamic backtest snapshot
+    snapshot = {
+        "mode": "regime_dynamic",
+        "effective_start_date": "2022-01-04",
+        "effective_end_date": "2026-12-21",
+        "trading_days": 1200,
+        "metrics": {
+            "total_return_pct": 48.5,
+            "cagr_pct": 8.4,
+            "sharpe": 1.12,
+            "max_drawdown_pct": -9.8,
+            "calmar": 0.86,
+        },
+        "regime_summary": {
+            "switch_count": 14,
+            "static_comparison": {
+                "label": "固定权重基准 (60/25/10/5)",
+                "excess_cagr_pct": 2.35,
+                "max_dd_improvement_pct": 6.4,
+            },
+            "regime_breakdown": [
+                {
+                    "regime": "bull_main_wave",
+                    "label": "主升浪进攻",
+                    "days": 320,
+                    "share_pct": 26.7,
+                    "cumulative_return_pct": 31.2,
+                }
+            ],
+        },
+        "holding_contributions": [
+            {
+                "symbol": "510300.SH",
+                "name": "沪深300ETF",
+                "weight_pct": 45.0,
+                "total_return_pct": 22.0,
+                "contribution_pct": 18.5,
+            }
+        ],
+    }
+    resp = client.post(
+        "/api/research/pit-cockpit/handoff/report-draft",
+        headers={"X-Research-User-Action": "?1"},
+        json={
+            "profile": "aggressive",
+            "include_macro": True,
+            "include_frameworks": True,
+            "include_journal": True,
+            "etf_backtest_snapshot": snapshot,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["draft_id"].startswith("strdrf_")
+    assert body["source"] == "strategy_workbench"
+    assert body["as_of_date"] == "2026-12-21"
+    assert [s["id"] for s in body["sections"]] == [
+        "macro_soil",
+        "frameworks_industries",
+        "journal_risk",
+        "etf_backtest",
+    ]
+    for sec in body["sections"]:
+        assert sec["heading"]
+        assert sec["markdown"]
+    assert "PIT 土壤动态择时" in body["markdown"]
+    assert "中债10Y收益率" in body["markdown"]
+    assert "申万一级行业" in body["markdown"]
+    assert "实盘敞口对比" in body["markdown"]
+
+    # 3. Missing lake degrades gracefully into a valid draft structure
+    monkeypatch.setenv("RWB_RESEARCH_LAKE_ROOT", "/dev/null/no-workdisk")
+    miss = client.post(
+        "/api/research/pit-cockpit/handoff/report-draft",
+        headers={"X-Research-User-Action": "?1"},
+        json={
+            "title": "离线快照测试周报",
+            "profile": "balanced",
+            "include_macro": True,
+            "include_frameworks": False,
+            "include_journal": False,
+        },
+    )
+    assert miss.status_code == 201, miss.text
+    miss_body = miss.json()
+    assert miss_body["source"] == "strategy_workbench"
+    assert miss_body["title"] == "离线快照测试周报"
+    assert [s["id"] for s in miss_body["sections"]] == ["macro_soil"]
