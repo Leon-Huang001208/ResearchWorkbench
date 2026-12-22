@@ -85,7 +85,7 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 在用户主动冻结时，可在 `session_id` 与 `hit_ids` 外提供最多 8 条 `attributions`。`hit_id` 绑定原始依据，`relay_hit_ids` 可按顺序列出最多 7 个转载或摘要命中，原始与转述命中必须互异且均属于本次选择。`subject` 为未消歧对象名，`proposer` 为原提出者，`statement` 记录陈述，`category` 保留预测、目标、披露等类型，`stance` 为 supports、challenges 或 context。可选 `conditions` 与带时区的 `verify_by` 分别记录适用条件和复核期限。`paths` 按从原始出处到阅读者的顺序记录中间转述者，直接引用使用 `[[]]`。每条最多 16 条不同路径，每条路径至多 8 个不同转述者。标注由用户提供，尚待核实，保存后与原件一起参与内容寻址。修改产生另一份冻结记录，旧记录不变。
 
-向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。普通保全 GET 和冻结回执只返回原有证据字段，不回显标注。原件下载仍按原合同执行。
+向 `POST /api/research/knowledge/read` 提交 `mode="attribution"`、原 `session_id` 和 1–8 个不同的 `evidence_ids`，需要 `X-Research-User-Action: ?1`。仅处理带标注的当前研究证据，合计至多 8 个不同命中。复核当前身份、会话、库、路径、版本、原件与分块后，返回原文、定位和每条标注。同步停用或任一来源失效则整批拒绝。`distinct_documents` 统计引用的原始与转述文件的不同摘要数，`distinct_originals` 仅按用户标为原始依据的 SHA-256 去重，同一研报经三路转述只算一份。不同字节的转载可能同源，数量不证明来源相互独立。转述不改变陈述类别，不授予事实认定、历史或正式报告资格。普通保全 GET 和当前研究冻结回执均不回显标注。当前研究冻结回执也不返回摘录。原件下载仍按原合同执行。
 
 标注可附 `relation`，从 `subject` 经 `predicate` 指向 `target`，可附 `product` 和 `scope`。`basis` 由用户选择披露、多方印证、机构观点、推断或争议（`disclosure`、`corroboration`、`institution_view`、`inference`、`dispute`）。`valid_from` 含起点，`valid_to` 不含终点，省略表示未指定结束时间。`known_at` 与 `time_evidence` 保存用户提供的可得时间和依据。所有时间须含时区。
 
@@ -121,11 +121,13 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 | `POST /api/research/knowledge/scopes` | 明确用户动作；确认来源可得时点与时间证据，锁定报告期、截止、原件及完整分块指纹。 |
 | `POST /api/research/knowledge/search` | `{session_id, query}` 检索当前同步清单并生成会话命中回执；保留普通检索与已批准 scope 的 Top 8 原文流程，不返回生成答案。 |
 | `POST /api/research/knowledge/read` | `{session_id, hit_id}` 读取同会话回执并复核源状态；保留当前授权文档读取及 scope 冻结字节复核。 |
-| `POST /api/research/knowledge/freeze` | 明确用户动作；`{session_id, hit_ids}` 冻结当前研究回执，或沿旧 scope 冻结所选分块及原件，独立写入证据。 |
-| `GET /api/research/knowledge/evidence/{identifier}` | 当前 RWB 账号读取本地不可变证据，复核 manifest 和已存原件。 |
-| `GET /api/research/knowledge/evidence/{identifier}/original/{sha}` | 当前 RWB 账号下载该证据实际包含的原件，不解析任意路径。 |
+| `POST /api/research/knowledge/freeze` | 明确用户动作；`{session_id, hit_ids}` 冻结当前研究回执，只返回证据 ID、清单摘要、会话和资格状态，或沿旧 scope 冻结所选分块及原件，独立写入证据。 |
+| `GET /api/research/knowledge/evidence/{identifier}` | 核对当前身份、库、文档和分块指纹后读取本地清单与摘录，不含标注。 |
+| `GET /api/research/knowledge/evidence/{identifier}/original/{sha}` | 仅限该证据包含的原件。逐项复核相同摘要对应的文档下载权及上游、本地字节摘要。 |
 | `POST /api/research/internal/data/knowledge-query` | 原 DataKey 回调；仅接受 `{session_id, query}`，Host 依据持久会话选择普通 current 或单轮 grant；正式分支另核对可信原生 caller，不接收模型自选 scope。 |
 | `POST /api/research/internal/data/knowledge-read` | 原 DataKey 回调；仅接受 `{session_id, hit_id}`，正式句柄绑定当前 scope／请求／grant；不开放配置、扫描或冻结。 |
+
+两项证据 GET 均禁止缓存。当前研究要求原会话仍允许资料、同步启用且绑定同一服务、用户、空间和库。旧 scope 证据通过原批准范围核对服务与文档。摘录读取权与原件下载权分别核验。相应授权或内容无法复核时拒绝返回，已保存的证据仍保留。DataHub 的 `capture_ref` 不提供知识库原件或下载授权。
 
 资料异步操作在网络读取、授权复核和存储提交全过程持有既有 resident `admission`；维护冻结生效时拒绝新操作，返回 `knowledge_maintenance_busy`，不通过查询通道绕过停机门。绑定元数据写前及读取同为16 KiB上限，超限不写入不可恢复的大记录。
 
