@@ -514,6 +514,16 @@ def test_one_snapshot_preserves_all_operation_anchors():
 
     assert len(operations) == 642
     assert snapshot_ops == live_ops
+    for slug, route in (
+        ("sessions", "discovery/candidates"),
+        ("sessions", "discovery/candidates/{event_id}/actions"),
+        ("frameworks", "logic/claims/{claim_id}/condition"),
+        ("frameworks", "logic/claims/{claim_id}/review"),
+    ):
+        domain = next(d for d in snapshot["domains"] if d["slug"] == slug)
+        section = domain["markdown"].split(f"### POST /api/research/{route}\n", 1)[1]
+        operation = section.split("\n### ", 1)[0]
+        assert "X-Research-User-Action: ?1" in operation and "403" in operation
     automation = next(d for d in snapshot["domains"] if d["slug"] == "automation")
     retry = (
         automation["markdown"]

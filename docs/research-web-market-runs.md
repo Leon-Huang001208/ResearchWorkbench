@@ -1,6 +1,6 @@
 # 团队观察池执行与资产笔记
 
-查看时使用 `GET /api/server/team-watchlists`。执行方在实验或报告开始时向 `/api/server/team-watchlists/{pool_id}/runs` 发 POST，提交 `purpose`（`experiment` 或 `report`）和 `execution_id`，携带当前页账号头 `X-RWB-Page-User`。以响应的 `symbols` 为执行输入，保存池号、用途、执行编号、成员版本 `member_version` 和服务器冻结时间 `frozen_at`（Unix 秒）。更换样本另起编号。原地址后追加 `/{purpose}/{execution_id}` 发 GET 复查。缺失或损坏时停止复现，不得回填最新名单。
+查看时使用 `GET /api/server/team-watchlists`。执行方在实验或报告开始时向 `/api/server/team-watchlists/{pool_id}/runs` 发 POST，提交 `purpose`（`experiment` 或 `report`）和 `execution_id`，携带当前页账号头 `X-RWB-Page-User`。以响应的 `symbols` 为执行输入，保存池号、用途、执行编号、成员版本 `member_version` 和服务器冻结时间 `frozen_at`（Unix 秒）。更换样本另起编号。原地址后追加 `/{purpose}/{execution_id}` 发 GET 复查。缺失或损坏时停止复现，不得回填最新名单。快照成员格式损坏时，读取和重试均返回 503 `watchlist_run_unavailable`，并保留原文件。
 
 网关调用 `watchlist_runs.configure(app, accounts, watchlists_store)`，在通配代理前直接挂载 `watchlist_runs.router`。每个账号库的 `shared` 目录对应唯一团队空间，快照键包含该空间、会话账号、池、用途和执行编号。首次写入以原子链接决定并发胜者，独立执行回执记录完整快照摘要。保留回执时快照缺失将拒绝重建，备份和恢复须同时保留两者。池删除、分组撤权、账号禁用或会话失效阻止历史读取及重试。快照不授予行情、财务、报告或外发权限。执行方仍须单独校验目标资源权限。
 
