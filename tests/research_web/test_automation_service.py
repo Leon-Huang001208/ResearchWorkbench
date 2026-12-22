@@ -1144,6 +1144,21 @@ async def test_warehouse_to_automation(tmp_path):
     warehouse.lookup.assert_not_called()
     assert executions == [first["id"], revision["id"]]
     warehouse.allowed = True
+
+    def revoke_after_read(key, at):
+        proof = warehouse.receipt(key, at)
+        warehouse.allowed = False
+        return proof
+
+    warehouse.lookup.side_effect = revoke_after_read
+    decision = tick()
+    assert (decision.status, decision.reason) == ("blocked", "access_denied")
+    assert decision.version is decision.fact_id is decision.known_at is decision.ready_at is None
+    assert decision.evidence_refs == ()
+    with pytest.raises(ValueError, match="dependency_not_ready"):
+        decision.request_id(version)
+
+    warehouse.allowed = True
     cancelled = MarketStoreCancelled(OperationOutcome(False, True))
     warehouse.lookup.side_effect = cancelled
     with pytest.raises(MarketStoreCancelled) as caught:

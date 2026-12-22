@@ -117,16 +117,29 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
     bindings = catalog.get("bindings")
     if not isinstance(sources, list) or not isinstance(bindings, list):
         return result("unverified", [{"code": "data_state_unknown"}])
+    keys = (
+        "integration_completed",
+        "configured",
+        "dependency_ready",
+        "allowed",
+        "callable",
+    )
     by_source = {}
     for row in sources:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
             continue
         source_id = row["id"]
-        # Conflicting facts for the same identity cannot be resolved by order.
-        if source_id in by_source and by_source[source_id] != row.get("readiness"):
+        readiness = row.get("readiness")
+        # Validate before equality comparison because True == 1 in Python.
+        if (
+            not isinstance(readiness, dict)
+            or any(type(readiness.get(key)) is not bool for key in keys)
+            or source_id in by_source
+            and by_source[source_id] != readiness
+        ):
             by_source[source_id] = None
         else:
-            by_source[source_id] = row.get("readiness")
+            by_source[source_id] = readiness
     missing, omitted, blocked = [], [], []
     for requirement in requirements:
         failures = set()
@@ -149,16 +162,6 @@ def data_preflight(metadata: dict, catalog: dict) -> dict:
             source_id = binding.get("source_id")
             readiness = by_source.get(source_id) if isinstance(source_id, str) else None
             if not isinstance(readiness, dict):
-                failures.add("data_state_unknown")
-                continue
-            keys = (
-                "integration_completed",
-                "configured",
-                "dependency_ready",
-                "allowed",
-                "callable",
-            )
-            if any(type(readiness.get(key)) is not bool for key in keys):
                 failures.add("data_state_unknown")
                 continue
             if not all(readiness[key] for key in keys):

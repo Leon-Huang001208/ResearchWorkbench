@@ -1064,7 +1064,30 @@ def test_gateway_system_diagnostics(server):
     assert result.status_code == 200
     assert "no-store" in result.headers["cache-control"]
     assert {"environment", "storage", "business"} <= set(result.json()["unknown"])
-    accounts.logout(browser.cookies["rwb_session"])
+    admin_id = accounts.authenticate(browser.cookies["rwb_session"]).id
+    assert browser.get(url, params={"rwb_user": [alice.id, admin_id]}).status_code == 401
+    headers = [("X-RWB-Page-User", admin_id), ("X-RWB-Page-User", alice.id)]
+    assert browser.get(url, headers=headers).status_code == 401
+
+    async def require_change(user_id):
+        accounts.update_user_governance(user_id, must_change_password=True)
+        return {"environment": "production"}
+
+    browser.app.state.system_snapshot = require_change
+    blocked = browser.get(url)
+    assert blocked.status_code == 403 and "production" not in blocked.text
+    browser.app.state.system_snapshot = AsyncMock()
+    assert browser.get(url).status_code == 403
+    browser.app.state.system_snapshot.assert_not_awaited()
+    accounts.update_user_governance(admin_id, must_change_password=False)
+
+    async def revoke_during_snapshot(user_id):
+        accounts.logout(browser.cookies["rwb_session"])
+        return {"environment": "production"}
+
+    browser.app.state.system_snapshot = revoke_during_snapshot
+    denied = browser.get(url)
+    assert denied.status_code == 401 and "production" not in denied.text
     assert browser.get(url).status_code == 401
     assert not forwarded
 

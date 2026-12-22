@@ -175,3 +175,22 @@ def test_conflicting_source_readiness_is_not_resolved_by_list_order():
         scope = data_preflight(metadata(), facts)
         assert scope["status"] == "unverified" and not scope["admitted"]
         facts["sources"].reverse()
+
+
+def test_duplicate_readiness_requires_strict_booleans_before_comparison():
+    facts = catalog()
+    valid = facts["sources"][0]
+    facts["sources"] = [valid, deepcopy(valid)]
+    assert data_preflight(metadata(), facts)["admitted"] is True
+    for key in ("integration_completed", "configured", "dependency_ready", "allowed", "callable"):
+        invalid = deepcopy(valid)
+        invalid["readiness"][key] = 1
+        for rows in ([valid, invalid], [invalid, valid], [valid, invalid, valid]):
+            facts["sources"] = rows
+            result = data_preflight(metadata(), facts)
+            assert result["status"] == "unverified" and not result["admitted"], key
+    healthy = catalog()
+    healthy["sources"][0]["id"] = healthy["bindings"][0]["source_id"] = "healthy"
+    for section in ("sources", "bindings"):
+        facts[section].extend(healthy[section])
+    assert data_preflight(metadata(), facts)["admitted"] is True

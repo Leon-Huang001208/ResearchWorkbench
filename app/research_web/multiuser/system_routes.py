@@ -39,8 +39,10 @@ async def _observe(broker: LocalDataBridgeBroker, user_id: str) -> dict:
 async def system_diagnostics(request: Request):
     headers = {"Cache-Control": "no-store"}
     user = getattr(request.state, "user", None)
-    identities = (request.headers.get("X-RWB-Page-User"), request.query_params.get("rwb_user"))
-    if user is None or any(value is not None and value != user.id for value in identities):
+    identities = request.headers.getlist("X-RWB-Page-User") + request.query_params.getlist(
+        "rwb_user"
+    )
+    if user is None or any(value != user.id for value in identities):
         return JSONResponse({"code": "login_required"}, status_code=401, headers=headers)
     if user.role != "admin":
         return JSONResponse({"code": "administrator_required"}, status_code=403, headers=headers)
