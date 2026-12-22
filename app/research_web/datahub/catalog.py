@@ -1779,8 +1779,11 @@ def build_catalog(
     }
 
 
-def catalog_detail(kind: Literal["capability", "source"], item_id: str, **kwargs) -> dict | None:
-    catalog = build_catalog(**kwargs)
+def catalog_detail(
+    kind: Literal["capability", "source"], item_id: str, *, catalog=None, **kwargs
+) -> dict | None:
+    if catalog is None:
+        catalog = build_catalog(**kwargs)
     key = "capabilities" if kind == "capability" else "sources"
     item = next((row for row in catalog[key] if row["id"] == item_id), None)
     if item is None:
