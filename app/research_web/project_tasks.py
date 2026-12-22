@@ -198,6 +198,7 @@ class ProjectTasks:
             row = self.rows[key]
             if row["fingerprint"] != fingerprint:
                 raise StoreError("请求对应其他内容", "task_request_conflict", 409)
+            self.session(row["session_id"])
             return row
         session = self.store.session(draft.session_id)
         row = {**draft.model_dump(), "id": key, "mode": session["mode"], "fingerprint": fingerprint}
@@ -299,6 +300,7 @@ class ProjectTasks:
         ):
             raise StoreError("成果版本或核验状态已变化", "review_conflict", 409)
         if row["status"] == body.decision:
+            self.session(row["session_id"])
             return row
         if body.decision == "accepted":
             self._context(row)
