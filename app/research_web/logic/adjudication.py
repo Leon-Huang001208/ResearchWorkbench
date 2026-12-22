@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,7 +38,13 @@ def deny():
     raise StoreError("资产笔记尚未匹配或无权限", "logic_asset_denied", 403)
 
 
-def promote(store, body, ref, space_id, authorize):
+def promote(store, body, ref, space_id, authorize, *, account_root, existing_id=None, patch=None):
+    if (
+        not isinstance(account_root, Path)
+        or store.root.resolve() != account_root.resolve() / "logic"
+    ):
+        deny()
+    account = fingerprint(str(account_root.resolve()))
     note = body.intake_batch_id
     if (
         not isinstance(space_id, str)
@@ -69,7 +76,11 @@ def promote(store, body, ref, space_id, authorize):
         ):
             deny()
     data = body.model_dump(mode="json")
-    key = "asset_" + fingerprint([space_id, note])[:40]
+    legacy_key = "asset_" + fingerprint([space_id, note])[:40]
+    key = "asset_" + fingerprint([account, space_id, note])[:40]
+    if existing_id is not None and existing_id != key:
+        deny()
+    ref = dict(ref)
     original = fingerprint([data, ref])
     with store.write_tx() as conn:
         try:
@@ -79,19 +90,50 @@ def promote(store, body, ref, space_id, authorize):
             raise StoreError("无法确认笔记权限", "logic_asset_denied", 403) from exc
         if allowed is not True:
             deny()
-        row = conn.execute("SELECT * FROM logic_claims WHERE id=?", (key,)).fetchone()
-        if row:
-            claim = store._serialize_claim(row)
-            if claim["metrics_snapshot"].get("_promotion", {}).get("original") != original:
-                raise StoreError("笔记内容或冻结引用已变化", "logic_asset_conflict", 409)
-            return claim
+        if conn.execute("SELECT 1 FROM logic_claims WHERE id=?", (legacy_key,)).fetchone():
+            deny()
         entity = store._find_entity_row(conn, data["target_id"])
         if entity is None:
             raise StoreError("目标标的不存在", "logic_entity_not_found", 404)
+        binding = {
+            "account": account,
+            "space_id": space_id,
+            "note_id": note,
+            "target_id": entity["id"],
+            "symbol": entity["symbol"],
+            "asset_ref": ref,
+            "original": original,
+        }
+        row = conn.execute("SELECT * FROM logic_claims WHERE id=?", (key,)).fetchone()
+        if row:
+            try:
+                saved = json.loads(row["metrics_snapshot_json"])["_promotion"]
+            except (KeyError, TypeError, ValueError):
+                deny()
+            if (
+                not isinstance(saved, dict)
+                or saved.get("account") != binding["account"]
+                or saved.get("space_id") != space_id
+                or saved.get("note_id") != note
+                or row["intake_batch_id"] != note
+                or row["target_kind"] != "entity"
+                or row["target_id"] != entity["id"]
+                or row["source_id"] is not None
+                or row["source_label"] != data["source_label"]
+                or row["conflict_group_id"]
+            ):
+                deny()
+            if saved != binding:
+                raise StoreError("笔记内容或冻结引用已变化", "logic_asset_conflict", 409)
+            if patch is None:
+                return store._serialize_claim(row)
+            return store._update_claim_in_tx(
+                conn, row, patch.model_dump(mode="json", exclude_unset=True), promoted=True
+            )
+        if existing_id is not None or patch is not None:
+            deny()
         data.update(id=key, target_id=entity["id"])
-        return store._insert_claim_in_tx(
-            conn, data, promotion={"original": original, "asset_ref": ref}
-        )
+        return store._insert_claim_in_tx(conn, data, promotion=binding)
 
 
 def available(value, cutoff):

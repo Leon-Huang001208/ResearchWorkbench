@@ -1474,6 +1474,7 @@ def test_explicit_promotion_and_retry(tmp_path):
     store = Store(tmp_path)
     store.data["asset_notes"]["n"] = {"id": "n", "asset": "ABC.US", "text": "profit"}
     logic = Mock()
+    logic.access_asset_claim.side_effect = lambda cid, body, **kw: {"id": cid}
     logic.create_asset_claim.side_effect = lambda body, **kw: {"id": kw["space_id"] + "-claim"}
 
     def promote(space="one", allowed=True, confirmed=True, matched=True):
@@ -1493,7 +1494,8 @@ def test_explicit_promotion_and_retry(tmp_path):
             promote(**args)
     logic.create_asset_claim.assert_not_called()
     assert promote() == promote()
-    assert logic.create_asset_claim.call_count == 2
+    assert logic.create_asset_claim.call_count == 1
+    assert logic.access_asset_claim.call_count == 1
     assert logic.create_asset_claim.call_args.args[0].intake_batch_id == "n"
     assert promote("two")["claim_id"] == "two-claim"
     assert Store(tmp_path).data["asset_claim_links"]["one"]["n"]["claim_id"] == "one-claim"
@@ -1506,6 +1508,7 @@ def test_save_failure_and_retry(tmp_path, monkeypatch):
     store = Store(tmp_path)
     store.data["asset_notes"]["n"] = {"id": "n", "asset": "ABC.US", "text": "profit"}
     logic = Mock()
+    logic.access_asset_claim.return_value = {"id": "claim"}
     logic.create_asset_claim.return_value = {"id": "claim"}
 
     def promote():
@@ -1528,4 +1531,5 @@ def test_save_failure_and_retry(tmp_path, monkeypatch):
     result = promote()
     result["asset_ref"]["security_id"] = "changed"
     assert promote()["asset_ref"]["security_id"] == "ABC.US"
-    assert logic.create_asset_claim.call_count == 3
+    assert logic.create_asset_claim.call_count == 2
+    assert logic.access_asset_claim.call_count == 1

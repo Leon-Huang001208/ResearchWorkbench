@@ -1167,7 +1167,13 @@ def test_asset_promotion_retry_authorization_and_transaction(tmp_path, monkeypat
         return True
 
     def promote(request=body, scope=ref, space="a", auth=authorize):
-        return svc.create_asset_claim(request, asset_scope=scope, space_id=space, authorize=auth)
+        return svc.create_asset_claim(
+            request,
+            account_root=tmp_path / "account_root",
+            asset_scope=scope,
+            space_id=space,
+            authorize=auth,
+        )
 
     original = svc.store._insert_claim_in_tx
 
@@ -1182,12 +1188,24 @@ def test_asset_promotion_retry_authorization_and_transaction(tmp_path, monkeypat
         assert err.value.status == 503
     assert svc.store.list_claims() == []
     first = promote()  # caller loses the successful response before writing its reference
-    svc.update_claim(first["id"], ClaimPatch(body="研究员修订"))
+    assert svc.store.list_claims() == []
+    with pytest.raises(StoreError) as err:
+        svc.update_claim(first["id"], ClaimPatch(body="blocked"))
+    assert err.value.status == 404
+    svc.access_asset_claim(
+        first["id"],
+        body,
+        asset_scope=ref,
+        space_id="a",
+        authorize=authorize,
+        account_root=tmp_path / "account_root",
+        patch=ClaimPatch(body="研究员修订"),
+    )
     with ThreadPoolExecutor(4) as pool:
         rows = list(pool.map(lambda _: promote(), range(8)))
-    assert len(calls) == 10 and {r["id"] for r in rows} == {first["id"]}
+    assert len(calls) == 11 and {r["id"] for r in rows} == {first["id"]}
     assert all(r["body"] == "研究员修订" for r in rows)
-    assert len(svc.store.list_claims()) == 1
+    assert svc.store.list_claims() == []
     for args, status in [
         ({"auth": lambda _: False}, 403),
         ({"scope": dict(ref, match_status="pending")}, 403),
@@ -1198,10 +1216,16 @@ def test_asset_promotion_retry_authorization_and_transaction(tmp_path, monkeypat
             promote(**args)
         assert err.value.status == status
     assert promote(space="b")["id"] != first["id"]
-    other = LogicService(SimpleNamespace(), tmp_path / "other")
+    other = LogicService(SimpleNamespace(), tmp_path / "other" / "logic")
     other.store.ensure_entity("600519.SH")
     assert (
-        other.create_asset_claim(body, asset_scope=ref, space_id="a", authorize=authorize)["body"]
+        other.create_asset_claim(
+            body,
+            account_root=tmp_path / "other",
+            asset_scope=ref,
+            space_id="a",
+            authorize=authorize,
+        )["body"]
         == "原文"
     )
 
@@ -1289,7 +1313,7 @@ def test_asset_note_real_logic_retry_and_space_isolation(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     from app.research_web.asset_scope import promote_asset_note
-    from app.research_web.logic.models import ClaimPatch
+    from app.research_web.logic.models import ClaimCreate, ClaimPatch
     from tests.research_web.test_asset_workspace import mapped
 
     store = Store(tmp_path)
@@ -1320,17 +1344,54 @@ def test_asset_note_real_logic_retry_and_space_isolation(tmp_path, monkeypatch):
         with pytest.raises(OSError, match="lost writeback"):
             promote()
     assert "n" not in store.data["asset_claim_links"]["one"]
-    (claim,) = logic.store.list_claims()
+    assert logic.store.list_claims() == []
+    original = ClaimCreate(
+        target_kind="entity",
+        target_id=note["asset"],
+        title="sample",
+        body="sample",
+        source_type="internal",
+        source_label="资产观察笔记",
+        intake_batch_id="n",
+    )
+    ref = mapped(note["asset"], "issuer").model_dump(mode="json")
+    claim = logic.create_asset_claim(
+        original,
+        account_root=store.root,
+        asset_scope=ref,
+        space_id="one",
+        authorize=spaces.__contains__,
+    )
     assert claim["target_id"] == entity["id"]
-    logic.update_claim(claim["id"], ClaimPatch(body="edited"))
+
+    def access(space="one", patch=None):
+        return logic.access_asset_claim(
+            claim["id"],
+            original,
+            asset_scope=ref,
+            space_id=space,
+            authorize=spaces.__contains__,
+            account_root=store.root,
+            patch=patch,
+        )
+
+    access(patch=ClaimPatch(body="edited"))
     with ThreadPoolExecutor(4) as pool:
         links = list(pool.map(lambda _: promote(), range(8)))
     assert {link["claim_id"] for link in links} == {claim["id"]}
-    (retried,) = logic.store.list_claims()
+    retried = access()
     assert retried["body"] == "edited"
     assert links[0]["asset_ref"] == mapped(note["asset"], "issuer").model_dump(mode="json")
 
     spaces.remove("one")
+    for request in (
+        access,
+        lambda: access(patch=ClaimPatch(body="blocked")),
+        lambda: access("two"),
+    ):
+        with pytest.raises(StoreError) as exc:
+            request()
+        assert exc.value.status == 403
     with pytest.raises(StoreError) as exc:
         promote()
     assert exc.value.status == 403
@@ -1349,7 +1410,17 @@ def test_asset_note_real_logic_retry_and_space_isolation(tmp_path, monkeypatch):
     saved = Store(tmp_path).data["asset_claim_links"]
     assert saved["one"]["n"] == links[0]
     assert saved["two"]["n"] == other
-    assert len(logic.store.list_claims()) == 2
+    assert logic.store.list_claims() == []
+    assert logic.store.list_sources() == []
+    assert access()["body"] == "edited"
+    with pytest.raises(StoreError):
+        logic.create_asset_claim(
+            original,
+            asset_scope=ref,
+            space_id="one",
+            authorize=spaces.__contains__,
+            account_root=tmp_path / "other",
+        )
 
 
 @pytest.mark.parametrize("order", ["forward", "reverse", "boundary"])
@@ -1431,3 +1502,289 @@ def test_same_margin_stable_source(tmp_path, monkeypatch, sources, expected):
     point = research.logic.pit.get_layer1_forensic("002290.SZ")["financial_periods"]["2025-12-31"]
     assert point["gross_margin_pct"] == 12
     assert point["margin_source"] == expected
+
+
+def test_asset_claim_ordinary_paths_and_legacy_replay(tmp_path, monkeypatch):
+    from app.research_web.logic.models import ClaimCreate
+    from tests.research_web.test_asset_workspace import mapped
+
+    client, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+    logic = research.logic
+    logic.ensure_bootstrapped()
+    store = logic.store
+    entity = store.ensure_entity("600519.SH")
+    target = {"target_kind": "entity", "target_id": entity["id"]}
+    body = ClaimCreate(
+        **target,
+        title="private-title",
+        body="private-body",
+        stance="bullish",
+        intake_batch_id="note",
+        source_label="private-source",
+    )
+    scope = {
+        "account_root": tmp_path / "account_root",
+        "asset_scope": mapped(entity["symbol"], "issuer").model_dump(mode="json"),
+        "space_id": "one",
+        "authorize": lambda _: True,
+    }
+    private = logic.create_asset_claim(body, **scope)
+    cid = private["id"]
+    assert not store.find_opposite_open_claims(**target, stance="bearish")
+    ordinary = store.create_claim(dict(**target, title="visible", stance="bearish"))
+    assert not ordinary["conflict_group_id"]
+    assert [c["id"] for c in store.list_claims(**target)] == [ordinary["id"]]
+    assert "private-" not in json.dumps(
+        [logic.get_entity(entity["id"]), logic.get_pulse(), store.list_sources()]
+    )
+    path = "/api/research/logic/claims/" + cid
+    assert (
+        client.patch(path, headers=USER_ACTION_HEADERS, json={"body": "forbidden"}).status_code
+        == 404
+    )
+    assert client.post(path + "/condition", headers=USER_ACTION_HEADERS).status_code == 404
+    assert (
+        client.post(
+            path + "/review",
+            headers=USER_ACTION_HEADERS,
+            json={"expected_version": "a" * 64, "decision": "maintain", "reason": "no"},
+        ).status_code
+        == 404
+    )
+    journal = {"entry_id": "j", "symbol": entity["symbol"]}
+    for values in ({"claim_id": cid}, {"claim_id": cid, "source_id": "src_x"}, {"source_id": cid}):
+        with pytest.raises(StoreError):
+            store.upsert_journal_link(dict(journal, **values))
+    store.upsert_journal_link(journal)
+    with store.write_tx() as conn:
+        src = store._upsert_source_in_tx(conn, "private-source", inc_supported=1)
+        conn.execute(
+            "UPDATE logic_claims SET conflict_group_id='old', resolution_note='private-resolution' WHERE target_id=?",
+            (entity["id"],),
+        )
+        conn.execute(
+            "UPDATE logic_claims SET source_id=?, metrics_snapshot_json='{}' WHERE id=?", (src, cid)
+        )
+        conn.execute(
+            "UPDATE logic_journal_links SET claim_id=?, source_id=? WHERE entry_id='j'", (cid, src)
+        )
+        conn.execute(
+            "INSERT INTO logic_radar_snapshots VALUES ('rad_old','2026',?)",
+            (json.dumps({"recent_claims": ["private-title"]}),),
+        )
+        conn.execute(
+            "UPDATE logic_entities SET forensic_layer2_json=?, beta_alpha_rule_json=? WHERE id=?",
+            (
+                json.dumps({"note": "private-body"}),
+                json.dumps({"compliance_reason": "private-title"}),
+                entity["id"],
+            ),
+        )
+    with pytest.raises(StoreError):
+        logic.create_asset_claim(body, **scope)
+    assert not store.list_journal_links()
+    assert (
+        store.update_journal_link_attribution(
+            "j", stock_return_pct=1, sector_beta_pct=2, alpha_return_pct=-1
+        )
+        is None
+    )
+    for values in ({}, {"source_id": src, "entry_id": "new"}):
+        with pytest.raises(StoreError):
+            store.upsert_journal_link(dict(journal, **values))
+    assert store.get_latest_radar_snapshot() is None
+    assert "private-" not in json.dumps([logic.get_entity(entity["id"]), store.list_sources()])
+    batch = store.save_intake_batch(
+        {
+            "title": "visible",
+            "input_type": "text",
+            "content_sha256": "h",
+            "detected_conflicts": [{"existing_claim_id": cid, "title": "private-title"}],
+            "proposed_items": [{"conflict_claim_ids": [cid]}],
+        }
+    )
+    assert not batch["detected_conflicts"] and not batch["proposed_items"][0]["conflict_claim_ids"]
+    assert not store.list_claims(**target, unresolved_conflicts_only=True)
+    with pytest.raises(StoreError) as err:
+        store.update_claim(
+            ordinary["id"], {"conflict_resolved": True, "resolution_note": "overwrite"}
+        )
+    assert err.value.status == 409
+    assert not store.update_claim(ordinary["id"], {"title": "public"})["resolution_note"]
+    with store.read_conn() as conn:
+        assert not conn.execute(
+            "SELECT conflict_resolved FROM logic_claims WHERE id=?", (cid,)
+        ).fetchone()[0]
+    fresh = store.create_claim(dict(**target, title="fresh", stance="bullish"))
+    assert "private-resolution" not in json.dumps(logic.get_entity(entity["id"]))
+    assert fresh["conflict_group_id"] is None
+    assert not store.find_opposite_open_claims(**target, stance="bullish")
+    with store.read_conn() as conn:
+        assert tuple(
+            conn.execute(
+                "SELECT conflict_group_id, resolution_note FROM logic_claims WHERE id=?",
+                (ordinary["id"],),
+            ).fetchone()
+        ) == ("old", "private-resolution")
+    clean = store.create_claim(dict(**target, title="clean", stance="bearish"))
+    assert clean["conflict_group_id"]
+    assert {row["id"] for row in store.list_claims(**target, unresolved_conflicts_only=True)} == {
+        fresh["id"],
+        clean["id"],
+    }
+
+
+def test_legacy_forensic_rescan_restores_public_compliance(tmp_path, monkeypatch):
+    client, research = _build_test_app(tmp_path, monkeypatch, with_pit_lake=False)
+    logic = research.logic
+    logic.ensure_bootstrapped()
+    store = logic.store
+    entity = store.ensure_entity("600519.SH")
+    target = {"target_kind": "entity", "target_id": entity["id"]}
+    legacy = store.create_claim(dict(**target, title="private-text"))
+    with store.write_tx() as conn:
+        conn.execute("UPDATE logic_claims SET id='asset_legacy' WHERE id=?", (legacy["id"],))
+        conn.execute(
+            "UPDATE logic_entities SET forensic_layer2_json=?, beta_alpha_rule_json=? WHERE id=?",
+            (
+                json.dumps({"profit_loss_quality": {"note": "private-text"}}),
+                json.dumps({"compliance_reason": "private-text"}),
+                entity["id"],
+            ),
+        )
+    endpoint = "/api/research/logic/entities/600519.SH"
+    assert not store.get_entity(entity["id"])["forensic_layer2"]
+    store.create_claim(dict(**target, title="大股东明确承诺36个月不注入资产", body="普通证据"))
+    response = client.post(
+        endpoint + "/forensic-scan", headers=USER_ACTION_HEADERS, json={"auto_update_entity": True}
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert report["compliance_block"] is True
+    for row in (
+        report["entity"],
+        store.get_entity(entity["id"]),
+        logic.get_entity(entity["id"])["entity"],
+    ):
+        assert row["beta_alpha_rule"].get("compliance_block") is True
+        assert row["beta_alpha_rule"]["allow_add_on_dip"] is False
+        assert "36个月" in row["forensic_layer2"]["no_injection_36m"]["evidence"]
+        assert "private-text" not in json.dumps(row)
+    forged = client.patch(
+        endpoint,
+        headers=USER_ACTION_HEADERS,
+        json={"forensic_layer2": ["ordinary_scan_v1", {}, {}]},
+    )
+    assert forged.status_code == 422
+    assert (
+        client.patch(
+            endpoint,
+            headers=USER_ACTION_HEADERS,
+            json={"forensic_layer2": {"ordinary_scan_v1": True}},
+        ).status_code
+        == 409
+    )
+    assert store.get_entity(entity["id"])["beta_alpha_rule"]["compliance_block"] is True
+
+
+def test_asset_claim_same_note_different_accounts(tmp_path):
+    from app.research_web.logic.models import ClaimCreate, ClaimPatch
+    from tests.research_web.test_asset_workspace import mapped
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    left, right = (LogicService(SimpleNamespace(), root / "logic") for root in (a, b))
+    for logic in (left, right):
+        logic.store.ensure_entity("600519.SH")
+    body = ClaimCreate(
+        target_kind="entity", target_id="600519.SH", title="same", intake_batch_id="same"
+    )
+    scope = {
+        "space_id": "same",
+        "asset_scope": mapped("600519.SH", "issuer").model_dump(mode="json"),
+        "authorize": lambda space: space == "same",
+    }
+    first = left.create_asset_claim(body, account_root=a, **scope)
+    second = right.create_asset_claim(body, account_root=b, **scope)
+    right.access_asset_claim(
+        second["id"], body, account_root=b, patch=ClaimPatch(body="private-b"), **scope
+    )
+    with pytest.raises(StoreError):
+        right.access_asset_claim(first["id"], body, **scope)
+    assert first["id"] != second["id"]
+    for root in (None, a):
+        with pytest.raises(StoreError):
+            right.create_asset_claim(body, account_root=root, **scope)
+        with pytest.raises(StoreError):
+            right.access_asset_claim(second["id"], body, account_root=root, **scope)
+    with pytest.raises(StoreError):
+        right.access_asset_claim(first["id"], body, account_root=b, **scope)
+    from app.research_web.logic.adjudication import fingerprint
+
+    old_id = "asset_" + fingerprint(["same", "same"])[:40]
+    with right.store.write_tx() as conn:
+        conn.execute("UPDATE logic_claims SET id=? WHERE id=?", (old_id, second["id"]))
+    with pytest.raises(StoreError):
+        right.create_asset_claim(body, account_root=b, **scope)
+    with right.store.read_conn() as conn:
+        assert [r[0] for r in conn.execute("SELECT id FROM logic_claims")] == [old_id]
+
+
+def test_asset_missing_link_target_is_not_recreated(tmp_path):
+    from app.research_web.asset_scope import promote_asset_note
+    from tests.research_web.test_asset_workspace import mapped
+
+    store = Store(tmp_path)
+    logic = LogicService(SimpleNamespace(), tmp_path / "logic")
+    logic.store.ensure_entity("600519.SH")
+    store.data["asset_notes"]["n"] = {"id": "n", "asset": "600519.SH", "text": "original"}
+
+    def replay(scope):
+        return promote_asset_note(
+            store,
+            logic,
+            "n",
+            space_id="one",
+            authorize=lambda _: True,
+            resolve=lambda _, symbol, kind: mapped(symbol, kind),
+            scope=scope,
+            confirmed=True,
+        )
+
+    link = replay("issuer")
+    with logic.store.write_tx() as conn:
+        conn.execute("DELETE FROM logic_claims WHERE id=?", (link["claim_id"],))
+    for scope in ("security", "issuer"):
+        with pytest.raises(StoreError):
+            replay(scope)
+        with logic.store.read_conn() as conn:
+            assert not conn.execute("SELECT id FROM logic_claims").fetchall()
+        assert store.data["asset_claim_links"]["one"]["n"] == link
+
+
+def test_legacy_intake_nonstandard_promoted_id(tmp_path):
+    store = LogicService(SimpleNamespace(), tmp_path / "logic").store
+    ent = store.ensure_entity("600519.SH")
+    row = store.create_claim({"title": "old", "target_kind": "entity", "target_id": ent["id"]})
+    with store.write_tx() as conn:
+        conn.execute(
+            "UPDATE logic_claims SET metrics_snapshot_json=? WHERE id=?",
+            (json.dumps({"_promotion": {}}), row["id"]),
+        )
+    batch = store.save_intake_batch(
+        {
+            "title": "normal",
+            "input_type": "text",
+            "content_sha256": "test",
+            "detected_conflicts": [{"existing_claim_id": row["id"], "title": "private-title"}],
+            "proposed_items": [
+                {"conflict_claim_ids": [row["id"]], "severity": "high", "claim_kind": "thesis"}
+            ],
+            "committed_refs": {"claim_ids": [row["id"]]},
+        }
+    )
+    for value in (batch, store.get_intake_batch(batch["id"]), store.list_intake_batches()[0]):
+        assert not value["detected_conflicts"] and not value["committed_refs"]["claim_ids"]
+        assert (
+            not value["proposed_items"][0]["conflict_claim_ids"]
+            and value["proposed_items"][0]["severity"] == "medium"
+        )

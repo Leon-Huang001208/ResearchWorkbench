@@ -131,17 +131,34 @@ def promote_asset_note(
             intake_batch_id=note_id,
         )
         frozen = ref.model_dump(mode="json")
-        claim = logic.create_asset_claim(
-            body, asset_scope=frozen, space_id=space_id, authorize=authorize
-        )
+        access = {
+            "asset_scope": frozen,
+            "space_id": space_id,
+            "authorize": authorize,
+            "account_root": store.root,
+        }
+        # Existing references are read-only. Never reconstruct a missing edited claim.
+        links = store.data.get("asset_claim_links", {}).get(space_id, {})
+        if note_id in links:
+            link = links[note_id]
+            if (
+                not isinstance(link, dict)
+                or set(link) != {"claim_id", "asset_ref"}
+                or link.get("asset_ref") != frozen
+                or not isinstance(link.get("claim_id"), str)
+                or not link["claim_id"]
+            ):
+                raise StoreError("引用已变化", "asset_claim_conflict", 409)
+            claim = logic.access_asset_claim(link["claim_id"], body, **access)
+            _authorized(space_id, authorize)
+            if claim["id"] != link["claim_id"]:
+                raise StoreError("引用已变化", "asset_claim_conflict", 409)
+            return deepcopy(link)
+        claim = logic.create_asset_claim(body, **access)
         _authorized(space_id, authorize)
         link = {"asset_ref": frozen, "claim_id": claim["id"]}
         # Keep space-specific references outside the unfiltered legacy notes endpoint.
         links = store.data.setdefault("asset_claim_links", {}).setdefault(space_id, {})
-        if note_id in links:
-            if links[note_id] != link:
-                raise StoreError("引用已变化", "asset_claim_conflict", 409)
-            return link
         links[note_id] = deepcopy(link)
         try:
             store.save()
