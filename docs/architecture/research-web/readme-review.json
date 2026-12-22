@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub exposes per-connection capability evidence through its existing catalog and detail endpoints.",
-  "reason": "The README still describes the same ten domains, 48 business tools, and source readiness checks. Verification metadata adds no installation step, dependency, or new tool. The DataHub module guide covers the new fields."
+  "summary": "DataHub 在原接口提供连接能力证据。账户内专业技能支持按分类发现并按需读取已发布指南和参考资料。",
+  "reason": "README 已说明十个数据域、48 个业务工具、数据源就绪检查、账户授权范围和撤销入口。两项改动均沿用原安装入口和依赖，未增加业务工具或读取权限。"
 }

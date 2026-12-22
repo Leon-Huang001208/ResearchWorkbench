@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Request, UploadFile
 from fastapi.responses import Response
 
+from .discovery import published_skills
 from .models import (
     ArtifactInput,
     CapabilityError,
@@ -18,10 +19,12 @@ router = APIRouter(prefix="/api/research")
 
 
 @router.get("/capabilities")
-async def catalog(request: Request, kind: str | None = None):
+async def catalog(request: Request, kind: str | None = None, external: bool = False):
     if kind not in (None, "skill", "workflow", "method"):
         raise CapabilityError("未知能力类型")
     service = request.app.state.research
+    if external:
+        return published_skills(service)
     result = service.capabilities.list(kind)
     data_catalog = service.datahub.catalog()
     for item in result["items"]:
@@ -74,8 +77,12 @@ async def from_artifact(body: ArtifactInput, request: Request):
 
 
 @router.get("/capabilities/{cid}")
-async def detail(cid: str, request: Request):
+async def detail(
+    cid: str, request: Request, external: bool = False, include_references: bool = False
+):
     service = request.app.state.research
+    if external:
+        return published_skills(service, cid, include_references=include_references)
     result = service.capabilities.detail(cid)
     result["readiness"] = service.capability_readiness(cid)
     return result
