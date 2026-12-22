@@ -126,6 +126,8 @@ Doctor能力。已核对web.in/web.lock/setup_web无需修改；同候选Mac安�
 
 ## 可选 WeKnora 资料入口（2026-11-06）
 
+L1 文本定位使用标准库，不新增安装项。可用合成 UTF-8 TXT 或 Markdown 登记后请求 `parse`，同步保持关闭。
+
 L0 盘点和登记复用既有绑定、固定收件目录和账号同步库，无新增依赖或迁移步骤。仅登记时保持同步关闭，在[资料入口](research-web-weknora.md#l0-批量盘点和引用登记)显式指定模式和相对路径。
 
 现有一键安装只随产品打包薄适配与设置卡片，不安装 WeKnora、数据库、模型或 Go，Web 依赖锁保持。操作员可提供非秘密 `RESEARCH_WEKNORA_ORIGIN`；缺省为空，入口停用。地址仅接受无凭据、查询及片段的 HTTPS origin，HTTP 只接受 localhost／回环；不从用户请求接受任意上游 URL。tenant 子进程只传递操作员显式 origin，用户 JWT 仅由本机设置页进入受保护凭据后端，不放环境、锁、日志或模型。
