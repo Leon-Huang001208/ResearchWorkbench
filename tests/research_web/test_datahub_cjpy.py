@@ -162,6 +162,8 @@ def isolated_credentials(monkeypatch):
 
 @pytest.fixture
 def sdk(monkeypatch):
+    # Each fake SDK owns its responses. Python may reuse a previous callable id.
+    provider.clear_short_cache()
     package = ModuleType("cjpy")
     calls = []
     definitions = [
