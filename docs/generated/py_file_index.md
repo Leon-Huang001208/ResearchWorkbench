@@ -3105,6 +3105,30 @@ Functions:
 - `group_reports`
 
 
+## `app/research_web/analytics_drawdown.py`
+
+Module docstring:
+> Versioned, chronological NAV calculation shared by Research Web adapters.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `decimal`
+- `math`
+- `typing`
+
+Classes:
+- `DrawdownResult`
+  - methods: loss_ratio
+- `MaxDrawdown`
+  - Full-window minimum of NAV / running peak - 1, without annualization.
+  - methods: calculate
+
+Functions:
+- `_positive`
+
+
 ## `app/research_web/api_parameter_docs.py`
 
 Module docstring:
@@ -8119,6 +8143,7 @@ Module docstring:
 > Long-only/cash daily replay; historical qualification is verified before calling.
 
 Imports:
+- `analytics_drawdown`
 - `contracts`
 - `core.observability`
 - `decimal`
@@ -14295,6 +14320,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `analytics_drawdown`
 - `bisect`
 - `collections.abc`
 - `contextlib`
