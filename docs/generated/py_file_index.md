@@ -3157,6 +3157,34 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_lineage.py`
+
+Module docstring:
+> Freeze authorized NAV inputs for deterministic, request-local drawdown replay.
+
+Imports:
+- `analytics_drawdown`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `pathlib`
+
+Classes:
+- `NavSeries`
+- `NavPoint`
+- `DrawdownTrace`
+  - methods: peak, trough, replay
+
+Functions:
+- `_instant`
+- `_label`
+- `trace_drawdown`
+  - Require one preauthorized series, ordered and available at the query instant.
+
+
 ## `app/research_web/analytics_scores.py`
 
 Module docstring:
@@ -6982,6 +7010,33 @@ Functions:
 - `main`
 
 
+## `app/research_web/datahub/readiness.py`
+
+Module docstring:
+> Read-only, single-period readiness for authenticated Host callers.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `ReadinessResult`
+- `EvidenceKey`
+- `ReadinessEvidence`
+  - Trusted receipt for the complete metric set, including its original capture.
+- `ReadinessReader`
+
+Functions:
+- `query_readiness`
+  - Read one scalar per declared metric. Never fetch, refresh or fall back.
+
+
 ## `app/research_web/datahub/reliability.py`
 
 Module docstring:
@@ -9954,7 +10009,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
 
 Functions:
 - `_relation_visible`
@@ -10033,6 +10088,8 @@ Classes:
 - `SecurityCandidates`
 - `AttributionRead`
   - methods: relation_time, distinct
+- `ResearchReuse`
+  - methods: distinct
 - `CurrentFreeze`
   - methods: cited, receipt_ids
 - `SyncConfiguration`
@@ -10124,7 +10181,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, reuse, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
@@ -14032,7 +14089,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 16 more
+- ... 17 more
 
 Classes:
 - `StrictBody`
@@ -14381,6 +14438,24 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_routes.py`
+
+Module docstring:
+> Administrator-only, observational System gateway endpoint.
+
+Imports:
+- `core.observability`
+- `data_bridge`
+- `fastapi`
+- `fastapi.responses`
+- `system_diagnostics`
+- `time`
+
+Functions:
+- `_observe`
+- `system_diagnostics`
 
 
 ## `app/research_web/navigation.py`
@@ -20283,6 +20358,22 @@ Functions:
 - `_summary`
 - `_engine_identity`
 - `_check_database_file`
+
+
+## `app/research_web/system_diagnostics.py`
+
+Module docstring:
+> Read-only projection of account-scoped observations. No collection or dispatch.
+
+Functions:
+- `_record`
+- `_choice`
+- `_flag`
+- `_size`
+- `_device`
+- `_storage`
+- `diagnose`
+  - Use only current, already authorized observations from the same account.
 
 
 ## `app/research_web/tabbit.py`

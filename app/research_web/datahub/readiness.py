@@ -19,6 +19,7 @@ from ..market_store import (
     StoreScope,
 )
 from ..market_store.models import canonical, day, digest, identifier, instant
+from ..market_store.operation import checkpoint
 
 log = get_logger(__name__)
 
@@ -73,6 +74,7 @@ def query_readiness(
 ) -> ReadinessResult:
     """Read one scalar per declared metric. Never fetch, refresh or fall back."""
     try:
+        checkpoint()
         identifier(actor)
         day(target_period)
         instant(as_of)
@@ -82,6 +84,7 @@ def query_readiness(
         result = reader.service.read_range(
             actor, scope, dataset, target_period, target_period, as_of=cutoff
         )
+        checkpoint()
         if result.as_of != cutoff or not result.pit_complete:
             return ReadinessResult("blocked", "unverified_cutoff")
         facts = sorted(result.facts, key=lambda fact: fact.metric)
@@ -89,18 +92,24 @@ def query_readiness(
             f.business_date != target_period
             or f.period != dataset.frequency
             or f.dimensions
+            or isinstance(f.value, (list, dict))
             or f.metric not in dataset.metrics
             for f in facts
         ) or len({f.metric for f in facts}) != len(facts):
             return ReadinessResult("blocked", "unexpected_fact")
         if len(facts) != len(dataset.metrics) or any(
-            f.available_at is None or f.ingested_at > cutoff or f.value is None for f in facts
+            f.available_at is None
+            or f.ingested_at > cutoff
+            or f.value is None
+            or (isinstance(f.value, str) and not f.value.strip())
+            for f in facts
         ):
             return ReadinessResult("pending", "incomplete_period")
         # Fact enforces available_at <= ingested_at. The latter is only a lower bound.
         version = digest(canonical([f.identity for f in facts]))
         key = EvidenceKey(actor, scope.key, dataset.key, target_period, version)
         proof = reader.lookup(key, cutoff)
+        checkpoint()
         if proof is None:
             return ReadinessResult("blocked", "missing_evidence")
         if proof.key != key:

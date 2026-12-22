@@ -91,6 +91,7 @@ from .security import (
     ShieldDecision,
     _valid_ip_text,
 )
+from .system_routes import router as system_router
 
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -711,6 +712,7 @@ def create_gateway(
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
+    app.include_router(system_router)
     # One server-owned news store, outside every user's DSH/data/credential namespace.
     # Constructing the default bridge does no I/O and never starts a runtime or DB.
     app.state.ai_news = (ai_news_factory or create_ai_news_service)(

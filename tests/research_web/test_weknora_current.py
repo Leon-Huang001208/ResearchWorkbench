@@ -427,3 +427,36 @@ async def test_freeze_retains_both_versions_of_identical_file(current):
     assert [d["document_version"] for d in frozen["documents"]] == [1, 2]
     assert [e["document_version"] for e in frozen["excerpts"]] == [1, 2]
     assert [e["source_status"] for e in frozen["excerpts"]] == ["superseded", "current"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["rename", "reparse", "unchanged"])
+async def test_freeze_distinguishes_publications_and_chunk_manifests(current, change):
+    service, upstream, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    if change == "unchanged":
+        chunks = [dict(upstream.hit), dict(upstream.hit, chunk_id="c2", chunk_index=1)]
+
+        async def read_chunks(identifier):
+            return copy.deepcopy(chunks)
+
+        upstream.chunks = read_chunks
+    first = (await service.current_query(query))["items"][0]
+    if change == "rename":
+        service.sync.rows[0]["path"] = "renamed.pdf"
+    else:
+        upstream.hit["chunk_id"] = "c2"
+    second = (await service.current_query(query))["items"][0]
+    hits = [first["hit_id"], second["hit_id"]]
+    frozen = await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=hits))
+    documents = frozen["documents"]
+    assert len(documents) == (1 if change == "unchanged" else 2)
+    assert all("path" not in doc for doc in documents)
+    refs = {doc["document_ref"]: doc for doc in documents}
+    assert len(refs) == len(documents)
+    assert len(frozen["excerpts"]) == 2
+    for excerpt in frozen["excerpts"]:
+        receipt = service.store.read("receipts", excerpt["hit_id"])
+        assert refs[excerpt["document_ref"]]["chunks_sha256"] == receipt["chunks_sha256"]
+    assert len({item["document_ref"] for item in frozen["excerpts"]}) == len(documents)
+    assert service.store.original(frozen["id"], first["sha256"]) == upstream.original_bytes

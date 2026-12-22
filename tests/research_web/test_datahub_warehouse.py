@@ -24,8 +24,10 @@ from app.research_web.market_store import (
     DatasetIdentity,
     Fact,
     InMemoryMarketStore,
+    MarketStoreCancelled,
     MarketStoreError,
     MarketStoreService,
+    OperationOutcome,
     RawOriginal,
     StoreScope,
 )
@@ -94,6 +96,41 @@ class ReadinessTests(unittest.TestCase):
             "reader": ReadinessReader(self.service, self.lookup),
         }
         return query_readiness(**{**args, **kwargs})
+
+    def test_non_scalar_facts_block_before_receipt_lookup(self):
+        self.commit(
+            replace(self.facts[0], value_json="[]"),
+            replace(self.facts[1], value_json="{}"),
+        )
+        self.assertEqual(self.query(), ReadinessResult("blocked", "unexpected_fact"))
+        self.lookup.assert_not_called()
+
+    def test_nonempty_object_is_not_a_scalar(self):
+        self.commit(replace(self.facts[0], value_json='{"n":1}'), self.facts[1])
+        self.assertEqual(self.query().status, "blocked")
+        self.lookup.assert_not_called()
+
+    def test_whitespace_is_incomplete(self):
+        self.commit(replace(self.facts[0], value_json='"  "'), self.facts[1])
+        self.assertEqual(self.query(), ReadinessResult("pending", "incomplete_period"))
+        self.lookup.assert_not_called()
+
+    def test_false_and_zero_are_complete_scalars(self):
+        self.commit(
+            replace(self.facts[0], value_json="false"),
+            replace(self.facts[1], value_json="0"),
+        )
+        self.assertEqual(self.query().status, "ready")
+
+    def test_authorization_cancellation_propagates_without_lookup(self):
+        cancelled = MarketStoreCancelled(OperationOutcome(False, True))
+        authorize = Mock(side_effect=[cancelled, RuntimeError("unavailable")])
+        self.service = MarketStoreService(self.backend, authorize)
+        with self.assertRaises(MarketStoreCancelled) as caught:
+            self.query()
+        self.assertIs(caught.exception, cancelled)
+        self.assertEqual(self.query().reason, "access_denied")
+        self.lookup.assert_not_called()
 
     def test_exact_cutoff_and_revalidation_keep_version(self):
         self.commit(*self.facts)
