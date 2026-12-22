@@ -7,6 +7,8 @@ Project Constraints 用实际 Git 基线核对 08 的内部 CI 拓扑例外，�
 文档栏目为快速开始、使用指南、参考手册、系统架构、安装与排错。
 导航与页元信息在 `docs/manual/navigation.json`，正文在 `docs/manual/pages/`。
 OpenAPI 契约快照在 `docs/manual/api-reference.json`，18 个分域页与单页兼容手册同源生成。
+生成项目委托手册时，按 HTTP 方法和路径标注 `GET /api/research/project-tasks/queue`、`POST /api/research/project-tasks/claim` 和 `POST /api/research/project-tasks/submit` 的认证要求。三项操作均通过指定连接调用 `/mcp/harness`，仅登录网页无法调用。
+
 `build_research_web_api_atlas.mjs` 继续拥有静态输出，调用标准库渲染器生成共用阅读骨架与
 内联搜索索引，不放宽 CSP 的 connect-src。新增 HTML 名称必须同步固定阅读器和白名单合同。
 `reference-datahub-tools.html` 的十域业务工具总览卡片网格（`<div class="mcp-domain-grid">`）由 `scripts/documentation_center.py` 在两段 Markdown 渲染结果之间直接拼装，避免被 Markdown 渲染器转义为纯文本。
