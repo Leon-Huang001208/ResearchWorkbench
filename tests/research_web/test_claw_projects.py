@@ -157,6 +157,56 @@ def test_external_project_task_scope_and_receipt(projects):
         reopened.claim(key, grant)
 
 
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("decision", [None, "accepted", "rejected"])
+def test_receipt_requires_current_source_access(projects, manual, decision):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ManualResult, ProjectTasks, Review, TaskDraft
+
+    store = projects.store
+    source, target = [store.create("claw", label)["id"] for label in ("来源", "委托")]
+    (store.directory(source) / "outputs" / "report.md").write_bytes(b"approved")
+    item = projects.detail("default")["files"][0]
+    ref = projects.reference(target, source, item["id"], item["sha256"])
+    tasks = ProjectTasks(projects.research)
+    key, grant, receipt = (str(uuid4()) for _ in range(3))
+    tasks.create(
+        TaskDraft(
+            request_id=key,
+            session_id=target,
+            project_id="default",
+            goal="核对",
+            as_of="今日",
+            deliverable="摘要",
+            grant_id=None if manual else grant,
+            files=[{"session_id": target, "file_id": ref["id"], "sha256": item["sha256"]}],
+        )
+    )
+    if manual:
+        tasks.manual_package(key)
+    else:
+        tasks.claim(key, grant)
+
+    def submit(text):
+        if manual:
+            return tasks.manual_result(key, ManualResult(submission_id=receipt, result=text))
+        return tasks.submit(key, grant, receipt, text)
+
+    original = submit("成果")
+    if decision:
+        tasks.review(key, Review(submission_id=receipt, decision=decision))
+    before = tasks.rows[key].copy()
+    store.soft_delete(source)
+    for text in ("成果", "不同成果"):
+        with pytest.raises(StoreError) as error:
+            submit(text)
+        assert error.value.code == "session_deleted"
+    store.restore(source)
+    assert submit("成果") == original
+    assert tasks.rows[key] == before
+
+
 def test_external_project_task_wait_cancel_and_save_failure(projects, monkeypatch):
     from uuid import uuid4
 
@@ -193,6 +243,7 @@ def test_external_project_task_wait_cancel_and_save_failure(projects, monkeypatc
     )
     with pytest.raises(StoreError):
         tasks.claim(row["id"], grant)
+    assert not tasks.queue(grant)
     tasks.cancel(row["id"])
     assert not tasks.queue(grant)
     store.soft_delete(sid)
@@ -235,10 +286,12 @@ def test_handoff_rechecks_delivery_and_retirement(projects, manual, monkeypatch)
     row = store.session(source)
     row["delivery_key"] = "active"
     store.data["receipts"][source + ":active"] = {"research_contract": True}
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     del store.data["receipts"][source + ":active"]
     row["files"][item["id"]] = "outputs/report-versions/old.txt"
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     row["files"][item["id"]] = "outputs/chosen.txt"
@@ -309,6 +362,7 @@ def test_handoff_rechecks_reference_chain(projects, manual):
     del receipts[origin + ":active"]
     tasks.create(draft)
     receipts[origin + ":active"] = {"research_contract": True}
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     del receipts[origin + ":active"]

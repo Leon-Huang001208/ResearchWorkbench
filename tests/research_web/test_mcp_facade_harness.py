@@ -573,6 +573,13 @@ def test_project_tasks_through_personal_gateway(tmp_path):
                 ]
                 == "received"
             )
+            store.soft_delete(sid)
+            denied = call(owner, "submit_project_result", result).json()["result"]
+            assert denied["isError"] and result["submission_id"] not in str(denied)
+            store.restore(sid)
+            restored = call(owner, "submit_project_result", result).json()["result"]
+            assert restored["structuredContent"]["submission_id"] == result["submission_id"]
+            assert store.data["external_project_tasks"][key]["status"] == "accepted"
             assert tokens.revoke_token(alice.id, grant.id)
             assert call(owner, "submit_project_result", result).status_code == 401
             client.portal.call(upstream.aclose)
