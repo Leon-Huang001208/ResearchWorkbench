@@ -53,6 +53,7 @@ def implementation_sources():
     paths = [
         *IMPLEMENTATION_ROOT.joinpath("event_studies").glob("*.py"),
         *IMPLEMENTATION_ROOT.joinpath("market_scoring").glob("*.py"),
+        IMPLEMENTATION_ROOT / "analytics_drawdown.py",
         IMPLEMENTATION_ROOT / "event_host_inputs.py",
         IMPLEMENTATION_ROOT / "event_datahub_bridge.py",
     ]

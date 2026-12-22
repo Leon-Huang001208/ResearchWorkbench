@@ -5,7 +5,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from app.research_web.event_studies.backtest import replay
+from app.research_web.analytics_drawdown import MAX_DRAWDOWN
+from app.research_web.event_studies.backtest import metrics, replay
 from app.research_web.event_studies.calendars import calendar_windows, event_windows
 from app.research_web.event_studies.contracts import Calendar, Proxy, Session, StudyError
 from app.research_web.event_studies.registry import INDICES
@@ -150,6 +151,11 @@ def test_next_open_fees_and_cash_conservation():
     result = replay(
         cal, proxy(cal), bars(cal), {cal.sessions[0].day.isoformat(): "1"}, initial_cash="10000"
     )
+    from core.performance import max_drawdown
+
+    navs = [float(row["nav"]) for row in result["curve"]]
+    assert navs[0] == 10000
+    assert result["metrics"]["max_drawdown"] == abs(max_drawdown([10000, *navs])[0])
     assert result["fills"][0]["day"] == cal.sessions[1].day.isoformat()
     assert result["fills"][0]["quantity"] == "99"
     assert Decimal(result["fills"][0]["fee"]) > 0
@@ -196,6 +202,66 @@ def test_missing_bar_refuses_complete_simulation():
     cal = calendar(5)
     with unittest.TestCase().assertRaisesRegex(StudyError, "price_calendar_mismatch"):
         replay(cal, proxy(cal), bars(cal)[:-1], {})
+
+
+def test_drawdown_contract_matches_core_report_and_strategy_units():
+    from app.research_web.pit_cockpit_routes import _compute_series_drawdown
+    from app.research_web.research_skills.report_skills import _calc_return_and_drawdown
+    from core.performance import drawdown_series, max_drawdown
+
+    check = unittest.TestCase()
+    for window, expected in [([80, 90], 0), ([100, 80, 90], -0.2), ([100, 120, 90], -0.25)]:
+        result = MAX_DRAWDOWN.calculate(window, initial_nav=None, version="1.0.0")
+        assert (result.metric_id, result.baseline) == ("risk.max_drawdown", "first_observation")
+        check.assertAlmostEqual(result.signed_ratio, expected)
+        assert result.signed_ratio == max_drawdown(window)[0]
+        assert list(result.ratios) == drawdown_series(window)
+        report = _calc_return_and_drawdown([{"close": value} for value in window])
+        strategy = _compute_series_drawdown(list("abc")[: len(window)], window)
+        assert strategy[1] == report["max_drawdown_pct"] == expected * 100
+        event = metrics([{"nav": str(value)} for value in window[1:]], window[0])
+        assert event["max_drawdown"] == result.loss_ratio
+        assert len(event["daily_returns"]) == len(window) - 1
+
+
+def test_drawdown_prior_capital_and_tie_breaks():
+    from app.research_web.pit_cockpit_routes import _compute_series_drawdown
+
+    dd = MAX_DRAWDOWN.calculate([80, 90], initial_nav=100, version="1.0.0")
+    assert (dd.version, dd.baseline, dd.peak_index, dd.trough_index) == (
+        "1.0.0",
+        "prior_nav",
+        None,
+        0,
+    )
+    assert dd.loss_ratio == -metrics([{"nav": 80}], 100)["daily_returns"][0]
+    assert _compute_series_drawdown(list("abcde"), [100, 100, 80, 80, 100]) == (
+        [0, 0, -20, -20, 0],
+        -20,
+        "b",
+        "c",
+        2,
+        1,
+        2,
+    )
+    assert _compute_series_drawdown([], []) == ([], 0, None, None, None, 0, 0)
+
+
+def test_drawdown_rejects_invalid_data_and_unknown_version():
+    from core.performance import max_drawdown
+
+    check = unittest.TestCase()
+    with check.assertRaisesRegex(ValueError, "drawdown_version_unsupported"):
+        MAX_DRAWDOWN.calculate([1], initial_nav=None, version="2.0.0")
+    for bad in [0, -1, True, None, "bad", float("nan"), float("inf"), "1e999"]:
+        with check.assertRaisesRegex(StudyError, "backtest_nav_invalid"):
+            metrics([{"nav": bad}], 100)
+        with check.assertRaisesRegex(StudyError, "backtest_nav_invalid"):
+            metrics([{"nav": 100}], bad)
+    for curve in [[], [{}]]:
+        with check.assertRaisesRegex(StudyError, "backtest_nav_invalid"):
+            metrics(curve, 100)
+    assert max_drawdown([100, 0, float("nan"), 75]) == (-0.25, 1)
 
 
 def load_tests(loader, tests, pattern):
