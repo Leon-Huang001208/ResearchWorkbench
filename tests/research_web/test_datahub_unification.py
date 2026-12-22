@@ -922,3 +922,405 @@ def test_internal_tool_query_forwards_overrides_and_accepts_canonical_search_act
                 "as_of": "2025-01-06T00:00:00Z",
             },
         )
+
+
+def test_http_source_override_is_strict_and_request_scoped(tmp_path, monkeypatch):
+    app = _offline_app(tmp_path)
+    seen = []
+
+    async def capture(scope, call_id, query, *, _system_scope=False):
+        seen.append((scope, _system_scope, query.source, query.allow_fallback, query.refresh))
+        return {"provider": query.source, "status": "complete"}
+
+    url = "/api/research/data/tools/get_stock_kline/execute"
+    args = {"asset": "600519.SH", "start_date": "2025-01-02", "end_date": "2025-01-03"}
+    with TestClient(app) as client:
+        sid = client.post("/api/research/sessions", json={}).json()["id"]
+        monkeypatch.setattr(app.state.research.datahub, "query", capture)
+        for target, scope in (({"session_id": sid}, sid), ({"scope": "cli"}, "cli")):
+            body = {**target, "arguments": args}
+            response = client.post(url, json={**body, "source_override": "wind", "refresh": True})
+            assert response.status_code == 200, response.text
+            assert response.json()["provider"] == "wind"
+            assert seen[-1] == (scope, scope == "cli", "wind", False, True)
+            assert client.post(url, json=body).status_code == 200
+            assert seen[-1] == (scope, scope == "cli", "auto", False, False)
+            conflict = client.post(
+                "/api/research/data/tools/get_economic_series/execute",
+                json={
+                    **target,
+                    "arguments": {"source": "bea_archive", "dataset": "nipa"},
+                    "source_override": "wind",
+                },
+            )
+            assert conflict.status_code == 400
+            assert conflict.json()["error"]["code"] == "data_source_conflict"
+        for invalid in ("", "bad-id", "auto", 42):
+            assert client.post(url, json={**body, "source_override": invalid}).status_code == 422
+        assert len(seen) == 4
+
+
+@pytest.mark.asyncio
+async def test_strict_source_rejects_mislabeled_local_or_cached_results(tmp_path):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(capability="trading_calendar", source="baostock")
+        initial = object()
+        for provider in (None, "akshare"):
+            hub.local_reader = SimpleNamespace(
+                read_for_business_query=lambda q, source=provider: Result(
+                    provider_id=source, status="complete"
+                )
+            )
+            assert await hub._local_store_read("cli", query, initial, system_scope=True) == (
+                None,
+                initial,
+            )
+        with pytest.raises(StoreError) as denied:
+            hub._authorize_query("cli", query, cached=True, provider="akshare", system_scope=True)
+        assert denied.value.code == "data_cache_source_mismatch"
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["local", "replay", "primary"])
+async def test_auto_is_not_a_historical_source(tmp_path, monkeypatch, route):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(capability="market_bars", parameters={"asset": "600519.SH"})
+        meta = {
+            "unified_lake_hit": True,
+            "local_store_sources": ["baostock", "auto"],
+            "local_source_digests": {"baostock": "a" * 64, "auto": "a" * 64},
+        }
+        monkeypatch.setattr(hub, "source_configuration_digest", lambda _: "a" * 64)
+        if route == "local":
+            result = Result(provider_id="baostock", status="complete", metadata=meta)
+            hub.local_reader = SimpleNamespace(read_for_business_query=lambda *a, **kw: result)
+            monkeypatch.setattr(
+                hub,
+                "_authorize_query",
+                lambda *a, **kw: pytest.fail("invalid evidence reached broker"),
+            )
+            assert await hub._local_store_read("cli", query, None, system_scope=True) == (
+                None,
+                None,
+            )
+        else:
+            monkeypatch.setattr(
+                "app.research_web.datahub.resolve",
+                lambda *a, **kw: pytest.fail("invalid evidence reached broker"),
+            )
+            with pytest.raises(StoreError) as denied:
+                hub._authorize_query(
+                    "cli",
+                    query,
+                    cached=True,
+                    provider="auto" if route == "primary" else "baostock",
+                    authorization_fingerprint="a" * 64,
+                    cached_metadata=meta,
+                    system_scope=True,
+                )
+            assert denied.value.code == "data_cache_source_unknown"
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_mixed_local_sources_recheck_each_authorization(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(
+            capability="market_bars",
+            parameters={
+                "asset": "600519.SH",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": "none",
+                "start_date": "2025-01-02",
+                "end_date": "2025-01-03",
+            },
+        )
+        result = Result(
+            provider_id="baostock",
+            status="complete",
+            metadata={"unified_lake_hit": True, "local_store_sources": ["akshare", "baostock"]},
+        )
+        hub.local_reader = SimpleNamespace(
+            read_for_business_query=lambda q, allowed_sources=None: (
+                result if allowed_sources is None else None
+            )
+        )
+        seen = []
+        original = hub._authorize_query
+
+        def authorize(sid, q, **kwargs):
+            seen.append(q.source)
+            return SimpleNamespace(provider_id=q.source)
+
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        hit, _ = await hub._local_store_read("cli", query, None, system_scope=True)
+        assert hit is result and seen == ["akshare", "baostock"]
+        fingerprints = result.metadata["local_source_digests"]
+        monkeypatch.setattr(
+            hub,
+            "source_configuration_digest",
+            lambda source: "revoked" if source == "akshare" else fingerprints[source],
+        )
+        assert await hub._local_store_read("cli", query, None, system_scope=True) == (None, None)
+        monkeypatch.setattr(hub, "_authorize_query", original)
+        with pytest.raises(StoreError) as denied:
+            hub._authorize_query(
+                "cli",
+                query,
+                provider="baostock",
+                cached=True,
+                authorization_fingerprint=fingerprints["baostock"],
+                cached_metadata=result.metadata,
+                system_scope=True,
+            )
+        assert denied.value.code == "data_cache_authorization_changed"
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_gap_stitch_requires_all_missing_dates_from_same_provider(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(capability="market_bars")
+        local = Result(provider_id="baostock", rows=[{"date": "2025-01-02"}])
+        first, last = "2025-01-03", "2025-01-06"
+        resolution = SimpleNamespace(provider_id="baostock")
+        monkeypatch.setattr(hub, "_authorize_query", lambda *args, **kwargs: resolution)
+
+        async def execute(sid, call_id, q, initial, **kwargs):
+            assert q.source == "baostock" and not q.allow_fallback
+            return reply, resolution
+
+        monkeypatch.setattr(hub, "_execute_business", execute)
+        rows = [{"date": first}, {"date": last}]
+        for reply in (
+            Result(status="empty"),
+            Result(status="complete", rows=rows[:1]),
+            Result(status="complete", rows=rows, provider_id="akshare"),
+        ):
+            assert (
+                await hub._stitch_local_gaps(
+                    "cli", "gap", query, local, ((first, last),), missing_dates=(first, last)
+                )
+                is None
+            )
+        reply = Result(status="complete", rows=rows, provider_id="baostock")
+        result = await hub._stitch_local_gaps(
+            "cli", "gap", query, local, ((first, last),), missing_dates=(first, last)
+        )
+        assert result.status == "complete" and len(result.rows) == 3
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+async def test_backtest_locks_resolved_source_before_storage(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        monkeypatch.setattr(
+            hub, "_authorize_query", lambda *a, **k: SimpleNamespace(provider_id="wind")
+        )
+
+        async def run(sid, call_id, q, **kwargs):
+            return q
+
+        monkeypatch.setattr(hub, "_query", run)
+        query = BusinessQuery(
+            capability="market_bars",
+            purpose="backtest",
+            as_of="2025-01-06T00:00:00Z",
+            allow_fallback=True,
+        )
+        resolved = await hub.query("cli", "backtest-source", query, _system_scope=True)
+        assert (
+            resolved.source == "wind"
+            and not resolved.allow_fallback
+            and resolved.as_of == query.as_of
+        )
+        assert query.source == "auto"
+        receipt = hub.snapshots.receipt("cli", "backtest-source")
+        assert receipt["fingerprint"] == query.fingerprint(include_refresh=True)
+        assert receipt["locked_source"] == "wind"
+        hub.snapshots.receipt(
+            "cli",
+            "backtest-source",
+            {**receipt, "status": "completed", "dataset_id": "first", "cache_hit": False},
+        )
+        seen = []
+
+        def authorize(sid, request, **kwargs):
+            seen.append(request.source)
+            return SimpleNamespace(
+                provider_id="akshare" if request.source == "auto" else request.source
+            )
+
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        monkeypatch.setattr(hub, "detail", lambda *args: {"provider": "wind"})
+        monkeypatch.setattr(hub, "short", lambda sid, manifest, **kwargs: manifest)
+        replay = await hub.query("cli", "backtest-source", query, _system_scope=True)
+        assert replay["provider"] == "wind" and seen == ["wind", "wind"]
+        with pytest.raises(StoreError):
+            await hub.query(
+                "cli",
+                "backtest-source",
+                query.model_copy(update={"source": "akshare"}),
+                _system_scope=True,
+            )
+    finally:
+        await hub.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adjustment", ["qfq", "hfq"])
+async def test_lake_adjustment_replay_authorizes_raw_baostock(tmp_path, adjustment):
+    from types import SimpleNamespace
+
+    hub = DataHub(Store(tmp_path))
+    try:
+        query = BusinessQuery(
+            capability="market_bars",
+            parameters={
+                "asset": "600519.SH",
+                "asset_type": "stock",
+                "frequency": "daily",
+                "adjustment": adjustment,
+                "start_date": "2025-01-02",
+                "end_date": "2025-01-03",
+            },
+        )
+        meta = {
+            "unified_lake_hit": True,
+            "local_store_hit": True,
+            "local_store_dataset_id": f"unified_lake.bars_daily_raw.{adjustment}",
+            "local_store_sources": ["baostock"],
+        }
+        result = Result(provider_id="baostock", status="complete", metadata=meta)
+        hub.local_reader = SimpleNamespace(
+            read_for_business_query=lambda q, **kwargs: result if not kwargs else None
+        )
+        hit, _ = await hub._local_store_read("cli", query, None, system_scope=True)
+        assert hit is result
+        resolved = hub._authorize_query(
+            "cli",
+            query,
+            cached=True,
+            provider="baostock",
+            cached_metadata=result.metadata,
+            authorization_fingerprint=result.metadata["local_source_digests"]["baostock"],
+            storage_read=True,
+            system_scope=True,
+        )
+        assert resolved.provider_id == "baostock"
+        assert query.parameters["adjustment"] == adjustment
+    finally:
+        await hub.close()
+
+
+def test_http_wind_override_skips_akshare_calendar_on_warehouse_miss(tmp_path, monkeypatch):
+    from app.research_web.datahub import providers, providers_akshare
+    from app.research_web.datahub.broker import Resolution
+    from app.research_web.datahub.research_warehouse import ResearchWarehouse
+    from app.research_web.datahub.storage_activity import StorageRunner
+
+    app = _offline_app(tmp_path)
+    calls = []
+    warehouse = ResearchWarehouse(tmp_path, keyring=None)
+    monkeypatch.setattr(warehouse, "_profile", lambda: {"enabled": True})
+    monkeypatch.setattr(warehouse, "_stored_calendar", lambda *args: None)
+    monkeypatch.setattr(warehouse, "missing_queries", lambda *args: None)
+    monkeypatch.setattr(warehouse, "ingest", lambda *args: None)
+
+    def authorize(sid, query, **kwargs):
+        return Resolution(query.source, query, [])
+
+    async def calendar(query):
+        calls.append((query.source, query.capability))
+        return Result(status="failed")
+
+    async def bars(query, **kwargs):
+        calls.append((query.source, query.capability))
+        return Result(
+            status="complete",
+            rows=[{"date": "2025-01-02", "close": 10}],
+            provider_id=query.source,
+        )
+
+    with TestClient(app) as client:
+        hub = app.state.research.datahub
+        monkeypatch.setattr(hub, "warehouse", warehouse)
+        if hub.storage_runner is None:
+            monkeypatch.setattr(hub, "storage_runner", StorageRunner())
+        monkeypatch.setattr(hub, "_latest_probes", lambda: {"wind": {"health": "healthy"}})
+        monkeypatch.setattr(hub, "_authorize_query", authorize)
+        monkeypatch.setattr(providers_akshare, "fetch", calendar)
+        monkeypatch.setattr(providers, "fetch", bars)
+        response = client.post(
+            "/api/research/data/tools/get_stock_kline/execute",
+            json={
+                "session_id": client.post("/api/research/sessions", json={}).json()["id"],
+                "source_override": "wind",
+                "refresh": True,
+                "arguments": {
+                    "asset": "600519.SH",
+                    "start_date": "2025-01-02",
+                    "end_date": "2025-01-02",
+                    "adjustment": "none",
+                },
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert calls == [("wind", "market_bars")]
+        assert response.json()["provider"] == "wind"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["auto", "akshare"])
+async def test_warehouse_calendar_fetch_for_permitted_source(tmp_path, monkeypatch, source):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.research_web.datahub import providers_akshare
+    from app.research_web.datahub.research_warehouse import ResearchWarehouse
+
+    warehouse = ResearchWarehouse(tmp_path, keyring=None)
+    monkeypatch.setattr(warehouse, "_profile", lambda: {"enabled": True})
+    fetch = AsyncMock(return_value=Result(status="failed"))
+    monkeypatch.setattr(providers_akshare, "fetch", fetch)
+    query = BusinessQuery(
+        capability="market_bars",
+        source=source,
+        parameters={
+            "asset": "600519.SH",
+            "asset_type": "stock",
+            "frequency": "daily",
+            "adjustment": "none",
+            "start_date": "2025-01-02",
+            "end_date": "2025-01-02",
+        },
+    )
+    await warehouse.prepare(
+        query,
+        runner=Mock(run=AsyncMock(return_value=None)),
+        authorize=Mock(),
+        configuration_digest=lambda _: "a" * 64,
+        touch_source=Mock(),
+    )
+    fetch.assert_awaited_once()
+    assert fetch.await_args.args[0].source == "akshare"

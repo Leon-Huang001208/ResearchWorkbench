@@ -6,6 +6,7 @@ from statistics import mean, pstdev
 
 from core.observability import get_logger
 
+from ..analytics_drawdown import MAX_DRAWDOWN
 from .contracts import StudyError, number, stamp
 
 log = get_logger(__name__)
@@ -13,20 +14,23 @@ ZERO, ONE = Decimal(0), Decimal(1)
 
 
 def metrics(curve, initial_cash):
-    values = [float(row["nav"]) for row in curve]
-    initial = float(initial_cash)
+    try:
+        if initial_cash is None:
+            raise ValueError("drawdown_nav_invalid")
+        navs = [row["nav"] for row in curve]
+        drawdown = MAX_DRAWDOWN.calculate(navs, initial_nav=initial_cash, version="1.0.0")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise StudyError("backtest_nav_invalid") from exc
+    values = [float(value) for value in navs]
+    initial = drawdown.initial_nav
     prior = [initial] + values[:-1]
     returns = [v / p - 1 for v, p in zip(values, prior)]
-    peak, drawdown = initial, 0.0
-    for value in values:
-        peak = max(peak, value)
-        drawdown = max(drawdown, 1 - value / peak)
     deviation = pstdev(returns) if len(returns) > 1 else 0
     return {
         "net_return": values[-1] / initial - 1,
         "cagr": (values[-1] / initial) ** (252 / len(values)) - 1,
         "sharpe": mean(returns) / deviation * sqrt(252) if deviation else None,
-        "max_drawdown": drawdown,
+        "max_drawdown": drawdown.loss_ratio,
         "daily_returns": returns,
     }
 

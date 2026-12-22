@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from core.observability import get_logger
 
 from . import pit_lake
+from .analytics_drawdown import MAX_DRAWDOWN
 
 log = get_logger(__name__)
 
@@ -3952,23 +3953,16 @@ def _compute_series_drawdown(
     """Return `(dd_series_pct, max_dd_pct, peak_date, trough_date, recovery_days, peak_idx, trough_idx)`."""
     if not dates or not navs:
         return [], 0.0, None, None, None, 0, 0
-    peak_val = navs[0]
-    peak_idx = 0
-    max_dd = 0.0
-    best_peak_idx = 0
-    best_trough_idx = 0
-    dds: list[float] = []
-
-    for i, v in enumerate(navs):
-        if v >= peak_val:
-            peak_val = v
-            peak_idx = i
-        dd = (v / peak_val - 1.0) * 100.0 if peak_val > 0.0 else 0.0
-        dds.append(round(dd, 2))
-        if dd < max_dd:
-            max_dd = dd
-            best_peak_idx = peak_idx
-            best_trough_idx = i
+    if len(dates) != len(navs):
+        raise HTTPException(status_code=422, detail="drawdown_dates_mismatch")
+    try:
+        result = MAX_DRAWDOWN.calculate(navs, initial_nav=None, version="1.0.0")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="drawdown_nav_invalid") from exc
+    dds = [round(ratio * 100.0, 2) for ratio in result.ratios]
+    max_dd = result.signed_ratio * 100.0
+    best_peak_idx = result.peak_index or 0
+    best_trough_idx = result.trough_index
 
     if max_dd >= 0.0:
         return dds, 0.0, dates[0], dates[0], 0, 0, 0

@@ -137,6 +137,8 @@ L0 盘点与登记要求明确用户动作，读取前后均复核账号绑定�
 
 薄适配仅向操作员指定 origin 发送原生用户 JWT，逐请求校验当前身份／空间及共享权限，不降级管理员或空间 Key。绑定 owner 来自当前 Store 根，跨账号复制的元数据和证据拒绝；密钥仅走受保护后端，验证错误不回显 token／响应体。原件与分块均固定指纹，报告 scope 的明确时间批准不能由模型或内部工具创建，晚于截止和未知日期在检索前拒绝。证据写权限与读取权限分开，旧四工具只读 MCP 不扩权。
 
+普通证据 GET 及冻结回执不返回标注。转述查询仅接受用户动作，拒绝内部 DataKey 回调、异会话、读取途中撤权与来源版本漂移。对象名称和转述路径为用户待核输入，原件数量不证明观点独立。离线证券候选禁用内部读取，匹配前后复查授权快照与摘要，失效时隐藏候选和计数。
+
 双用户、撤权、过期、白名单逃逸、原件及分块漂移、篡改和保全失败分别回归；合成门不证明真实 WeKnora／宿主／报告已通过。同步目录标记绑定账号根、origin、JWT用户／workspace及自有库，拒绝其他账号占用、链接和任意root；资料扫描、网络与发布沿既有 admission，停机维护不绕过。当前知识工具仅接收可信会话和命中句柄，读取／冻结前后复核权限，未知来源时点保持 `historical_eligible=false`。原实例启用服务端只检索profile，本机Ollama的内网代理只允许embed/show及只读诊断，拒绝pull/chat/generate；云端模型只获必要片段。冷备恢复、真实模型与零生成、浏览器、最终候选CI和业务报告独立留证，旧付费台账缺口保留。[合同](../../research-web-weknora.md)
 
 统一导航profile固定5ff→b192及独立常量，完整union/blob/mode冻结；额外tests/README/workflow拒绝。NAV旧cfg必须严格False，升级和回滚实际local/private health均要求MCP=False；Native未知假值不是空闲。controller/evidence/自动名单不变，三锁、全账号保全、BirthFence、永久source及失败恢复门保持。
@@ -1092,3 +1094,5 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 > **2026-12-13（V2 Track D M5+M6）：`mcp_facade/pit_research_bridge.py` 维持纯标准库 `mode=ro` 只读查询与缺湖 fail-closed；`mcp_facade/harness.py` 对新增 PIT 工具整数参数实施严格类型校验（拒绝 `null`/`bool`）；`scripts/pit_lake_schedule.py` 硬编码禁止向 `~/Library/LaunchAgents/` 写入或调用 `launchctl`（`MANUAL_REQUIRED`）；`research_engine/ops/decay_monitor.py` 外部推送严格保持 `dry_run / MANUAL_REQUIRED`，零凭据落盘。**
 
 <!-- sync-note 2026-12-21-reports-studio: `agent_executors.py` 外部 CLI 执行强制 `shell=False`，API Key 仅写入 `0600` 本地凭据文件且接口响应永不回显明文；`document_preview.py` 将临时 Fontconfig 隔离在 `TemporaryDirectory` 内，保持 `runs/` 无符号链接安全校验。 -->
+
+固定报告使用网关校验的授权连接绑定领取者。回环来源与内部头沿用改稿校验；同名执行者、其他连接和无连接上传均不能覆盖已绑定的任务。

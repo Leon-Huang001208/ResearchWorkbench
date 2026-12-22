@@ -2,6 +2,8 @@
 
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
+ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
+
 国金 `get_index_kline` 和 `get_index_quote` 仍要求有效收盘。返回行缺少开、高、低任一项时报告 `partial`、缺失字段及 `index_incomplete_ohlc`。报价只检查最新返回行。
 
 报告编辑器按期次创建和撤销局部改稿任务。作者指定文件摘要、正文对象和连接。Harness 仅能读取分配给当前连接的任务，返回任务 ID 和新正文。写入时服务端在同一把目录锁下核对任务和版本，保存文件并结束任务。操作见[改稿连接](../../research-web-mcp-facade.md#报告局部改稿)。
@@ -184,6 +186,8 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 `POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
 
 原 `POST /api/research/sessions/{sid}/messages` 的 Prompt 可携带 `knowledge_scope_id`，该字段要求 `X-Research-User-Action: ?1`，仅用于新会话首轮。知识工具仍只有 query 与 hit_id 两种模型输入；内部 DataKey 回调从持久 grant 选择正式分支，并核对原生桥从执行元数据注入的 `X-Research-Native-Session` 与获准根会话一致。模型自选 scope、伪装 caller 或复用另一请求命中均拒绝；正式失败不重试普通 current。新字段和权限条件没有新增路由、数据库或执行器，详见[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)。
+
+当前研究 `POST /freeze` 接受可选 `attributions`。用户主动 `POST /read` 使用 `mode="attribution"` 读取同一会话的标注并按原件摘要去重。可传 `relation_at` 按用户标注的有效区间和可得时间筛选待核关系。`mode="security_candidates"` 仅按用户操作提供当前账号天软 A 股离线目录候选，按截断前数量判断歧义。详见[证据合同](../../research-web-weknora.md#当前证据的提出者与转述路径)。
 
 认证域 `/api/research/knowledge` 提供状态、绑定、库列表、范围、检索、读取及证据冻结／下载；`POST /login` 以 `{email, password}` 登录已有WeKnora账号，再沿既有bind核验身份和保存JWT，原JWT高级绑定保留，不代用户注册。`GET /sync` 读取状态，`POST /sync/config` 以 `knowledge_base_id`／`enabled` 配置固定目录，`POST /sync/scan` 显式扫描。详见[完整接口表](../../research-web-weknora.md#接口与权限)。状态不探测上游；登录／绑定、同步配置／扫描、scope及freeze要求明确用户动作，不接受任意owner、root或上游地址，密码不保存或回显。当前检索／读取分别使用 `{session_id, query}`／`{session_id, hit_id}`，冻结使用 `{session_id, hit_ids}`；旧报告路径保留scope批准。内部 `/api/research/internal/data/knowledge-query` 与 `/knowledge-read` 沿原DataKey、可信会话与来源准入，仅接受会话 query/read 协议，正式 scope 由 Host grant 派生，不开放模型指定范围或写入口。现有四项只读MCP不变，不因新增HTTP扩大OAuth scope。[API Atlas](../../../outputs/research-web-architecture/api-atlas.html)从字面量路由清单生成。
 
@@ -1274,3 +1278,5 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 > **2026-12-21（策略模块 Phase 2）：在 `app/research_web/pit_cockpit_routes.py` 纯标准库 `sqlite3 (mode=ro)` 零磁盘写入边界内新增 2 条只读端点：`GET /api/research/pit-cockpit/etf-universe`（PIT 湖 1,750+ ETF 目录 + 虚拟中债 1Y 现金 `CASH_CN`、快捷预设与国盛 18 条映射规则）及 `POST /api/research/pit-cockpit/etf-backtest`（严格 Pydantic `extra="forbid"`、三层复权总回报重建、严格内连接对齐、月/季/不调仓与费率拖累及 6 大历史危机压力测试，区分 `unavailable_before_inception` 与 `outside_selected_lookback`）。**
 
 > **2026-12-22（策略模块 Phase 3）：在 `app/research_web/pit_cockpit_routes.py` 纯标准库边界内无损扩展 `POST /api/research/pit-cockpit/etf-backtest`（`mode: "static" | "regime_dynamic"` 严格 T-1 零前视五态土壤动态择时与静态基准对比）及 `GET /etf-universe`（识别 `adjustment_factors` 为 `adj_qfq` 且清除未复权告警），并新增 3 条端点：`GET /api/research/pit-cockpit/alerts`（纯只读确定性止损/排雷/Logic OS/五日土壤切换预警与脱敏渠道元数据，零 LLM、零密钥泄露）、`POST /api/research/pit-cockpit/alerts/push`（强制 `X-Research-User-Action: ?1`，支持 `dry_run` Markdown 预览或经既有 `DeliveryChannelStore`/`DeliveryTransport` 外发，未配置诚实返回 `channel_not_configured`）及 `POST /api/research/pit-cockpit/handoff/report-draft`（HTTP 201，强制 `X-Research-User-Action: ?1`，聚合宏观/框架/持仓与可选 ETF 回测快照生成 `source: "strategy_workbench"` 配置周报草稿）。**
+
+固定报告 `submit_report_run_artifact` 支持可选 `submission_id`。同一运行内重试同一分块返回原摘要，复用标识提交不同内容返回 `submission_conflict`。

@@ -560,3 +560,360 @@ def test_local_passages_reject_alias_and_withdrawn_reference(intake_api):
     assert sync.history(path.name)[0]["tombstone"]
     withdrawn = request.parse(ref)
     assert withdrawn.status_code == 409 and "original excerpt" not in withdrawn.text
+
+
+def _attributed(api):
+    client, host, upstream, _ = api
+    sid = session(client, host, upstream)
+    response = client.post(
+        "/api/research/internal/data/knowledge-query",
+        json={"session_id": sid, "query": "q"},
+        headers={"X-Research-Data-Key": host.datahub.control["token"]},
+    )
+    hit = response.json()["items"][0]["hit_id"]
+    headers = {"X-Research-User-Action": "?1"}
+    claim = {
+        "hit_id": hit,
+        "proposer": "研究机构",
+        "category": "forecast",
+        "stance": "supports",
+        "paths": [["甲"], ["甲", "乙"], ["丙"]],
+        "statement": "明年收入预计增长",
+        "subject": "示例企业",
+    }
+    payload = {"session_id": sid, "hit_ids": [hit], "attributions": [claim]}
+    result = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+    assert result.status_code == 200, result.text
+    assert "attributions" not in result.json()
+    return (
+        payload,
+        {"mode": "attribution", "session_id": sid, "evidence_ids": [result.json()["id"]]},
+        headers,
+    )
+
+
+def test_attribution_common_origin_and_type(api):
+    client, host, _, _ = api
+    payload, read, headers = _attributed(api)
+    claim = payload["attributions"][0]
+    second = client.post(
+        "/api/research/knowledge/freeze",
+        json={**payload, "attributions": [{**claim, "paths": [["丁"]], "stance": "challenges"}]},
+        headers=headers,
+    )
+    read["evidence_ids"].append(second.json()["id"])
+    response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["distinct_originals"] == 1 and len(result["items"]) == 2
+    assert result["items"][0]["paths"] == claim["paths"]
+    assert {row["stance"] for row in result["items"]} == {"supports", "challenges"}
+    assert all(
+        row["category"] == "forecast" and row["subject_status"] == "unverified"
+        for row in result["items"]
+    )
+    assert not result["historical_eligible"] and result["formal_report_status"] == "NOT_ACCEPTED"
+    assert result["items"][0]["content"] == "A cited paragraph"
+    assert client.post("/api/research/knowledge/read", json=read).status_code == 403
+    assert client.post(
+        "/api/research/internal/data/knowledge-read",
+        json=read,
+        headers={**headers, "X-Research-Data-Key": host.datahub.control["token"]},
+    ).status_code in (403, 422)
+
+
+def test_attribution_rejects_unbound_claim_and_upgrade(api):
+    client, _, _, _ = api
+    payload, _, headers = _attributed(api)
+    for invalid in [
+        {"hit_id": "a" * 64},
+        {"paths": [["甲", "甲"]]},
+        {"category": "unknown"},
+        {"subject": "   "},
+        {"historical_eligible": True},
+    ]:
+        response = client.post(
+            "/api/research/knowledge/freeze",
+            json={**payload, "attributions": [{**payload["attributions"][0], **invalid}]},
+            headers=headers,
+        )
+        assert response.status_code == 422, response.text
+
+
+def test_attribution_rechecks_source_and_session(api):
+    client, host, upstream, _ = api
+    _, read, headers = _attributed(api)
+    other = host.store.create("fingpt", "Other")
+    other.update(created=True, source_scope=["uploads"])
+    host.store.save()
+    url = "/api/research/knowledge/read"
+    assert (
+        client.post(url, json={**read, "session_id": other["id"]}, headers=headers).status_code
+        == 403
+    )
+    upstream.download_allowed = False
+    response = client.post(url, json=read, headers=headers)
+    assert response.status_code == 403 and "研究机构" not in response.text
+    upstream.download_allowed = True
+    host.knowledge.sync.rows[0]["version"] += 1
+    assert client.post(url, json=read, headers=headers).status_code == 409
+
+
+def test_attribution_revoke_during_read(api):
+    client, _host, upstream, _ = api
+    _, read, headers = _attributed(api)
+    original = upstream.original
+
+    async def revoke(identifier):
+        data = await original(identifier)
+        upstream.active = False
+        return data
+
+    upstream.original = revoke
+    response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+    assert response.status_code == 403 and "A cited paragraph" not in response.text
+
+
+def test_attribution_disabled_during_read(api):
+    client, host, upstream, _ = api
+    _, read, headers = _attributed(api)
+    original = upstream.original
+    sync = host.knowledge.sync
+    state = sync.status()
+    sync.status = lambda: state
+
+    async def disable(identifier):
+        data = await original(identifier)
+        state["enabled"] = False
+        return data
+
+    upstream.original = disable
+    response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+    assert response.status_code == 409 and "A cited paragraph" not in response.text
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 409
+    )
+
+
+def test_attribution_distinct_relay_files_share_original(api):
+    import hashlib
+
+    client, host, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    root = payload["hit_ids"][0]
+    sync = host.knowledge.sync
+    files = {"d1": upstream.original_bytes, "d2": b"relay B", "d3": b"relay C"}
+    for key in ("d2", "d3"):
+        sync.rows.append(
+            {
+                **sync.rows[0],
+                "document_id": key,
+                "path": key + ".txt",
+                "sha256": hashlib.sha256(files[key]).hexdigest(),
+            }
+        )
+
+    async def original(identifier):
+        return files[identifier]
+
+    async def chunks(identifier):
+        return [
+            {
+                **upstream.hit,
+                "document_id": identifier,
+                "content": (
+                    files[identifier].decode() if identifier != "d1" else upstream.hit["content"]
+                ),
+            }
+        ]
+
+    async def search(*args, **kwargs):
+        return [(await chunks(k))[0] for k in ("d2", "d3")]
+
+    old_document = upstream.document
+
+    async def document(identifier):
+        return {
+            **await old_document(identifier),
+            "file_hash": hashlib.md5(files[identifier]).hexdigest(),
+        }
+
+    upstream.original, upstream.chunks, upstream.search, upstream.document = (
+        original,
+        chunks,
+        search,
+        document,
+    )
+    response = client.post(
+        "/api/research/internal/data/knowledge-query",
+        json={"session_id": payload["session_id"], "query": "relay"},
+        headers={"X-Research-Data-Key": host.datahub.control["token"]},
+    )
+    hits = [item["hit_id"] for item in response.json()["items"]]
+    assert len(hits) == 2
+    payload["attributions"][0]["relay_hit_ids"] = hits
+    assert (
+        client.post("/api/research/knowledge/freeze", json=payload, headers=headers).status_code
+        == 422
+    )
+    payload["hit_ids"] = [root, *hits]
+    frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+    assert frozen.status_code == 200, frozen.text
+    read["evidence_ids"].append(frozen.json()["id"])
+    response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["distinct_originals"] == 1 and result["distinct_documents"] == 3
+    assert [r["hit_id"] for r in result["items"][1]["relays"]] == hits
+    sync.rows.pop()
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 409
+    )
+
+
+def test_attribution_not_exposed_by_preservation_get(api):
+    client, _, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    identifier = read["evidence_ids"][0]
+    url = f"/api/research/knowledge/evidence/{identifier}"
+    upstream.active = False
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 403
+    )
+    response = client.get(url)
+    assert response.status_code == 200
+    manifest = response.json()
+    assert (
+        "attributions" not in manifest
+        and payload["attributions"][0]["statement"] not in response.text
+    )
+    assert (
+        manifest["id"] == identifier and manifest["excerpts"][0]["content"] == "A cited paragraph"
+    )
+    sha = manifest["documents"][0]["sha256"]
+    assert client.get(f"{url}/original/{sha}").content == upstream.original_bytes
+    upstream.active = True
+    assert (
+        client.post("/api/research/knowledge/read", json=read, headers=headers).json()["items"][0][
+            "category"
+        ]
+        == "forecast"
+    )
+
+
+def test_attribution_offline_candidates(api, monkeypatch):
+    client, host, _, _ = api
+    directory = host.asset_workspace.directory
+    rows = directory.validate_items(
+        {
+            "items": [
+                {
+                    "code": code,
+                    "asset": code + ".SH",
+                    "exchange": "SH",
+                    "name": "合成甲",
+                    "asset_type": "stock",
+                }
+                for code in ("600001", "600002")
+            ]
+        }
+    )
+    snapshot = {"status": "ready", "digest": "a" * 64, "items": rows}
+    monkeypatch.setattr(directory, "offline_snapshot", lambda: snapshot)
+    monkeypatch.setattr(directory, "snapshot", lambda: pytest.fail("online refresh"))
+    headers = {"X-Research-User-Action": "?1"}
+    url = "/api/research/knowledge/read"
+    body = {"mode": "security_candidates", "query": "合成甲", "limit": 1}
+    assert client.post(url, json=body).status_code == 403
+    assert client.post(
+        "/api/research/internal/data/knowledge-read",
+        json=body,
+        headers={**headers, "X-Research-Data-Key": host.datahub.control["token"]},
+    ).status_code in (403, 422)
+
+    def search(q):
+        res = client.post(url, json={**body, "query": q}, headers=headers)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    result = search("合成甲")
+    assert (
+        result["status"] == "ambiguous"
+        and result["matched_count"] == 2
+        and len(result["items"]) == 1
+    )
+    assert result["digest"] == snapshot["digest"] and result["subject_status"] == "unverified"
+    one = search("600001.SH")
+    assert one["status"] == "candidate" and one["subject_status"] == "unverified"
+    assert one["items"][0]["asset"] == "600001.SH" and one["provider"] == "tinysoft"
+    assert search("合成乙")["status"] == "no_directory_match"
+    snapshot["items"] = [rows[0], {**rows[1], "code": 600002}]
+    invalid = search("600001.SH")
+    assert invalid["status"] == "insufficient_evidence" and invalid["matched_count"] is None
+    assert not invalid["items"] and "digest" not in invalid
+    snapshot["items"] = rows
+    for state in ("stale", "unavailable"):
+        snapshot["status"] = state
+        result = search("合成甲")
+        assert result["status"] == "insufficient_evidence" and result["matched_count"] is None
+        assert not result["items"] and not result.get("digest")
+    snapshot["status"] = "ready"
+    sequence = iter([snapshot, {"status": "unavailable"}])
+    monkeypatch.setattr(directory, "offline_snapshot", lambda: next(sequence))
+    assert search("合成甲")["status"] == "insufficient_evidence"
+
+
+def test_attribution_pending_relation_times(api):
+    client, _, _, _ = api
+    payload, read, headers = _attributed(api)
+    relation = {
+        "predicate": "供应",
+        "target": "合成乙",
+        "scope": "华东",
+        "product": "合成材料",
+        "valid_from": "2026-01-01T00:00:00+08:00",
+        "valid_to": "2026-06-01T00:00:00+08:00",
+        "known_at": "2026-02-01T00:00:00+08:00",
+        "time_evidence": "原件第二节披露日期",
+        "basis": "disclosure",
+    }
+
+    def freeze(value):
+        payload["attributions"][0]["relation"] = value
+        return client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+
+    for invalid in (
+        {"valid_to": relation["valid_from"]},
+        {"known_at": "2026-01-01"},
+        {"target": " "},
+        {"confirmed": True},
+    ):
+        assert freeze({**relation, **invalid}).status_code == 422
+    result = freeze(relation)
+    assert result.status_code == 200, result.text
+    read["evidence_ids"].append(result.json()["id"])
+    read["relation_at"] = "2026-01-31T16:00:00Z"
+
+    def view():
+        response = client.post("/api/research/knowledge/read", json=read, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    visible = view()
+    assert len(visible["items"]) == 1 and visible["items"][0]["relation"] == relation
+    assert visible["items"][0]["status"] == "pending_review" and not visible["historical_eligible"]
+    for stamp in ("2026-01-31T15:59:59Z", "2026-05-31T16:00:00Z"):
+        read["relation_at"] = stamp
+        hidden = view()
+        assert (
+            hidden["items"] == []
+            and hidden["distinct_originals"] == hidden["distinct_documents"] == 0
+        )
+    future = {**relation, "valid_from": "2026-03-01T00:00:00+08:00", "valid_to": None}
+    read["evidence_ids"].append(freeze(future).json()["id"])
+    read["relation_at"] = "2026-02-28T15:59:59Z"
+    assert [item["relation"] for item in view()["items"]] == [relation]
+    read["relation_at"] = "2026-02-28T16:00:00Z"
+    assert [item["relation"] for item in view()["items"]] == [relation, future]
+    read["relation_at"] = "2026-06-01T00:00:00+08:00"
+    assert [item["relation"] for item in view()["items"]] == [future]
