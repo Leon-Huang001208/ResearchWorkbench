@@ -129,24 +129,28 @@ class WatchlistRuns:
         return record
 
 
-def register_watchlist_runs(app, accounts, watchlists_store):
+router = APIRouter(prefix="/api/server/team-watchlists")
+
+
+def configure(app, accounts, watchlists_store):
+    app.state.watchlist_runs = WatchlistRuns(accounts, watchlists_store)
+
+
+def _execute(request, pool_id, key, freeze):
     from .gateway import COOKIE, page_matches
 
-    runs = WatchlistRuns(accounts, watchlists_store)
-    router = APIRouter(prefix="/api/server/team-watchlists/{pool_id}/runs")
+    user = request.state.user
+    if user is None or not page_matches(request, user):
+        raise SharedWatchlistsError("login_required", 401)
+    runs = request.app.state.watchlist_runs
+    return runs.run(request.cookies.get(COOKIE, ""), user.id, pool_id, key, freeze=freeze)
 
-    def execute(request, pool_id, key, freeze):
-        user = request.state.user
-        if user is None or not page_matches(request, user):
-            raise SharedWatchlistsError("login_required", 401)
-        return runs.run(request.cookies.get(COOKIE, ""), user.id, pool_id, key, freeze=freeze)
 
-    @router.post("")
-    def freeze(request: Request, pool_id: str, body: RunKey):
-        return execute(request, pool_id, body, True)
+@router.post("/{pool_id}/runs")
+def freeze(request: Request, pool_id: str, body: RunKey):
+    return _execute(request, pool_id, body, True)
 
-    @router.get("/{purpose}/{execution_id}")
-    def replay(request: Request, pool_id: str, purpose: Purpose, execution_id: ExecutionId):
-        return execute(request, pool_id, RunKey(purpose=purpose, execution_id=execution_id), False)
 
-    app.include_router(router)
+@router.get("/{pool_id}/runs/{purpose}/{execution_id}")
+def replay(request: Request, pool_id: str, purpose: Purpose, execution_id: ExecutionId):
+    return _execute(request, pool_id, RunKey(purpose=purpose, execution_id=execution_id), False)

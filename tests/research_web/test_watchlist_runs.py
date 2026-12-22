@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.research_web.multiuser.accounts import AccountStore
 from app.research_web.multiuser.gateway import create_gateway
-from app.research_web.multiuser.watchlist_runs import RunKey, WatchlistRuns, register_watchlist_runs
+from app.research_web.multiuser.watchlist_runs import RunKey, WatchlistRuns, configure, router
 from app.research_web.shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
 from tests.research_web.test_multiuser_gateway import Pool, login
 
@@ -64,9 +64,10 @@ def test_gateway_routes(team):
     accounts, _, pid, uid, _ = team
     app = create_gateway(accounts, Pool(), origin="http://localhost")
     # Standalone module before the integration window registers it ahead of the proxy.
-    if not any(getattr(r, "path", "").endswith("/{pool_id}/runs") for r in app.routes):
+    if not hasattr(app.state, "watchlist_runs"):
         proxy = app.router.routes.pop()
-        register_watchlist_runs(app, accounts, app.state.shared_watchlists)
+        configure(app, accounts, app.state.shared_watchlists)
+        app.include_router(router)
         app.router.routes.append(proxy)
     url = f"/api/server/team-watchlists/{pid}/runs"
     body = {"purpose": "experiment", "execution_id": "sample"}
