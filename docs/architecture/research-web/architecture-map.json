@@ -1139,6 +1139,7 @@
         "app/research_web/system_diagnostics.py"
       ],
       "documents": [
+        "docs/research-web-system-inventory.md",
         "docs/research-web-ai-news.md",
         "docs/research-web-installation.md",
         "docs/architecture/research-web/01-system.md",
@@ -1149,6 +1150,7 @@
         "docs/research-web-etf-weekly-production.md"
       ],
       "tests": [
+        "tests/research_web/test_system_inventory.py",
         "tests/research_web/test_multiuser_accounts.py",
         "tests/research_web/test_local_data_bridge.py",
         "tests/research_web/test_asset_workspace.py",
@@ -1226,6 +1228,8 @@
     {
       "id": "event-research",
       "sources": [
+        "app/research_web/analytics_navhistory.py",
+        "app/research_web/analytics_trials.py",
         "app/research_web/event_timeline/",
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
@@ -1255,6 +1259,8 @@
         "14-event-research"
       ],
       "tests": [
+        "tests/research_web/test_analytics_navhistory.py",
+        "tests/research_web/test_analytics_trials.py",
         "tests/research_web/test_event_api.py",
         "tests/research_web/test_event_datahub_bridge.py",
         "tests/research_web/test_event_studies.py",

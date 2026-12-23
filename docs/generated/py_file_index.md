@@ -3185,6 +3185,32 @@ Functions:
   - Require one preauthorized series, ordered and available at the query instant.
 
 
+## `app/research_web/analytics_navhistory.py`
+
+Module docstring:
+> Resolve authorized historical NAV revisions before freezing a drawdown trace.
+
+Imports:
+- `analytics_drawdown`
+- `analytics_lineage`
+- `analytics_revisions`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `itertools`
+- `json`
+
+Functions:
+- `_instant`
+- `nav_period`
+  - Canonical instant used as the period of a NAV vintage.
+- `_nav_value`
+  - Drop insignificant zeros without rounding to the active Decimal context.
+- `historical_drawdown`
+  - Resolve a complete caller-specified window on the system clock, including prior NAV.
+
+
 ## `app/research_web/analytics_revisions.py`
 
 Module docstring:
@@ -3243,6 +3269,29 @@ Functions:
 - `_compare`
 - `preview_score`
   - 按指定版本试算当前请求中的评分，不授予历史使用资格。
+
+
+## `app/research_web/analytics_trials.py`
+
+Module docstring:
+> Reconcile authorized experiment attempts against a frozen family manifest.
+
+Imports:
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `typing`
+
+Classes:
+- `TrialRecord`
+- `TrialAudit`
+  - methods: reused, selected
+
+Functions:
+- `_label`
+- `audit_trials`
+  - Keep failures and off-plan attempts. Counts are lower bounds, never proof of independence.
 
 
 ## `app/research_web/api_parameter_docs.py`
@@ -14592,6 +14641,39 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_inventory.py`
+
+Module docstring:
+> Read immutable server publications without opening tenant files or starting a backend.
+
+Imports:
+- `accounts`
+- `asyncio`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `math`
+- `pathlib`
+- `quota`
+- `sqlite3`
+- `time`
+
+Classes:
+- `Grant`
+  - methods: scope
+- `Sample`
+- `Publication`
+
+Functions:
+- `_identifier`
+- `_size`
+- `_scope`
+- `_project`
+- `inventory_reader`
+  - Bind the gateway's retention model and independent, synchronous server readers.
 
 
 ## `app/research_web/multiuser/system_routes.py`
