@@ -1161,14 +1161,14 @@ class AutomationService:
     async def _deliver_target(self, automation, run, event, channel_id, *, retry=False):
         receipts = run["delivery_receipts"]
         receipt = receipts.get(channel_id)
+        if receipt and handoff.affected(self, run):
+            handoff.restore_paused_retry(receipt)
         if receipt and not (
             handoff.affected(self, run)
             and receipt["status"] == "paused"
             and (not receipt.get("attempt_id") or receipt.get("unsent") is True)
         ):
-            if receipt["status"] in {"sending", "unknown"} or (
-                retry and receipt["status"] == "not_delivered"
-            ):
+            if handoff.needs_lookup(receipt) or (retry and receipt["status"] == "not_delivered"):
                 # A negative lookup may have been superseded since the intent was saved.
                 self._confirm_delivery(run, channel_id, receipt)
             if not retry or receipt["status"] != "not_delivered":
@@ -1179,6 +1179,7 @@ class AutomationService:
             receipt = receipt or {"status": "pending", "attempts": 0, "failure_code": None}
             receipts[channel_id] = receipt
         initial = receipt["attempts"]
+        original = copy.deepcopy(receipt) if retry else None
 
         rejected = None
 
@@ -1218,6 +1219,7 @@ class AutomationService:
                     }
                 )
             receipt.pop("unsent", None)
+            receipt.pop("retry_requires_action", None)
             receipt.update(
                 status="sending",
                 attempts=initial + attempt,
@@ -1255,7 +1257,14 @@ class AutomationService:
                 )
         else:
             if getattr(rejected, "code", None) == "delivery_review_required":
-                receipt.update(status="paused", failure_code=rejected.code, unsent=True)
+                receipt.update(
+                    status="paused",
+                    failure_code=rejected.code,
+                    unsent=True,
+                    retry_requires_action=retry,
+                )
+                if original is not None:
+                    handoff.restore_paused_retry(receipt, original)
             elif rejected is not None:
                 receipt.update(status="failed", failure_code=rejected.code)
             else:
@@ -1448,7 +1457,7 @@ class AutomationService:
         receipt = row.get("delivery_receipts", {}).get(channel_id)
         if not handoff.affected(self, row) or not receipt or (active and not active.done()):
             raise AutomationError("交接回执不可核实", "delivery_unconfirmed", 409)
-        if receipt["status"] in {"sending", "unknown"}:
+        if handoff.needs_lookup(receipt):
             self._confirm_delivery(row, channel_id, receipt)
         targets = row.get("definition_snapshot", {}).get("delivery", {}).get("channel_ids", [])
         if targets and all(
@@ -1595,7 +1604,10 @@ class AutomationService:
 
     async def start(self) -> None:
         for run in list(self.store.data["automation_runs"].values()):
-            automation = self.store.data["automations"].get(run.get("automation_id"), {})
+            automation = self.store.data["automations"].get(run.get("automation_id"))
+            # Deletion retains historical runs, never their authority to resume.
+            if automation is None:
+                continue
             active = self.tasks.get(run["id"])
             if (active is not None and not active.done()) or not self._eligible(automation):
                 continue
@@ -1611,7 +1623,7 @@ class AutomationService:
                 continue
             if run.get("research_status") == "completed" and handoff.affected(self, run):
                 for cid, receipt in run.get("delivery_receipts", {}).items():
-                    if receipt.get("status") in ("sending", "unknown"):
+                    if handoff.needs_lookup(receipt):
                         self.reconcile_handoff(run["id"], cid)
             if run.get("research_status") not in ACTIVE_RESEARCH:
                 continue

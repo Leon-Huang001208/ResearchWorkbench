@@ -5,7 +5,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from test_automation_service import automation_body
+from test_automation_service import _offline_delivery, automation_body
 
 from app.research_web.automation.delivery import DeliveryDispatcher
 from app.research_web.automation.handoff import Confirmation, Grant, mark_handoff
@@ -275,3 +275,114 @@ async def test_native_pause(tmp_path):
             assert row["research_status"] == "queued" and calls == ["create"]
             host.denied = None
     assert calls == ["create", "frozen"] and row["research_status"] == "completed"
+
+
+@pytest.mark.parametrize("pending", [False, True])
+async def test_start_skips_deleted_plan_history(tmp_path, pending, monkeypatch):
+    host = Host(tmp_path)
+    app = host.open()
+    plan = app.create(
+        automation_body(delivery={"channel_ids": ["a"], "include_attachments": False})
+    )
+    if pending:
+        # Stop after the real completed + pending checkpoint, before dispatch.
+        async def defer_delivery(*args):
+            return None
+
+        monkeypatch.setattr(app, "_deliver", defer_delivery)
+    run = await app.run(plan["id"])
+    await app.wait_for_idle()
+    original = app._run_row(run["id"])
+    assert original["research_status"] == "completed"
+    assert original["delivery_status"] == ("pending" if pending else "delivered")
+    assert app.delete(plan["id"])["deleted"]
+    _, other = host.setup()
+    for _ in range(2):
+        restored, current = await host.restart(other["id"])
+        assert current["research_status"] == "completed"
+        assert restored._run_row(run["id"]) == original
+        assert plan["id"] not in restored.store.data["automations"]
+    assert host.executed == [run["id"], other["id"]]
+    assert host.sent == ([] if pending else ["a"])
+    assert not host.queries
+
+
+@pytest.mark.parametrize("change", ["transfer", "approval"])
+@pytest.mark.parametrize("verdict", ["accepted", "not_delivered", "timeout"])
+async def test_interrupted_retry_only_rechecks_original(tmp_path, change, verdict):
+    host = Host(tmp_path)
+
+    async def initial_send(*_):
+        host.sent.append("initial")
+        raise TimeoutError
+
+    app, uid, clock = _offline_delivery(tmp_path, initial_send, asyncio.sleep, ["a"])
+    app.delivery_lookup = lambda *_: "not_delivered"
+    await app.tick()
+    await app.wait_for_idle()
+    row = next(iter(app.store.data["automation_runs"].values()))
+    original = row["delivery_receipts"]["a"]["attempt_id"]
+    app.dispatcher = DeliveryDispatcher(transport=host)
+    app.handoff_authority = host.grant
+    if change == "transfer":
+        host.change = lambda: mark_handoff(app, uid)
+    else:
+        mark_handoff(app, uid)
+        app.delivery_lookup = host.lookup
+        host.change = lambda: setattr(host, "approval", "replacement")
+    await app.retry_delivery_target(row["id"], "a")
+    assert host.sent == ["initial"]
+    blocked = row["delivery_receipts"]["a"]
+    assert blocked["retry_requires_action"] and blocked["attempt_id"] == original
+    assert blocked["blocked_retries"][0]["unsent"] is True
+    assert blocked["blocked_retries"][0]["attempt_id"] != original
+    host.change = None
+    host.actor = "successor"
+    host.queries.clear()
+    host.verdict = verdict
+    for _ in range(2):
+        restored = host.open()
+        restored.now = lambda: clock.now
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        row = restored._run_row(row["id"])
+        assert host.sent == ["initial"]
+        assert host.queries and {q[2] for q in host.queries} == {original}
+    receipt = row["delivery_receipts"]["a"]
+    assert receipt["attempt_id"] == original
+    if verdict == "not_delivered":
+        host.approval = None
+        await restored.retry_delivery_target(row["id"], "a")
+        assert host.sent == ["initial"]
+        host.approval = "approved-again"
+        await restored.retry_delivery_target(row["id"], "a")
+        assert host.sent == ["initial", "a"]
+        assert receipt["actor"] == "successor"
+    else:
+        assert receipt["status"] == ("delivered" if verdict == "accepted" else "unknown")
+        with pytest.raises(AutomationError):
+            await restored.retry_delivery_target(row["id"], "a")
+
+
+async def test_legacy_paused_retry_reconciles_before_action(tmp_path):
+    host = Host(tmp_path)
+    app, row = host.setup(["a"], "completed")
+    row["delivery_status"] = "pending"
+    row["delivery_receipts"]["a"] = {
+        "status": "paused",
+        "unsent": True,
+        "attempts": 2,
+        "attempt_id": "blocked",
+        "previous_attempts": [
+            {"status": "not_delivered", "attempt_id": "actual", "actor": "original"}
+        ],
+    }
+    app.store.save()
+    host.verdict = "accepted"
+    for _ in range(2):
+        _, row = await host.restart(row["id"])
+        assert row["delivery_status"] == "delivered"
+    assert host.queries == [(row["id"], "a", "actual")]
+    assert not host.sent and not host.executed
+    assert row["delivery_receipts"]["a"]["actor"] == "original"

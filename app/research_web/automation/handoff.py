@@ -150,3 +150,38 @@ def lookup(service, row, channel, attempt):
 
 class Paused(Exception):
     """An internal step stopped before any submission."""
+
+
+def needs_lookup(receipt):
+    return receipt.get("status") in ("sending", "unknown") or (
+        receipt.get("status") == "not_delivered" and receipt.get("retry_requires_action") is True
+    )
+
+
+def restore_paused_retry(receipt, original=None):
+    """Keep lookup anchored to the actual send, never a blocked connection."""
+    if receipt.get("status") != "paused" or receipt.get("unsent") is not True:
+        return
+    if original is None:
+        # Older paused attempts had no explicit retry flag. Only a previous
+        # negative receipt distinguishes a retry from an unsent initial call.
+        history = receipt.get("previous_attempts", [])
+        if (
+            receipt.get("retry_requires_action") is False
+            or not history
+            or history[-1].get("status") != "not_delivered"
+        ):
+            return
+        original = {**history[-1], "previous_attempts": history[:-1]}
+    blocked = {
+        key: receipt[key]
+        for key in ("attempt_id", "actor", "approval", "status", "unsent")
+        if key in receipt
+    }
+    attempts = receipt["attempts"]
+    receipt.clear()
+    receipt.update(original)
+    receipt.setdefault("blocked_retries", []).append(blocked)
+    receipt.update(
+        attempts=attempts, retry_requires_action=True, failure_code="delivery_review_required"
+    )
