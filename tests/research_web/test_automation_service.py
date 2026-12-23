@@ -2575,7 +2575,7 @@ async def test_date_job_rearms_new_period_after_second_save_fails(tmp_path, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("resume", [True, False])
-@pytest.mark.parametrize("checkpoint", ["sending", "delivered", "cancel"])
+@pytest.mark.parametrize("checkpoint", ["sending", "delivered", "cancel", "completion"])
 @pytest.mark.parametrize("persistent", [False, True])
 async def test_recovery_delivery_checkpoint_isolated(
     tmp_path, monkeypatch, resume, checkpoint, persistent
@@ -2593,6 +2593,10 @@ async def test_recovery_delivery_checkpoint_isolated(
         return {"status": "completed", "summary": "完成"}
 
     async def deliver(run, channel, event):
+        if checkpoint == "completion":
+            stored = service().list_runs()["items"][0]
+            assert stored["research_status"] == "completed"
+            assert stored["delivery_status"] == "pending"
         sent.append(channel["id"])
         if checkpoint == "cancel":
             raise asyncio.CancelledError
@@ -2626,7 +2630,9 @@ async def test_recovery_delivery_checkpoint_isolated(
     def fault():
         for run in app.store.data["automation_runs"].values():
             state = run.get("delivery_receipts", {}).get("a", {}).get("status")
-            if checkpoint == "cancel":
+            if checkpoint == "completion":
+                match = run["research_status"] == "completed" and not failures
+            elif checkpoint == "cancel":
                 match = persistent and run.get("delivery_failure_code") == "service_stopped"
             else:
                 match = state == checkpoint and not failures
@@ -2651,6 +2657,27 @@ async def test_recovery_delivery_checkpoint_isolated(
     assert not app.tasks
     assert app.list_runs()["items"][0]["research_status"] == "completed"
     disk = service().list_runs()["items"][0]
+    if checkpoint == "completion":
+        assert failures == [None] * (2 if persistent else 1)
+        assert sent == ([] if persistent else ["a"])
+        if persistent:
+            assert disk["research_status"] == "running"
+            for _ in range(2):
+                restored = service()
+                await restored.start()
+                await restored.wait_for_idle()
+                item = restored.list_runs()["items"][0]
+                assert item["research_status"] == ("completed" if resume else "interrupted")
+                assert sent == (["a"] if resume else [])
+                assert research == (["existing", "existing"] if resume else ["new"])
+            return
+        assert disk["research_status"] == "completed" and disk["summary"] == "完成"
+        assert disk["delivery_status"] == "delivered"
+        restored = service()
+        await restored.start()
+        await restored.wait_for_idle()
+        assert sent == ["a"] and research == (["existing"] if resume else ["new"])
+        return
     assert disk["research_status"] == "completed" and disk["summary"] == "完成"
     assert disk["delivery_status"] == ("pending" if persistent else "failed")
     if not persistent:

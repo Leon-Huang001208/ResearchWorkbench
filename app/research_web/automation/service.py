@@ -1062,7 +1062,8 @@ class AutomationService:
                 and automation.get("delivery", {}).get("channel_ids")
             ):
                 row["delivery_status"] = "pending"
-            self.store.save()
+            else:
+                self.store.save()
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1937,7 +1938,8 @@ class AutomationService:
                 and not result.get("suppress_delivery")
             ):
                 row["delivery_status"] = "pending"
-            self.store.save()
+            else:
+                self.store.save()
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1976,7 +1978,15 @@ class AutomationService:
             self._notify_research()
 
     async def _deliver_completed(self, automation: dict, row: dict, *, recovering=False) -> None:
-        """Keep receipt failures outside the persisted research outcome's error handler."""
+        """Commit the result and delivery obligation before any external side effect."""
+        if not recovering and row.get("delivery_status") == "pending":
+            # Retry only the same Store snapshot. A second failure must propagate
+            # without changing the research outcome or entering the dispatcher.
+            try:
+                self.store.save()
+            except StoreError as exc:
+                log.warning("automation_completion_save_retry", error_type=type(exc).__name__)
+                self.store.save()
         try:
             self._recheck_run(automation, row)
             if (
