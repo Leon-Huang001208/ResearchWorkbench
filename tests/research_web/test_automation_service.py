@@ -2449,3 +2449,91 @@ async def test_readiness_ordinary_restart_does_not_repeat_partial_delivery(tmp_p
     await restored.wait_for_idle()
     assert restored.list_runs()["items"][0]["delivery_failure_code"] == "delivery_unconfirmed"
     assert sent == ["a", "b"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("startup", [False, True])
+async def test_failed_date_job_rearms_and_allows_peer(tmp_path, monkeypatch, startup):
+    service, uid, clock = _gated_service(tmp_path)
+    due = clock.now.isoformat()
+    peer = service.create(automation_body(), readiness_wait_minutes=5)
+    service.enable(peer["id"])
+    service.store.data["automations"][peer["id"]]["next_run_at"] = due
+    jobs = {}
+    service.scheduler = SimpleNamespace(
+        running=True,
+        remove_job=lambda key: jobs.pop(key, None),
+        get_job=jobs.get,
+        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
+    )
+    save = service.store.save
+
+    def fail_once():
+        if not service.store.data["automations"][uid].get("readiness"):
+            return save()
+        monkeypatch.setattr(service.store, "save", save)
+        raise OSError("offline")
+
+    monkeypatch.setattr(service.store, "save", fail_once)
+    with pytest.raises(OSError):
+        if startup:
+            await service.start()
+        else:
+            await service._scheduled_fire(uid, due)
+    assert service.get(peer["id"])["readiness"]["reason"] == "missing_authority"
+    callback, job = jobs.pop("automation:" + uid)
+    assert job["args"] == [uid, due] and job["run_date"] > clock.now
+    clock.now = job["run_date"]
+    await callback(*job["args"])
+    assert service.get(uid)["readiness"]["reason"] == "missing_authority"
+    assert not clock.executions
+
+
+@pytest.mark.asyncio
+async def test_running_save_failure_releases_revision(tmp_path, monkeypatch):
+    service, _uid, clock = _gated_service(tmp_path)
+    key = "automation-run-" + "a" * 64
+    monkeypatch.setattr(service, "_readiness_key", lambda _: ("ready", "verified", key))
+    await service.tick()
+    save = service.store.save
+
+    def fail_once():
+        monkeypatch.setattr(service.store, "save", save)
+        raise StoreError("offline")
+
+    monkeypatch.setattr(service.store, "save", fail_once)
+    await asyncio.gather(service.tasks[key], return_exceptions=True)
+    assert key not in service.tasks and not clock.executions
+    assert Store(tmp_path).data["automation_runs"][key]["research_status"] == "failed"
+    key = "automation-run-" + "b" * 64
+    await service.tick()
+    await service.wait_for_idle()
+    assert clock.executions == [key]
+
+
+@pytest.mark.asyncio
+async def test_date_callback_respects_maintenance_and_latest_eligibility(tmp_path):
+    service, uid, clock = _gated_service(tmp_path)
+    jobs = {}
+    service.scheduler = SimpleNamespace(
+        remove_job=lambda key: jobs.pop(key, None),
+        get_job=jobs.get,
+        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
+    )
+    service.research = SimpleNamespace(maintenance=SimpleNamespace(transaction=True))
+    due = clock.now.isoformat()
+    await service._scheduled_fire(uid, due)
+    callback, job = jobs.pop("automation:" + uid)
+    assert job["args"] == [uid, due] and job["run_date"] > clock.now
+    assert not service.get(uid).get("readiness") and not clock.executions
+    service.research.maintenance.transaction = False
+    clock.now = job["run_date"]
+
+    async def collection_failure(now):
+        service.eligibility = lambda _: False
+        raise RuntimeError("offline")
+
+    service.collection_tick = collection_failure
+    with pytest.raises(RuntimeError, match="offline"):
+        await callback(*job["args"])
+    assert not jobs and not clock.executions

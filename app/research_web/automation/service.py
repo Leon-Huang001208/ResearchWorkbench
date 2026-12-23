@@ -29,6 +29,7 @@ from research_workbench_entrypoint.resident.admission import (
 from ..datahub.readiness import ReadinessReader, query_readiness
 from ..maintenance import task_admission
 from ..market_store import DatasetIdentity, MarketStoreCancelled, StoreScope
+from ..store import StoreError
 from .models import AutomationCreate, AutomationError, AutomationUpdate
 from .readiness import check_readiness
 from .schedule import next_occurrence
@@ -1025,11 +1026,11 @@ class AutomationService:
     async def _execute(self, run_id: str) -> None:
         row = self._run_row(run_id)
         automation = row.get("definition_snapshot") or self._row(row["automation_id"])
-        row["research_status"] = "running"
-        row["updated_at"] = time.time()
-        self.store.save()
-        self._notify_research()
         try:
+            row["research_status"] = "running"
+            row["updated_at"] = time.time()
+            self.store.save()
+            self._notify_research()
             self._require_eligible(automation)
             try:
                 self._recheck_run(automation, row)
@@ -1425,12 +1426,14 @@ class AutomationService:
         if getattr(getattr(self.research, "maintenance", None), "transaction", None):
             return
         now = now or self.now()
-        cancelled = None
+        cancelled = failure = None
         if self.collection_tick is not None:
             try:
                 await self.collection_tick(now)
             except MarketStoreCancelled as exc:
                 cancelled = exc
+            except Exception as exc:  # noqa: BLE001 - surface after independent schedules.
+                failure = exc
         async with self.lock:
             with self.definition_lock:
                 for row in self.store.data["automations"].values():
@@ -1442,48 +1445,60 @@ class AutomationService:
                         or datetime.fromisoformat(scheduled_for) > now
                     ):
                         continue
-                    if "readiness_wait_minutes" in row:
-                        try:
-                            self._tick_ready(row)
-                        except MarketStoreCancelled as exc:
-                            cancelled = cancelled or exc
-                        except AutomationError as exc:
-                            if exc.code not in {
-                                "delivery_channel_unavailable",
-                                "delivery_channel_not_found",
-                                "delivery_channel_unconfigured",
-                            }:
-                                raise
-                            row["readiness"] = {"status": "blocked", "reason": exc.code}
-                            log.warning("automation_delivery_blocked", code=exc.code)
-                            self.store.save()
-                        self._arm(row)
-                        continue
-                    previous_update = row["updated_at"]
-                    next_run_at = self._next_iso(row["schedule"], now)
-                    row.update(
-                        next_run_at=next_run_at,
-                        enabled=next_run_at is not None,
-                        updated_at=time.time(),
-                    )
                     try:
-                        # Save the advanced schedule and its run snapshot together.
-                        run = self._admit_run(
-                            row["id"],
-                            trigger="schedule",
-                            scheduled_for=scheduled_for,
-                            retry_of=None,
+                        self._tick_plan(row, scheduled_for, now)
+                    except MarketStoreCancelled as exc:
+                        cancelled = cancelled or exc
+                    except (OSError, StoreError) as exc:
+                        failure = failure or exc
+                        log.warning(
+                            "automation_schedule_save_failed",
+                            automation_id_digest=_id_digest(row["id"]),
+                            error_type=type(exc).__name__,
                         )
-                    except Exception:
-                        row.update(
-                            next_run_at=scheduled_for, enabled=True, updated_at=previous_update
-                        )
-                        raise
-                    self._queue_run(run)
+                        continue
                     self._arm(row)
 
         if cancelled is not None:
             raise cancelled
+
+        if failure is not None:
+            raise failure
+
+    def _tick_plan(self, row, scheduled_for, now):
+        if "readiness_wait_minutes" in row:
+            try:
+                self._tick_ready(row)
+            except AutomationError as exc:
+                if exc.code not in {
+                    "delivery_channel_unavailable",
+                    "delivery_channel_not_found",
+                    "delivery_channel_unconfigured",
+                }:
+                    raise
+                row["readiness"] = {"status": "blocked", "reason": exc.code}
+                log.warning("automation_delivery_blocked", code=exc.code)
+                self.store.save()
+            return
+        previous_update = row["updated_at"]
+        next_run_at = self._next_iso(row["schedule"], now)
+        row.update(
+            next_run_at=next_run_at,
+            enabled=next_run_at is not None,
+            updated_at=time.time(),
+        )
+        try:
+            # Save the advanced schedule and its run snapshot together.
+            run = self._admit_run(
+                row["id"],
+                trigger="schedule",
+                scheduled_for=scheduled_for,
+                retry_of=None,
+            )
+        except Exception:
+            row.update(next_run_at=scheduled_for, enabled=True, updated_at=previous_update)
+            raise
+        self._queue_run(run)
 
     async def start(self) -> None:
         for run in list(self.store.data["automation_runs"].values()):
@@ -1555,7 +1570,7 @@ class AutomationService:
             except (OSError, RuntimeError):
                 log.warning("automation_resident_admission_probe_failed", exc_info=True)
                 fence_active = True
-        cancelled = None
+        startup_error = None
         if fence_active:
             # Candidate startup must become healthy before the updater releases
             # admission. Retain this task so close() cancels it on rollback.
@@ -1563,20 +1578,20 @@ class AutomationService:
         else:
             try:
                 await self.tick(self.now())
-            except MarketStoreCancelled as exc:
-                cancelled = exc
+            except Exception as exc:  # noqa: BLE001 - rethrow after restoring date jobs.
+                startup_error = exc
         if self.scheduler is None:
             from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
             self.scheduler = AsyncIOScheduler(timezone=UTC)
         if self.scheduler is not False:
             for row in self.store.data["automations"].values():
-                self._arm(row)
+                self._arm(row, retry=startup_error is not None)
             if not self.scheduler.running:
                 self.scheduler.start()
             self.arm_collection()
-        if cancelled is not None:
-            raise cancelled
+        if startup_error is not None:
+            raise startup_error
 
     def arm_collection(self):
         """Use the existing APScheduler only after a source plan is explicitly enabled."""
@@ -1622,7 +1637,7 @@ class AutomationService:
         if self.tasks:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
-    def _arm(self, row: dict) -> None:
+    def _arm(self, row: dict, *, retry: bool = False) -> None:
         if self.scheduler in (None, False):
             return
         self._remove_job(row["id"])
@@ -1640,6 +1655,8 @@ class AutomationService:
                         if now < limit
                         else now + timedelta(seconds=1)
                     )
+            if retry and fire <= self.now():
+                fire = self.now() + timedelta(seconds=5)
             self.scheduler.add_job(
                 self._scheduled_fire,
                 "date",
@@ -1672,7 +1689,19 @@ class AutomationService:
     async def _scheduled_fire(self, automation_id: str, scheduled_for: str) -> None:
         row = self.store.data["automations"].get(automation_id)
         if row and row.get("next_run_at") == scheduled_for and self._eligible(row):
-            await self.tick()
+            try:
+                await self.tick()
+            finally:
+                # A date job has already left APScheduler, even on maintenance early return.
+                current = self.store.data["automations"].get(automation_id)
+                if (
+                    current is row
+                    and current.get("enabled")
+                    and current.get("next_run_at") == scheduled_for
+                    and self.scheduler not in (None, False)
+                    and self.scheduler.get_job(f"automation:{automation_id}") is None
+                ):
+                    self._arm(current, retry=True)
 
     @staticmethod
     def _next_iso(schedule: dict, after: datetime) -> str | None:
