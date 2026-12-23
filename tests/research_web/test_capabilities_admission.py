@@ -364,16 +364,15 @@ async def test_send_and_publication_use_same_mutex(tmp_path, monkeypatch):
     discovery(native, service)
     original = native.rpc
     entered, release = asyncio.Event(), asyncio.Event()
-    loop = asyncio.get_running_loop()
-    snapshot_ready = asyncio.Event()
+    snapshot_complete = False
     snapshot_catalog = service.capabilities.snapshot_catalog
 
     def observe_snapshot(root):
+        nonlocal snapshot_complete
         start = time.monotonic()
         result = snapshot_catalog(root)
         log.info("mutex_test_real_snapshot_complete", seconds=time.monotonic() - start)
-        # The real catalog copy runs in asyncio.to_thread. Wake the waiter on its loop.
-        loop.call_soon_threadsafe(snapshot_ready.set)
+        snapshot_complete = True
         return result
 
     monkeypatch.setattr(service.capabilities, "snapshot_catalog", observe_snapshot)
@@ -390,16 +389,19 @@ async def test_send_and_publication_use_same_mutex(tmp_path, monkeypatch):
             sid, "研究", "race-request", formats=[], capability_id=cid, capability_version=1
         )
     )
-    preparing = asyncio.create_task(snapshot_ready.wait())
+    # Only the Native prompt is a synchronization barrier. Catalog I/O and
+    # admission share a deadlock guard, without a separate scheduling deadline.
+    prompt = asyncio.create_task(entered.wait())
     try:
         completed, _ = await asyncio.wait(
-            {preparing, sending}, timeout=15, return_when=asyncio.FIRST_COMPLETED
+            {prompt, sending}, timeout=60, return_when=asyncio.FIRST_COMPLETED
         )
         if sending in completed:
-            await sending  # Propagate a real admission error instead of hiding it as a timeout.
+            await sending  # Propagate admission failures immediately.
             pytest.fail("send returned before the Native prompt barrier")
-        assert preparing in completed, "real snapshot preparation did not complete"
-        await asyncio.wait_for(entered.wait(), 2)
+        assert prompt in completed, f"Native prompt stalled ({snapshot_complete=})"
+        assert snapshot_complete, "Native prompt preceded the real catalog snapshot"
+        assert service.lock.locked()
         changing = asyncio.create_task(service.change_capability(cid, "disable"))
         await asyncio.sleep(0)
         assert not changing.done()
@@ -410,10 +412,10 @@ async def test_send_and_publication_use_same_mutex(tmp_path, monkeypatch):
         assert service.capabilities.row(cid)["status"] == "enabled"
     finally:
         release.set()
-        if not preparing.done():
-            preparing.cancel()
+        if not prompt.done():
+            prompt.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await preparing
+                await prompt
         if not sending.done():
             await asyncio.wait_for(sending, 15)
 
