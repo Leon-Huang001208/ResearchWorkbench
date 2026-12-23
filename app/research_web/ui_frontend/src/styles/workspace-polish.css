@@ -458,7 +458,10 @@ dialog.rwb-dialog a:hover {
 
 :root[data-theme='light'] #app .app-shell.rwb-single-sidebar-shell .navigation-column {
   background: color-mix(in srgb, var(--sidebar) 88%, var(--canvas));
-  border-inline-end-color: color-mix(in srgb, var(--text) 8%, var(--line));
+}
+
+:root[data-theme='light'] #app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail.rwb-icon-dock {
+  border-inline-end-color: color-mix(in srgb, var(--text) 10%, var(--line));
 }
 
 :root[data-theme='light'] .rwb-dock-module-btn.is-active {

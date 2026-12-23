@@ -809,6 +809,74 @@ def test_launcher_datahub_tool_catalog_is_stable_without_provider_state(tmp_path
     assert "datahub_search_web" not in preset
 
 
+@pytest.mark.asyncio
+async def test_alphadesk_registered_only_named_local_queries(monkeypatch):
+    from app.research_web.datahub import providers
+    from app.research_web.datahub.external_sources import catalog_entries
+    from app.research_web.datahub.task_contracts import business_query
+
+    def query(dataset, **args):
+        return business_query(
+            "query_external_dataset",
+            {
+                "request_id": "fingpt-case-001",
+                "source": "ext_alphadesk",
+                "dataset": dataset,
+                "arguments_json": args,
+            },
+        )[1]
+
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        assert request.url.host == "127.0.0.1" and request.url.port == 3010
+        if request.method == "GET":
+            return httpx.Response(200, json={
+                "question": "历史测试",
+                "mode": "agent",
+                "events": [
+                    {"event": "_cot", "data": {"content": "excluded"}},
+                    {"event": "_qa", "data": {"content": "initial"}},
+                    {"event": "update", "data": {"id": "_qa_retract"}},
+                    {"event": "_qa", "data": {"content": "final"}},
+                    {"event": "answer_source", "data": {"content": [{"title": "S1", "url": "javascript:test"}]}},
+                ],
+            })
+        assert request.url.path == "/api/capabilities/call"
+        assert json.loads(request.content) == {
+            "name": "search_glossary",
+            "arguments": {"query": "ETF", "limit": 2},
+        }
+        return httpx.Response(200, json={"ok": True, "result": {"data": ["ETF"]}})
+
+    transport = httpx.MockTransport(respond)
+    sources, bindings = catalog_entries()
+    assert next(s for s in sources if s["id"] == "ext_alphadesk")["auth_type"] == "local"
+    datasets = next(b for b in bindings if b["source_id"] == "ext_alphadesk")["datasets"]
+    assert "search_glossary" in datasets and "get_realtime_quote" not in datasets
+    result = await providers.fetch(query("search_glossary", query="ETF", limit="2"), transport=transport)
+    assert result.status == "snapshot" and result.rows[0]["data"] == ["ETF"]
+    replay = await providers.fetch(query("recorded_case", rec="t_0123456789"), transport=transport)
+    assert replay.rows[0]["answer"] == "final"
+    assert not any(value in replay.raw[0] for value in (b"excluded", b"initial", b"javascript:"))
+    for invalid in (
+        query("search_glossary", query="ETF", limit="51"),
+        query("search_glossary", query="ETF", limit=True),
+        query("recorded_case", rec="../unexpected"),
+        query("search_glossary", query="ETF", url="http://example.org"),
+        query("get_realtime_quote", code="600000"),
+        query("search_reports", sort="latest"),
+        query("ifind_stock_query", tool="get_stock_summary", query="unbounded"),
+        query("ifind_stock_query", tool="arbitrary_tool", query="300308.SZ 最新估值 ROE 净利率 资产周转率 权益乘数"),
+    ):
+        assert (await providers.fetch(invalid, transport=transport)).status == "failed"
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    assert (await providers.fetch(query("featured_cases"), transport=transport)).status == "failed"
+    assert len(calls) == 2
+
+
 def test_dsh_tool_manifest_has_no_drift_and_preserves_business_fields():
     from app.research_web.datahub.task_contracts import TASKS, dsh_tool_definitions
 
@@ -866,6 +934,7 @@ def test_dsh_tool_manifest_has_no_drift_and_preserves_business_fields():
         "ext_daole",
         "ext_gjresearch",
         "ext_finance_mcp",
+        "ext_alphadesk",
         "zhiqiu_reports",
         "zhiqiu_wechat",
         "zhiqiu_transcript",

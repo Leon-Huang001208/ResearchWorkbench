@@ -33,12 +33,36 @@ export function renderResearchRecipes({ busy = false } = {}) {
   return `<div class="quick-skills research-recipes" aria-label="研究任务快捷入口">${[['onepage', '一页纸'], ['selection', '主题选股'], ['chart', '画图'], ['checklist', '调研清单']].map(([id, label]) => `<button type="button" class="button" data-research-recipe="${id}" ${busy ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
 }
 
+const evidenceStates = new Map([
+  ['available', '可用'], ['snapshot', '快照'], ['complete', '已取得'],
+  ['failed', '获取失败'], ['partial', '不完整'], ['empty', '无记录'],
+]);
+
+function evidenceRow(source) {
+  const id = String(source.id || '');
+  const type = id.startsWith('dataset:') ? '资料' : id.startsWith('file:') ? '文件' : '来源';
+  const state = evidenceStates.get(source.state) || source.state || '未知';
+  const warning = ['partial', 'failed'].includes(source.state);
+  const url = safeURL(source.url);
+  return `<article class="research-evidence-card">
+    <div class="section-heading"><strong>${e(source.title || '未命名证据')}</strong><span class="badge ${warning ? 'danger' : ''}">${e(state)}</span></div>
+    ${source.excerpt ? `<p>${e(source.excerpt)}</p>` : ''}
+    <details class="fg-disclosure"><summary>${type}标识</summary><code>${e(id || '未提供')}</code></details>
+    ${url ? `<a href="${e(url)}" target="_blank" rel="noopener noreferrer">查看来源</a>` : ''}
+  </article>`;
+}
+
 export function renderResearchPanel(detail = {}, tab = 'plan', stageId = null) {
   if (tab === 'plan') {
     return renderResearchPlan(detail) || '<p class="muted">本回合尚无原生研究计划。</p>';
   }
   if (tab === 'evidence') {
     const sources = detail.research_sources || [];
+    if (detail.fingpt_terminal && sources.length) {
+      return `<section aria-label="研究证据索引"><h3>证据索引 <span class="count">${sources.length}</span></h3>
+        <p class="small muted">收录资料和检索摘要。取得来源不代表已读全文或独立核实结论。</p>
+        ${sources.map(evidenceRow).join('')}</section>`;
+    }
     return `<section aria-label="研究证据索引"><h3>证据来源</h3><p class="small muted">已取得资料与检索摘要；来源身份不代表全文已读或结论已独立核实。</p>${sources.length ? sources.map(source => `<article class="research-evidence-card"><strong>${e(source.title)}</strong><p class="small">${e(source.id)} · ${e(source.state)}</p>${source.excerpt ? `<p>${e(source.excerpt)}</p>` : ''}${safeURL(source.url) ? `<a href="${e(safeURL(source.url))}" target="_blank" rel="noopener noreferrer">查看来源</a>` : ''}</article>`).join('') : '<p class="muted">暂无本会话证据。</p>'}</section>`;
   }
   const report = detail.research_report;

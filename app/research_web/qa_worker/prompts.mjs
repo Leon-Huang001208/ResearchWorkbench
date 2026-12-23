@@ -23,8 +23,8 @@ export const ANSWER_FORMAT = `综合投研问题且本轮未另定格式时，�
 ## 来源
 按 [S编号] 列出：来源名称 · 提供方 · 数据日期。`;
 
-export const QUICK_SYSTEM = () => `${BASE()}
-工作方式：先判断需要哪些数据，调用工具获取（可并行调用多个），数据足够后直接作答。快速问答控制在 600 字以内。
+export const QUICK_SYSTEM = (full = false) => `${BASE()}
+工作方式：先判断需要哪些数据，调用工具获取（可并行调用多个），数据足够后直接作答。${full ? "用户要求展望、前景分析或报告时，按完整研究稿作答。默认 1200 至 2500 字，用户另有篇幅要求时优先遵守，证据少时不要凑字数。" : "快速问答控制在 600 字以内。"}
 ${ANSWER_FORMAT}`;
 
 export const PLAN_SYSTEM = (tools) => `${BASE()}

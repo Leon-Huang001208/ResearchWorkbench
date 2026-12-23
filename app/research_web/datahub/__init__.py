@@ -490,6 +490,8 @@ class DataHub:
             from .providers_akshare import SEMANTICS_REVISION
 
             semantics["provider_semantics_revision"] = SEMANTICS_REVISION
+        elif source_id == "ext_tech_industry":
+            semantics["provider_semantics_revision"] = "fred-latest-valid-v2"
         elif source_id == "baostock":
             from .providers_baostock import SEMANTICS_REVISION
 
@@ -886,6 +888,11 @@ class DataHub:
     ):
         if not isinstance(query, BusinessQuery):
             raise StoreError("业务查询合同无效", "invalid_data_query", 400)
+        if query.source == "ext_alphadesk":
+            # Enforce the same terminal-only scope on cache and receipt hits.
+            from .alphadesk_fallback import check_backup
+
+            check_backup(query)
         checked = query
         if cached:
             if not is_concrete_source(provider):
