@@ -5,4 +5,6 @@
 
 <!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"工作流步骤声明的工具由研究服务原有的能力准入方法复核，列表、详情和会话发送沿用现有接口和错误码，服务边界与持久化格式不变。","diagrams":[]} -->
 
-Product-Progress: not-required — 本记录仅补充两个模块的结构判断，不记录运行验收结果。
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"scripts/ci_scope.py 将研究仓入口和 operation.py 纳入既有四路全量，覆盖超出 45 模块限制的调度取消测试。自动化单路补选仓库就绪检查，复用现有作业、分片和时限。","diagrams":[]} -->
+
+Product-Progress: not-required — 本记录仅补充模块结构判断，不记录运行验收结果。
