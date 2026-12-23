@@ -512,7 +512,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 642
+    assert len(operations) == 643
     assert snapshot_ops == live_ops
     for slug, route in (
         ("sessions", "discovery/candidates"),
@@ -539,10 +539,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 642,
+        "operations": 643,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 633,
+        "untyped_response_operations": 634,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -554,7 +554,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 633 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 634 个操作的响应结构尚未登记"
         in api_manual
     )
 
@@ -754,6 +754,24 @@ def test_mcp_reference_all_json_examples_validate_against_business_query():
         args.setdefault("request_id", "11111111-1111-1111-1111-111111111111")
         _req_id, query = business_query(tool_name, args)
         assert query.capability, tool_name
+
+
+def test_static_tool_docs_exclude_host_only_alphadesk(monkeypatch):
+    from app.research_web.datahub import task_contracts
+    from app.research_web.datahub.catalog import build_catalog
+
+    tool = "query_external_dataset"
+    catalog = build_catalog(environ={}, connection_statuses={})
+    source = next(s for s in catalog["sources"] if s["id"] == "ext_alphadesk")
+    monkeypatch.setattr("app.research_web.datahub.catalog.build_catalog", lambda **kw: catalog)
+    for allowed in (True, False):
+        source["readiness"]["allowed"] = allowed
+        static = task_contracts.tool_availability_detail(tool)
+        runtime = task_contracts.tool_availability_detail(tool, _catalog=catalog)
+        for key in ("implemented_sources", "credential_sources"):
+            assert "ext_alphadesk" not in static[key]
+            assert ("ext_alphadesk" in runtime[key]) is allowed
+            assert [sid for sid in runtime[key] if sid != "ext_alphadesk"] == static[key]
 
 
 def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources():

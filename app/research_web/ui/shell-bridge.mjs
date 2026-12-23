@@ -410,26 +410,63 @@ export function sidebarModel({
 
 export function contextPanelModel({
   detail,
+  terminalEntry = false,
   selectedTab = 'activity',
+  onTabFallback,
   mobileOpen = false,
   selectedPreview = null,
   busy = false,
   workflow = null,
   researchStage = null,
 } = {}) {
-  if (!detail) return null;
-  const panelHtml = ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
+  if (!detail) return terminalEntry ? {
+    mobileOpen: Boolean(mobileOpen), badgeLabel: 'FINGPT', terminalTabs: ['references'],
+    selectedTab: 'references', panelHtml: '', showLauncher: selectedTab === null,
+  } : null;
+  const delivery = detail.delivery;
+  const skipDelivery = detail.fingpt_terminal && (delivery?.status === 'not_required' ||
+    (delivery?.status === 'verification_failed' && detail.status === 'failed')) &&
+    !delivery.required_formats?.length && !delivery.files?.length && !detail.files?.length;
+  const report = detail.research_report;
+  const reportIssues = [...asArray(report?.issues), ...asArray(detail.research_quality?.issues)];
+  const hasReport = report?.sections?.length || report?.presentation?.length || detail.research_report_versions?.length ||
+    reportIssues.some(issue => issue !== 'report_missing') || detail.research_quality?.status === 'invalid';
+  const hasActivity = detail.activities?.length || detail.subagents?.length || workflow || detail.capability ||
+    (delivery && !skipDelivery);
+  const hasWorkNotes = detail.fingpt_terminal && asArray(detail.qa_events).some(event =>
+    event?.event === 'update' && (['work_note', 'sub_question_done'].includes(event.data?.id) ||
+      (['plans', 'sub_question_list'].includes(event.data?.id) && asArray(event.data.content).length)));
+  const terminalTabs = detail.fingpt_terminal ? [
+    'references',
+    ...(hasWorkNotes ? ['workNotes'] : []),
+    ...(hasActivity ? ['activity'] : []),
+    ...(['available','invalid'].includes(detail.research_plan?.status) || detail.plan || detail.plan_error ? ['plan'] : []),
+    ...(detail.research_sources?.length ? ['evidence'] : []),
+    ...(report?.notes?.length ? ['notes'] : []),
+    ...(hasReport ? ['report'] : []),
+    ...(detail.datasets?.length ? ['datasets'] : []),
+    ...(detail.files?.length || delivery?.required_formats?.length || delivery?.files?.length ? ['files'] : []),
+  ] : undefined;
+  const showLauncher = Boolean(terminalTabs && selectedTab === null);
+  if (showLauncher) selectedTab = 'references';
+  if (terminalTabs && !terminalTabs.includes(selectedTab)) {
+    selectedTab = 'references';
+    onTabFallback?.(selectedTab);
+  }
+  const panelHtml = ['references', 'workNotes'].includes(selectedTab) ? '' : ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
     ? renderResearchPanel(detail, selectedTab, researchStage)
     : selectedTab === 'datasets'
-      ? renderDatasets(detail?.id, detail?.datasets) ||
+      ? renderDatasets(detail?.id, detail?.datasets, { compact: Boolean(terminalTabs) }) ||
         '<p class="muted small context-empty">本会话暂无研究资料。</p>'
       : selectedTab === 'files'
-        ? `<section class="context-section"><div class="section-heading"><h3>文件</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
-        : `${renderLockedWorkflowSummary(detail)}${renderDelivery(detail?.delivery)}${renderWorkflowPlan(workflow || detail.capability)}${renderActivities(detail)}`;
+        ? `<section class="context-section"><div class="section-heading"><h3>${terminalTabs ? `会话文件 <span class="count">${detail.files?.length || 0}</span>` : '文件'}</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { compact: Boolean(terminalTabs), blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
+        : `${renderLockedWorkflowSummary(detail)}${skipDelivery ? '' : renderDelivery(delivery)}${renderWorkflowPlan(workflow || detail.capability)}${renderActivities(detail)}`;
   const badgeLabel = SESSION_BADGE_LABELS[researchSessionPage(detail)] || 'FINGPT';
   return {
     mobileOpen: Boolean(mobileOpen),
     badgeLabel,
+    terminalTabs,
+    ...(showLauncher ? { showLauncher } : {}),
     selectedTab,
     panelHtml,
   };
@@ -474,6 +511,7 @@ export function workspaceNoticesModel({ error = '', visibleErrors = [], success 
 }
 
 export function fingptWorkspaceModel({
+  terminal = undefined,
   page = 'fingpt',
   accountNamespace = 'single-user',
   route = {},
@@ -586,31 +624,52 @@ export function fingptWorkspaceModel({
 
   const rawModelInput = asArray(catalog?.models).length ? asArray(catalog.models) : asArray(state.models);
   const modelOptions = [];
-  for (const entry of rawModelInput) {
-    if (entry && typeof entry === 'object' && Array.isArray(entry.models)) {
-      for (const m of entry.models) {
-        const modelId = safeText(typeof m === 'string' ? m : m?.id || m?.name || m?.value);
-        if (!modelId) continue;
-        modelOptions.push({
-          value: JSON.stringify({ provider: entry.provider || 'default', model: modelId }),
-          label: safeText(typeof m === 'string' ? m : m?.name || m?.label || modelId),
-          disabled: Boolean(m?.disabled),
-        });
+  const activeRuntimeModel = safeText(catalog?.runtime?.model || state.model || '');
+  const provider = catalog?.runtime?.provider;
+  const profiles = asArray(page === 'claw' ? [] : catalog.modelProfiles).filter(item => item?.id && item.model && !item.archived);
+  let matchedModelOption;
+  for (const item of profiles) {
+    const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
+    const reason = item.uncertain ? '提交结果未知'
+      : !needsKey || item.credential_configured === true ? ''
+      : item.credential_configured === false ? '未配置凭据' : '凭据状态未知';
+    const group = asArray(catalog.models).find(entry => entry?.provider === item.provider);
+    const display = asArray(group?.models).find(model => model?.id === item.model)?.name || item.model;
+    const duplicate = profiles.some(other => other.id !== item.id && other.model === item.model);
+    const name = duplicate ? `${display} · ${item.name || item.provider}` : display;
+    const option = {
+      value: JSON.stringify({ profileId: item.id }),
+      group: item.name || item.provider,
+      label: reason ? `${name}（${reason}）` : name,
+      disabled: Boolean(reason),
+    };
+    modelOptions.push(option);
+    if (item.active && (!provider || provider === item.provider) &&
+        (!activeRuntimeModel || item.model === activeRuntimeModel)) matchedModelOption = option;
+  }
+  const awaitingProfiles = page !== 'claw' && (catalog.pending?.has?.('modelProfiles') || catalog.errors?.modelProfiles);
+  for (const entry of profiles.length || awaitingProfiles ? [] : rawModelInput) {
+    const grouped = Array.isArray(entry?.models);
+    for (const m of grouped ? entry.models : [entry]) {
+      const modelId = safeText(typeof m === 'string' ? m : m?.id || m?.value || m?.name);
+      if (!modelId) continue;
+      const option = {
+        value: grouped ? JSON.stringify({ provider: entry.provider || 'default', model: modelId }) : modelId,
+        label: safeText(typeof m === 'string' ? m : m?.name || m?.label || modelId),
+        disabled: Boolean(m?.disabled),
+      };
+      modelOptions.push(option);
+      if (!matchedModelOption && modelId === activeRuntimeModel && (!provider || !grouped || provider === entry.provider)) {
+        matchedModelOption = option;
       }
-    } else if (entry) {
-      modelOptions.push({
-        value: safeText(typeof entry === 'string' ? entry : entry?.id || entry?.value || entry?.name),
-        label: safeText(typeof entry === 'string' ? entry : entry?.label || entry?.name || entry?.id),
-        disabled: Boolean(entry?.disabled),
-      });
     }
   }
-  const activeRuntimeModel = safeText(catalog?.runtime?.model || state.model || '');
-  const matchedModelOption = modelOptions.find(
-    (opt) => opt.value === activeRuntimeModel || opt.label === activeRuntimeModel || opt.value.includes(`"model":"${activeRuntimeModel}"`),
-  );
-  if (!modelOptions.length) {
-    modelOptions.push({ value: activeRuntimeModel || 'default', label: activeRuntimeModel || '默认模型' });
+  if (!matchedModelOption && (profiles.length || activeRuntimeModel || !modelOptions.length)) {
+    const runtime = catalog?.runtime;
+    const canRestore = page === 'fingpt' && catalog.errors?.modelProfiles && runtime?.connected === true &&
+      runtime.model && provider && runtime.credential_configured === true;
+    matchedModelOption = { value: 'runtime-current', label: activeRuntimeModel || '默认模型', disabled: !canRestore };
+    modelOptions.unshift(matchedModelOption);
   }
 
   const resolvedQuickSkills = asArray(quickSkills).length
@@ -754,6 +813,7 @@ export function fingptWorkspaceModel({
     accountNamespace: safeText(accountNamespace || 'single-user'),
     routeHash: safeText(route?.raw || ''),
     title: pageTitle,
+    terminal,
     subtitle: safeText(state.sessionSubtitle || ''),
     notices,
     sessionId,

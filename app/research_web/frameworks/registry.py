@@ -161,6 +161,20 @@ class FrameworkRegistry:
                 "question": "AI 产业链各环节的热度、映射、业绩与实物拆解如何变化？",
                 "chain": ["热力图", "产业链", "焦点", "实物拆解", "宏观"],
             },
+            {
+                "slug": "aisupply",
+                "name": "AI供给侧研究",
+                "domain": "industry",
+                "question": "AI 产业高景气能否持续？用 SUE 识别景气，以投资强度、融资强度和行业集中度判断供给扩张对回报的影响。",
+                "chain": ["景气识别", "供需机制", "投资强度", "竞争格局", "终局"],
+            },
+            {
+                "slug": "jznc",
+                "name": "见证逆潮 · 付鹏全球资产框架",
+                "domain": "macro",
+                "question": "如何以实际利率、美债收益率曲线、通胀预期与全球股债商汇联动识别宏观范式切换？",
+                "chain": ["美债曲线", "实际利率", "股债商汇", "逆潮框架"],
+            },
         ]
         for config in embedded_configs:
             if config["slug"] in self._items:

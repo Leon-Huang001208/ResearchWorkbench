@@ -8,6 +8,7 @@
     {
       "id": "alphadesk-qa",
       "sources": [
+        "app/research_web/fingpt_skills.py",
         "app/research_web/qa_acceptance.py",
         "app/research_web/qa_assets.py",
         "app/research_web/qa_attachments.py",
@@ -26,6 +27,7 @@
         "02-module-dependencies"
       ],
       "tests": [
+        "tests/research_web/test_fingpt_terminal.py",
         "tests/research_web/test_alphadesk_qa.py",
         "tests/research_web/test_alphadesk_qa_formats.py",
         "tests/research_web/test_qa_acceptance_budget.py",
@@ -570,6 +572,8 @@
     {
       "id": "runtime",
       "sources": [
+        "app/research_web/fingpt_live.py",
+        "app/research_web/fingpt_terminal.py",
         "app/research_web/launch_runtime.py",
         "app/research_web/model_credentials.py",
         "app/research_web/runtime/",
@@ -1192,6 +1196,7 @@
         "tests/research_web/test_discovery.py",
         "tests/research_web/test_discovery_tracking.py",
         "tests/research_web/test_discovery_routes.py",
+        "tests/research_web/test_news_center.py",
         "tests/javascript/research_web_discovery.test.mjs"
       ]
     },
@@ -4109,6 +4114,13 @@
       "path": "/api/research/discovery/feed",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/feed",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/news-center",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center",
       "prefix": "/api/research/discovery"
     },
     {

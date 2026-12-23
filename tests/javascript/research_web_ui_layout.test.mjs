@@ -32,7 +32,7 @@ test('product shell keeps the compact product navigation, real recent work and s
   assert.match(html, /data-collapse-sidebar/);
   assert.doesNotMatch(rail, /data-theme-(?:select|option)/);
   for (const expected of ['FinGPT', '新聊天', '半导体设备需求', '最近']) assert.match(html, new RegExp(expected));
-  assert.ok(html.includes('#/history?mode=fingpt'));
+  assert.ok(!html.includes('#/history?mode=fingpt'));
   assert.doesNotMatch(html, /Claw 不应混入|工作空间/);
   const matches = shell.filterGlobalSearch('公司研究', sessions, skills);
   assert.deepEqual(matches.map((item) => item.kind), ['skill']);
@@ -226,7 +226,7 @@ test('research sidebars own their mode-specific new action and recent sessions',
   assert.match(fingpt, /aria-label="FinGPT 会话侧栏"/);
   assert.match(fingpt, /data-new/);
   assert.match(fingpt, /FinGPT 最近研究/);
-  assert.match(fingpt, /#\/history\?mode=fingpt/);
+  assert.doesNotMatch(fingpt, /#\/history\?mode=fingpt/);
   assert.doesNotMatch(fingpt, /Claw 最近研究|data-claw-sidebar-view|workspace-select/);
 
   const claw = shell.renderSidebar({ page: 'claw', sessionId: 'claw-1', sessions });

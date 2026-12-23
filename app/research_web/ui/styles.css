@@ -644,7 +644,7 @@ textarea { resize: vertical; }
   .asset-personal { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .claw-workspace-content .context-section + .context-section { border-top: 1px solid var(--line); border-left: 0; }
 }
-@media (max-width: 1050px) {
+@media (max-width: 65.625rem) {
   #mysql-settings-form input, #mysql-settings-form select, #mysql-settings-form .button { min-height: 44px; }
   .app-shell, .app-shell.wide-page, .app-shell.sidebar-collapsed, .app-shell.sidebar-collapsed.wide-page { grid-template-columns: 72px minmax(0, 1fr); grid-template-areas: "top top" "rail main"; }
   .context-panel { display: none; }

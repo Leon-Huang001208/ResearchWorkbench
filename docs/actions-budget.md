@@ -819,3 +819,5 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 > **2026-12-13（V2 Track D M5+M6）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_v2_track_d_skills_mcp_and_ops.py`（`FULL_CI_SELECTORS` 318 → 319），`scripts/ci_scope.py` 补充量化/框架/运维模块映射，全部新增单测支持 `RWB_RESEARCH_LAKE_ROOT=/dev/null/no-workdisk` 离线秒跑，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 
 > **2026-12-21（研报文档工作室、开放外部 Agent 与 PDF 预览）：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（12.0s）与 `scripts/ci_scope.py` 登记 `tests/research_web/test_report_external_agents_and_preview.py`（`FULL_CI_SELECTORS` 324 → 325），不新增 job、runner、依赖或超时。**
+
+> **2026-12-22（FinGPT 问答分支）** 在现有四路检查中登记 `test_fingpt_terminal.py`，模块数由 328 增至 329。终端测试暂估 1 秒，四个新增 API 用例各预留 15 秒，含私网隔离与快讯引用续写回归。取值来自本机工作树回归并留余量，尚无该分支 CI 耗时。未新增 workflow、job、runner、超时或依赖。原有本机、私网、Docker 和 Windows 条件不变。

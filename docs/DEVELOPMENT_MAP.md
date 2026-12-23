@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## FinGPT 新版问答
+
+页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
+
 ## 本地验收选路与 Node 合批
 
 `.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。
@@ -331,6 +335,8 @@ admission-v2顺序修复位于原model_provider_upgrade.py和原操作员测试�
 沿原Native/Host/网关拓扑，无新增服务、HTTP、权限、依赖或执行器，日程继续关闭。
 
 今日发现定位：`app/research_web/discovery/models.py/sources.py/handoff.py/service.py/tracking.py/routes.py`分别负责严格选择、真实来源、原生身份/上下文、单次研究、独立跟踪与HTTP；`ui/discovery.mjs/css`由原app/core/intel/index接线。Store预留身份、Snapshots归档/复制、Automation伴随原子保存及gateway/runtime容量恢复沿现有模块。测试为test_discovery、test_discovery_tracking、test_discovery_routes、research_web_discovery及既有多用户回归；权威合同见[今日发现](research-web-discovery.md)，机器索引与API Atlas同步。
+
+2026-12-22 资讯中心（AlphaDesk 模式）：`app/research_web/discovery/news_center.py` 实现 25 路 DataHub 外部媒体源并发抓取、48h 按账号 SWR 缓存、二元组 Jaccard 聚合与 24H 半衰期独立信源热度，经 `discovery/routes.py` 暴露 `GET /api/research/discovery/news-center`；25 路媒体源统一登记于 `app/research_web/datahub/external_sources.json`（69 源）；前端 `AlphaDeskNewsCenter.tsx` 与 `styles/news-center.css` 在 `IntelWorkspace.tsx` 替换默认「实时资讯」视图并保留「机构观点」，通过 `FinGPTTerminal.tsx` 预填闭环打通「AI 解读」至 FinGPT，并在 `shell.css` / `workspace-polish.css` 为左侧图标 Dock 增加 `1px` 分隔线。单元测试为 `tests/research_web/test_news_center.py` 与 `tests/research_web/test_external_sources.py`（已同步登记 CI 分片与 `ci_scope.py`）。
 
 华安经济底稿字段由 Excel Provider 保留，`weekly_sources.verify_weekly_economic_export` 从同版本原件独立重放，`weekly_data` 在数据门接入。时间原文及有限数值不推测单位或时区；八列底稿完整保全，Word 原三列不扩。仍沿既有 Host／DataHub／DSH／确定性排版链，无新执行节点。
 

@@ -30,6 +30,7 @@ import type {
   IntelWorkspaceProps,
   WorkspaceNoticeTone,
 } from './workspace-types';
+import { AlphaDeskNewsCenter } from './AlphaDeskNewsCenter';
 import './styles/phase3-intel.css';
 
 const FOCUSABLE_SELECTOR = [
@@ -2701,7 +2702,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               aria-pressed={discoveryMode === 'flash'}
               onClick={() => setDiscoveryMode('flash')}
             >
-              快讯电报
+              实时资讯
             </button>
             <button
               type="button"
@@ -2715,6 +2716,8 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               ) : null}
             </button>
           </div>
+          {discoveryMode === 'opinions' ? (
+            <>
           <span className="rwb-news-sector-sep" aria-hidden="true" />
           <button
             type="button"
@@ -2730,18 +2733,6 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               <span className="rwb-wl-subnav-cnt">{sectorCounts.get('全部') || 0}</span>
             ) : null}
           </button>
-          {discoveryMode !== 'opinions' ? (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedGroup === '__priority__'}
-              className={`rwb-wl-subnav-tab${selectedGroup === '__priority__' ? ' is-active' : ''}`}
-              onClick={() => setSelectedGroup('__priority__')}
-            >
-              重点
-              {highPriorityCount > 0 ? <span className="rwb-wl-subnav-cnt is-accent">{highPriorityCount}</span> : null}
-            </button>
-          ) : null}
           <button
             type="button"
             role="tab"
@@ -2791,17 +2782,6 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </button>
           ))}
 
-          {isInitialLoading ? (
-            <>
-              <span className="rwb-news-sector-sep" aria-hidden="true" />
-              <span className="rwb-skel rwb-skel-tab" aria-hidden="true" />
-              <span className="rwb-skel rwb-skel-tab is-wide" aria-hidden="true" />
-              <span className="rwb-skel rwb-skel-tab" aria-hidden="true" />
-              <span className="rwb-skel rwb-skel-tab is-wide" aria-hidden="true" />
-              <span className="rwb-skel rwb-skel-tab" aria-hidden="true" />
-            </>
-          ) : null}
-
           {otherSectorCount > 0 ? (
             <button
               type="button"
@@ -2814,8 +2794,11 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               <span className="rwb-wl-subnav-cnt">{otherSectorCount}</span>
             </button>
           ) : null}
+            </>
+          ) : null}
         </div>
 
+        {discoveryMode === 'opinions' ? (
         <div className="rwb-wl-subnav-right">
           <IntelSearchBox
             scope="discovery"
@@ -2833,35 +2816,14 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             id="discovery-refresh-button"
             iconOnly
             size="md"
-            loading={discoveryMode === 'opinions' ? opinionsLoading : Boolean(props.loading)}
+            loading={opinionsLoading}
             data-discovery-action="refresh"
-            aria-label={
-              discoveryMode === 'opinions'
-                ? opinionsLoading
-                  ? '正在刷新机构观点'
-                  : '刷新机构观点'
-                : props.loading
-                  ? '正在刷新实时资讯'
-                  : '刷新实时资讯'
-            }
-            title={
-              discoveryMode === 'opinions'
-                ? '刷新知丘投研公众号与机构观点'
-                : freshnessSummary || '刷新实时资讯'
-            }
-            onClick={() => {
-              if (discoveryMode === 'opinions') {
-                loadOpinions(true);
-                return;
-              }
-              if (props.onDiscoveryAction) {
-                props.onDiscoveryAction('refresh');
-              } else {
-                props.onRefresh?.();
-              }
-            }}
+            aria-label={opinionsLoading ? '正在刷新机构观点' : '刷新机构观点'}
+            title="刷新知丘投研公众号与机构观点"
+            onClick={() => loadOpinions(true)}
           />
         </div>
+        ) : null}
       </div>
 
       {discoveryMode === 'opinions' ? (
@@ -2970,6 +2932,7 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       <Button
                         size="sm"
                         variant="secondary"
+                        data-discovery-filter-reset=""
                         onClick={() => {
                           setOpinionKindFilter('all');
                           setSelectedGroup('全部');
@@ -3291,341 +3254,10 @@ function DiscoveryWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           })()}
         </div>
       ) : (
-      <div className="rwb-news-layout">
-        <section className="rwb-news-main" aria-label="实时资讯流">
-          {isInitialLoading ? (
-            <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载实时资讯">
-              {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
-                <div key={idx} className="rwb-news-skeleton-card" aria-hidden="true">
-                  <div className="rwb-news-skeleton-meta">
-                    <span className="rwb-skel rwb-skel-clock" />
-                    <span className="rwb-skel rwb-skel-badge" />
-                    <span className="rwb-skel rwb-skel-badge is-short" />
-                  </div>
-                  <div className={`rwb-skel rwb-skel-title is-w${(idx % 3) + 1}`} />
-                  <div className="rwb-skel rwb-skel-line" />
-                  <div className={`rwb-skel rwb-skel-line is-short`} />
-                </div>
-              ))}
-            </div>
-          ) : !displayedThemes.length ? (() => {
-            const emptyCode = discovery.emptyState?.code || (props.error && !allThemes.length ? 'source_error' : 'filtered_empty');
-            const isBridgeOffline = emptyCode === 'bridge_offline';
-            const isSourceError = emptyCode === 'source_error';
-            const isSourceEmpty = emptyCode === 'source_empty';
-            const emptyTitle = isBridgeOffline
-              ? '尚未连接本机数据源'
-              : isSourceError
-                ? '实时资讯暂不可用'
-                : isSourceEmpty
-                  ? '暂无实时资讯'
-                  : emptyCode === 'association_unknown'
-                    ? discovery.emptyState?.title || '来源未提供可核验资产关联'
-                    : '暂无匹配的资讯';
-            const emptyDesc = isBridgeOffline
-              ? '当前账号使用你电脑本地的数据源。运行启动包后，实时资讯、行情与 Wind / 天软将自动接入。'
-              : isSourceError
-                ? props.error || '上游资讯源响应超时或暂时不可达，可稍后手动重试。'
-                : isSourceEmpty
-                  ? '当前来源暂未返回最新内容，可稍后刷新查看。'
-                  : emptyCode === 'association_unknown'
-                    ? '无法据此判断是否涉及自选。可取消自选筛选阅读原始资讯，不把缺关联解释为没有自选资讯。'
-                    : '尝试更换关键词，或切换分类查看全部实时资讯。';
-            const triggerRefresh = () =>
-              props.onDiscoveryAction ? props.onDiscoveryAction('refresh') : props.onRefresh?.();
-            return (
-              <section className="d-empty" role={isSourceError ? 'alert' : 'status'}>
-                <h2>{emptyTitle}</h2>
-                <p>{emptyDesc}</p>
-                {isBridgeOffline ? (
-                  <div className="d-empty-actions">
-                    <a
-                      className="rwb-button"
-                      data-variant="primary"
-                      data-size="sm"
-                      href="#/settings/data"
-                    >
-                      前往账号与设备
-                    </a>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={Boolean(props.loading)}
-                      data-discovery-action="refresh"
-                      onClick={triggerRefresh}
-                    >
-                      {props.loading ? '检测中…' : '重新检测'}
-                    </Button>
-                  </div>
-                ) : isSourceError || isSourceEmpty ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={Boolean(props.loading)}
-                    data-discovery-action="refresh"
-                    onClick={triggerRefresh}
-                  >
-                    {props.loading ? '刷新中…' : '重新加载'}
-                  </Button>
-                ) : hasAnyFilter ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-discovery-filter-reset=""
-                    onClick={handleResetAllFilters}
-                  >
-                    重置筛选
-                  </Button>
-                ) : null}
-              </section>
-            );
-          })() : (
-            <div className="rwb-news-feed">
-              {displayedThemes.slice(0, visibleLimit).map((item) => {
-                const selected = readerOpen && current?.id === item.id;
-                const wlMatches = watchlistMatchesById.get(item.id) || [];
-                const explicitAssets = (item.assets || []).filter(
-                  (code) => !wlMatches.some((w) => w.asset === code),
-                );
-                const isCls = item.sourceChannel === 'cls';
-                const cleanDesc = cleanNewsExcerpt(item.title || item.name, item.description);
-                return (
-                  <article
-                    key={item.id}
-                    className={`rwb-news-card${selected ? ' is-selected' : ''}`}
-                    data-discovery-action="theme"
-                    data-id={item.id}
-                    onClick={() => openCardReader(item.id)}
-                  >
-                    <div className="rwb-news-card-meta">
-                      <time className="rwb-news-clock">
-                        {formatNewsClock(item.publishedAtRaw, item.publishedAt)}
-                      </time>
-                      <span className={`rwb-news-source-tag${isCls ? ' is-cls' : ''}`}>
-                        {item.publisher || '公开来源'}
-                      </span>
-                      {item.sectorBucket && item.sectorBucket !== '其他' ? (
-                        <span className="rwb-news-sector-tag">
-                          {shortSectorLabel(item.sectorBucket)}
-                        </span>
-                      ) : null}
-                      {item.highPriority ? (
-                        <span className="rwb-news-priority-tag">重点</span>
-                      ) : null}
-                      {wlMatches.length ? (
-                        <span className="rwb-news-watch-tag">自选</span>
-                      ) : null}
-                    </div>
-                    <h3 className="rwb-news-card-title">{item.title || item.name}</h3>
-                    {cleanDesc ? (
-                      <p className="rwb-news-card-excerpt">{cleanDesc}</p>
-                    ) : null}
-                    <div className="rwb-news-card-foot">
-                      <div
-                        className="rwb-news-stock-row"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {wlMatches.slice(0, 3).map((w) => (
-                          <a
-                            key={w.asset}
-                            className="rwb-news-stock-chip is-watch"
-                            href={buildDiscoveryAssetHref(w.asset, 'stock', 'overview')}
-                          >
-                            {w.name} {w.asset.split('.')[0]}
-                          </a>
-                        ))}
-                        {explicitAssets.slice(0, 3).map((code) => (
-                          <a
-                            key={code}
-                            className="rwb-news-stock-chip"
-                            href={buildDiscoveryAssetHref(code, 'stock', 'overview')}
-                          >
-                            {code}
-                          </a>
-                        ))}
-                        {(item.matchedThemes || []).slice(0, 2).map((mt) => {
-                          const r5 = formatPctChip(mt.return5d);
-                          return (
-                            <a
-                              key={mt.id}
-                              className="rwb-news-theme-chip"
-                              href={`#/intel/hot?theme=${encodeURIComponent(mt.id)}`}
-                              title={`跳转热点洞察：${mt.name}${mt.stageLabel ? `（${mt.stageLabel}）` : ''}`}
-                            >
-                              {mt.rank ? `#${mt.rank} ` : ''}
-                              {mt.name}
-                              {r5 ? <b className={`is-${r5.tone}`}>{r5.text}</b> : null}
-                            </a>
-                          );
-                        })}
-                      </div>
-                      <div
-                        className="rwb-opinion-actions rwb-hover-actions"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          className="d-text-button"
-                          onClick={() => openCardReader(item.id)}
-                        >
-                          全文
-                        </button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          data-logic-intake-handoff={item.id}
-                          onClick={() =>
-                            handoffToLogicIntake({
-                              title: item.title || item.name || '',
-                              text:
-                                [item.description, item.change, item.next, item.materials?.[0]?.note]
-                                  .map((p) => String(p || '').trim())
-                                  .filter(Boolean)
-                                  .join('\n\n') ||
-                                item.title ||
-                                item.name ||
-                                '',
-                              source_label: item.publisher || item.sourceChannel || '实时资讯',
-                              evidence_tier: 'L2',
-                              doc_date: item.publishedAtRaw || item.publishedAt || item.judgmentAsOf,
-                              target_symbol: item.assets?.[0],
-                            })
-                          }
-                        >
-                          <ShellIcon name="layers" />
-                          <span>送入逻辑拆解</span>
-                        </Button>
-                        <button
-                          type="button"
-                          className="d-text-button is-accent"
-                          onClick={() => {
-                            if (typeof window === 'undefined') return;
-                            window.dispatchEvent(
-                              new CustomEvent('rwb:harness-open', {
-                                detail: {
-                                  groupId: mapDiscoveryCategoryToInstituteGroup(
-                                    item.sectorBucket || item.category,
-                                  ),
-                                  prompt: buildNewsAiQuickPrompt(item),
-                                  statusMessage: `已带入资讯「${(item.title || item.name || '').slice(0, 20)}」到 Harness（未自动发送）`,
-                                },
-                              }),
-                            );
-                          }}
-                        >
-                          AI 解读
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-
-              {displayedThemes.length > visibleLimit ? (
-                <div
-                  ref={loadMoreRef}
-                  className="rwb-news-load-more"
-                  role="status"
-                  aria-live="polite"
-                >
-                  正在加载更多资讯…
-                </div>
-              ) : null}
-            </div>
-          )}
-        </section>
-
-        <aside className="rwb-news-sidebar" aria-label="重点排行与自选动态">
-          <section className="rwb-news-side-card">
-            <h2 className="rwb-news-side-title">重点高热 Top 8</h2>
-            {isInitialLoading ? (
-              <div className="rwb-news-skeleton-side" aria-hidden="true">
-                {[0, 1, 2, 3, 4, 5].map((idx) => (
-                  <div key={idx} className="rwb-news-skeleton-rank">
-                    <span className="rwb-skel rwb-skel-num" />
-                    <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
-                  </div>
-                ))}
-              </div>
-            ) : topHotItems.length ? (
-              <ol className="rwb-news-rank-list">
-                {topHotItems.map((item, idx) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className="rwb-news-rank-btn"
-                      onClick={() => openCardReader(item.id)}
-                    >
-                      <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
-                        {idx + 1}
-                      </span>
-                      <span className="rwb-news-rank-text">{item.title || item.name}</span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="d-inline-note">暂无高热资讯。</p>
-            )}
-          </section>
-
-          <section className="rwb-news-side-card">
-            <div className="rwb-news-side-head">
-              <h2 className="rwb-news-side-title">自选股动态</h2>
-              <a className="d-text-button" href="#/assets">
-                管理自选
-              </a>
-            </div>
-            {isInitialLoading ? (
-              <div className="rwb-news-skeleton-side" aria-hidden="true">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div key={idx} className="rwb-news-skeleton-watch">
-                    <span className="rwb-skel rwb-skel-watch-name" />
-                    <span className="rwb-skel rwb-skel-watch-btn" />
-                  </div>
-                ))}
-              </div>
-            ) : watchlistStats.length ? (
-              <div className="rwb-news-watch-list">
-                {[...watchlistStats]
-                  .sort((a, b) => b.hits - a.hits)
-                  .slice(0, 8)
-                  .map((w) => (
-                    <div
-                      key={w.asset}
-                      className={`rwb-news-watch-row${w.hits > 0 ? ' has-hits' : ''}`}
-                      onClick={() =>
-                        props.onDiscoveryFilterChange?.('query', w.name || w.asset.split('.')[0])
-                      }
-                    >
-                      <a
-                        className="rwb-news-watch-link"
-                        href={buildDiscoveryAssetHref(w.asset, w.assetType || 'stock', 'overview')}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <strong>{w.name}</strong>
-                        <span>{w.asset.split('.')[0]}</span>
-                      </a>
-                      <button
-                        type="button"
-                        className={`rwb-news-watch-hit${w.hits > 0 ? ' has-hits' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          props.onDiscoveryFilterChange?.('query', w.name || w.asset.split('.')[0]);
-                        }}
-                        title={`按 ${w.name} 筛选资讯`}
-                      >
-                        {w.hits > 0 ? `${w.hits} 条` : '筛资讯'}
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            ) : (
-              <p className="d-inline-note">暂未添加自选股，前往资产页添加后自动联动监测。</p>
-            )}
-          </section>
-        </aside>
-      </div>
+        <AlphaDeskNewsCenter
+          onSendLogic={handoffToLogicIntake}
+          initialQuery={discovery.query}
+        />
       )}
 
       {readerOpen && !drawer && current ? (

@@ -692,7 +692,7 @@ class TestDevPreviewMiddleware:
             dev_home=tmp_path.resolve() / "dev-home",
         )
 
-    def test_html_root_bypasses_gzip_updates_title_injects_pill_and_strips_pathsend(
+    def test_html_root_updates_title_without_ticker_overlay_and_strips_pathsend(
         self, tmp_path: Path
     ) -> None:
         observed: list[dict[str, Any]] = []
@@ -737,10 +737,10 @@ class TestDevPreviewMiddleware:
         text = body.decode("utf-8")
         assert "Research Workbench · Research" in text
         assert "<title>Research Workbench · Research [DEV :18999]</title>" in text
-        assert "<style data-rwb-dev-badge" in text
-        assert "pointer-events:none" in text.replace(" ", "")
-        assert "DEV PREVIEW :18999" in text
-        assert text.index("DEV PREVIEW :18999") < text.index("</body>")
+        assert "data-rwb-dev-badge" not in text
+        assert "rwb-dev-preview-pill" not in text
+        assert "DEV PREVIEW :18999" not in text
+        assert "</body>" in text
 
     def test_resident_json_bypasses_gzip_merges_dev_fields_and_fixes_headers(
         self, tmp_path: Path
@@ -1585,7 +1585,7 @@ class TestDevPrivateOriginAndEnv:
                 root_resp = await client.get("/", headers={"X-Forwarded-Proto": "https"})
                 assert root_resp.status_code == 200
                 assert "<title>Research Workbench · Research [DEV :18088]</title>" in root_resp.text
-                assert "DEV PREVIEW :18088" in root_resp.text
+                assert "DEV PREVIEW :18088" not in root_resp.text
 
                 bad_origin = await client.post(
                     "/api/research/sessions",
@@ -2029,7 +2029,7 @@ class TestDevPreviewTailscaleMiddleware:
                 assert "etag" not in root_resp.headers
                 assert int(root_resp.headers["content-length"]) == len(root_resp.content)
                 assert "<title>Research Workbench · Research [DEV :18088]</title>" in root_resp.text
-                assert "DEV PREVIEW :18088" in root_resp.text
+                assert "DEV PREVIEW :18088" not in root_resp.text
 
                 res_resp = await client.get("/api/research/resident", headers=ts_headers)
                 assert res_resp.status_code == 200
