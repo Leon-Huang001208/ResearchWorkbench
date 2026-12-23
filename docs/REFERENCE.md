@@ -44,6 +44,9 @@ Windows 使用 `rwb.cmd`。`runtime status|use` 管理安装后的 Native/Docker
 
 ## Research Web 专项参考
 
+- [离线评测与结果解释](research-evaluation.md)
+- [旧资料用途与链接预检](modules/app_cli.md)
+
 - [DataHub](research-web-datahub.md)
 - [能力与版本](research-web-capabilities.md)
 - [文件交付](research-web-delivery.md)

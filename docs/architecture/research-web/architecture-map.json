@@ -515,6 +515,7 @@
       "sources": [
         "app/research_web/store.py",
         "app/research_web/data_migration.py",
+        "app/research_web/migration_audit.py",
         "app/research_web/delivery.py",
         "app/research_web/delivery_validation.py",
         "app/research_web/resources/",

@@ -13531,6 +13531,55 @@ Functions:
   - Rebuild a stdio target from its explicit names and reject forged ambient state.
 
 
+## `app/research_web/migration_audit.py`
+
+Module docstring:
+> Read-only checks of legacy evidence and scoped aliases. No permissions are issued.
+
+Imports:
+- `collections`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `core.pit_time`
+- `data_migration`
+- `datetime`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `stat`
+- `typing`
+
+Classes:
+- `_Row`
+- `Scope`
+- `LegacyKey`
+- `Target`
+- `Alias`
+- `Link`
+- `FileProof`
+- `Material`
+- `AuditManifest`
+- `LegacyIndex`
+  - Use only server-verified aliases for opening links. Never pick among collisions.
+  - methods: __init__, status, resolve
+
+Functions:
+- `_instant`
+- `_check`
+- `_uses`
+- `_unique_fields`
+- `supports_audit_reads`
+- `_regular_file`
+  - Walk pinned directories without following links, then hash the opened file.
+- `_proof_digests`
+- `audit_migration`
+  - Check an operator's local evidence inventory, never open a resource or grant access.
+
+
 ## `app/research_web/model_credentials.py`
 
 Module docstring:
@@ -32821,6 +32870,36 @@ Functions:
 - `_replace_one_chart`
 - `replace_charts_with_office`
   - Create a Word document whose chart placeholders are native Office charts.
+
+
+## `scripts/research_evaluation.py`
+
+Module docstring:
+> Offline assessment of versioned research observations. Never dispatches work.
+
+Imports:
+- `__future__`
+- `argparse`
+- `collections`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `statistics`
+- `sys`
+
+Functions:
+- `require`
+- `fields`
+- `token`
+- `identity`
+- `catalog`
+- `observations`
+- `confirmed`
+- `assess`
+- `unique`
+- `main`
 
 
 ## `scripts/research_web_test_env.py`
