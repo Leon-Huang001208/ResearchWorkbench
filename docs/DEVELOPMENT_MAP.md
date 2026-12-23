@@ -4,6 +4,10 @@
 
 页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
 
+## 本地验收选路与 Node 合批
+
+`.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。
+
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
 - 后端与回填：`app/research_web/pit_cockpit_routes.py` Phase 1A 扩展 `/overview`/`/industries`/`/journal` 并新增 `/patterns`/`/vetoes`/`/veto-check`；Phase 2 新增 `GET /etf-universe` 与 `POST /etf-backtest`；Phase 3 扩展 `POST /etf-backtest` 支持 `mode="regime_dynamic"` 严格 T-1 零前视动态择时与 `/etf-universe` `adj_qfq` 检测，新增 `GET /alerts`、`POST /alerts/push`（`X-Research-User-Action: ?1` + 既有交付渠道传输）及 `POST /handoff/report-draft`（HTTP 201）；新增纯标准库 `scripts/backfill_qdii_etf_adjustments.py` 与 `tests/unit/test_backfill_qdii_etf_adjustments.py` 完成 WorkDisk PIT 湖 QDII ETF（`513100.SH`/`513500.SH`/`159941.SZ`）2022 拆股复权因子回填；核心回归位于 `tests/research_web/test_strategy_workspace_v2.py` 与 `test_v3_pit_cockpit_ui.py`。
