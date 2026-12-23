@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ import httpx
 import pytest
 
 from app.research_web.datahub.external_sources import EXTERNAL_SOURCES
+from app.research_web.discovery import news_center
 from app.research_web.discovery.news_center import (
     MEDIA_FEED_SPECS,
     _AccountNewsCenter,
@@ -176,3 +178,31 @@ async def test_midnight_rebuild_without_store_change(tmp_path, monkeypatch):
     assert (await center.get_feed())["today"] == 1
     now += 31
     assert (await center.get_feed())["today"] == 0
+
+
+@pytest.mark.asyncio
+async def test_feed_stops_reading_at_byte_limit(monkeypatch):
+    monkeypatch.setattr(news_center, "MAX_RESPONSE_BYTES", 4)
+
+    class Feed(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"ab"
+            yield b"cdef"
+            raise AssertionError("read beyond limit")
+
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, stream=Feed()))
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await news_center._fetch_text(client, "https://example.test") == "abcd"
+
+
+def test_news_cache_keeps_newest_items_in_memory(tmp_path, monkeypatch):
+    monkeypatch.setattr(news_center, "MAX_STORE_ITEMS", 2)
+    now = int(time.time() * 1000)
+    cache = tmp_path / "cache.json"
+    items = [{"id": str(n), "ts": now - n} for n in (1, 3, 2)]
+    cache.write_text(json.dumps({"items": items}), encoding="utf-8")
+    center = _AccountNewsCenter(cache)
+    assert set(center._store) == {"1", "2"}
+    center._store["0"] = {"id": "0", "ts": now}
+    assert center._trim_store()
+    assert set(center._store) == {"0", "1"}

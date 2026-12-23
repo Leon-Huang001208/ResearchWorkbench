@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,22 @@ def test_tool_scope_excludes_mcp_only_names_and_network():
     assert {"web_search","tabbit_browser","research_read_knowledge","research_read_source"}.isdisjoint(allowed)
 
 
+def test_macro_cycle_matches_only_one_supported_region():
+    catalog = Path(__file__).parents[2] / "app/research_web/datahub/alphadesk_recipes.json"
+    rows = json.loads(catalog.read_text(encoding="utf-8"))
+    for region, country in [("德国", "de"), ("英国", "uk"), ("欧元区", "eu"), ("中国香港", "hk"), ("美国", "us"), ("中国", "cn")]:
+        skill, args = select_skill(rows, f"分析{region}宏观周期", None)
+        assert args == {"country": country}
+        plan, _ = prepare_skill(skill, args, date(2026, 12, 22))
+        inputs = plan[0]["arguments"]
+        if country in {"cn", "us"}:
+            assert inputs["series"].startswith(country + "_")
+        else:
+            assert inputs["arguments_json"] == args
+    for region in ("日本", "德国和英国", "中美", "全球", "", "中国与日本"):
+        assert select_skill(rows, f"分析{region}宏观周期", None) == (None, {})
+
+
 def test_recipe_binding_has_hard_limits_and_equivalent_routes():
     skill={
         "id":"peer","inputSchema":{"properties":{"codes":{"type":"array","minItems":2,"maxItems":4}},"required":["codes"]},
@@ -62,6 +79,11 @@ def test_recipe_binding_has_hard_limits_and_equivalent_routes():
     assert metrics is None
     assert plan[0]["arguments"]["assets"]==["300308.SZ","600519.SH"]
     assert plan[2]=={"name":"get_stock_financials","arguments":{"dataset":"financial_highlights","asset":"600519.SH"}}
+    codes = ["920185", "900901", "920185.SH", "830799"]
+    expected = ["920185.BJ", "900901.SH", "920185.SH", "830799.BJ"]
+    routed, _ = prepare_skill(skill, {"codes": codes}, date(2026, 10, 1))
+    assert routed[0]["arguments"]["assets"] == expected
+    assert [row["arguments"]["asset"] for row in routed[1:]] == expected
     with pytest.raises(StoreError):
         select_skill([skill],"",{"id":"peer","arguments":{"codes":["300308"]*7}})
     with pytest.raises(StoreError):

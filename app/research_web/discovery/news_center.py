@@ -751,10 +751,14 @@ async def _fetch_text(
     timeout: float = 10.0,
 ) -> str:
     req_headers = {"User-Agent": UA, **(headers or {})}
-    resp = await client.get(url, headers=req_headers, timeout=timeout)
-    resp.raise_for_status()
-    raw = resp.content[:MAX_RESPONSE_BYTES]
-    return raw.decode(resp.encoding or "utf-8", errors="replace")
+    async with client.stream("GET", url, headers=req_headers, timeout=timeout) as resp:
+        resp.raise_for_status()
+        raw = bytearray()
+        async for chunk in resp.aiter_bytes():
+            raw.extend(chunk[: MAX_RESPONSE_BYTES - len(raw)])
+            if len(raw) >= MAX_RESPONSE_BYTES:
+                break
+        return raw.decode(resp.encoding or "utf-8", errors="replace")
 
 
 async def _fetch_json(
@@ -789,6 +793,15 @@ class _AccountNewsCenter:
             spec.id: {"last": 0, "ok": None, "count": 0, "error": ""} for spec in MEDIA_FEED_SPECS
         }
         self._load_cache()
+        self._trim_store()
+
+    def _trim_store(self) -> bool:
+        if len(self._store) <= MAX_STORE_ITEMS:
+            return False
+        newest = sorted(self._store, key=lambda k: int(self._store[k].get("ts") or 0), reverse=True)
+        for key in newest[MAX_STORE_ITEMS:]:
+            del self._store[key]
+        return True
 
     def _load_cache(self) -> None:
         if not self.cache_path.is_file():
@@ -1317,6 +1330,8 @@ class _AccountNewsCenter:
             ]
             for k in expired_ids:
                 del self._store[k]
+                dirty = True
+            if self._trim_store():
                 dirty = True
             if dirty or any(
                 self._source_states[sid][key] != previous[key]

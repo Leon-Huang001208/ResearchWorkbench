@@ -213,7 +213,7 @@ def _application_research(turn, request):
 def _asset(value):
     value = str(value).upper().strip()
     if re.fullmatch(r"\d{6}", value):
-        suffix = "SH" if value[0] in "569" else "BJ" if value[0] in "48" else "SZ"
+        suffix = "BJ" if value.startswith(("92", "4", "8")) else "SH" if value[0] in "569" else "SZ"
         return value + "." + suffix
     return value
 
@@ -484,7 +484,15 @@ def select_skill(items, question, requested):
                 continue
             value=code[0]
         if field=="country":
-            value="us" if "美国" in value else "cn"
+            regions = {
+                "cn": "中国|国内|我国|内地", "us": "美国|美联储", "eu": "欧元区|欧盟",
+                "de": "德国", "uk": "英国", "hk": "香港",
+            }
+            location = value.replace("中国香港", "香港")
+            matches = [key for key, pattern in regions.items() if re.search(pattern, location)]
+            if len(matches) != 1 or re.search(r"中美|全球|海外|日本|印度|法国|加拿大|澳大利亚|韩国", location):
+                continue
+            value = matches[0]
         try:
             return skill,skill_arguments(skill,question,{field:value})
         except StoreError:
@@ -527,7 +535,7 @@ async def configure_desk(turn, request, event):
     question = request["question"]
     outlook = bool(
         re.search(r"宏观(?:经济)?(?:形势)?(?:展望|前景|预测)|展望.{0,8}宏观", question)
-        and not re.search(r"美国|美联储|海外|全球|国际|欧洲|日本|英国|香港|欧元|只看|仅|不要|不查|不取|附件|上文|以上|接着|继续|结合|基于|前面", question)
+        and not re.search(r"美国|美联储|海外|全球|国际|欧洲|德国|欧盟|日本|英国|香港|欧元|中美|印度|法国|加拿大|澳大利亚|韩国|只看|仅|不要|不查|不取|附件|上文|以上|接着|继续|结合|基于|前面", question)
         and not turn.attachments and not turn.automation and not turn.report_allowed
         and "get_economic_series" in turn.query_names
     )
