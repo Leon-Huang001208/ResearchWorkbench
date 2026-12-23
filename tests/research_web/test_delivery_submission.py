@@ -14,6 +14,7 @@ from app.research_web.report_workflows import ReportWorkflowService
 from app.research_web.report_workflows import collaboration_acl as acl
 from app.research_web.report_workflows import delivery_plans as plans
 from app.research_web.report_workflows.external_harness import ExternalHarnessCoordinator
+from app.research_web.report_workflows.owner import resolve_primary_owner
 from app.research_web.report_workflows.runtime import ReportWorkflowRuntime
 from app.research_web.store import Store, StoreError
 
@@ -31,8 +32,9 @@ def submitted(tmp_path):
     )
     service.report_workflows = manager
     request = NS(app=NS(state=NS(research=service)))
-    principal = "owner_default"
-    manager.require_weekly_owner = lambda: {"id": principal}
+    principal = "bd0c7ff9-1017-4bd5-87dd-077415b66c75"
+    service.report_owner_authorizer = lambda: {"id": principal, "role": "admin", "enabled": True}
+    manager.require_weekly_owner = lambda: resolve_primary_owner(service)
     cat = manager.catalog
     rid = "f" * 32
     name = "approved.pdf"
@@ -76,6 +78,9 @@ def submitted(tmp_path):
         return res.json()
 
     local = {"id": "L", "recipient": "owner", "label": "local", "formats": ["pdf"]}
+    # A default personal policy does not grant its owner rights to an administrator.
+    post({"targets": [local], "is_admin": True}, "unbound", status=403)
+    acl.save_workflow_access_policy("weekly", acl.AccessPolicyUpdate(owner_id=principal), request)
     return NS(
         post=post, client=client, url=url, local=local, request=request, file=out / name, body=body
     )
@@ -147,6 +152,7 @@ def test_recheck_source_and_owner(submitted):
     acl.save_workflow_access_policy("weekly", acl.AccessPolicyUpdate(owner_id="other"), s.request)
     s.post(payload, "same", status=403)
     s.post({}, "restore", retry, 403)
+    s.post(dict(payload, principal_id="other", is_admin=True), "forged", status=403)
 
 
 def test_invalid_submission_key(submitted):

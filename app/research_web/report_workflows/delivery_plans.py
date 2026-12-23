@@ -448,11 +448,12 @@ def _submission(manager, row, request, body, plan, execution=None):
     policy = collaboration_acl._policy_for_workflow(manager, row["workflow_id"])
     if (
         not principal
+        or policy["owner_id"] == "owner_default"
         or policy["owner_id"] != principal
         or row.get("status") == "cancelled"
         or (body.principal_id and body.principal_id != principal)
     ):
-        raise WorkflowError("当前账号无权查看交付记录", "delivery_access_denied", 403)
+        raise WorkflowError("请核实报告所有者绑定和当前账号权限", "delivery_access_denied", 403)
     if (
         row.get("execution_mode") == "external_harness"
         and row.get("finalization_status") == "finalized"
