@@ -403,6 +403,15 @@
           "generic"
         ],
         "value": "python -m pytest tests/research_web/test_fingpt_identity.py tests/research_web/test_fingpt_proxy.py tests/research_web/test_fingpt_retirement.py --confcutdir=tests/research_web"
+      },
+      "local-node-batch-contracts": {
+        "level": "L1",
+        "lane": "local",
+        "gate": "merge",
+        "platforms": [
+          "generic"
+        ],
+        "value": "node --test tests/javascript/research_web_local_node_checks.test.mjs"
       }
     },
     "documentation": {
@@ -2400,6 +2409,622 @@
         "research-web-checks"
       ],
       "realMachine": []
+    },
+    {
+      "risk": "docs-only",
+      "minimumLevel": "L4",
+      "reason": "documentation_center_pages_change",
+      "impact": [
+        "documentation-center"
+      ],
+      "coupling": "low",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints"
+      ],
+      "realMachine": [],
+      "id": "documentation-center-pages",
+      "match": {
+        "files": [
+          "outputs/research-web-architecture/api-manual.html",
+          "outputs/research-web-architecture/architecture-guide.html",
+          "outputs/research-web-architecture/architecture.html",
+          "outputs/research-web-architecture/design-weknora-datahub.html",
+          "outputs/research-web-architecture/documentation-version.html",
+          "outputs/research-web-architecture/getting-started.html",
+          "outputs/research-web-architecture/glossary.html",
+          "outputs/research-web-architecture/guide-data.html",
+          "outputs/research-web-architecture/guide-mcp.html",
+          "outputs/research-web-architecture/guide-skills.html",
+          "outputs/research-web-architecture/operations-guide.html",
+          "outputs/research-web-architecture/reference-api-ai-news.html",
+          "outputs/research-web-architecture/reference-api-assets.html",
+          "outputs/research-web-architecture/reference-api-automation.html",
+          "outputs/research-web-architecture/reference-api-capabilities.html",
+          "outputs/research-web-architecture/reference-api-datahub.html",
+          "outputs/research-web-architecture/reference-api-documentation.html",
+          "outputs/research-web-architecture/reference-api-events.html",
+          "outputs/research-web-architecture/reference-api-frameworks.html",
+          "outputs/research-web-architecture/reference-api-hot.html",
+          "outputs/research-web-architecture/reference-api-integrations.html",
+          "outputs/research-web-architecture/reference-api-knowledge.html",
+          "outputs/research-web-architecture/reference-api-legacy-reports.html",
+          "outputs/research-web-architecture/reference-api-local-integrations.html",
+          "outputs/research-web-architecture/reference-api-mcp.html",
+          "outputs/research-web-architecture/reference-api-operations.html",
+          "outputs/research-web-architecture/reference-api-report-workflows.html",
+          "outputs/research-web-architecture/reference-api-sessions.html",
+          "outputs/research-web-architecture/reference-api-strategy.html",
+          "outputs/research-web-architecture/reference-api.html",
+          "outputs/research-web-architecture/reference-data-sources.html",
+          "outputs/research-web-architecture/reference-data.html",
+          "outputs/research-web-architecture/reference-datahub-tools-analytics.html",
+          "outputs/research-web-architecture/reference-datahub-tools-bond.html",
+          "outputs/research-web-architecture/reference-datahub-tools-derivatives.html",
+          "outputs/research-web-architecture/reference-datahub-tools-docs.html",
+          "outputs/research-web-architecture/reference-datahub-tools-economic.html",
+          "outputs/research-web-architecture/reference-datahub-tools-fund.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-bond-basicinfo.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-bond-issuer-financials.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-bond-market-data.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-commodity-fundamentals.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-commodity-spot.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-database-schema.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-earnings-transcript.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-economic-calendar.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-economic-series.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-financial-news.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-fund-detail.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-fund-kline.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-fund-quote.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-futures-kline.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-futures-positions.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-global-fund-flows.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-index-constituents.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-index-kline.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-index-profile.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-index-quote.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-industry-chain-metrics.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-industry-classification.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-intel-feed.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-macro-allocation-signals.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-option-chain.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-prediction-market-odds.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-quant-factor-values.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-quant-portfolios-signals.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-risk-model.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-board.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-consensus.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-financials.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-flow-margin.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-holders-events.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-kline.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-profile.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-quote.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-stock-risk-metrics.html",
+          "outputs/research-web-architecture/reference-datahub-tools-get-trading-calendar.html",
+          "outputs/research-web-architecture/reference-datahub-tools-index.html",
+          "outputs/research-web-architecture/reference-datahub-tools-industry-alt.html",
+          "outputs/research-web-architecture/reference-datahub-tools-quant-factor.html",
+          "outputs/research-web-architecture/reference-datahub-tools-query-database-table.html",
+          "outputs/research-web-architecture/reference-datahub-tools-query-external-dataset.html",
+          "outputs/research-web-architecture/reference-datahub-tools-read-research-report.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-announcements.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-assets.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-quant-factors.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-quant-papers.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-research-reports.html",
+          "outputs/research-web-architecture/reference-datahub-tools-search-wechat-articles.html",
+          "outputs/research-web-architecture/reference-datahub-tools-stock.html",
+          "outputs/research-web-architecture/reference-datahub-tools.html",
+          "outputs/research-web-architecture/reference-skills-company.html",
+          "outputs/research-web-architecture/reference-skills-corporate-earnings.html",
+          "outputs/research-web-architecture/reference-skills-document-research.html",
+          "outputs/research-web-architecture/reference-skills-events-and-policy.html",
+          "outputs/research-web-architecture/reference-skills-factor-research.html",
+          "outputs/research-web-architecture/reference-skills-fund.html",
+          "outputs/research-web-architecture/reference-skills-industries-and-themes.html",
+          "outputs/research-web-architecture/reference-skills-industry.html",
+          "outputs/research-web-architecture/reference-skills-investors-domestic.html",
+          "outputs/research-web-architecture/reference-skills-investors-international.html",
+          "outputs/research-web-architecture/reference-skills-macro-and-assets.html",
+          "outputs/research-web-architecture/reference-skills-market-monitoring.html",
+          "outputs/research-web-architecture/reference-skills-market.html",
+          "outputs/research-web-architecture/reference-skills-methods.html",
+          "outputs/research-web-architecture/reference-skills-portfolio.html",
+          "outputs/research-web-architecture/reference-skills-quantitative-research.html",
+          "outputs/research-web-architecture/reference-skills-reports-and-materials.html",
+          "outputs/research-web-architecture/reference-skills-research-frameworks.html",
+          "outputs/research-web-architecture/reference-skills-research-packs.html",
+          "outputs/research-web-architecture/reference-skills-workflows.html",
+          "outputs/research-web-architecture/reference-skills.html",
+          "outputs/research-web-architecture/troubleshooting.html"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "local-only",
+      "minimumLevel": "L4",
+      "reason": "web_ui_test_files_change",
+      "impact": [
+        "research-web-ui"
+      ],
+      "coupling": "low",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "web-ui-test-files",
+      "match": {
+        "files": [
+          "tests/javascript/research_web_appearance.test.mjs",
+          "tests/javascript/research_web_phase2_pages.test.mjs",
+          "tests/javascript/research_web_project_tasks.test.mjs",
+          "tests/javascript/research_web_qa_ui.test.mjs",
+          "tests/javascript/research_web_qa_worker.test.mjs",
+          "tests/javascript/research_web_select_standard.test.mjs",
+          "tests/javascript/research_web_settings_m4.test.mjs",
+          "tests/javascript/research_web_shell_components.test.mjs",
+          "tests/javascript/research_web_topic_snapshot.test.mjs",
+          "tests/javascript/research_web_ui_layout.test.mjs"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "datahub_broker_contracts_change",
+      "impact": [
+        "datahub-core"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-datahub-core",
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "datahub-broker-contracts",
+      "match": {
+        "files": [
+          "app/research_web/datahub/__init__.py",
+          "app/research_web/datahub/broker.py",
+          "app/research_web/datahub/task_contracts.py",
+          "tests/research_web/test_datahub.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "datahub_desk_sources_change",
+      "impact": [
+        "datahub-desk"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "datahub-desk-sources",
+      "match": {
+        "files": [
+          "app/research_web/datahub/alphadesk_fallback.py",
+          "app/research_web/datahub/alphadesk_recipes.json",
+          "app/research_web/datahub/desk_sources.py",
+          "app/research_web/datahub/desk_wiki.py",
+          "app/research_web/datahub/harness_reader.py",
+          "app/research_web/datahub/local_finance.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "datahub_external_sources_change",
+      "impact": [
+        "datahub-public-provider"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-datahub-core",
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "datahub-external-sources",
+      "match": {
+        "files": [
+          "app/research_web/datahub/providers_alphadesk.py",
+          "app/research_web/datahub/providers_external.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "datahub_phase2_sources_change",
+      "impact": [
+        "datahub-public-provider"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "datahub-phase2-sources",
+      "match": {
+        "files": [
+          "app/research_web/datahub/providers_public_phase2.py",
+          "tests/research_web/test_public_sources_phase2.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "web_ui_guard_scripts_change",
+      "impact": [
+        "research-web-ui"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "web-ui-guard-scripts",
+      "match": {
+        "files": [
+          "scripts/check_ui_route_integrity.mjs",
+          "scripts/check_ui_tokens.mjs"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "preview_build_tools_change",
+      "impact": [
+        "dev-preview"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "preview-build-tools",
+      "match": {
+        "files": [
+          "scripts/dev_preview.py",
+          "tests/scripts/test_dev_preview.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "inbound_task_contracts_change",
+      "impact": [
+        "research-web-inbound-mcp"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "inbound-task-contracts",
+      "match": {
+        "files": [
+          "tests/research_web/test_mcp_task_contracts.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "model_profiles_test_change",
+      "impact": [
+        "model-profiles"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "model-profiles-test",
+      "match": {
+        "files": [
+          "tests/research_web/test_model_profiles.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "local_integrations_test_change",
+      "impact": [
+        "local-integrations"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "local-integrations-test",
+      "match": {
+        "files": [
+          "tests/research_web/test_connection_center.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "news_center_test_change",
+      "impact": [
+        "news-center"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "news-center-test",
+      "match": {
+        "files": [
+          "tests/research_web/test_news_center.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "fingpt_workspace_test_change",
+      "impact": [
+        "fingpt-workspace"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "fingpt-workspace-test",
+      "match": {
+        "files": [
+          "tests/research_web/test_fingpt_terminal.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "documentation_center_test_change",
+      "impact": [
+        "documentation-center"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "documentation-center-test",
+      "match": {
+        "files": [
+          "tests/research_web/test_documentation_center.py"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
+    },
+    {
+      "risk": "full-delivery",
+      "minimumLevel": "L4",
+      "reason": "local_node_batch_change",
+      "impact": [
+        "verification"
+      ],
+      "coupling": "high",
+      "platforms": [
+        "cross-platform"
+      ],
+      "tests": [
+        "local-node-batch-contracts",
+        "research-web-verification-full"
+      ],
+      "documentation": [
+        "documentation-governance"
+      ],
+      "ci": [
+        "project-constraints",
+        "research-web-checks"
+      ],
+      "realMachine": [],
+      "id": "local-node-batch",
+      "match": {
+        "files": [
+          "scripts/local_node_checks.mjs",
+          "tests/javascript/research_web_local_node_checks.test.mjs"
+        ],
+        "prefixes": [],
+        "segments": [],
+        "suffixes": []
+      }
     }
   ],
   "fallback": {

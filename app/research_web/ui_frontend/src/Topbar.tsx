@@ -104,6 +104,7 @@ export interface TopbarProps {
   breadcrumb?: { moduleLabel: string; sectionLabel?: string } | null;
   hasContextControl?: boolean;
   hasSidebarControl?: boolean;
+  onToggleResearchHistory?: () => void;
   contextOpen?: boolean;
   settingsActive?: boolean;
   runtimeStatus: { label: string; tone: 'warning' | 'danger'; title: string } | null;
@@ -340,6 +341,7 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
+  { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
   { id: 'market-sectors', label: '板块与情绪', group: '市场', href: '#/market?view=sectors', icon: 'network', keywords: '板块 行业 概念 涨停池 连板梯队 资金流向 热图' },
@@ -356,10 +358,12 @@ const QUICK_COMMANDS: Array<{
   { id: 'simulation-cockpit', label: '框架与轮动', group: '策略', href: '#/simulation/cockpit', icon: 'shield', keywords: '策略 框架 轮动 投研指挥舱 衰减 形态卡 Barra CNE6 申万行业 排雷 因子货架' },
   { id: 'simulation-journal', label: '持仓与风控', group: '策略', href: '#/simulation/journal', icon: 'listChecks', keywords: '策略 持仓 风控 止损 账本 集中度 复盘 卖飞 扛单 排雷 铁律' },
   { id: 'simulation-etf', label: 'ETF 组合模拟', group: '策略', href: '#/simulation/etf', icon: 'pieChart', keywords: '策略 ETF 组合 模拟 回测 再平衡 压力测试 基准 净值' },
+  { id: 'simulation-methods', label: '方法论', group: '策略', href: '#/simulation/methods', icon: 'book', keywords: '策略 方法论 框架 宏观 行业 公司 债券 基金 事件 估值 组合' },
   { id: 'reports', label: '工作台', group: '报告', href: '#/reports', icon: 'navReports', keywords: '报告工作台 期次 待办 编辑 审阅 定稿' },
   { id: 'reports-workflows', label: '固定报告', group: '报告', href: '#/reports?view=workflows', icon: 'clock', keywords: '工作流 周报 日报 月报 MCP 定时 Harness' },
   { id: 'reports-library', label: '报告库', group: '报告', href: '#/reports?view=library', icon: 'folder', keywords: '项目稿件 本机研报 团队研报 历史报告' },
   { id: 'reports-templates', label: '模板库', group: '报告', href: '#/reports?view=templates', icon: 'layers', keywords: '报告模板 团队模板' },
+  { id: 'topics-embeds', label: '研究看板', group: '专题', href: '#/topics', icon: 'navTopics', keywords: '专题 研究看板 黄金 美元流动性 AInvest AI供给侧 债市 厄尔尼诺 见证逆潮 推理芯片 存储芯片' },
   { id: 'skills', label: '技能', group: '能力', href: '#/skills?kind=skill', icon: 'spark', keywords: '能力 能力中心 技能 工作流 大师视角' },
   { id: 'skills-connector', label: '连接器', group: '能力', href: '#/skills?kind=connector', icon: 'plug', keywords: '能力 连接器 DataHub 工具 MCP 在线调试 数据接口' },
   { id: 'settings', label: '系统设置', group: '系统', href: '#/settings/general', icon: 'settings', keywords: '设置 模型 数据源 账号 主题' },
@@ -372,6 +376,7 @@ export function Topbar({
   breadcrumb = null,
   hasContextControl = false,
   hasSidebarControl = true,
+  onToggleResearchHistory,
   contextOpen = false,
   runtimeStatus,
   searchResults,
@@ -590,7 +595,14 @@ export function Topbar({
   return (
     <header className={`topbar rwb-topbar ${searchOpen ? 'search-open' : ''}`.trim()}>
       <div className="topbar-nav-controls" aria-label="侧栏与页面历史">
-        {hasSidebarControl ? (
+        {onToggleResearchHistory ? (
+          <button type="button" className="rwb-topbar-nav-btn rwb-sidebar-toggle"
+            aria-label={secondaryOpen ? '收起研究记录' : '展开研究记录'}
+            data-tooltip={secondaryOpen ? '收起研究记录' : '展开研究记录'}
+            aria-expanded={secondaryOpen} onClick={onToggleResearchHistory}>
+            <ShellIcon name="sidebar" />
+          </button>
+        ) : hasSidebarControl ? (
           <button
             type="button"
             className="rwb-topbar-nav-btn rwb-sidebar-toggle"
@@ -756,6 +768,17 @@ export function Topbar({
               <p className="rwb-cmdk-status">结果可能不完整，请缩小关键词。</p>
             ) : null}
 
+            {trimmedQuery ? (
+              <div className="rwb-cmdk-group">
+                <button type="button" role="option" className="rwb-cmdk-item" data-global-result="fingpt"
+                  data-global-result-key="fingpt:question" data-ask-fingpt="">
+                  <span className="rwb-cmdk-item-icon"><ShellIcon name="chat" /></span>
+                  <span className="rwb-cmdk-item-main"><strong>向 FinGPT 提问</strong>
+                    <span className="rwb-cmdk-item-desc">{searchQuery}</span>
+                  </span>
+                </button>
+              </div>
+            ) : null}
             {visibleRecent.length > 0 ? (
               <div className="rwb-cmdk-group">
                 <div className="rwb-cmdk-group-title">最近访问</div>

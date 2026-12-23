@@ -92,7 +92,10 @@ function appRoot(handlers) {
   return { innerHTML: '', appShell, addEventListener: (name, handler) => handlers.set(name, handler), querySelectorAll: () => [], querySelector: selector => selector === '.app-shell' ? appShell : null };
 }
 
-const appClickTarget = dataset => ({ closest: selector => selector === '[data-scenario-open], [data-workbench-handoff]' ? null : { dataset, disabled: false } });
+const appClickTarget = dataset => {
+  const button = { dataset, disabled: false, closest: () => null };
+  return { closest: selector => selector === '[data-scenario-open], [data-workbench-handoff]' ? null : button };
+};
 
 test('relative Python override resolves once against the caller cwd and runs from the worktree', () => {
   const availablePython = projectPython();

@@ -249,6 +249,8 @@ def spdr_fields() -> dict[str, dict[str, str]]:
 def endpoint_request(
     source_id: str, dataset: str, args: dict[str, Any]
 ) -> tuple[dict[str, Any], str]:
+    if source_id == "ext_alphadesk":
+        raise ProviderError("external_dataset_unknown")
     endpoint = next((ep for ep in readable_endpoints(source_id) if ep["id"] == dataset), None)
     if endpoint is None:
         raise ProviderError("external_dataset_unknown")
@@ -1263,6 +1265,10 @@ async def fetch(
             result.status = "snapshot"
             result.limitations = ["目录信息不代表实时取数验证。"]
             return result
+        if source_id == "ext_alphadesk":
+            from .providers_alphadesk import fetch as local_fetch
+
+            return await local_fetch(query, transport=transport)
         if source_id == "ext_golddata_intel":
             from .providers_intel import fetch as intel_fetch
 

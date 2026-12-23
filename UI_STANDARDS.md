@@ -183,7 +183,7 @@
 
 | 分类 | 已注册图标名（全量 122 枚，按业务即查即用） | 关键封板说明 |
 | --- | --- | --- |
-| **主导航与模块（15）** | `navMarket`, `navAssets`, `navIntel`, `navLogic`, `navStrategy`, `navReports`, `navCapability`, `grid`, `layers`, `sidebar`, `panel`, `settings`, `home` 替代见 `grid`, `briefcase`, `book`, `folder` | 主侧栏图标统一 `18×18px`（S-B 仅激活态亮 `--accent`）。 |
+| **主导航与模块（15）** | `navMarket`, `navAssets`, `navIntel`, `navLogic`, `navStrategy`, `navReports`, `navCapability`, `grid`, `layers`, `sidebar`, `panel`, `settings`, `home` 替代见 `grid`, `briefcase`, `book`, `folder` | 市场 `navMarket` 使用大陆轮廓地球，资产 `navAssets` 保留 K 线。主侧栏图标统一 `18×18px`（S-B 仅激活态亮 `--accent`）。 |
 | **方向与导航箭头（12）** | `arrowLeft`, `arrowRight`, `arrowUp`, `arrowDown`, `arrow`, `chevronLeft`, `chevronRight`, `chevronUp`, `chevronDown`, `chevron`, `chevronsUpDown`, `arrowUpDown` | 四向严格对称补全；表格排序与下拉指示首选 `chevronUp`/`chevronDown`/`chevronsUpDown`。 |
 | **核心操作与编辑（23）** | `plus`, `minus`, `close`, `check`, `save`, `edit`, `pencil`, `rename`, `compose`, `trash`, `restore`, `copy`, `share`, `shareUp`, `download`, `upload`, `externalLink`, `refresh`, `undo`, `redo`, `filter`, `search`, `more` | **`save` 采用 S-6 极简软盘（无底部内方框）**；**`edit` 采用 E2 `SquarePen`**；**`share`（双链环）兼任「测试连接 / 测试生成」图标**；`copy` 悬停显形后转绿色 `check`。 |
 | **状态、反馈与安全（15）** | `checkCircle`, `completedCircle`, `info`, `warning`, `errorCircle`, `question`, `spinner`, `eye`, `eyeOff`, `shield`, `lock`, `unlock`, `key`, `bell`, `logout` | **`checkCircle` 专职「完成/已就绪」**；`eye`/`eyeOff` 严格对应可见/隐藏真实状态；`spinner` 为 16px 极细圆环。 |

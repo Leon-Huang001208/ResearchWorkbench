@@ -1,7 +1,9 @@
 """Versioned external-source inventory; importing it never performs network I/O."""
 
 import json
+import os
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -59,7 +61,8 @@ def inventory_rows(source_id: str = "ext_registry") -> list[dict[str, Any]]:
                             if "businessDomain" in ep
                             else {}
                         ),
-                        "parameters": re.findall(r"\{(\w+)\}", ep["url"]),
+                        "parameters": ep.get("params", re.findall(r"\{(\w+)\}", ep["url"])),
+                        **({"purpose": ep["purpose"]} if sid == "ext_alphadesk" and "purpose" in ep else {}),
                         "requires_credentials": bool(ep.get("auth") or ep.get("specialAuth")),
                         "transport_status": (
                             "credential_transport_blocked"
@@ -96,6 +99,34 @@ def source_label(source_id: str) -> str | None:
     return item["name"] if item else None
 
 
+# The dev host may serve an HTTPS preview and a loopback UI simultaneously.
+# Default-deny jobs and private origins. Only the local request gets this context.
+dev_local_request = ContextVar("rwb_dev_local_request", default=False)
+
+
+def local_research_allowed() -> bool:
+    """The loopback research library belongs only to an isolated local host."""
+    from .. import tenant_policy
+    from ..qa_acceptance import acceptance_enabled
+
+    return (
+        not tenant_policy.enabled()
+        and not tenant_policy.local_data_bridge_required()
+        and (
+            (
+                not os.environ.get("RESEARCH_WEB_PRIVATE_ORIGIN")
+                and not os.environ.get("RWB_DEV_PREVIEW_PRIVATE_ORIGIN")
+            )
+            or (
+                os.environ.get("RWB_DEV_PREVIEW") == "1"
+                and bool(os.environ.get("RWB_DEV_PREVIEW_PRIVATE_ORIGIN"))
+                and dev_local_request.get() is True
+            )
+        )
+        and not acceptance_enabled()
+    )
+
+
 def catalog_entries(
     connection_statuses: dict | None = None, probes: dict | None = None
 ) -> tuple[list[dict], list[dict]]:
@@ -118,6 +149,9 @@ def catalog_entries(
             or has_public
             or bool(statuses.get(sid, {}).get("secret_configured"))
         )
+        local = sid == "ext_alphadesk"
+        if local:
+            configured = local_research_allowed()
         blocked = bool(endpoints) and all(credential_transport_blocked(ep) for ep in endpoints)
         state = (
             "credential_transport_blocked"
@@ -127,6 +161,8 @@ def catalog_entries(
         probe = probes.get(sid, {})
         health = probe.get("health", "untested")
         limitations = ["按供应商原字段保存单次响应；不保证完整历史或跨来源口径等价。"]
+        if local:
+            limitations.append("技能定义随项目提供。原库资料仅限隔离本机，案例仅为历史录制。")
         if blocked:
             limitations.append("认证入口没有已核实的 HTTPS 地址，取数在读取凭据前拒绝。")
         if sid in SECRET_SOURCES:
@@ -138,20 +174,20 @@ def catalog_entries(
                 "id": sid,
                 "name": item["name"],
                 "family": "datahub",
-                "source_type": "public",
+                "source_type": "local" if local else "public",
                 "description": item["purpose"],
-                "auth_type": "api_key" if sid in SECRET_SOURCES else "none",
+                "auth_type": "local" if local else "api_key" if sid in SECRET_SOURCES else "none",
                 "config_keys": ["api_key"] if sid in SECRET_SOURCES else [],
                 "dependencies": [],
                 "markets": ["全球"],
-                "fee": "possibly_metered" if sid in SECRET_SOURCES else "free",
+                "fee": "possibly_metered" if local or sid in SECRET_SOURCES else "free",
                 "limitations": limitations,
                 "readiness": {
                     "code_exists": True,
                     "integration_completed": integrated,
                     "configured": configured,
                     "dependency_ready": True,
-                    "allowed": integrated,
+                    "allowed": integrated and (not local or configured),
                     "callable": state == "ready" and health != "unavailable",
                     "integration_state": state,
                     "health": health,

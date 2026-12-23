@@ -17,9 +17,11 @@ function gridCascade(css, classes, width) {
       while (closing < source.length && depth) { if (source[closing] === '{') depth++; if (source[closing] === '}') depth--; closing++; }
       const body = source.slice(opening + 1, closing - 1); cursor = closing;
       if (header.startsWith('@media')) {
-        const maximum = /max-width:\s*(\d+)px/.exec(header);
-        const minimum = /min-width:\s*(\d+)px/.exec(header);
-        visit(body, active && (!maximum || width <= Number(maximum[1])) && (!minimum || width >= Number(minimum[1])));
+        // Media queries use the browser's initial font size (16px in this fixture).
+        const pixels = match => Number(match[1]) * (match[2] === 'rem' ? 16 : 1);
+        const maximum = /max-width:\s*(\d+(?:\.\d+)?)(px|rem)\b/.exec(header);
+        const minimum = /min-width:\s*(\d+(?:\.\d+)?)(px|rem)\b/.exec(header);
+        visit(body, active && (!maximum || width <= pixels(maximum)) && (!minimum || width >= pixels(minimum)));
         continue;
       }
       order++;
@@ -48,8 +50,10 @@ test('actual navigation grid cascade covers desktop, collapsed, context and mobi
       for (const context of ['', 'context-open']) {
         for (const collapsed of ['', 'sidebar-collapsed']) {
           const classes=['app-shell',mode,secondary,context,collapsed,...(!context?['wide-page']:[])].filter(Boolean);
-          const desktop=gridCascade(css,classes,1280);
-          assert.equal(desktop['grid-template-areas'],context?"'navigation top top' 'navigation main context'":"'navigation top' 'navigation main'",classes.join(' '));
+          for (const width of [1051,1280]) {
+            const desktop=gridCascade(css,classes,width);
+            assert.equal(desktop['grid-template-areas'],context?"'navigation top top' 'navigation main context'":"'navigation top' 'navigation main'",`${width}: ${classes.join(' ')}`);
+          }
           for (const width of [1050,390]) {
             const mobile=gridCascade(css,classes,width);
             assert.equal(mobile['grid-template-areas'],"'top' 'main'",`${width}: ${classes.join(' ')}`);
