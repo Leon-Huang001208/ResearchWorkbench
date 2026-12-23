@@ -340,3 +340,5 @@ def test_workflow_native_projection_tracks_bound_version(api, monkeypatch):
     saved.replace(native)
     assert catalog.selection(flow) == original
     assert client.get(f"{root}/{flow}").json()["readiness"]["admitted"] is True
+    monkeypatch.delitem(catalog.row(cid)["versions"]["1"], "compiled_sha256")
+    assert catalog.data_readiness(flow, {})["missing"] == [{"code": "native_package_unavailable"}]

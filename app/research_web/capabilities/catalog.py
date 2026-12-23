@@ -2332,13 +2332,16 @@ class CapabilityCatalog:
                 members.append(row["versions"][str(binding["version"])])
                 seen.add(key)
         for member in members:
+            expected = member.get("compiled_sha256")
+            if not expected:
+                return False
             native = self.native_root / member["native_name"] / "SKILL.md"
             try:
                 if (
                     native.parent.is_symlink()
                     or native.is_symlink()
                     or not native.is_file()
-                    or hashlib.sha256(native.read_bytes()).hexdigest() != member["compiled_sha256"]
+                    or hashlib.sha256(native.read_bytes()).hexdigest() != expected
                 ):
                     return False
             except OSError as exc:
