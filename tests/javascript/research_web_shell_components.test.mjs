@@ -1844,6 +1844,7 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       ['update',{id:'file_op',sub_id:1,content:{name:'研究笔记-1.md',op:'create'}}],
       ['update',{id:'sub_question_done',sub_id:1,content:'内容'}],
       ['update',{id:'file_op',sub_id:1,content:{name:'最终报告.md',op:'create'}}],
+      ['update',{id:'suggestions',content:['问题一','问题二','问题三']}],
       ['_qa',{content:'## 核心观点\n\n样本结论 [S1]\n\n|指标|数值|\n|---|---|\n|样本|3|'}],
       ['task_end',{status:'completed'}],
     ];
@@ -1975,6 +1976,10 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
     assert.equal(container.querySelector('.fg-space-splitter'),null);
     await paintStudy(detail,context);
+    const toolbar=container.querySelector('.fg-actions');
+    assert.deepEqual(Array.from(toolbar.querySelectorAll('button'),b=>b.getAttribute('aria-label')),['复制回答','重新回答','导出','更多回答操作']);
+    assert.doesNotMatch(toolbar.textContent,/继续研究|翻译/);
+    assert.deepEqual(Array.from(container.querySelector('.fg-followups').querySelectorAll('button'),b=>b.textContent),['问题一','问题二','问题三']);
     const splitter=container.querySelector('.fg-space-splitter');
     assert.equal(splitter.getAttribute('role'),'separator');
     assert.equal(splitter.getAttribute('aria-orientation'),'vertical');

@@ -321,10 +321,10 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       }, reading ? Math.min(requestTimeoutMs, 30000) : requestTimeoutMs);
     });
     const combined = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    try { return await Promise.race([performRequest(path, { method, body, key, userAction, signal: combined, prefix }), timeout]); }
+    try { return await Promise.race([performRequest(path, { method, body, key, userAction, reading, signal: combined, prefix }), timeout]); }
     finally { clearTimeout(timer); }
   }
-  async function performRequest(path, { method, body, key, userAction, signal, prefix = API_ROOT }) {
+  async function performRequest(path, { method, body, key, userAction, reading, signal, prefix = API_ROOT }) {
     const headers = { Accept: 'application/json' };
     if (globalThis.__RWB_USER_ID__) headers['X-RWB-Page-User'] = String(globalThis.__RWB_USER_ID__);
     const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -343,11 +343,15 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     logger('request_finished', { method, status: response.status });
     let data;
     try { data = response.status === 204 ? {} : await response.json(); } catch {
-      throw new Error(`服务响应格式异常（HTTP ${response.status}），请检查后端日志。`);
+      if (response.status !== 502) throw new Error(`服务响应格式异常（HTTP ${response.status}），请检查后端日志。`);
+      data = null;
     }
     if (!response.ok) {
       const errorObj = data?.error && typeof data.error === 'object' && !Array.isArray(data.error) ? data.error : null;
-      const errorMessage = (typeof errorObj?.message === 'string' && errorObj.message) || (typeof data?.message === 'string' && data.message) || `请求失败（HTTP ${response.status}）`;
+      const fallback = response.status === 502
+        ? (reading ? '服务暂时不可用（HTTP 502），请稍后重新读取。' : '提交结果待确认（HTTP 502），请先核对状态，避免重复提交。')
+        : `请求失败（HTTP ${response.status}）`;
+      const errorMessage = (typeof errorObj?.message === 'string' && errorObj.message) || (typeof data?.message === 'string' && data.message) || fallback;
       const errorCode = (typeof errorObj?.code === 'string' && errorObj.code) || (typeof data?.error === 'string' && data.error) || 'request_failed';
       const error = new Error(errorMessage);
       error.code = errorCode; error.status = response.status;

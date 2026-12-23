@@ -125,13 +125,14 @@ function ResearchSplitter({ open }: { open: boolean }) {
   const drag = useRef<{ id: number; x: number; width: number; preferred: number; moved: boolean } | null>(null);
   const [preferred, setPreferred] = useState(330);
   const [limit, setLimit] = useState(600);
+  const widthLimit = (available:number) => Math.max(264, Math.min(720, Math.floor(available - 752)));
   const width = Math.min(preferred, limit);
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       // Reserve room for the history, composer and navigation rail.
-      setLimit(Math.max(264, Math.min(720, Math.floor(entry.contentRect.width - 752))));
+      setLimit(widthLimit(entry.contentRect.width));
     });
     observer.observe(shell);
     return () => observer.disconnect();
@@ -156,7 +157,14 @@ function ResearchSplitter({ open }: { open: boolean }) {
     aria-valuetext={open ? `${width} 像素` : '已收起'}
     onKeyDown={e => {
       switch (e.key) {
-        case 'ArrowLeft': if (open) resize(width + 24); else toggle(); break;
+        case 'ArrowLeft':
+          if (!open) toggle();
+          else {
+            // A key event can arrive before ResizeObserver after a viewport change.
+            const liveLimit = widthLimit(e.currentTarget.parentElement?.clientWidth ?? limit + 752);
+            if (width < Math.min(limit, liveLimit)) resize(Math.min(width + 24, liveLimit));
+          }
+          break;
         case 'ArrowRight': if (open) resize(width <= 264 ? 0 : width - 24); break;
         case 'Home': resize(0); break;
         case 'End': resize(limit); break;

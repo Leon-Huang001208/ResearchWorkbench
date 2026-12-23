@@ -473,6 +473,15 @@ export function FinGPTTerminal(p:FormProps) {
     const el=feed.current;if(el && follow.current)el.scrollTop=el.scrollHeight;
   },[p.messages,t.steps.length,t.desk?.answer.length,record]);
   useLayoutEffect(()=>{
+    const el=feed.current;
+    if(!el || typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(()=>{
+      if(follow.current)el.scrollTop=el.scrollHeight;
+    });
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[home]);
+  useLayoutEffect(()=>{
     const el=deskScroll.current;
     if(el && notesScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
   },[refs.length,notes.length,running,workspace,focus]);
@@ -786,10 +795,13 @@ export function FinGPTTerminal(p:FormProps) {
         {answerBody(m.text,question,m.turn,m.streaming)}
         {!m.streaming && i===t.messages.length-1 && <div className="fg-meta"><small>{[p.sessionModel,t.skillName,t.duration>0?(t.duration/1000).toFixed(1)+'s':''].filter(Boolean).join(' · ')}</small></div>}
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
-          busy={!enabled} feedback={m.feedback} vote={v=>t.vote(m.id,v)} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
-          suggest={q=>fill(q,true)} run={run}/>}
-        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档 · 生成 {m.turn.notes.length} 篇笔记</Button>}
-        {!m.streaming && !running && m.turn?.suggestions.map((q,i)=><Button key={i} variant="ghost" onClick={()=>draft.trim()?fill(q,true):submit(q)}>{q}<ShellIcon name="arrowRight"/></Button>)}
+          busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
+          run={run}/>}
+        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档{!!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
+          <div className="fg-followups" role="group" aria-label="后续研究问题">
+            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" onClick={()=>draft.trim()?fill(q,true):submit(q)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
+          </div>}
       </article>;
     })}
     {(running && (!latest || (pending && latest.text!==pending))) && <>
@@ -811,7 +823,7 @@ export function FinGPTTerminal(p:FormProps) {
       <ResearchTrail steps={record.steps} plan={[]} agent={false} running={false} stage="检索过程" percent={100}/>
       {answerBody(record.answer,record.question)}
     </article>
-    <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled} suggest={exitLookup}/>
+    <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled}/>
   </>;
   return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
     <aside className="fg-history" aria-label="研究任务">{history}</aside>
@@ -975,29 +987,38 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,feedback,vote,retry,suggest,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
-  t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;feedback?:string;origin?:string;
-  vote?:(v:string)=>void;retry?:()=>void;suggest:(q:string)=>void;
+  t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
+  retry?:()=>void;
   run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
 }) {
+  const [expanded,setExpanded]=useState(false);
+  const toolbar=useRef<HTMLDivElement>(null);
+  function collapse(){
+    if(!expanded)return;
+    const group=toolbar.current;
+    const more=group?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    if(more && document.activeElement && group?.contains(document.activeElement) && (more.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING))more.focus();
+    setExpanded(false);
+  }
   const report={question,markdown:text,sources,model:sessionId?t.model:origin||t.model};
   const body=reportWithSources(report);
-  const action=(icon:string,name:string,fn:()=>void|Promise<void>,pressed?:boolean)=>
-    <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} pressed={pressed} onClick={()=>void run(fn)}><ShellIcon name={icon}/></Button>;
-  return <div className="fg-row fg-actions">
+  const action=(icon:string,name:string,fn:()=>void|Promise<void>)=>
+    <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
+  return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
     {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
-    {action('share','分享含出处的回答',async()=>{
-      if(navigator.share)await navigator.share({title:question,text:body});
-      else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
-    })}
-    {action('download','导出',()=>onExport(report))}
-    {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
-    {vote && action('thumbUp','有帮助',()=>vote('up'),feedback==='up')}
-    {vote && action('thumbDown','没有帮助',()=>vote('down'),feedback==='down')}
     {retry && !busy && action('refresh','重新回答',retry)}
-    {action('bell','创建跟踪草稿',()=>t.track(question))}
-    <Button size="sm" variant="ghost" onClick={()=>suggest('请结合最新数据，复核「'+question+'」的关键假设和反例。')}>继续研究</Button>
-    <Button size="sm" variant="ghost" onClick={()=>suggest('请将关于「'+question+'」的回答译为英文，保留数据和引用。')}>翻译</Button>
+    {action('download','导出',()=>onExport(report))}
+    <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
+      aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
+    {expanded && <>
+      {action('share','分享含出处的回答',async()=>{
+        if(navigator.share)await navigator.share({title:question,text:body});
+        else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
+      })}
+      {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
+      {action('bell','创建跟踪草稿',()=>t.track(question))}
+    </>}
   </div>;
 }

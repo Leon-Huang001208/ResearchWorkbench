@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseRoute, sessionHash, createController } from '../../app/research_web/ui/core.mjs';
+import { parseRoute, sessionHash, createController, createAPI } from '../../app/research_web/ui/core.mjs';
 import { fingptReplacement, isQASession, isSpecialistSession, qaEnabled, visibleResearchSessions } from '../../app/research_web/ui/qa-navigation.mjs';
 import { renderComposer } from '../../app/research_web/ui/composer.mjs';
 import { primaryRailModel, renderPrimaryRail } from '../../app/research_web/ui/shell.mjs';
 import { localQuery, readTerminalData } from '../../app/research_web/ui/fingpt-terminal.mjs';
 import { projectTurns } from '../../app/research_web/qa_frontend/lib/aiStream.ts';
+
+test('gateway failures without a message distinguish reads from uncertain writes without resending', async () => {
+  let calls=0;
+  const api=createAPI({logger(){},fetcher:async()=>{calls++;return new Response(calls===3?'{}':'Bad Gateway',{status:502});}});
+  await assert.rejects(api.sessions(),{status:502,message:/重新读取/});
+  await assert.rejects(api.request('/test',{method:'POST'}),{status:502,message:/避免重复提交/});
+  await assert.rejects(api.request('/test',{method:'POST',readOnly:true}),{status:502,message:/重新读取/});
+  assert.equal(calls,3);
+});
 
 const legacy = { id: 'legacy', mode: 'fingpt', research_mode: 'deep' };
 const qa = { id: 'qa', mode: 'fingpt', research_mode: 'deep', execution_engine: 'alphadesk' };
