@@ -34,3 +34,5 @@ macOS 功能集成，四成员为 `9cbb4ad25`、`e0fdf2a70`、`c0b7d2412` 和 `f
 
 <!-- architecture-review {"group":"dual-runtime","structure":"unchanged","reason":"预检只在原有 CLI 子命令中读取本地清单并输出结果，不增加后台进程、服务接口或运行时依赖。","diagrams":[]} -->
 <!-- architecture-review {"group":"files","structure":"unchanged","reason":"迁移模块按清单读取普通文件并核对摘要，结果只输出到控制台，原有文件复制和归档流程保持独立。","diagrams":[]} -->
+
+迁移重试曾放行目标等长改写。补齐清单和目标复核后，迁移模块 WIP 27 项通过，追加 CLI 合成样本验证 1 项通过。目标改写时命令拒绝归档，源目录内容未变。未触及真实数据。

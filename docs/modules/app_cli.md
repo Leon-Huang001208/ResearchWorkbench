@@ -26,6 +26,10 @@ Purpose:
 - Registers all subcommands
 - Sets up logging and configuration
 
+#### 重试数据迁移
+
+普通迁移和不带 `--audit-manifest` 的 `--dry-run` 遇到已有目标时，会核对清单中的文件数量、总字节数、内容摘要、逐文件记录，并重新读取迁移范围内的目标文件。只有这些内容都与源目录一致，才返回 `already_migrated`。若文件丢失、被改写或新增了回执，保留两端数据，先核对差异。此时命令会中止，不会继续归档源目录。
+
 #### 旧材料与链接只读预检
 
 `./rwb migrate-research-data --source ./old --dry-run --audit-manifest ./audit.json` 只检查操作员已获准读取的本地副本。必须显式指定源目录，禁止同时传 `--archive-source`。Click 解析路径参数时可能对 `--target` 做 `stat`，预检不会枚举或读取目标内容，也不修改旧编号、原文或权限。该模式忽略 `--log-file`，仅向控制台记录事件。清单示例中没有原件，四种用途都会报告缺口。

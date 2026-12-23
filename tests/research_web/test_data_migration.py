@@ -495,3 +495,99 @@ def test_audit_counts_repeated_ambiguous_links_without_material(tmp_path):
     assert summary["records"] == 0
     assert list(summary["complete_by_use"].values()) == [0] * 4
     assert summary["links_by_status"]["ambiguous"] == sum(summary["links_by_status"].values()) == 2
+
+
+def _migration_bytes(root: Path):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("change", ["missing", "changed", "added", "manifest"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_migration_rechecks_target(tmp_path, change, dry_run):
+    source, target = tmp_path / "legacy", tmp_path / "target"
+    _seed_legacy_data(source)
+    result = migrate_data(source, target)
+    report = target / "sessions/s-1/inputs/report.pdf"
+    if change == "missing":
+        report.unlink()
+    elif change == "changed":
+        report.write_bytes(b"PDF")
+    elif change == "added":
+        (target / ".control/calls/s-1/new.json").write_bytes(b"{}")
+    else:
+        (target / "migration-manifest.json").write_text(
+            json.dumps({"content_sha256": result["content_sha256"]})
+        )
+    before = _migration_bytes(tmp_path)
+    with pytest.raises(DataMigrationError):
+        migrate_data(source, target, dry_run=dry_run)
+    assert _migration_bytes(tmp_path) == before
+
+
+def test_migration_copy_failure(tmp_path, monkeypatch):
+    import shutil
+
+    source, target = tmp_path / "legacy", tmp_path / "target"
+    _seed_legacy_data(source)
+    before = _migration_bytes(source)
+    copy = shutil.copy2
+
+    def fail_after_first(src, dst, **kwargs):
+        if src == source / ".control/snapshots/s-1/snapshot.json":
+            raise OSError("copy interrupted")
+        return copy(src, dst, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", fail_after_first)
+    with pytest.raises(OSError, match="copy interrupted"):
+        migrate_data(source, target)
+    assert list(tmp_path.iterdir()) == [source]
+    assert _migration_bytes(source) == before
+
+
+def test_migration_publish_conflict(tmp_path, monkeypatch):
+    import os
+
+    source, target = tmp_path / "legacy", tmp_path / "target"
+    _seed_legacy_data(source)
+    before = _migration_bytes(source)
+    replace = os.replace
+
+    def publish(stage, destination):
+        target.mkdir()
+        (target / "receipt.json").write_bytes(b"new")
+        replace(stage, destination)
+
+    monkeypatch.setattr(os, "replace", publish)
+    with pytest.raises(OSError):
+        migrate_data(source, target)
+    assert set(tmp_path.iterdir()) == {source, target}
+    assert _migration_bytes(source) == before
+    assert _migration_bytes(target) == {Path("receipt.json"): b"new"}
+
+
+def test_changed_target_prevents_cli_archive(tmp_path):
+    from click.testing import CliRunner
+
+    from app.cli.main import cli
+
+    source, target = tmp_path / "legacy", tmp_path / "target"
+    _seed_legacy_data(source)
+    migrate_data(source, target)
+    (target / "sessions/s-1/inputs/report.pdf").write_bytes(b"PDF")
+    before = _migration_bytes(source)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--log-file",
+            str(tmp_path / "migration.log"),
+            "migrate-research-data",
+            "--source",
+            str(source),
+            "--target",
+            str(target),
+            "--archive-source",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "目标目录当前内容与迁移清单不一致" in result.output
+    assert source.is_dir() and _migration_bytes(source) == before
