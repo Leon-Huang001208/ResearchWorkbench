@@ -1150,7 +1150,6 @@
         "docs/research-web-etf-weekly-production.md"
       ],
       "tests": [
-        "tests/research_web/test_system_inventory.py",
         "tests/research_web/test_multiuser_accounts.py",
         "tests/research_web/test_local_data_bridge.py",
         "tests/research_web/test_asset_workspace.py",
@@ -1259,8 +1258,6 @@
         "14-event-research"
       ],
       "tests": [
-        "tests/research_web/test_analytics_navhistory.py",
-        "tests/research_web/test_analytics_trials.py",
         "tests/research_web/test_event_api.py",
         "tests/research_web/test_event_datahub_bridge.py",
         "tests/research_web/test_event_studies.py",
