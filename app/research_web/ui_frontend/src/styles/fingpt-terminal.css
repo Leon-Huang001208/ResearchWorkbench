@@ -164,7 +164,7 @@
 .fg-chips .rwb-button { max-width: 100%; white-space: normal; }
 .fg-mobile { display: none; }
 .fg-main > :is(.fg-compose,.fg-head,.fg-feed,.fg-notice) { width: min(100%,54rem); margin-inline: auto; }
-.fg-head { padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
+.fg-head { padding-bottom: var(--space-2); flex-wrap: nowrap; }
 .fg-head .rwb-button { flex-shrink: 0; }
 .fg-space-toggle[aria-expanded=true] { color:var(--text); }
 @media (max-width:65.625rem) {
@@ -247,7 +247,6 @@
 .fg-body a[href^="#fg-source-"]:hover { text-decoration:underline; }
 .fg-file,.fg-note { font-size:var(--text-md); border-bottom:1px solid var(--line); padding-block:var(--space-3); }
 .fg-note .ui-icon { margin-right:var(--space-2); }
-.fg-trail { margin-bottom:var(--space-5); border:1px solid var(--line); background:var(--surface); border-radius:var(--radius-lg); padding:var(--space-3) var(--space-4); }
 .fg-trail header strong { font-size:var(--text-md); font-weight:var(--weight-semibold); }
 .fg-orbit, .fg-step-icon { display:inline-grid; place-items:center; background:var(--hover); width:var(--space-6); height:var(--space-6); color:var(--text); border-radius:var(--radius-pill); }
 .fg-controls { display:flex; align-items:center; gap:var(--space-3); padding-block:var(--space-3); }
@@ -322,15 +321,11 @@
 .fg-terminal[data-home=false] .fg-input { padding:var(--space-2-5); }
 #app .app-shell #main .fg-input #fingpt-question:focus { outline:none; box-shadow:none; }
 .fg-user { background:var(--action); color:var(--on-action); max-width:88%; padding:var(--space-2-5) var(--space-4); font-size:var(--text-md); }
-.fg-main .fg-feed { padding:var(--space-5) var(--space-1) var(--space-5) 0; }
+.fg-main .fg-feed { padding:var(--space-5) 0; }
 .fg-trail,.fg-assistant,.fg-recording {
-  max-width:94%; background:var(--surface); border:1px solid var(--line);
-  padding:var(--space-4) var(--space-5); border-radius:var(--radius-md);
-  font-size:var(--text-md); line-height:var(--leading-relaxed); margin-bottom:var(--space-5);
+  min-width:0; font-size:var(--text-md); line-height:var(--leading-relaxed); margin-bottom:var(--space-6);
 }
-.fg-recording .fg-trail { max-width:none; border:0; padding:0; margin:0; }
-.fg-trail:has(+ .fg-assistant) { margin-bottom:0; border-bottom:0; border-end-start-radius:0; border-end-end-radius:0; }
-.fg-trail + .fg-assistant { border-top:0; padding-top:0; border-start-start-radius:0; border-start-end-radius:0; }
+.fg-recording .fg-trail, .fg-trail:has(+ .fg-assistant) { margin-bottom:var(--space-2); }
 .fg-trail[data-agent=false] .fg-think-body { max-height:22.5rem; padding:var(--space-0-5) var(--space-3) var(--space-2-5); overflow:auto; }
 #app .app-shell #main .fg-think { max-width:100%; flex-wrap:wrap; height:auto; min-height:var(--space-7); }
 .fg-think span.fg-partial { color:var(--color-warning); }
@@ -395,18 +390,15 @@
 .fg-desk-title { flex-wrap:nowrap; }
 .fg-terminal[data-home=false] .fg-compose { padding-top:var(--space-3); }
 .fg-source-body strong { font-size:var(--text-sm); font-weight:var(--weight-normal); line-height:1.5; }
-.fg-report { margin:var(--space-2-5) 0; border:1px solid var(--line); padding:0 var(--space-4) var(--space-3); border-radius:var(--radius-md); }
-.fg-report header { padding-block:var(--space-2-5); border-bottom:1px solid var(--line); }
+.fg-report { margin:var(--space-2-5) 0; }
+.fg-report header { padding-block:var(--space-2); flex-wrap:wrap; }
 .fg-report header strong { flex:1; }
 .fg-report .fg-body table { font-size:var(--text-sm); }
 @media (max-width:74rem) {
-  .fg-main .fg-feed { padding-inline:0; }
   .fg-main .fg-controls { flex-wrap:wrap; }
   .fg-terminal[data-home=false] .fg-input { padding:var(--space-2); }
 }
 @media (max-width:37.5rem) {
-  .fg-assistant,.fg-trail,.fg-recording { max-width:100%; padding:var(--space-3); }
-  .fg-report { padding-inline:var(--space-2); }
   .fg-head small { display:none; }
   #app .app-shell #main .fg-bar .rwb-button { padding-inline:var(--space-1); }
   #app .app-shell #main .fg-bar :is(.rwb-button,.rwb-select), .fg-tasks section header button {
@@ -539,4 +531,30 @@
 }
 @media (max-width:30rem) {
   .fg-terminal .fg-welcome h1 { font-size:clamp(var(--text-base),5vw,var(--text-xl)); gap:var(--space-2); text-align:center; }
+}
+
+/* Only the FinGPT conversation owns this splitter and its quiet scroll surfaces. */
+.fg-space-splitter { display:none; }
+@media (width > 65.625rem) {
+  #app .app-shell.rwb-single-sidebar-shell.context-open:has(> .fg-space-splitter) {
+    grid-template-columns:3.75rem minmax(0,1fr) var(--fg-space-width,20.625rem);
+  }
+  #app .app-shell.rwb-single-sidebar-shell.context-open.sidebar-collapsed:has(> .fg-space-splitter) {
+    grid-template-columns:0 minmax(0,1fr) var(--fg-space-width,20.625rem);
+  }
+  .fg-space-splitter {
+    display:grid; grid-area:main; justify-self:end; align-self:stretch; place-items:center;
+    width:var(--space-3); z-index:2; cursor:col-resize; touch-action:none; user-select:none;
+  }
+  .fg-space-splitter::before {
+    content:''; width:2px; height:1.375rem; border-radius:var(--radius-pill); background:var(--muted); opacity:.35;
+  }
+  .fg-space-splitter:is(:hover,:active,:focus-visible)::before { opacity:1; background:var(--text); }
+  .fg-space-splitter:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+}
+#app :is(.fg-terminal,.fg-terminal *, .fg-space-splitter ~ .context-panel, .fg-space-splitter ~ .context-panel *) {
+  scrollbar-width:none; scrollbar-gutter:auto;
+}
+@supports not (scrollbar-width:none) {
+  #app :is(.fg-terminal,.fg-terminal *, .fg-space-splitter ~ .context-panel, .fg-space-splitter ~ .context-panel *)::-webkit-scrollbar { display:none; }
 }

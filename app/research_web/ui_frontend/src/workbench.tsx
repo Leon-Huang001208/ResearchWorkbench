@@ -119,6 +119,73 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
   return sidebar;
 }
 
+// Keep the handle mounted on the main column even when the panel is closed.
+function ResearchSplitter({ open }: { open: boolean }) {
+  const handle = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; width: number; moved: boolean } | null>(null);
+  const [preferred, setPreferred] = useState(330);
+  const [limit, setLimit] = useState(600);
+  const width = Math.min(preferred, limit);
+  useLayoutEffect(() => {
+    const shell = handle.current?.parentElement;
+    if (!shell || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Reserve room for the history, composer and navigation rail.
+      setLimit(Math.max(264, Math.min(720, Math.floor(entry.contentRect.width - 752))));
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const shell = handle.current?.parentElement;
+    shell?.style.setProperty('--fg-space-width', `${width}px`);
+    return () => { shell?.style.removeProperty('--fg-space-width'); };
+  }, [width]);
+  function toggle() {
+    handle.current?.parentElement?.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
+  }
+  function resize(next: number) {
+    const visible = next > (open ? 120 : 148);
+    if (visible) setPreferred(Math.max(264, Math.min(limit, next)));
+    if (!visible && drag.current?.width) setPreferred(drag.current.width);
+    if (visible !== open) toggle();
+  }
+  return <div ref={handle} className="fg-space-splitter" role="separator" tabIndex={0}
+    aria-label="调整研究空间宽度" aria-orientation="vertical" aria-valuemin={0}
+    aria-valuemax={limit} aria-valuenow={open ? width : 0}
+    aria-valuetext={open ? `${width} 像素` : '已收起'}
+    onKeyDown={e => {
+      switch (e.key) {
+        case 'ArrowLeft': resize(open ? width + 24 : width); break;
+        case 'ArrowRight': if (open) resize(width <= 264 ? 0 : width - 24); break;
+        case 'Home': resize(0); break;
+        case 'End': resize(limit); break;
+        case 'Enter': toggle(); break;
+        default: return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }}
+    onPointerDown={e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { id: e.pointerId, x: e.clientX, width: open ? width : 0, moved: false };
+    }}
+    onPointerMove={e => {
+      const start = drag.current;
+      if (!start || start.id !== e.pointerId) return;
+      const delta = start.x - e.clientX;
+      if (Math.abs(delta) < 4 && !start.moved) return;
+      start.moved = true;
+      resize(start.width + delta);
+    }}
+    onPointerUp={e => {
+      if (drag.current?.id === e.pointerId && !drag.current.moved) toggle();
+    }}
+    onLostPointerCapture={() => { drag.current = null; }}
+  />;
+}
+
 function normalizeContext(context: WorkbenchProps['context']): ContextPanelProps | null {
   if (!context || typeof context !== 'object') return null;
   return context;
@@ -395,6 +462,7 @@ function Workbench({
             nonSettingsMain
           )}
         </main>
+        {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
         {contextProps ? <ContextPanel {...contextProps} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (

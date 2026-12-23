@@ -1973,7 +1973,12 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     await clickText(side,'参考文件');
     assert.match(side.textContent,/日线证据/);
     const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
+    assert.equal(container.querySelector('.fg-space-splitter'),null);
     await paintStudy(detail,context);
+    const splitter=container.querySelector('.fg-space-splitter');
+    assert.equal(splitter.getAttribute('role'),'separator');
+    assert.equal(splitter.getAttribute('aria-orientation'),'vertical');
+    assert.equal(splitter.getAttribute('aria-valuenow'),'0');
     assert.equal(container.querySelectorAll('.fg-desk').length,0);
     assert.equal(container.querySelectorAll('.context-panel').length,1);
     assert.ok(container.querySelector('.fg-head').querySelector('[data-toggle-context]'));
