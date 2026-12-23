@@ -278,6 +278,10 @@ BaoStock 0.9.4支持公开沪深股票原始日线、股票目录和交易日历
 
 ## 无会话财经日历
 
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"日历采集和解析时间及原文摘要沿用现有来源适配器和快照元数据保存，沿用原业务工具及权限边界，无新增路由、存储表或调度入口。","diagrams":[]} -->
+
+官方日程元数据分别记录 `captured_at`（本机拿到完整响应的时间）、`parsed_at`（解析完成时间）与 `raw_sha256`。中国日历按 `schedule_captures[source_id]` 分开记录，失败来源没有成功凭证。聚合 `as_of` 取成功来源中最晚的采集时刻，统一显示为 UTC。旧记录缺少 `captured_at` 时兼容 `observed_at`，无效或无时区的时间按来源失败处理。任一来源失败或总行数超限均返回 `pagination_complete=false`，部分成功或截断标为 `partial`，截断单列 `row_limit`。全部失败时保留 `failed`，`as_of` 为空。分页、截断或空结果不能证明目标期完整。日程解析成功只证明本地读过该版本，不能据此填写实际发布时间、事实验证时间、上游修订时间或触发数据就绪。
+
 全市场财经日历仅通过 RWB Host 读取固定 DataHub 来源。首批复用事件来源的 Fed FOMC、BLS CPI、
 BLS Employment Situation 下载限制和纯解析器，不读可人工编辑的事件列表、不创建研究会话或采集任务。
 账号 Host 内有界缓存合并并发读取，返回来源、观测时间与是否过期。官方 HTML 排期只证明该日程已在

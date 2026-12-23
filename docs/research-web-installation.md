@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+已安装的 CLI 可用 `rwb migrate-research-data --help` 查看只读预检参数。准备已获准读取的源副本和清单后，按 [CLI 示例](modules/app_cli.md) 显式传入 `--source`、`--dry-run` 和 `--audit-manifest`。安装时不会自动迁移。
+
 外部研究委托复用个人 MCP 连接。未开启 MCP 时可保存待分配任务，无新增安装步骤或凭据。
 
 报告局部改稿复用既有 Harness 接口。私网模式沿用 Server Doctor 的 MCP 开关和个人连接，外部编排器调用[局部改稿工具](research-web-mcp-facade.md#报告局部改稿)。也可使用固定报告项目已配置的同步 Webhook。18088 的模拟账户仅提供 Webhook 方式。

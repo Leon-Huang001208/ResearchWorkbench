@@ -2,6 +2,9 @@
 
 Automation 在截止时点内查询 DataHub。相同计划版本和事实版本复用执行请求，重新验证不重复执行，数据修订生成新请求。查询本身不会启动调度。外部委托重放回执前仍需验证会话。
 
+
+`migrate-research-data --dry-run --audit-manifest` 在本地 CLI 输出核对结果后退出，不启动研究任务、不重放旧会话，也不修改执行状态。
+
 外部委托从 waiting 进入 claimed，再进入 received。未分配时保持 waiting。撤回后状态为 revoked，已交付的副本无法收回。
 
 `get_financial_news` 的运行时契约将 `source="cnstock"` 的 `content_type` 映射为 `search_news` 数据集 `all`（默认）、`news` 或 `flash`。仅显式选择该来源时接受 `channel`、`start_date`、`end_date`。保留原有租户桥接、权限和快照流程，空归档不切源。

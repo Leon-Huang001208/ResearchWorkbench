@@ -3964,11 +3964,13 @@ Imports:
 - `events`
 - `fastapi`
 - `models`
+- `os`
 - `service`
 - `typing`
 
 Functions:
 - `service`
+- `system_impact_snapshot`
 - `automations`
 - `hot_brief_plans`
   - Automation management adapter; Hot PG and its worker retain sole scheduling ownership.
@@ -11404,6 +11406,30 @@ Functions:
   - Decompose Alpha = Stock Return - SW1 Sector Beta and update source credit flywheel.
 
 
+## `app/research_web/logic/discovery_claims.py`
+
+Module docstring:
+> Explicit promotion of authorized Discovery tasks in the current account.
+
+Imports:
+- `copy`
+- `core.observability`
+- `datetime`
+- `discovery.sources`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `DiscoveryClaim`
+
+Functions:
+- `_conflict`
+- `_published`
+- `_current`
+- `promote`
+
+
 ## `app/research_web/logic/intake_engine.py`
 
 Module docstring:
@@ -11623,6 +11649,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `adjudication`
+- `app.research_web.logic.discovery_claims`
 - `core.observability`
 - `fastapi`
 - `intake_parser`
@@ -11644,6 +11671,8 @@ Functions:
 - `update_entity`
 - `update_entity_resonance`
 - `run_forensic_scan`
+- `create_discovery_claim`
+  - 须发送 X-Research-User-Action: ?1。收到 503 discovery_claim_link_pending 时用原请求重试关联。
 - `create_claim`
 - `update_claim`
 - `list_intakes`
@@ -13741,6 +13770,56 @@ Functions:
   - Rebuild a stdio target from its explicit names and reject forged ambient state.
 
 
+## `app/research_web/migration_audit.py`
+
+Module docstring:
+> Read-only checks of legacy evidence and scoped aliases. No permissions are issued.
+
+Imports:
+- `collections`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `core.pit_time`
+- `data_migration`
+- `datetime`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `stat`
+- `typing`
+
+Classes:
+- `_Row`
+- `Scope`
+- `LegacyKey`
+- `Target`
+- `Alias`
+- `Link`
+- `FileProof`
+- `Material`
+- `AuditManifest`
+- `LegacyIndex`
+  - Use only server-verified aliases for opening links. Never pick among collisions.
+  - methods: __init__, status, resolve
+
+Functions:
+- `_instant`
+- `_check`
+- `_uses`
+- `_unique_fields`
+- `supports_audit_reads`
+- `_directory`
+- `_regular_file`
+  - Walk pinned directories without following links, then hash the opened file.
+- `_proof_digests`
+- `audit_migration`
+  - Check an operator's local evidence inventory, never open a resource or grant access.
+
+
 ## `app/research_web/model_credentials.py`
 
 Module docstring:
@@ -14243,7 +14322,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 18 more
+- ... 19 more
 
 Classes:
 - `StrictBody`
@@ -14592,6 +14671,24 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_impact_routes.py`
+
+Module docstring:
+> Account-scoped management home. No execution endpoints.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `httpx`
+- `system_impact`
+
+Functions:
+- `configure`
+- `impact`
 
 
 ## `app/research_web/multiuser/system_routes.py`
@@ -20561,6 +20658,31 @@ Functions:
 - `_storage`
 - `diagnose`
   - Use only current, already authorized observations from the same account.
+
+
+## `app/research_web/system_impact.py`
+
+Module docstring:
+> Read-only management home projection from current, tenant-scoped run snapshots.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `multiuser.accounts`
+- `typing`
+
+Classes:
+- `ImpactSource`
+
+Functions:
+- `_report`
+- `_impact_status`
+- `_impact_reason`
+- `management_impact`
+  - Call per request with the gateway account and matching backend snapshot.
+- `tenant_snapshot`
+  - Read only runs bound to the current tenant's approved tracking definitions.
 
 
 ## `app/research_web/tabbit.py`
@@ -33057,6 +33179,36 @@ Functions:
   - Create a Word document whose chart placeholders are native Office charts.
 
 
+## `scripts/research_evaluation.py`
+
+Module docstring:
+> Offline assessment of versioned research observations. Never dispatches work.
+
+Imports:
+- `__future__`
+- `argparse`
+- `collections`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `statistics`
+- `sys`
+
+Functions:
+- `require`
+- `fields`
+- `token`
+- `identity`
+- `catalog`
+- `observations`
+- `confirmed`
+- `assess`
+- `unique`
+- `main`
+
+
 ## `scripts/research_web_test_env.py`
 
 Module docstring:
@@ -33793,6 +33945,7 @@ Functions:
 - `run_batch`
 - `_retire_root_under_lock`
 - `retire_root`
+- `recover_interrupted`
 - `main`
 
 

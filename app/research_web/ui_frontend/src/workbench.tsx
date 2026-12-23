@@ -363,6 +363,7 @@ function Workbench({
         <Topbar
           {...effectiveTopbar}
           hasSidebarControl={true}
+          showManagement={Boolean(rail.account)}
           settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
         />
         <div className="navigation-column">
