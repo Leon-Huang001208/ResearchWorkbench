@@ -9,4 +9,4 @@
 <!-- architecture-review {"group":"private-multiuser","structure":"unchanged","reason":"恢复与版本预览挂载在既有管理员网关内，读取 Host 快照，不启动新进程。","diagrams":[]} -->
 <!-- architecture-review {"group":"documentation","structure":"unchanged","reason":"从研究服务 OpenAPI 刷新手册，网关路由单列在现有架构清单中。","diagrams":[]} -->
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"日线比对复用已授权的仓库读取器和回执历史，不增设供应商连接、独立服务或公开接口。","diagrams":[]} -->
-<!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"普通期次响应移除引用明细，专用接口复核来源并在原分析账本记录引用摘要，继续复用报告运行时与既有修订流程。","diagrams":[]} -->
+<!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"沿用协作权限判定并为整篇操作排除局部授权，普通期次响应移除引用明细，专用接口复核来源并在原分析账本记录引用摘要，继续复用报告运行时与既有修订流程。","diagrams":[]} -->

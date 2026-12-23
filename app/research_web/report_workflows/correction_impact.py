@@ -409,6 +409,7 @@ def _check_run_acl(
         is_admin=principal.is_admin,
         action=action,
         resource_scope="report_body",
+        require_whole_report=True,
     )
     return bool(result.get("allowed"))
 

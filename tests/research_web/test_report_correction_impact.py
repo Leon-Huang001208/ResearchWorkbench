@@ -1153,3 +1153,36 @@ def test_citation_rebinding_invalidates_analysis(tmp_path):
         )
         assert result.status_code == 409
         assert result.json()["error"]["code"] == "citation_binding_changed"
+
+
+def test_scoped_shares_do_not_authorize_report_wide_corrections(tmp_path):
+    principal = {"id": "alice"}
+    app, service = _make_app(tmp_path / "state", principal_box=principal)
+    with TestClient(app) as client:
+        rid, _, _ = _create_three_para_draft(client, service, owner_id="alice")
+        url = f"/api/research/report-runs/{rid}"
+        event = {"source_kind": "announcement", "source_id": "a1"}
+        headers = {"X-Research-User-Action": "?1"}
+        assert (
+            client.put(url + "/citations", json={"citations": [event]}, headers=headers).status_code
+            == 200
+        )
+        grant = {
+            "principal_type": "user",
+            "principal_id": "bob",
+            "role_preset": "custom",
+            "actions": ["read"],
+            "resource_scope": "report_body",
+        }
+        for scope in ({"section_ref": "summary"}, {"filename": "report.docx"}):
+            principal["id"] = "alice"
+            assert client.post(url + "/shares", json={**grant, **scope}).status_code == 201
+            principal["id"] = "bob"
+            assert client.get(url + "/citations").status_code == 403
+            assert client.post(url + "/corrections/analyze", json=event).status_code == 403
+            scan = client.post("/api/research/report-runs/corrections/analyze", json=event)
+            assert scan.json()["affected_run_count"] == 0
+        principal["id"] = "alice"
+        assert client.post(url + "/shares", json=grant).status_code == 201
+        principal["id"] = "bob"
+        assert client.get(url + "/citations").status_code == 200
