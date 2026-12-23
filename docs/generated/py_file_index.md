@@ -3740,6 +3740,34 @@ Functions:
 - `_safe_endpoint`
 
 
+## `app/research_web/automation/conditions.py`
+
+Module docstring:
+> Host-only admission for a complete set of authorized data dependencies.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `maintenance`
+- `market_store.models`
+- `research_workbench_entrypoint.resident.admission`
+- `service`
+- `typing`
+
+Classes:
+- `Dependency`
+  - Trusted Automation check_readiness result, never a public request body.
+  - methods: status, reason, fact_id, request_id
+- `Admission`
+
+Functions:
+- `_combine`
+- `admit_when_ready`
+  - Host binds actor, scope, period and readers to a fresh, synchronous check.
+
+
 ## `app/research_web/automation/delivery.py`
 
 Module docstring:
