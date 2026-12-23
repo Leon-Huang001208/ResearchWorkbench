@@ -59,6 +59,7 @@ class DeliveryDispatcher:
         *,
         before_attempt: Callable[[int], dict] | None = None,
         before_business: Callable[[], dict] | None = None,
+        before_backoff: Callable[[], None] | None = None,
     ) -> dict:
         for attempt in range(1, len(RETRY_DELAYS) + 2):
             if before_attempt is not None:
@@ -110,5 +111,7 @@ class DeliveryDispatcher:
                         "attempts": attempt,
                         "failure_code": "delivery_failed",
                     }
+                if before_backoff is not None:
+                    before_backoff()
                 await self.sleep(RETRY_DELAYS[attempt - 1])
         raise RuntimeError("delivery_retry_state_invalid")

@@ -1143,6 +1143,9 @@ class AutomationService:
                     result = handoff.lookup(self, run, channel_id, receipt["attempt_id"])
                 else:
                     result = self.delivery_lookup(run["id"], channel_id, receipt["attempt_id"])
+                    if handoff.affected(self, run):
+                        # A legacy lookup cannot attest for the new operator.
+                        result = None
             except MarketStoreCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001 - never infer non-delivery.
@@ -1163,6 +1166,15 @@ class AutomationService:
         receipt = receipts.get(channel_id)
         if receipt and handoff.affected(self, run):
             handoff.restore_paused_retry(receipt)
+        pinned = None
+        if retry and receipt:
+            receipt["retry_requires_action"] = True
+            try:
+                pinned = handoff.send_authority(self, run, channel_id, receipt)
+            except AutomationError as exc:
+                if exc.code != "delivery_review_required":
+                    raise
+                return receipt
         if receipt and not (
             handoff.affected(self, run)
             and receipt["status"] == "paused"
@@ -1198,7 +1210,7 @@ class AutomationService:
             nonlocal rejected
             try:
                 current = validate_target()
-                handoff.review_send(self, run, channel_id, receipt)
+                handoff.review_send(self, run, channel_id, receipt, retry=retry, pinned=pinned)
                 return current
             except (AutomationError, MarketStoreCancelled) as exc:
                 rejected = exc
@@ -1208,8 +1220,15 @@ class AutomationService:
             from ..market_store.operation import checkpoint
 
             channel = validate_target()
+            if retry and attempt > 1 and pinned is not None:
+                self._confirm_delivery(run, channel_id, receipt)
+                if receipt["status"] != "not_delivered":
+                    raise handoff.Paused
+                channel = validate_target()
             prior = {k: receipt[k] for k in ("actor", "approval") if k in receipt}
-            handoff.review_send(self, run, channel_id, receipt, starting=True)
+            handoff.review_send(
+                self, run, channel_id, receipt, starting=True, retry=retry, pinned=pinned
+            )
             if receipt.get("attempt_id"):
                 receipt.setdefault("previous_attempts", []).append(
                     {
@@ -1235,10 +1254,25 @@ class AutomationService:
             checkpoint()
             return channel
 
+        def before_backoff():
+            nonlocal original
+            # Only a definite pre-write failure can restore the original receipt.
+            receipt.update(status="paused", unsent=True)
+            handoff.restore_paused_retry(receipt, original)
+            original = copy.deepcopy(receipt)
+            self.store.save()
+
         try:
             result = await self.dispatcher.deliver(
-                run, {"id": channel_id}, event, before_attempt=before, before_business=final_check
+                run,
+                {"id": channel_id},
+                event,
+                before_attempt=before,
+                before_business=final_check,
+                **({"before_backoff": before_backoff} if retry else {}),
             )
+        except handoff.Paused:
+            return receipt
         except MarketStoreCancelled:
             receipt.update(
                 status=(

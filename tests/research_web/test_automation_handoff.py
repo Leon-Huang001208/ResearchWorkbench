@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from test_automation_service import _offline_delivery, automation_body
 
-from app.research_web.automation.delivery import DeliveryDispatcher
+from app.research_web.automation.delivery import BeforeSendError, DeliveryDispatcher
 from app.research_web.automation.handoff import Confirmation, Grant, mark_handoff
 from app.research_web.automation.models import AutomationError
 from app.research_web.automation.service import AutomationService
@@ -386,3 +386,147 @@ async def test_legacy_paused_retry_reconciles_before_action(tmp_path):
     assert host.queries == [(row["id"], "a", "actual")]
     assert not host.sent and not host.executed
     assert row["delivery_receipts"]["a"]["actor"] == "original"
+
+
+@pytest.mark.parametrize("change", ["transfer", "actor", "approval", "revoke", "late", "stable"])
+@pytest.mark.parametrize("crash", [False, True])
+async def test_retry_backoff_keeps_first_authority(tmp_path, change, crash):
+    class Crash(BaseException):
+        pass
+
+    class RetryHost(Host):
+        connections = 0
+
+        async def deliver_guarded(self, channel, event, check):
+            self.connections += 1
+            if self.connections == 1:
+                raise BeforeSendError
+            await super().deliver_guarded(channel, event, check)
+
+    host = RetryHost(tmp_path)
+
+    async def initial(*_):
+        raise TimeoutError
+
+    app, uid, clock = _offline_delivery(tmp_path, initial, asyncio.sleep, ["a"])
+    app.delivery_lookup = lambda *_: "not_delivered"
+    await app.tick()
+    await app.wait_for_idle()
+    row = app.list_runs()["items"][0]
+    original = row["delivery_receipts"]["a"]["attempt_id"]
+    app.handoff_authority = host.grant
+    if change != "transfer":
+        mark_handoff(app, uid)
+        app.delivery_lookup = host.lookup
+
+    async def pause(_):
+        if change == "transfer":
+            mark_handoff(app, uid)
+            app.delivery_lookup = host.lookup
+        if change in ("transfer", "actor"):
+            host.actor = "successor"
+        elif change == "approval":
+            host.approval = "replacement"
+        elif change == "revoke":
+            host.denied = "send"
+        host.queries.clear()
+        if change not in ("stable", "revoke"):
+            host.verdict = "accepted"
+        if crash:
+            raise Crash
+
+    app.dispatcher = DeliveryDispatcher(transport=host, sleep=pause)
+    if crash:
+        with pytest.raises(Crash):
+            await app.retry_delivery_target(row["id"], "a")
+    else:
+        await app.retry_delivery_target(row["id"], "a")
+    successful = change == "stable" and not crash
+    assert host.sent == (["a"] if successful else [])
+    disk = Store(tmp_path).data["automation_runs"][row["id"]]["delivery_receipts"]["a"]
+    if not successful:
+        assert disk["status"] != "sending" and disk["attempt_id"] == original
+    host.denied = None
+    for _ in range(2):
+        restored = host.open()
+        restored.now = lambda: clock.now
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        receipt = restored._run_row(row["id"])["delivery_receipts"]["a"]
+        assert host.sent == (["a"] if successful else [])
+        if not successful:
+            assert {q[2] for q in host.queries} == {original}
+            assert receipt["status"] == (
+                "delivered" if host.verdict == "accepted" else "not_delivered"
+            )
+    if not successful and host.verdict == "not_delivered":
+        await restored.retry_delivery_target(row["id"], "a")
+        assert host.sent == ["a"]
+
+
+@pytest.mark.parametrize("change", ["direct", "restart", "approval", "lookup", "send"])
+async def test_retry_lookup_transfer(tmp_path, change):
+    host = Host(tmp_path)
+
+    async def initial(*_):
+        raise TimeoutError
+
+    app, uid, clock = _offline_delivery(tmp_path, initial, asyncio.sleep, ["a"])
+    app.delivery_lookup = lambda *_: "not_delivered"
+    await app.tick()
+    await app.wait_for_idle()
+    row = next(iter(app.store.data["automation_runs"].values()))
+    original = row["delivery_receipts"]["a"]["attempt_id"]
+    if change == "restart":
+        row.update(
+            delivery_status="pending",
+            delivery_retry_target={"channel_id": "a", "attempt_id": original},
+        )
+        app.store.save()
+        app = host.open()
+        app.now = lambda: clock.now
+        app._readiness_key = lambda _: clock.decision
+    if change in ("approval", "lookup", "send"):
+        mark_handoff(app, uid)
+
+    def switch(*args):
+        if change in ("direct", "restart"):
+            mark_handoff(app, uid)
+            host.actor = "successor"
+            return "not_delivered"
+        evidence = host.lookup(*args)
+        if change in ("approval", "send"):
+            host.approval = "new"
+        else:
+            host.denied = "lookup"
+        return evidence
+
+    def authorize(step):
+        grant = host.grant(step)
+        if change == "send" and step.action == "lookup":
+            return replace(grant, approval=None)
+        return grant
+
+    app.delivery_lookup = switch
+    app.handoff_authority = authorize
+    app.dispatcher = DeliveryDispatcher(transport=host)
+    if change == "restart":
+        await app.start()
+        await app.wait_for_idle()
+    else:
+        await app.retry_delivery_target(row["id"], "a")
+    assert not host.sent
+    receipt = app._run_row(row["id"])["delivery_receipts"]["a"]
+    assert receipt["attempt_id"] == original
+    assert receipt["status"] == ("not_delivered" if change == "send" else "unknown")
+    host.denied = None
+    for _ in range(2):
+        restored = host.open()
+        restored.now = lambda: clock.now
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        assert not host.sent and {q[2] for q in host.queries} == {original}
+    await restored.retry_delivery_target(row["id"], "a")
+    assert host.sent == ["a"]

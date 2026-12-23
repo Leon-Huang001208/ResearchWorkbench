@@ -115,7 +115,7 @@ def can_guard(service):
     )
 
 
-def review_send(service, row, channel, receipt, *, starting=False):
+def send_authority(service, row, channel, receipt):
     if not affected(service, row):
         return
     grant = decide(service, row, "send", channel, receipt.get("attempt_id"))
@@ -123,11 +123,20 @@ def review_send(service, row, channel, receipt, *, starting=False):
         raise AutomationError("交接后需复核交付", "delivery_review_required", 409)
     if not can_guard(service):
         raise AutomationError("渠道无法在发送前复核", "delivery_review_required", 409)
+    return grant.actor, grant.approval
+
+
+def review_send(service, row, channel, receipt, *, starting=False, retry=False, pinned=None):
+    authority = send_authority(service, row, channel, receipt)
+    if retry and authority != pinned:
+        raise AutomationError("补发授权已变化", "delivery_review_required", 409)
+    if authority is None:
+        return
     if not starting:
-        if (receipt.get("actor"), receipt.get("approval")) != (grant.actor, grant.approval):
+        if (receipt.get("actor"), receipt.get("approval")) != authority:
             raise AutomationError("交接执行人或审批已变化", "delivery_review_required", 409)
     else:
-        receipt["actor"], receipt["approval"] = grant.actor, grant.approval
+        receipt["actor"], receipt["approval"] = authority
 
 
 def lookup(service, row, channel, attempt):
