@@ -1607,6 +1607,15 @@ test("DataHub routes use inbound MCP policy and unregistered boundaries remain L
     "tests/research_web/test_external_sources.py",
     "tests/research_web/test_mcp_facade_datahub.py",
   ]);
+  const registered = new Map();
+  for (const [rule, names] of Object.entries({
+    "datahub-broker-contracts": ["__init__", "broker", "task_contracts"],
+    "datahub-external-sources": ["providers_alphadesk", "providers_external"],
+    "datahub-phase2-sources": ["providers_public_phase2"],
+    "datahub-desk-sources": ["alphadesk_fallback", "desk_sources", "desk_wiki", "harness_reader", "local_finance"],
+  })) {
+    for (const name of names) registered.set(`app/research_web/datahub/${name}.py`, rule);
+  }
   const currentDataHubPythonFiles = fs.readdirSync(
     path.join(repositoryRoot, "app/research_web/datahub"),
     {withFileTypes: true},
@@ -1617,6 +1626,7 @@ test("DataHub routes use inbound MCP policy and unregistered boundaries remain L
   )).map(entry => `app/research_web/datahub/${entry.name}`).sort();
   const fallbackPaths = [...new Set([
     ...currentDataHubPythonFiles,
+    ...registered.keys(),
     ...inboundPaths,
     "app/research_web/datahub/future_provider.py",
     "tests/research_web/test_datahub_wind.py",
@@ -1630,6 +1640,16 @@ test("DataHub routes use inbound MCP policy and unregistered boundaries remain L
     const plan = success(run(repositoryRoot, [changedFile]));
     assert.equal(plan.risk, "full-delivery", changedFile);
     assert.equal(plan.requiredLevel, "L4", changedFile);
+    if (registered.has(changedFile)) {
+      const rule = registered.get(changedFile);
+      assert.deepEqual(plan.changeSummary.ruleIds, [rule], changedFile);
+      assert.deepEqual(plan.uncoveredRisks, [], changedFile);
+      const expected = ["documentation-governance", "research-web-verification-full"];
+      if (["datahub-broker-contracts", "datahub-external-sources"].includes(rule)) expected.push("research-web-datahub-core");
+      assert.deepEqual(plan.receiptTemplate.requiredValidationIds.sort(), expected.sort(), changedFile);
+      assert.deepEqual(plan.receiptTemplate.externalGateIds.sort(), ["project-constraints", "research-web-checks"]);
+      continue;
+    }
     if (inboundPaths.has(changedFile)) {
       assert.deepEqual(plan.changeSummary.ruleIds, ["research-web-inbound-mcp"]);
       assert.deepEqual(plan.reasons, [{

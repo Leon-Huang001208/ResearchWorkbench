@@ -674,6 +674,16 @@ node scripts/plan_verification.mjs --project . --base <base-sha> \
 
 此模式自动发现完整 committed/staged/unstaged/untracked changed set；如另传 `--changed-file`，必须与实际完整集合相等。task JSON 不接收秘密；候选未提交的字节不能借已提交候选的 CI PASS 认证，提交后重新绑定。原 changed-files 模式仍支持显式路径与 signal。
 
+**可选的本地 Node 合批入口**。在完成环境准备和构建、提交候选并确认工作树干净后，如果多个本地门运行 `node --test`，可以在仓库根目录执行以下命令。使用能输出逐文件 `test:summary` 的 Node 版本。基线、`--task-context` 与所有 `--signal` 参数必须和本轮规划一致。
+
+```bash
+node scripts/local_node_checks.mjs --base "$BASE"
+```
+
+入口自动读取完整 Git 计划，仅执行显式列出 `tests/javascript/*.test.mjs` 的标准 Node 测试，按完整路径去重。`pending` 的其他本地门、`ci` 和 `realMachine` 分别验收。没有可合批文件时输出 `not applicable`，不产生通过记录。只读规划器、CI 和交付控制器不会自行启动此命令。
+
+保存该次标准输出与错误输出作为证据。仅在进程退出 0、前后 `binding` 与原计划相同且末条 `nodeTests` 为 `passed` 时，按 `gates` 逐项填写原 ID、级别、本次合批耗时和同一证据路径，记录共享耗时，仍须用原回执校验器验收。失败文件会列出所有关联门，其余门保持未验证。零用例、缺少逐文件汇总、跳过、取消或 TODO 都不能由合批入口认证，按原门规则单独复核。失败时保留记录并带 `--signal validation_failure` 重新规划。候选变化后不得复用旧结果。
+
 验收回执固定后，用只读摘要入口同时呈现任务与交付身份：
 
 ```bash
