@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+普通会话查询、读取和冻结复核当前同步状态。停用同步返回 `409 knowledge_sync_disabled`，远端资料库撤权返回 `403 knowledge_library_access_revoked`。已停用的文档不能用旧回执读取或冻结，返回 `409 knowledge_document_not_ready`。
+
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 
 `/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。
