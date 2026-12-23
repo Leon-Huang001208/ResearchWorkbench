@@ -3180,6 +3180,34 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_revisions.py`
+
+Module docstring:
+> Point-in-time selection over already authorized historical input vintages.
+
+Imports:
+- `analytics_history`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `typing`
+
+Classes:
+- `SeriesKey`
+- `Vintage`
+- `PeriodChoice`
+- `HistoricalSeries`
+  - methods: coverage, formal_backtest_eligible
+
+Functions:
+- `_utc`
+- `_valid`
+- `select_vintages`
+  - Keep caller period order and gaps. Never silently fall back across definitions.
+
+
 ## `app/research_web/analytics_scores.py`
 
 Module docstring:
@@ -3678,6 +3706,31 @@ Functions:
   - Read-only PIT empirical diagnosis, 7D resonance backfill, wiki Era slot & specialist routing.
 
 
+## `app/research_web/asset_scope.py`
+
+Module docstring:
+> Account-scoped, evidence-backed asset note references (R29-AssetRef-v1).
+
+Imports:
+- `copy`
+- `core.observability`
+- `datahub.subject_identity`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `AssetRef`
+  - methods: target, check_ref, applies_to
+
+Functions:
+- `resolve_asset_scope`
+  - Use only a server-authorized PIT resolution and product mappings for this security.
+- `_authorized`
+- `promote_asset_note`
+  - Server only. Store and Logic must belong to the authenticated account.
+
+
 ## `app/research_web/asset_workspace.py`
 
 Module docstring:
@@ -4168,7 +4221,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -7585,6 +7638,36 @@ Imports:
 - `service`
 
 
+## `app/research_web/discovery/candidates.py`
+
+Module docstring:
+> Account-local event candidates from server-read Discovery archives.
+
+Imports:
+- `copy`
+- `core.observability`
+- `datetime`
+- `models`
+- `pydantic`
+- `sources`
+- `typing`
+- `uuid`
+
+Classes:
+- `Selection`
+- `Action`
+
+Functions:
+- `reject`
+- `archive`
+- `group`
+- `published`
+- `evaluate`
+- `save`
+- `collect`
+- `act`
+
+
 ## `app/research_web/discovery/fed.py`
 
 Module docstring:
@@ -7827,6 +7910,11 @@ Functions:
 - `track_runs`
 - `enable_track`
 - `disable_track`
+- `list_candidates`
+- `collect_candidate`
+  - 收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
+- `candidate_action`
+  - 处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/discovery/service.py`
@@ -11194,6 +11282,37 @@ Imports:
 - `service`
 
 
+## `app/research_web/logic/adjudication.py`
+
+Module docstring:
+> Server-owned promotion identity, PIT observations and human decisions.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `itertools`
+- `json`
+- `math`
+- `pathlib`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `Review`
+
+Functions:
+- `fingerprint`
+- `deny`
+- `promote`
+- `available`
+- `observation`
+- `condition_state`
+- `version`
+- `transition`
+
+
 ## `app/research_web/logic/attribution_engine.py`
 
 Module docstring:
@@ -11443,6 +11562,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `adjudication`
 - `core.observability`
 - `fastapi`
 - `intake_parser`
@@ -11481,6 +11601,10 @@ Functions:
 - `upsert_cockpit_link`
 - `recompute_attribution`
 - `handoff_report_draft`
+- `check_condition`
+  - 复核主张条件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
+- `review_condition`
+  - 提交主张复核决定需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/logic/service.py`
@@ -11510,7 +11634,7 @@ Imports:
 Classes:
 - `LogicService`
   - Core service for Logic OS mounted on `ResearchService.logic`.
-  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_asset_claim, access_asset_claim, check_condition, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
 
 Functions:
 - `_today_iso`
@@ -11548,7 +11672,7 @@ Imports:
 Classes:
 - `LogicStore`
   - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
 
 Functions:
 - `utc_now_iso`
@@ -14059,7 +14183,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 17 more
+- ... 18 more
 
 Classes:
 - `StrictBody`
@@ -14408,6 +14532,39 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/watchlist_runs.py`
+
+Module docstring:
+> Freeze a team watchlist once per authenticated user's execution.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `pydantic`
+- `shared_watchlists`
+- `tempfile`
+- `typing`
+
+Classes:
+- `RunKey`
+- `WatchlistRuns`
+  - methods: __init__, _pool, run
+
+Functions:
+- `_digest`
+- `_publish`
+- `configure`
+- `_execute`
+- `freeze`
+- `replay`
 
 
 ## `app/research_web/navigation.py`

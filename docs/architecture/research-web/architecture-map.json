@@ -757,7 +757,8 @@
         "app/research_web/scenario_pack_execution.py",
         "app/research_web/scenario_pack_reads.py",
         "app/research_web/scenario_pack_ui.py",
-        "app/research_web/scenario_source_selection.py"
+        "app/research_web/scenario_source_selection.py",
+        "app/research_web/asset_scope.py"
       ],
       "documents": [
         "docs/research-web-ui.md",
@@ -1162,6 +1163,7 @@
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
         "tests/research_web/test_weknora_cli.py",
+        "tests/research_web/test_team_watchlists_and_groups.py",
         "tests/research_web/test_local_store_integration.py"
       ],
       "diagrams": [
@@ -1239,7 +1241,8 @@
         "app/research_web/ui/event-lab.mjs",
         "app/research_web/ui/event-lab-controls.mjs",
         "app/research_web/calendar_insights.py",
-        "app/research_web/calendar_sources.py"
+        "app/research_web/calendar_sources.py",
+        "app/research_web/analytics_revisions.py"
       ],
       "documents": [
         "docs/research-web-event-research.md",
@@ -8518,6 +8521,55 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-watchlists/{pool_id}/runs",
+      "source": "app/research_web/multiuser/watchlist_runs.py",
+      "declaredPath": "/{pool_id}/runs",
+      "prefix": "/api/server/team-watchlists"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}",
+      "source": "app/research_web/multiuser/watchlist_runs.py",
+      "declaredPath": "/{pool_id}/runs/{purpose}/{execution_id}",
+      "prefix": "/api/server/team-watchlists"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/candidates",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/candidates",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/candidates/{event_id}/actions",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates/{event_id}/actions",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/claims/{claim_id}/condition",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/claims/{claim_id}/condition",
+      "prefix": "/api/research/logic"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/claims/{claim_id}/review",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/claims/{claim_id}/review",
+      "prefix": "/api/research/logic"
     },
     {
       "method": "GET",
