@@ -34,11 +34,34 @@ def protect_evidence(reader, *, authorize, generation):
     if not callable(authorize) or not callable(generation):
         raise MarketStoreError("invalid_evidence_policy")
 
+    def policy_epoch():
+        checkpoint()
+        try:
+            value = generation()
+            checkpoint()
+            if type(value) is int and value >= 0:
+                return value
+        except MarketStoreCancelled:
+            raise
+        except Exception:  # noqa: BLE001 - never expose policy details.
+            checkpoint()
+        log.warning("datahub_invalid_policy_epoch")
+        raise MarketStoreError("warehouse_access_denied")
+
+    epoch = policy_epoch()
+
+    def authorize_binding(actor, scope, dataset):
+        # BoundReadiness calls this again after the final store policy callback.
+        try:
+            allowed = reader.authorize(actor, scope, dataset)
+        finally:
+            checkpoint()
+        return allowed is True and policy_epoch() == epoch
+
     def receipts(key, cutoff):
         checkpoint()
         try:
-            epoch = generation()
-            if type(epoch) is not int or epoch < 0:
+            if policy_epoch() != epoch:
                 raise ValueError
             entries = reader.receipts(key, cutoff)
             if not isinstance(entries, tuple):
@@ -78,15 +101,15 @@ def protect_evidence(reader, *, authorize, generation):
                     if allowed is not True:
                         raise ValueError
             checkpoint()
-            current = generation()
-            if type(current) is not int or current != epoch:
+            if policy_epoch() != epoch:
                 raise ValueError
             checkpoint()
             return entries
         except MarketStoreCancelled:
             raise
         except Exception:  # noqa: BLE001 - policy errors may contain sensitive references.
+            checkpoint()
             log.warning("datahub_evidence_access_denied")
             raise MarketStoreError("warehouse_access_denied") from None
 
-    return replace(reader, receipts=receipts)
+    return replace(reader, receipts=receipts, authorize=authorize_binding)

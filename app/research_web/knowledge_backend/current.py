@@ -58,6 +58,7 @@ class CurrentResearch:
         self._session(sid, formal=True)
         if await active_scope(host, sid) != grant[0] or grant_snapshot(host, sid) != grant:
             fail("knowledge_run_not_authorized", 403)
+        self._session(sid, formal=True)
 
     async def _formal_query(self, body, grant, host):
         from .models import Search
@@ -192,7 +193,8 @@ class CurrentResearch:
         if not state.get("enabled"):
             fail("knowledge_sync_disabled", 409)
         if (
-            not self.sync.matches_binding(binding)
+            self.store.binding() != binding
+            or not self.sync.matches_binding(binding)
             or state.get("knowledge_base_id") != kb_id
             or (rows is not None and published(self.sync.current_documents()) != published(rows))
         ):

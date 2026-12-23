@@ -169,6 +169,26 @@ async def test_formal_read_rechecks_approved_original_and_live_library(formal):
 
 
 @pytest.mark.asyncio
+async def test_formal_read_rejects_removed_uploads_at_final_rpc(formal):
+    service, _, host, sid, *_ = formal
+    hit = (await query(formal))["items"][0]["hit_id"]
+    original_rpc, calls = host.client.rpc, 0
+
+    async def revoke(method, payload):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            service.owner_store.session(sid)["source_scope"] = ["web"]
+        return await original_rpc(method, payload)
+
+    host.client.rpc = revoke
+    with pytest.raises(StoreError) as error:
+        await read(formal, hit)
+    assert calls == 2
+    assert error.value.code == "research_source_excluded"
+
+
+@pytest.mark.asyncio
 async def test_formal_read_rejects_real_rebinding_during_final_native_observation(formal):
     service, _, host, sid, scope, *_ = formal
     hit = (await query(formal))["items"][0]["hit_id"]

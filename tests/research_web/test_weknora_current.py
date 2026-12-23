@@ -382,6 +382,7 @@ async def test_freeze_keeps_live_authorization_required_for_pinned_bytes(current
         ("query", "disable"),
         ("read", "disable"),
         ("freeze", "disable"),
+        ("read", "rebind"),
         ("read", "disabled_at_start"),
         ("freeze", "disabled_at_start"),
     ],
@@ -402,7 +403,11 @@ async def test_current_rechecks_grants_before_return_or_commit(current, operatio
         nonlocal checks
         checks += 1
         if checks == (1 if change == "disable_first" else 2):
-            if change == "exclude":
+            if change == "rebind":
+                before = service.store.binding()
+                await service.bind("user-jwt-replacement", "101")
+                assert service.store.binding() != before
+            elif change == "exclude":
                 service.owner_store.session(sid)["source_scope"] = ["web"]
             else:
                 state["enabled"] = False
@@ -417,9 +422,10 @@ async def test_current_rechecks_grants_before_return_or_commit(current, operatio
             await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit))
         else:
             await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit]))
-    assert error.value.code == (
-        "research_source_excluded" if change == "exclude" else "knowledge_sync_disabled"
-    )
+    assert error.value.code == {
+        "exclude": "research_source_excluded",
+        "rebind": "knowledge_current_version_changed",
+    }.get(change, "knowledge_sync_disabled")
     if change in {"disabled_at_start", "disable_first"}:
         assert not any(isinstance(call, tuple) for call in upstream.calls)
     if operation == "query":

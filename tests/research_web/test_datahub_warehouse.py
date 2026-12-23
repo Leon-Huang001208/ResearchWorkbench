@@ -295,6 +295,7 @@ if __name__ == "__main__":
 @dataclass(frozen=True)
 class Reader:
     receipts: object
+    authorize: object
 
 
 @pytest.fixture
@@ -316,7 +317,7 @@ def history():
 
 
 def guard(entries, authorize, generation=lambda: 1):
-    reader = Reader(lambda *_: entries)
+    reader = Reader(lambda *_: entries, lambda *_: True)
     return protect_evidence(reader, authorize=authorize, generation=generation).receipts
 
 
@@ -356,9 +357,25 @@ def test_equal_refs_require_both_roles(history):
 @pytest.mark.parametrize("epochs", [(1, 2), (True, True), (1, True), (-1, -1)])
 def test_invalid_or_changed_generation(history, epochs):
     key, entries = history
-    read = guard(entries, lambda _: True, Mock(side_effect=epochs))
-    with pytest.raises(MarketStoreError):
+    with pytest.raises(MarketStoreError, match="warehouse_access_denied"):
+        read = guard(entries, lambda _: True, Mock(side_effect=epochs))
         read(key, entries[0].recorded_at)
+
+
+def test_final_authorization_cannot_release_revoked_evidence(history):
+    key, entries = history
+    epoch = 1
+    reader = Reader(lambda *_: entries, lambda *_: True)
+    protected = protect_evidence(reader, authorize=lambda _: True, generation=lambda: epoch)
+    args = (key.actor, key.scope_key, key.dataset_key)
+    assert protected.authorize(*args) is True
+    assert protected.receipts(key, entries[0].recorded_at) is entries
+    epoch += 1
+    assert protected.authorize(*args) is False
+    with pytest.raises(MarketStoreError, match="warehouse_access_denied"):
+        protected.receipts(key, entries[0].recorded_at)
+    rebound = protect_evidence(reader, authorize=lambda _: True, generation=lambda: epoch)
+    assert rebound.authorize(*args) is True
 
 
 @pytest.mark.parametrize("result", [1, None, RuntimeError("sensitive")])
@@ -378,13 +395,15 @@ def test_wrong_version_before_authorization(history):
     policy.assert_not_called()
 
 
-@pytest.mark.parametrize("granted", [True, False])
+@pytest.mark.parametrize("granted", [True, False, None])
 def test_cancel_between_roles(history, granted):
     key, entries = history
     ctx = OperationContext()
 
     def allow(_):
         ctx.cancel()
+        if granted is None:
+            raise RuntimeError("policy unavailable")
         return granted
 
     policy = Mock(side_effect=allow)
