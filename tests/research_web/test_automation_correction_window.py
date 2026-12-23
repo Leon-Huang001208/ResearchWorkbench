@@ -339,3 +339,61 @@ def test_offline_owner_does_not_repeat_after_timeout(host):
         owner()
     assert sent == [("client", B.version_sha256)]
     assert host.queries == [("run", "mail", "orig")] * 3
+
+
+def test_report_resolver_rechecks_live_evidence_before_send(host):
+    from dataclasses import replace
+
+    from app.research_web.report_workflows import correction_scope as scope
+
+    original = scope.Report(**REPORT.model_dump())
+    old = scope.Source("data", "margin", "v1")
+    other = scope.Source("data", "margin", "v2")
+    leaf = scope.Citation("ref", other, ())
+    clean = scope.CorrectionEvidence(original, "current", "c1", old, (leaf,), "clean", True, True)
+    snapshots = {"c1": clean}
+    calls = []
+
+    def load(actor, report, key):
+        calls.append((actor, report, key))
+        return snapshots.get(key)
+
+    resolver = scope.CorrectionResolver("current", load)
+
+    def resolve(report, key):
+        result = resolver.resolve(scope.Report(**report.model_dump()), key)
+        if result.result == "unknown":
+            return None
+        fields = vars(result).copy()
+        binding = fields.pop("report")
+        return Impact(**vars(binding), **fields)
+
+    host.window.resolve = resolve
+    host.observe()
+    assert host.check()["action"] == "eligible"
+    assert calls == [("current", original, "c1")]
+    host.run["delivery_receipts"]["mail"] = {"status": "sending", "attempt_id": "a"}
+    for snapshot in (
+        replace(clean, citations=(replace(leaf, source=old),)),
+        replace(clean, citations=(replace(leaf, upstream=(old,)),)),
+        replace(clean, citations=(replace(leaf, upstream=None),)),
+        replace(clean, citations=()),
+        replace(clean, authorized=False),
+        replace(clean, report=replace(original, approval_digest="d" * 64)),
+        replace(clean, corrected=replace(old, source_version="v0")),
+    ):
+        snapshots["c1"] = replace(snapshot, evidence_id=f"changed-{len(calls)}")
+        assert host.check(active_attempt="a")["action"] == "hold"
+    snapshots["c1"] = clean
+    host.observe("c2")
+    assert host.check(active_attempt="a")["action"] == "hold"
+    snapshots["c2"] = replace(clean, correction_id="c2", disputed=True, evidence_id="second")
+    assert host.check(active_attempt="a")["action"] == "hold"
+    host.review = True
+    host.window.sign(REPORT, "c2", "second", "current", "Verified the original period")
+    host.restart()
+    host.window.resolve = resolve
+    assert host.check(active_attempt="a")["action"] == "content_clear"
+    snapshots["c2"] = replace(snapshots["c2"], authorized=False)
+    assert host.check(active_attempt="a")["action"] == "hold"
+    assert not host.queries
