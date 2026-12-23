@@ -2042,9 +2042,11 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.match(container.querySelector('.fg-reference-host').textContent,/日线证据/);
     const host=container.querySelector('.fg-reference-host');
     assert.match(host.textContent,/来源时间 2026-01-01/);
-    await clickText(host,'工作笔记');
+    assert.doesNotMatch(host.textContent,/工作笔记/);
+    await paintStudy(detail,{...context,terminalTabs:['references','workNotes'],selectedTab:'workNotes'},true);
     assert.match(host.textContent,/todo\.md/);
-    await clickText(container.querySelector('.fg-space-nav'),'来源');
+    assert.equal(container.querySelector('.fg-current-panel').textContent,'工作笔记');
+    await paintStudy(detail,context,true);
     assert.match(host.textContent,/日线证据/);
     assert.match(container.querySelector('.fg-add-menu').textContent,/外部委托/);
     assert.doesNotMatch(container.querySelector('.fg-feed').textContent,/外部委托/);
@@ -2055,8 +2057,8 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     const addPanel=container.querySelector('.fg-panel-switch').querySelector('button');
     assert.equal(addPanel.getAttribute('aria-label'),'打开面板');
     assert.deepEqual(Array.from(container.querySelector('.fg-open-panels').querySelectorAll('[data-context-tab]'),b=>b.textContent),['来源','活动']);
-    assert.equal(container.querySelector('.context-header').querySelectorAll('svg').length,3);
-    assert.equal(container.querySelector('.fg-panel-picker').querySelector('svg'),null);
+    assert.equal(container.querySelector('.fg-open-panels').querySelectorAll('svg').length,4);
+    assert.equal(container.querySelector('.fg-panel-picker').querySelectorAll('svg').length,2);
     assert.equal(container.querySelector('.fg-space-bottom'),null);
     addPanel.click();
     await new Promise(r=>setTimeout(r,45));
@@ -2075,6 +2077,13 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     await new Promise(r=>setTimeout(r,45));
     assert.equal(strip.querySelectorAll('[data-context-tab]').length,1);
     assert.equal(strip.querySelector('.fg-current-panel').textContent,'活动');
+    assert.equal(strip.querySelector('[data-close-panel]').getAttribute('data-toggle-context'),'empty');
+    for (const open of [false,true]) {
+      await paintStudy(detail,{...context,showLauncher:true,terminalTabs:['references','activity']},open);
+      assert.equal(strip.querySelectorAll('[data-context-tab]').length,0);
+      assert.match(container.querySelector('.fg-panel-launcher').textContent,/打开面板.*来源.*活动/s);
+      assert.equal(container.querySelector('.fg-reference-host'),null);
+    }
     await paintStudy({...detail,status:'failed',datasets:[],qa_events:[],research_quality:{status:'missing',issues:['report_missing']},error:'模型服务返回 HTTP 403，本轮未成稿。'},context);
     assert.doesNotMatch(container.querySelector('.fg-reference-host').textContent,/工作笔记/);
     assert.match(container.querySelector('.fg-run-error').textContent,/HTTP 403.*模型权限/);
@@ -2090,4 +2099,28 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     else globalThis.matchMedia=originalMatch;
     env.cleanup();
   }
+});
+
+test('FinGPT research panes expose failures before disclosure and preserve protected file actions', async () => {
+  const { contextPanelModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const detail = {
+    qa_events: [{ event: 'update', data: { id: 'work_note' } }],
+    id: 'session', fingpt_terminal: {}, research_quality: { status: 'invalid' },
+    datasets: [{ name: '历史快照', status: 'partial', row_count: 0 }],
+    files: [{ name: 'report.md', kind: 'outputs', url: '/api/research/sessions/a/files/b/download' }],
+    research_sources: [{ title: '示例', id: 'dataset:<ref>', state: 'failed' }],
+    activities: [{ title: '检索', status: 'failed', error: '超时' }],
+  };
+  const pane = selectedTab => contextPanelModel({ detail, selectedTab }).panelHtml;
+  assert.equal(contextPanelModel({terminalEntry:true, selectedTab:null}).showLauncher, true);
+  assert.equal(contextPanelModel({terminalEntry:true, selectedTab:'references'}).showLauncher, false);
+  assert.equal(contextPanelModel({detail, selectedTab:null}).showLauncher, true);
+  assert.equal(contextPanelModel({detail, selectedTab:'workNotes'}).selectedTab, 'workNotes');
+  assert.match(pane('datasets'), /资料不完整.*role="alert".*<summary>0 条记录 · 详情与下载/);
+  assert.match(pane('evidence'), /获取失败[\s\S]*<summary>资料标识<\/summary><code>dataset:&lt;ref&gt;/);
+  assert.match(pane('activity'), /<details open>.*超时/);
+  assert.match(pane('files'), /新建文档.*暂不可导出/);
+  assert.doesNotMatch(pane('files'), /href=/);
+  delete detail.fingpt_terminal;
+  assert.doesNotMatch(pane('datasets'), /fg-disclosure/);
 });

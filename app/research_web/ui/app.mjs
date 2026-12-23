@@ -1625,6 +1625,7 @@ function contextPanelOptions() {
   return {
     detail: state.detail,
     selectedTab: contextTab,
+    terminalEntry: state.route.terminal,
     onTabFallback: tab => { contextTab = tab; },
     researchStage,
     mobileOpen: contextOpen,
@@ -2910,7 +2911,7 @@ async function showRoute() {
   if (!requestedMarket) mcpController.invalidateRequests();
   composerMenu = closedComposerMenu();
   clearTimeout(reportRefreshTimer);
-  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = 'activity'; researchStage = null; slashOpen = false; slashIndex = 0; tabbitOpen = false; tabbitLoading = false; tabbitIndex = 0; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); answerFeedback.clear(); copiedTransient = '';
+  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = requestedRoute.terminal ? (requestedRoute.sessionId ? 'references' : null) : 'activity'; researchStage = null; slashOpen = false; slashIndex = 0; tabbitOpen = false; tabbitLoading = false; tabbitIndex = 0; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); answerFeedback.clear(); copiedTransient = '';
   sidebarCollapsed = isNativeFinGPTEntry(requestedRoute) ? true : ['claw','fingpt'].includes(requestedRoute.page) ? conversationNavigation.state(requestedRoute.page).view.collapsed : modulePreferences.get(moduleKey(requestedRoute));
   sessionActions.cancelProjectMenuTimers();
   let previousSkillsView = capabilityState.view;
@@ -4405,12 +4406,10 @@ root.addEventListener('click', async (event) => {
   }
   if ('toggleContext' in data) {
     const narrow = isMobileViewport();
-    const fromInsideContext = Boolean(event.target?.closest?.('.context-panel'));
+    if (data.toggleContext === 'empty') contextTab = null;
+    const inside = button.closest('.context-panel');
     const nextOpen = narrow ? !contextOpen : contextCollapsed;
-    if (!fromInsideContext && nextOpen) {
-      if (state.route.page === 'fingpt' && state.detail?.fingpt_terminal) contextTab = 'references';
-      lastContextTrigger = event.target?.closest?.('[data-toggle-context]') || document.activeElement;
-    }
+    if (!inside && nextOpen) lastContextTrigger = button;
     if (narrow) contextOpen = !contextOpen;
     else contextCollapsed = !contextCollapsed;
     sidebarOpen = false;
@@ -4421,7 +4420,7 @@ root.addEventListener('click', async (event) => {
       } else {
         focusContextControl(document, lastContextTrigger);
       }
-    } else if (fromInsideContext && contextCollapsed) {
+    } else if (inside && contextCollapsed) {
       focusContextControl(document, lastContextTrigger);
     }
   }

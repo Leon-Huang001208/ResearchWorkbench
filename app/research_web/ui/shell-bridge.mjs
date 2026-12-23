@@ -410,6 +410,7 @@ export function sidebarModel({
 
 export function contextPanelModel({
   detail,
+  terminalEntry = false,
   selectedTab = 'activity',
   onTabFallback,
   mobileOpen = false,
@@ -418,7 +419,10 @@ export function contextPanelModel({
   workflow = null,
   researchStage = null,
 } = {}) {
-  if (!detail) return null;
+  if (!detail) return terminalEntry ? {
+    mobileOpen: Boolean(mobileOpen), badgeLabel: 'FINGPT', terminalTabs: ['references'],
+    selectedTab: 'references', panelHtml: '', showLauncher: selectedTab === null,
+  } : null;
   const delivery = detail.delivery;
   const skipDelivery = detail.fingpt_terminal && (delivery?.status === 'not_required' ||
     (delivery?.status === 'verification_failed' && detail.status === 'failed')) &&
@@ -429,8 +433,12 @@ export function contextPanelModel({
     reportIssues.some(issue => issue !== 'report_missing') || detail.research_quality?.status === 'invalid';
   const hasActivity = detail.activities?.length || detail.subagents?.length || workflow || detail.capability ||
     (delivery && !skipDelivery);
+  const hasWorkNotes = detail.fingpt_terminal && asArray(detail.qa_events).some(event =>
+    event?.event === 'update' && (['work_note', 'sub_question_done'].includes(event.data?.id) ||
+      (['plans', 'sub_question_list'].includes(event.data?.id) && asArray(event.data.content).length)));
   const terminalTabs = detail.fingpt_terminal ? [
     'references',
+    ...(hasWorkNotes ? ['workNotes'] : []),
     ...(hasActivity ? ['activity'] : []),
     ...(['available','invalid'].includes(detail.research_plan?.status) || detail.plan || detail.plan_error ? ['plan'] : []),
     ...(detail.research_sources?.length ? ['evidence'] : []),
@@ -439,23 +447,26 @@ export function contextPanelModel({
     ...(detail.datasets?.length ? ['datasets'] : []),
     ...(detail.files?.length || delivery?.required_formats?.length || delivery?.files?.length ? ['files'] : []),
   ] : undefined;
+  const showLauncher = Boolean(terminalTabs && selectedTab === null);
+  if (showLauncher) selectedTab = 'references';
   if (terminalTabs && !terminalTabs.includes(selectedTab)) {
     selectedTab = 'references';
     onTabFallback?.(selectedTab);
   }
-  const panelHtml = selectedTab === 'references' ? '' : ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
+  const panelHtml = ['references', 'workNotes'].includes(selectedTab) ? '' : ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
     ? renderResearchPanel(detail, selectedTab, researchStage)
     : selectedTab === 'datasets'
-      ? renderDatasets(detail?.id, detail?.datasets) ||
+      ? renderDatasets(detail?.id, detail?.datasets, { compact: Boolean(terminalTabs) }) ||
         '<p class="muted small context-empty">本会话暂无研究资料。</p>'
       : selectedTab === 'files'
-        ? `<section class="context-section"><div class="section-heading"><h3>文件</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
+        ? `<section class="context-section"><div class="section-heading"><h3>${terminalTabs ? `会话文件 <span class="count">${detail.files?.length || 0}</span>` : '文件'}</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { compact: Boolean(terminalTabs), blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
         : `${renderLockedWorkflowSummary(detail)}${skipDelivery ? '' : renderDelivery(delivery)}${renderWorkflowPlan(workflow || detail.capability)}${renderActivities(detail)}`;
   const badgeLabel = SESSION_BADGE_LABELS[researchSessionPage(detail)] || 'FINGPT';
   return {
     mobileOpen: Boolean(mobileOpen),
     badgeLabel,
     terminalTabs,
+    ...(showLauncher ? { showLauncher } : {}),
     selectedTab,
     panelHtml,
   };

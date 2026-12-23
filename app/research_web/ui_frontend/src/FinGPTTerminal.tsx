@@ -118,7 +118,7 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
   }
   const label=item.provider==='ext_alphadesk'?'AlphaDesk':item.provider;
   return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused}>
-    <span className="fg-source-id" aria-label={'S'+n}>{n}</span>
+    <span className="fg-source-id" aria-label={'S'+n}>S{n}</span>
     <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
       <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}</a> : item.title || item.id}</strong>
 
@@ -335,8 +335,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [prefill,setPrefill]=useState('');
   const [draft,setDraft]=useState(p.draft);
   const [panel,setPanel]=useState('');
-  const localDesk=useState('refs');
-  const [workspace,setWorkspace]=p.deskView ?? localDesk;
+  const [localDesk,setWorkspace]=useState('refs');
+  const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
   const [hideDesk,setHideDesk]=useState(false);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
@@ -785,16 +785,16 @@ export function FinGPTTerminal(p:FormProps) {
       <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
     </div>}
     {(hasWorkNotes || sharedDesk) && <div className="fg-row fg-ref-tools">
-      <span>{workspace==='refs'?`来源 ${refs.length}`:`工作笔记 ${visibleNotes}`}</span>
-      {hasWorkNotes && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
+      <span>{workspace==='refs'?'引用来源':'工作笔记'} <span className="count">{workspace==='refs'?refs.length:visibleNotes}</span></span>
+      {!sharedDesk && hasWorkNotes && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
         {workspace==='refs'?'工作笔记':'返回来源'}
       </Button>}
     </div>}
     <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
-      {workspace==='refs' || !hasWorkNotes?<>
+      {workspace==='refs' || (!sharedDesk && !hasWorkNotes)?<>
         {refs.length===0 && !fileItems.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
         {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
-          <div className="fg-query"><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
+          <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
           <ol className="fg-sources">{group.items.map(item=>{
             const n=sourceNumber(item,refs.indexOf(item));
             return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
@@ -802,6 +802,7 @@ export function FinGPTTerminal(p:FormProps) {
         </div>)}
         {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download>{f.name}</a>)}</details>}
       </>:<>
+        {!hasWorkNotes && <p className="fg-empty">本轮暂无工作笔记</p>}
         {tasks.map((item,i)=>{
           const id=item.subId || String(i+1);
           const files=deskSteps.filter(s=>s.kind==='file' && s.subId===id && /^新建 /.test(s.title));
@@ -877,7 +878,7 @@ export function FinGPTTerminal(p:FormProps) {
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           run={run}/>}
-        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">
             {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}

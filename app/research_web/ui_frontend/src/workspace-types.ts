@@ -215,7 +215,7 @@ export interface FinGPTWorkspaceProps {
   sessionModel?: string;
   researchSpaceOpen?: boolean;
   historyDrawer?: [boolean, (open: boolean) => void];
-  deskView?: [string, (view: string) => void];
+  workNotesOpen?: boolean;
   referenceHost?: HTMLDivElement | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;

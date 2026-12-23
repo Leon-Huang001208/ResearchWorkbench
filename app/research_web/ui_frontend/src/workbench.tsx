@@ -320,7 +320,6 @@ function Workbench({
 
   const topbarProps = normalizeTopbar(topbar);
   const sidebarProps = normalizeSidebar(sidebar);
-  const deskView = useState('refs');
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const historyDrawer = useState(false);
   const [historyMobile, setHistoryMobile] = useState(false);
@@ -341,12 +340,12 @@ function Workbench({
   const researchHistory = Boolean(sharedDesk && !settings);
   const contextProps: ContextPanelProps | null = normalizeContext(context) ?? (researchHistory ? {
     mobileOpen: historyMobile && !!topbarProps.contextOpen, badgeLabel: 'FINGPT',
-    terminalTabs: ['references'], selectedTab: 'references', panelHtml: '',
+    terminalTabs: ['references'], selectedTab: 'references', panelHtml: '', showLauncher: !fingpt?.sessionId,
   } : null);
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} deskView={sharedDesk ? deskView : undefined} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -500,8 +499,7 @@ function Workbench({
         {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
         {contextProps ? <ContextPanel {...contextProps} spaceOpen={!!topbarProps.contextOpen}
           study={researchHistory && fingpt ? fingpt : undefined}
-          showingNotes={deskView[0] === 'notes'}
-          onShowSources={() => deskView[1]('refs')} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
+          referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button
