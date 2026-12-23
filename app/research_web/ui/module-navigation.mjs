@@ -54,6 +54,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     const base = [
       ['discovery', '实时资讯', '#/intel/discovery'],
       ['search', '研究洞察', '#/intel/search'],
+      ['chain', '产业图谱', '#/intel/chain'],
       ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
     ];
     if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {

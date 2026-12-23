@@ -10790,3 +10790,37 @@
   border-inline-end: 1px solid var(--line);
   padding-inline-start: 0;
 }
+
+.rwb-chain-body,
+.rwb-chain-groups {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.rwb-chain-groups {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+}
+.rwb-chain-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.rwb-chain-row > strong { font-size: var(--text-lg); }
+.rwb-chain-row > input { max-width: 100%; width: 15rem; }
+.rwb-chain-row + .rwb-chain-row { margin-top: var(--space-1); }
+#app .app-shell #main .rwb-chain .rwb-chain-company { width: 100%; justify-content: space-between; }
+.rwb-chain-company span { font-family: var(--font-num); }
+
+.rwb-chain-body { padding: var(--space-4); }
+.rwb-chain .rwb-button[aria-pressed='true'] {
+  color: var(--color-info);
+  background: var(--color-info-bg);
+}
+@media (max-width: 65.625rem) {
+  .rwb-single-sidebar-shell.has-secondary .rwb-chain {
+    margin-inline-start: 3.75rem;
+  }
+}

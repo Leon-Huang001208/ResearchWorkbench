@@ -3026,7 +3026,7 @@ async function showRoute() {
     else if (route.intelTab === 'hot') await hotController.activate(route);
     else if (route.intelTab === 'signals') await dossierController.activate(route);
 
-    else if (route.intelTab !== 'search') await intelController.activate(route.intelTab);
+    else if (!['search', 'chain'].includes(route.intelTab)) await intelController.activate(route.intelTab);
   }
   if (ticket === pageGeneration && pendingMCPMarketTabFocus) {
     const expected = pendingMCPMarketTabFocus;

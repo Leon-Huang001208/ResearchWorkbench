@@ -15,6 +15,7 @@ import {
   notifyToast,
   type Tone,
 } from './components';
+import { IndustryChain } from './IndustryChain';
 import { ShellIcon } from './icons';
 import { DataTable, SafeMarkdown, sanitizeHref, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type {
@@ -15202,6 +15203,7 @@ export function IntelWorkspace(props: IntelWorkspaceProps) {
         </div>
       ) : null}
 
+      {props.view === 'chain' ? <IndustryChain hash={props.routeHash} onError={props.onChainError} assetHref={props.chainAssetHref} /> : null}
       {props.view === 'intel' ? <IntelFeedView props={props} /> : null}
       {props.view === 'discovery' ? <DiscoveryWorkspaceView props={props} /> : null}
       {props.view === 'hot' ? <HotWorkspaceView props={props} /> : null}

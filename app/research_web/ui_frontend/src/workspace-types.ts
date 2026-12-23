@@ -1498,6 +1498,7 @@ export interface EventLabSectionProps {
 
 export type IntelWorkspaceView =
   | 'intel'
+  | 'chain'
   | 'discovery'
   | 'hot'
   | 'dossiers'
@@ -1948,6 +1949,8 @@ export interface DossierDetailModel extends DossierSummaryItem {
 
 export interface IntelWorkspaceProps {
   view: IntelWorkspaceView;
+  onChainError?: (event: string) => void;
+  chainAssetHref?: (code: string) => string;
   routeHash?: string;
   title: string;
   subtitle?: string;
