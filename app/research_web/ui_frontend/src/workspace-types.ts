@@ -203,6 +203,7 @@ export interface FinGPTRecipeCard {
 }
 
 export interface FinGPTWorkspaceProps {
+  terminal?: import('./FinGPTTerminal').TerminalModel;
   page: 'fingpt' | 'qa' | 'specialist' | 'claw';
   accountNamespace: string;
   routeHash?: string;
@@ -212,6 +213,10 @@ export interface FinGPTWorkspaceProps {
   sessionId?: string;
   sessionTitle?: string;
   sessionModel?: string;
+  researchSpaceOpen?: boolean;
+  historyDrawer?: [boolean, (open: boolean) => void];
+  workNotesOpen?: boolean;
+  referenceHost?: HTMLDivElement | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;
   upgradeDisabled?: boolean;
@@ -225,7 +230,7 @@ export interface FinGPTWorkspaceProps {
   draft: string;
   composerKey?: string;
   model: string;
-  modelOptions: WorkspaceOption[];
+  modelOptions: (WorkspaceOption & { group?: string })[];
   researchDepth: string;
   researchDepthOptions: WorkspaceOption[];
   researchAsOf: string;

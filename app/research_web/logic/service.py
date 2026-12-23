@@ -13,6 +13,7 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from ..store import StoreError
+from . import adjudication
 from .attribution_engine import (
     enrich_cockpit_journal_entries,
     recompute_beta_alpha_attribution,
@@ -779,6 +780,13 @@ class LogicService:
         layer1 = self.pit.get_layer1_forensic(entity["symbol"])
         claims = self.store.list_claims(target_kind="entity", target_id=entity["id"])
 
+        if body.auto_update_entity:
+            for claim in claims:
+                if claim["verify_metric"] == adjudication.RULE and claim["status"] != "dismissed":
+                    self.store.update_claim(
+                        claim["id"], {}, observed=adjudication.observation(layer1)
+                    )
+
         # Combine entity's existing claims + user extra_text + explicit hard_clauses for Layer-2 scan
         corpus_parts = [body.extra_text, "\n".join(body.hard_clauses)]
         for c in claims:
@@ -892,6 +900,7 @@ class LogicService:
                     "forensic_layer2": l2_checklist,
                     "beta_alpha_rule": rule,
                 },
+                ordinary_scan=True,
             )
 
         log.info(
@@ -914,6 +923,50 @@ class LogicService:
         }
 
     # ---------- Claims ----------
+
+    def create_asset_claim(
+        self, body: ClaimCreate, *, asset_scope, space_id, authorize, account_root=None
+    ):
+        return adjudication.promote(
+            self.store, body, asset_scope, space_id, authorize, account_root=account_root
+        )
+
+    def access_asset_claim(
+        self,
+        claim_id,
+        original: ClaimCreate,
+        *,
+        asset_scope,
+        space_id,
+        authorize,
+        account_root=None,
+        patch: ClaimPatch | None = None,
+    ):
+        """Server only. Caller reloads the note and resolves current authorized evidence."""
+        if not claim_id:
+            adjudication.deny()
+        return adjudication.promote(
+            self.store,
+            original,
+            asset_scope,
+            space_id,
+            authorize,
+            account_root=account_root,
+            existing_id=claim_id,
+            patch=patch,
+        )
+
+    def check_condition(self, claim_id):
+        with self.store.read_conn() as conn:
+            row = conn.execute(
+                "SELECT target_id FROM ordinary_claims WHERE id=? AND target_kind='entity'",
+                (claim_id,),
+            ).fetchone()
+        entity = self.store.get_entity(row["target_id"]) if row else None
+        if not entity:
+            raise StoreError("未找到标的主张", "logic_claim_not_found", 404)
+        layer = self.pit.get_layer1_forensic(entity["symbol"])
+        return self.store.update_claim(claim_id, {}, observed=adjudication.observation(layer))
 
     def create_claim(self, body: ClaimCreate) -> dict[str, Any]:
         self.ensure_bootstrapped()

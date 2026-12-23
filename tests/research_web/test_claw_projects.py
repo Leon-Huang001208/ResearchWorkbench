@@ -326,3 +326,45 @@ def test_handoff_rechecks_reference_chain(projects, manual):
     assert tasks.rows[key]["status"] == "waiting"
     path.write_bytes(b"approved")
     assert len(claim()["files"]) == 1
+
+
+@pytest.mark.parametrize("operation", ["create", "accepted", "rejected"])
+def test_task_response_rechecks_session_after_deletion(projects, operation):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, Review, TaskDraft
+
+    store = projects.store
+    tasks = ProjectTasks(projects.research)
+    key, grant, receipt = (str(uuid4()) for _ in range(3))
+    sid = store.create("claw", "合成委托")["id"]
+    draft = TaskDraft(
+        request_id=key,
+        session_id=sid,
+        project_id="default",
+        goal="核对",
+        as_of="今天",
+        deliverable="摘要",
+        grant_id=grant,
+    )
+    tasks.create(draft)
+    tasks.claim(key, grant)
+    tasks.submit(key, grant, receipt, "合成成果")
+    review = Review(
+        submission_id=receipt, decision="rejected" if operation == "rejected" else "accepted"
+    )
+    tasks.review(key, review)
+
+    def request():
+        if operation == "create":
+            return tasks.create(draft)
+        return tasks.review(key, review)
+
+    before = tasks.rows[key]
+    store.soft_delete(sid)
+    with pytest.raises(StoreError) as exc:
+        request()
+    assert exc.value.code == "session_deleted"
+    assert tasks.rows[key] == before
+    store.restore(sid)
+    assert request() == before

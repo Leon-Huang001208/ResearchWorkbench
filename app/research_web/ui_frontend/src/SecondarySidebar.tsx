@@ -690,7 +690,7 @@ function ConversationSecondarySidebar(props: ConversationSidebarProps) {
         <section className="nav-section" aria-label="最近">
           <div className="nav-section-heading">
             {renderSectionToggle('recent', '最近')}
-            <a href={`#/history?mode=${props.page}`}>查看全部</a>
+            {props.page === 'claw' && <a href="#/history?mode=claw">查看全部</a>}
           </div>
           <div
             id={`nav-section-${props.page}-recent`}

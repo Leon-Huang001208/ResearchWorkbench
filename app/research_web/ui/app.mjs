@@ -2,6 +2,7 @@ import { trapTabFocus } from './focus-trap.mjs';
 import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './connection-workspace.mjs';
 import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
+import { terminalModel } from './fingpt-terminal.mjs';
 import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
@@ -212,7 +213,7 @@ function buildTopbarModel() {
     skills: searchableCapabilityList(),
     searchOpen,
     nativeSearch: state.route.page === 'claw' ? nativeSessionSearch.state : null,
-    contextOpen: window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed,
+    contextOpen: isContextOpen(),
     nativeFinGPTEntry: isNativeFinGPTEntry(state.route),
   });
 }
@@ -328,7 +329,9 @@ let deliveryChannelsSettingsState = { items: [], loading: false, saving: false, 
 let deliveryChannelsRequestGeneration = 0;
 let chartPreferencesState = { data: null, loading: false, saving: false, error: '' };
 let chartPreferencesRequestGeneration = 0;
-const isMobileViewport = () => Boolean(globalThis.window?.matchMedia?.('(max-width: 1050px)')?.matches);
+const mobileViewport = window.matchMedia('(max-width: 65.625rem)');
+const isMobileViewport = () => mobileViewport.matches;
+const isContextOpen = () => isMobileViewport() ? contextOpen : !contextCollapsed;
 const executionEvidenceExpiry = createExecutionEvidenceExpiry({ getSources: () => catalog.connections.sources, isActive: () => Boolean(root.querySelector('[data-connection-workbench]')), onExpire: () => render() });
 let frameworkState = { status: 'idle', catalog: null, data: null, slug: '', error: '' };
 let frameworkBot = { open: false, mode: 'explain', sessionId: '', detail: null, draft: '', busy: false, error: '', errorCode: '' };
@@ -360,8 +363,17 @@ function armReportRefresh(ticket) {
 const conversationScrollPositions = new Map();
 let pendingMCPMarketTabFocus = '';
 const questionDrafts = new Map();
-const controller = createController({ api, onNavigate: (hash) => { history.pushState(null, '', hash); } });
+const previewSuffix = document.title.match(/ \[DEV :\d+\]$/)?.[0] || '';
+const controller = createController({
+  api,
+  onNavigate: hash => history.pushState(null, '', hash),
+  onExpiredTerminal: () => {
+    history.replaceState(null, '', '#/fingpt?view=ask');
+    void loadCatalog(['sessions']);
+  },
+});
 const state = controller.state;
+const bootRoute = state.route;
 let sidebarControlFocused = false;
 window.addEventListener('focusin', event => {
   sidebarControlFocused = Boolean(event.target?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]'));
@@ -369,7 +381,7 @@ window.addEventListener('focusin', event => {
 window.addEventListener('focusout', event => {
   if (event.target?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]') && event.target.getClientRects().length) sidebarControlFocused = false;
 });
-window.matchMedia('(max-width: 1050px)').addEventListener?.('change', event => {
+mobileViewport.addEventListener?.('change', event => {
   const sidebarFocused = document.activeElement?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]') || (sidebarControlFocused && document.activeElement === document.body);
   sidebarOpen = false; contextOpen = false;
   safeLog('research_navigation_viewport_changed');
@@ -869,7 +881,7 @@ const clawActions = createClawActions({
   openWorkspacePreview: fileId => {
     selectedPreview = fileId;
     contextTab = 'files';
-    contextOpen = window.matchMedia('(max-width: 1050px)').matches;
+    contextOpen = isMobileViewport();
     contextCollapsed = false;
     sidebarOpen = false;
   },
@@ -971,7 +983,7 @@ function closeConnectionDrawer(workbench, { restoreFocus = true } = {}) {
   return true;
 }
 
-const sendBlockReason = () => qaSendBlockReason({ dossierDraftOpening, state, catalog });
+const sendBlockReason = engine => qaSendBlockReason({ dossierDraftOpening, state, catalog, engine });
 const retryBlockReason = () => qaRetryBlockReason({ dossierDraftOpening, state, catalog });
 
 function composer() {
@@ -1362,7 +1374,7 @@ function buildSettingsModel() {
     runtimeRefreshError: runtimeRefreshState.error,
     runtimeRefreshErrorCode: runtimeRefreshState.errorCode,
     runtimeRefreshErrorStatus: runtimeRefreshState.errorStatus,
-    onRefreshRuntime: () => void refreshRuntimeDiagnostics(),
+    onRefreshRuntime: () => { void refreshRuntimeDiagnostics(); void loadCatalog(['modelProfiles']); },
     tabbit: catalog.tabbit,
     tabbitError: catalog.errors?.tabbit || '',
     tabbitErrorCode: catalog.errorDetails?.tabbit?.code || '',
@@ -1550,6 +1562,7 @@ function capabilityPage() {
 }
 
 function buildSidebarModel() {
+  if (state.route.page === 'fingpt' && (state.route.terminal || state.detail?.fingpt_terminal)) return { mode:'hidden' };
   const specialist = state.route.page === 'specialist';
   const qaSessions = ['qa', 'specialist'].includes(state.route.page)
     ? catalog.sessions.filter(specialist ? isSpecialistSession : isQASession)
@@ -1591,9 +1604,13 @@ function sidebar() {
   return renderSidebar({ page: state.route.page, clawView: state.route.clawView, sessionId: state.route.sessionId, sessions: catalog.sessions, workspaces: catalog.workspaces, selectedWorkspace, collapsed: sidebarCollapsed, mobileOpen: sidebarOpen, detail: state.detail, clawSidebarView, projects: clawActions.workspace.projects, navigation: conversationNavigation.state(state.route.page), openMenuId: sessionActions.sessionMenu?.id });
 }
 
+function focusSearchTrigger() {
+  document.querySelector(isMobileViewport() ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+}
+
 function closeGlobalSearch() {
   searchOpen = false; globalSearch = ''; nativeSessionSearch.close(); render();
-  document.querySelector(window.matchMedia('(max-width: 1050px)').matches ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+  focusSearchTrigger();
 }
 
 function closeProjectEditor() {
@@ -1608,6 +1625,8 @@ function contextPanelOptions() {
   return {
     detail: state.detail,
     selectedTab: contextTab,
+    terminalEntry: state.route.terminal,
+    onTabFallback: tab => { contextTab = tab; },
     researchStage,
     mobileOpen: contextOpen,
     selectedPreview,
@@ -1616,9 +1635,6 @@ function contextPanelOptions() {
   };
 }
 
-function contextPanel() {
-  return renderContextPanel(contextPanelOptions());
-}
 
 let composingInput = null;
 let renderAfterComposition = false;
@@ -1668,6 +1684,8 @@ function getPhase3Builders() {
 }
 
 function render() {
+  // Runtime catalog updates can paint before controller.open replaces the placeholder route.
+  if (state.route === bootRoute && parseRoute(location.hash).terminal) return;
   if (composingInput?.isConnected !== false && composingInput) { renderAfterComposition = true; return; }
   accountWorkspace.captureFocus();
   if (!document.hidden && state.route.sessionId === state.detail?.id) conversationNavigation.markSeen(state.detail);
@@ -1713,7 +1731,8 @@ function render() {
   const renderedMode = root.querySelector('[data-nav-mode]')?.dataset.navMode;
   if (navigationList?.clientHeight > 0 && conversationNavigation.state(renderedMode)) conversationNavigation.state(renderedMode).scrollTop = navigationList.scrollTop;
   const research = ['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page);
-  const hasContext = research && Boolean(state.detail) && !contextCollapsed;
+  const desk = state.detail?.fingpt_terminal || state.route.terminal;
+  const hasContext = research && !contextCollapsed && !!(state.detail || desk);
   const searchableCapabilities = searchableCapabilityList();
   const visibleErrors = Object.entries(catalog.errors).filter(([name]) => {
     if (name === 'artifacts') return false;
@@ -1765,11 +1784,16 @@ function render() {
     );
     const isReactSimulationPage = Boolean(
       workbench &&
-        ((state.route.page === 'simulation' && !isStrategyHubView) ||
+        ((state.route.page === 'simulation' && !isStrategyHubView && state.route.simulationView !== 'methods') ||
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
     const isReactReportsPage = Boolean(workbench && state.route.page === 'reports');
+    const isReactTopicsPage = Boolean(
+      workbench &&
+        (state.route.page === 'topics' ||
+          (state.route.page === 'simulation' && state.route.simulationView === 'methods')),
+    );
     const isClawViewsPage = Boolean(
       workbench &&
         ((state.route.page === 'fingpt' && state.route.clawView === 'projects') ||
@@ -1791,6 +1815,7 @@ function render() {
       isReactSimulationPage ||
       isReactSkillsPage ||
       isReactReportsPage ||
+      isReactTopicsPage ||
       isReactOperationsPage ||
       isReactProgressPage ||
       isReactAccountHistoryPage;
@@ -1822,7 +1847,7 @@ function render() {
         rail: primaryRailModel(rail),
         sidebar: buildSidebarModel(),
         page,
-        context: hasContext || contextOpen ? contextPanelModel(contextPanelOptions()) : null,
+        context: hasContext || contextOpen || desk ? contextPanelModel(contextPanelOptions()) : null,
         backdropOpen: Boolean((sidebarOpen && !preserveFinGPT) || contextOpen),
         overlays,
         preserveFinGPT,
@@ -1830,13 +1855,22 @@ function render() {
         settings: isSettingsPage ? buildSettingsModel() : null,
         fingpt: isReactFinGPTPage
           ? fingptWorkspaceModel({
+              terminal: terminalModel({api, catalog, controller, researchBots, loadCatalog, ensureSession,
+                openReferences: () => {
+                  contextTab = 'references';
+                  contextOpen = isMobileViewport();
+                  contextCollapsed = false;
+                  sidebarOpen = false;
+                  render();
+                },
+                showRoute, render, uploadFiles, sendBlockReason, safeLog, answerFeedback}),
               page: state.route.page,
               accountNamespace,
               route: state.route,
               state,
               detail: state.detail,
               catalog,
-              contextExpanded: window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed,
+              contextExpanded: isContextOpen(),
               notices,
               answerFeedback,
               copiedTransient,
@@ -2124,6 +2158,13 @@ function render() {
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
+        topics: isReactTopicsPage
+          ? {
+              section: state.route.page === 'simulation' && state.route.simulationView === 'methods' ? 'methods' : 'embeds',
+              frameworkSlug: state.route.page === 'topics' ? state.route.topicSlug || '' : '',
+              accountNamespace,
+            }
+          : null,
         operations: isReactOperationsPage
           ? getPhase3Builders().buildOperationsModel(
               state.route.page === 'research-bots'
@@ -2151,7 +2192,7 @@ function render() {
       nativeSearch: state.route.page === 'claw' ? nativeSessionSearch.state : null,
     });
     const secondary = sidebar();
-    const context = hasContext || contextOpen ? contextPanel() : '';
+    const context = hasContext || contextOpen ? renderContextPanel(contextPanelOptions()) : '';
     const backdrop = (sidebarOpen && !preserveFinGPT) || contextOpen ? '<button class="mobile-backdrop" data-close-drawers aria-label="关闭面板"></button>' : '';
     const markup = `<div class="${className}">${topbar}<div class="navigation-column">${renderPrimaryRail(rail)}${secondary}</div><main id="main" tabindex="-1"><div class="page-content">${page}</div></main>${context}</div>${backdrop}${overlays}`;
     paintFinGPTShell(root, markup, preserveFinGPT);
@@ -2181,7 +2222,7 @@ function render() {
   const freshAihotArchive = root.querySelector('.aihot-archive-scroll');
   if (freshAihotArchive) freshAihotArchive.scrollTop = aihotArchiveScroll;
   window.ResearchWebTheme?.syncControls();
-  const contextExpanded = window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed;
+  const contextExpanded = isContextOpen();
   root.querySelectorAll('.session-toolbar [data-toggle-context]').forEach((node) => {
     node.setAttribute('aria-expanded', contextExpanded ? 'true' : 'false');
   });
@@ -2200,7 +2241,7 @@ function render() {
   knowledgeSettingsPanel = mountKnowledgeSettings(root,knowledgeSettingsPanel,{api,logger:safeLog});
   if (modelPanelMount || (modelSettingsPanel && root.contains?.(modelSettingsPanel.element))) {
     const props = {runtime:catalog.runtime || {},models:catalog.models,busy:state.busy};
-    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models']),logger:safeLog,confirm:message=>confirmDialog.confirm(message)});
+    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models','modelProfiles']),logger:safeLog,confirm:message=>confirmDialog.confirm(message)});
     modelPanelMount?.replaceWith(modelSettingsPanel.element);
     modelSettingsPanel.update(props);
   } else if (modelSettingsPanel) { modelSettingsPanel.dispose(); modelSettingsPanel = null; }
@@ -2310,7 +2351,7 @@ function render() {
       runPostPaintEnhancements();
     });
   }
-  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
+  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', topics: '专题研究', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench` + previewSuffix;
 }
 
 async function loadCatalog(names = defaultCatalogNames) {
@@ -2371,6 +2412,7 @@ async function loadCatalog(names = defaultCatalogNames) {
       catalog.errors[name] = error.message;
       catalog.errorDetails[name] = { message: error.message || '', code: error.code || '', status: error.status ?? null };
       if (name === 'runtime' || name === 'tabbit') catalog[name] = null;
+      if (name === 'modelProfiles') { catalog.modelProfiles = []; safeLog('composer_profiles_unavailable'); }
       if (name === 'localIntegrations') { catalog.localIntegrations = invalidateLocalIntegrationSnapshot(catalog.localIntegrations); scheduleLocalStatusRefresh(); }
     }
     finally {
@@ -2749,11 +2791,11 @@ async function showRoute() {
     history.replaceState(null, '', '#/settings/general');
     requestedRoute = parseRoute(location.hash);
   }
-  if (nativeFinGPT() && requestedRoute.page === 'fingpt' && requestedRoute.projectId && requestedRoute.clawView !== 'projects') {
+  if (!requestedRoute.terminal && nativeFinGPT() && requestedRoute.page === 'fingpt' && requestedRoute.projectId && requestedRoute.clawView !== 'projects') {
     history.replaceState(null, '', `#/qa?project=${encodeURIComponent(requestedRoute.projectId)}`);
     requestedRoute = parseRoute(location.hash);
   }
-  if (requestedRoute.page === 'fingpt' && qaActive() && (!nativeFinGPT() || requestedRoute.sessionId)) {
+  if (!requestedRoute.terminal && requestedRoute.page === 'fingpt' && qaActive() && (!nativeFinGPT() || requestedRoute.sessionId)) {
     const originalHash = location.hash;
     const id = requestedRoute.sessionId;
     let session = visibleSessions().find(item => item.id === id);
@@ -2869,7 +2911,7 @@ async function showRoute() {
   if (!requestedMarket) mcpController.invalidateRequests();
   composerMenu = closedComposerMenu();
   clearTimeout(reportRefreshTimer);
-  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = 'activity'; researchStage = null; slashOpen = false; slashIndex = 0; tabbitOpen = false; tabbitLoading = false; tabbitIndex = 0; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); answerFeedback.clear(); copiedTransient = '';
+  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = requestedRoute.terminal ? (requestedRoute.sessionId ? 'references' : null) : 'activity'; researchStage = null; slashOpen = false; slashIndex = 0; tabbitOpen = false; tabbitLoading = false; tabbitIndex = 0; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); answerFeedback.clear(); copiedTransient = '';
   sidebarCollapsed = isNativeFinGPTEntry(requestedRoute) ? true : ['claw','fingpt'].includes(requestedRoute.page) ? conversationNavigation.state(requestedRoute.page).view.collapsed : modulePreferences.get(moduleKey(requestedRoute));
   sessionActions.cancelProjectMenuTimers();
   let previousSkillsView = capabilityState.view;
@@ -2895,9 +2937,12 @@ async function showRoute() {
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
   }
+  if (requestedRoute.page === 'fingpt' && !requestedRoute.sessionId &&
+      !requestedRoute.clawView && !isNativeFinGPTEntry(requestedRoute)) requestedRoute.terminal = true;
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;
   settingsOverlay.markInitialized();
+  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) void loadCatalog(['modelProfiles']);
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
     history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
@@ -3023,11 +3068,11 @@ async function loadConnectionConfiguration(sourceId) {
   render();
 }
 
-async function ensureSession() {
+async function ensureSession(engine) {
   if (dossierDraftOpening) return false;
   if (state.detail) return true;
   if (state.route.sessionId) return false;
-  const result = await controller.create(['qa', 'specialist'].includes(state.route.page) ? 'fingpt' : state.route.page, selectedWorkspace, state.route.projectId);
+  const result = await controller.create(['qa', 'specialist'].includes(state.route.page) ? 'fingpt' : state.route.page, selectedWorkspace, state.route.projectId, engine);
   if (!result?.id) return false;
   await showRoute(); await loadCatalog(['sessions']);
   return state.detail?.id === result.id;
@@ -3097,7 +3142,7 @@ function handleInput(event) {
       if (composerMenu.entry) { tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; }
     }
     const wasOpen = slashOpen; slashOpen = state.route.page !== 'claw' && event.target.value.trimStart().startsWith('/'); slashIndex = 0;
-    const query = state.route.page === 'qa' ? null : tabbitMentionQuery(event.target.value);
+    const query = state.route.page === 'qa' || state.route.terminal ? null : tabbitMentionQuery(event.target.value);
     if (query !== null && !slashOpen && !composerMenu.entry) void loadTabbitCandidates(query);
     else {
       const wasTabbitOpen = tabbitOpen;
@@ -3150,6 +3195,9 @@ root.addEventListener('compositionend', event => {
 
 root.addEventListener('keydown', (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
+  if (event.key === 'Escape' && root.querySelector('.fg-overview:popover-open')) return;
+  if (event.key === 'Escape' && event.target.closest?.('.fg-terminal select') &&
+      CSS.supports('selector(:open)') && event.target.closest('select').matches(':open')) return;
   if (sidebarOpen) { trapSecondaryFocus(event, root); if (event.defaultPrevented) return; }
   if (contextOpen) {
     const mobileContext = root.querySelector('.context-panel.mobile-open');
@@ -3342,9 +3390,9 @@ root.addEventListener('keydown', (event) => {
     const wasContextOpen = contextOpen;
     sidebarOpen = false; contextOpen = false; slashOpen = false; tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false;
     render();
-    if (wasSearchOpen) document.querySelector(window.matchMedia('(max-width: 1050px)').matches ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+    if (wasSearchOpen) focusSearchTrigger();
     if (focusSession) document.querySelector(`[data-session-menu="${focusSession}"]`)?.focus({ preventScroll: true });
-    else if (wasSidebarOpen) focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    else if (wasSidebarOpen) focusSidebarControl(document, isMobileViewport());
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
 });
@@ -3358,8 +3406,10 @@ async function configureComposerModel(value) {
       if (!connection) { safeLog('compatible_connection_missing'); return; }
       for (const name of ['base_url', 'protocol', 'credential_mode']) selection[name] = connection[name];
     }
-    const result = await controller.action(() => api.configure(selection), { refreshAfter: false });
-    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime']); }
+    const result = await controller.action(() => selection.profileId
+      ? api.activateModelProfile(selection.profileId)
+      : api.configure(selection), { refreshAfter: false });
+    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime', 'models', 'modelProfiles']); }
     return Boolean(result?.configured);
   } catch { safeLog('composer_model_selection_failed'); state.error = '模型选择失败，请刷新模型目录后重试。'; render(); }
 }
@@ -3780,6 +3830,20 @@ root.addEventListener('click', async (event) => {
   if (searchOpen && !event.target.closest?.('.search-popover, [data-toggle-search]')) {
     event.preventDefault(); event.stopPropagation(); closeGlobalSearch(); return;
   }
+  const askTerminal = event.target.closest?.('[data-ask-fingpt]');
+  if (askTerminal && Object.hasOwn(askTerminal.dataset, 'askFingpt')) {
+    event.preventDefault();
+    const question = globalSearch.trim();
+    closeGlobalSearch();
+    history.pushState(null, '', '#/fingpt?view=ask');
+    await showRoute();
+    if (state.route.terminal && !state.route.sessionId && question) {
+      controller.setDraft([state.draft.trim(), question].filter(Boolean).join('\n\n'));
+      render();
+      requestAnimationFrame(() => document.getElementById('fingpt-question')?.focus());
+    }
+    return;
+  }
   const closeSearchButton = event.target.closest?.('[data-close-search]');
   if (closeSearchButton && Object.hasOwn(closeSearchButton.dataset, 'closeSearch')) { closeGlobalSearch(); return; }
   const questionOption = event.target.closest?.('.codex-question-option');
@@ -3834,7 +3898,7 @@ root.addEventListener('click', async (event) => {
         if (ticket === pageGeneration && answerAction.isConnected) { answerAction.title = '已复制本机链接'; answerAction.setAttribute('aria-label', '已复制本机链接'); }
       } else if (['sources', 'files', 'process'].includes(action)) {
         contextTab = { sources: 'datasets', files: 'files', process: 'activity' }[action];
-        contextCollapsed = false; contextOpen = window.matchMedia('(max-width: 1050px)').matches; sidebarOpen = false; render();
+        contextCollapsed = false; contextOpen = isMobileViewport(); sidebarOpen = false; render();
         root.querySelector('.context-tabs [aria-selected="true"]')?.focus();
       } else if (action === 'retry') {
         const blocked = retryBlockReason();
@@ -4229,7 +4293,7 @@ root.addEventListener('click', async (event) => {
   if ('clearCapability' in data) { controller.setCapability(null); render(); }
   if ('removeTool' in data) { controller.setTools(state.toolIds.filter(id => id !== data.removeTool)); render(); }
   if ('removeMethod' in data) { controller.setMethods(state.methodIds.filter(id => id !== data.removeMethod)); render(); }
-  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : qaActive() ? 'qa' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
+  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : state.route.terminal ? 'fingpt?view=ask' : qaActive() ? 'qa' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
   if ('refresh' in data) {
     success = '';
     state.error = '';
@@ -4341,12 +4405,11 @@ root.addEventListener('click', async (event) => {
     contextOpen = false; render(); focusSidebarControl(document, narrow, narrow ? sidebarOpen : !sidebarCollapsed);
   }
   if ('toggleContext' in data) {
-    const narrow = window.matchMedia('(max-width: 1050px)').matches;
-    const fromInsideContext = Boolean(event.target?.closest?.('.context-panel'));
+    const narrow = isMobileViewport();
+    if (data.toggleContext === 'empty') contextTab = null;
+    const inside = button.closest('.context-panel');
     const nextOpen = narrow ? !contextOpen : contextCollapsed;
-    if (!fromInsideContext && nextOpen) {
-      lastContextTrigger = event.target?.closest?.('[data-toggle-context]') || document.activeElement;
-    }
+    if (!inside && nextOpen) lastContextTrigger = button;
     if (narrow) contextOpen = !contextOpen;
     else contextCollapsed = !contextCollapsed;
     sidebarOpen = false;
@@ -4357,15 +4420,15 @@ root.addEventListener('click', async (event) => {
       } else {
         focusContextControl(document, lastContextTrigger);
       }
-    } else if (fromInsideContext && contextCollapsed) {
+    } else if (inside && contextCollapsed) {
       focusContextControl(document, lastContextTrigger);
     }
   }
   if ('collapseSidebar' in data) {
-    const narrow = window.matchMedia('(max-width: 1050px)').matches;
+    const narrow = isMobileViewport();
     if (narrow) sidebarOpen = false;
     else { sidebarCollapsed = true; if (['claw','fingpt'].includes(state.route.page)) conversationNavigation.view(state.route.page, { collapsed: true }); else modulePreferences.set(moduleKey(state.route), true); }
-    render(); focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    render(); focusSidebarControl(document, isMobileViewport());
   }
   if ('clawSidebarView' in data) {
     clawSidebarView = data.clawSidebarView === 'workspace' ? 'workspace' : 'sessions';
@@ -4374,7 +4437,7 @@ root.addEventListener('click', async (event) => {
     document.querySelector(`[data-claw-sidebar-view="${clawSidebarView}"]`)?.focus({ preventScroll: true });
   }
   if (await clawActions.handleClick(data)) return;
-  if ('showAttention' in data) { contextOpen = window.matchMedia('(max-width: 1050px)').matches; contextCollapsed = false; contextTab = 'activity'; render(); }
+  if ('showAttention' in data) { contextOpen = isMobileViewport(); contextCollapsed = false; contextTab = 'activity'; render(); }
   if ('continueResearch' in data && state.detail?.mode === 'fingpt' && state.detail.research_quality?.status === 'incomplete') {
     if (state.busy || state.stopping || isRunning(state.detail.status) || state.detail.can_cancel || state.detail.can_recheck_stop || state.detail.execution_restricted) return;
     if (!state.draft.trim()) controller.setDraft('请基于本会话已有研究和新补充资料，继续核验尚未通过的质量检查项；保留原报告并生成新版本。');
@@ -4382,12 +4445,12 @@ root.addEventListener('click', async (event) => {
     render(); document.querySelector('#prompt')?.focus(); return;
   }
   if ('reportStage' in data && state.detail?.research_report?.sections?.some(section => section.id === data.reportStage)) { researchStage = data.reportStage; contextTab = 'notes'; render(); }
-  if ('contextTab' in data) { researchStage = null; contextTab = data.contextTab; contextOpen = window.matchMedia('(max-width: 1050px)').matches; contextCollapsed = false; render(); }
+  if ('contextTab' in data) { researchStage = null; contextTab = data.contextTab; contextOpen = isMobileViewport(); contextCollapsed = false; render(); }
   if ('closeDrawers' in data) {
     const wasSidebarOpen = sidebarOpen;
     const wasContextOpen = contextOpen;
     sidebarOpen = false; contextOpen = false; render();
-    if (wasSidebarOpen) focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    if (wasSidebarOpen) focusSidebarControl(document, isMobileViewport());
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
   if ('upload' in data) document.querySelector('#file-input')?.click();

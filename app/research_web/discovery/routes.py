@@ -14,7 +14,9 @@ from ..hot_insights import match_themes_for_news
 from ..hot_routes import _INSIGHTS_CACHE
 from ..research_insights import ResearchInsightsService
 from ..store import StoreError
+from . import candidates
 from .models import UUID_PATTERN, Horizon, Prepare
+from .news_center import NewsCenterService
 from .opinions import DiscoveryOpinionsCache
 from .tracking import TrackSave
 
@@ -22,6 +24,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/discovery", tags=["discovery"])
 _RESEARCH_INSIGHTS = ResearchInsightsService()
 _OPINIONS_CACHE = DiscoveryOpinionsCache()
+_NEWS_CENTER = NewsCenterService()
 Identifier = Annotated[str, Path(pattern=UUID_PATTERN)]
 TrackIdentifier = Annotated[str, Path(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -230,6 +233,11 @@ async def feed(request: Request, horizon: Horizon = "medium", refresh: bool = Qu
     return result
 
 
+@router.get("/news-center")
+async def news_center(request: Request, refresh: bool = Query(False)):
+    return await _NEWS_CENTER.get_feed(_research(request), refresh=refresh)
+
+
 @router.get("/opinions")
 async def opinions(request: Request, refresh: bool = Query(False)):
     clusters = _INSIGHTS_CACHE.peek_clusters()
@@ -364,3 +372,22 @@ async def enable_track(track_id: TrackIdentifier, body: Version, request: Reques
 async def disable_track(track_id: TrackIdentifier, body: Version, request: Request):
     _action(request)
     return _research(request).discovery_tracking.disable(track_id, body.expected_version)
+
+
+@router.get("/candidates")
+async def list_candidates(request: Request):
+    return {"items": list(_research(request).store.data.get(candidates.TABLE, {}).values())}
+
+
+@router.post("/candidates")
+async def collect_candidate(body: candidates.Selection, request: Request):
+    """收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
+    _action(request)
+    return await candidates.collect(_research(request).discovery, body)
+
+
+@router.post("/candidates/{event_id}/actions")
+async def candidate_action(event_id: TrackIdentifier, body: candidates.Action, request: Request):
+    """处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
+    _action(request)
+    return candidates.act(_research(request).store, event_id, body)

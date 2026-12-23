@@ -329,6 +329,46 @@ class KnowledgeService(CurrentResearch):
         return result
 
     @bounded
+    async def reuse(self, body):
+        from .models import AttributionRead
+
+        verified = await self._attribution(
+            AttributionRead(
+                mode="attribution", session_id=body.session_id, evidence_ids=body.evidence_ids
+            )
+        )
+        now = datetime.now(ZoneInfo("UTC"))
+        groups = {}
+        for item in verified["items"]:
+            group = groups.setdefault(
+                item["subject"],
+                {
+                    "subject": item["subject"],
+                    "subject_status": "unverified",
+                    "items": [],
+                    "candidate_indices": [],
+                    "challenge_indices": [],
+                },
+            )
+            index = len(group["items"])
+            if item["category"] in ("conclusion", "experience"):
+                group["candidate_indices"].append(index)
+                deadline = item.get("verify_by")
+                item["review_due"] = datetime.fromisoformat(deadline) <= now if deadline else None
+                item["conditions_missing"] = not (item.get("conditions") or "").strip()
+            if item["category"] == "counterevidence" or item["stance"] == "challenges":
+                group["challenge_indices"].append(index)
+            group["items"].append(item)
+        candidates = [group for group in groups.values() if group["candidate_indices"]]
+        log.info("knowledge_reuse_read", groups=len(candidates))
+        return {
+            "groups": candidates,
+            "checked_at": now.isoformat(),
+            "historical_eligible": verified["historical_eligible"],
+            "formal_report_status": verified["formal_report_status"],
+        }
+
+    @bounded
     async def current_freeze(self, body):
         return await self._current_freeze(body)
 

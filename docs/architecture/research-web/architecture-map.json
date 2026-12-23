@@ -8,6 +8,7 @@
     {
       "id": "alphadesk-qa",
       "sources": [
+        "app/research_web/fingpt_skills.py",
         "app/research_web/qa_acceptance.py",
         "app/research_web/qa_assets.py",
         "app/research_web/qa_attachments.py",
@@ -26,6 +27,7 @@
         "02-module-dependencies"
       ],
       "tests": [
+        "tests/research_web/test_fingpt_terminal.py",
         "tests/research_web/test_alphadesk_qa.py",
         "tests/research_web/test_alphadesk_qa_formats.py",
         "tests/research_web/test_qa_acceptance_budget.py",
@@ -570,6 +572,8 @@
     {
       "id": "runtime",
       "sources": [
+        "app/research_web/fingpt_live.py",
+        "app/research_web/fingpt_terminal.py",
         "app/research_web/launch_runtime.py",
         "app/research_web/model_credentials.py",
         "app/research_web/runtime/",
@@ -651,7 +655,8 @@
         "tests/research_web/test_pack_output_schema.py",
         "tests/research_web/test_pack_runtime_identity.py",
         "tests/research_web/test_pack_runtime_relocation.py",
-        "tests/research_web/test_scenario_method_packages.py"
+        "tests/research_web/test_scenario_method_packages.py",
+        "tests/research_web/test_capability_data_readiness.py"
       ]
     },
     {
@@ -754,7 +759,8 @@
         "app/research_web/scenario_pack_execution.py",
         "app/research_web/scenario_pack_reads.py",
         "app/research_web/scenario_pack_ui.py",
-        "app/research_web/scenario_source_selection.py"
+        "app/research_web/scenario_source_selection.py",
+        "app/research_web/asset_scope.py"
       ],
       "documents": [
         "docs/research-web-ui.md",
@@ -1133,7 +1139,8 @@
         "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
-        "app/research_web/fingpt_retirement.py"
+        "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_diagnostics.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -1157,7 +1164,8 @@
         "tests/javascript/research_web_multiuser_storage.test.mjs",
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
-        "tests/research_web/test_weknora_cli.py"
+        "tests/research_web/test_weknora_cli.py",
+        "tests/research_web/test_team_watchlists_and_groups.py"
       ],
       "diagrams": [
         "01-deployment",
@@ -1188,6 +1196,7 @@
         "tests/research_web/test_discovery.py",
         "tests/research_web/test_discovery_tracking.py",
         "tests/research_web/test_discovery_routes.py",
+        "tests/research_web/test_news_center.py",
         "tests/javascript/research_web_discovery.test.mjs"
       ]
     },
@@ -1234,7 +1243,9 @@
         "app/research_web/ui/event-lab.mjs",
         "app/research_web/ui/event-lab-controls.mjs",
         "app/research_web/calendar_insights.py",
-        "app/research_web/calendar_sources.py"
+        "app/research_web/calendar_sources.py",
+        "app/research_web/analytics_lineage.py",
+        "app/research_web/analytics_revisions.py"
       ],
       "documents": [
         "docs/research-web-event-research.md",
@@ -3575,6 +3586,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/automations/events",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/automations/events",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/automations/events/{event_id}/{subscriber}/retry",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/automations/events/{event_id}/{subscriber}/retry",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/automations/hot-brief-plans",
       "source": "app/research_web/automation/routes.py",
       "declaredPath": "/automations/hot-brief-plans",
@@ -4089,6 +4114,13 @@
       "path": "/api/research/discovery/feed",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/feed",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/news-center",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center",
       "prefix": "/api/research/discovery"
     },
     {
@@ -8143,6 +8175,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/system/diagnostics",
+      "source": "app/research_web/multiuser/system_routes.py",
+      "declaredPath": "/diagnostics",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
       "path": "/api/server/team-watchlists",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/team-watchlists",
@@ -8497,6 +8536,55 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-watchlists/{pool_id}/runs",
+      "source": "app/research_web/multiuser/watchlist_runs.py",
+      "declaredPath": "/{pool_id}/runs",
+      "prefix": "/api/server/team-watchlists"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}",
+      "source": "app/research_web/multiuser/watchlist_runs.py",
+      "declaredPath": "/{pool_id}/runs/{purpose}/{execution_id}",
+      "prefix": "/api/server/team-watchlists"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/candidates",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/candidates",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/candidates/{event_id}/actions",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/candidates/{event_id}/actions",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/claims/{claim_id}/condition",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/claims/{claim_id}/condition",
+      "prefix": "/api/research/logic"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/claims/{claim_id}/review",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/claims/{claim_id}/review",
+      "prefix": "/api/research/logic"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

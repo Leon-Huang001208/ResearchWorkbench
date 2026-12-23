@@ -175,6 +175,17 @@ class AttributionRead(StrictModel):
         return CurrentFreeze.receipt_ids(value)
 
 
+class ResearchReuse(StrictModel):
+    mode: Literal["reuse"]
+    session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    evidence_ids: list[str] = Field(min_length=1, max_length=8)
+
+    @field_validator("evidence_ids")
+    @classmethod
+    def distinct(cls, value):
+        return CurrentFreeze.receipt_ids(value)
+
+
 class CurrentFreeze(StrictModel):
     session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     hit_ids: list[str] = Field(min_length=1, max_length=8)
