@@ -54,7 +54,9 @@ python /absolute/path/to/verified/scripts/test_artifact_retention.py retire-inte
   --task-id TASK --candidate SHA --batch-id BATCH
 ```
 
-该入口只接受上述目录布局及 `web-序号-时间戳` 批次。`logs/verification/SHA/business-python.log` 必须有唯一匹配的控制器失败记录，原回执同目录的 `interrupted-序号-summary.txt` 须能核对任务、候选、批次、根、失败情形和冻结用例。还须核对 JUnit、收集记录、任务锁、进程与文件占用、目录身份和 nonce。锁繁忙、进程状态不明、证据变更或已有结果时停止。已有结果继续走普通 `retire`。已取得真实退出码的批次沿用 `recover-interrupted`。隔离过程中再次中断时用原命令续跑。若隔离目录已删除但 `retired` 写入失败，`delete_intent` 续跑会因隔离目录缺失而停止。此时保留失败记录并人工核验，不能凭目录消失判定成功。
+Web 批次只接受上述目录布局及 `web-序号-时间戳` 批次。`logs/verification/SHA/business-python.log` 必须有唯一匹配的控制器失败记录，原回执同目录的 `interrupted-序号-summary.txt` 须能核对任务、候选、批次、根、失败情形和冻结用例。还须核对 JUnit、收集记录、任务锁、进程与文件占用、目录身份和 nonce。锁繁忙、进程状态不明、证据变更或已有结果时停止。已有结果继续走普通 `retire`。已取得真实退出码的批次沿用 `recover-interrupted`。隔离过程中再次中断时用原命令续跑。若隔离目录已删除但 `retired` 写入失败，`delete_intent` 续跑会因隔离目录缺失而停止。此时保留失败记录并人工核验，不能凭目录消失判定成功。
+
+Research 的 `research-weknora-偏移-纳秒时间戳` 批次沿用上述命令，另传 `--controller-log` 指向原执行窗口 `.system_generated/tasks/task-编号.log` 的绝对路径，并以 `--controller-sha256` 提供从原控制器执行记录独立核实的 SHA-256。不得重建日志或从事后摘要推断控制器退出。仅在原 `rwb-research-batch-YYYYMMDD` 工作树、干净的原候选与 exact 租约下执行。末批唯一失败行和错误输出、原 `interrupted.json`、原执行器核对过的 141 项正式 WeKnora 节点清单按偏移选取的 18 个用例（末批可不足）、实际收集、JUnit 及超额字节必须吻合。缺少任一证据时保留现场。
 
 仅此旧中断入口在首次确认失败时冻结根内清单。移动前、隔离后和删除前复核条目身份、内容、根外租约、控制器日志、独立摘要和三份输出。新增、替换、改写或提前移除均停止，仅从 `delete_intent` 续跑可接受原清单中已有条目被删除。普通失败仍使用简短记录。
 

@@ -577,6 +577,173 @@ def interrupted_batch(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def research_interruption(tmp_path, monkeypatch):
+    task = "rwb-research-batch-20261223"
+    worktree = tmp_path / task
+    worktree.mkdir()
+    monkeypatch.chdir(worktree)
+    monkeypatch.setattr(retention, "_checkout_identity", lambda *a, **kw: worktree)
+    monkeypatch.setattr(retention, "_has_open_files", lambda *_: False)
+    monkeypatch.setattr(
+        retention.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1)
+    )
+    monkeypatch.setattr(retention, "MAX_ACTIVE_ROOT_BYTES", 8192)
+    proof = worktree / "logs" / task / CANDIDATE
+    batch = "research-weknora-72-1798062385402912000"
+    receipt = proof / f"{batch}-lease.json"
+    scope = [f"tests/test_fixture.py::test_case_{i}" for i in range(141)]
+    kwargs = {"task_id": task, "candidate": CANDIDATE, "batch_id": batch}
+    root = product_create_root(
+        tmp_path / "temp", receipt, **kwargs, node_ids=scope[72:90], _exact_checkout=True
+    )
+    (root / "oversize").write_bytes(b"x" * 8193)
+    (proof / "research-web-weknora-formal-scope.nodes.json").write_text(json.dumps(scope))
+    cases = "".join(
+        f'<testcase classname="tests.test_fixture" name="test_case_{i}"/>' for i in range(72, 90)
+    )
+    (proof / f"{batch}.xml").write_text(
+        f'<testsuites><testsuite tests="18" failures="0" errors="0" skipped="0">{cases}</testsuite></testsuites>'
+    )
+    (proof / f"{batch}.stdout").write_text(
+        "rwb-managed-pytest-collection " + json.dumps(scope[72:90]) + "\n18 passed\n"
+    )
+    (proof / f"{batch}.stderr").touch()
+    summary = {
+        "task": task,
+        "candidate": CANDIDATE,
+        "batch": batch,
+        "lease": receipt.relative_to(worktree).as_posix(),
+        "root": str(root),
+        "status": "active",
+        "controllerExitCode": 1,
+        "error": "retention_io_error",
+        "pytestExitCode": None,
+        "resultMissing": True,
+        "observedLogicalFileBytes": retention._usage_bytes(root),
+        "junit": {"tests": "18", "failures": "0", "errors": "0", "skipped": "0"},
+    }
+    (proof / "interrupted.json").write_text(json.dumps(summary))
+    controller = tmp_path / ".system_generated/tasks/task-111.log"
+    controller.parent.mkdir(parents=True)
+    blocked = 'test_temp_retention status=blocked code=retention_io_error\n{"status": "blocked", "code": "retention_io_error"}\n'
+    controller.write_bytes(
+        (
+            f'{batch} 1 14.55 27.12\r\r\nTraceback (most recent call last):\r\r\n  File "<stdin>", line 11, in <module>\r\r\nAssertionError: {(blocked, "")!r}\r\r\n'
+        ).encode()
+    )
+    kwargs.update(
+        parent=root.parent,
+        controller_log=controller,
+        controller_sha256=hashlib.sha256(controller.read_bytes()).hexdigest(),
+    )
+    return root, receipt, kwargs
+
+
+def test_research_interrupted_does_not_infer_wait(research_interruption):
+    root, receipt, kwargs = research_interruption
+    record = retention.retire_interrupted(receipt, **kwargs)
+    assert record["status"] == "retired" and record["outcome"] == "failed"
+    assert record["failure"]["exitCode"] is None and record["batchResult"] is None
+    assert record["legacyFailure"]["controller"]["sha256"] == kwargs["controller_sha256"]
+    assert not root.exists() and not list(receipt.parent.glob("*.result.json"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing_wait",
+        "zero_wait",
+        "boolean_exit",
+        "wrong_root",
+        "wrong_lease",
+        "wrong_bytes",
+        "wrong_junit",
+        "missing_hash",
+        "wrong_hash",
+        "other_batch",
+        "repeat",
+        "wrong_error",
+        "selection",
+        "result",
+        "wrong_checkout",
+        "phase_log",
+        "phase_scope",
+        "short_scope",
+        "wrong_directory",
+        "missing_log",
+    ],
+)
+def test_research_interrupted_requires_original_proof(research_interruption, monkeypatch, change):
+    root, receipt, kwargs = research_interruption
+    proof = receipt.parent
+    original = receipt.read_bytes()
+    summary = proof / "interrupted.json"
+    data = json.loads(summary.read_text())
+    controller = kwargs["controller_log"]
+    scope = proof / "research-web-weknora-formal-scope.nodes.json"
+    if change == "missing_wait":
+        del data["pytestExitCode"]
+    elif change == "zero_wait":
+        data["pytestExitCode"] = 0
+    elif change == "boolean_exit":
+        data["controllerExitCode"] = True
+    elif change == "wrong_root":
+        data["root"] += "-other"
+    elif change == "wrong_lease":
+        data["lease"] += "-other"
+    elif change == "wrong_bytes":
+        data["observedLogicalFileBytes"] += 1
+    elif change == "wrong_junit":
+        data["junit"]["tests"] = "19"
+    elif change == "missing_hash":
+        del kwargs["controller_sha256"]
+    elif change == "wrong_hash":
+        kwargs["controller_sha256"] = "0" * 64
+    elif change in {"other_batch", "repeat", "wrong_error"}:
+        raw = controller.read_bytes()
+        if change == "other_batch":
+            raw = raw.replace(b"weknora-72", b"weknora-54")
+        elif change == "repeat":
+            raw += raw
+        else:
+            raw = raw.replace(b"retention_io_error", b"other_error")
+        controller.write_bytes(raw)
+        kwargs["controller_sha256"] = hashlib.sha256(raw).hexdigest()
+    elif change == "wrong_directory":
+        monkeypatch.setattr(retention, "_checkout_identity", lambda *a, **kw: Path.cwd().parent)
+    elif change == "missing_log":
+        del kwargs["controller_log"]
+    elif change == "short_scope":
+        scope.write_text(json.dumps(json.loads(scope.read_text())[:90]))
+    elif change == "selection":
+        scope.write_text(json.dumps(json.loads(scope.read_text())[::-1]))
+    elif change == "result":
+        (proof / (data["batch"] + ".result.json.tmp")).touch()
+    elif change == "wrong_checkout":
+
+        def reject(*a, **kw):
+            raise RetentionError("checkout_identity_unknown")
+
+        monkeypatch.setattr(retention, "_checkout_identity", reject)
+    else:
+        phase = retention._phase
+
+        def drift(path, record, status):
+            phase(path, record, status)
+            if status == "intent":
+                with (controller if change == "phase_log" else scope).open("a") as stream:
+                    stream.write(" ")
+
+        monkeypatch.setattr(retention, "_phase", drift)
+    summary.write_text(json.dumps(data))
+    with pytest.raises(RetentionError):
+        retention.retire_interrupted(receipt, **kwargs)
+    assert (root / "owner.json").is_file()
+    if not change.startswith("phase_"):
+        assert receipt.read_bytes() == original
+
+
 def test_interrupted_cli_never_certifies_worker(interrupted_batch, monkeypatch, capsys):
     root, receipt, kwargs = interrupted_batch
     junit, stdout, stderr, result = [

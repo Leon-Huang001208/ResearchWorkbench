@@ -34125,11 +34125,14 @@ Functions:
 - `_assert_contents`
 - `_require_absent_result`
 - `_require_stopped`
+- `_web_controller`
+- `_research_controller`
+  - Only accept the original exact WeKnora runner and its independently pinned log.
 - `_legacy_proof`
 - `_verify_legacy_checkpoint`
   - Recheck the frozen legacy inventory and independent evidence before destructive steps.
 - `retire_interrupted`
-  - Retire only legacy Web batches with an independently logged controller failure.
+  - Retire only legacy batches with an independently logged controller failure.
 - `_make_writable`
 - `create_root`
 - `admit_batch`

@@ -451,7 +451,7 @@ def _require_stopped(root: Path, batch_id: str, outputs: tuple[Path, ...]) -> No
         raise RetentionError("interrupted_execution_unconfirmed")
 
 
-def _legacy_proof(record: dict, proof: Path, outputs: dict[str, Path]) -> dict:
+def _web_controller(record: dict, proof: Path) -> dict:
     batch, candidate = record["batchId"], record["candidate"]
     offset = batch.split("-")[1]
     summary = proof / f"interrupted-{offset}-summary.txt"
@@ -480,13 +480,114 @@ def _legacy_proof(record: dict, proof: Path, outputs: dict[str, Path]) -> dict:
         or lines[3:] != record["nodeIds"]
     ):
         raise RetentionError("interruption_unproven")
+    return {"controller": controller_id, "summary": summary_id}
+
+
+def _research_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    """Only accept the original exact WeKnora runner and its independently pinned log."""
+    task, batch = record["taskId"], record["batchId"]
+    if (
+        record.get("exactCheckout") is not True
+        or Path.cwd().name != task
+        or not re.fullmatch(r"rwb-research-batch-[0-9]{8}", task)
+        or not controller.is_absolute()
+        or controller.parent.parts[-2:] != (".system_generated", "tasks")
+        or not re.fullmatch(r"task-[0-9]+[.]log", controller.name)
+        or controller.is_relative_to(Path(record["parent"]))
+        or controller.is_relative_to(Path.cwd())
+    ):
+        raise RetentionError("interrupted_identity")
+    if _checkout_identity(record["candidate"], mode="exact") != Path.cwd():
+        raise RetentionError("interrupted_identity")
+    controller_id = _evidence(controller, controller.parent)
+    if controller_id["sha256"] != digest:
+        raise RetentionError("interrupted_controller_changed")
+    lines = [line for line in controller.read_text(encoding="utf-8").splitlines() if line]
+    blocked = 'test_temp_retention status=blocked code=retention_io_error\n{"status": "blocked", "code": "retention_io_error"}\n'
+    if (
+        len(lines) < 4
+        or sum(batch in line for line in lines) != 1
+        or not re.fullmatch(rf"{batch} 1 [0-9]+(?:[.][0-9]+)? [0-9]+(?:[.][0-9]+)?", lines[-4])
+        or lines[-3] != "Traceback (most recent call last):"
+        or not re.fullmatch(r'  File "<stdin>", line [0-9]+, in <module>', lines[-2])
+        or lines[-1] != f"AssertionError: {(blocked, '')!r}"
+    ):
+        raise RetentionError("interruption_unproven")
+    summary = proof / "interrupted.json"
+    nodes = proof / "research-web-weknora-formal-scope.nodes.json"
+    summary_id, nodes_id = _evidence(summary, proof), _evidence(nodes, proof)
+    data, scope = json.loads(summary.read_text()), json.loads(nodes.read_text())
+    offset = int(batch.split("-")[2])
+    if (
+        not isinstance(scope, list)
+        or len(scope) != 141  # Original runner checked the full list before taking 18-node slices.
+        or not all(isinstance(node, str) for node in scope)
+        or len(scope) != len(set(scope))
+        or offset % 18
+        or scope[offset : offset + 18] != record["nodeIds"]
+    ):
+        raise RetentionError("interrupted_selection")
+    observed = (
+        record["contents"]["logicalBytes"]
+        if "contents" in record
+        else _usage_bytes(Path(record["root"]))
+    )
+    expected = {
+        "task": task,
+        "candidate": record["candidate"],
+        "batch": batch,
+        "lease": (proof / f"{batch}-lease.json").relative_to(Path.cwd()).as_posix(),
+        "root": record["root"],
+        "status": "active",
+        "controllerExitCode": 1,
+        "error": "retention_io_error",
+        "pytestExitCode": None,
+        "resultMissing": True,
+        "observedLogicalFileBytes": observed,
+    }
+    if (
+        not isinstance(data, dict)
+        or observed <= MAX_ACTIVE_ROOT_BYTES
+        or any(
+            key not in data or type(data[key]) is not type(value) or data[key] != value
+            for key, value in expected.items()
+        )
+    ):
+        raise RetentionError("interruption_unproven")
+    return {
+        "controller": controller_id,
+        "summary": summary_id,
+        "scope": nodes_id,
+        "observedLogicalFileBytes": observed,
+        "junit": data.get("junit"),
+    }
+
+
+def _legacy_proof(
+    record: dict,
+    proof: Path,
+    outputs: dict[str, Path],
+    controller_log: Path | None = None,
+    controller_sha256: str | None = None,
+) -> dict:
+    if record["batchId"].startswith("research-weknora-"):
+        if controller_log is None or controller_sha256 is None:
+            raise RetentionError("interrupted_controller_required")
+        evidence = _research_controller(record, proof, controller_log, controller_sha256)
+    else:
+        if controller_log is not None or controller_sha256 is not None:
+            raise RetentionError("interrupted_identity")
+        evidence = _web_controller(record, proof)
     hashes = {key: _evidence(path, proof)["sha256"] for key, path in outputs.items()}
     if _collected_node_ids(outputs["stdout"]) != record["nodeIds"]:
         raise RetentionError("interrupted_selection")
     _junit_passed(outputs["junit"], outputs["stdout"], record["nodeIds"])
+    if "scope" in evidence:
+        suites = list(ElementTree.parse(outputs["junit"]).iter("testsuite"))
+        if len(suites) != 1 or suites[0].attrib != evidence.pop("junit"):
+            raise RetentionError("interrupted_junit_changed")
     return {
-        "controller": controller_id,
-        "summary": summary_id,
+        **evidence,
         "controllerExitCode": 1,
         "outputHashes": hashes,
     }
@@ -503,15 +604,31 @@ def _verify_legacy_checkpoint(
         key: proof / f"{batch}.{ext}"
         for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
     }
-    if _legacy_proof(record, proof, outputs) != record["legacyFailure"] or _load(receipt) != record:
+    frozen = record["legacyFailure"]
+    controller = frozen["controller"] if "scope" in frozen else None
+    checked = _legacy_proof(
+        record,
+        proof,
+        outputs,
+        Path(controller["path"]) if controller else None,
+        controller["sha256"] if controller else None,
+    )
+    if checked != frozen or _load(receipt) != record:
         raise RetentionError("interrupted_evidence_changed")
     _require_absent_result(proof / f"{batch}.result.json")
 
 
 def retire_interrupted(
-    receipt: Path, *, parent: Path, task_id: str, candidate: str, batch_id: str
+    receipt: Path,
+    *,
+    parent: Path,
+    task_id: str,
+    candidate: str,
+    batch_id: str,
+    controller_log: Path | None = None,
+    controller_sha256: str | None = None,
 ) -> dict:
-    """Retire only legacy Web batches with an independently logged controller failure."""
+    """Retire only legacy batches with an independently logged controller failure."""
     if not callable(globals().get("recover_interrupted")):
         raise RetentionError("managed_recovery_unavailable")
     receipt, parent = receipt.absolute(), parent.absolute()
@@ -519,7 +636,10 @@ def retire_interrupted(
     if (
         not TASK_ID.fullmatch(task_id)
         or not SHA.fullmatch(candidate)
-        or not re.fullmatch(r"web-[0-9]{3,6}-[0-9]{1,20}", batch_id)
+        or not re.fullmatch(
+            r"(?:web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
+            batch_id,
+        )
         or receipt != proof / f"{batch_id}-lease.json"
         or receipt.resolve(strict=True) != receipt
         or parent.resolve(strict=True) != parent
@@ -576,7 +696,7 @@ def retire_interrupted(
             ):
                 raise RetentionError("interrupted_state")
         _require_stopped(root, batch_id, tuple(outputs.values()))
-        evidence = _legacy_proof(record, proof, outputs)
+        evidence = _legacy_proof(record, proof, outputs, controller_log, controller_sha256)
         reason = "interrupted_missing_result"
         failure = {
             "outcome": "failed",
@@ -592,6 +712,11 @@ def retire_interrupted(
             _owner(record, root)
             _require_absent_result(result)
             record["contents"] = _scan(root, record["device"])
+            if (
+                "scope" in evidence
+                and record["contents"]["logicalBytes"] != evidence["observedLogicalFileBytes"]
+            ):
+                raise RetentionError("root_contents_changed")
             record.update(failure)
             _phase(receipt, record, "failed")
         elif (
@@ -1257,6 +1382,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     interrupted = sub.add_parser("retire-interrupted")
+    interrupted.add_argument("--controller-log", type=Path)
+    interrupted.add_argument("--controller-sha256")
     interrupted.add_argument("--parent", type=Path, required=True)
     interrupted.add_argument("--receipt", type=Path, required=True)
     interrupted.add_argument("--task-id", required=True)
@@ -1304,6 +1431,8 @@ def main() -> int:
         elif args.action == "retire-interrupted":
             record = retire_interrupted(
                 args.receipt,
+                controller_log=args.controller_log,
+                controller_sha256=args.controller_sha256,
                 parent=args.parent,
                 task_id=args.task_id,
                 candidate=args.candidate,
