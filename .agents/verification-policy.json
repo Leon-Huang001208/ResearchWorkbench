@@ -411,7 +411,7 @@
         "platforms": [
           "generic"
         ],
-        "value": "node --test tests/javascript/local_node_checks.test.mjs"
+        "value": "node --test tests/javascript/research_web_local_node_checks.test.mjs"
       }
     },
     "documentation": {
@@ -3019,7 +3019,7 @@
       "match": {
         "files": [
           "scripts/local_node_checks.mjs",
-          "tests/javascript/local_node_checks.test.mjs"
+          "tests/javascript/research_web_local_node_checks.test.mjs"
         ],
         "prefixes": [],
         "segments": [],

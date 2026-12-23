@@ -2,7 +2,7 @@
 
 ## 本地验收选路与 Node 合批
 
-`.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。
+`.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。
 
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
