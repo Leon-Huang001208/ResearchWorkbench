@@ -14612,6 +14612,33 @@ Functions:
 - `system_diagnostics`
 
 
+## `app/research_web/multiuser/team_handoff.py`
+
+Module docstring:
+> Host-only project handoff. A listing or a recorded decision never grants access.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `json`
+- `sqlite3`
+- `store`
+
+Classes:
+- `TeamHandoff`
+  - One trusted actor context per Host. All actors use the same private project journal.
+  - methods: __init__, _db, _project, _target, _index, index, _visible, authorized, _identity, _last, inventory, read_assignment, approval_current, decide
+
+Functions:
+- `_require`
+- `_id`
+- `_call`
+- `_key`
+- `_public`
+
+
 ## `app/research_web/multiuser/watchlist_runs.py`
 
 Module docstring:

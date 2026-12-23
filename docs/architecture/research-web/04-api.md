@@ -1298,3 +1298,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。
 
 `POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
+
+## 团队项目交接
+
+团队交接提供内部 `inventory`、`decide` 和 `read_assignment` 方法，不新增 HTTP 路由。决定须携带当前修订号，竞争领取时旧修订返回 409。
