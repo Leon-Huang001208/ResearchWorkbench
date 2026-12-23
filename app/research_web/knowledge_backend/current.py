@@ -312,6 +312,7 @@ class CurrentResearch:
                         "time_evidence": None,
                     }
                 )
+            await self._recheck_documents(client, prepared)
             await self._still_authorized(binding)
             self._session(body.session_id)
             self._current_config(binding, kb_id, rows)
@@ -330,6 +331,14 @@ class CurrentResearch:
                 "session_id": body.session_id,
                 "generated_answer": False,
             }
+
+    async def _recheck_documents(self, client, rows):
+        # A document can be disabled while fetching chunks or original bytes.
+        for doc_id, kb_id in dict.fromkeys((row["document_id"], row["kb_id"]) for row in rows):
+            meta = await client.document(doc_id)
+            if meta["kb_id"] != kb_id:
+                fail("knowledge_library_access_revoked", 403)
+            self._ready(meta)
 
     async def _receipt_status(self, client, row):
         from .service import chunk_fingerprint
@@ -365,6 +374,21 @@ class CurrentResearch:
         client, binding, kb_id = await self._current_authorized(body.session_id)
         row = self._receipt(body.session_id, body.hit_id, binding, kb_id)
         state = await self._receipt_status(client, row)
+        if state != "deleted":
+            # Retain historical observations on reparse or deletion, never on revocation.
+            try:
+                meta = await client.document(row["document_id"])
+            except StoreError as exc:
+                if exc.code != "weknora_not_found" or exc.status != 404:
+                    raise
+                state = "deleted"
+            else:
+                if meta["kb_id"] != kb_id:
+                    fail("knowledge_library_access_revoked", 403)
+                if meta.get("enable_status") != "enabled":
+                    fail("knowledge_document_not_ready", 409)
+                if meta.get("parse_status") != "completed":
+                    state = "changed"
         await self._still_authorized(binding)
         if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
             fail("knowledge_library_access_revoked", 403)
@@ -423,6 +447,7 @@ class CurrentResearch:
                             "status": "pending_review",
                         }
                     )
+            await self._recheck_documents(client, checked.values())
             if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
                 fail("knowledge_library_access_revoked", 403)
             await self._still_authorized(binding)

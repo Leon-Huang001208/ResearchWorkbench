@@ -710,6 +710,51 @@ def test_attribution_disabled_during_read(api):
     )
 
 
+@pytest.mark.parametrize("lane", ["search", "hit", "attribution", "reuse"])
+def test_document_disabled_during_content_read(api, lane):
+    client, host, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    base = "/api/research/knowledge/"
+    payload["attributions"][0]["category"] = "conclusion"
+    frozen = client.post(base + "freeze", json=payload, headers=headers)
+    assert frozen.status_code == 200
+    identifier = frozen.json()["id"]
+    read["evidence_ids"].append(identifier)
+    store = host.knowledge.store
+    record = store.read("evidence", identifier)
+    receipts = list(store.records("receipts"))
+    document, chunks = upstream.document, upstream.chunks
+    disabled = False
+
+    async def metadata(key):
+        meta = await document(key)
+        return {**meta, "enable_status": "disabled"} if disabled else meta
+
+    async def disable(key):
+        nonlocal disabled
+        data = await chunks(key)
+        disabled = True
+        return data
+
+    upstream.document = metadata
+    upstream.chunks = disable
+    body = {"session_id": payload["session_id"]}
+    if lane == "search":
+        body["query"] = "q"
+    elif lane == "hit":
+        body["hit_id"] = payload["hit_ids"][0]
+    else:
+        body = {**read, "mode": lane}
+    endpoint = "search" if lane == "search" else "read"
+    response = client.post(base + endpoint, json=body, headers=headers)
+    assert disabled and response.status_code == 409
+    assert "knowledge_document_not_ready" in response.text
+    assert "A cited paragraph" not in response.text
+    assert payload["attributions"][0]["statement"] not in response.text
+    assert store.read("evidence", identifier) == record
+    assert list(store.records("receipts")) == receipts
+
+
 def test_attribution_distinct_relay_files_share_original(api):
     import hashlib
 
