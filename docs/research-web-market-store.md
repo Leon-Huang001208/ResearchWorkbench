@@ -2,6 +2,8 @@
 
 `require_read_access` 按当前主体与范围复核读取权限，无需重新读取事实。授权检查遇到 `MarketStoreCancelled` 时原样传播取消。普通策略异常仍拒绝访问，两者均不继续读取。
 
+`WarehouseBridge.read` 在组装完时点或普通查询结果后，再用原主体和范围复核 `read` 与 `export`。行渲染或来源元数据生成期间任一权限失效，整次读取以 `warehouse_access_denied` 失败。DataHub 将其作为 `warehouse_read_rejected` 处理，不返回数据行或冻结原件，也不触发供应商补查。复核不再次冻结数据。后续打开报告证据仍须独立检查当前权限。
+
 历史主体解析以带时区的查询时点和当时可见的主数据为准。`resolve_subject` 在内存中只读匹配，不向 MarketStore 写入别名或重标历史观察。
 
 技术产业序列改为按有效观察日期取最新记录。来源语义版本随之变化，旧的首段历史缓存不能代替新的近期查询。已冻结资料保持原样。
