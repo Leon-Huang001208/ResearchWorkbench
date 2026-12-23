@@ -89,6 +89,63 @@ export async function sendQuestion(id: string, person: Investor, text: string, k
   if (!response.accepted) throw new Error('受理状态未知，请核对历史');
 }
 
+export type Task = { text: string; token: string; draft: string; selected: string };
+export type SideState = {
+  id?: string; row?: Conversation; draft: string; error: string;
+  pending?: Task; accepted?: boolean; canCancel?: boolean;
+};
+
+// A detail read identifies the session, never the admission of a particular request.
+export async function updateSide(previous: SideState, person: Investor, reserved: Set<string>,
+  action: 'send' | 'cancel' | 'read', request?: Task): Promise<SideState> {
+  const next = { ...previous, error: '' };
+  try {
+    if (action === 'send') {
+      if (previous.accepted) throw new Error('已受理，请刷新');
+      const turn = previous.pending || request;
+      if (!turn) throw new Error('缺少提问');
+      next.draft = turn.draft;
+      await authorize(person);
+      if (!next.id) {
+        const created = await api.create({ mode: 'claw', title: sessionTitle(person) });
+        if (!created.id || created.mode !== 'claw' || reserved.has(created.id)) {
+          throw new Error('未能建立独立会话');
+        }
+        reserved.add(created.id);
+        next.id = created.id;
+      } else if (previous.row) {
+        const current = await readSession(next.id, person);
+        if (current.status === 'running' || current.can_cancel) throw new Error('请先刷新当前会话');
+      }
+      await authorize(person);
+      try {
+        await sendQuestion(next.id, person, turn.text, turn.token);
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        if (!status || ![400, 403, 422].includes(status)) next.pending = turn;
+        throw error;
+      }
+      next.pending = undefined;
+      next.draft = '';
+      next.accepted = true;
+    }
+    if (!next.id) throw new Error('缺少会话');
+    if (action === 'cancel') {
+      const current = await readSession(next.id, person);
+      if (current.can_cancel) await api.cancel(next.id);
+    }
+    const row = await readSession(next.id, person);
+    // Preserve a verified stop action even if the permission changed during the read.
+    next.canCancel = row.can_cancel;
+    await authorize(person);
+    next.row = row;
+    next.accepted = false;
+  } catch (error) {
+    next.error = failure(error);
+  }
+  return next;
+}
+
 export function question(target: string, frame: string, draft: string) {
   return [
     '研究对象及资料：' + target.trim(), '研究框架：' + frame, '问题：' + draft.trim(),

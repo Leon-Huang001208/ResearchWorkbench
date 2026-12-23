@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Field, GlassModal, Select } from './components';
 import {
-  api, authorize, failure, matches, question, readSession, roster, sendQuestion, sessionTitle,
-  type Conversation, type HistoryRow, type Investor,
+  api, failure, matches, question, roster, updateSide, sessionTitle,
+  type SideState, type Task, type HistoryRow, type Investor,
 } from './investor-session';
 import { citationNote, excerpts, unsafeText, withEvidence, type Published } from './investor-excerpts';
 import './styles/investor-dialog.css';
@@ -70,7 +70,6 @@ function Materials({ person, edition }: { person: Investor; edition: ReturnType<
   </details>;
 }
 
-type Task = { text: string; token: string; draft: string; selected: string };
 function makeTask(prompt: string, selected: string): Task {
   return { text: withEvidence(prompt, selected), token: crypto.randomUUID(), draft: prompt, selected };
 }
@@ -78,17 +77,15 @@ function Side({ person, task, recover, reserved, edition, preview }: {
   edition: ReturnType<typeof useEdition>; preview: string;
   person: Investor; task?: Task; recover?: string; reserved: Set<string>;
 }) {
-  const [row, setRow] = useState<Conversation>();
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
+  const [state, setState] = useState<SideState>({ id: recover, draft: '', error: '' });
+  const { row, draft, pending, error, accepted, canCancel } = state;
+  const setDraft = (draft: string) => setState(prev => ({ ...prev, draft }));
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Task>();
   const selected = React.useMemo(() => {
     if (pending) return pending.selected;
     if (draft) return edition.source ? excerpts(person, edition.source, draft) : '';
     return task?.selected || preview;
   }, [draft, edition.source, pending, person, preview, task]);
-  const session = useRef(recover);
   const started = useRef('');
   const lock = useRef(false);
   const retryable = row && ['failed', 'cancelled', 'interrupted'].includes(row.status);
@@ -98,41 +95,9 @@ function Side({ person, task, recover, reserved, edition, preview }: {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setError('');
     try {
-      if (action === 'send' || (action === 'read' && !row)) await authorize(person);
-      if (action === 'send' && request) {
-        if (!session.current) {
-          const created = await api.create({ mode: 'claw', title: sessionTitle(person) });
-          if (!created.id || created.mode !== 'claw' || reserved.has(created.id)) {
-            throw new Error('未能建立独立会话');
-          }
-          reserved.add(created.id);
-          session.current = created.id;
-        } else if (row) {
-          const current = await readSession(session.current, person);
-          if (current.status === 'running' || current.can_cancel) throw new Error('请先刷新当前会话');
-        }
-        setPending(request);
-        await sendQuestion(session.current, person, request.text, request.token);
-        setDraft('');
-      }
-      if (!session.current) throw new Error('缺少会话');
-      if (action === 'cancel') {
-        const current = await readSession(session.current, person);
-        if (current.can_cancel) await api.cancel(session.current);
-      }
-      const next = await readSession(session.current, person);
-      setRow(next);
-      setPending(undefined);
-    } catch (e) {
-      if (request) {
-        setDraft(request.draft);
-        // Only allow edits on a definitive rejection. Unknown results retain the original key.
-        const status = (e as { status?: number })?.status;
-        if (status && [400, 403, 422].includes(status)) setPending(undefined);
-      }
-      setError(failure(e));
+      const next = await updateSide({ ...state, id: state.id || recover }, person, reserved, action, request);
+      setState(current => action === 'send' ? next : { ...next, draft: current.draft });
     } finally {
       lock.current = false;
       setBusy(false);
@@ -144,7 +109,6 @@ function Side({ person, task, recover, reserved, edition, preview }: {
       void run('send', task);
     } else if (recover && !started.current) {
       started.current = recover;
-      session.current = recover;
       void run('read');
     }
   }, [task, recover]);
@@ -173,20 +137,20 @@ function Side({ person, task, recover, reserved, edition, preview }: {
       </div>)}
     {(task || recover) && <>
       <div className="rwb-action-row">
-        <small role="status">{running ? '分析中' : busy ? '处理中…' :
+        <small role="status">{busy ? '处理中…' : accepted ? '已受理，请刷新' : pending ? '受理状态待核对' : running ? '分析中' :
           row ? ({ failed: '执行失败', cancelled: '已取消', interrupted: '执行中断' } as Record<string,string>)[row.status] ||
             (row.messages.length ? '站内记录' : '暂无可显示的消息') : '草稿'}</small>
-        {session.current && <Button size="sm" disabled={busy} onClick={() => run('read')}>刷新</Button>}
-        {retryable && lastQuestion && <Button size="sm" disabled={busy}
+        {state.id && <Button size="sm" disabled={busy} onClick={() => run('read')}>刷新</Button>}
+        {!accepted && !pending && retryable && lastQuestion && <Button size="sm" disabled={busy}
           onClick={() => setDraft(lastQuestion)}>填回原问题</Button>}
-        {row?.can_cancel && <Button size="sm" variant="danger" disabled={busy} onClick={() => run('cancel')}>取消</Button>}
+        {canCancel && <Button size="sm" variant="danger" disabled={busy} onClick={() => run('cancel')}>取消</Button>}
       </div>
       {error && <p role="alert">{error} 请先核对站内历史，未自动重发。</p>}
       <Field label={row ? '单独追问' : '提问草稿'}>{attrs =>
-        <textarea {...attrs} rows={2} maxLength={24000} disabled={busy} value={draft} onChange={e => setDraft(e.target.value)} />
+        <textarea {...attrs} rows={2} maxLength={24000} disabled={busy || !!pending || accepted} value={draft} onChange={e => setDraft(e.target.value)} />
       }</Field>
       {unsafeText(draft) && <small>请移除联系方式、链接或疑似凭据。</small>}
-      <Button disabled={busy || running || !selected || unsafeText(draft) || !draft.trim() || Boolean(recover && !row) ||
+      <Button disabled={busy || accepted || running || !selected || unsafeText(draft) || !draft.trim() || Boolean(recover && !row) ||
         Boolean(pending && draft !== pending.draft)}
         onClick={() => run('send', pending || makeTask(draft, selected))}>
         {pending ? '重试原请求' : row ? '追问' : '重试'}

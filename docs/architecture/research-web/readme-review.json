@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "新增 FinGPT 研究终端、资讯中心、专题看板及策略方法论，更新导航说明。",
-  "reason": "沿用现有安装方式，入口及数据范围见研究问答和资讯手册。"
+  "disposition": "unchanged",
+  "summary": "技能页新增投资大师面对面和独立对比，交互与费用说明见 Research Web UI 手册。",
+  "reason": "沿用 README 所述技能目录和现有站内会话，安装、启动、顶层导航和服务接口保持不变。"
 }
