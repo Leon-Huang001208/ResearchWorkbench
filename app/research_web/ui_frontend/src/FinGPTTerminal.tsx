@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, GlassModal, notifyToast, SegmentedControl, Select, Tabs } from './components';
+import { Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -71,7 +71,33 @@ function sourceNumber(s:Source,i:number) {
   return /^S[1-9]\d*$/.test(s.id)?Number(s.id.slice(1)):i+1;
 }
 
-function SourceCard({item,n,t,focused,historyId}:{item:Source;n:number;t:TerminalModel;focused:boolean;historyId?:string}) {
+// Only move a complete, numbered bibliography. Keep prose and exports intact.
+function splitSources(text:string,refs:Source[]) {
+  const details=new Map<number,string>();
+  const original={text,details};
+  const lines=text.split(/\r?\n/);
+  const start=lines.findIndex(line=>/^#{1,6}\s+(来源|来源与证据范围|参考来源|参考资料)\s*[：:]?\s*$/.test(line));
+  if(start<0 || lines.slice(0,start).some(line=>/^\s*(```|~~~)/.test(line)))return original;
+  const ids=new Set(refs.map(item=>item.id));
+  const entries=new Map<number,string>();
+  let end=start+1;
+  for(;end<lines.length;end++){
+    const line=lines[end];
+    if(!line.trim())continue;
+    const match=line.match(/^[-*+]\s+(?:\*\*)?\[S([1-9]\d*)\](?:\*\*)?\s+(.+)$/);
+    if(!match){
+      if(/^\s*(?:[-*+]\s|\d+[.)]\s|\[S|\s)/.test(line))return original;
+      break;
+    }
+    const n=Number(match[1]);
+    if(!ids.has('S'+match[1]) || entries.has(n))return original;
+    entries.set(n,match[2]);
+  }
+  if(!entries.size)return original;
+  return {text:[...lines.slice(0,start),'',...lines.slice(end)].join('\n').trim(),details:entries};
+}
+
+function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Source;n:number;t:TerminalModel;focused:boolean;historyId?:string}) {
   const [rows,setRows]=useState<Record<string,unknown>[]>();
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
@@ -92,9 +118,14 @@ function SourceCard({item,n,t,focused,historyId}:{item:Source;n:number;t:Termina
   return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused}>
     <span className="fg-source-id" aria-label={'S'+n}>{n}</span>
     <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
-      <small className="fg-ref-meta">{[item.channel,label].filter(Boolean).join(' · ') || '参考来源'}<time>{(item.asof||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3').slice(5,10)}</time></small>
       <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}<ShellIcon name="externalLink"/></a> : item.title || item.id}</strong>
 
+      {detail ? <details className="fg-source-detail">
+        <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
+        <small>{[item.channel,label].filter(v=>v && !detail.includes(v)).join(' · ')}</small>
+        <p>{detail}</p>
+        {item.asof && <small>快照时间 {item.asof}</small>}
+      </details> : <small className="fg-ref-meta">{[item.channel,label,item.asof].filter(v=>v && v!==item.title).join(' · ')}</small>}
       {item.excerpt && <p>{item.excerpt}</p>}
       {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
         <ShellIcon name="database"/></Button>}
@@ -697,6 +728,7 @@ export function FinGPTTerminal(p:FormProps) {
     {p.error && <div className="fg-error">{p.error}</div>}
     {!t.ready && problem && <a href="#/settings/model">打开模型设置</a>}
   </div>;
+  const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs).details;
   const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
   const hasWorkNotes=visibleNotes>0;
   const desk=<div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
@@ -704,7 +736,12 @@ export function FinGPTTerminal(p:FormProps) {
       <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
       <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
     </div>}
-    {hasWorkNotes && <Tabs label="研究工作台" items={[{value:'refs',label:'参考文件'},{value:'notes',label:'工作笔记'}]} value={workspace} onChange={v=>{setFocus(0);setWorkspace(v);notesScroll.current=v==='refs';}}/>}
+    {hasWorkNotes && <div className="fg-row fg-ref-tools">
+      <span>{workspace==='refs'?`来源 ${refs.length}`:`工作笔记 ${visibleNotes}`}</span>
+      <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
+        {workspace==='refs'?'工作笔记':'返回来源'}<ShellIcon name="chevronRight"/>
+      </Button>
+    </div>}
     <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
       {workspace==='refs' || !hasWorkNotes?<>
         {refs.length===0 && !fileItems.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
@@ -712,10 +749,10 @@ export function FinGPTTerminal(p:FormProps) {
           <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
           <ol className="fg-sources">{group.items.map(item=>{
             const n=sourceNumber(item,refs.indexOf(item));
-            return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
+            return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
           })}</ol>
         </div>)}
-        {fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download><ShellIcon name="document"/>{f.name}<ShellIcon name="download"/></a>)}
+        {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download><ShellIcon name="document"/>{f.name}<ShellIcon name="download"/></a>)}</details>}
       </>:<>
         {tasks.map((item,i)=>{
           const id=item.subId || String(i+1);
@@ -761,7 +798,8 @@ export function FinGPTTerminal(p:FormProps) {
     if(!text)return null;
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
-    const body=<Markdown text={text} sources={report.sources} open={n=>source(n,round?.id)}/>;
+    const display=!streaming && round?.status==='completed' ? splitSources(text,round.sources).text : text;
+    const body=<Markdown text={display} sources={report.sources} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     const title=reportTitle(report);
     const incomplete=round ? !['completed','running'].includes(round.status) :
@@ -797,7 +835,7 @@ export function FinGPTTerminal(p:FormProps) {
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           run={run}/>}
-        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档{!!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">
             {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}

@@ -1845,7 +1845,7 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       ['update',{id:'sub_question_done',sub_id:1,content:'内容'}],
       ['update',{id:'file_op',sub_id:1,content:{name:'最终报告.md',op:'create'}}],
       ['update',{id:'suggestions',content:['问题一','问题二','问题三']}],
-      ['_qa',{content:'## 核心观点\n\n样本结论 [S1]\n\n|指标|数值|\n|---|---|\n|样本|3|'}],
+      ['_qa',{content:'## 核心观点\n\n样本结论 [S1]\n\n|指标|数值|\n|---|---|\n|样本|3|\n\n## 来源\n\n- **[S1]** 日线证据 · 数据日期未确认\n\n不构成投资建议。'}],
       ['task_end',{status:'completed'}],
     ];
     const detail={id:route.sessionId,title:'测试研究',mode:'fingpt',research_mode:'agent',status:'completed',execution_engine:'alphadesk',fingpt_terminal:true,
@@ -1973,8 +1973,14 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.match(side.textContent,/已确认范围/);
     await clickText(side,'最终报告.md');
     assert.match(side.textContent,/样本结论/);
-    await clickText(side,'参考文件');
+    await clickText(side,'返回来源');
+    assert.match(side.textContent,/数据日期未确认/);
+    assert.doesNotMatch(container.querySelector('.fg-assistant').textContent,/数据日期未确认/);
+    assert.match(container.querySelector('.fg-assistant').textContent,/不构成投资建议/);
     assert.match(side.textContent,/日线证据/);
+    await paintStudy({...detail,qa_events:detail.qa_events.map(e=>e.event==='_qa'
+      ? {...e,data:{content:'正文\n\n## 来源\n- [S1] 已知\n- [S99] 待核对'}} : e)});
+    assert.match(container.querySelector('.fg-assistant').textContent,/已知.*待核对/s);
     const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
     assert.equal(container.querySelector('.fg-space-splitter'),null);
     await paintStudy(detail,context);

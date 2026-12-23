@@ -41,7 +41,7 @@ export function ContextPanel({
 }: ContextPanelProps) {
   const references = referenceHost && selectedTab === 'references';
   const tabs: typeof CONTEXT_TABS = referenceHost ? [
-    ['references', '参考文件'],
+    ['references', '来源'],
     ...CONTEXT_TABS.filter(([id]) => !terminalTabs || terminalTabs.includes(id)),
   ] : CONTEXT_TABS;
   const panelRef = useRef<HTMLDivElement>(null);
@@ -62,12 +62,26 @@ export function ContextPanel({
       aria-label="研究活动、资料与文件"
     >
       <header className="context-header">
-        <div>
+        {referenceHost ? <div className="fg-space-nav">
+          <button type="button" data-context-tab="references" aria-pressed={references}>来源</button>
+          {tabs.length>1 && <details key={selectedTab} onBlur={event=>{
+            if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;
+          }} onKeyDown={event=>{
+            if(event.key==='Escape'){
+              event.currentTarget.open=false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
+            <summary aria-label="切换研究面板">{references?'更多':tabs.find(([id])=>id===selectedTab)?.[1]}<ShellIcon name="chevronDown"/></summary>
+            <div>{tabs.slice(1).map(([id,label])=><button type="button" key={id} data-context-tab={id}
+              aria-pressed={selectedTab===id} onClick={event=>event.currentTarget.closest('details')?.removeAttribute('open')}>{label}</button>)}</div>
+          </details>}
+        </div> : <div>
           <h2>研究空间</h2>
           {!referenceHost && <Badge size="sm" className="badge">
             {badgeLabel}
           </Badge>}
-        </div>
+        </div>}
         <button
           type="button"
           className="icon-button context-close"
@@ -77,7 +91,7 @@ export function ContextPanel({
           <ShellIcon name="close" />
         </button>
       </header>
-      {tabs.length > 1 && <div className="context-tabs" role="tablist">
+      {!referenceHost && tabs.length > 1 && <div className="context-tabs" role="tablist">
         {tabs.map(([id, label]) => (
           <button
             key={id}
