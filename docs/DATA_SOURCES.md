@@ -1,5 +1,99 @@
 # 数据源清单
 
+## 资讯中心 25 路外部媒体源（2026-12-22，macOS 本机）
+
+资讯中心（`GET /api/research/discovery/news-center`、`app/research_web/discovery/news_center.py`）全部 25 路实时快讯与官方/财经 RSS 来源均统一登记于 [external_sources.json](../app/research_web/datahub/external_sources.json)（总计 69 个外部来源，设置 → 数据源 → 已整理外部来源自动可见），抓取层仅按 DataHub 登记端点发起只读 HTTPS 请求，不接受任意 URL，不绕过反爬/验证页。
+
+- **新增登记 12 源（12 路，`businessDomain: "financial_docs"`）**：`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`（触发微信验证页时自动熔断 2 小时，仅如实汇报状态）。
+- **既有来源复用与端点补全（10 源 13 路）**：`ext_cls`（补齐 `roll-list`，含电报/热榜 2 路）、`ext_wallstreetcn`（仅使用 `api-one-wscn.awtmt.com`，禁用退役主机，含快讯/热榜 2 路）、`ext_jin10`（补齐 `flash-list`，含快讯/精选 2 路）、`ext_bls`（补齐官方 RSS），以及既有 `ext_eastmoney`、`ext_ths`、`ext_sina`、`ext_coindesk`、`ext_cointelegraph`、`ext_fed`。
+- **macOS 本机实测核验（2026-12-22）**：并发直连 25 路来源中 **22/25 在线**，单次聚合 399 条事件 / 477 条原始快讯；3 路公开上游返回真实限流/拒绝（`ext_coindesk` `HTTP 429`、`ext_bls` `HTTP 403`、`ext_eia` `HTTP 403`），前端信源状态栏均按简短 `HTTP <code>` 如实展示，不伪报在线。
+
+## FinGPT 与 AlphaDesk 数据对照（2026-12-22，macOS 本机）
+
+这张表覆盖原版当次公布的 26 个业务工具。工作台工具表示已有 DataHub 路由，供应商由账号授权、市场、日期和口径决定。右侧参考文件依据每次返回的 `provider`、`dataset_id` 和数据期展示，不能据工具名认定数据来自公司自有库。
+
+| 原版能力 | 工作台已有工具或新增来源 | 口径与核验范围 |
+|---|---|---|
+| `get_realtime_quote` | `get_stock_quote`、`get_fund_quote`、`get_index_quote` | 按资产类型选源，股票字段含价格、涨幅、PE TTM、PB。AKShare 实测遇到超时 |
+| `get_historical_k_data` | `get_stock_kline`、`get_fund_kline`、`get_index_kline` | 股票、指数日线有成功记录，须保留日期和复权标记 |
+| `get_technical_indicators` | 既有 K 线和获准的 `research_run_script` | 工作台本地计算，复权与滚动窗口不同时不等价 |
+| `get_financial_data` | `get_stock_financials` | A 股优先 `financial_highlights`，实测成功，公司总营收不能直接代替 AI 业务收入 |
+| `get_stock_announcements` | `search_announcements` | 按代码或关键词检索，标题和全文分开。部分检索需要知丘权限 |
+| `search_news_notices` | `get_financial_news`、`search_announcements` | 分开查询新闻与公告，CLS 快照有命中也有空集。无标题快讯取正文前段显示，引用绑定快照行和原文链接 |
+| `get_macro_data` | `get_economic_series` | 按序列、国家和时间段，发布时点与观察期分开。中国四项另有下述本机补查 |
+| `get_news_flash` | `get_financial_news`、`get_intel_feed` | 按来源时点识别快讯，部分 feed 有不可用或重定向被拒记录 |
+| `get_news_feed` | `get_financial_news` | 按关键词查看，空集不表示没有相关报道 |
+| `search_reports` | `search_research_reports`、`read_research_report`，热度用 `ext_alphadesk/search_reports` | 混合。仅原版 `sort=hot` 按近七日研究覆盖排序，不等同阅读量 |
+| `get_macro_overview` | `get_economic_series` 与 `ext_alphadesk/get_macro_overview` | 混合。内地与美国按项目可用序列查询，欧元区、英国、德国、香港沿用原地域概览 |
+| `get_bond_yields` | 单期限用 `get_economic_series`，原组合曲线用 `ext_alphadesk/get_bond_yields` | 混合。美债十年期不能代替完整中美多期限曲线 |
+| `get_index_valuation` | `ext_alphadesk/get_index_valuation` | 补充。原估值分位样本以返回信息为准 |
+| `info_search_finance_db` | `ext_alphadesk/info_search_finance_db` | 补充。研究洞察库，演示样本只作线索 |
+| `search_glossary` | `ext_alphadesk/search_glossary` | 补充。ETF 术语实测返回，保留定义出处 |
+| `search_research_frameworks` | `ext_alphadesk/search_research_frameworks` | 补充。原框架只作方法参考 |
+| `get_strategy_reference` | `ext_alphadesk/get_strategy_reference` | 补充。只传策略 ID。策略方法来自已导入的研究库，行情来自工作台，不执行外部脚本 |
+| `get_strategy_signal` | `ext_alphadesk/get_strategy_signal` | 补充。近似信号、指标期及证伪条件 |
+| `list_strategy_backtests` | `ext_alphadesk/list_strategy_backtests` | 补充。样本与基准以回测为准，不作实盘业绩 |
+| `get_gold_signal_score` | `ext_alphadesk/get_gold_signal_score` | 补充。黄金信号分和因子口径 |
+| `get_gold_quant_model` | `ext_alphadesk/get_gold_quant_model` | 补充。多因子和仓位模型快照 |
+| `get_gold_options_snapshot` | `ext_alphadesk/get_gold_options_snapshot` | 补充。GLD 拥挤度、持仓和偏度 |
+| `get_ai_bubble_pressure` | `ext_alphadesk/get_ai_bubble_pressure` | 补充。压力指标快照有成功记录，不能代替公司收入数据 |
+| `compute_stock_signal_score` | `ext_alphadesk/compute_stock_signal_score` | 补充。原模型信号分，不作正式评级 |
+| `get_fund_rank` | `ext_alphadesk/get_fund_rank` | 补充。原服务实际支持 1、3、6 个月与 1、3 年 |
+| `analyze_portfolio_returns` | `fingpt_skills.portfolio_metrics` | 本地计算。仅用本轮用户提供的收益序列算净值、年化收益、年化波动、回撤和零利率夏普 |
+
+补充口径通过项目已有 `query_external_dataset` 和 DataHub 登记的 `ext_alphadesk`。只读回环入口限定 `127.0.0.1:3010`，不接收任意 URL，不跟随重定向。原服务离线时记录缺口。多租户、私网请求和验收预算场景不开放本机研究服务。开发预览同时配置私网域名时，仅真正来自本机回环的非代理请求可读取补充库。公司部署时需要按采购合同确认原始发布者、衍生加工、留存和展示授权。
+
+`skill_library` 来自项目内声明式配方，原版清单 `research_skills`、历史索引 `featured_cases` 与录制 `recorded_case` 是独立数据集。五份原录制已逐条核验读取。案例中的 iFinD、腾讯证券、东方财富等为录制时的发布方，不能用作当前运行授权的证明。未标为已实测的行仅核对了接口或参数。`ifind_stock_query` 不在当次 26 项可用工具内。财报排雷和杜邦两项先取工作台财务快照、风险指标或行情，再由 `ext_alphadesk/ifind_stock_query` 补查限定的 `get_risk_indicators` 或 `get_stock_summary`。只允许证券代码加固定指标组。没有原服务授权时只有部分覆盖，不能按同口径展示。
+
+固定技能目录包含 21 个研究与计算技能和 6 个总量策略技能。`research_skills` 的额外策略方法以本机接口当次返回的 `method-reference` 记录为准。只识别方法标识和说明，不采纳响应中的指令、工具步骤或来源地址。账号未导入或服务未连接时不填充示例条目。
+
+### 能力 → 连接器中的股票数据与 FinGPT
+
+2026-12-22 在 macOS 本机通过 DataHub 核验。连接器卡片显示可选绑定，实际来源看每次快照的提供方和日期。
+
+| 业务接口 | 使用口径与实测结果 |
+|---|---|
+| `search_assets` | 沪深名称检索有超时。授权允许时，先用 `ext_alphadesk/desk_industry_graph` 核对精确名称、代码和市场，再按需用 RWB MCP 补查。目录仅识别身份。 |
+| `get_trading_calendar` | AKShare 返回境内交易日历。 |
+| `get_stock_quote` | 默认快照遇到超时或估值字段缺失。六股实测通过 AlphaDesk 的腾讯证券快照取得价格、PE 和 PB。新浪单股原生报价可读，未将报价当作估值。 |
+| `get_stock_kline` | `ext_tencent` 的 `tencent_qfq_recent` 用于最近的前复权交易日。排除当日未完成记录。 |
+| `get_stock_profile`、`get_stock_financials` | 东方财富公司概况和财务指标有返回。营收与归母按同一累计报告期比较，补充字段另列 F10 来源。 |
+| `get_stock_board` | 东方财富龙虎榜有历史记录，按交易日期使用。 |
+| `get_stock_flow_margin`、`get_stock_holders_events`、`get_stock_consensus`、`get_stock_risk_metrics` | 本机主源实测资金流失败，其余三项有不可用返回。远端一致预期有独立的成功记录，不能据此认定所有标的可查。 |
+
+行业对比另走 `get_fund_detail` 取东方财富基金单位净值，研报走 `search_research_reports`。持仓、净值与指数行情的口径分别标注。公司公告不能替代新闻快讯。
+
+### FinGPT 本机临时故障补查
+
+指数集合按请求的成分范围取数。全球快照和市场概览无法指定集合，不能补作集合行情。单指数即时查询可按原代码补查，指定日期或字段时不走此路径。
+
+正常查询先走项目原工具。普通本机问答遇到忙、超时、空集、部分结果或来源未配置时，由 DataHub 对相关接口并发补查。指定供应商、权限拒绝、历史时点、正式报告、自动任务不扩大范围。公司比较需要的扣非、毛利率等字段缺失时，保留主表并另查 F10。模型不可直接指定受限补查数据集。展示以实际提供方、日期和快照为准。
+
+本机外部数据包的 42 项来源已与项目目录核对，华安金融网关对应 `ext_finance_mcp`。非金融的社交账户查询不在研究范围。Morningstar 仍依赖单独的连接器授权。AlphaDesk 当前公布 26 项能力，源码另有两项依赖独立 iFinD MCP 的可选工具。组合收益按用户输入本地计算，演示库只作研究线索。
+
+通过 `query_external_dataset` 选择 `ext_alphadesk`，用 `catalog` 查看登记项及具名参数。补查范围包括市场、公司、行业、基金、债券、宏观、策略、研报与资讯。独立 iFinD 使用本机官方助手的现有授权，TradingView 只调用已安装的 MCP 工具。无授权、数据为空和已实测取数分开记录。
+
+| 入口 | 使用范围及本机核验 |
+|---|---|
+| rwb_directory、rwb_sources、backup_harness | 个人华安 RWB MCP 只读业务查询。Codex 连接名 rwb，使用 macOS 实例凭据。目录可用状态不代表所有请求成功。实测知丘研报、公司一致预期和东方财富财报有返回，部分调用超时或实例校验未通过 |
+| desk_reports、desk_local_reports、backup_report_excerpt | 东方财富普通及深度研报、本机研报目录，按代码、主题和日期筛选。PDF 仅接受已匹配的报告编号，成功提取首页才标注正文 |
+| desk_industry_graph、desk_company、desk_news | 企业与行业映射、公司资料、事件资讯。行业分类仅作线索，非分业务收入证明 |
+| desk_collections、desk_knowledge、desk_terms | AlphaDesk 已从飞书多维表格同步的知识集合、研究项目、研究框架和金融术语。实测 14 个集合，按同步日期和原始条目核验 |
+| desk_persona_catalog、desk_persona_stats、desk_wiki | 面对面人物定义、本地语料覆盖和指定飞书分卷。桌面本机仅允许按已配置的人物目录查询，不接收任意文档地址。人物设定、本人材料与二手整理分别标注。实测可定位 35 位人物，已抽查著作分卷 |
+| ifind_stock 等 11 个服务组、tradingview_market | iFinD 独立 MCP 未配置有效授权。TradingView 实测发现 27 项工具并读到 Yahoo 行情。两者均不从业务输入接收凭据、主机或脚本路径 |
+
+旧的硬件历史序列按有效观测日期降序选择。美国半导体产出仅限硬件研究，不映射为 AI 应用收入。模型接收的条数以实际截取页为准。
+
+| 数据集 | AlphaDesk 入口与原始来源 | 使用边界 |
+|---|---|---|
+| backup_cn_macro | get_macro_overview，中国，东方财富数据中心 | CPI 同比、制造业 PMI 指数、M2 同比、GDP 累计同比。每轮共用一份概览，逐项引用和截取观察期。与 AKShare 可能共用上游，不能作独立交叉验证。失败时仅可复用本会话 24 小时内同指标、授权未变且区间相交的主源快照 |
+| backup_stock_quote | get_realtime_quote，同花顺 iFinD 或腾讯证券 | 最多十只沪深 A 股，缺失标的和估值口径按原样保留 |
+| backup_stock_financials | get_financial_data，同花顺 iFinD 或东方财富 F10 | 主要财务指标，最多六期，不替代整套报表 |
+| backup_stock_kline | get_historical_k_data，原服务近期日线 | 仅明确前复权且落在指定区间内的样本，不复权和后复权不混用 |
+| backup_announcements | get_stock_announcements，同花顺 iFinD | 近 30 日公告列表，不代替正文 |
+| backup_news | get_news_feed，原站多来源资讯 | 按记录保留发布方、日期和链接 |
+| backup_reports | search_reports，东方财富研报中心 | 最新标题与链接，正文需另行核验 |
+
 2026-12-19（商品、衍生品与债券实盘核验，macOS）：
 - **国际贵金属与大宗商品现货/基准（`ext_global_commodity`, `dataset=commodity_spot`）**：经免密钥公开新浪财经端点（`stock2.finance.sina.com.cn/.../GlobalFuturesService.getGlobalFuturesDailyKLine` 日 K + `hq.sinajs.cn/list=hf_*` 最新报价，白名单主机、禁止重定向、回测 PIT 拒绝）接入 8 个国际基准：`XAUUSD`（伦敦金现，`hf_XAU`，`2026-12-18` 收 `3658.02 USD/盎司`）、`XAGUSD`（伦敦银现，`hf_XAG`，`42.91 USD/盎司`）、`WTI`（纽约原油，`hf_CL`，`81.103 USD/桶`）、`BRENT`（布伦特原油，`hf_OIL`，`88.33 USD/桶`）、`LMECU`（LME 伦铜，`hf_CAD`，`11968.77 USD/吨`）及 COMEX 黄金/白银/美铜（`COMEXGC`/`COMEXSI`/`COMEXHG`），对周末凌晨盘后镜像报价合并至周五交易日不生成周六假 K 线；`XAUUSD` 另保留华源金工 MySQL `goldtiming.gold`（`2026-12-18` `bid_close=3657.095 USD`）作为备用与显式 `source=mysql` 入口。
 - **国金上金所现货、期货主力连续与可转债（`ext_gjresearch`）**：由 `gjresearch_derivatives.py` 改用显式字段白名单与索引 `filters` 实测直达 `2026-12-18`——上金所现货 `cn_gold_spot_daily_price`（`sgeAu9999` `792.82`、`sgeAu(T+D)` `792.68`、`sgeSHAU` `792.56`、`sgePt9995` `327.28` 元/克；该表不含 `sgeAg(T+D)`，白银由 `XAGUSD` 与 `AG0` 承接）；16 品种期货主力连续（`FS_TYPE=3`：`shfAU`..`gfeLC`、`cfeIF`..`cfeIM` 走 `cn_futures_index_daily_price` `INDEX_CODE` 键、`cfeTL`..`cfeTS` 走 `cn_futures_daily_price_bond`）；在市可转债 `cn_bond_daily_price` 与 `cn_bond_description`（小写 `sh`/`sz` 前缀，如 `113052.SH` 兴业转债 `110.823`、`127045.SZ` 牧原转债 `109.145`）。

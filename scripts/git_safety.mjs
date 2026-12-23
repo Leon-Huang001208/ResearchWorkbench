@@ -459,7 +459,7 @@ function patchHashes(project, options) {
   } finally { fs.rmSync(scratch, {recursive: true}); }
 }
 
-function capture(repository, options) {
+function capture(repository, options, readRefs = refs) {
   const registeredWorktrees = worktrees(repository, options);
   const requested = [...new Set(options.worktreePaths ?? [repository.repositoryRoot])].map(value => fs.realpathSync(value));
   const entries = requested.map(value => {
@@ -474,7 +474,7 @@ function capture(repository, options) {
     if (untracked.some(sensitive)) fail('SENSITIVE_UNTRACKED');
     return {entry, untracked};
   });
-  return {refs: refs(repository, options), registeredWorktrees, worktrees: lists.map(({entry, untracked}) => ({
+  return {refs: readRefs(repository, options), registeredWorktrees, worktrees: lists.map(({entry, untracked}) => ({
     path: entry.worktree, head: entry.HEAD, branch: entry.branch ?? null,
     index: sha256(git(entry.worktree, ['ls-files', '--stage', '-z'], options).stdout),
     ...patchHashes(entry.worktree, options),
@@ -754,10 +754,7 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
     verifySnapshotJournal(storedDirectory, manifest);
   } finally { fs.rmSync(scratch, {recursive: true, force: true}); }
 }
-function backupLegacyUnlocked(repository, options) {
-  assertNativeUnlocked(repository);
-  fsck(repository, options);
-  const before = capture(repository, options);
+function writeBackupSnapshot(repository, options, before) {
   const backupRoot = options.backupRoot ?? path.join(os.homedir(), '.codex/backups/rwb-git-safety');
   const root = path.resolve(backupRoot);
   assertNoSymlinkAncestors(root);
@@ -825,14 +822,20 @@ export function verifyBackupDirectory(directory, options = {}) {
   else restoreBackup(directory,manifest,options);
   return {restoreVerified:true,fsck:'PASS'};
 }
-function backupUnlocked(repository,options) {
-  if(options.backupVersion===1)return backupLegacyUnlocked(repository,options);
-  assertNativeUnlocked(repository);fsck(repository,options);
-  const captured=capture(repository,options),preservationRefs={...(options.preservationRefs??{})};
-  const key=repositoryKey(repository.commonDirectory),protection=options.backupProtection??'ordinary';
-  const stateHash=fingerprint({...captured,preservationRefs},protection);
+function backupUnlocked(repository,options,readRefs = refs) {
+  const snapshot = () => {
+    assertNativeUnlocked(repository);
+    fsck(repository, options);
+    assertNativeUnlocked(repository);
+    return capture(repository, options, readRefs);
+  };
+  if(options.backupVersion===1)return writeBackupSnapshot(repository,options,snapshot());
   const root=options.backupRoot??path.join(os.homedir(),'.codex/backups/rwb-git-safety');
   return withBackupLock(root,()=>{
+    // Both lookup and export use the same fully scanned source snapshot.
+    const captured=snapshot(),preservationRefs={...(options.preservationRefs??{})};
+    const key=repositoryKey(repository.commonDirectory),protection=options.backupProtection??'ordinary';
+    const stateHash=fingerprint({...captured,preservationRefs},protection);
     const existing=findReusable(root,key,stateHash);
     if(existing) {
       verifyBackupDirectory(existing.directory,options);
@@ -842,7 +845,7 @@ function backupUnlocked(repository,options) {
       Object.defineProperty(reused,'verifiedPreservationRefs',{value:{...existing.manifest.preservationRefs}});
       return reused;
     }
-    const legacy=backupLegacyUnlocked(repository,{...options,stageV2:true});
+    const legacy=writeBackupSnapshot(repository,{...options,stageV2:true},captured);
     const saved=readManifest(legacy.directory).manifest;
     const savedHash=fingerprint(saved,protection);
     const checkTarget=()=>{if(JSON.stringify(targetFootprint(capture(repository,options)))!==JSON.stringify(targetFootprint(saved)))fail('BACKUP_RACE');};
@@ -1284,7 +1287,41 @@ function amendPrepared(repository, receipt, taskId, options) {
       output(git(receipt.integrationWorktree,['rev-parse','HEAD'],options))===receipt.integrationCommit && output(git(receipt.featureWorktree,['rev-parse','HEAD'],options))===receipt.featureCommit;
     const oldCandidate=replay ? prior.previousCandidate : receipt.integrationCommit;
     const oldFeature=replay ? prior.previousFeature : receipt.featureCommit;
-    let captured, assertCurrentBackup, pendingEpoch;
+    let captured, assertCurrentBackup, pendingEpoch, observedRefs;
+    let checkpointRetries = 0;
+    // Only append-only, direct T3 commit refs can advance the observation.
+    // A later move or deletion of even a newly seen ref invalidates the epoch.
+    const readAmendRefs = () => {
+      const scan = git(repository.repositoryRoot, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)'], options);
+      if (scan.stderr.length) fail('DELIVERY_RECORD_CHANGED');
+      const current = Object.create(null);
+      for (const line of scan.stdout.toString('utf8').split('\n')) {
+        if (!line) continue;
+        const [name, oid, symbolic] = line.split(' ');
+        if (Object.hasOwn(current, name) || (name.startsWith(checkpointPrefix) && symbolic !== '')) fail('DELIVERY_RECORD_CHANGED');
+        current[name] = oid;
+      }
+      return current;
+    };
+    const observeRefs = current => {
+      if (!observedRefs) { observedRefs = current; return false; }
+      for (const [name, oid] of Object.entries(observedRefs)) {
+        if (current[name] !== oid) fail('DELIVERY_RECORD_CHANGED');
+      }
+      const added = Object.keys(current).filter(name => !Object.hasOwn(observedRefs, name));
+      if (!added.length) return false;
+      if (added.length > 64 || checkpointRetries >= 3 || added.some(name =>
+        !/^refs\/t3\/orchestration-v2\/checkpoints\/[A-Za-z0-9_-]+\/ordinal\/[0-9]+$/.test(name))) fail('DELIVERY_RECORD_CHANGED');
+      for (const name of added) {
+        const oid = current[name];
+        if (!/^[a-f0-9]{40}$/.test(oid) ||
+            output(git(repository.repositoryRoot, ['cat-file', '-t', oid], options)) !== 'commit') fail('DELIVERY_RECORD_CHANGED');
+      }
+      observedRefs = current;
+      checkpointRetries++;
+      process.stderr.write(JSON.stringify({code:'AMEND_CHECKPOINT_RETRY', attempt:checkpointRetries, count:added.length}) + '\n');
+      return true;
+    };
     function assertRawGraph() {
       if(process.env.GIT_GRAFT_FILE || process.env.GIT_SHALLOW_FILE) fail('PREPARED_AMEND_GRAPH_UNPROVEN');
       for(const directory of [repository.repositoryRoot,receipt.featureWorktree,receipt.integrationWorktree]) {
@@ -1295,12 +1332,17 @@ function amendPrepared(repository, receipt, taskId, options) {
         }
       }
     };
+    const assertAdoptionFiles = () => {
+      assertNativeUnlocked(repository);
+      if(pendingEpoch) for(const [filename,saved] of pendingEpoch) unchanged(filename,saved);
+      for(const lock of locks) unchanged(lock.filename,lock);
+      unchanged(ledgerPath,ledger);
+      unchanged(destination,original);
+    };
     const candidateState = () => {
       repository.assertLockOwned(); if(assertBackupHeld) assertBackupHeld(); validateHistory();
       assertRawGraph(); if(assertCurrentBackup) assertCurrentBackup();
-      if(pendingEpoch) for(const [filename,saved] of pendingEpoch) unchanged(filename,saved);
-      assertNativeUnlocked(repository); unchanged(destination,original); unchanged(ledgerPath,ledger);
-      for(const lock of locks) unchanged(lock.filename,lock);
+      assertAdoptionFiles();
       if(output(git(repository.repositoryRoot,['remote','get-url','origin'],options))!==receipt.remoteUrl || output(git(repository.repositoryRoot,['rev-parse','refs/remotes/origin/master'],options))!==receipt.baseCommit) fail('REMOTE_IDENTITY_CHANGED');
       const entries=worktrees(repository,options), result=[];
       for(const [directory,branch] of [[receipt.featureWorktree,receipt.featureBranch],[receipt.integrationWorktree,receipt.integrationBranch]]) {
@@ -1326,9 +1368,10 @@ function amendPrepared(repository, receipt, taskId, options) {
       if(feature===oldFeature || candidate===oldCandidate || !ancestor(oldFeature,feature) || !ancestor(oldCandidate,candidate) || !ancestor(feature,candidate) || !ancestor(receipt.baseCommit,candidate) ||
           !ancestor(receipt.baseCommit,oldCandidate) || !ancestor(oldFeature,oldCandidate) || ancestor(oldCandidate,receipt.baseCommit) || ancestor(candidate,receipt.baseCommit)) fail('PREPARED_AMEND_ANCESTRY_INVALID');
       const mergeChain=rawAmendMergeChain(repository,{previousCandidate:oldCandidate,previousFeature:oldFeature,candidateCommit:candidate,featureCommit:feature},options,replay && prior.schemaVersion===1);
-      const value=JSON.stringify({result,mergeChain,refs:refs(repository,options)});
+      const value=JSON.stringify({result,mergeChain});
       if(captured && value!==captured) fail('DELIVERY_RECORD_CHANGED');
       captured=value;
+      if (observeRefs(readAmendRefs())) return candidateState();
       return {feature,candidate,mergeChain};
     };
     const {feature,candidate,mergeChain}=candidateState();
@@ -1380,14 +1423,19 @@ function amendPrepared(repository, receipt, taskId, options) {
     if(feature===receipt.featureCommit || candidate===receipt.integrationCommit) fail('PREPARED_AMEND_NOT_NEEDED');
     const disk=fs.statfsSync(repository.repositoryRoot);
     if(disk.bavail*disk.bsize<3*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
-    const preserved=refs(repository,options);
+    const preserved=observedRefs;
     const chainAnchors=amendChainAnchors(mergeChain);
-    const backup=backupUnlocked(repository,{...options,backupVersion:2,preservationRefs:{...preserved,'refs/rwb-amend/old-feature':receipt.featureCommit,'refs/rwb-amend/old-candidate':receipt.integrationCommit,...chainAnchors},worktreePaths:[receipt.featureWorktree,receipt.integrationWorktree]});
+    const backup=backupUnlocked(repository,{...options,backupVersion:2,preservationRefs:{...preserved,'refs/rwb-amend/old-feature':receipt.featureCommit,'refs/rwb-amend/old-candidate':receipt.integrationCommit,...chainAnchors},worktreePaths:[receipt.featureWorktree,receipt.integrationWorktree]},readAmendRefs);
     if(backup.restoreVerified!==true) fail('RESTORE_UNVERIFIED');
     return withBackupLock(path.dirname(backup.directory),assertHeld=>{
-    assertBackupHeld=assertHeld; validateHistory(true);
+    assertBackupHeld=assertHeld;
+    const snapshotEvidence = readManifest(backup.directory);
+    observeRefs(snapshotEvidence.manifest.refs);
+    candidateState();
+    validateHistory(true);
     verifyBackupDirectory(backup.directory,options);
     const restored=readManifest(backup.directory), manifestFile=path.join(backup.directory,'manifest.json'), sealFile=path.join(backup.directory,'seal.json');
+    if (restored.hash !== snapshotEvidence.hash) fail('PREPARED_AMEND_HISTORY_INVALID');
     const restoredManifest=identity(manifestFile), restoredSeal=identity(sealFile);
     assertCurrentBackup=()=>{
       unchanged(manifestFile,restoredManifest);unchanged(sealFile,restoredSeal);
@@ -1416,6 +1464,7 @@ function amendPrepared(repository, receipt, taskId, options) {
     const remaining=fs.statfsSync(repository.repositoryRoot);
     if(remaining.bavail*remaining.bsize<2*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
     repository.assertLockOwned(); assertBackupHeld();
+    assertAdoptionFiles();
     fs.renameSync(temporary,destination);
     log(repository,'delivery-prepared-amend','PASS',undefined,{candidate,previousCandidate:receipt.integrationCommit,receiptSnapshot:snapshot,backup:backup.directory},options);
     return updated;

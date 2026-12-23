@@ -619,7 +619,7 @@ def _build_request(source: str, query: Any) -> tuple[str, dict[str, Any], dict[s
             query_params["cosd"] = str(params["start_date"])
         if params.get("end_date"):
             query_params["coed"] = str(params["end_date"])
-        return url, query_params, headers, "csv"
+        return url, query_params, headers, "fred_industry"
 
     if source == "ext_polymarket":
         endpoint = "events" if dataset == "events" else "markets"
@@ -720,6 +720,20 @@ async def fetch(
             rows = _parse_csv_rows(raw, limit)
         elif parser_kind == "csv_tail":
             rows = _parse_csv_rows(raw, limit, tail=True)
+        elif parser_kind == "fred_industry":
+            # FRED exports oldest first. Apply the requested window before the
+            # row limit, including when the upstream ignores cosd/coed.
+            series = query_params["id"]
+            observations = {}
+            for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+                stamp = _validate_iso_date(row.get("observation_date") or row.get("DATE"))
+                if not stamp or _safe_float(row.get(series)) is None:
+                    continue
+                if query_params.get("cosd", "") <= stamp <= query_params.get("coed", "9999-12-31"):
+                    observations[stamp] = {**row, "observation_date": stamp}
+            rows = [observations[key] for key in sorted(observations, reverse=True)]
+            if rows:
+                result.as_of = rows[0]["observation_date"]
         elif parser_kind == "json":
             payload = json.loads(raw.decode("utf-8"))
             if isinstance(payload, list):

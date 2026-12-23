@@ -24,6 +24,16 @@ def latest_receipt(service, sid):
     return service.store.data["receipts"].get(f"{sid}:{row.get('delivery_key', '')}", {})
 
 
+def _default_cutoff(service, sid):
+    # FinGPT's closed-day check is Shanghai-local. A UTC date before 08:00
+    # otherwise turns a live query into a point-in-time request for yesterday.
+    if service.store.session(sid).get("fingpt_terminal"):
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    return datetime.now(UTC).date().isoformat()
+
+
 def prepare_contract(
     service, sid, receipt, question, requirements, as_of, mode, *, execution_context=None
 ):
@@ -63,7 +73,7 @@ def prepare_contract(
         receipt["delivery"]["task_id"],
         question,
         wanted,
-        as_of or (previous or {}).get("as_of") or datetime.now(UTC).date().isoformat(),
+        as_of or (previous or {}).get("as_of") or _default_cutoff(service, sid),
         mode,
         previous_task_id=(previous or {}).get("task_id"),
         execution_context=execution_context,

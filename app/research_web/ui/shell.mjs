@@ -9,7 +9,7 @@ import { renderWorkflowPlan } from './capabilities.mjs';
 import { renderAccountTrigger } from './server/account-menu.mjs';
 import { canUseReportWorkflows } from './weekly-production.mjs';
 
-import { PRIMARY_NAVIGATION as navItems, QA_NAVIGATION, moduleKey } from './module-navigation.mjs';
+import { PRIMARY_NAVIGATION as navItems, moduleKey } from './module-navigation.mjs';
 
 export function renderBrandMark() {
   return '<span class="brand-mark" aria-hidden="true"><img src="/static/assets/brand/brand-mark.png" alt="" width="108" height="120"></span>';
@@ -94,7 +94,7 @@ export function primaryRailModel({ route = null, page, section = '', capabilityV
   const reportsAllowed = account ? canUseReportWorkflows(account.id, account) : true;
   const links = navItems
     .filter(item => item.page !== 'reports' || reportsAllowed)
-    .map(item => ({ href: item.href, title: item.title, glyph: icon(item.glyph), glyphName: item.glyph, active: primaryPage === item.page }));
+    .map(item => ({ href: item.href, title: item.name || item.title, glyph: icon(item.glyph), glyphName: item.glyph, active: primaryPage === item.page }));
   return {
     links,
     page: primaryPage,
