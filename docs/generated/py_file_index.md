@@ -3872,6 +3872,7 @@ Module docstring:
 Imports:
 - `copy`
 - `core.observability`
+- `graphlib`
 - `hashlib`
 - `itertools`
 - `json`
@@ -3882,11 +3883,12 @@ Imports:
 - `typing`
 
 Classes:
+- `SubscriptionDependency`
 - `BusinessEvent`
   - methods: validate_links
 - `RetrySubscription`
 - `EventJournal`
-  - methods: __init__, _get, _save, publish, list, transition
+  - methods: __init__, _get, _save, _prerequisite, publish, list, transition
 
 
 ## `app/research_web/automation/models.py`
