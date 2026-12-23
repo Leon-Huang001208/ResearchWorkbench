@@ -71,6 +71,8 @@ function sourceNumber(s:Source,i:number) {
   return /^S[1-9]\d*$/.test(s.id)?Number(s.id.slice(1)):i+1;
 }
 
+const citationPattern=/\[(S\d+|(?:dataset|file):[^\]\s]+)\]/;
+
 // Only move a complete, numbered bibliography. Keep prose and exports intact.
 function splitSources(text:string,refs:Source[]) {
   const details=new Map<number,string>();
@@ -90,7 +92,7 @@ function splitSources(text:string,refs:Source[]) {
       break;
     }
     const n=Number(match[1]);
-    if(!ids.has('S'+match[1]) || entries.has(n) || /\[S\d+\]/i.test(match[2]))return original;
+    if(!ids.has('S'+match[1]) || entries.has(n) || citationPattern.test(match[2]))return original;
     entries.set(n,match[2]);
   }
   if(!entries.size)return original;
@@ -257,7 +259,7 @@ function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:str
 }
 
 function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:number)=>void}) {
-  const content = text.replace(/\[(S\d+|(?:dataset|file):[^\]\s]+)\](?!\()/g,(token:string,id:string)=>{
+  const content = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });

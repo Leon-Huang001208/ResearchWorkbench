@@ -1981,15 +1981,16 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     await paintStudy({...detail,qa_events:detail.qa_events.map(e=>e.event==='_qa'
       ? {...e,data:{content:'正文\n\n## 来源\n- [S1] 已知\n- [S99] 待核对'}} : e)});
     assert.match(container.querySelector('.fg-assistant').textContent,/已知.*待核对/s);
-    for(const id of ['S2','S99']){
+    for(const id of ['S2','S99','dataset:abc','file:notes']){
       const qa_events=detail.qa_events.map(e=>{
         if(e.event==='_qa')return {...e,data:{content:`正文\n\n## 来源\n- [S1] 甲 · 2026-01-01 [${id}] 乙 · 2026-02-02`}};
-        if(e.data.sources)return {...e,data:{...e.data,sources:[...e.data.sources,{id:'S2',title:'第二条'}],source_ids:['S1','S2']}};
+        if(e.data.sources)return {...e,data:{...e.data,sources:[{id:'S1',title:'第一条'},{id:'S2',title:'第二条',evidence_id:'dataset:abc'}],source_ids:['S1','S2']}};
         return e;
       });
       await paintStudy({...detail,qa_events});
       assert.match(container.querySelector('.fg-assistant').textContent,/甲.*乙/s,id);
       assert.doesNotMatch(container.querySelector('.fg-desk').textContent,/乙/,id);
+      if(id==='dataset:abc'||id==='S2')assert.ok(container.querySelector('.fg-assistant').querySelectorAll('.rwb-md-link').some(link=>link.getAttribute('href')==='#fg-source-2'));
     }
     const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
     assert.equal(container.querySelector('.fg-space-splitter'),null);
