@@ -2,6 +2,8 @@
 
 报告更正分为分析和应用。分析保存引用摘要，应用时复查摘要与文档版本。定稿报告另建修订期次，等待复核和审批。
 
+Automation 在截止时点内查询 DataHub。相同计划版本和事实版本复用执行请求，重新验证不重复执行，数据修订生成新请求。查询本身不会启动调度。外部委托重放回执前仍需验证会话。
+
 外部委托从 waiting 进入 claimed，再进入 received。未分配时保持 waiting。撤回后状态为 revoked，已交付的副本无法收回。
 
 `get_financial_news` 的运行时契约将 `source="cnstock"` 的 `content_type` 映射为 `search_news` 数据集 `all`（默认）、`news` 或 `flash`。仅显式选择该来源时接受 `channel`、`start_date`、`end_date`。保留原有租户桥接、权限和快照流程，空归档不切源。

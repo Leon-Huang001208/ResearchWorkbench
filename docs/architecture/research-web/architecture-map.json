@@ -655,7 +655,8 @@
         "tests/research_web/test_pack_output_schema.py",
         "tests/research_web/test_pack_runtime_identity.py",
         "tests/research_web/test_pack_runtime_relocation.py",
-        "tests/research_web/test_scenario_method_packages.py"
+        "tests/research_web/test_scenario_method_packages.py",
+        "tests/research_web/test_capability_data_readiness.py"
       ]
     },
     {
@@ -1143,7 +1144,8 @@
         "app/research_web/fingpt_retirement.py",
         "app/research_web/system_business.py",
         "app/research_web/system_recovery.py",
-        "app/research_web/system_versions.py"
+        "app/research_web/system_versions.py",
+        "app/research_web/system_diagnostics.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -1250,6 +1252,7 @@
         "app/research_web/ui/event-lab-controls.mjs",
         "app/research_web/calendar_insights.py",
         "app/research_web/calendar_sources.py",
+        "app/research_web/analytics_lineage.py",
         "app/research_web/analytics_revisions.py"
       ],
       "documents": [
@@ -8170,6 +8173,13 @@
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/shared-templates/{template_id}",
       "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/diagnostics",
+      "source": "app/research_web/multiuser/system_routes.py",
+      "declaredPath": "/diagnostics",
+      "prefix": "/api/server/system"
     },
     {
       "method": "GET",

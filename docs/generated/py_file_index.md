@@ -3157,6 +3157,34 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_lineage.py`
+
+Module docstring:
+> Freeze authorized NAV inputs for deterministic, request-local drawdown replay.
+
+Imports:
+- `analytics_drawdown`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `pathlib`
+
+Classes:
+- `NavSeries`
+- `NavPoint`
+- `DrawdownTrace`
+  - methods: peak, trough, replay
+
+Functions:
+- `_instant`
+- `_label`
+- `trace_drawdown`
+  - Require one preauthorized series, ordered and available at the query instant.
+
+
 ## `app/research_web/analytics_revisions.py`
 
 Module docstring:
@@ -3976,6 +4004,34 @@ Classes:
   - methods: opaque_identifier_is_safe, smtp_host_is_plain, mailbox_is_safe, recipients_are_safe, _validate_mailbox, validate_channel
 - `MigrationApply`
   - methods: workflow_ids_are_unique
+
+
+## `app/research_web/automation/readiness.py`
+
+Module docstring:
+> Check a scheduled data dependency without emitting events or admitting runs.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `typing`
+
+Classes:
+- `ReadinessSnapshot`
+  - Structural view of the frozen result supplied by DataHub.
+  - methods: status, reason, known_at, ready_at, version, evidence_refs
+- `ReadinessDecision`
+  - methods: request_id
+
+Functions:
+- `_utc`
+- `_present`
+- `check_readiness`
+  - Use server-injected DataHub query and reader afresh on every eligible tick.
 
 
 ## `app/research_web/automation/routes.py`
@@ -7148,6 +7204,33 @@ Functions:
 - `main`
 
 
+## `app/research_web/datahub/readiness.py`
+
+Module docstring:
+> Read-only, single-period readiness for authenticated Host callers.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `ReadinessResult`
+- `EvidenceKey`
+- `ReadinessEvidence`
+  - Trusted receipt for the complete metric set, including its original capture.
+- `ReadinessReader`
+
+Functions:
+- `query_readiness`
+  - Read one scalar per declared metric. Never fetch, refresh or fall back.
+
+
 ## `app/research_web/datahub/reliability.py`
 
 Module docstring:
@@ -10155,7 +10238,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
 
 Functions:
 - `_relation_visible`
@@ -10234,6 +10317,8 @@ Classes:
 - `SecurityCandidates`
 - `AttributionRead`
   - methods: relation_time, distinct
+- `ResearchReuse`
+  - methods: distinct
 - `CurrentFreeze`
   - methods: cited, receipt_ids
 - `SyncConfiguration`
@@ -10325,7 +10410,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, reuse, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
@@ -12451,7 +12536,7 @@ Classes:
   - methods: __init__, _get, history, commit_batch, version, watermark, read_range, find_gaps, freeze, export_restore
 - `MarketStoreService`
   - Trusted Host boundary. Authorization callback required on every operation.
-  - methods: __init__, _check, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
+  - methods: __init__, _check, require_read_access, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
 
 
 ## `app/research_web/mcp_facade/__init__.py`
@@ -14270,7 +14355,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 19 more
+- ... 20 more
 
 Classes:
 - `StrictBody`
@@ -14664,6 +14749,24 @@ Imports:
 
 Functions:
 - `recovery`
+
+
+## `app/research_web/multiuser/system_routes.py`
+
+Module docstring:
+> Administrator-only, observational System gateway endpoint.
+
+Imports:
+- `core.observability`
+- `data_bridge`
+- `fastapi`
+- `fastapi.responses`
+- `system_diagnostics`
+- `time`
+
+Functions:
+- `_observe`
+- `system_diagnostics`
 
 
 ## `app/research_web/multiuser/system_versions_routes.py`
@@ -20901,6 +21004,22 @@ Functions:
 - `_summary`
 - `business_snapshot_reader`
   - Compose trusted server readers. The gateway still verifies the live session.
+
+
+## `app/research_web/system_diagnostics.py`
+
+Module docstring:
+> Read-only projection of account-scoped observations. No collection or dispatch.
+
+Functions:
+- `_record`
+- `_choice`
+- `_flag`
+- `_size`
+- `_device`
+- `_storage`
+- `diagnose`
+  - Use only current, already authorized observations from the same account.
 
 
 ## `app/research_web/system_recovery.py`
