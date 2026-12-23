@@ -279,7 +279,7 @@ class WarehouseBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bridge.read(self.query, "wind", "a" * 64)
 
-    def test_frozen_result_requires_live_read_and_export_after_metadata(self):
+    def test_frozen_result_requires_live_read_and_export_after_callbacks(self):
         self.bridge.ingest(
             self.query,
             "wind",
@@ -291,27 +291,31 @@ class WarehouseBridgeTests(unittest.TestCase):
         )
         binding = self.bridge.binding(self.query, "wind", "a" * 64)
 
-        def assert_revoked(denied):
+        past = self.query.model_copy(
+            update={"as_of": datetime(2026, 1, 7, tzinfo=UTC), "purpose": "backtest"}
+        )
+
+        def assert_revoked(denied, callback, query):
             revoked = set()
 
-            def metadata(_batch):
+            def revoke(batch):
                 revoked.add(denied)
+                if callback == "render":
+                    return [{"close": fact.value} for fact in batch.facts]
                 return {}
 
-            self.bridge.binding = lambda *_: replace(binding, source_metadata=metadata)
+            self.bridge.binding = lambda *_: replace(binding, **{callback: revoke})
             self.bridge.service = MarketStoreService(
                 self.backend, lambda actor, scope, action: action not in revoked
             )
-            past = self.query.model_copy(
-                update={"as_of": datetime(2026, 1, 7, tzinfo=UTC), "purpose": "backtest"}
-            )
             with self.assertRaisesRegex(MarketStoreError, "warehouse_access_denied"):
-                self.bridge.read(past, "wind", "a" * 64)
+                self.bridge.read(query, "wind", "a" * 64)
             self.assertEqual(revoked, {denied})
 
         for denied in ("read", "export"):
-            with self.subTest(denied=denied):
-                assert_revoked(denied)
+            for callback, query in (("render", self.query), ("source_metadata", past)):
+                with self.subTest(denied=denied, callback=callback):
+                    assert_revoked(denied, callback, query)
 
     def test_configuration_change_and_unknown_pit_cannot_bypass_policy(self):
         with self.assertRaises(ValueError):

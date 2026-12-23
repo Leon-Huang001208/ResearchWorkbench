@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+`WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
+
 ## 按截止时点只读查询就绪状态
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
