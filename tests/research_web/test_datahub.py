@@ -855,7 +855,16 @@ async def test_alphadesk_registered_only_named_local_queries(monkeypatch):
     assert next(s for s in sources if s["id"] == "ext_alphadesk")["auth_type"] == "local"
     datasets = next(b for b in bindings if b["source_id"] == "ext_alphadesk")["datasets"]
     assert "search_glossary" in datasets and "get_realtime_quote" not in datasets
-    result = await providers.fetch(query("search_glossary", query="ETF", limit="2"), transport=transport)
+    lookup = query("search_glossary", query="ETF", limit="2")
+    with monkeypatch.context() as preview:
+        preview.setenv("RWB_DEV_PREVIEW_PRIVATE_ORIGIN", "https://preview.invalid")
+        assert (await providers.fetch(lookup, transport=transport)).status == "failed"
+        assert not calls
+
+    # Model an isolated host for the MockTransport cases, independent of the test runner.
+    monkeypatch.delenv("RWB_DEV_PREVIEW_PRIVATE_ORIGIN", raising=False)
+    monkeypatch.delenv("RESEARCH_WEB_PRIVATE_ORIGIN", raising=False)
+    result = await providers.fetch(lookup, transport=transport)
     assert result.status == "snapshot" and result.rows[0]["data"] == ["ETF"]
     replay = await providers.fetch(query("recorded_case", rec="t_0123456789"), transport=transport)
     assert replay.rows[0]["answer"] == "final"

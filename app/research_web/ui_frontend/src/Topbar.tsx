@@ -937,7 +937,7 @@ export function Topbar({
               </div>
             ) : null}
 
-            {!trimmedQuery && !hasAnyResults && !searchResults.pending && !searchResults.error ? (
+            {!hasAnyResults && !searchResults.pending && !searchResults.error ? (
               <div className="rwb-cmdk-empty">
                 <p className="rwb-cmdk-empty-text">
                   {searchResults.emptyText || '未找到匹配的页面、会话或能力'}
