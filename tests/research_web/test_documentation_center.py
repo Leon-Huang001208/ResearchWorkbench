@@ -512,8 +512,18 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 639
+    assert len(operations) == 642
     assert snapshot_ops == live_ops
+    for slug, route in (
+        ("sessions", "discovery/candidates"),
+        ("sessions", "discovery/candidates/{event_id}/actions"),
+        ("frameworks", "logic/claims/{claim_id}/condition"),
+        ("frameworks", "logic/claims/{claim_id}/review"),
+    ):
+        domain = next(d for d in snapshot["domains"] if d["slug"] == slug)
+        section = domain["markdown"].split(f"### POST /api/research/{route}\n", 1)[1]
+        operation = section.split("\n### ", 1)[0]
+        assert "X-Research-User-Action: ?1" in operation and "403" in operation
     automation = next(d for d in snapshot["domains"] if d["slug"] == "automation")
     retry = (
         automation["markdown"]
@@ -529,10 +539,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 639,
+        "operations": 642,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 630,
+        "untyped_response_operations": 633,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -544,7 +554,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 630 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 633 个操作的响应结构尚未登记"
         in api_manual
     )
 
