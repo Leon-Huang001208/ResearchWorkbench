@@ -11,4 +11,4 @@
 - `services` 兼容服务管理器状态中的 web 和 runtime 的 `ready`，可追加调度、连接器等就绪证据。禁止转发原始服务字典、日志或主机信息。
 - `business` 按类别提供观测 `state`、可选 `count` 和 `depends_on` 数组，例如 `["bridge", "service.scheduler", "storage.warehouse"]`。可选 `client_id` 关联唯一匹配的本次设备，重复或缺失时标为未知，拒绝按易变序号关联。仅关联显式依赖。`impact[].possible_blockers` 供排查，不能据此认定故障原因。`unknown` 包括缺测和无法解析的依赖。`healthy` 仅描述已提供的检查范围。
 
-快照分流回归见 `tests/research_web/test_system_diagnostic_denial.py`。离线诊断和网关权限回归见 `tests/research_web/test_multiuser_gateway.py`。实际快照、页面和各平台运行证据须分别验收。
+快照错误分流、离线诊断和网关权限回归见 `tests/research_web/test_multiuser_gateway.py`。实际快照、页面和各平台运行证据须分别验收。
