@@ -514,6 +514,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
 
     assert len(operations) == 643
     assert snapshot_ops == live_ops
+    assert "POST /api/research/logic/discovery-claims" in live_ops
     for slug, route in (
         ("sessions", "discovery/candidates"),
         ("sessions", "discovery/candidates/{event_id}/actions"),
