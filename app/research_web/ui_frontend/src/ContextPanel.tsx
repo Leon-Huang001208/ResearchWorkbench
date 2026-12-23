@@ -14,6 +14,8 @@ export type ContextTabId =
 
 export interface ContextPanelProps {
   terminalTabs?: ContextTabId[];
+  showingNotes?: boolean;
+  onShowSources?: () => void;
   referenceHost?: (node: HTMLDivElement | null) => void;
   mobileOpen: boolean;
   badgeLabel: string;
@@ -32,7 +34,7 @@ export const CONTEXT_TABS: ReadonlyArray<readonly [ContextTabId, string]> = [
 ];
 
 export function ContextPanel({
-  referenceHost,
+  showingNotes, onShowSources, referenceHost,
   terminalTabs,
   mobileOpen,
   badgeLabel,
@@ -63,7 +65,7 @@ export function ContextPanel({
     >
       <header className="context-header">
         {referenceHost ? <div className="fg-space-nav">
-          <button type="button" data-context-tab="references" aria-pressed={references}>来源</button>
+          <button type="button" data-context-tab="references" aria-pressed={references && !showingNotes} onClick={onShowSources}>来源</button>
           {tabs.length>1 && <details key={selectedTab} onBlur={event=>{
             if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;
           }} onKeyDown={event=>{

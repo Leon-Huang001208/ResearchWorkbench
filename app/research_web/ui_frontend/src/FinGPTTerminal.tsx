@@ -90,7 +90,7 @@ function splitSources(text:string,refs:Source[]) {
       break;
     }
     const n=Number(match[1]);
-    if(!ids.has('S'+match[1]) || entries.has(n))return original;
+    if(!ids.has('S'+match[1]) || entries.has(n) || /\[S\d+\]/i.test(match[2]))return original;
     entries.set(n,match[2]);
   }
   if(!entries.size)return original;
@@ -124,7 +124,7 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
         <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
         <small>{[item.channel,label].filter(v=>v && !detail.includes(v)).join(' · ')}</small>
         <p>{detail}</p>
-        {item.asof && <small>快照时间 {item.asof}</small>}
+        {item.asof && <small>来源时间 {item.asof}</small>}
       </details> : <small className="fg-ref-meta">{[item.channel,label,item.asof].filter(v=>v && v!==item.title).join(' · ')}</small>}
       {item.excerpt && <p>{item.excerpt}</p>}
       {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
@@ -314,7 +314,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [prefill,setPrefill]=useState('');
   const [draft,setDraft]=useState(p.draft);
   const [panel,setPanel]=useState('');
-  const [workspace,setWorkspace]=useState('refs');
+  const localDesk=useState('refs');
+  const [workspace,setWorkspace]=p.deskView ?? localDesk;
   const [hideDesk,setHideDesk]=useState(false);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');

@@ -1849,7 +1849,7 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       ['task_end',{status:'completed'}],
     ];
     const detail={id:route.sessionId,title:'测试研究',mode:'fingpt',research_mode:'agent',status:'completed',execution_engine:'alphadesk',fingpt_terminal:true,
-      messages:[],datasets:[{dataset_id:'abc'}],qa_events:actions.map(([event,data],i)=>({seq:i+1,event,data}))};
+      messages:[],datasets:[{dataset_id:'abc',as_of:'2026-01-01'}],qa_events:actions.map(([event,data],i)=>({seq:i+1,event,data}))};
     const state={route,detail,draft:'',sourceScope:['datahub','uploads'],toolIds:[],methodIds:[],expectedFormats:null,researchMode:'agent'};
     const catalog={runtime:{connected:true,model:'test-a'},sessions:[detail],capabilities:[],tools:[],modelProfiles:[
       {id:'a',name:'Provider A',model:'test-a',active:true,credential_configured:true},
@@ -1981,6 +1981,16 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     await paintStudy({...detail,qa_events:detail.qa_events.map(e=>e.event==='_qa'
       ? {...e,data:{content:'正文\n\n## 来源\n- [S1] 已知\n- [S99] 待核对'}} : e)});
     assert.match(container.querySelector('.fg-assistant').textContent,/已知.*待核对/s);
+    for(const id of ['S2','S99']){
+      const qa_events=detail.qa_events.map(e=>{
+        if(e.event==='_qa')return {...e,data:{content:`正文\n\n## 来源\n- [S1] 甲 · 2026-01-01 [${id}] 乙 · 2026-02-02`}};
+        if(e.data.sources)return {...e,data:{...e.data,sources:[...e.data.sources,{id:'S2',title:'第二条'}],source_ids:['S1','S2']}};
+        return e;
+      });
+      await paintStudy({...detail,qa_events});
+      assert.match(container.querySelector('.fg-assistant').textContent,/甲.*乙/s,id);
+      assert.doesNotMatch(container.querySelector('.fg-desk').textContent,/乙/,id);
+    }
     const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
     assert.equal(container.querySelector('.fg-space-splitter'),null);
     await paintStudy(detail,context);
@@ -2003,6 +2013,12 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(container.querySelectorAll('.topbar-context-button').length,0);
     assert.equal(container.querySelectorAll('.context-tabs').length,0);
     assert.match(container.querySelector('.fg-reference-host').textContent,/日线证据/);
+    const host=container.querySelector('.fg-reference-host');
+    assert.match(host.textContent,/来源时间 2026-01-01/);
+    await clickText(host,'工作笔记');
+    assert.match(host.textContent,/todo\.md/);
+    await clickText(container.querySelector('.fg-space-nav'),'来源');
+    assert.match(host.textContent,/日线证据/);
     assert.match(container.querySelector('.fg-add-menu').textContent,/外部委托/);
     assert.doesNotMatch(container.querySelector('.fg-feed').textContent,/外部委托/);
     await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'});

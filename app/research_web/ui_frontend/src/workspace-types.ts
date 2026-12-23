@@ -214,6 +214,7 @@ export interface FinGPTWorkspaceProps {
   sessionTitle?: string;
   sessionModel?: string;
   researchSpaceOpen?: boolean;
+  deskView?: [string, (view: string) => void];
   referenceHost?: HTMLDivElement | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;

@@ -319,12 +319,13 @@ function Workbench({
   const topbarProps = normalizeTopbar(topbar);
   const sidebarProps = normalizeSidebar(sidebar);
   const contextProps = normalizeContext(context);
+  const deskView = useState('refs');
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
   const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
 
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} deskView={sharedDesk ? deskView : undefined} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -471,7 +472,8 @@ function Workbench({
           )}
         </main>
         {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
-        {contextProps ? <ContextPanel {...contextProps} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
+        {contextProps ? <ContextPanel {...contextProps} showingNotes={deskView[0] === 'notes'}
+          onShowSources={() => deskView[1]('refs')} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button
