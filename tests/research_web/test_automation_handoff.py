@@ -530,3 +530,101 @@ async def test_retry_lookup_transfer(tmp_path, change):
         assert not host.sent and {q[2] for q in host.queries} == {original}
     await restored.retry_delivery_target(row["id"], "a")
     assert host.sent == ["a"]
+
+
+@pytest.mark.parametrize("change", ["approval", "denied"])
+async def test_initial_backoff_resume(tmp_path, change):
+    host = Host(tmp_path)
+    app, row = host.setup(["a"])
+    snapshots = []
+
+    async def fail(*_):
+        raise BeforeSendError
+
+    async def pause(_):
+        snapshots.append(
+            Store(tmp_path).data["automation_runs"][row["id"]]["delivery_receipts"]["a"]
+        )
+        if change == "approval":
+            host.approval = None
+        else:
+            host.actor = "next"
+            host.denied = "send"
+
+    host.deliver_guarded = fail
+    app.dispatcher.sleep = pause
+    await app.start()
+    await app.wait_for_idle()
+    assert len(snapshots) == 1 and not host.sent
+    for receipt in (snapshots[0], row["delivery_receipts"]["a"]):
+        assert receipt["status"] == "paused" and receipt["unsent"] is True
+        assert receipt["retry_requires_action"] is False
+    del host.deliver_guarded
+    host.approval = "fresh"
+    host.denied = None
+    for _ in range(2):
+        app, row = await host.restart(row["id"])
+    assert host.sent == ["a"] and not host.queries and host.executed == [row["id"]]
+    assert row["delivery_receipts"]["a"]["approval"] == "fresh"
+
+
+@pytest.mark.parametrize("verdict", ["accepted", "not_delivered"])
+async def test_exhausted_retry_original(tmp_path, verdict):
+    host = Host(tmp_path)
+    app, row = host.setup(["a", "b"])
+    row.update(
+        research_status="completed",
+        delivery_status="failed",
+        delivery_receipts={
+            "a": {"status": "not_delivered", "attempts": 1, "attempt_id": "original"},
+            "b": {"status": "delivered", "attempts": 1, "attempt_id": "done"},
+        },
+    )
+    attempts = []
+
+    async def fail(*_):
+        attempts.append(row["delivery_receipts"]["a"]["attempt_id"])
+        raise BeforeSendError
+
+    host.deliver_guarded = fail
+    app.dispatcher.sleep = lambda _: asyncio.sleep(0)
+    await app.retry_delivery_target(row["id"], "a")
+    assert len(set(attempts)) == 4
+    receipt = Store(tmp_path).data["automation_runs"][row["id"]]["delivery_receipts"]["a"]
+    assert receipt["attempt_id"] == "original" and receipt["status"] == "not_delivered"
+    assert receipt["retry_requires_action"] and receipt["attempts"] == 5
+    assert [item["attempt_id"] for item in receipt["blocked_retries"]] == attempts
+    del host.deliver_guarded
+    host.verdict = verdict
+    host.queries.clear()
+    for _ in range(2):
+        app, row = await host.restart(row["id"])
+    assert {q[2] for q in host.queries} == {"original"} and not host.sent
+    if verdict == "not_delivered":
+        await app.retry_delivery_target(row["id"], "a")
+        assert host.sent == ["a"]
+    assert row["delivery_status"] == "delivered" and not host.executed
+
+
+async def test_initial_backoff_crash(tmp_path):
+    class Crash(BaseException):
+        pass
+
+    async def fail(*_):
+        raise BeforeSendError
+
+    async def crash(_):
+        raise Crash
+
+    app, _, clock = _offline_delivery(tmp_path, fail, crash, ["a"])
+    await app.tick()
+    with pytest.raises(Crash):
+        await app.wait_for_idle()
+    host = Host(tmp_path)
+    for _ in range(2):
+        restored = host.open()
+        restored.now = lambda: clock.now
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+    assert host.sent == ["a"] and not host.queries and not host.executed

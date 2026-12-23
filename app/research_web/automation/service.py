@@ -1176,9 +1176,14 @@ class AutomationService:
                     raise
                 return receipt
         if receipt and not (
-            handoff.affected(self, run)
-            and receipt["status"] == "paused"
-            and (not receipt.get("attempt_id") or receipt.get("unsent") is True)
+            receipt["status"] == "paused"
+            and (
+                (receipt.get("unsent") is True and receipt.get("retry_requires_action") is False)
+                or (
+                    handoff.affected(self, run)
+                    and (not receipt.get("attempt_id") or receipt.get("unsent") is True)
+                )
+            )
         ):
             if handoff.needs_lookup(receipt) or (retry and receipt["status"] == "not_delivered"):
                 # A negative lookup may have been superseded since the intent was saved.
@@ -1254,13 +1259,19 @@ class AutomationService:
             checkpoint()
             return channel
 
-        def before_backoff():
+        def on_unsent(exhausted):
             nonlocal original
             # Only a definite pre-write failure can restore the original receipt.
-            receipt.update(status="paused", unsent=True)
-            handoff.restore_paused_retry(receipt, original)
-            original = copy.deepcopy(receipt)
+            if exhausted and not retry:
+                return  # Initial delivery retains its bounded failure policy.
+            receipt.update(status="paused", unsent=True, retry_requires_action=retry)
+            if retry:
+                handoff.restore_paused_retry(receipt, original)
+                original = copy.deepcopy(receipt)
             self.store.save()
+            if exhausted:
+                # Keep the original lookup identity instead of a generic failure.
+                raise handoff.Paused
 
         try:
             result = await self.dispatcher.deliver(
@@ -1269,7 +1280,7 @@ class AutomationService:
                 event,
                 before_attempt=before,
                 before_business=final_check,
-                **({"before_backoff": before_backoff} if retry else {}),
+                on_unsent=on_unsent,
             )
         except handoff.Paused:
             return receipt
