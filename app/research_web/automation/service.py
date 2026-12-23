@@ -1456,6 +1456,9 @@ class AutomationService:
                             automation_id_digest=_id_digest(row["id"]),
                             error_type=type(exc).__name__,
                         )
+                        # The new period may already be durable when its readiness write fails.
+                        if row.get("next_run_at") != scheduled_for:
+                            self._arm(row, retry=True)
                         continue
                     self._arm(row)
 

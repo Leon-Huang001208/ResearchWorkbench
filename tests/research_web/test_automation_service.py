@@ -2537,3 +2537,37 @@ async def test_date_callback_respects_maintenance_and_latest_eligibility(tmp_pat
     with pytest.raises(RuntimeError, match="offline"):
         await callback(*job["args"])
     assert not jobs and not clock.executions
+
+
+@pytest.mark.asyncio
+async def test_date_job_rearms_new_period_after_second_save_fails(tmp_path, monkeypatch):
+    service, uid, clock = _gated_service(tmp_path)
+    due = clock.now
+    latest = due + timedelta(days=3)
+    clock.now = latest + timedelta(seconds=1)
+    jobs = {}
+    service.scheduler = SimpleNamespace(
+        remove_job=lambda key: jobs.pop(key, None),
+        get_job=jobs.get,
+        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
+    )
+    save = service.store.save
+    writes = 0
+
+    def fail_second():
+        nonlocal writes
+        writes += 1
+        if writes == 2:
+            raise StoreError("offline")
+        return save()
+
+    monkeypatch.setattr(service.store, "save", fail_second)
+    with pytest.raises(StoreError):
+        await service._scheduled_fire(uid, due.isoformat())
+    assert Store(tmp_path).data["automations"][uid]["next_run_at"] == latest.isoformat()
+    callback, job = jobs.pop("automation:" + uid)
+    assert job["args"] == [uid, latest.isoformat()] and job["run_date"] > clock.now
+    clock.now = job["run_date"]
+    await callback(*job["args"])
+    assert service.get(uid)["readiness"]["reason"] == "missing_authority"
+    assert writes == 3 and not clock.executions
