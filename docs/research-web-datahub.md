@@ -1,5 +1,15 @@
 # Research Web DataHub
 
+## 按截止时点只读查询就绪状态
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
+
+Host 调用 `datahub.readiness.query_readiness(actor=..., scope=..., source_id=..., dataset=..., target_period=..., as_of=..., reader=...)`。主体来自认证上下文，`ReadinessReader` 由服务端绑定当前有权读取的 MarketStoreService 和按 EvidenceKey、UTC 截止时点查原件与验证回执的可信函数。禁止从请求体注入 reader 或回执。只查单个业务日期，每个声明指标恰有一个同频、无额外维度的非空标量。数组和对象在查回执之前即被拒绝，空值、空字符串及纯空白文本仍待补齐，零与布尔假值有效。查询开始、事实读取和回执查询返回时检查取消信号，取消后不生成可执行的就绪结果。预定时间和无数据日证明均不能代替事实。
+
+`known_at` 取采集观测及各事实入库字段的最晚值，`ready_at` 来自对该完整版本的验证通过回执。仅消费 `status == "ready"` 且 `known_at <= ready_at <= as_of` 的结果。按主体、scope.key（含来源和配置）、dataset.key、日期及 `version` 去重。版本为按指标名排序的事实 identity 数组的规范 JSON SHA256，重复验证不换版。`evidence_refs` 依次引用采集和验证凭证并去重。`pending` 或 `blocked` 不返回版本、就绪时间或凭证。读取事实和查找凭证后分别复核当前权限。缺证、错版、拒权均禁止放行，撤权后不返回事实时间、版本或凭证。
+
+历史读若选中截止后才入库的回填修订，保守返回 `pending`，不推断旧版。现有入库字段不证明独立的数据库提交时间。无受信验证回执的来源不能凭入库、日历或连接状态推算就绪。
+
 ## 单次指定来源与历史复用
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"现有业务工具执行接口增加可选的单次来源参数。会话和系统域继续经相同的查询、Broker、读取器与快照路径，逐源复核授权。","diagrams":[]} -->

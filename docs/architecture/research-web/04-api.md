@@ -2,6 +2,8 @@
 
 `GET` 和 `PUT /api/research/projects/{project_id}/plan?mode=claw` 分别恢复和保存长期项目计划，模式也可取 `fingpt`。首次写入提供 `revision=0`、`goal` 和 `owner`。`GET /api/server/system/retention` 仅向管理员返回汇总，未配置清单时仅复用当前账号有效的配额用量估计，清单与候选容量为 null，缺少估计时返回 503。知识库冻结回执不含当前研究摘录，读取证据与下载原件分别复核授权。
 
+`GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
+
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 
 `/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。
