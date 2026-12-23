@@ -140,6 +140,132 @@ class WarehouseBridgeTests(unittest.TestCase):
             self.bridge.missing_queries(query, "wind", "a" * 64)
 
 
+class DailyComparisonTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from app.research_web.datahub.corroboration import Origin, compare_daily
+
+        self.compare = compare_daily
+        self.t = datetime(2025, 1, 2, 10, tzinfo=UTC)
+        self.period = self.t.date()
+        self.dataset = DatasetIdentity(
+            "market_bars",
+            "000001.SZ",
+            "CN",
+            "daily",
+            "CNY",
+            "none",
+            "raw",
+            "b" * 64,
+            ("open", "close"),
+        )
+        self.origins = {}
+        self.policy = Mock(return_value=True)
+        self.read = Mock(return_value=True)
+        self.backend = InMemoryMarketStore(emit_events=False)
+        self.service = MarketStoreService(self.backend, self.read)
+
+        def make(source):
+            scope = StoreScope("alice", "personal", source, "a" * 64)
+            origin = Origin(source, "2025-Q1-v1", self.t, RawOriginal(source.encode()))
+            self.origins[source] = origin
+            return SimpleNamespace(
+                actor="alice", scope=scope, dataset=self.dataset, service=self.service
+            )
+
+        self.primary = make("wind")
+        self.reference = make("baostock")
+        self.seed(self.primary, "2")
+        self.resolve = Mock(
+            side_effect=lambda actor, scope, dataset, period, version: self.origins[scope.source]
+        )
+
+    def seed(self, reader, close):
+        raw = self.origins[reader.scope.source].original
+        facts = tuple(
+            Fact(metric, self.period, "daily", value, self.t, self.t, "v1", raw.sha256)
+            for metric, value in (("close", close), ("open", "1"))
+        )
+        self.backend.commit_batch(reader.scope, self.dataset, Batch(facts, (raw,)))
+
+    def run_check(self):
+        return self.compare(
+            self.primary,
+            self.reference,
+            target_period=self.period,
+            resolve=self.resolve,
+            authorize=self.policy,
+        )
+
+    def test_numeric_match_binds_exact_fact_and_original(self):
+        self.seed(self.reference, "2.0")
+        result = self.run_check()
+        self.assertEqual(result.conflicts, ())
+        self.assertNotEqual(result.reference_version, result.version)
+        self.assertEqual(self.resolve.call_args_list[0].args[-1], result.version)
+        self.assertEqual(self.resolve.call_args_list[1].args[-1], result.reference_version)
+        self.assertEqual(result.capture_ref, self.origins["wind"].original.sha256)
+        self.assertEqual(self.read.call_count, 2)
+
+    def test_conflict_only_lists_affected_metric(self):
+        self.seed(self.reference, "2.01")
+        self.assertEqual(self.run_check().conflicts, ("close",))
+
+    def test_no_evidence_or_wrong_origin_is_not_a_match(self):
+        from dataclasses import replace
+
+        with self.assertRaises(MarketStoreError):
+            self.run_check()
+        self.seed(self.reference, "2")
+        original = self.origins["baostock"]
+        for changes in (
+            {"upstream": "Wind "},
+            {"upstream": "unknown"},
+            {"revision": "v2"},
+            {"original": RawOriginal(b"other")},
+            {"captured_at": self.t.replace(hour=11)},
+        ):
+            self.origins["baostock"] = replace(original, **changes)
+            with self.subTest(changes=changes), self.assertRaises(MarketStoreError):
+                self.run_check()
+
+    def test_non_numeric_never_matches(self):
+        self.seed(self.reference, "true")
+        with self.assertRaises(MarketStoreError):
+            self.run_check()
+
+    def test_wrong_actor_and_units_denied_before_io(self):
+        from dataclasses import replace
+
+        self.reference.actor = "bob"
+        with self.assertRaises(MarketStoreError):
+            self.run_check()
+        self.reference.actor = "alice"
+        self.reference.dataset = replace(self.dataset, units="USD")
+        with self.assertRaises(MarketStoreError):
+            self.run_check()
+        self.read.assert_not_called()
+
+    def test_resolver_failure_does_not_disclose_payload(self):
+        self.resolve.side_effect = RuntimeError("private detail")
+        with self.assertRaisesRegex(MarketStoreError, "^missing_origin$"):
+            self.run_check()
+
+    def test_revocation_and_cancellation(self):
+        from app.research_web.market_store import MarketStoreCancelled, operation_context
+
+        self.seed(self.reference, "2")
+        self.policy.side_effect = [True, True, True, False]
+        with self.assertRaisesRegex(MarketStoreError, "warehouse_access_denied"):
+            self.run_check()
+        with operation_context() as op:
+            op.cancel()
+            with self.assertRaises(MarketStoreCancelled):
+                self.run_check()
+
+
 class DataHubWarehouseTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_gap_cannot_publish_complete_empty_window(self):
         from app.research_web.datahub import DataHub
