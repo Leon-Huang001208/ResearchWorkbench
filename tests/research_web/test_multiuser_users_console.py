@@ -21,7 +21,10 @@ from app.research_web.multiuser.accounts import (
 from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.resident_binding import AttachedPool, LegacyBinding
 from app.research_web.multiuser.runtime import Backend, RuntimeErrorSafe
-from tests.research_web.test_multiuser_runtime import fake_processes as runtime_fake_processes  # noqa: F401
+from tests.research_web.system_business_cases import SystemBusinessCases
+from tests.research_web.test_multiuser_runtime import (  # noqa: F401
+    fake_processes as runtime_fake_processes,  # shared fixture
+)
 
 ORIGIN = "http://localhost"
 ADMIN_PW = "a safe admin password"
@@ -85,8 +88,7 @@ def test_account_store_m1_migration_touch_revoke_and_delete(tmp_path: Path):
     legacy_db = legacy_root / "accounts.sqlite3"
     legacy_db.touch(mode=0o600)
     with sqlite3.connect(legacy_db) as db:
-        db.execute(
-            """
+        db.execute("""
             CREATE TABLE accounts (
                 id TEXT PRIMARY KEY,
                 username TEXT UNIQUE NOT NULL,
@@ -98,8 +100,7 @@ def test_account_store_m1_migration_touch_revoke_and_delete(tmp_path: Path):
                 scrypt_r INTEGER NOT NULL,
                 scrypt_p INTEGER NOT NULL
             )
-            """
-        )
+            """)
 
     now = [1000.0]
     store = AccountStore(legacy_root, clock=lambda: now[0])
@@ -205,7 +206,9 @@ def test_harness_token_store_revoke_all_and_active_counts(tmp_path: Path):
     for tok in (t1, t2, t_exp):
         with pytest.raises(AccountError, match="^invalid_mcp_token$"):
             tokens.verify_token(tok, issuer=ORIGIN, resource=ORIGIN + "/mcp/harness")
-    assert tokens.verify_token(b1, issuer=ORIGIN, resource=ORIGIN + "/mcp/harness").user_id == bob.id
+    assert (
+        tokens.verify_token(b1, issuer=ORIGIN, resource=ORIGIN + "/mcp/harness").user_id == bob.id
+    )
 
 
 @pytest.mark.asyncio
@@ -331,7 +334,9 @@ def test_gateway_users_panoramic_console_endpoints(tmp_path: Path):
         "idle_seconds": 100.0,
     }
     upstream = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
-    app = create_gateway(store := accounts, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True)
+    app = create_gateway(
+        store := accounts, pool, origin=ORIGIN, upstream=upstream, mcp_enabled=True
+    )
 
     with TestClient(app, base_url=ORIGIN) as client:
         # Alice logs in and registers an MCP token + online local data bridge.
@@ -585,3 +590,7 @@ def test_dev_preview_m1_users_console_parity(tmp_path: Path):
 
         assert client.delete("/api/server/users/dev-admin").status_code == 409
         assert client.delete(f"/api/server/users/{created_id}").status_code == 200
+
+
+class TestSystemBusiness(SystemBusinessCases):
+    """Scope operational status to the authorized admin view."""

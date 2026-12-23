@@ -20,6 +20,9 @@ from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.system_routes import router
 from app.research_web.system_diagnostics import diagnose
 from tests.research_web import test_event_api
+from tests.research_web.system_device_cases import SystemDeviceCases
+from tests.research_web.system_recovery_cases import SystemRecoveryCases
+from tests.research_web.system_versions_cases import SystemVersionsCases
 
 host_event_api = test_event_api.event_api
 
@@ -1325,3 +1328,15 @@ def test_business_device_link_survives_reordering_and_rejects_ambiguity():
     ambiguous = diagnose({"devices": [device, device]}, snapshot)
     assert ambiguous["impact"][0]["possible_blockers"] == []
     assert "business.analysis" in ambiguous["unknown"]
+
+
+class TestSystemDevice(SystemDeviceCases):
+    """Recheck device grants when the connection changes."""
+
+
+class TestSystemRecovery(SystemRecoveryCases):
+    """Require current recovery evidence for each protected resource."""
+
+
+class TestSystemVersions(SystemVersionsCases):
+    """Bind scheduled work to the exact approved version."""

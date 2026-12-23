@@ -15,6 +15,15 @@ from app.research_web.report_workflows.correction_scope import (
 from app.research_web.research_quality_service import quality_versions, report_delivery
 from app.research_web.resources.research_report import archive_report_version
 from app.research_web.store import Store
+from tests.research_web.delivery_access_cases import DeliveryAccessCases
+from tests.research_web.delivery_corrections_cases import (
+    DeliveryCorrectionsCases,
+)
+from tests.research_web.delivery_notifications_cases import (
+    DeliveryNotificationsCases,
+)
+from tests.research_web.delivery_presend_cases import DeliveryPresendCases
+from tests.research_web.delivery_tracking_cases import DeliveryTrackingCases
 
 
 def fixture(tmp_path):
@@ -247,3 +256,23 @@ def test_invalid_approval_never_reads_evidence():
     for report in (replace(REPORT, approval_digest=""), replace(REPORT, version_sha256="invalid")):
         impact = resolver.resolve(report, "event")
         assert impact.result == "unknown" and impact.reason == "invalid_binding"
+
+
+class TestDeliveryAccess(DeliveryAccessCases):
+    """Recheck file grants before serving approved report bytes."""
+
+
+class TestDeliveryCorrections(DeliveryCorrectionsCases):
+    """Keep replacement approvals separate for each recipient."""
+
+
+class TestDeliveryNotifications(DeliveryNotificationsCases):
+    """Preserve matched rules and respect notification preferences."""
+
+
+class TestDeliveryPresend(DeliveryPresendCases):
+    """Validate authorization and retry evidence at delivery time."""
+
+
+class TestDeliveryTracking(DeliveryTrackingCases):
+    """Track each target without disclosing other recipients."""
