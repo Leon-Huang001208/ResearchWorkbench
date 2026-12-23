@@ -4,8 +4,8 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   /* Upgraded primary dock module icons (crisp geometry + subtle duotone fill) */
   navMarket: (
     <>
-      <circle cx="12" cy="12" r="9"/>
-      <path d="M5 6.5 8 8h2l2 2-1 2H8l-1 2-1-2-3-1.5M19.5 7H16l-2 2v2l2 2h4.9M10 20.7V17l2-2 3 1.5V20"/>
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M5 5l2 3 3.5 1.5L12 13h2l1-5h6M2 11h4l1.5 5 3 1.5v4.3M15 21.5l-1-3.5 2.5-3h5"/>
     </>
   ),
   navAssets: (

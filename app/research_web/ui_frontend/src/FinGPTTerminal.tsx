@@ -707,7 +707,7 @@ export function FinGPTTerminal(p:FormProps) {
         }}}/>
       <div className="fg-row fg-bar">
         {add}
-        {home && !headerMode && layout!=='focus' && modeToggle}
+        {(!home || layout!=='focus' || headerMode) && modeToggle}
         <Select className="fg-model" aria-label="选择模型" value={modelValue} disabled={!enabled} onChange={e=>{
           const value=e.target.value;
           setLocal(value==='local');
@@ -788,11 +788,12 @@ export function FinGPTTerminal(p:FormProps) {
       void run(async()=>{await t.reset();fill(q);});
     }else fill(q,true);
   };
-  const spaceButton=sharedDesk && <Button size="sm" variant="ghost" className="fg-space-toggle"
+  const spaceButton=sharedDesk && <Button size="sm" variant="ghost" className="fg-space-toggle" data-tooltip="研究空间"
+    onClick={()=>{if(!p.researchSpaceOpen)setWorkspace('panels');}}
     data-toggle-context="" aria-label="研究空间" aria-expanded={!!p.researchSpaceOpen}>
-    <ShellIcon name="panel"/><span>研究空间</span>
+    <ShellIcon name="panel"/>
   </Button>;
-  const requestHeader=<header className="fg-row fg-head">{modeToggle}
+  const requestHeader=<header className="fg-row fg-head">
     {record?.local && <small>本地检索 · DataHub 原始快照</small>}
     {spaceButton}
     {!sharedDesk && !deskOpen && refs.length>0 && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
@@ -874,7 +875,6 @@ export function FinGPTTerminal(p:FormProps) {
       {home?<div className="fg-home">
         <header className="fg-welcome">
           <h1><span className="brand-mark"><img src="/static/assets/brand/brand-mark.png" alt="华安" width={108} height={120}/></span><span>今天想在FinGPT研究什么</span></h1>
-          {headerMode && modeToggle}
           {spaceButton}
         </header>
         {composer}
@@ -1049,8 +1049,8 @@ function AnswerActions({t,question,text,sources,sessionId,retry,run,busy,origin,
     <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
   return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
     {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
-    {retry && !busy && action('refresh','重新回答',retry)}
     {action('download','导出',()=>onExport(report))}
+    {retry && !busy && action('refresh','重新回答',retry)}
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
       aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
     {expanded && <>

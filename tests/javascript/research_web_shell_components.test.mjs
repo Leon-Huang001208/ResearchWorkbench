@@ -1996,7 +1996,9 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(container.querySelector('.fg-space-splitter'),null);
     await paintStudy(detail,context);
     const toolbar=container.querySelector('.fg-actions');
-    assert.deepEqual(Array.from(toolbar.querySelectorAll('button'),b=>b.getAttribute('aria-label')),['复制回答','重新回答','导出','更多回答操作']);
+    assert.deepEqual(Array.from(toolbar.querySelectorAll('button'),b=>b.getAttribute('aria-label')),['复制回答','导出','重新回答','更多回答操作']);
+    assert.ok(container.querySelector('.fg-bar').querySelector('.fg-mode'));
+    assert.equal(container.querySelector('.fg-head').querySelector('.fg-mode'),null);
     assert.doesNotMatch(toolbar.textContent,/继续研究|翻译/);
     assert.deepEqual(Array.from(container.querySelector('.fg-followups').querySelectorAll('button'),b=>b.textContent),['问题一','问题二','问题三']);
     const beforeFollowup=sends.length;
@@ -2024,6 +2026,14 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.doesNotMatch(container.querySelector('.fg-feed').textContent,/外部委托/);
     await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'});
     assert.equal(container.querySelectorAll('.fg-reference-host').length,0);
+    assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
+    container.querySelector('.fg-space-nav').querySelectorAll('button').at(-1).click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.deepEqual(Array.from(container.querySelector('.fg-panel-picker').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
+    const chooser=container.querySelector('.fg-panel-picker');
+    await clickText(chooser,'活动');
+    assert.equal(container.querySelector('.fg-panel-picker'),chooser);
+    assert.ok(chooser.hasAttribute('hidden'));
     assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
     await paintStudy({...detail,status:'failed',datasets:[],qa_events:[],research_quality:{status:'missing',issues:['report_missing']},error:'模型服务返回 HTTP 403，本轮未成稿。'},context);
     assert.doesNotMatch(container.querySelector('.fg-reference-host').textContent,/工作笔记/);

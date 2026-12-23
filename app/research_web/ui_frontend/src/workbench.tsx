@@ -122,16 +122,18 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
 // Keep the handle mounted on the main column even when the panel is closed.
 function ResearchSplitter({ open }: { open: boolean }) {
   const handle = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x: number; width: number; preferred: number; moved: boolean } | null>(null);
-  const [preferred, setPreferred] = useState(330);
+  const drag = useRef<{ id: number; x: number; width: number; preferred: number | null; moved: boolean } | null>(null);
+  const [preferred, setPreferred] = useState<number | null>(null);
+  const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
   const widthLimit = (available:number) => Math.max(264, Math.min(720, Math.floor(available - 752)));
-  const width = Math.min(preferred, limit);
+  const width = Math.min(preferred ?? defaultWidth, limit);
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       // Reserve room for the history, composer and navigation rail.
+      setDefaultWidth(Math.max(264, Math.round(entry.contentRect.width * 7 / 24)));
       setLimit(widthLimit(entry.contentRect.width));
     });
     observer.observe(shell);
@@ -472,7 +474,8 @@ function Workbench({
           )}
         </main>
         {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
-        {contextProps ? <ContextPanel {...contextProps} showingNotes={deskView[0] === 'notes'}
+        {contextProps ? <ContextPanel {...contextProps} choosingPanel={deskView[0] === 'panels'} onChoosePanel={() => deskView[1]('panels')}
+          showingNotes={deskView[0] === 'notes'}
           onShowSources={() => deskView[1]('refs')} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (
