@@ -655,6 +655,63 @@ def test_attribution_rejects_unbound_claim_and_upgrade(api):
         assert response.status_code == 422, response.text
 
 
+def test_report_freeze_does_not_grant_history(api):
+    from tests.research_web.test_weknora_service import approved
+
+    client, host, upstream, _ = api
+    session(client, host, upstream)
+    base = "/api/research/knowledge/"
+    headers = {"X-Research-User-Action": "?1"}
+    scope = client.post(base + "scopes", headers=headers, json=approved().model_dump()).json()
+    body = {"scope_id": scope["id"], "chunks": {"d1": ["c1"]}}
+    rejected = client.post(
+        base + "freeze", headers=headers, json={**body, "historical_eligible": True}
+    )
+    assert rejected.status_code == 422
+    frozen = client.post(base + "freeze", headers=headers, json=body).json()
+    restored = client.get(base + "evidence/" + frozen["id"]).json()
+    assert restored == frozen
+    assert restored["historical_eligible"] is False
+    assert restored["formal_report_status"] == "NOT_ACCEPTED"
+
+
+def test_readable_versions_do_not_grant_historical_eligibility(api):
+    client, host, _, _ = api
+    payload, read, headers = _attributed(api)
+    base = "/api/research/knowledge/"
+    sid = payload["session_id"]
+
+    def post(route, body, status=200):
+        response = client.post(base + route, json=body, headers=headers)
+        assert response.status_code == status
+        return response.json()
+
+    payload["attributions"][0]["category"] = "conclusion"
+    frozen = post("freeze", payload)
+    read["evidence_ids"] = [frozen["id"]]
+    reuse = {**read, "mode": "reuse"}
+    reviewed = post("read", reuse)
+    assert reviewed["groups"][0]["items"][0]["status"] == "pending_review"
+    for result in (frozen, post("read", read), reviewed):
+        assert result["historical_eligible"] is False
+        assert result["formal_report_status"] == "NOT_ACCEPTED"
+    post("read", {**reuse, "historical_eligible": True}, 422)
+
+    host.knowledge.sync.rows[0]["version"] = 2
+    current = post("search", {"session_id": sid, "query": "q"})["items"][0]
+    for hit, version, status in (
+        (payload["hit_ids"][0], 1, "superseded"),
+        (current["hit_id"], 2, "current"),
+    ):
+        item = post("read", {"session_id": sid, "hit_id": hit})
+        assert item["document_version"] == version and item["source_status"] == status
+        assert item["content"] == "A cited paragraph" and item["sha256"] == current["sha256"]
+        assert item["historical_eligible"] is False and "source_time_unknown" in item["limitations"]
+    for body in (read, reuse):
+        assert post("read", body, 409)["error"]["code"] == "knowledge_current_version_changed"
+    assert host.knowledge.store.read("evidence", frozen["id"])["historical_eligible"] is False
+
+
 def test_attribution_rechecks_source_and_session(api):
     client, host, upstream, _ = api
     _, read, headers = _attributed(api)
@@ -961,6 +1018,10 @@ def test_l0_batch_undo_only_new_references(intake_api):
     assert not sync.history("existing.txt")[0]["tombstone"]
     again = request(["added.txt"]).json()
     assert again["items"][0]["version"] == 2
+    assert again["items"][0]["sha256"] == ref["sha256"]
+    assert request.parse(ref).status_code == 409
+    current = request.parse({**ref, "version": 2})
+    assert current.status_code == 200 and current.json()["historical_eligible"] is False
     assert request.batch(batch, "undo").json() == result
     assert not sync.history("added.txt")[-1]["tombstone"]
     assert request.batch(again, "undo").json()["removed"] == ["added.txt"]
