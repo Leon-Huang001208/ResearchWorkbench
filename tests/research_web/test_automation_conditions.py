@@ -252,11 +252,12 @@ async def test_two_warehouses_recheck_before_revision(host):
     assert not host.app.list_runs()["items"]
     right.lookup.side_effect = right.receipt
     host.gate.clear()
-    first = await submit()
     try:
+        first = await submit()
         assert first.status == "submitted"
         await asyncio.wait_for(host.started.wait(), 2)
-        assert (await submit()).run_id == first.run_id
+        duplicate = await submit()
+        assert (duplicate.status, duplicate.run_id) == ("existing", first.run_id)
         right.commit(
             replace(right.facts[0], source_version="v2", value_json="2", ingested_at=cutoff)
         )
@@ -264,15 +265,24 @@ async def test_two_warehouses_recheck_before_revision(host):
     finally:
         host.gate.set()
         await host.app.wait_for_idle()
-    right.allowed = False
-    assert (await submit()).reason == "access_denied"
-    assert len(host.app.list_runs()["items"]) == 1
-    right.allowed = True
+    for warehouse in (left, right):
+        warehouse.allowed = False
+        denied = await submit()
+        await host.app.wait_for_idle()
+        assert (denied.status, denied.reason) == ("blocked", "access_denied")
+        assert [row["id"] for row in host.app.list_runs()["items"]] == [first.run_id]
+        assert host.calls == [first.run_id]
+        warehouse.allowed = True
     a, b = await asyncio.gather(submit(), submit())
     await host.app.wait_for_idle()
     assert {a.status, b.status} == {"submitted", "existing"}
     assert a.run_id == b.run_id != first.run_id
     host.app = host.service()
     host.app.now = lambda: cutoff
-    assert (await submit()).run_id == a.run_id
+    recovered = await submit()
+    await host.app.wait_for_idle()
+    assert (recovered.status, recovered.run_id) == ("existing", a.run_id)
+    rows = host.app.list_runs()["items"]
+    assert len(rows) == 2
+    assert {row["id"] for row in rows} == {first.run_id, a.run_id}
     assert host.calls == [first.run_id, a.run_id]
