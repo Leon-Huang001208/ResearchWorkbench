@@ -692,16 +692,19 @@ class AutomationService:
             "definition_snapshot": self._definition_snapshot(self._row(automation_id)),
         }
         automation = self._row(automation_id)
-        if "readiness_wait_minutes" in automation:
-            row["delivery_targets"] = {
-                cid: _canonical_sha(self._delivery_channel(cid))
-                for cid in automation.get("delivery", {}).get("channel_ids", [])
-            }
-        if (
-            automation.get("delivery", {}).get("channel_ids")
-            or "readiness_wait_minutes" in automation
-        ):
+        guarded = "readiness_wait_minutes" in automation
+        channels = automation.get("delivery", {}).get("channel_ids", [])
+        if guarded or channels:
             row["delivery_receipts"] = {}
+            row["delivery_targets"] = {}
+            for cid in channels:
+                try:
+                    row["delivery_targets"][cid] = _canonical_sha(self._delivery_channel(cid))
+                except AutomationError:
+                    if guarded:
+                        raise
+                    # An unavailable ordinary channel must not prevent research.
+                    log.warning("automation_target_snapshot_unavailable")
         if status == "blocked_version" and "readiness_wait_minutes" in automation:
             automation["readiness"] = {"status": "blocked", "reason": "blocked_version"}
         previous_run_id = automation.get("last_run_id")
@@ -1135,7 +1138,10 @@ class AutomationService:
         receipts = run["delivery_receipts"]
         receipt = receipts.get(channel_id)
         if receipt:
-            if receipt["status"] in {"sending", "unknown"}:
+            if receipt["status"] in {"sending", "unknown"} or (
+                retry and receipt["status"] == "not_delivered"
+            ):
+                # A negative lookup may have been superseded since the intent was saved.
                 self._confirm_delivery(run, channel_id, receipt)
             if not retry or receipt["status"] != "not_delivered":
                 return receipt
@@ -1211,6 +1217,8 @@ class AutomationService:
                 receipt.update(status="failed", failure_code=rejected.code)
             else:
                 receipt.update(status=result["status"], failure_code=result["failure_code"])
+                if receipt["failure_code"] == "smtp_partial_refusal":
+                    receipt["manual_required"] = True
             if receipt["status"] == "unknown":
                 self._confirm_delivery(run, channel_id, receipt)
         self.store.save()
@@ -1223,8 +1231,10 @@ class AutomationService:
         async with self.lock:
             row = self._run_row(run_id)
             automation = row["definition_snapshot"]
+            active = self.tasks.get(run_id)
             if (
-                "readiness_wait_minutes" not in automation
+                (active is not None and not active.done())
+                or "readiness_wait_minutes" not in automation
                 or row["research_status"] != "completed"
                 or row["delivery_status"] != "failed"
                 or channel_id not in row.get("delivery_receipts", {})
@@ -1235,8 +1245,10 @@ class AutomationService:
             except MarketStoreCancelled:
                 self._cancel_readiness_run(row)
                 raise
-        # _deliver records pending before its first await. Do not hold the
-        # scheduler lock over I/O or a retry delay.
+            owner = asyncio.current_task()
+            assert owner is not None
+            self.tasks[run_id] = owner
+        # Publish ownership before yielding, without holding the lock during I/O.
         try:
             await self._deliver(automation, row, retry_target=channel_id)
         except MarketStoreCancelled:
@@ -1246,6 +1258,9 @@ class AutomationService:
             row.update(delivery_status="failed", delivery_failure_code="service_stopped")
             self.store.save()
             raise
+        finally:
+            if self.tasks.get(run_id) is owner:
+                self.tasks.pop(run_id)
         return self._public(row)
 
     async def _deliver(self, automation: dict, run: dict, *, retry_target=None) -> None:
@@ -1291,7 +1306,9 @@ class AutomationService:
             event["attachments"] = run.get("artifacts", [])
         for channel_id in channels:
             if guarded:
-                if retry_target and channel_id != retry_target:
+                if retry_target and (
+                    channel_id != retry_target or not run["delivery_receipts"].get(channel_id)
+                ):
                     results.append(
                         run["delivery_receipts"].get(
                             channel_id,
@@ -1332,7 +1349,13 @@ class AutomationService:
             self.store.save()
             try:
                 channel = self._delivery_channel(channel_id)
+                expected = run.get("delivery_targets", {}).get(channel_id)
+                if not expected or expected != _canonical_sha(channel):
+                    receipt["manual_required"] = True
+                    raise AutomationError("交付目标版本无法确认", "delivery_target_changed", 409)
                 receipt.update(await self.dispatcher.deliver(run, channel, event))
+                if receipt.get("failure_code") == "smtp_partial_refusal":
+                    receipt["manual_required"] = True
             except MarketStoreCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001 - isolate each configured channel.

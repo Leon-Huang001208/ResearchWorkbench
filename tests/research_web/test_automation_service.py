@@ -2670,3 +2670,272 @@ async def test_recovery_delivery_checkpoint_isolated(
             assert item["delivery_status"] == "delivered"
         assert len(sent) == int(persistent or checkpoint != "sending")
         assert research == (["existing"] if resume else ["new"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["webhook", "feishu_app"])
+@pytest.mark.parametrize("change", ["cancel", "revoke", "revision", "allow"])
+async def test_business_connection_guard(tmp_path, monkeypatch, kind, change):
+    import threading
+
+    from app.research_web.automation import transport
+
+    loop = asyncio.get_running_loop()
+    opened, closed = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    revision = ["old"]
+    requests = []
+
+    class Connection(transport._PinnedHTTPSConnection):
+        def connect(self):
+            self.token = kind == "feishu_app" and not requests
+            if not self.token:
+                loop.call_soon_threadsafe(opened.set)
+                assert release.wait(5)
+
+        def request(self, *args, **kwargs):
+            requests.append("token" if self.token else "business")
+
+        def getresponse(self):
+            return SimpleNamespace(
+                status=200,
+                getheaders=list,
+                read=lambda _: b'{"code":0,"tenant_access_token":"offline"}',
+            )
+
+        def close(self):
+            if not getattr(self, "token", True):
+                loop.call_soon_threadsafe(closed.set)
+
+    monkeypatch.setattr(transport, "_PinnedHTTPSConnection", Connection)
+    channels = SimpleNamespace(
+        get=lambda cid: {
+            "id": cid,
+            "configured": True,
+            "enabled": True,
+            "kind": kind,
+            "configuration_revision": revision[0],
+        },
+        configuration=lambda _: {
+            "endpoint": "https://test.example.org/post",
+            "secret": "offline",
+            "app_id": "offline",
+            "receive_id": "offline",
+        },
+    )
+    sender = transport.DeliveryTransport(channels, resolver=lambda *_: ["93.184.216.34"])
+    app, _, clock = _offline_delivery(tmp_path, sender, asyncio.sleep, ["a"])
+    app.channel_store = channels
+    await app.tick()
+    try:
+        await asyncio.wait_for(opened.wait(), 5)
+        if change == "cancel":
+            task = next(iter(app.tasks.values()))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif change == "revoke":
+            clock.decision = ("blocked", "access_denied", None)
+        elif change == "revision":
+            revision[0] = "new"
+    finally:
+        release.set()
+    await asyncio.wait_for(closed.wait(), 5)
+    await app.wait_for_idle()
+    assert requests == (["token"] if kind == "feishu_app" else []) + (
+        ["business"] if change == "allow" else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_retry_start_exclusion(tmp_path):
+    from app.research_web.automation.delivery import BeforeSendError
+
+    paused, release = asyncio.Event(), asyncio.Event()
+    calls = []
+    checked = []
+
+    async def send(channel, _event):
+        calls.append(channel["id"])
+        if len(calls) == 2:
+            raise TimeoutError
+        if len(calls) == 3:
+            raise BeforeSendError
+
+    async def pause(_):
+        paused.set()
+        await release.wait()
+
+    app, _, _ = _offline_delivery(tmp_path, send, pause, ["a", "b"])
+
+    def lookup(_run, _channel, attempt):
+        checked.append(attempt)
+        return "not_delivered"
+
+    app.delivery_lookup = lookup
+    await app.tick()
+    await app.wait_for_idle()
+    rid = app.list_runs()["items"][0]["id"]
+    job = asyncio.create_task(app.retry_delivery_target(rid, "b"))
+    try:
+        await asyncio.wait_for(paused.wait(), 5)
+        prior = list(checked)
+        await app.start()
+        other = app.tasks.get(rid)
+        if other is not None and other is not job:
+            await other
+        denied = False
+        try:
+            await app.retry_delivery_target(rid, "b")
+        except AutomationError:
+            denied = True
+    finally:
+        release.set()
+        await job
+    assert (calls, checked, denied) == (["a", "b", "b", "b"], prior, True)
+    assert rid not in app.tasks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recover", [False, True])
+@pytest.mark.parametrize("verdict", ["accepted", "delivered", "missing", "error", "not_delivered"])
+async def test_recheck_retry_receipt(tmp_path, recover, verdict):
+    calls = []
+    checked = []
+
+    async def send(*_):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError
+
+    app, _, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a"])
+    app.delivery_lookup = lambda *_: "not_delivered"
+    await app.tick()
+    await app.wait_for_idle()
+    row = next(iter(app.store.data["automation_runs"].values()))
+    attempt = row["delivery_receipts"]["a"]["attempt_id"]
+
+    def lookup(_run, _cid, key):
+        checked.append(key)
+        if verdict == "error":
+            raise OSError
+        return verdict
+
+    app.delivery_lookup = None if verdict == "missing" else lookup
+    if recover:
+        row.update(
+            delivery_status="pending",
+            delivery_retry_target={"channel_id": "a", "attempt_id": attempt},
+        )
+        app.store.save()
+        restored = AutomationService(
+            Store(tmp_path),
+            scheduler=False,
+            now=lambda: clock.now,
+            target_resolver=app.target_resolver,
+            dispatcher=app.dispatcher,
+            channel_store=app.channel_store,
+            delivery_lookup=app.delivery_lookup,
+        )
+        restored._readiness_key = app._readiness_key
+        app = restored
+        await app.start()
+        await app.wait_for_idle()
+    else:
+        await app.retry_delivery_target(row["id"], "a")
+    receipt = app.list_runs()["items"][0]["delivery_receipts"]["a"]
+    assert len(calls) == (2 if verdict == "not_delivered" else 1)
+    assert checked == ([] if verdict == "missing" else [attempt])
+    if verdict in ("missing", "error"):
+        assert receipt["manual_required"] and receipt["status"] == "unknown"
+    else:
+        assert receipt["status"] == "delivered"
+
+
+@pytest.mark.asyncio
+async def test_smtp_partial_refusal(tmp_path):
+    from unittest.mock import MagicMock
+
+    from app.research_web.automation.transport import DeliveryTransport
+
+    smtp = MagicMock()
+    smtp.__enter__.return_value = smtp
+    smtp.send_message.return_value = {"b@example.test": (550, b"refused")}
+    channels = SimpleNamespace(
+        get=lambda cid: {"id": cid, "kind": "smtp", "configured": True, "enabled": True},
+        configuration=lambda _: {
+            "smtp_host": "smtp.example.test",
+            "smtp_port": 587,
+            "sender": "offline@example.test",
+            "recipients": ["a@example.test", "b@example.test"],
+        },
+    )
+    app, _, _ = _offline_delivery(
+        tmp_path,
+        DeliveryTransport(channels, smtp_factory=lambda *_args, **_kw: smtp),
+        asyncio.sleep,
+        ["a"],
+    )
+    app.channel_store = channels
+    await app.tick()
+    await app.wait_for_idle()
+    row = app.list_runs()["items"][0]
+    assert (
+        row["delivery_status"] == "failed"
+        and row["delivery_failure_code"] == "smtp_partial_refusal"
+    )
+    app.delivery_lookup = lambda *_: "not_delivered"
+    await app.retry_delivery_target(row["id"], "a")
+    assert row["delivery_receipts"]["a"]["manual_required"] is True
+    assert smtp.send_message.call_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True, "legacy"])
+async def test_ordinary_unsent_revision(tmp_path, changed):
+    sent = []
+    revision = {"a": "1", "b": "1"}
+
+    async def deliver(_run, channel, _event):
+        sent.append(channel["id"])
+        return {"status": "delivered", "attempts": 1, "failure_code": None}
+
+    def service():
+        return AutomationService(
+            Store(tmp_path),
+            scheduler=False,
+            channel_store=SimpleNamespace(
+                get=lambda cid: {
+                    "id": cid,
+                    "enabled": True,
+                    "configured": True,
+                    "configuration_revision": revision[cid],
+                }
+            ),
+            dispatcher=SimpleNamespace(deliver=deliver),
+            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
+        )
+
+    app = service()
+    plan = app.create(
+        automation_body(delivery={"channel_ids": ["a", "b"], "include_attachments": False})
+    )
+    row = app._new_run(
+        plan["id"], trigger="schedule", scheduled_for=None, retry_of=None, status="completed"
+    )
+    row.update(
+        delivery_status="pending", delivery_receipts={"a": {"status": "delivered", "attempts": 1}}
+    )
+    if changed == "legacy":
+        row.pop("delivery_targets")
+    app.store.save()
+    if changed is True:
+        revision["b"] = "2"
+    restored = service()
+    await restored.start()
+    await restored.wait_for_idle()
+    assert sent == ([] if changed else ["b"])
+    if changed:
+        assert (
+            restored.list_runs()["items"][0]["delivery_failure_code"] == "delivery_target_changed"
+        )

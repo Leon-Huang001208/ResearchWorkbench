@@ -78,6 +78,13 @@ class DeliveryDispatcher:
             except MarketStoreCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001 - transports expose backend errors.
+                if getattr(exc, "code", None) == "smtp_partial_refusal":
+                    log.warning("automation_smtp_partial_refusal", attempt=attempt)
+                    return {
+                        "status": "failed",
+                        "attempts": attempt,
+                        "failure_code": "smtp_partial_refusal",
+                    }
                 if (before_attempt is not None or guarded is not None) and not isinstance(
                     exc, BeforeSendError
                 ):
