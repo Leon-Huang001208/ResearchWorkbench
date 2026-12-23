@@ -221,6 +221,8 @@ def test_operations_original_attempt(host):
     }
     host.run["delivery_targets"]["mail"] = target
     host.observe()
+    assert host.check()["action"] == "verify"
+    host.reply = "accepted"
     assert host.check() == {
         "action": "recorded",
         "attempt_id": "orig",
@@ -232,7 +234,9 @@ def test_operations_original_attempt(host):
     target["status"] = target["attempts"][0]["status"] = "unknown"
     host.reply = "delivered"
     assert host.check()["evidence"] == "delivered"
-    assert host.queries == [("run", "mail", "orig")]
+    assert host.queries == [("run", "mail", "orig")] * 4
+    target["status"] = target["attempts"][0]["status"] = "signed"
+    assert host.check()["action"] == "verify"
     host.run["delivery_receipts"]["mail"] = {
         "status": "delivered",
         "attempt_id": "second",

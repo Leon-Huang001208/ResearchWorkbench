@@ -13,6 +13,6 @@ R34 的账号内 Host 接口。`CorrectionWindow` 仅维护更正与复核依据
 
 `check(execution_id, channel_id)` 只给建议。仅 eligible 可继续原领取流程，由原宿主互斥领取，复查目标并保存原尝试。仅在该次现场连接的发前回调内以 `active_attempt` 传正在发送的原编号，再次检查，只有 content_clear 表示通过内容检查。重启不得由旧 sending 恢复现场回调。调用方仍需原许可、预算、时效和发前校验。
 
-只读原 `automation_runs`。Operations 使用 `delivery_targets[channel_id].attempts`，旧 Automation 使用 `delivery_receipts[channel_id]`。同渠道账冲突、绑定歧义或缺失返回 verify。未知、发送中及旧版归并后的 delivered 只用 `lookup(execution_id, channel_id, attempt_id)` 查原权威事实。无定论保持 verify。accepted、delivered、signed 逐级判定是否达到 required，recorded 即使未达标也不自动重发。不得将这些建议写回为真实送达。
+只读原 `automation_runs`。Operations 使用 `delivery_targets[channel_id].attempts`，旧 Automation 使用 `delivery_receipts[channel_id]`。同渠道账冲突、绑定歧义或缺失返回 verify。未知、发送中及所有受理、送达、签收摘要（含旧版归并后的 delivered）只用 `lookup(execution_id, channel_id, attempt_id)` 查原权威事实。由原宿主核对执行时范围、批准、尝试历史和回执时间，无定论或等级倒退保持 verify。accepted、delivered、signed 逐级判定是否达到 required，recorded 即使未达标也不自动重发。不得将这些建议写回为真实送达。
 
 单 Host 在 Store 写锁内保存 `automation_correction_evidence`。停用前先停相关领取和发前调用，保留证据及原账，旧代码不能执行新暂停约束。

@@ -123,16 +123,20 @@ def _receipt(run, binding, lookup, active_attempt):
         return verify
     if active_attempt is not None:
         return None if state == "sending" and attempt == active_attempt else verify
-    if state in ("unknown", "sending"):
-        state = _read(lookup, binding.execution_id, channel, attempt)
     levels = ("accepted", "delivered", "signed")
-    if state not in levels:
+    if state not in (*levels, "unknown", "sending"):
+        return {**verify, "attempt_id": attempt}
+    # Only the owner can verify the original scope, timing and receipt history.
+    confirmed = _read(lookup, binding.execution_id, channel, attempt)
+    if confirmed not in levels or (
+        state in levels and levels.index(confirmed) < levels.index(state)
+    ):
         return {**verify, "attempt_id": attempt}
     return {
         "action": "recorded",
         "attempt_id": attempt,
-        "evidence": state,
-        "complete": levels.index(state) >= levels.index(binding.required),
+        "evidence": confirmed,
+        "complete": levels.index(confirmed) >= levels.index(binding.required),
     }
 
 
