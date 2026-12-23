@@ -1103,3 +1103,5 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 <!-- sync-note 2026-12-21-reports-studio: `agent_executors.py` 外部 CLI 执行强制 `shell=False`，API Key 仅写入 `0600` 本地凭据文件且接口响应永不回显明文；`document_preview.py` 将临时 Fontconfig 隔离在 `TemporaryDirectory` 内，保持 `runs/` 无符号链接安全校验。 -->
 
 固定报告使用网关校验的授权连接绑定领取者。回环来源与内部头沿用改稿校验；同名执行者、其他连接和无连接上传均不能覆盖已绑定的任务。
+
+更正取证须重验当前操作者对整篇及全部来源的权限。撤权或绑定不一致时返回 `unknown`，清空来源、引用和证据标识，禁止按可见子集判定排除。
