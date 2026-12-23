@@ -318,7 +318,7 @@ Hot 安装变更沿既有 Mac Bootstrap 验收：公开安装器运行后，在 
 
 GitHub 是 Mac、Windows 和 Codex worktree 之间 Git-managed source code 的唯一真相源。不得使用云盘文件夹、Finder/Explorer 覆盖、U 盘、移动硬盘或同步工具复制源码；移动介质只可保存 data、database、model、cache 或 artifact。
 
-远端长期只保留 `master`。日常流程固定为：
+远端长期只保留 `master`。独立任务走[单工作树 PR](../AGENTS.md#单工作树-pr)。
 
 ```text
 master
@@ -328,7 +328,7 @@ master
   → routed CI
   → merge master
   → preserve evidence and reclaim task resources/cache within aggregate20GiB
-  → retire merged, unused task source worktrees through GitSafety
+  → retire merged, unused worktree via its owner
 ```
 
 短期分支使用 `feat/*`、`fix/*`、`refactor/*`、`codex/*`、`platform/windows/*` 或 `platform/macos/*`。Mac 是主要开发机，负责功能、架构、重构和 macOS 本地验证；Windows 默认运行 `git switch master` 与 `git pull --ff-only` 后验证最新集成版本，验证成功不创建分支。只有 Windows-only 缺陷才从最新 `master` 建立 `platform/windows/*`，并通过 PR 回到 `master`。需要 GitHub Windows CI 时，Windows 真机先 checkout 待验 ref、读取 `git rev-parse HEAD`，再从该机 dispatch workflow 并传入 `expected_sha`；Mac 不发送 Windows dispatch。禁止长期维护 `windows`、`macos`、`develop` 或设备专属代码线。
@@ -337,7 +337,7 @@ master
 
 ## 多窗口批量集成
 
-同一 Mac mini 上的并行任务仍从最新主线分别 `--start`。分配一个集成窗口负责共享 README、索引、路由冲突及 18088 的构建和切换，沿用 UI 即时预览要求。已经发布的 PR 沿原任务交付。独立任务可以继续单独交付。
+仅明确共用一个 PR 的模块从最新主线分别 `--start`，指定集成窗口。以下冻结和计时只适用于显式 `--ready` 成员。独立窗口直接提 PR，无须排队。
 
 1. 每个窗口运行本模块验证，提交到自己的受管分支。向集成窗口交接任务 ID、路径、基线与完整 HEAD、变更范围、依赖顺序、共享文件需求、实际验证命令、耗时和证据位置。命令不含凭据。登记后冻结该提交，成员不再独立 prepare 或推送。未绑定的成员返修后重新验证并登记新 HEAD，重新计时。
 2. 集成窗口收到首份就绪通知即按 `dueAt`（Unix 毫秒）设置一次会话提醒，每条新通知复核队列。满 3 个就绪模块或最早的模块满 15 分钟立即组批，先到为准。命令只返回时间和状态，不启动后台服务。检查依赖及冲突，按依赖顺序选取成员，剩余成员沿用原计时。另起干净父任务，按完整 SHA 合入，保留各提交历史。
@@ -386,7 +386,7 @@ changed-set Router、独立评审及同候选 CI，再由受控操作员完成�
 `.agents/runtime/leon-engineering/` 的既有验证规划模块按原版本维护。更新交付固定版本须核验新来源、同步清单并复跑交付与资源回归。
 可用 `node scripts/project_delivery_runtime.mjs` 只读核验固定版本，详细来源见[固定运行时说明](../scripts/vendor/leon-engineering/README.md)。
 
-在已有 RWB checkout 中使用以下流程；`--project` 指向任务交付账本所属的主 checkout，不随意切换到其他仓库：
+以下为受管任务专用流程，`--project` 指向原账本所属主仓。
 
 Git安全单测的临时仓库命令显式传入 `gc.auto=0` 与 `maintenance.auto=false`，避免测试提交
 与分离的自动维护竞争原生锁；参数仅作用于该次夹具命令，不改变全局配置或生产拒绝锁的行为。
@@ -622,7 +622,7 @@ node scripts/git_safety.mjs worktree-retirement --project /absolute/control-chec
 3. **再判断是否适合后台/远程。** 验收稳定且确定、但执行耗时的工作，使用后台/远程；例如只读仓库研究、CI 日志分析、审查或有界实现。后台/远程任务若编辑仓库且有并发或风险，必须在独立 worktree 或等效隔离的远端 workspace 中执行。
 4. **最后才使用本地快环。** 仅当变更单一、局部、可快速验证且无冲突时，才使用本地快环。
 
-多文件本身不是自动进入独立 worktree 的条件；只有存在冲突、风险、并行需求或需要干净比较时，才需要隔离 worktree。
+只读任务无需新树。已有合适的独立工作树直接复用，不为本地快环再建集成树。
 
 | 路由 | 适用条件 | 交付证据 | 不适用场景 |
 |---|---|---|---|
