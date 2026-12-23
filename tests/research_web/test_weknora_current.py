@@ -369,3 +369,129 @@ async def test_freeze_keeps_live_authorization_required_for_pinned_bytes(current
     with pytest.raises(StoreError):
         await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]]))
     assert not (service.store.root / "knowledge-backend/evidence").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,change",
+    [
+        ("query", "exclude"),
+        ("query", "disable_first"),
+        ("read", "disable_first"),
+        ("freeze", "disable_first"),
+        ("query", "disable"),
+        ("read", "disable"),
+        ("freeze", "disable"),
+        ("read", "rebind"),
+        ("read", "disabled_at_start"),
+        ("freeze", "disabled_at_start"),
+    ],
+)
+async def test_current_rechecks_grants_before_return_or_commit(current, operation, change):
+    service, upstream, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    if operation != "query":
+        hit = (await service.current_query(query))["items"][0]["hit_id"]
+    state = service.sync.status()
+    service.sync.status = lambda: state
+    if change == "disabled_at_start":
+        state["enabled"] = False
+    bases = upstream.knowledge_bases
+    checks = 0
+
+    async def revoke_before_return():
+        nonlocal checks
+        checks += 1
+        if checks == (1 if change == "disable_first" else 2):
+            if change == "rebind":
+                before = service.store.binding()
+                await service.bind("user-jwt-replacement", "101")
+                assert service.store.binding() != before
+            elif change == "exclude":
+                service.owner_store.session(sid)["source_scope"] = ["web"]
+            else:
+                state["enabled"] = False
+        return await bases()
+
+    upstream.knowledge_bases = revoke_before_return
+    upstream.calls.clear()
+    with pytest.raises(StoreError) as error:
+        if operation == "query":
+            await service.current_query(query)
+        elif operation == "read":
+            await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit))
+        else:
+            await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=[hit]))
+    assert error.value.code == {
+        "exclude": "research_source_excluded",
+        "rebind": "knowledge_current_version_changed",
+    }.get(change, "knowledge_sync_disabled")
+    if change in {"disabled_at_start", "disable_first"}:
+        assert not any(isinstance(call, tuple) for call in upstream.calls)
+    if operation == "query":
+        assert not service.sync.pins and not list(service.store.records("receipts"))
+    assert not list(service.store.records("evidence"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["read", "freeze"])
+async def test_disabled_document_cannot_replay_pinned_receipt(current, operation):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    document = upstream.document
+
+    async def disabled(identifier):
+        return {**await document(identifier), "enable_status": "disabled"}
+
+    upstream.document = disabled
+    with pytest.raises(StoreError) as error:
+        if operation == "read":
+            await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+        else:
+            await service.current_freeze(
+                models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+            )
+    assert error.value.code == "knowledge_document_not_ready"
+    assert not list(service.store.records("evidence"))
+    assert service.sync.snapshot(hit["sha256"]) == upstream.original_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change", ["disabled", "library", "withdrawn", "version", "path", "digest"]
+)
+async def test_registered_sources_require_current_publication(current, change):
+    service, _, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    sync = service.sync
+    assert [item["id"] for item in service.registered_sources(sid)] == [hit["source_id"]]
+    if change in {"disabled", "library"}:
+        state = sync.status()
+        state.update({"enabled": False} if change == "disabled" else {"knowledge_base_id": "kb2"})
+        sync.status = lambda: state
+    elif change == "withdrawn":
+        sync.rows.clear()
+    else:
+        sync.rows[0].update(
+            {
+                "version": {"version": 2},
+                "path": {"path": "other.pdf"},
+                "digest": {"sha256": "0" * 64},
+            }[change]
+        )
+    assert service.registered_sources(sid) == []
+    assert service.store.read("receipts", hit["hit_id"])["sha256"] == hit["sha256"]
+
+
+@pytest.mark.asyncio
+async def test_offline_registry_does_not_replay_cached_text_after_remote_revocation(current):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    upstream.active = False
+    with pytest.raises(StoreError) as error:
+        await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert error.value.status == 403
+    (source,) = service.registered_sources(sid)
+    assert source["id"] == hit["source_id"] and source["sha256"] == hit["sha256"]
+    assert "content" not in source and source["title"] != hit["title"]
+    assert hit["snippet"] not in str(source)

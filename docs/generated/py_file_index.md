@@ -5257,6 +5257,28 @@ Functions:
   - Roll up tool availability states into the domain's effective availability.
 
 
+## `app/research_web/datahub/evidence_access.py`
+
+Module docstring:
+> Host-side evidence policy for a bound, versioned DataHub readiness reader.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `EvidenceAccess`
+
+Functions:
+- `protect_evidence`
+  - Keep BoundReadiness and its original conflict checks and store policy intact.
+
+
 ## `app/research_web/datahub/external_sources.py`
 
 Module docstring:
@@ -7035,6 +7057,30 @@ Classes:
 Functions:
 - `invoke_worker`
 - `main`
+
+
+## `app/research_web/datahub/recorded_facts.py`
+
+Module docstring:
+> Single-period readiness view. Bind behind MarketStoreService with current read grants.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `market_store.postgres`
+
+Classes:
+- `RecordedFacts`
+  - methods: read_range
+
+Functions:
+- `recorded_postgres_facts`
+  - Use the caller's read-only repeatable-read snapshot, also for original lookups.
+- `_select`
 
 
 ## `app/research_web/datahub/reliability.py`
