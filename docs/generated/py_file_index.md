@@ -8059,7 +8059,7 @@ Classes:
 - `MediaFeedSpec`
 - `_AccountNewsCenter`
   - Per-account 48h cache and SWR refresh coordinator for the News Center.
-  - methods: __init__, _load_cache, _save_cache, _rebuild_snapshot, _fetch_feed, _fetch_sogou_weixin, refresh, _schedule_background_refresh, get_feed
+  - methods: __init__, _trim_store, _load_cache, _save_cache, _rebuild_snapshot, _fetch_feed, _fetch_sogou_weixin, refresh, _schedule_background_refresh, get_feed
 - `NewsCenterService`
   - Account-scoped coordinator for the multi-source News Center.
   - methods: __init__, _for_research, get_feed
