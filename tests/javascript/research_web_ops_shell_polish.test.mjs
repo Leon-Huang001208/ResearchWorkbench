@@ -636,6 +636,19 @@ test('M4 Topbar Command-K clear button resets #global-search value, dispatches i
     assert.equal(delegatedInputs[0].bubbles, true);
     assert.equal(dom.document.activeElement, searchInput);
 
+    for (const [query, state] of [
+      ['', {}],
+      ['市场全景', {}],
+      ['another-miss-xyz', { pending: true }],
+      ['another-miss-xyz', { error: '搜索失败' }],
+    ]) {
+      const props = makeTopbarProps(query);
+      Object.assign(props.searchResults, state);
+      handle.render({ children: h(bundle.Topbar, props) });
+      await flush();
+      assert.equal(container.querySelector('[data-reset-global-search]'), null);
+    }
+
     // Simulate user typing a new unmatched query and verify empty-state reset button behaves identically
     dom.document.activeElement = dom.document.body;
     searchInput.value = 'another-miss-xyz';
@@ -643,6 +656,7 @@ test('M4 Topbar Command-K clear button resets #global-search value, dispatches i
     await flush();
     assert.equal(searchInput.value, 'another-miss-xyz');
 
+    assert.ok(container.querySelector('[data-ask-fingpt]'));
     const resetBtn = container.querySelector('[data-reset-global-search]');
     assert.ok(resetBtn, 'empty-state reset button must render when unmatched query is non-empty');
     resetBtn.click();
@@ -652,6 +666,7 @@ test('M4 Topbar Command-K clear button resets #global-search value, dispatches i
     assert.equal(delegatedInputs.length, 2);
     assert.equal(delegatedInputs[1].target, searchInput);
     assert.equal(delegatedInputs[1].value, '');
+    assert.equal(delegatedInputs[1].bubbles, true);
     assert.equal(dom.document.activeElement, searchInput);
   } finally {
     handle?.dispose?.();

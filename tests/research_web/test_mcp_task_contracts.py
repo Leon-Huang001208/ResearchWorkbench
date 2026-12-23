@@ -1589,6 +1589,18 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
                 for pattern in patterns:
                     for match in pattern.finditer(text):
                         tool_name = match.group(1)
+                        # New topic metrics are FinGPT prompt metadata. Direct calls, including
+                        # those in this same component, must still use canonical DataHub names.
+                        if (
+                            path == root / "app/research_web/ui_frontend/src/TopicsWorkspace.tsx"
+                            and match.group().startswith("tool:")
+                            and re.search(r"\{\s*name:\s*['\"]{2},\s*$", text[: match.start()])
+                        ):
+                            from app.research_web.fingpt_skills import translate
+
+                            calls = translate(tool_name, {"code": "600000"}, datetime(2026, 1, 1))
+                            self.assertEqual([name for name, _ in calls], ["get_stock_financials"])
+                            tool_name = calls[0][0]
                         if tool_name not in canonical:
                             missing.append(f"{path.relative_to(root)}:{tool_name}")
         self.assertEqual(sorted(set(missing)), [])
