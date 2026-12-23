@@ -492,6 +492,22 @@ def _legacy_proof(record: dict, proof: Path, outputs: dict[str, Path]) -> dict:
     }
 
 
+def _verify_legacy_checkpoint(
+    receipt: Path, record: dict, path: Path, *, allow_removed: bool = False
+) -> None:
+    """Recheck the frozen legacy inventory and independent evidence before destructive steps."""
+    _assert_contents(path, record, allow_removed=allow_removed)
+    batch = record["batchId"]
+    proof = receipt.parent
+    outputs = {
+        key: proof / f"{batch}.{ext}"
+        for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
+    }
+    if _legacy_proof(record, proof, outputs) != record["legacyFailure"] or _load(receipt) != record:
+        raise RetentionError("interrupted_evidence_changed")
+    _require_absent_result(proof / f"{batch}.result.json")
+
+
 def retire_interrupted(
     receipt: Path, *, parent: Path, task_id: str, candidate: str, batch_id: str
 ) -> dict:
@@ -553,6 +569,7 @@ def retire_interrupted(
                     "quarantine",
                     "evidence",
                     "legacyFailure",
+                    "contents",
                     "outputHashes",
                     "junitMissing",
                 )
@@ -574,6 +591,7 @@ def retire_interrupted(
                 raise RetentionError("interruption_unproven")
             _owner(record, root)
             _require_absent_result(result)
+            record["contents"] = _scan(root, record["device"])
             record.update(failure)
             _phase(receipt, record, "failed")
         elif (
@@ -582,6 +600,8 @@ def retire_interrupted(
             or any(
                 key not in record or record[key] != expected for key, expected in failure.items()
             )
+            or not isinstance(record.get("contents"), dict)
+            or not isinstance(record["contents"].get("entries"), dict)
             or record.get("batchResult") is not None
             or (
                 record["status"] != "failed"
@@ -1118,12 +1138,15 @@ def _retire_root_under_lock(
     ):
         raise RetentionError("sealed_evidence_changed")
 
+    legacy = "legacyFailure" in record
     checker = open_files or _has_open_files
     if record["status"] == "sealed":
         _owner(record, root)
         if checker(root):
             raise RetentionError("root_in_use")
-        if not failed:
+        if legacy:
+            _verify_legacy_checkpoint(receipt, record, root)
+        elif not failed:
             record["contents"] = _scan(root, record["device"])
         quarantine = Path(tempfile.mkdtemp(prefix=".rwb-test-retire-", dir=parent))
         record["quarantine"] = str(quarantine)
@@ -1146,7 +1169,9 @@ def _retire_root_under_lock(
             _owner(record, root)
             if checker(root):
                 raise RetentionError("root_in_use")
-            if not failed:
+            if legacy:
+                _verify_legacy_checkpoint(receipt, record, root)
+            elif not failed:
                 _assert_contents(root, record, allow_removed=False)
             parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -1180,8 +1205,11 @@ def _retire_root_under_lock(
             _owner(record, target)
         if checker(target):
             raise RetentionError("root_in_use")
-        if not failed:
-            _assert_contents(target, record, allow_removed=record["status"] == "delete_intent")
+        resuming_delete = record["status"] == "delete_intent"
+        if legacy:
+            _verify_legacy_checkpoint(receipt, record, target, allow_removed=resuming_delete)
+        elif not failed:
+            _assert_contents(target, record, allow_removed=resuming_delete)
         record["permissionRepairs"] = _make_writable(target, record["device"])
         _phase(receipt, record, "delete_intent")
         quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -1189,7 +1217,11 @@ def _retire_root_under_lock(
             current = os.stat(root.name, dir_fd=quarantine_fd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (record["device"], record["inode"]):
                 raise RetentionError("quarantine_identity")
-            if not failed:
+            if legacy:
+                if checker(target):
+                    raise RetentionError("root_in_use")
+                _verify_legacy_checkpoint(receipt, record, target, allow_removed=resuming_delete)
+            elif not failed:
                 _assert_contents(target, record, allow_removed=True)
             shutil.rmtree(root.name, dir_fd=quarantine_fd)
             os.fsync(quarantine_fd)

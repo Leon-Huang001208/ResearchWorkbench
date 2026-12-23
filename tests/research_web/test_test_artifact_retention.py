@@ -697,6 +697,72 @@ def test_interrupted_preserves_unconfirmed_root(interrupted_batch, monkeypatch, 
     assert (root / "owner.json").is_file() and receipt.read_bytes() == before
 
 
+@pytest.mark.parametrize("stage", ["intent", "quarantined", "delete_intent"])
+def test_interrupted_evidence_changed_during_phase(interrupted_batch, monkeypatch, stage):
+    root, receipt, kwargs = interrupted_batch
+    phase = retention._phase
+    frozen = {}
+
+    def drift(path, record, status):
+        phase(path, record, status)
+        if status == stage:
+            frozen.update(json.loads(receipt.read_text())["legacyFailure"])
+            evidence = {
+                "intent": receipt.parent / "web-060-12345.stderr",
+                "quarantined": Path("logs/verification") / CANDIDATE / "business-python.log",
+                "delete_intent": receipt.parent / "interrupted-060-summary.txt",
+            }[stage]
+            with evidence.open("a") as stream:
+                stream.write("\n" if stage == "delete_intent" else "changed\n")
+
+    monkeypatch.setattr(retention, "_phase", drift)
+    with pytest.raises(RetentionError, match="interrupted_evidence_changed|interruption_unproven"):
+        retention.retire_interrupted(receipt, **kwargs)
+    record = json.loads(receipt.read_text())
+    assert record["status"] == stage and record["legacyFailure"] == frozen
+    target = root if stage == "intent" else Path(record["quarantine"]) / root.name
+    assert (target / "owner.json").is_file()
+
+
+@pytest.mark.parametrize("stage", ["quarantined", "delete_intent"])
+@pytest.mark.parametrize("change", ["added", "replaced", "removed"])
+def test_interrupted_resume_checks_inventory(interrupted_batch, monkeypatch, stage, change):
+    root, receipt, kwargs = interrupted_batch
+    phase = retention._phase
+
+    def pause(path, record, status):
+        phase(path, record, status)
+        if status == stage:
+            raise InterruptedError("phase paused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retention, "_phase", pause)
+        with pytest.raises(InterruptedError, match="phase paused"):
+            retention.retire_interrupted(receipt, **kwargs)
+    frozen = json.loads(receipt.read_text())
+    target = Path(frozen["quarantine"]) / root.name
+    item = target / "oversize"
+    if change == "added":
+        item = target / "foreign.txt"
+        item.write_text("retain")
+    elif change == "replaced":
+        replacement = target / "new"
+        replacement.write_bytes(item.read_bytes())
+        replacement.replace(item)
+    else:
+        item.unlink()
+        if stage == "delete_intent":
+            assert retention.retire_interrupted(receipt, **kwargs)["status"] == "retired"
+            assert not target.exists()
+            return
+    before = item.read_bytes() if item.exists() else None
+    with pytest.raises(RetentionError, match="root_contents_changed"):
+        retention.retire_interrupted(receipt, **kwargs)
+    assert json.loads(receipt.read_text()) == frozen and (target / "owner.json").is_file()
+    if before is not None:
+        assert item.read_bytes() == before
+
+
 @pytest.mark.parametrize("stage", ["sealed", "quarantined"])
 def test_interrupted_resume_verifies_original_outputs(interrupted_batch, monkeypatch, stage):
     root, receipt, kwargs = interrupted_batch

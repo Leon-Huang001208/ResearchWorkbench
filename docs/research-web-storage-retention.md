@@ -56,6 +56,8 @@ python /absolute/path/to/verified/scripts/test_artifact_retention.py retire-inte
 
 该入口只接受上述目录布局及 `web-序号-时间戳` 批次。`logs/verification/SHA/business-python.log` 必须有唯一匹配的控制器失败记录，原回执同目录的 `interrupted-序号-summary.txt` 须能核对任务、候选、批次、根、失败情形和冻结用例。还须核对 JUnit、收集记录、任务锁、进程与文件占用、目录身份和 nonce。锁繁忙、进程状态不明、证据变更或已有结果时停止。已有结果继续走普通 `retire`。已取得真实退出码的批次沿用 `recover-interrupted`。隔离过程中再次中断时用原命令续跑。若隔离目录已删除但 `retired` 写入失败，`delete_intent` 续跑会因隔离目录缺失而停止。此时保留失败记录并人工核验，不能凭目录消失判定成功。
 
+仅此旧中断入口在首次确认失败时冻结根内清单。移动前、隔离后和删除前复核条目身份、内容、根外租约、控制器日志、独立摘要和三份输出。新增、替换、改写或提前移除均停止，仅从 `delete_intent` 续跑可接受原清单中已有条目被删除。普通失败仍使用简短记录。
+
 根外原 lease 在隔离前保存 `outcome=failed`、`failure.reason=interrupted_missing_result`、`failure.exitCode=null`、控制器退出码 1 及输出摘要。即使 XML 全过，worker 退出码仍未知，不补造结果。命令退出码为 1，输出 `status=retired` 表示已回收，`status=blocked` 表示保留现场，均不能认证测试通过。
 
 ## 最终日志选择
