@@ -581,7 +581,7 @@ node scripts/git_safety.mjs backup-prune --project /absolute/RWB --apply
 
 #### 上线验收后的旧工作树退出
 
-普通源码交付在合并和评审完成后，已合并、可重建且无用途的本任务工作树可直接沿 `delivery --cleanup` 退出，不等部署、不制作完整恢复备份。原归属、合并、clean、ignored 数据和占用检查保持；成功回执以 `cleanupScope: source` 区分源码退出与业务资源。显式 `--status --defer-cleanup` 仍可推迟自动清理。
+独立任务由创建方按[单工作树 PR](../AGENTS.md#单工作树-pr)回收。受管任务合并评审通过、可重建且无用途后沿 `delivery --cleanup` 退出，不等部署、不制作完整恢复备份。原归属、合并、clean、ignored 数据和占用检查保持；成功回执以 `cleanupScope: source` 区分源码退出与业务资源。显式 `--status --defer-cleanup` 仍可推迟自动清理。
 
 以下 Native 上线验收入口仅用于实际由 resident 持有的源码，不是普通任务工作树退出的前置。macOS Native resident 在现有上线验收持久化、真实 Web 进程返回相同 revision、
 且没有未完成部署事务后，从已验证提交的生产 checkout 调用退役入口，目标仅为 resident 明确绑定的源代码 Git 仓库。每次最多完成一个
@@ -607,7 +607,7 @@ node scripts/git_safety.mjs worktree-retirement --project /absolute/control-chec
 
 项目规则固定`.agents/resource-closeout.json`的两个受管构建器合计20 GiB。Git入口在start/prepare/publish登记任务目录身份；publish修补只允许把已完整包含在候选中的干净feature tip更新到受管记录，保留CI计数和基线，不接受未提交或其他分支身份。资源登记/回执保存在Git common directory的`leon-engineering/resource-closeout/<task-id>/`，不放在将删除的worktree中。
 
-普通 `delivery --cleanup` 只退出本任务已合并且未被使用的源码工作树和分支，不触发完整备份、恢复重演、Docker/卷清理或日志逐文件归档。未知 ignored 数据、进程占用和未归并提交仍拒绝；先处理具体对象，再沿原任务继续。需要备份、业务迁移或资源归档时使用各自既有入口与当前授权，不把它们机械串在小修收尾前。普通错误保存短记录，可重建且已无用途的本任务临时产物正常清理。
+受管 `delivery --cleanup` 只退出本任务已合并且未被使用的源码工作树和分支，不触发完整备份、恢复重演、Docker/卷清理或日志逐文件归档。未知 ignored 数据、进程占用和未归并提交仍拒绝；先处理具体对象，再沿原任务继续。需要备份、业务迁移或资源归档时使用各自既有入口与当前授权，不把它们机械串在小修收尾前。普通错误保存短记录，可重建且已无用途的本任务临时产物正常清理。
 
 本机pytest优先用 `scripts/test_artifact_retention.py run`，同任务每次只运行一批：固定当前HEAD、批次和最多20个用例，执行前及期间核对512MiB根/64MiB输出/3GiB宿主空间，自身运行pytest并记录真实退出码。成功仍按同批JUnit、stdout/stderr及身份检查回收；普通失败或容量终止保留简短根外结果与必要日志，确认自己的执行结束、根身份匹配且无占用后默认清理可再生根，owner标记已回收且outcome为failed，命令仍返回非零。缺JUnit不伪造通过，不默认保留完整失败根或制作逐文件hash／恢复副本；确需复现时显式加 `--keep-failed REASON` 写明用途。错误修正后沿同一任务正常继续，无须为每次清理或继续另行确认；身份不明、在途或占用的根、业务原件及其他任务继续保护，历史失败和累计计数不改写。默认exact模式要求干净checkout与候选SHA一致，WIP显式用`--mode wip`且不签发最终验收；低级create/admit/retire供已审调用或中断恢复。临时Docker资源仍用`RWB_DELIVERY_TASK_ID`或`ResourceSession(delivery_task=...)`关联交付。缓存维护与`rwb-docker`共用操作锁，验证Buildx节点、context、容器/卷和本机内存门，仅对已停止构建器临时使用2GiB限额，完成后恢复原容器限额和停止状态。BuildKit自行保护in-use记录并LRU回收；总量仍超20GiB或恢复失败，回执为blocked。完整类别、示例与保留边界见[存储留存规则](research-web-storage-retention.md)。
 
