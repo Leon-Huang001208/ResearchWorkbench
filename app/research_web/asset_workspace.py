@@ -1049,7 +1049,7 @@ class AssetWorkspace:
                 watchlist_id, import_id, cast("ConfirmRequest", body), key
             )
 
-    def create_note(self, asset: str, text: str) -> dict:
+    def create_note(self, asset: str, text: str, *, scope: str | None = None) -> dict:
         row = {
             "id": str(uuid4()),
             "asset": asset.upper(),
@@ -1057,14 +1057,35 @@ class AssetWorkspace:
             "created_at": time.time(),
             "updated_at": time.time(),
         }
-        self.store.data["asset_notes"][row["id"]] = row
-        self.store.save()
-        return row
+        with self.store.write_lock:
+            return self._save_note(row, scope)
 
-    def patch_note(self, note_id: str, text: str) -> dict:
-        row = _uuid_record(self.store.data["asset_notes"], note_id, "观察笔记")
-        row.update(text=text.strip(), updated_at=time.time())
-        self.store.save()
+    def patch_note(self, note_id: str, text: str | None, *, scope: str | None = None) -> dict:
+        with self.store.write_lock:
+            row = dict(_uuid_record(self.store.data["asset_notes"], note_id, "观察笔记"))
+            if text is not None:
+                row["text"] = text.strip()
+            row["updated_at"] = time.time()
+            return self._save_note(row, scope)
+
+    def _save_note(self, row: dict, scope: str | None) -> dict:
+        if scope is not None:
+            if scope not in ("issuer", "security", "fund"):
+                raise AssetWorkspaceError("笔记范围无效")
+            row["scope"] = scope
+        notes = self.store.data["asset_notes"]
+        key = row["id"]
+        previous = notes.get(key)
+        notes[key] = row
+        try:
+            self.store.save()
+        except Exception:
+            if previous is None:
+                del notes[key]
+            else:
+                notes[key] = previous
+            log.error("asset_note_save_failed")
+            raise
         return row
 
     def create_alert(self, data: dict) -> dict:
