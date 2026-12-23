@@ -1242,3 +1242,41 @@ def test_legacy_analysis_with_wrong_source_version_cannot_apply(tmp_path):
         assert result.status_code == 409, result.text
         assert result.json()["error"]["code"] == "citation_binding_changed"
         assert client.get(url + "/editor/report.docx").json()["revision"] == before
+
+
+def test_same_object_corrections_require_consistent_text(tmp_path):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app, headers={"X-Research-User-Action": "?1"}) as client:
+        rid, _, info = _create_three_para_draft(client, service)
+        url = f"/api/research/report-runs/{rid}"
+        oid = info["paras"]["flow"]["id"]
+        source = {"source_kind": "announcement", "source_id": "same"}
+        entries = [
+            dict(source, object_id=oid, citation_id=key, captured_value=value, source_version="v1")
+            for key, value in [("amount", "12.5亿元"), ("number", "12.5")]
+        ]
+        assert client.put(url + "/citations", json={"citations": entries}).status_code == 200
+        event = dict(source, old_version="v1", new_version="v2", new_value="15亿元")
+        impact = client.post(url + "/corrections/analyze", json=event).json()["impacts"][0]
+        first, second = impact["targets"]
+        assert first["suggested_text"] != second["suggested_text"]
+        ids = [first["target_id"], second["target_id"]]
+        payload = {"analysis_id": impact["analysis_id"], "selected_target_ids": ids}
+        before = client.get(url + "/editor/report.docx").json()["revision"]
+        citations = client.get(url + "/citations").json()
+        for overrides in ({}, {ids[0]: "甲", ids[1]: "乙"}):
+            result = client.post(
+                url + "/corrections/apply", json=dict(payload, overrides=overrides)
+            )
+            assert result.status_code == 409, result.text
+            assert result.json()["error"]["code"] == "correction_object_conflict"
+            assert client.get(url + "/editor/report.docx").json()["revision"] == before
+            assert client.get(url + "/citations").json() == citations
+        payload["overrides"] = dict.fromkeys(ids, "核定为 15亿元")
+        result = client.post(url + "/corrections/apply", json=payload)
+        assert result.status_code == 200, result.text
+        items = client.get(url + "/editor/report.docx").json()["items"]
+        assert next(i["value"] for i in items if i["id"] == oid) == "核定为 15亿元"
+        updated = client.get(url + "/citations").json()["citations"]
+        assert len(updated) == 2
+        assert all(c["source_version"] == "v2" and c["status"] == "updated" for c in updated)

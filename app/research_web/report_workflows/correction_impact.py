@@ -1158,7 +1158,7 @@ def apply_correction_update(
                         "report_revision_conflict",
                         409,
                     )
-            applied_oids: list[str] = []
+            changes: dict[str, str] = {}
             for tgt in file_targets:
                 tid = str(tgt["target_id"])
                 oid = str(tgt["object_id"])
@@ -1174,8 +1174,14 @@ def apply_correction_update(
                     if tid in body.overrides
                     else str(tgt.get("suggested_text") or before_text)
                 )
-                doc.change(oid, next_text)
-                applied_oids.append(oid)
+                if oid in changes and changes[oid] != next_text:
+                    log.warning("report_correction_object_conflict")
+                    raise WorkflowError(
+                        "同一文档对象有不同的更正文本，请统一内容或只选一个目标",
+                        "correction_object_conflict",
+                        409,
+                    )
+                changes[oid] = next_text
                 if tgt.get("citation_id"):
                     updated_citation_ids.add(str(tgt["citation_id"]))
                 applied_details.append(
@@ -1188,8 +1194,10 @@ def apply_correction_update(
                         "after_text": next_text,
                     }
                 )
+            for oid, text in changes.items():
+                doc.change(oid, text)
             if doc.dirty:
-                rendered_by_file.append((fname, doc.render(), applied_oids))
+                rendered_by_file.append((fname, doc.render(), list(changes)))
 
         # Branch a brand-new revision run if original run is finalized; never mutate finalized run!
         previous_wf_snapshot: dict[str, Any] | None = None
