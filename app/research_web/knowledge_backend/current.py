@@ -373,6 +373,26 @@ class CurrentResearch:
         state = self._published_status(row, state, self.sync.current_documents())
         return self._projection(row, source_status=state, content=True)
 
+    async def _recheck_attribution_sources(self, client, checked):
+        from .service import chunk_fingerprint
+
+        # Later relay reads can invalidate an earlier source. Check downloads after chunks.
+        for row in reversed(checked.values()):
+            identifier = row["document_id"]
+            try:
+                chunks = await client.chunks(identifier)
+                raw = await client.original(identifier)
+            except StoreError as exc:
+                if exc.code == "weknora_not_found" and exc.status == 404:
+                    fail("knowledge_current_version_changed")
+                raise
+            if (
+                chunk_fingerprint(chunks) != row["chunks_sha256"]
+                or digest(raw) != row["sha256"]
+                or await self._source_status(client, row, raw) != "current"
+            ):
+                fail("knowledge_current_version_changed")
+
     async def _attribution(self, body):
         async with self.lock:
             client, binding, kb_id = await self._current_authorized(body.session_id)
@@ -423,6 +443,7 @@ class CurrentResearch:
                             "status": "pending_review",
                         }
                     )
+            await self._recheck_attribution_sources(client, checked)
             if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
                 fail("knowledge_library_access_revoked", 403)
             await self._still_authorized(binding)
@@ -469,7 +490,7 @@ class CurrentResearch:
                 raw = self.sync.snapshot(row["sha256"])
                 if digest(raw) != row["sha256"]:
                     fail("knowledge_evidence_integrity")
-                state = await self._freeze_source_status(client, row, raw)
+                state = await self._source_status(client, row, raw, advisory=True)
                 files[row["sha256"] + ".bin"] = raw
                 # Keep publication and parsing identities private to this manifest.
                 identity = (
@@ -532,14 +553,14 @@ class CurrentResearch:
                 files,
             )
 
-    async def _freeze_source_status(self, client, row, raw):
-        """Source observation is advisory; live identity and KB checks remain mandatory."""
+    async def _source_status(self, client, row, raw, *, advisory=False):
+        """Only preservation tolerates unavailable metadata; live identity and KB checks remain mandatory."""
         try:
             meta = await client.document(row["document_id"])
         except StoreError as exc:
             if exc.code == "weknora_not_found" and exc.status == 404:
                 return "deleted"
-            if exc.status in {502, 503, 504}:
+            if advisory and exc.status in {502, 503, 504}:
                 return "unavailable"
             raise
         if meta["kb_id"] != row["kb_id"]:
