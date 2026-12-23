@@ -234,6 +234,65 @@ def test_declared_input_types_whitespace_and_invalid_base64_are_reported(api):
     )
 
 
+def test_custom_workflow_restart_preserves_stale_binding_and_draft(api, monkeypatch):
+    from test_capabilities_admission import discovery
+
+    client, native, service = api
+    discovery(native, service)
+
+    def send(key):
+        sid = client.post("/api/research/sessions", json={}).json()["id"]
+        native.calls.clear()
+        return client.post(
+            f"/api/research/sessions/{sid}/messages",
+            headers={"Idempotency-Key": key},
+            json={"text": "复用工作流", "capability_id": flow, "expected_formats": []},
+        )
+
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    catalog = service.capabilities
+    cid = create(client)["id"]
+    catalog.publish(cid)
+    value = candidate(name="组合复用", slug="reuse-flow")
+    step = {"title": "研究", "instruction": "已发布步骤", "skill_id": cid}
+    value.update(kind="workflow", instructions="", steps=[step])
+    flow = create(client, value)["id"]
+    catalog.publish(flow)
+    step["instruction"] = "待确认步骤"
+    catalog.edit(flow, value)
+    child = candidate()
+    child["instructions"] += "\n第二版"
+    catalog.edit(cid, child)
+    catalog.publish(cid)
+    root = "/api/research/capabilities"
+    for index in range(2):
+        catalog = CapabilityCatalog(service.store.root)
+        monkeypatch.setattr(service, "capabilities", catalog)
+        row = catalog.row(flow)
+        assert row["version"] == 1 and row["has_draft"]
+        assert row["draft"]["steps"][0]["instruction"] == "待确认步骤"
+        assert row["versions"]["1"]["bindings"][0]["version"] == 1
+        listed = {item["id"]: item for item in client.get(f"{root}?kind=workflow").json()["items"]}
+        scope = client.get(f"{root}/{flow}").json()["readiness"]
+        assert listed[flow]["readiness"] == scope
+        assert not scope["admitted"] and scope["missing"] == [{"code": "linked_version_conflict"}]
+        with pytest.raises(CapabilityError) as error:
+            catalog.selection(flow)
+        assert error.value.code == "linked_version_conflict"
+        response = send(f"restart-blocked-{index}")
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "linked_version_conflict"
+        assert not any(method == "session.prompt" for method, _ in native.calls)
+    catalog.publish(flow)
+    assert send("restart-republished").status_code == 202
+    assert sum(method == "session.prompt" for method, _ in native.calls) == 1
+    assert catalog.selection(flow, 2)["bindings"][0]["version"] == 2
+    assert client.get(f"{root}/{flow}").json()["readiness"]["admitted"] is True
+    with pytest.raises(CapabilityError) as error:
+        catalog.selection(flow, 1)
+    assert error.value.code == "version_conflict"
+
+
 def test_workflow_linked_version_must_still_be_current(api):
     client, _, service = api
     cid = create(client)["id"]

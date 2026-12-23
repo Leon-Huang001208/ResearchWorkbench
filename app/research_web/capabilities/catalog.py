@@ -815,6 +815,10 @@ class CapabilityCatalog:
             active = row["versions"].get(str(row["version"])) if row["version"] else None
             has_legacy_tool = self._contains_legacy_tool(active or row["draft"])
             has_stale_binding = self._workflow_bindings_stale(row)
+            # Only reviewed built-ins may follow a changed binding during startup.
+            if has_stale_binding and (row["source"] != "builtin" or row["id"] not in builtins):
+                log.info("workflow_republish_required", capability_id=row["id"])
+                continue
             if not has_legacy_tool and not has_stale_binding:
                 continue
             original = copy.deepcopy(row)

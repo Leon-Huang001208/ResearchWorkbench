@@ -1083,6 +1083,38 @@ def test_published_workflow_tool_admission(api, monkeypatch, location, verified)
     assert (service.store.directory(sid) / "resources/capabilities").exists() is allowed
 
 
+@pytest.mark.parametrize("kind", ["workflow", "skill"])
+def test_tool_readiness_ignores_unpublished_and_inactive_steps(api, monkeypatch, kind):
+    client, native, service = api
+    discovery(native, service)
+    value = candidate()
+    value["metadata"]["required_tools"] = []
+    value.update(
+        kind=kind,
+        steps=[{"title": "核对", "instruction": "核对资料", "tools": ["research_run_script"]}],
+    )
+    if kind == "workflow":
+        value.update(instructions="", files=[])
+    cid = create(client, value)["id"]
+    root = "/api/research/capabilities"
+    if kind == "skill":
+        assert client.post(f"{root}/{cid}/publish").status_code == 200
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: False)
+    listing = client.get(root).json()["items"]
+    detail = client.get(f"{root}/{cid}").json()["readiness"]
+    assert next(item["readiness"] for item in listing if item["id"] == cid) == detail
+    if kind == "workflow":
+        assert detail["status"] == "unavailable" and not detail["admitted"]
+        assert {"code": "capability_disabled"} in detail["missing"]
+        assert client.post(f"{root}/{cid}/publish").status_code == 200
+        assert client.post(f"{root}/{cid}/disable").status_code == 200
+        disabled = client.get(f"{root}/{cid}").json()["readiness"]
+        assert disabled["status"] == "unavailable" and not disabled["admitted"]
+        assert {"code": "capability_disabled"} in disabled["missing"]
+    else:
+        assert detail["admitted"]
+
+
 def test_plain_model_step_does_not_require_verified_model_tools(api):
     client, _native, service = api
     service.default_model = {"provider": "deepseek-official", "model": "new-model"}
