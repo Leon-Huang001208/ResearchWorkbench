@@ -44,6 +44,8 @@ Purpose:
 
 每份 `records` 材料的 `original`、`read_basis`、`snapshot`、`time_evidence`、`report_approval` 分别指向原件、读取依据、数据快照、可得时间凭证和报告审批凭证。每项提供 `{"path":"sessions/s-1/file","sha256":"填入64位小写十六进制摘要"}`，按迁移白名单检查非空文件，路径使用 `/`。阅读需原件和读取依据，观点另需作者和日期，历史计算另需 `version`、快照、时间凭证和不晚于 `cutoff` 的 `available_at`，两个时刻使用 `YYYY-MM-DDTHH:MM:SS`、可选 1 至 6 位小数秒及 `Z` 或 `±HH:MM` 偏移。无效截止时间拒绝整批，无效可得时间计入该行缺口。只读取清单声明的白名单材料，缺失计入缺口。清单及证明路径逐级禁止符号链接，本次离线验证范围为 macOS。需要 `os.open` 支持 `dir_fd` 以及 `O_NOFOLLOW`、`O_DIRECTORY`、`O_NONBLOCK`，缺任一项时在打开清单前拒绝预检。Windows 原生验证留给对应设备。正式报告按上述全部证据和审批凭证预检。缺资料可补充副本清单后重查。输出 `basis` 和 `missing` 对应输入顺序，`evidence_complete` 只表示清单与文件齐备，无法证明凭证内容、审批效力或实际可用权限。
 
+即使清单仅含映射，源目录也须存在且逐级无符号链接。`summary.records` 是清单材料行数，`complete_by_use` 按用途分别统计证据完整行数，同一行可计入多个用途。`links_by_status` 按链接行分别统计唯一映射待授权、身份不全、未映射、范围不符和映射冲突，重复链接逐行计数。材料与链接分开核对。预检不判断目标冲突、实际授权或迁移成败，核对目标需另跑不带 `--audit-manifest` 的 `--dry-run`。
+
 映射仅接受同账号、空间、对象类型的唯一目标。身份不全时省略 `key` 或传 `null`，只交 `original` 保留原文，返回 `incomplete`。一旦提供 `key` 对象就必须填全五项，残缺键使整批清单校验失败。`review_rows` 给出从 1 开始的待核对链接行号。`requires_authorization` 不授予访问权。服务端调用 `LegacyIndex.resolve` 时只能加载已核实映射，并须通过 `authorize(key, target)` 按当前会话逐次检查原对象与目标权限。离线预检没有接管浏览器跳转。
 
 Update this section when:

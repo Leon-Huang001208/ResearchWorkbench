@@ -178,17 +178,27 @@ def supports_audit_reads() -> bool:
 
 
 @contextmanager
-def _regular_file(path: Path) -> Iterator[BinaryIO]:
-    """Walk pinned directories without following links, then hash the opened file."""
+def _directory(path: Path) -> Iterator[int]:
     path = path.absolute()
-    if ".." in path.parts or not path.name:
+    if ".." in path.parts:
         raise DataMigrationError("预检路径无效")
-    flags = os.O_RDONLY | os.O_NOFOLLOW
     with ExitStack() as stack:
         parent = None
-        for part in path.parts[:-1]:
-            parent = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
+        for part in path.parts:
+            parent = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent)
             stack.callback(os.close, parent)
+        if parent is None:
+            raise DataMigrationError("预检目录无效")
+        yield parent
+
+
+@contextmanager
+def _regular_file(path: Path) -> Iterator[BinaryIO]:
+    """Walk pinned directories without following links, then hash the opened file."""
+    if not path.name or path.name == "..":
+        raise DataMigrationError("预检路径无效")
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    with _directory(path.parent) as parent, ExitStack() as stack:
         fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent)
         stack.callback(os.close, fd)
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -241,17 +251,29 @@ def audit_migration(source: Path, manifest: Path) -> dict:
         cutoff = _instant(data.cutoff)
         if cutoff is None:
             raise DataMigrationError("截止时间须含合法时区，精度最多为微秒")
-        files = _proof_digests(source, data.records)
+        with _directory(source):
+            files = _proof_digests(source, data.records)
     except (ValueError, OSError, RecursionError) as exc:
         log.warning("migration_audit_invalid", error_type=type(exc).__name__)
         raise DataMigrationError("无法读取预检材料或清单格式无效") from exc
     index = LegacyIndex(data.mappings)
     links = [index.status(link.key) for link in data.links]
+    records = [_uses(row, files, cutoff) for row in data.records]
+    statuses = ("requires_authorization", "incomplete", "unmapped", "scope_mismatch", "ambiguous")
+    summary = {
+        "records": len(records),
+        "complete_by_use": {
+            use: sum(row[use]["evidence_complete"] for row in records)
+            for use in ("read", "opinion", "historical", "formal")
+        },
+        "links_by_status": {state: links.count(state) for state in statuses},
+    }
     log.info("migration_audit_checked", records=len(data.records), links=len(links))
     return {
         "status": "evidence_only",
         "cutoff": data.cutoff,
-        "records": [_uses(row, files, cutoff) for row in data.records],
+        "records": records,
+        "summary": summary,
         "links": links,
         "review_rows": [n for n, state in enumerate(links, 1) if state != "requires_authorization"],
     }

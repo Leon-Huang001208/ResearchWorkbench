@@ -434,3 +434,44 @@ def test_migration_audit_unavailable_platform(tmp_path, monkeypatch):
         assert "本平台不支持安全逐级打开预检材料" in result.output
         assert "private-" not in result.output and str(tmp_path) not in result.output
         assert list(tmp_path.iterdir()) == []
+
+
+@requires_audit_reads
+def test_audit_batch_counts(tmp_path):
+    from app.research_web.migration_audit import audit_migration
+
+    source, manifest, payload = _audit_fixture(tmp_path)
+    record = payload["records"][0]
+    payload["records"].extend([{}, {**record, "snapshot": None}])
+    alias = payload["mappings"][0]
+    foreign = {**alias["key"], "legacy_id": "43"}
+    payload["mappings"].append(
+        {"key": foreign, "target": {**alias["target"], "workspace": "other"}}
+    )
+    payload["links"].extend([{}, {"key": foreign}, {"key": {**foreign, "legacy_id": "44"}}])
+    manifest.write_text(json.dumps(payload))
+    summary = audit_migration(source, manifest)["summary"]
+    assert summary["records"] == 3
+    assert summary["complete_by_use"] == {"read": 2, "opinion": 2, "historical": 1, "formal": 1}
+    assert summary["links_by_status"] == {
+        "requires_authorization": 1,
+        "incomplete": 1,
+        "unmapped": 1,
+        "scope_mismatch": 1,
+        "ambiguous": 0,
+    }
+    assert "private-id" not in str(summary)
+
+
+@requires_audit_reads
+def test_audit_requires_source_even_without_proofs(tmp_path):
+    from app.research_web.migration_audit import audit_migration
+
+    source, manifest, payload = _audit_fixture(tmp_path)
+    payload["records"] = [{}]
+    manifest.write_text(json.dumps(payload))
+    alias = source.parent / "alias"
+    alias.symlink_to(source)
+    for invalid in (source / "missing", manifest, alias):
+        with pytest.raises(DataMigrationError):
+            audit_migration(invalid, manifest)
