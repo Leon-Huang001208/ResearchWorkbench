@@ -317,6 +317,8 @@ async def test_desk_planner_discovers_every_authorized_datahub_read_and_filters_
     names = {t["function"]["name"] for t in request["tools"]}
     available = [*request["tools"], *request["toolCatalog"]]
     identifiers = [t["function"]["name"] for t in available]
+    quote = available[identifiers.index("get_index_quote")]["function"]
+    assert "index_set=core-v1" in quote["description"] and "四选一" in quote["description"]
     assert len(identifiers) == len(set(identifiers))
     assert len(names) <= 32
     assert {"get_industry_chain_metrics", "get_earnings_transcript", "read_research_report"} <= names
@@ -794,6 +796,27 @@ def test_desk_stock_contracts_and_market_dates():
     assert normalize_inputs("get_stock_quote", {"asset": "002747"}) == {"assets": ["002747.SZ"]}
     assert normalize_inputs("get_stock_kline", {"asset": "300124", "view": "tencent_qfq_recent"}) == {
         "asset": "300124.SZ", "view": "tencent_qfq_recent"}
+
+
+def test_desk_index_quote_preserves_target_and_window():
+    from app.research_web.datahub.task_contracts import business_query
+
+    def route(**inputs):
+        args = normalize_inputs("get_index_quote", inputs)
+        return business_query("get_index_quote", {**args, "request_id": "index-test"})[1]
+
+    assert route(index=" 000300.sh ").parameters["index"] == "000300.SH"
+    assert route(windcode="399001.sz").parameters["index"] == "399001.SZ"
+    assert route(assets=["000300.sh", "399001.SZ"]).parameters["assets"] == ["000300.SH", "399001.SZ"]
+    assert route(index_set="core-v1").parameters["index_set"] == "core-v1"
+    assert route(index="000300.sh", begin="0930", end="1130").capability == "market_intraday"
+    for invalid in ({"index": "000300"}, {"index": "000300.sh", "index_set": "core-v1"}, {}):
+        with pytest.raises(ValueError):
+            route(**invalid)
+    for mixed in ({"assets": ["000300.SH"]}, {"index_set": "core-v1"},
+                  {"index": "000300.SH", "fields": ["close"]}):
+        with pytest.raises(StoreError, match="指数分时"):
+            route(**mixed, begin="0930", end="1130")
 
 
 def test_desk_equity_summaries_use_only_the_requested_series():

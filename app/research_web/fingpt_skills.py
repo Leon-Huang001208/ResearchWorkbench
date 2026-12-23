@@ -331,6 +331,25 @@ def normalize_inputs(name, inputs, contract=None):
     values=dict(inputs)
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     until=date.fromisoformat((contract or {}).get("as_of") or today.isoformat())
+    if name == "get_index_quote":
+        # Keep explicit exchange suffixes. A bare number can also identify a stock.
+        def index_code(value):
+            if isinstance(value, str) and value.isascii() and re.fullmatch(
+                r"[0-9]{6}\.(SH|SZ)", value.strip(), re.IGNORECASE
+            ):
+                return value.strip().upper()
+            return value
+
+        for key in ("index", "windcode"):
+            if key in values:
+                values[key] = index_code(values[key])
+        if isinstance(values.get("assets"), list):
+            values["assets"] = [index_code(item) for item in values["assets"]]
+        if any(values.get(k) is not None for k in ("begin", "end")) and any(
+            values.get(k) is not None for k in ("assets", "index_set", "fields", "indexes")
+        ):
+            log.info("fingpt_index_intraday_conflict")
+            raise StoreError("指数分时需单独查询单个沪深指数", "qa_tool_rejected", 422)
     if name == "get_stock_quote" and values.get("asset") and not {"assets", "windcode"} & values.keys():
         values["assets"] = [values.pop("asset")]
     if name.startswith("get_stock_") or name=="search_announcements":
@@ -558,6 +577,12 @@ async def configure_desk(turn, request, event):
                 "查飞书同步的面对面人物资料用 desk_persona_catalog(q)，原文节选用 desk_wiki(person,kind可选,q可选)，"
                 "研究框架及多维表格目录用 desk_collections(collection可选,q可选)，术语用 desk_terms(q)。"
                 "仅在用户指定人物、观点或相应知识库时使用。人物设定和历史观点不能证明当前事实。"
+            )
+        elif name == "get_index_quote":
+            desc += (
+                " index、windcode、assets、index_set 四选一。单个指数用 index，例如 000300.SH。"
+                "沪深大盘概览用 index_set=core-v1，指定多个沪深指数用 assets。"
+                "indexes 是指标字段，不是指数代码。分时只传单个沪深指数和 begin、end，不传指标字段。"
             )
         elif name == "get_industry_chain_metrics":
             desc += " semi_ip 只表示美国半导体和电子元件产出，不能验证软件、AI 应用收入或渗透率。"
