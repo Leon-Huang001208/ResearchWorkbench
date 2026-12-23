@@ -1218,11 +1218,10 @@ class ResearchService(ModelProfilesMixin):
                 raise RuntimeFailure(
                     "研究任务正在运行；请空闲后保存或清除模型凭据", "model_change_busy"
                 )
+            read_children = self._model_activity_reader(native)
             for row in self.store.data["sessions"].values():
                 if row["created"]:
-                    children = await self.client.rpc(
-                        "subagent.list", {"parentSessionId": row["id"], "activityOnly": True}
-                    )
+                    children = await read_children(row["id"])
                     if any(child.get("activity") == "running" for child in children["entries"]):
                         raise RuntimeFailure(
                             "研究子任务正在运行；请空闲后保存或清除模型凭据", "model_change_busy"

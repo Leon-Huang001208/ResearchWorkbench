@@ -292,17 +292,41 @@ class DSHClient:
             if type(activity_only) is not bool:
                 raise RuntimeFailure("原生子会话活动请求无效", "protocol_error")
             native = await self._rpc_wire("session/list", {"_request": {}})
-            items = native.get("items")
-            parent_id = payload.get("parentSessionId")
-            if not isinstance(items, list) or not isinstance(parent_id, str):
+            return await self._subagent_reader(native)(
+                payload.get("parentSessionId"), activity_only
+            )
+        if method == "subagent.history":
+            address = {
+                "kind": "subagent",
+                "parentSessionId": payload["parentSessionId"],
+                "childSessionId": payload["childSessionId"],
+                "mode": payload["mode"],
+            }
+            return await self._history_opening(address, int(payload.get("maxMessages", 100)))
+        endpoint, args = self._wire_call(method, payload)
+        value = await self._rpc_wire(endpoint, args)
+        if method == "credentials.describe":
+            return {"credentials": value}
+        return value
+
+    def _subagent_reader(self, native: dict):
+        """Index one native response for the duration of a single activity check."""
+        items = native.get("items")
+        if not isinstance(items, list):
+            raise RuntimeFailure("原生子会话状态无效", "protocol_error")
+        rows = {item.get("sessionId"): item for item in items if isinstance(item, dict)}
+        parent_ids = {
+            item.get("parentSessionId")
+            for item in items
+            if isinstance(item, dict) and isinstance(item.get("parentSessionId"), str)
+        }
+
+        async def read(parent_id, activity_only=True):
+            if not isinstance(parent_id, str):
                 raise RuntimeFailure("原生子会话状态无效", "protocol_error")
-            rows = {item.get("sessionId"): item for item in items if isinstance(item, dict)}
             parent = rows.get(parent_id)
             if parent is None and activity_only:
-                if any(
-                    isinstance(item, dict) and item.get("parentSessionId") == parent_id
-                    for item in items
-                ):
+                if parent_id in parent_ids:
                     raise RuntimeFailure("原生子会话目录或状态缺失", "protocol_error")
                 log.info("research_subagent_activity_parent_absent", parent_id=parent_id[:8])
                 return {"entries": []}
@@ -340,19 +364,8 @@ class DSHClient:
                     }
                 )
             return {"entries": entries}
-        if method == "subagent.history":
-            address = {
-                "kind": "subagent",
-                "parentSessionId": payload["parentSessionId"],
-                "childSessionId": payload["childSessionId"],
-                "mode": payload["mode"],
-            }
-            return await self._history_opening(address, int(payload.get("maxMessages", 100)))
-        endpoint, args = self._wire_call(method, payload)
-        value = await self._rpc_wire(endpoint, args)
-        if method == "credentials.describe":
-            return {"credentials": value}
-        return value
+
+        return read
 
     async def plugin_json(
         self,

@@ -120,27 +120,32 @@ function toolQuery(s:Step) {
     return Array.isArray(query)?query.join('、'):String(query);
   } catch {return s.title;}
 }
+function durationLabel(ms?:number) {
+  if(ms===undefined || !Number.isFinite(ms) || ms<0)return '';
+  return ms<1000?`${ms} 毫秒`:`${(ms/1000).toFixed(1)} 秒`;
+}
 function StepLine({step:s}:{step:Step}) {
   const [expanded,setExpanded]=useState(false);
   const failed=s.status==='failed';
   const query=toolQuery(s);
   const icon=s.kind==='file'?'document':s.kind==='review'?'shield':'search';
-  const verb=failed?'检索失败':s.status==='running'?'正在检索':'完成检索';
+  const verb=s.reason==='未确认完成'?'结果未确认':failed?'检索失败':s.status==='running'?'正在检索':'完成检索';
   if(s.kind==='summary'||s.kind==='note')return <div className="fg-intro">{s.detail || s.title}</div>;
   const special=s.name && /^(research_|skill|subagent|ask_user|rwb_record)/.test(s.name);
   return <div className="fg-step" data-status={s.status}>
     <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
-      data-tooltip={[s.name,query,s.reason].filter(Boolean).join(' · ')}>
+      data-tooltip={[toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
       <ShellIcon name={icon}/>
       {s.kind==='tool' && !special ? <>
-        <span>{verb}</span><b>「{toolGroup(s)}」</b><span className="fg-step-query">{query}</span>
+        <span>{verb}</span><span className="fg-step-query">{query}</span>
       </> : <span className="fg-step-query">{s.kind==='file'?'完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 '):s.title}</span>}
-      {s.reason && <span className="fg-reason">{s.reason}</span>}
+      {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
+      {s.kind==='tool' && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
     </Button>
     {expanded && <div className="fg-detail">
       <strong>{s.name || s.title}</strong> · {labels[s.status] || s.status}
-      {s.ms!==undefined?' · '+(s.ms/1000).toFixed(1)+'s':''}
-      {s.args && <pre>{s.args}</pre>}{s.detail && <div className="fg-step-body">{s.detail}</div>}
+      {s.kind==='tool' && <> · {toolGroup(s)}</>}
+      {s.args && s.args!=='{}' && <pre>{s.args}</pre>}{s.detail && <div className="fg-step-body">{s.detail}</div>}
     </div>}
   </div>;
 }
@@ -158,6 +163,11 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
   const end=useRef(true);
   useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,expanded]);
   if(!steps.length && !running && !plan.length)return null;
+  const tools=steps.filter(s=>s.kind==='tool');
+  const succeeded=tools.filter(s=>s.status==='completed').length;
+  const failed=tools.filter(s=>s.status==='failed' && s.reason!=='未确认完成').length;
+  const unresolved=tools.length-succeeded-failed;
+  const hasIssue=failed>0 || (!running && unresolved>0);
   const grouped=new Set(plan.map((p,i)=>p.subId || String(i+1)));
   const items=steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成');
   const loose=items.filter(s=>!s.subId||!grouped.has(s.subId));
@@ -165,8 +175,11 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
   const other=loose.filter(s=>!intro.includes(s));
   return <section className="fg-trail" aria-label="研究过程" data-agent={agent} data-active={running}>
     {!agent && <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-      <ShellIcon name={running?'spinner':'checkCircle'}/>{running?'思考分析':'已完成分析'}
-      <span>{steps.filter(s=>s.kind==='tool').length} 次工具调用</span>
+      <ShellIcon name={running?'spinner':hasIssue?'search':'checkCircle'}/>
+      {running?'分析中':tools.length?'检索记录':'分析过程'}
+      {succeeded>0 && <span>{succeeded} 次成功</span>}
+      {failed>0 && <span className={failed===tools.length?'fg-reason':'fg-partial'}>{failed} 次失败</span>}
+      {unresolved>0 && <span>{unresolved} 次{running?'进行中':'未确认'}</span>}
       <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
     </Button>}
     {expanded && <div className="fg-think-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>

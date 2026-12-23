@@ -1936,6 +1936,18 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.match(draftCard.textContent,/未完成的草稿/);
     assert.ok(draftCard.querySelectorAll('button').every(b=>b.hasAttribute('disabled')));
     assert.equal(container.querySelectorAll('.fg-actions').length,0);
+    const partial=[['question',{content:'测试研究',mode:'quick'}],
+      ['tool_call',{tool_call_id:'first',tool_name:'get_index_quote'}],
+      ['tool_call_result',{tool_call_id:'first',ok:true,ms:3164}],
+      ['tool_call',{tool_call_id:'second',tool_name:'get_stock_quote'}],
+      ['tool_call_result',{tool_call_id:'second',ok:false,code:'timeout',ms:4202}],...actions.slice(-2)];
+    await paintStudy({...detail,research_mode:'quick',qa_events:partial.map(([event,data],i)=>({seq:i+1,event,data}))});
+    const summary=container.querySelector('.fg-think');
+    assert.match(summary.textContent,/1 次成功.*1 次失败/);
+    assert.equal(summary.getAttribute('aria-expanded'),'false');
+    summary.click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.match(container.querySelector('.fg-think-body').textContent,/超时.*4.2 秒/);
     await paintStudy(detail);
     assert.equal(container.querySelectorAll('.fg-task-q').length,1);
     assert.match(container.querySelector('.fg-task-steps').textContent,/完成检索.*300308.SZ.*已确认范围/);

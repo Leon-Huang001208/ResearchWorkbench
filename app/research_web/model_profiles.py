@@ -9,7 +9,7 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from . import qa_execution
-from .client import RuntimeFailure
+from .client import DSHClient, RuntimeFailure
 from .delivery import FINAL
 from .model_profile_registry import (
     LEGACY_IDS,
@@ -46,6 +46,17 @@ class ModelProfilesMixin:
                 "此会话绑定的模型连接当前未激活，请切回原连接后继续", "model_profile_changed"
             )
 
+    def _model_activity_reader(self, native):
+        if isinstance(self.client, DSHClient):
+            return self.client._subagent_reader(native)
+
+        async def read(parent_id):
+            return await self.client.rpc(
+                "subagent.list", {"parentSessionId": parent_id, "activityOnly": True}
+            )
+
+        return read
+
     async def require_model_profiles_idle(self):
         """Reuse the existing strict admission/receipt/child/delivery idle gate."""
         if self.connected != {"mux", "host"}:
@@ -73,6 +84,7 @@ class ModelProfilesMixin:
             for receipt in self.store.data["receipts"].values()
         ):
             raise RuntimeFailure("存在未确认的受理请求", "model_activity_unknown")
+        read_children = self._model_activity_reader(native)
         for row in self.store.data["sessions"].values():
             if row.get("created") is False:
                 continue
@@ -100,9 +112,7 @@ class ModelProfilesMixin:
                 }
             ):
                 raise RuntimeFailure("会话活动或恢复状态尚未确认结束", "model_activity_unknown")
-            children = await self.client.rpc(
-                "subagent.list", {"parentSessionId": row["id"], "activityOnly": True}
-            )
+            children = await read_children(row["id"])
             if (
                 not isinstance(children, dict)
                 or not isinstance(children.get("entries"), list)

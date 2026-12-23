@@ -195,7 +195,7 @@ export function projectDesk(detail,tools,feedback) {
           timeout:'超时',deadline:'超时',provider_timeout:'超时',data_query_deadline:'超时',
           provider_busy:'数据源繁忙',vendor_busy:'数据源繁忙',datahub_busy:'数据源繁忙',vendor_unreachable:'数据源连接失败',
           data_source_unavailable:'来源不可用',data_capability_unavailable:'暂不可用',data_pit_unavailable:'无该时点数据',
-          qa_tool_budget_exhausted:'本轮调用已达上限',qa_tool_rejected:'参数不匹配'})[a.code] || '缺少可用结果'});
+          qa_tool_budget_exhausted:'本轮调用已达上限',qa_tool_rejected:'请求被拒'})[a.code] || '缺少可用结果'});
     }
     if(e.event==='answer_source')addSources(value);
     if(e.event==='update')switch(a.id){

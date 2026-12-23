@@ -332,6 +332,9 @@
 .fg-trail:has(+ .fg-assistant) { margin-bottom:0; border-bottom:0; border-end-start-radius:0; border-end-end-radius:0; }
 .fg-trail + .fg-assistant { border-top:0; padding-top:0; border-start-start-radius:0; border-start-end-radius:0; }
 .fg-trail[data-agent=false] .fg-think-body { max-height:22.5rem; padding:var(--space-0-5) var(--space-3) var(--space-2-5); overflow:auto; }
+#app .app-shell #main .fg-think { max-width:100%; flex-wrap:wrap; height:auto; min-height:var(--space-7); }
+.fg-think span.fg-partial { color:var(--color-warning); }
+.fg-think span.fg-reason { color:var(--color-danger); }
 .fg-think span { font-weight:var(--weight-normal); color:var(--muted); margin-left:var(--space-2); }
 .fg-task { margin:var(--space-2) 0; }
 .fg-task-q { display:flex; align-items:flex-start; gap:var(--space-1-5); }
@@ -345,11 +348,13 @@
 #app .app-shell #main .fg-step .rwb-button {
   display:flex; justify-content:flex-start; width:fit-content; height:auto; max-width:100%; min-height:1.55rem;
   gap:var(--space-1-5); padding:.1875rem var(--space-2); font-size:var(--text-xs); color:var(--muted);
-  background:var(--hover); border:none; border-radius:var(--radius-sm); line-height:1.6; font-weight:var(--weight-normal);
+  background:transparent; border:none; border-radius:var(--radius-md); line-height:1.6; font-weight:var(--weight-normal); flex-wrap:wrap;
 }
 #app .app-shell #main .fg-step .rwb-button:hover { background:var(--line); }
 .fg-step .ui-icon { flex:none; width:.6875rem; height:.6875rem; }
-.fg-step b { color:var(--text); font-weight:var(--weight-semibold); }
+.fg-step .fg-step-query { color:var(--text); }
+.fg-elapsed { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.fg-detail { overflow-wrap:anywhere; }
 .fg-step-query { min-width:0; max-width:26.25rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fg-step[data-status=failed] .rwb-button > span:first-of-type,.fg-reason { color:var(--color-danger); }
 .fg-detail { font-size:var(--text-sm); padding:var(--space-2); color:var(--muted); }
@@ -402,7 +407,7 @@
 @media (max-width:37.5rem) {
   .fg-assistant,.fg-trail,.fg-recording { max-width:100%; padding:var(--space-3); }
   .fg-report { padding-inline:var(--space-2); }
-  .fg-head small, .fg-reason { display:none; }
+  .fg-head small { display:none; }
   #app .app-shell #main .fg-bar .rwb-button { padding-inline:var(--space-1); }
   #app .app-shell #main .fg-bar :is(.rwb-button,.rwb-select), .fg-tasks section header button {
     min-height: var(--space-10);

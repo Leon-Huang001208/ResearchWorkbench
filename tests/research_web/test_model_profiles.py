@@ -610,3 +610,69 @@ def test_switch_with_deleted_failed_session(profile_api, delivery_status):
     with pytest.raises(StoreError) as exc:
         service.store.session(sid)
     assert exc.value.code == "session_deleted"
+
+
+@pytest.mark.parametrize("status", ["running", "interrupted"])
+def test_switch_blocks_deleted_unresolved_session(profile_api, status):
+    client, service, _, _ = profile_api
+    identity = client.post(
+        "/api/research/model-profiles", json=profile_body(api_key="synthetic-new")
+    ).json()["id"]
+    previous = service.model_profile_registry()["active_id"]
+    row = service.store.create("fingpt", "Unresolved terminal")
+    row.update(created=True, status=status, fingpt_terminal=True)
+    service.store.soft_delete(row["id"])
+    result = client.post(f"/api/research/model-profiles/{identity}/activate")
+    assert result.status_code == 503
+    assert result.json()["error"]["code"] == "model_activity_unknown"
+    assert service.model_profile_registry()["active_id"] == previous
+
+
+@pytest.mark.parametrize("late_activity", [None, "running", "missing_child"])
+def test_switch_reads_one_native_snapshot_per_gate(profile_api, monkeypatch, late_activity):
+    from app.research_web.client import DSHClient
+
+    client, service, runtime, _ = profile_api
+    identity = client.post(
+        "/api/research/model-profiles", json=profile_body(api_key="synthetic-new")
+    ).json()["id"]
+    previous = service.model_profile_registry()["active_id"]
+    parents = [service.store.create("claw", "History") for _ in range(5)]
+    for parent in parents:
+        parent.update(created=True, status="completed")
+
+    class CountingClient(DSHClient):
+        def __init__(self):
+            self.reads = 0
+
+        async def rpc(self, method, payload):
+            if method in {"session.list", "subagent.list"}:
+                return await super().rpc(method, payload)
+            return await runtime.rpc(method, payload)
+
+        async def _rpc_wire(self, endpoint, args):
+            assert endpoint == "session/list"
+            self.reads += 1
+            catalog = []
+            if late_activity == "missing_child" and self.reads > 1:
+                catalog.append({"id": "missing", "mode": "one-shot"})
+            return {
+                "items": [
+                    {
+                        "sessionId": row["id"],
+                        "running": late_activity == "running" and self.reads > 1,
+                        "projections": {"values": {"subagentCatalog": catalog}},
+                    }
+                    for row in parents
+                ]
+            }
+
+    counted = CountingClient()
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "client", counted)
+        result = client.post(f"/api/research/model-profiles/{identity}/activate")
+    assert result.status_code == (503 if late_activity else 200), result.text
+    assert service.model_profile_registry()["active_id"] == (
+        previous if late_activity else identity
+    )
+    assert counted.reads == 2

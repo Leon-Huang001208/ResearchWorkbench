@@ -4826,7 +4826,7 @@ Classes:
   - methods: _reject, close
 - `DSHClient`
   - Translate the stable Workbench call surface to slash-namespaced Typert RPC.
-  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, plugin_json, respond, _stream, _event_envelope, frames, follow_answer, _history_opening, history
+  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, _subagent_reader, plugin_json, respond, _stream, _event_envelope, frames, follow_answer, _history_opening, history
 
 Functions:
 - `_default_auth_path`
@@ -14152,7 +14152,7 @@ Imports:
 
 Classes:
 - `ModelProfilesMixin`
-  - methods: model_profile_registry, model_profile_identity, assert_session_model_profile, require_model_profiles_idle, model_profile_referenced, _store_model_profiles, list_model_profiles, _sync_profile_flags, save_model_profile, activate_model_profile, archive_model_profile
+  - methods: model_profile_registry, model_profile_identity, assert_session_model_profile, _model_activity_reader, require_model_profiles_idle, model_profile_referenced, _store_model_profiles, list_model_profiles, _sync_profile_flags, save_model_profile, activate_model_profile, archive_model_profile
 
 
 ## `app/research_web/model_updater/__init__.py`

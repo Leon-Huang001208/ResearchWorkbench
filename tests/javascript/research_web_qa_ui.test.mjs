@@ -139,7 +139,7 @@ test('FinGPT separates exhausted calls, invalid input, timeout and busy sources'
       {event:'tool_call_result',data:{tool_call_id:code,ok:false,code}});
   }
   const r=projectDesk({qa_events:events.map((e,i)=>({...e,seq:i+1}))},[]);
-  assert.deepEqual(r.messages[0].turn.steps.map(s=>s.reason),['本轮调用已达上限','参数不匹配','超时','数据源繁忙']);
+  assert.deepEqual(r.messages[0].turn.steps.map(s=>s.reason),['本轮调用已达上限','请求被拒','超时','数据源繁忙']);
 });
 
 test('S1 and retracted text are isolated per AlphaDesk turn',async()=>{
