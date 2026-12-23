@@ -13812,6 +13812,7 @@ Functions:
 - `_uses`
 - `_unique_fields`
 - `supports_audit_reads`
+- `_directory`
 - `_regular_file`
   - Walk pinned directories without following links, then hash the opened file.
 - `_proof_digests`

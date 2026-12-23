@@ -475,3 +475,23 @@ def test_audit_requires_source_even_without_proofs(tmp_path):
     for invalid in (source / "missing", manifest, alias):
         with pytest.raises(DataMigrationError):
             audit_migration(invalid, manifest)
+
+
+@requires_audit_reads
+def test_audit_counts_repeated_ambiguous_links_without_material(tmp_path):
+    from app.research_web.migration_audit import audit_migration
+
+    source, manifest, payload = _audit_fixture(tmp_path)
+    alias = payload["mappings"][0]
+    payload["mappings"].append(
+        {"key": alias["key"], "target": {**alias["target"], "stable_id": "second"}}
+    )
+    payload["records"] = []
+    payload["links"] *= 2
+    manifest.write_text(json.dumps(payload))
+    audit = audit_migration(source, manifest)
+    assert audit["review_rows"] == [1, 2]
+    summary = audit["summary"]
+    assert summary["records"] == 0
+    assert list(summary["complete_by_use"].values()) == [0] * 4
+    assert summary["links_by_status"]["ambiguous"] == sum(summary["links_by_status"].values()) == 2
