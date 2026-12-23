@@ -650,6 +650,7 @@ def _analyze_single_run(
         for c in raw_citations
         if str(c.get("source_kind") or "") == event.source_kind
         and str(c.get("source_id") or "") == event.source_id
+        and (not event.old_version or c.get("source_version") == event.old_version)
         and (
             not affected_keys
             or not str(c.get("metric_key") or "").strip()
@@ -1077,6 +1078,22 @@ def apply_correction_update(
                 "correction_selection_required",
                 422,
             )
+
+        # Older analyses could include other versions even with an unchanged digest.
+        if selected_ids and analysis.get("old_version"):
+            matching_ids = {
+                c.get("citation_id")
+                for c in row.get("source_citations") or []
+                if isinstance(c, dict)
+                and c.get("citation_id")
+                and c.get("source_kind") == analysis.get("source_kind")
+                and c.get("source_id") == analysis.get("source_id")
+                and c.get("source_version") == analysis["old_version"]
+            }
+            if any(
+                target_by_id[tid].get("citation_id") not in matching_ids for tid in selected_ids
+            ):
+                raise WorkflowError("报告引用已变化，请重新分析", "citation_binding_changed", 409)
 
         unknown_overrides = [k for k in body.overrides if k not in selected_id_set]
         if unknown_overrides:

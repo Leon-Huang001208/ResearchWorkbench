@@ -2,6 +2,10 @@
 
 Hot冻结事件日期在网页/Markdown/DOCX保持相同精度、来源时区和不可变材料引用。Word仅在事件发生/生效字段允许日精度，其余截止/窗口/材料时间仍要求带时区时刻；不把日精度补为午夜。导出复用原report_documents，不创建研究或模型会话。
 
+## 报告来源更正
+
+指定 `old_version` 时，只匹配来源类型、来源 ID 和版本均一致的引用。未指定版本时沿用跨版本分析。应用更正前会复核选中引用的来源和指定版本，旧分析中不匹配的目标返回 `409 citation_binding_changed`，须重新分析，原稿保持不变。
+
 ## Responsibility
 
 `reporting` provides report composition, templates, markdown/Word/PPT projections, and research outputs.

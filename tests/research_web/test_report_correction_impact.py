@@ -1186,3 +1186,59 @@ def test_scoped_shares_do_not_authorize_report_wide_corrections(tmp_path):
         assert client.post(url + "/shares", json=grant).status_code == 201
         principal["id"] = "bob"
         assert client.get(url + "/citations").status_code == 200
+
+
+def test_correction_version_limits_targets(tmp_path):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app, headers={"X-Research-User-Action": "?1"}) as client:
+        rid, _, info = _create_three_para_draft(client, service)
+        url = f"/api/research/report-runs/{rid}"
+        source = {"source_kind": "announcement", "source_id": "same"}
+        entries = [
+            dict(
+                source,
+                object_id=info["paras"][name]["id"],
+                source_version=version,
+                citation_id=name,
+            )
+            for name, version in [("flow", "v1"), ("view", "v2")]
+        ]
+        assert client.put(url + "/citations", json={"citations": entries}).status_code == 200
+        for old, expected in [("v0", []), ("v2", ["view"]), ("", ["flow", "view"])]:
+            event = dict(source, old_version=old, new_version="v3")
+            result = client.post(url + "/corrections/analyze", json=event)
+            assert result.status_code == 200, result.text
+            impacts = result.json()["impacts"]
+            assert [t["citation_id"] for i in impacts for t in i["targets"]] == expected, impacts
+            if not expected:
+                assert not impacts
+
+
+def test_legacy_analysis_with_wrong_source_version_cannot_apply(tmp_path):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app, headers={"X-Research-User-Action": "?1"}) as client:
+        rid, _, info = _create_three_para_draft(client, service)
+        url = f"/api/research/report-runs/{rid}"
+        source = {"source_kind": "announcement", "source_id": "same"}
+        entry = dict(source, object_id=info["paras"]["flow"]["id"], source_version="v2")
+        assert client.put(url + "/citations", json={"citations": [entry]}).status_code == 200
+        event = dict(source, new_version="v3", old_value="12.5亿元", new_value="15亿元")
+        impact = client.post(url + "/corrections/analyze", json=event).json()["impacts"][0]
+        analysis_id = impact["analysis_id"]
+        manager = service.report_workflows
+        store = correction_impact._load_store(manager)
+        # Older versions copied the requested version even if the citation differed.
+        analysis = store["analyses"][analysis_id]
+        analysis["old_version"] = analysis["targets"][0]["old_version"] = "v1"
+        correction_impact._save_store(manager, store)
+        before = client.get(url + "/editor/report.docx").json()["revision"]
+        result = client.post(
+            url + "/corrections/apply",
+            json={
+                "analysis_id": analysis_id,
+                "selected_target_ids": [impact["targets"][0]["target_id"]],
+            },
+        )
+        assert result.status_code == 409, result.text
+        assert result.json()["error"]["code"] == "citation_binding_changed"
+        assert client.get(url + "/editor/report.docx").json()["revision"] == before

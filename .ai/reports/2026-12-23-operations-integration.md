@@ -10,3 +10,5 @@
 <!-- architecture-review {"group":"documentation","structure":"unchanged","reason":"从研究服务 OpenAPI 刷新手册，网关路由单列在现有架构清单中。","diagrams":[]} -->
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"日线比对复用已授权的仓库读取器和回执历史，不增设供应商连接、独立服务或公开接口。","diagrams":[]} -->
 <!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"沿用协作权限判定并为整篇操作排除局部授权，普通期次响应移除引用明细，专用接口复核来源并在原分析账本记录引用摘要，继续复用报告运行时与既有修订流程。","diagrams":[]} -->
+
+指定旧版本的更正曾误选两个其他版本的段落，历史分析也可错误写入。补齐分析筛选和写入前复核后，报告更正模块 WIP 15 项通过。未指定旧版本时保留跨版本分析。
