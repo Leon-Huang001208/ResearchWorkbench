@@ -122,7 +122,7 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
 // Keep the handle mounted on the main column even when the panel is closed.
 function ResearchSplitter({ open }: { open: boolean }) {
   const handle = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x: number; width: number; moved: boolean } | null>(null);
+  const drag = useRef<{ id: number; x: number; width: number; preferred: number; moved: boolean } | null>(null);
   const [preferred, setPreferred] = useState(330);
   const [limit, setLimit] = useState(600);
   const width = Math.min(preferred, limit);
@@ -147,7 +147,7 @@ function ResearchSplitter({ open }: { open: boolean }) {
   function resize(next: number) {
     const visible = next > (open ? 120 : 148);
     if (visible) setPreferred(Math.max(264, Math.min(limit, next)));
-    if (!visible && drag.current?.width) setPreferred(drag.current.width);
+    else if (drag.current) setPreferred(drag.current.preferred);
     if (visible !== open) toggle();
   }
   return <div ref={handle} className="fg-space-splitter" role="separator" tabIndex={0}
@@ -156,7 +156,7 @@ function ResearchSplitter({ open }: { open: boolean }) {
     aria-valuetext={open ? `${width} 像素` : '已收起'}
     onKeyDown={e => {
       switch (e.key) {
-        case 'ArrowLeft': resize(open ? width + 24 : width); break;
+        case 'ArrowLeft': if (open) resize(width + 24); else toggle(); break;
         case 'ArrowRight': if (open) resize(width <= 264 ? 0 : width - 24); break;
         case 'Home': resize(0); break;
         case 'End': resize(limit); break;
@@ -169,7 +169,7 @@ function ResearchSplitter({ open }: { open: boolean }) {
     onPointerDown={e => {
       if (!e.isPrimary || e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { id: e.pointerId, x: e.clientX, width: open ? width : 0, moved: false };
+      drag.current = { id: e.pointerId, x: e.clientX, width: open ? width : 0, preferred, moved: false };
     }}
     onPointerMove={e => {
       const start = drag.current;

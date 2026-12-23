@@ -213,7 +213,7 @@ function buildTopbarModel() {
     skills: searchableCapabilityList(),
     searchOpen,
     nativeSearch: state.route.page === 'claw' ? nativeSessionSearch.state : null,
-    contextOpen: window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed,
+    contextOpen: isContextOpen(),
     nativeFinGPTEntry: isNativeFinGPTEntry(state.route),
   });
 }
@@ -329,7 +329,9 @@ let deliveryChannelsSettingsState = { items: [], loading: false, saving: false, 
 let deliveryChannelsRequestGeneration = 0;
 let chartPreferencesState = { data: null, loading: false, saving: false, error: '' };
 let chartPreferencesRequestGeneration = 0;
-const isMobileViewport = () => Boolean(globalThis.window?.matchMedia?.('(max-width: 1050px)')?.matches);
+const mobileViewport = window.matchMedia('(max-width: 65.625rem)');
+const isMobileViewport = () => mobileViewport.matches;
+const isContextOpen = () => isMobileViewport() ? contextOpen : !contextCollapsed;
 const executionEvidenceExpiry = createExecutionEvidenceExpiry({ getSources: () => catalog.connections.sources, isActive: () => Boolean(root.querySelector('[data-connection-workbench]')), onExpire: () => render() });
 let frameworkState = { status: 'idle', catalog: null, data: null, slug: '', error: '' };
 let frameworkBot = { open: false, mode: 'explain', sessionId: '', detail: null, draft: '', busy: false, error: '', errorCode: '' };
@@ -379,7 +381,7 @@ window.addEventListener('focusin', event => {
 window.addEventListener('focusout', event => {
   if (event.target?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]') && event.target.getClientRects().length) sidebarControlFocused = false;
 });
-window.matchMedia('(max-width: 1050px)').addEventListener?.('change', event => {
+mobileViewport.addEventListener?.('change', event => {
   const sidebarFocused = document.activeElement?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]') || (sidebarControlFocused && document.activeElement === document.body);
   sidebarOpen = false; contextOpen = false;
   safeLog('research_navigation_viewport_changed');
@@ -879,7 +881,7 @@ const clawActions = createClawActions({
   openWorkspacePreview: fileId => {
     selectedPreview = fileId;
     contextTab = 'files';
-    contextOpen = window.matchMedia('(max-width: 1050px)').matches;
+    contextOpen = isMobileViewport();
     contextCollapsed = false;
     sidebarOpen = false;
   },
@@ -1602,9 +1604,13 @@ function sidebar() {
   return renderSidebar({ page: state.route.page, clawView: state.route.clawView, sessionId: state.route.sessionId, sessions: catalog.sessions, workspaces: catalog.workspaces, selectedWorkspace, collapsed: sidebarCollapsed, mobileOpen: sidebarOpen, detail: state.detail, clawSidebarView, projects: clawActions.workspace.projects, navigation: conversationNavigation.state(state.route.page), openMenuId: sessionActions.sessionMenu?.id });
 }
 
+function focusSearchTrigger() {
+  document.querySelector(isMobileViewport() ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+}
+
 function closeGlobalSearch() {
   searchOpen = false; globalSearch = ''; nativeSessionSearch.close(); render();
-  document.querySelector(window.matchMedia('(max-width: 1050px)').matches ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+  focusSearchTrigger();
 }
 
 function closeProjectEditor() {
@@ -1853,7 +1859,7 @@ function render() {
               terminal: terminalModel({api, catalog, controller, researchBots, loadCatalog, ensureSession,
                 openReferences: () => {
                   contextTab = 'references';
-                  contextOpen = window.matchMedia('(max-width: 1050px)').matches;
+                  contextOpen = isMobileViewport();
                   contextCollapsed = false;
                   sidebarOpen = false;
                   render();
@@ -1865,7 +1871,7 @@ function render() {
               state,
               detail: state.detail,
               catalog,
-              contextExpanded: window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed,
+              contextExpanded: isContextOpen(),
               notices,
               answerFeedback,
               copiedTransient,
@@ -2217,7 +2223,7 @@ function render() {
   const freshAihotArchive = root.querySelector('.aihot-archive-scroll');
   if (freshAihotArchive) freshAihotArchive.scrollTop = aihotArchiveScroll;
   window.ResearchWebTheme?.syncControls();
-  const contextExpanded = window.matchMedia('(max-width: 1050px)').matches ? contextOpen : !contextCollapsed;
+  const contextExpanded = isContextOpen();
   root.querySelectorAll('.session-toolbar [data-toggle-context]').forEach((node) => {
     node.setAttribute('aria-expanded', contextExpanded ? 'true' : 'false');
   });
@@ -3385,9 +3391,9 @@ root.addEventListener('keydown', (event) => {
     const wasContextOpen = contextOpen;
     sidebarOpen = false; contextOpen = false; slashOpen = false; tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false;
     render();
-    if (wasSearchOpen) document.querySelector(window.matchMedia('(max-width: 1050px)').matches ? '.topbar .menu-toggle' : '.primary-rail .search-trigger')?.focus({ preventScroll: true });
+    if (wasSearchOpen) focusSearchTrigger();
     if (focusSession) document.querySelector(`[data-session-menu="${focusSession}"]`)?.focus({ preventScroll: true });
-    else if (wasSidebarOpen) focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    else if (wasSidebarOpen) focusSidebarControl(document, isMobileViewport());
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
 });
@@ -3893,7 +3899,7 @@ root.addEventListener('click', async (event) => {
         if (ticket === pageGeneration && answerAction.isConnected) { answerAction.title = '已复制本机链接'; answerAction.setAttribute('aria-label', '已复制本机链接'); }
       } else if (['sources', 'files', 'process'].includes(action)) {
         contextTab = { sources: 'datasets', files: 'files', process: 'activity' }[action];
-        contextCollapsed = false; contextOpen = window.matchMedia('(max-width: 1050px)').matches; sidebarOpen = false; render();
+        contextCollapsed = false; contextOpen = isMobileViewport(); sidebarOpen = false; render();
         root.querySelector('.context-tabs [aria-selected="true"]')?.focus();
       } else if (action === 'retry') {
         const blocked = retryBlockReason();
@@ -4400,7 +4406,7 @@ root.addEventListener('click', async (event) => {
     contextOpen = false; render(); focusSidebarControl(document, narrow, narrow ? sidebarOpen : !sidebarCollapsed);
   }
   if ('toggleContext' in data) {
-    const narrow = window.matchMedia('(max-width: 1050px)').matches;
+    const narrow = isMobileViewport();
     const fromInsideContext = Boolean(event.target?.closest?.('.context-panel'));
     const nextOpen = narrow ? !contextOpen : contextCollapsed;
     if (!fromInsideContext && nextOpen) {
@@ -4422,10 +4428,10 @@ root.addEventListener('click', async (event) => {
     }
   }
   if ('collapseSidebar' in data) {
-    const narrow = window.matchMedia('(max-width: 1050px)').matches;
+    const narrow = isMobileViewport();
     if (narrow) sidebarOpen = false;
     else { sidebarCollapsed = true; if (['claw','fingpt'].includes(state.route.page)) conversationNavigation.view(state.route.page, { collapsed: true }); else modulePreferences.set(moduleKey(state.route), true); }
-    render(); focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    render(); focusSidebarControl(document, isMobileViewport());
   }
   if ('clawSidebarView' in data) {
     clawSidebarView = data.clawSidebarView === 'workspace' ? 'workspace' : 'sessions';
@@ -4434,7 +4440,7 @@ root.addEventListener('click', async (event) => {
     document.querySelector(`[data-claw-sidebar-view="${clawSidebarView}"]`)?.focus({ preventScroll: true });
   }
   if (await clawActions.handleClick(data)) return;
-  if ('showAttention' in data) { contextOpen = window.matchMedia('(max-width: 1050px)').matches; contextCollapsed = false; contextTab = 'activity'; render(); }
+  if ('showAttention' in data) { contextOpen = isMobileViewport(); contextCollapsed = false; contextTab = 'activity'; render(); }
   if ('continueResearch' in data && state.detail?.mode === 'fingpt' && state.detail.research_quality?.status === 'incomplete') {
     if (state.busy || state.stopping || isRunning(state.detail.status) || state.detail.can_cancel || state.detail.can_recheck_stop || state.detail.execution_restricted) return;
     if (!state.draft.trim()) controller.setDraft('请基于本会话已有研究和新补充资料，继续核验尚未通过的质量检查项；保留原报告并生成新版本。');
@@ -4442,12 +4448,12 @@ root.addEventListener('click', async (event) => {
     render(); document.querySelector('#prompt')?.focus(); return;
   }
   if ('reportStage' in data && state.detail?.research_report?.sections?.some(section => section.id === data.reportStage)) { researchStage = data.reportStage; contextTab = 'notes'; render(); }
-  if ('contextTab' in data) { researchStage = null; contextTab = data.contextTab; contextOpen = window.matchMedia('(max-width: 1050px)').matches; contextCollapsed = false; render(); }
+  if ('contextTab' in data) { researchStage = null; contextTab = data.contextTab; contextOpen = isMobileViewport(); contextCollapsed = false; render(); }
   if ('closeDrawers' in data) {
     const wasSidebarOpen = sidebarOpen;
     const wasContextOpen = contextOpen;
     sidebarOpen = false; contextOpen = false; render();
-    if (wasSidebarOpen) focusSidebarControl(document, window.matchMedia('(max-width: 1050px)').matches);
+    if (wasSidebarOpen) focusSidebarControl(document, isMobileViewport());
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
   if ('upload' in data) document.querySelector('#file-input')?.click();
