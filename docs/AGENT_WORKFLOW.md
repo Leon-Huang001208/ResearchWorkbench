@@ -510,6 +510,15 @@ schema1 使用精确允许字段及嵌套契约，未知 CI 侧字段或 rollbac
 grafts、shallow 边界及自定义 graft／shallow 环境存在时拒绝，不删除任何 refs 或元数据。
 无关 replacement 引用可保留，但不参与资格图。网络等待后再次检查 graft／shallow 状态。
 
+V2 备份在备份锁内完成源仓 `fsck --full --no-reflogs` 和快照采集，复用查询和新建打包使用同一份快照。
+独立恢复、交付入口检查和复用时的完整性检查仍执行。并发检查点导致扫描失败时仍须在原上限内取得一次完整成功扫描。
+
+`--amend-prepared` 在备份清单和后续本地观察中逐次核对全部已见引用。仅当新增项全是
+`refs/t3/orchestration-v2/checkpoints/<会话>/ordinal/<数字>` 下直接指向提交的引用时，
+允许在原锁内重新核对候选，每轮最多 64 项，每次调用最多 3 轮，记录 `AMEND_CHECKPOINT_RETRY`。
+复查沿用已验证的备份，采集后新增的检查点不计入该恢复点。已有引用移动、删除、普通分支新增、
+检查点改成符号引用或超限均中止。原有远端核验、工作树、锁、回执和最终 CAS 校验继续执行。
+
 收养前对本任务两工作树进行 v2 备份及真实独立恢复，旧 feature／候选作为 preservation
 anchors 保存在封印备份中，不移动原 refs。旧完整回执与 proof 以0600追加到 common directory 的
 `leon-engineering/git-safety/prepared-amend/TASK/EPOCH/`，每次保留历史、修补计数及原工作树。
