@@ -348,6 +348,99 @@ def _offline_delivery(root, transport, sleep, channels):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["first", "intent", "retry", "second", "timeout", "retry_timeout"])
+async def test_readiness_delivery_checkpoint(tmp_path, monkeypatch, mode):
+    from copy import deepcopy
+
+    from app.research_web.automation.delivery import BeforeSendError
+
+    retry = mode in {"intent", "retry", "retry_timeout"}
+    sent = []
+    saved = []
+
+    async def send(channel, _event):
+        sent.append(channel["id"])
+        if mode == "second":
+            raise BeforeSendError
+        if channel["id"] == "a" and (mode.endswith("timeout") or (retry and len(sent) == 1)):
+            raise TimeoutError
+
+    app, _, clock = _offline_delivery(tmp_path, send, lambda _: asyncio.sleep(0), ["a", "b"])
+    key = clock.decision[2]
+    if retry:
+        app.delivery_lookup = lambda *_: "not_delivered"
+        await app.tick()
+        await app.wait_for_idle()
+        app.delivery_lookup = None
+        old = deepcopy(app.store.data["automation_runs"][key]["delivery_receipts"])
+        assert old["a"]["status"] == "not_delivered"
+        assert sent == ["a", "b"]
+    save = app.store.save
+    failed = False
+
+    def checkpoint():
+        nonlocal failed
+        row = app.store.data["automation_runs"].get(key, {})
+        receipt = row.get("delivery_receipts", {}).get("a", {})
+        sending = receipt.get("status") == "sending"
+        if (
+            not failed
+            and not mode.endswith("timeout")
+            and (mode == "intent" or (sending and (mode != "second" or saved)))
+        ):
+            failed = True
+            raise StoreError("offline")
+        save()
+        if sending:
+            saved.append(deepcopy(receipt))
+
+    monkeypatch.setattr(app.store, "save", checkpoint)
+    if not retry:
+        await app.tick()
+        await app.wait_for_idle()
+    elif mode == "retry_timeout":
+        await app.retry_delivery_target(key, "a")
+    else:
+        with pytest.raises(StoreError):
+            await app.retry_delivery_target(key, "a")
+    save()  # A later unrelated write must not commit a rejected retry request.
+    row = Store(tmp_path).data["automation_runs"][key]
+    assert row["research_status"] == "completed"
+    receipts = row["delivery_receipts"]
+    if mode.endswith("timeout"):
+        assert receipts["a"]["status"] == "unknown" and receipts["a"]["manual_required"]
+        assert receipts["a"]["attempt_id"] == saved[0]["attempt_id"]
+        assert sent == (["a", "b", "a"] if retry else ["a", "b"])
+        return
+    assert failed
+    assert row["delivery_status"] == ("failed" if mode == "intent" else "pending")
+    assert row["delivery_attempts"] == (0 if mode == "first" else 1)
+    if retry:
+        assert sent == ["a", "b"] and receipts == old
+        assert row.get("delivery_retry_target") == (
+            None if mode == "intent" else {"channel_id": "a", "attempt_id": old["a"]["attempt_id"]}
+        )
+    elif mode == "second":
+        assert sent == ["a"] and receipts == {"a": saved[0]}
+        return
+    else:
+        assert not sent and not receipts
+    for _ in range(2):
+        restored = AutomationService(
+            Store(tmp_path),
+            scheduler=False,
+            now=lambda: clock.now,
+            target_resolver=app.target_resolver,
+            dispatcher=app.dispatcher,
+            channel_store=app.channel_store,
+        )
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        assert sent == (["a", "b", "a"] if mode == "retry" else ["a", "b"])
+
+
+@pytest.mark.asyncio
 async def test_readiness_retry_boundary(tmp_path):
     from app.research_web.automation.models import AutomationUpdate
     from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
@@ -1277,6 +1370,103 @@ async def test_readiness_real_scheduler_revision(tmp_path, seconds):
     assert len(runs) == len(clock.executions) == (2 if seconds <= 300 else 1)
     assert all(row["research_status"] == "completed" for row in runs)
     assert {row["id"] for row in runs} == set(clock.executions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial", ["running", "completed", "queued", "before_send"])
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_restart_after_receipt_save_failure(tmp_path, monkeypatch, initial, persistent):
+    sent, lookups, sessions = [], [], []
+    checks = []
+
+    def channel(cid):
+        checks.append(cid)
+        return {"id": cid, "enabled": True, "configured": True}
+
+    async def detail(session_id):
+        sessions.append(session_id)
+        return {
+            "status": "completed",
+            "can_cancel": False,
+            "messages": [{"role": "assistant", "text": "done"}],
+        }
+
+    async def deliver(run, channel, event):
+        sent.append(channel["id"])
+        return {"status": "delivered", "attempts": 1, "failure_code": None}
+
+    def lookup(run_id, channel_id, attempt):
+        lookups.append((run_id, channel_id, attempt, list(sent)))
+        return "accepted"
+
+    def service():
+        return AutomationService(
+            Store(tmp_path),
+            research=SimpleNamespace(detail=detail),
+            scheduler=False,
+            executor=lambda *_: pytest.fail("unexpected research"),
+            channel_store=SimpleNamespace(get=channel),
+            dispatcher=SimpleNamespace(deliver=deliver),
+            delivery_lookup=lookup,
+            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
+        )
+
+    app = service()
+    plan = app.create(
+        automation_body(delivery={"channel_ids": ["a", "b"], "include_attachments": False})
+    )
+    row = app._new_run(
+        plan["id"],
+        trigger="schedule",
+        scheduled_for=None,
+        retry_of=None,
+        status="completed" if initial == "before_send" else initial,
+    )
+    row["session_id"] = "s"
+    if initial in {"completed", "before_send"}:
+        row.update(delivery_status="pending", summary="done")
+    app.store.save()
+    save = app.store.save
+
+    def fail_receipt():
+        status = "sending" if initial == "before_send" else "delivered"
+        if row["delivery_receipts"].get("a", {}).get("status") == status:
+            if not persistent:
+                monkeypatch.setattr(app.store, "save", save)
+            raise StoreError("offline")
+        save()
+
+    monkeypatch.setattr(app.store, "save", fail_receipt)
+    if initial == "queued":
+        app.executor = lambda *_: {"status": "completed", "summary": "done"}
+        await app._execute(row["id"])
+    else:
+        await app.start()
+    await app.wait_for_idle()
+    pending = Store(tmp_path).data["automation_runs"][row["id"]]
+    assert sent == ([] if initial == "before_send" else ["a"])
+    assert pending["summary"] == "done"
+    assert pending["research_status"] == "completed" and pending["failure_code"] is None
+    assert pending["delivery_status"] == "pending"
+    first = pending["delivery_receipts"].get("a")
+    if initial == "before_send":
+        assert first is None
+    else:
+        assert first["status"] == ("sending" if persistent else "delivered")
+    checks.clear()
+    for _ in range(2):
+        restored = service()
+        await restored.start()
+        await restored.wait_for_idle()
+        final = Store(tmp_path).data["automation_runs"][row["id"]]
+        assert final["research_status"] == "completed" and final["delivery_status"] == "delivered"
+        if first:
+            assert final["delivery_receipts"]["a"]["attempt_id"] == first["attempt_id"]
+        assert sent == ["a", "b"] and "b" in checks
+        assert sessions == (["s"] if initial == "running" else [])
+        assert lookups == (
+            [(row["id"], "a", first["attempt_id"], ["a"])] if persistent and first else []
+        )
 
 
 @pytest.mark.asyncio

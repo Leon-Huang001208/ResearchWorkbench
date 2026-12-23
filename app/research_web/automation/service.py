@@ -1063,7 +1063,7 @@ class AutomationService:
             if row["research_status"] == "completed" and not result.get("suppress_delivery"):
                 try:
                     self._recheck_run(automation, row)
-                    await self._deliver(automation, row)
+                    await self._deliver_completed(automation, row)
                 except MarketStoreCancelled:
                     raise
                 except Exception as exc:  # noqa: BLE001 - delivery must not alter research.
@@ -1181,10 +1181,16 @@ class AutomationService:
                 rejected = exc
                 raise
 
+        checkpoint_error = None
+
         def before(attempt):
             from ..market_store.operation import checkpoint
 
+            nonlocal checkpoint_error
             channel = validate_target()
+            previous = copy.deepcopy(receipt)
+            previous_count = run["delivery_attempts"]
+            previous_intent = run.get("delivery_retry_target")
             if receipt.get("attempt_id"):
                 receipt.setdefault("previous_attempts", []).append(
                     {
@@ -1203,7 +1209,19 @@ class AutomationService:
             if retry:
                 run["delivery_retry_target"] = {"channel_id": channel_id}
             run["delivery_attempts"] = max(run["delivery_attempts"], receipt["attempts"])
-            self.store.save()
+            try:
+                self.store.save()
+            except (StoreError, OSError) as exc:
+                # Nothing was dispatched for this attempt. Keep any earlier one.
+                checkpoint_error = exc
+                if previous["attempts"]:
+                    receipts[channel_id] = previous
+                else:
+                    del receipts[channel_id]
+                run["delivery_attempts"] = previous_count
+                if retry:
+                    run["delivery_retry_target"] = previous_intent
+                raise
             checkpoint()
             return channel
 
@@ -1219,7 +1237,9 @@ class AutomationService:
                 failure_code="readiness_cancelled",
             )
             raise
-        except Exception as exc:  # noqa: BLE001 - stop this target on a failed guard.
+        except Exception as exc:
+            if exc is checkpoint_error:
+                raise
             receipt.update(status="failed", failure_code=getattr(exc, "code", "delivery_failed"))
         else:
             if rejected is not None:
@@ -1263,6 +1283,26 @@ class AutomationService:
             raise
         return self._public(row)
 
+    async def _deliver_completed(self, automation: dict, run: dict) -> None:
+        # Completion and the pending obligation are durable before dispatch. Keep
+        # known receipts if possible, otherwise restart from the last saved attempt.
+        try:
+            await self._deliver(automation, run)
+        except (StoreError, OSError) as exc:
+            log.warning(
+                "automation_delivery_save_failed",
+                automation_id_digest=_id_digest(automation["id"]),
+                error_type=type(exc).__name__,
+            )
+            try:
+                self.store.save()
+            except (StoreError, OSError) as retry_error:
+                log.error(
+                    "automation_delivery_checkpoint_unavailable",
+                    automation_id_digest=_id_digest(automation["id"]),
+                    error_type=type(retry_error).__name__,
+                )
+
     async def _deliver(self, automation: dict, run: dict, *, retry_target=None) -> None:
         channels = automation.get("delivery", {}).get("channel_ids", [])
         if not channels:
@@ -1273,6 +1313,8 @@ class AutomationService:
         if guarded and ("delivery_receipts" not in run or "delivery_targets" not in run):
             raise AutomationError("缺少原始交付回执", "delivery_unconfirmed", 409)
         retry_attempt = None
+        previous_status = run["delivery_status"]
+        previous_intent = run.get("delivery_retry_target")
         if guarded:
             if retry_target is not None:
                 retry_attempt = run["delivery_receipts"][retry_target].get("attempt_id")
@@ -1291,7 +1333,15 @@ class AutomationService:
                     # Legacy target-only intents cannot authorize a new send.
                     retry_target = intent
         run["delivery_status"] = "pending"
-        self.store.save()
+        try:
+            self.store.save()
+        except (StoreError, OSError):
+            run["delivery_status"] = previous_status
+            if previous_intent is None:
+                run.pop("delivery_retry_target", None)
+            else:
+                run["delivery_retry_target"] = previous_intent
+            raise
         results = []
         event_id = f"automation-event-{run['id']}"
         event = {
@@ -1344,7 +1394,12 @@ class AutomationService:
                 continue
             receipt = {"status": "sending", "attempts": 1, "attempt_id": uuid4().hex}
             receipts[channel_id] = receipt
-            self.store.save()
+            try:
+                self.store.save()
+            except (StoreError, OSError):
+                # The dispatcher has not run. Do not checkpoint a phantom attempt.
+                del receipts[channel_id]
+                raise
             try:
                 channel = self._delivery_channel(channel_id)
                 receipt.update(await self.dispatcher.deliver(run, channel, event))
@@ -1941,7 +1996,7 @@ class AutomationService:
                     )
                     self.store.save()
                     return
-                await self._deliver(automation, row)
+                await self._deliver_completed(automation, row)
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1974,7 +2029,7 @@ class AutomationService:
             self._recheck_run(automation, row)
             if "delivery_receipts" not in row and automation.get("delivery", {}).get("channel_ids"):
                 raise AutomationError("旧版投递缺少回执，需人工核实", "delivery_unconfirmed", 409)
-            await self._deliver(automation, row)
+            await self._deliver_completed(automation, row)
         except asyncio.CancelledError:
             row.update(
                 delivery_status="failed",
