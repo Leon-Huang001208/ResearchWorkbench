@@ -104,6 +104,8 @@
 
 ### 单工作树 PR
 
+存量独立任务保留原树、分支、提交与未提交工作，先核对远端和实际依赖。仅 started 未冻结者更新主线后从第 2 步接续。已冻结者按[迁移入口](docs/AGENT_WORKFLOW.md#存量任务迁移)指定完整冻结 SHA，控制器持锁保留原快照和验证时间。未满足的依赖继续等待。已绑定但未合入者先由原父批按原规则解除绑定。已合入父树的成员保留整合提交与冲突解决，继续在现有集成树和原 PR 上按受管入口交付、回收。迁移不重置失败、费用或返修次数。原 started 回执只作历史，合并后按第 4 步另核冻结头可达性，原任务的受管资源仍受保护。
+
 1. macOS 使用 `/usr/bin/git`。先在主仓运行 `node scripts/git_safety.mjs check --project "$PWD"`，核对 origin 与默认分支、仓库维护配置和可用空间。检查失败、已有锁冲突或归属不明时保留现场。用 `git fetch --no-auto-maintenance --no-prune origin master` 更新基线。先确认任务名、远端分支、路径均无冲突。由 Harness 从最新 `origin/master` 建立一棵独立工作树，或使用 `git worktree add --no-track -b "codex/$TASK" "$TREE" origin/master`，二选一。核实 Git 登记与基线，在任务上下文保留仓库、分支、路径和目录身份。不要再运行受管 `--start`、`--ready` 或 `--prepare`。
 2. 在该树提交并对最新基线到 HEAD 的完整差异执行[最小验收规划](docs/AGENT_WORKFLOW.md#最小验收规划verification-planning)。只跑命中门和必要的相关回归，复用同一候选的有效证据。核对 Actions 预算与分支归属，按实际分支显式推送，如 `git push origin HEAD:refs/heads/codex/$TASK`，不设置 upstream。以原分支直接开目标 `master` 的 PR，绑定独立评审和 CI 到确切 HEAD。复用原生检查链接与一份验证记录，不增加父任务或重复登记。
 3. 返修在原树追加提交。主线前进时在原树合入最新 `origin/master`，冲突保留现场处理。重新规划完整差异，重验受影响部分与新候选要求的全部门。旧结果只作参考，不能当作新 SHA 通过。合并前复核预算、远端基线、PR 头、评审、讨论、所选 CI 及分支保护，使用绑定预期 HEAD 的普通合并，禁用强推和管理员绕过。
