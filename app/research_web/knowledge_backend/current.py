@@ -164,9 +164,13 @@ class CurrentResearch:
         state = self.sync.status()
         if not state.get("configured") or not self.sync.matches_binding(binding):
             fail("knowledge_sync_binding_required", 409)
+        if not state.get("enabled"):
+            fail("knowledge_sync_disabled", 409)
         kb_id = state["knowledge_base_id"]
         if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
             fail("knowledge_library_access_revoked", 403)
+        self._session(sid)
+        self._current_config(binding, kb_id)
         return client, binding, kb_id
 
     def _receipt(self, sid, hit_id, binding, kb_id):
@@ -184,9 +188,12 @@ class CurrentResearch:
             keys = ("document_id", "kb_id", "sha256", "version", "path")
             return sorted(tuple(row[key] for key in keys) for row in values)
 
+        state = self.sync.status()
+        if not state.get("enabled"):
+            fail("knowledge_sync_disabled", 409)
         if (
             not self.sync.matches_binding(binding)
-            or self.sync.status().get("knowledge_base_id") != kb_id
+            or state.get("knowledge_base_id") != kb_id
             or (rows is not None and published(self.sync.current_documents()) != published(rows))
         ):
             fail("knowledge_current_version_changed")
@@ -219,8 +226,6 @@ class CurrentResearch:
 
         async with self.lock:
             client, binding, kb_id = await self._current_authorized(body.session_id)
-            if not self.sync.status().get("enabled"):
-                fail("knowledge_sync_disabled", 409)
             rows = self.sync.current_documents()
             allowed = {}
             for row in rows:
@@ -318,6 +323,7 @@ class CurrentResearch:
             # Permission is rechecked after IO and before publishing any receipt.
             if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
                 fail("knowledge_library_access_revoked", 403)
+            self._session(body.session_id)
             self._current_config(binding, kb_id, rows)
             for sha, raw in originals.items():
                 # Durable pins precede receipts: a published hit never depends on
@@ -369,8 +375,6 @@ class CurrentResearch:
     async def _attribution(self, body):
         async with self.lock:
             client, binding, kb_id = await self._current_authorized(body.session_id)
-            if not self.sync.status().get("enabled"):
-                fail("knowledge_sync_disabled", 409)
             published = self.sync.current_documents()
             checked = {}
             items = []
@@ -426,8 +430,6 @@ class CurrentResearch:
             if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
                 fail("knowledge_library_access_revoked", 403)
             await self._still_authorized(binding)
-            if not self.sync.status().get("enabled"):
-                fail("knowledge_sync_disabled", 409)
             self._current_config(binding, kb_id, published)
             self._session(body.session_id)
             if body.relation_at:
