@@ -199,6 +199,16 @@ class ProjectTasks:
         for item in row["files"]:
             self._attachment_chain(row, item)
 
+    def can_disclose(self, row):
+        try:
+            self._check_access(row)
+        except StoreError as exc:
+            if not 400 <= exc.status < 500:
+                raise
+            log.debug("project_task_content_hidden", code=exc.code)
+            return False
+        return True
+
     def _context(self, row):
         self._check_project(row)
         remaining = 96 * 1024
@@ -253,19 +263,29 @@ class ProjectTasks:
         row = self._get(key)
         if row["status"] not in ("waiting", "claimed"):
             raise StoreError("任务已结束", "task_conflict", 409)
-        return self._save(row, "revoked", grant_id=None)
+        return self._save_decision(row, "revoked", grant_id=None)
+
+    def _save_decision(self, row, status, **changes):
+        visible = self.can_disclose(row)
+        saved = self._save(row, status, **changes)
+        if visible:
+            return saved
+        return {
+            "id": saved["id"],
+            "status": saved["status"],
+            "goal": "",
+            "as_of": "",
+            "deliverable": "",
+            "grant_id": None,
+            "files": [],
+        }
 
     def queue(self, grant):
         items = []
         for row in self.rows.values():
             if not grant or row["grant_id"] != grant or row["status"] not in ("waiting", "claimed"):
                 continue
-            try:
-                self._check_access(row)
-            except StoreError as exc:
-                if not 400 <= exc.status < 500:
-                    raise
-                log.debug("project_task_queue_hidden", code=exc.code)
+            if not self.can_disclose(row):
                 continue
             items.append({"id": row["id"], "status": row["status"]})
         return items
@@ -330,6 +350,6 @@ class ProjectTasks:
             return row
         if body.decision == "accepted":
             self._context(row)
-        else:
-            self.session(row["session_id"])
-        return self._save(row, body.decision)
+            return self._save(row, body.decision)
+        self.session(row["session_id"])
+        return self._save_decision(row, body.decision)
