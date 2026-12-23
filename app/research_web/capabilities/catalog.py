@@ -1827,6 +1827,7 @@ class CapabilityCatalog:
                 )
         bindings = []
         if kind == "workflow":
+            checked_skills = set()
             if not draft.get("steps"):
                 issues.append(issue("workflow_invalid", "Workflow 至少需要一个步骤"))
             for index, step in enumerate(draft.get("steps", [])):
@@ -1837,13 +1838,22 @@ class CapabilityCatalog:
                         target = self.row(checked.skill_id)
                         if target["kind"] != "skill" or target["status"] != "enabled":
                             raise CapabilityError("关联 Skill 未启用", "linked_skill_unavailable")
+                        linked = target["versions"][str(target["version"])]
+                        if target["id"] not in checked_skills:
+                            self._require_comparison_receipt(target["id"], target["version"])
+                            child = self.validate("skill", linked)
+                            if not child["valid"]:
+                                log.warning("workflow_skill_invalid", capability_id=target["id"])
+                                issues.extend(
+                                    issue(item["code"], item["message"], f"steps.{index}.skill_id")
+                                    for item in child["issues"]
+                                )
+                            checked_skills.add(target["id"])
                         bindings.append(
                             {
                                 "id": target["id"],
                                 "version": target["version"],
-                                "native_name": target["versions"][str(target["version"])][
-                                    "native_name"
-                                ],
+                                "native_name": linked["native_name"],
                             }
                         )
                 except (CapabilityError, ValidationError) as exc:
@@ -2295,6 +2305,15 @@ class CapabilityCatalog:
             "capability_native_projection_changed", capability_id=cid, version=version, state=status
         )
 
+    def _validate_published(self, kind, record):
+        checked = self.validate(kind, record)
+        if not checked["valid"]:
+            raise CapabilityError("能力依赖或工具已不可用", "blocked_dependencies")
+        if checked["bindings"] != record["bindings"]:
+            raise CapabilityError(
+                "Workflow 关联版本已变更，需编辑并重新发布", "linked_version_conflict", 409
+            )
+
     def transition(self, cid, action, version=None):
         self.assert_consistent()
         row = self.row(cid)
@@ -2303,9 +2322,8 @@ class CapabilityCatalog:
         if action != "disable":
             self._require_comparison_receipt(cid, target)
             self._unique(row["versions"][str(target)]["metadata"], cid)
-            result = self.validate(row["kind"], row["versions"][str(target)])
-            if not result["valid"]:
-                raise CapabilityError("该版本依赖或工具检查未通过", "blocked_dependencies")
+            record = row["versions"][str(target)]
+            self._validate_published(row["kind"], record)
         self._activate(cid, target, "disabled" if action == "disable" else "enabled")
         return self.detail(cid)
 
@@ -2320,15 +2338,7 @@ class CapabilityCatalog:
             )
         self._require_comparison_receipt(cid, row["version"])
         record = row["versions"][str(row["version"])]
-        checked = self.validate(row["kind"], record)
-        if not checked["valid"]:
-            raise CapabilityError("能力依赖或工具已不可用", "blocked_dependencies")
-        for binding in record["bindings"]:
-            linked = self.row(binding["id"])
-            if linked["status"] != "enabled" or linked["version"] != binding["version"]:
-                raise CapabilityError(
-                    "Workflow 关联版本已变更，需编辑并重新发布", "linked_version_conflict", 409
-                )
+        self._validate_published(row["kind"], record)
         native = self.native_root / record["native_name"] / "SKILL.md"
         if (
             not native.is_file()
