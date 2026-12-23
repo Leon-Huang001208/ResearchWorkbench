@@ -346,7 +346,7 @@ node scripts/delivery_preflight.mjs --base "$BASE" --task-id "$TASK" \
 ```
 
 - 入口用现有规划器读取完整 Git 差异。已知失败在前，直接受影响节点随后，去重后只交给一次 `test_artifact_retention.py run --mode wip`，沿用同任务锁、最多 20 例、容量门和失败回收。任一步失败立即退出，按原流程带 `--signal validation_failure` 重规划，修复后继续。
-- UI、构建入口、Shell 校验或依赖构建的 Web JS 测试有变化时，先校验本工作树源码、锁文件和所有产物。旧构建或缺失时使用 `dev_preview.py build-ui`，要求事先备好匹配的开发依赖缓存。其他涉及构建的间接改动显式加 `--shell`。不切换预览服务。设置 `RWB_REQUIRE_SHELL_DIST=1` 执行引用 `shell-dist` 或该环境变量的 `research_web*.test.mjs`，并合入直接改动的 Web JS 测试，每个文件只执行一次。测试后复核构建和候选绑定。
+- UI、构建入口、Shell 校验或依赖构建的 Web JS 测试有变化时，先校验本工作树源码、锁文件和所有产物。旧构建或缺失时使用 `dev_preview.py build-ui --no-install`，在构建锁内核对依赖缓存，缺失或不匹配时直接失败。其他涉及构建的间接改动显式加 `--shell`。不切换预览服务。设置 `RWB_REQUIRE_SHELL_DIST=1` 执行引用 `shell-dist` 或该环境变量的 `research_web*.test.mjs`，并合入直接改动的 Web JS 测试，每个文件只执行一次。测试后复核构建和候选绑定。
 - `logs/delivery-preflight.jsonl` 记录耗时、构建复用、候选和待验范围。无匹配项返回 `not applicable`。仅复用当前工作树通过校验的构建，不复用旧测试结论。正式 L0 到 L4、最终 SHA 专属检查、完整 JS 范围、独评、CI 和平台交接照原计划执行。快检不能签发验收回执。
 
 ### 2026-12-23 Mac mini 对照

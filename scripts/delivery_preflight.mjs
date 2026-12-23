@@ -1,8 +1,6 @@
 // Early feedback only. Never execute command strings from the verification policy.
 import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
-import {createHash} from 'node:crypto';
-import {homedir} from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -46,18 +44,6 @@ shell_source_digest(root / 'ui_frontend')
 assets = root / SHELL_ASSET_PATH
 print(sha256((assets / 'build.json').read_bytes()).hexdigest() if shell_assets_root(root) == assets else '')
 `;
-
-// build-ui normally runs npm ci on a cold mirror. Preflight needs a prepared cache.
-function requireBuildTools() {
-  const cache = path.join(homedir(), '.research-workbench-dev/frontend-cache');
-  const lock = fs.readFileSync(path.join(root, 'app/research_web/ui_frontend/package-lock.json'));
-  const stamp = path.join(cache, 'package-lock.sha256');
-  if (!fs.existsSync(stamp) || fs.readFileSync(stamp, 'utf8').trim() !== createHash('sha256').update(lock).digest('hex') ||
-      !['typescript/bin/tsc', 'vite/bin/vite.js'].every(file =>
-        fs.statSync(path.join(cache, 'ui_frontend/node_modules', file), {throwIfNoEntry: false})?.isFile())) {
-    throw new Error('matching dev build cache required');
-  }
-}
 
 function run(command, args, env) {
   const result = spawnSync(command, args, {cwd: root, env, stdio: 'inherit'});
@@ -136,8 +122,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         return execFileSync(python, ['-c', verify], {cwd: root, encoding: 'utf8'}).trim();
       },
       build: () => {
-        requireBuildTools();
-        run(python, ['scripts/dev_preview.py', 'build-ui', '--json'], process.env);
+        run(python, ['scripts/dev_preview.py', 'build-ui', '--no-install', '--json'], process.env);
       },
       test: (files, shell) => run(process.execPath, ['--test', ...files],
         shell ? {...process.env, RWB_REQUIRE_SHELL_DIST: '1'} : process.env),
