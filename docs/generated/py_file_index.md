@@ -10453,7 +10453,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _recheck_attribution_sources, _attribution, _frozen_document, _current_freeze, _source_status, registered_sources
 
 Functions:
 - `_relation_visible`
