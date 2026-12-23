@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs, topicsTabs } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -13,6 +13,7 @@ if (new Set(primaryGlyphs).size !== primaryGlyphs.length || primaryGlyphs.some(n
 }
 
 export function moduleKey(route = {}) {
+  if (['qa', 'specialist'].includes(route.page)) return 'fingpt';
   if (route.page === 'skills' && route.capabilityView === 'plans') return 'skills';
   if (route.page === 'aihot') return 'intel';
   if (route.page === 'operations' || route.page === 'progress') return 'settings';
@@ -21,6 +22,7 @@ export function moduleKey(route = {}) {
 }
 export function moduleTitle(route) {
   const key = moduleKey(route);
+  if (key === 'fingpt') return 'FinGPT';
   return [...PRIMARY_NAVIGATION, ...QA_NAVIGATION].find(item => item.page === key)?.title || ({progress:'研发进展',settings:'设置',operations:'运行与用量',account:'账号',history:'研究历史'})[key] || '导航';
 }
 
@@ -88,6 +90,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
       ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];
     selected = ['local', 'team'].includes(route.reportView) ? 'library' : route.reportView || 'desk';
+  } else if (key === 'topics') {
+    rows = topicsTabs.map(row => [...row]);
+    selected = route.topicSection || 'embeds';
   } else if (key === 'skills') {
     const kind = route.capabilityKind || 'skill', view = route.capabilityView || 'library';
     rows = [['skill','技能'],['connector','连接器'],['plugin','插件']].map(([id,label])=>[id,label,`#/skills?kind=${id}`]);

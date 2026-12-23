@@ -9495,9 +9495,9 @@ export function SettingsWorkbench({
                           href: '#/claw?view=projects',
                         },
                         {
-                          title: '历史研究与回收站',
-                          desc: '集中浏览、搜索或恢复过往 FinGPT 与 Claw 会话记录。',
-                          href: '#/history',
+                          title: '会话回收站',
+                          desc: '恢复已删除的 FinGPT 与 Claw 会话。',
+                          href: '#/history?view=deleted',
                         },
                       ].map((entry) => (
                         <div className="rwb-sp-row" key={entry.href}>

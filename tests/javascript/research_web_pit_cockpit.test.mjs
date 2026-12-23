@@ -580,7 +580,7 @@ test('core.mjs parses strategy routes/redirects and exposes all 15 pitCockpit* A
   assert.equal(calls[14].options.headers['X-Research-User-Action'], '?1');
 });
 
-test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 4 seats and keep 3-item marketTabs intact', () => {
+test('navigation-catalog.mjs and module-navigation.mjs structure simulation into 5 seats and keep 3-item marketTabs intact', () => {
   assert.equal(marketTabs.length, 3);
   assert.deepEqual(cockpitMarketTab, ['cockpit', '框架与轮动', '#/simulation/cockpit']);
   assert.deepEqual(simulationTabs, [
@@ -588,6 +588,7 @@ test('navigation-catalog.mjs and module-navigation.mjs structure simulation into
     ['cockpit', '框架与轮动', '#/simulation/cockpit'],
     ['journal', '持仓与风控', '#/simulation/journal'],
     ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+    ['methods', '方法论', '#/simulation/methods'],
   ]);
 
   const regularEntries = secondaryEntries(parseRoute('#/market'));
@@ -596,7 +597,7 @@ test('navigation-catalog.mjs and module-navigation.mjs structure simulation into
 
   const cockpitRoute = parseRoute('#/simulation/cockpit');
   const cockpitEntries = secondaryEntries(cockpitRoute);
-  assert.equal(cockpitEntries.length, 4);
+  assert.equal(cockpitEntries.length, 5);
   assert.deepEqual(
     cockpitEntries.filter((x) => x.active).map((x) => x.id),
     ['cockpit'],

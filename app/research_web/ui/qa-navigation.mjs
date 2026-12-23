@@ -6,16 +6,18 @@ export const isSpecialistSession = session => session?.mode === 'fingpt' && sess
 
 export function researchSessionPage(session) {
   if (session.mode === 'claw') return 'claw';
+  if (session.fingpt_terminal) return 'fingpt';
   if (isQASession(session)) return 'qa';
   if (isSpecialistSession(session)) return 'specialist';
   return 'fingpt';
 }
 
 export function visibleResearchSessions(sessions, enabled) {
-  return enabled ? sessions.filter(session => session.mode !== 'fingpt' || isQASession(session) || isSpecialistSession(session)) : sessions;
+  return enabled ? sessions.filter(session => session.mode !== 'fingpt' || session.fingpt_terminal || isQASession(session) || isSpecialistSession(session)) : sessions;
 }
 
 export function fingptReplacement(session, sessionId = '') {
+  if (session?.fingpt_terminal) return '#/fingpt?session=' + encodeURIComponent(sessionId) + '&view=ask';
   if (isQASession(session) || isSpecialistSession(session)) {
     return `#/${researchSessionPage(session)}?session=${encodeURIComponent(sessionId)}`;
   }
@@ -23,4 +25,4 @@ export function fingptReplacement(session, sessionId = '') {
 }
 
 // Existing financial handoffs carry a session id and retain their frozen scope.
-export const isNativeFinGPTEntry = (route, enabled = globalThis.__RWB_FINGPT_WORKSPACE__ === true) => enabled && ['fingpt', 'qa'].includes(route.page) && !route.sessionId && (!route.projectId || route.projectId === 'default') && route.clawView !== 'projects';
+export const isNativeFinGPTEntry = (route, enabled = globalThis.__RWB_FINGPT_WORKSPACE__ === true) => enabled && !route.terminal && ['fingpt', 'qa'].includes(route.page) && !route.sessionId && (!route.projectId || route.projectId === 'default') && route.clawView !== 'projects';

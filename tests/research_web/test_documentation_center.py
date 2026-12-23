@@ -759,6 +759,24 @@ def test_mcp_reference_all_json_examples_validate_against_business_query():
         assert query.capability, tool_name
 
 
+def test_static_tool_docs_exclude_host_only_alphadesk(monkeypatch):
+    from app.research_web.datahub import task_contracts
+    from app.research_web.datahub.catalog import build_catalog
+
+    tool = "query_external_dataset"
+    catalog = build_catalog(environ={}, connection_statuses={})
+    source = next(s for s in catalog["sources"] if s["id"] == "ext_alphadesk")
+    monkeypatch.setattr("app.research_web.datahub.catalog.build_catalog", lambda **kw: catalog)
+    for allowed in (True, False):
+        source["readiness"]["allowed"] = allowed
+        static = task_contracts.tool_availability_detail(tool)
+        runtime = task_contracts.tool_availability_detail(tool, _catalog=catalog)
+        for key in ("implemented_sources", "credential_sources"):
+            assert "ext_alphadesk" not in static[key]
+            assert ("ext_alphadesk" in runtime[key]) is allowed
+            assert [sid for sid in runtime[key] if sid != "ext_alphadesk"] == static[key]
+
+
 def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources():
     from app.research_web.datahub.broker import DIRECT_CAPABILITY_ROUTES
     from app.research_web.datahub.catalog import IMPLEMENTED_BINDINGS, build_catalog

@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const rootDir = path.resolve(new URL('../../', import.meta.url).pathname);
+const rootDir = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const readText = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
 const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
 const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
@@ -1805,4 +1805,322 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
   } finally {
     env.cleanup();
   }
+});
+
+test('FinGPT mounts the actual terminal with a task, inline evidence, note count and safe clickable citations', async t=>{
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST==='1') assert.fail('build-ui required');
+    t.skip('unbuilt checkout');return;
+  }
+  const originalMatch = globalThis.matchMedia;
+  const env=installR1DomHarness();
+  const create = env.doc.createElement;
+  env.doc.createElement=(tag)=>{
+    const el=create(tag);
+    el.getBoundingClientRect=()=>({left:0,right:0,top:0,bottom:0,width:0,height:0});
+    el.style.setProperty=(k,v)=>{el.style[k]=v;};
+    el.style.removeProperty=k=>delete el.style[k];
+    return el;
+  };
+  globalThis.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  try {
+    const {createWorkbench}=await import(pathToFileURL(shellDistEntry).href);
+    const {terminalModel}=await import('../../app/research_web/ui/fingpt-terminal.mjs');
+    const {fingptWorkspaceModel,topbarModel}=await import('../../app/research_web/ui/shell-bridge.mjs');
+    const {primaryRailModel}=await import('../../app/research_web/ui/shell.mjs');
+    const container=env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb=createWorkbench(container);
+    const route={page:'fingpt',terminal:true,sessionId:'test-1'};
+    const actions=[
+      ['question',{content:'测试研究',mode:'agent'}],
+      ['update',{id:'intro',content:'开始研究'}],
+      ['update',{id:'plans',content:[{id:1,question:'测试子问题'}]}],
+      ['step_start',{id:'sub_question_start',sub_id:1,content:'检索'}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'todo-0.md',op:'create'}}],
+      ['tool_call',{tool_call_id:'first',tool_name:'get_stock_kline',sub_id:1,args:{asset:'300308.SZ'}}],
+      ['tool_call_result',{tool_call_id:'first',ok:true,sources:[{id:'S1',title:'日线证据',provider:'测试源',evidence_id:'dataset:abc'}],source_ids:['S1']}],
+      ['update',{id:'work_note',sub_id:1,content:{title:'测试笔记',body:'已确认范围'}}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'研究笔记-1.md',op:'create'}}],
+      ['update',{id:'sub_question_done',sub_id:1,content:'内容'}],
+      ['update',{id:'file_op',sub_id:1,content:{name:'最终报告.md',op:'create'}}],
+      ['update',{id:'suggestions',content:['问题一','问题二','问题三']}],
+      ['_qa',{content:'## 核心观点\n\n样本结论 [S1]\n\n|指标|数值|\n|---|---|\n|样本|3|\n\n## 来源\n\n- **[S1]** 日线证据 · 数据日期未确认\n\n不构成投资建议。'}],
+      ['task_end',{status:'completed'}],
+    ];
+    const detail={id:route.sessionId,title:'测试研究',mode:'fingpt',research_mode:'agent',status:'completed',execution_engine:'alphadesk',fingpt_terminal:true,
+      messages:[],datasets:[{dataset_id:'abc',as_of:'2026-01-01'}],qa_events:actions.map(([event,data],i)=>({seq:i+1,event,data}))};
+    const state={route,detail,draft:'',sourceScope:['datahub','uploads'],toolIds:[],methodIds:[],expectedFormats:null,researchMode:'agent'};
+    const catalog={runtime:{connected:true,model:'test-a'},sessions:[detail],capabilities:[],tools:[],modelProfiles:[
+      {id:'a',name:'Provider A',model:'test-a',active:true,credential_configured:true},
+      {id:'b',name:'Provider A',model:'test-b',credential_configured:false},
+      {id:'c',name:'Provider B',model:'test-c',credential_required:false},
+    ]};
+    let stops=0;
+    const paintStudy=async (snapshot,context=null,contextOpen=false)=>{
+      const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state:{...state,detail:snapshot},cancel:async()=>{stops++;}},catalog,safeLog(){},answerFeedback:new Map()});
+      terminal.setDraft=q=>drafts.push(q);
+      terminal.send=async q=>sends.push(q);
+      if(context)terminal.openReferences=()=>{};
+      wb.paint({className:'app-shell',context,topbar:topbarModel({route,contextOpen}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail:snapshot,catalog,terminal})});
+      await new Promise(r=>setTimeout(r,90));
+    };
+    const homeRoute={page:'fingpt',terminal:true};
+    const drafts=[], sends=[], modes=[], modelChanges=[];
+    for (const draft of ['', '原有问题']) {
+      const fresh={...state,route:homeRoute,detail:null,draft};
+      const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state:fresh,setDraft:q=>drafts.push(q)},catalog,safeLog(){},answerFeedback:new Map()});
+      terminal.send=async q=>sends.push(q);
+      wb.paint({className:'app-shell',topbar:topbarModel({route:homeRoute}),rail:primaryRailModel({route:homeRoute}),page:'',fingpt:fingptWorkspaceModel({state:fresh,route:homeRoute,detail:null,catalog,terminal,onModelChange:v=>modelChanges.push(JSON.parse(v)),onResearchDepthChange:v=>modes.push(v)})});
+      await new Promise(r=>setTimeout(r,90));
+      assert.equal(container.querySelectorAll('.fg-example').length,0);
+      const welcome=container.querySelector('.fg-welcome');
+      assert.equal(welcome.querySelector('h1').textContent,'今天想在FinGPT研究什么');
+      const brand=welcome.querySelector('.brand-mark');
+      assert.ok(brand,'use the same theme mask as the primary rail');
+      assert.equal(brand.querySelector('img').getAttribute('alt'),'华安');
+      assert.equal(brand.querySelector('img').getAttribute('src'),'/static/assets/brand/brand-mark.png');
+      assert.doesNotMatch(container.querySelector('.fg-terminal').textContent,/研究模板|回放|精选|研究库未连接/);
+      assert.equal(container.querySelector('.fg-search').querySelector('input').getAttribute('aria-label'),'搜索研究标题');
+      const menu=container.querySelector('.fg-model');
+      assert.deepEqual(Array.from(menu.querySelectorAll('optgroup'),g=>g.getAttribute('label')),['Provider A','Provider B']);
+      assert.deepEqual(Array.from(menu.querySelectorAll('option'),o=>o.textContent),['test-a','test-b（未配置凭据）','test-c','本地检索']);
+      assert.deepEqual(Array.from(menu.options,o=>o.hasAttribute('disabled')),[false,true,false,false]);
+      if(!draft){
+        const selectModel=async value=>{
+          menu.value=value;
+          menu.dispatchEvent(new env.Event('change',{bubbles:true}));
+          await new Promise(resolve=>setTimeout(resolve,20));
+        };
+        await selectModel('local');
+        await selectModel(JSON.stringify({profileId:'a'}));
+        assert.deepEqual(modelChanges,[]);
+        await selectModel(JSON.stringify({profileId:'c'}));
+        assert.deepEqual(modelChanges,[{profileId:'c'}]);
+      }
+      const tools=container.querySelector('.fg-create');
+      assert.equal(tools.querySelector('input').getAttribute('placeholder'),'搜索');
+      assert.equal(tools.querySelectorAll('svg').length,3);
+      assert.equal(tools.querySelector('button').getAttribute('aria-label'),'新建研究');
+      assert.equal(tools.querySelector('button').querySelectorAll('path').length,2,'E2 SquarePen uses separate frame and pen paths');
+      assert.deepEqual(Array.from(tools.querySelectorAll('option'),x=>x.textContent),['全部研究','正在研究','历史研究']);
+      assert.doesNotMatch(container.querySelector('.fg-history-list').textContent,/历史研究/);
+      assert.doesNotMatch(container.querySelector('.fg-tasks').textContent,/全部记录与回收站/);
+      const row=container.querySelector('.fg-study');
+      assert.equal(row.querySelector('.fg-history-title').querySelector('strong').textContent,'测试研究');
+      assert.ok(row.querySelector('.fg-history-title').querySelector('time'));
+      assert.match(row.querySelector('.fg-history-meta').textContent,/已完成/);
+      const picker=container.querySelector('.fg-mode');
+      assert.deepEqual(Array.from(picker.querySelectorAll('option'),x=>x.getAttribute('value')),['quick','deep','agent']);
+      assert.equal(container.querySelector('.fg-add-menu').querySelectorAll('button').length,4);
+      assert.equal(container.querySelector('.fg-add').getAttribute('aria-controls'),container.querySelector('.fg-add-menu').id);
+      assert.equal(container.querySelector('#fingpt-question').value,draft);
+      assert.deepEqual(drafts,[]);
+      assert.deepEqual(modes,[]);
+      assert.deepEqual(sends,[]);
+    }
+    const barAction=()=>Array.from(container.querySelector('.fg-bar').querySelectorAll('button')).at(-1);
+    assert.equal(barAction().getAttribute('aria-label'),'发送');
+    barAction().click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.deepEqual(sends,['原有问题']);
+    await paintStudy({...detail,status:'idle',qa_events:[],datasets:[]});
+    assert.ok(container.querySelector('.fg-home').querySelector('.fg-compose'));
+    await paintStudy({...detail,status:'running',can_cancel:true});
+    assert.equal(container.querySelector('.fg-home'),null);
+    assert.ok(container.querySelector('.fg-feed'));
+    assert.ok(container.querySelector('.fg-compose'));
+    assert.equal(barAction().getAttribute('aria-label'),'停止');
+    barAction().click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(stops,1);
+    await paintStudy({...detail,status:'interrupted',qa_events:detail.qa_events.slice(0,-1)});
+    const draftCard=container.querySelector('.fg-report');
+    assert.match(draftCard.textContent,/未完成的草稿/);
+    assert.ok(draftCard.querySelectorAll('button').every(b=>b.hasAttribute('disabled')));
+    assert.equal(container.querySelectorAll('.fg-actions').length,0);
+    assert.equal(container.querySelector('.fg-turn-rail'),null);
+    await paintStudy({...detail,qa_events:[...detail.qa_events,{seq:detail.qa_events.length+1,event:'question',data:{content:'第二轮问题'}}]});
+    const marks=container.querySelector('.fg-turn-rail').querySelectorAll('button');
+    assert.equal(marks.length,2);
+    assert.match(marks[1].getAttribute('aria-label'),/第二轮问题/);
+    marks[0].click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(marks[0].getAttribute('aria-current'),'location');
+    const partial=[['question',{content:'测试研究',mode:'quick'}],
+      ['tool_call',{tool_call_id:'first',tool_name:'get_index_quote'}],
+      ['tool_call_result',{tool_call_id:'first',ok:true,ms:3164}],
+      ['tool_call',{tool_call_id:'second',tool_name:'get_stock_quote'}],
+      ['tool_call_result',{tool_call_id:'second',ok:false,code:'timeout',ms:4202}],...actions.slice(-2)];
+    await paintStudy({...detail,research_mode:'quick',qa_events:partial.map(([event,data],i)=>({seq:i+1,event,data}))});
+    const summary=container.querySelector('.fg-think');
+    assert.match(summary.textContent,/1 次成功.*1 次失败/);
+    assert.equal(summary.getAttribute('aria-expanded'),'false');
+    summary.click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.match(container.querySelector('.fg-think-body').textContent,/超时.*4.2 秒/);
+    await paintStudy(detail);
+    assert.equal(container.querySelectorAll('.fg-task-q').length,1);
+    assert.match(container.querySelector('.fg-task-steps').textContent,/完成检索.*300308.SZ.*已确认范围/);
+    assert.match(container.querySelector('.fg-desk').textContent,/测试源.*日线证据/);
+    assert.equal(container.querySelectorAll('.rwb-md-table').length,1);
+    assert.equal(container.querySelector('.rwb-md-link').getAttribute('href'),'#fg-source-1');
+    assert.equal(container.querySelectorAll('.fg-msg').length,2);
+    assert.equal(container.querySelectorAll('.fg-steps').filter(n=>n.textContent.includes('检索')).length,1);
+    const clickText=async(root,text)=>{
+      const btn=root.querySelectorAll('button').find(b=>b.textContent.includes(text));
+      assert.ok(btn,'Missing button '+text);btn.click();
+      await new Promise(r=>setTimeout(r,45));
+    };
+    const side=container.querySelector('.fg-desk');
+    await clickText(side,'工作笔记');
+    assert.match(side.textContent,/todo\.md.*测试子问题\.md.*最终报告\.md/s);
+    await clickText(side,'todo.md');
+    assert.match(side.textContent,/\[x\] 测试子问题/);
+    await clickText(side,'测试子问题.md');
+    assert.match(side.textContent,/已确认范围/);
+    await clickText(side,'最终报告.md');
+    assert.match(side.textContent,/样本结论/);
+    await clickText(side,'返回来源');
+    assert.match(side.textContent,/数据日期未确认/);
+    assert.doesNotMatch(container.querySelector('.fg-assistant').textContent,/数据日期未确认/);
+    assert.match(container.querySelector('.fg-assistant').textContent,/不构成投资建议/);
+    assert.match(side.textContent,/日线证据/);
+    await paintStudy({...detail,qa_events:detail.qa_events.map(e=>e.event==='_qa'
+      ? {...e,data:{content:'正文\n\n## 来源\n- [S1] 已知\n- [S99] 待核对'}} : e)});
+    assert.match(container.querySelector('.fg-assistant').textContent,/已知.*待核对/s);
+    for(const id of ['S2','S99','dataset:abc','file:notes']){
+      const qa_events=detail.qa_events.map(e=>{
+        if(e.event==='_qa')return {...e,data:{content:`正文\n\n## 来源\n- [S1] 甲 · 2026-01-01 [${id}] 乙 · 2026-02-02`}};
+        if(e.data.sources)return {...e,data:{...e.data,sources:[{id:'S1',title:'第一条'},{id:'S2',title:'第二条',evidence_id:'dataset:abc'}],source_ids:['S1','S2']}};
+        return e;
+      });
+      await paintStudy({...detail,qa_events});
+      assert.match(container.querySelector('.fg-assistant').textContent,/甲.*乙/s,id);
+      assert.doesNotMatch(container.querySelector('.fg-desk').textContent,/乙/,id);
+      if(id==='dataset:abc'||id==='S2')assert.ok(container.querySelector('.fg-assistant').querySelectorAll('.rwb-md-link').some(link=>link.getAttribute('href')==='#fg-source-2'));
+    }
+    const context={terminalTabs:['references'],mobileOpen:false,selectedTab:'references',panelHtml:'',badgeLabel:'FINGPT'};
+    assert.equal(container.querySelector('.fg-space-splitter'),null);
+    await paintStudy(detail,context);
+    const toolbar=container.querySelector('.fg-actions');
+    assert.deepEqual(Array.from(toolbar.querySelectorAll('button'),b=>b.getAttribute('aria-label')),['复制回答','导出','重新回答','更多回答操作']);
+    assert.ok(container.querySelector('.fg-bar').querySelector('.fg-mode'));
+    assert.equal(container.querySelector('.fg-head').querySelector('.fg-mode'),null);
+    assert.doesNotMatch(toolbar.textContent,/继续研究|翻译/);
+    assert.deepEqual(Array.from(container.querySelector('.fg-followups').querySelectorAll('button'),b=>b.textContent),['问题一','问题二','问题三']);
+    const beforeFollowup=sends.length;
+    for(const question of ['问题一','问题二'])await clickText(container.querySelector('.fg-followups'),question);
+    assert.equal(container.querySelector('#fingpt-question').value,'问题一\n\n问题二');
+    assert.equal(drafts.at(-1),'问题一\n\n问题二');
+    assert.equal(sends.length,beforeFollowup);
+    const splitter=container.querySelector('.fg-space-splitter');
+    assert.equal(splitter.getAttribute('role'),'separator');
+    assert.equal(splitter.getAttribute('aria-orientation'),'vertical');
+    assert.equal(splitter.getAttribute('aria-valuenow'),'0');
+    assert.equal(container.querySelectorAll('.fg-desk').length,0);
+    assert.equal(container.querySelectorAll('.context-panel').length,1);
+    assert.equal(container.querySelector('.fg-head').querySelector('[data-toggle-context]'),null);
+    assert.equal(container.querySelector('.fg-session-title').querySelector('strong').textContent,'测试研究');
+    assert.equal(container.querySelector('.fg-meta'),null);
+    assert.equal(container.querySelector('.topbar-right').querySelector('.fg-top-tools'),null);
+    const tools=container.querySelector('.fg-top-tools');
+    assert.equal(tools.parentElement,container.querySelector('.app-shell'));
+    assert.equal(tools.querySelectorAll('svg').length,2);
+    assert.ok(tools.querySelector('.fg-space-toggle').hasAttribute('data-toggle-context'));
+    assert.equal(tools.querySelector('.fg-open-bottom'),null);
+    assert.match(tools.querySelector('.fg-overview').textContent,/研究状态.*模型.*研究空间.*来源/s);
+    assert.equal(container.querySelectorAll('.topbar-context-button').length,0);
+    const historyToggle=container.querySelector('.rwb-sidebar-toggle');
+    for(const open of [false,true]){
+      historyToggle.click();
+      await new Promise(r=>setTimeout(r,45));
+      assert.equal(historyToggle.getAttribute('aria-expanded'),String(open));
+      assert.equal(!!container.querySelector('.fg-history-hidden'),!open);
+    }
+    assert.equal(container.querySelectorAll('.context-tabs').length,0);
+    assert.match(container.querySelector('.fg-reference-host').textContent,/日线证据/);
+    const host=container.querySelector('.fg-reference-host');
+    assert.match(host.textContent,/来源时间 2026-01-01/);
+    assert.doesNotMatch(host.textContent,/工作笔记/);
+    await paintStudy(detail,{...context,terminalTabs:['references','workNotes'],selectedTab:'workNotes'},true);
+    assert.match(host.textContent,/todo\.md/);
+    assert.equal(container.querySelector('.fg-current-panel').textContent,'工作笔记');
+    await paintStudy(detail,context,true);
+    assert.match(host.textContent,/日线证据/);
+    assert.match(container.querySelector('.fg-add-menu').textContent,/外部委托/);
+    assert.doesNotMatch(container.querySelector('.fg-feed').textContent,/外部委托/);
+    await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'},true);
+    assert.equal(container.querySelectorAll('.fg-reference-host').length,0);
+    assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
+    const currentPanel=container.querySelector('.context-tab-panel');
+    const addPanel=container.querySelector('.fg-panel-switch').querySelector('button');
+    assert.equal(addPanel.getAttribute('aria-label'),'打开面板');
+    assert.deepEqual(Array.from(container.querySelector('.fg-open-panels').querySelectorAll('[data-context-tab]'),b=>b.textContent),['来源','活动']);
+    assert.equal(container.querySelector('.fg-open-panels').querySelectorAll('svg').length,4);
+    assert.equal(container.querySelector('.fg-panel-picker').querySelectorAll('svg').length,2);
+    assert.equal(container.querySelector('.fg-space-bottom'),null);
+    addPanel.click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.deepEqual(Array.from(container.querySelector('.fg-panel-picker').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
+    assert.equal(addPanel.getAttribute('aria-expanded'),'true');
+    assert.equal(container.querySelector('.context-tab-panel'),currentPanel);
+    const chooser=container.querySelector('.fg-panel-picker');
+    await clickText(chooser,'活动');
+    assert.equal(container.querySelector('.fg-panel-picker'),chooser);
+    assert.ok(chooser.hasAttribute('hidden'));
+    assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
+    const strip=container.querySelector('.fg-open-panels');
+    const closes=strip.querySelectorAll('[data-close-panel]');
+    assert.deepEqual(Array.from(closes,b=>b.getAttribute('aria-label')),['关闭来源','关闭活动']);
+    closes[0].click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(strip.querySelectorAll('[data-context-tab]').length,1);
+    assert.equal(strip.querySelector('.fg-current-panel').textContent,'活动');
+    assert.equal(strip.querySelector('[data-close-panel]').getAttribute('data-toggle-context'),'empty');
+    for (const open of [false,true]) {
+      await paintStudy(detail,{...context,showLauncher:true,terminalTabs:['references','activity']},open);
+      assert.equal(strip.querySelectorAll('[data-context-tab]').length,0);
+      assert.match(container.querySelector('.fg-panel-launcher').textContent,/打开面板.*来源.*活动/s);
+      assert.equal(container.querySelector('.fg-reference-host'),null);
+    }
+    await paintStudy({...detail,status:'failed',datasets:[],qa_events:[],research_quality:{status:'missing',issues:['report_missing']},error:'模型服务返回 HTTP 403，本轮未成稿。'},context);
+    assert.doesNotMatch(container.querySelector('.fg-reference-host').textContent,/工作笔记/);
+    assert.match(container.querySelector('.fg-run-error').textContent,/HTTP 403.*模型权限/);
+    assert.equal(container.querySelectorAll('.fg-query').length,0);
+    await paintStudy(detail,context);
+    await clickText(container.querySelector('.fg-report'),'全屏');
+    assert.match(container.querySelector('.fg-report-reader').textContent,/样本结论/);
+    await clickText(container.querySelector('.fg-report-reader'),'导出');
+    assert.match(container.querySelector('.fg-export-options').textContent,/Word 文档.*PDF.*长图 PNG.*Markdown/s);
+    wb.unmount?.();
+  } finally {
+    if(originalMatch===undefined)delete globalThis.matchMedia;
+    else globalThis.matchMedia=originalMatch;
+    env.cleanup();
+  }
+});
+
+test('FinGPT research panes expose failures before disclosure and preserve protected file actions', async () => {
+  const { contextPanelModel } = await import('../../app/research_web/ui/shell-bridge.mjs');
+  const detail = {
+    qa_events: [{ event: 'update', data: { id: 'work_note' } }],
+    id: 'session', fingpt_terminal: {}, research_quality: { status: 'invalid' },
+    datasets: [{ name: '历史快照', status: 'partial', row_count: 0 }],
+    files: [{ name: 'report.md', kind: 'outputs', url: '/api/research/sessions/a/files/b/download' }],
+    research_sources: [{ title: '示例', id: 'dataset:<ref>', state: 'failed' }],
+    activities: [{ title: '检索', status: 'failed', error: '超时' }],
+  };
+  const pane = selectedTab => contextPanelModel({ detail, selectedTab }).panelHtml;
+  assert.equal(contextPanelModel({terminalEntry:true, selectedTab:null}).showLauncher, true);
+  assert.equal(contextPanelModel({terminalEntry:true, selectedTab:'references'}).showLauncher, false);
+  assert.equal(contextPanelModel({detail, selectedTab:null}).showLauncher, true);
+  assert.equal(contextPanelModel({detail, selectedTab:'workNotes'}).selectedTab, 'workNotes');
+  assert.match(pane('datasets'), /资料不完整.*role="alert".*<summary>0 条记录 · 详情与下载/);
+  assert.match(pane('evidence'), /获取失败[\s\S]*<summary>资料标识<\/summary><code>dataset:&lt;ref&gt;/);
+  assert.match(pane('activity'), /<details open>.*超时/);
+  assert.match(pane('files'), /新建文档.*暂不可导出/);
+  assert.doesNotMatch(pane('files'), /href=/);
+  delete detail.fingpt_terminal;
+  assert.doesNotMatch(pane('datasets'), /fg-disclosure/);
 });
