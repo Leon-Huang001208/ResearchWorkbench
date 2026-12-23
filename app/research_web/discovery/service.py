@@ -17,7 +17,7 @@ from ..client import RuntimeFailure
 from ..datahub.security import json_bytes
 from ..projection import content_text
 from ..store import StoreError
-from . import fed, news
+from . import candidates, fed, news
 from .handoff import ensure_session, trusted_context, write_context
 from .models import DiscoveryError, Prepare
 from .reading import make_cls_reader, make_datahub_reader
@@ -435,7 +435,7 @@ class DiscoveryService:
         log.info("discovery_selection_preview_read")
         return result
 
-    async def refresh_theme(self, horizon, theme_id, event_ids):
+    async def refresh_theme(self, horizon, theme_id, event_ids, *, candidate=False):
         """Refresh exactly the saved source event, independent of the discovery ranking."""
         if (
             horizon not in {"short", "medium", "long"}
@@ -460,6 +460,8 @@ class DiscoveryService:
                 item = theme(detail["event"], acquired, {})
                 if item is None:
                     raise DiscoveryError("跟踪事件暂不可核验", "discovery_track_no_materials", 409)
+                if candidate:
+                    return candidates.archive(detail)
                 proof = digest(evidence_projection(detail))
                 for material in item["materials"]:
                     material["evidence_sha256"] = proof

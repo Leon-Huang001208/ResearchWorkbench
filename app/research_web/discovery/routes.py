@@ -14,6 +14,7 @@ from ..hot_insights import match_themes_for_news
 from ..hot_routes import _INSIGHTS_CACHE
 from ..research_insights import ResearchInsightsService
 from ..store import StoreError
+from . import candidates
 from .models import UUID_PATTERN, Horizon, Prepare
 from .opinions import DiscoveryOpinionsCache
 from .tracking import TrackSave
@@ -364,3 +365,22 @@ async def enable_track(track_id: TrackIdentifier, body: Version, request: Reques
 async def disable_track(track_id: TrackIdentifier, body: Version, request: Request):
     _action(request)
     return _research(request).discovery_tracking.disable(track_id, body.expected_version)
+
+
+@router.get("/candidates")
+async def list_candidates(request: Request):
+    return {"items": list(_research(request).store.data.get(candidates.TABLE, {}).values())}
+
+
+@router.post("/candidates")
+async def collect_candidate(body: candidates.Selection, request: Request):
+    """收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
+    _action(request)
+    return await candidates.collect(_research(request).discovery, body)
+
+
+@router.post("/candidates/{event_id}/actions")
+async def candidate_action(event_id: TrackIdentifier, body: candidates.Action, request: Request):
+    """处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
+    _action(request)
+    return candidates.act(_research(request).store, event_id, body)
