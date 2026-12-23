@@ -364,6 +364,7 @@ async def test_send_and_publication_use_same_mutex(tmp_path, monkeypatch):
     discovery(native, service)
     original = native.rpc
     entered, release = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
     snapshot_ready = asyncio.Event()
     snapshot_catalog = service.capabilities.snapshot_catalog
 
@@ -371,7 +372,8 @@ async def test_send_and_publication_use_same_mutex(tmp_path, monkeypatch):
         start = time.monotonic()
         result = snapshot_catalog(root)
         log.info("mutex_test_real_snapshot_complete", seconds=time.monotonic() - start)
-        snapshot_ready.set()
+        # The real catalog copy runs in asyncio.to_thread. Wake the waiter on its loop.
+        loop.call_soon_threadsafe(snapshot_ready.set)
         return result
 
     monkeypatch.setattr(service.capabilities, "snapshot_catalog", observe_snapshot)

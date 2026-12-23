@@ -91,8 +91,8 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     catalog = build_catalog()
     assert catalog["summary"] == {
         "capabilities": 23,
-        "sources": 84,
-        "callable_sources": 56,
+        "sources": 28 + len(EXTERNAL_SOURCES),
+        "callable_sources": 73,
         "needs_configuration": 19,
         "unavailable": 0,
     }

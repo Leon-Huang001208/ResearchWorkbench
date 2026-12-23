@@ -1929,6 +1929,9 @@ def tool_availability_detail(tool_name: str, *, _catalog: dict | None = None) ->
     static_catalog = _catalog or build_catalog(environ={}, connection_statuses={})
     sources_by_id = {source["id"]: source for source in static_catalog["sources"]}
     implemented_sources = _tool_implemented_sources(tool_name, static_catalog)
+    # Portable documentation must not inherit the build host's loopback access.
+    if _catalog is None and "ext_alphadesk" in implemented_sources:
+        implemented_sources.remove("ext_alphadesk")
     public_sources = [
         sid
         for sid in implemented_sources

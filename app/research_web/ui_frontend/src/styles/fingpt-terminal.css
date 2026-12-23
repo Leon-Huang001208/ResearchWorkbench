@@ -438,7 +438,7 @@
 .fg-open-panels:empty { display:none; }
 .fg-panel-picker[hidden] { display:none; }
 .fg-panel-picker:not([hidden]) {
-  display:grid; position:absolute; top:calc(100% + var(--space-1)); left:0; width:min(160px, 90cqi);
+  display:grid; position:absolute; top:calc(100% + var(--space-1)); left:0; width:min(10rem, 90cqi);
   max-height:calc(100dvh - 9rem); overflow:auto; padding:var(--space-1);
   background:var(--surface); border-radius:var(--radius-menu); box-shadow:var(--glass-menu-shadow);
 }
@@ -452,7 +452,7 @@
 }
 #app :is(.fg-panel-picker,.fg-panel-launcher) button:is(:hover,:focus-visible) { background:var(--hover); }
 .fg-panel-launcher { flex:1; display:grid; place-items:center; overflow:auto; padding:var(--space-4); }
-.fg-panel-launcher > div { width:min(320px,100%); display:grid; gap:var(--space-0-5); }
+.fg-panel-launcher > div { width:min(20rem,100%); display:grid; gap:var(--space-0-5); }
 .fg-panel-launcher h3 { margin:0 0 var(--space-2-5); text-align:center; color:var(--muted); font-size:var(--text-base); font-weight:var(--weight-medium); }
 #app .fg-panel-launcher button { min-height:var(--space-8); }
 .fg-panel-launcher .ui-icon { width:1rem; height:1rem; }
