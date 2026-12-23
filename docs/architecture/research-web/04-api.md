@@ -2,6 +2,10 @@
 
 `GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
 
+团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
+
+`/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。
+
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。
