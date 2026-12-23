@@ -1054,3 +1054,61 @@ def test_l0_batch_concurrent_registration(intake_api, monkeypatch):
     assert request(["a.txt", "b.txt"]).status_code == 409
     assert not sync.history("a.txt")
     assert len(sync.history("b.txt")) == 1
+
+
+def test_reuse_preserves_challenges_and_due_conditions(api):
+    client, host, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    read["mode"] = "reuse"
+    url = "/api/research/knowledge/read"
+    assert client.post(url, json=read, headers=headers).json()["groups"] == []
+    claim = payload["attributions"][0]
+    payload["attributions"] = [
+        {
+            **claim,
+            "category": "conclusion",
+            "conditions": "库存下降",
+            "verify_by": "2000-01-01T01:00:00+08:00",
+        },
+        {
+            **claim,
+            "category": "experience",
+            "subject": "另一企业",
+            "verify_by": "2099-01-01T00:00:00Z",
+        },
+        {**claim, "category": "counterevidence", "stance": "context"},
+        {**claim, "category": "assumption", "stance": "challenges"},
+        {**claim, "category": "experience", "subject": "另一企业", "conditions": "  "},
+    ]
+    frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers).json()
+    read["evidence_ids"].append(frozen["id"])
+    response = client.post(url, json=read, headers=headers)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    first, second = data["groups"]
+    assert first["subject"] == claim["subject"] and first["subject_status"] == "unverified"
+    assert first["candidate_indices"] == [1] and first["challenge_indices"] == [2, 3]
+    assert first["items"][0]["category"] == "forecast"
+    candidate = first["items"][1]
+    assert candidate["conditions"] == "库存下降" and candidate["review_due"] is True
+    assert candidate["content"] == "A cited paragraph" and candidate["evidence_id"] == frozen["id"]
+    assert candidate["status"] == "pending_review" and candidate["document_version"] == 1
+    assert second["candidate_indices"] == [0, 1] and second["challenge_indices"] == []
+    assert second["items"][0]["review_due"] is False and second["items"][1]["review_due"] is None
+    assert second["items"][1]["conditions_missing"] is True
+    assert not data["historical_eligible"] and data["formal_report_status"] == "NOT_ACCEPTED"
+    assert client.post(url, json=read).status_code == 403
+    assert (
+        client.post(
+            url, json={**read, "relation_at": "2026-01-01T00:00:00Z"}, headers=headers
+        ).status_code
+        == 422
+    )
+    assert client.post(
+        "/api/research/internal/data/knowledge-read",
+        json=read,
+        headers={**headers, "X-Research-Data-Key": host.datahub.control["token"]},
+    ).status_code in (403, 422)
+    upstream.download_allowed = False
+    rejected = client.post(url, json=read, headers=headers)
+    assert rejected.status_code == 403 and "库存下降" not in rejected.text

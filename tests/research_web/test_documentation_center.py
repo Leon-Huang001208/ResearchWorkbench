@@ -512,21 +512,41 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 637
+    assert len(operations) == 645
     assert snapshot_ops == live_ops
     sessions = next(d for d in snapshot["domains"] if d["slug"] == "sessions")
     assert "### GET /api/research/delivery-center\n" in sessions["markdown"]
     detail = sessions["markdown"].split("### GET /api/research/delivery-center/{task_id}\n", 1)[1]
     assert "已撤权时统一返回 404" in detail.split("\n### ", 1)[0]
+    for slug, route in (
+        ("sessions", "discovery/candidates"),
+        ("sessions", "discovery/candidates/{event_id}/actions"),
+        ("frameworks", "logic/claims/{claim_id}/condition"),
+        ("frameworks", "logic/claims/{claim_id}/review"),
+    ):
+        domain = next(d for d in snapshot["domains"] if d["slug"] == slug)
+        section = domain["markdown"].split(f"### POST /api/research/{route}\n", 1)[1]
+        operation = section.split("\n### ", 1)[0]
+        assert "X-Research-User-Action: ?1" in operation and "403" in operation
+    automation = next(d for d in snapshot["domains"] if d["slug"] == "automation")
+    retry = (
+        automation["markdown"]
+        .split("### POST /api/research/automations/events/{event_id}/{subscriber}/retry\n", 1)[1]
+        .split("\n### ", 1)[0]
+    )
+    for requirement in ("X-Research-User-Action: ?1", "attempt", "202", "409"):
+        assert requirement in retry
     frameworks = next(d for d in snapshot["domains"] if d["slug"] == "frameworks")
-    section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[1]
+    section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[
+        1
+    ]
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 637,
+        "operations": 645,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 628,
+        "untyped_response_operations": 636,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -538,7 +558,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 628 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 636 个操作的响应结构尚未登记"
         in api_manual
     )
 
@@ -738,6 +758,24 @@ def test_mcp_reference_all_json_examples_validate_against_business_query():
         args.setdefault("request_id", "11111111-1111-1111-1111-111111111111")
         _req_id, query = business_query(tool_name, args)
         assert query.capability, tool_name
+
+
+def test_static_tool_docs_exclude_host_only_alphadesk(monkeypatch):
+    from app.research_web.datahub import task_contracts
+    from app.research_web.datahub.catalog import build_catalog
+
+    tool = "query_external_dataset"
+    catalog = build_catalog(environ={}, connection_statuses={})
+    source = next(s for s in catalog["sources"] if s["id"] == "ext_alphadesk")
+    monkeypatch.setattr("app.research_web.datahub.catalog.build_catalog", lambda **kw: catalog)
+    for allowed in (True, False):
+        source["readiness"]["allowed"] = allowed
+        static = task_contracts.tool_availability_detail(tool)
+        runtime = task_contracts.tool_availability_detail(tool, _catalog=catalog)
+        for key in ("implemented_sources", "credential_sources"):
+            assert "ext_alphadesk" not in static[key]
+            assert ("ext_alphadesk" in runtime[key]) is allowed
+            assert [sid for sid in runtime[key] if sid != "ext_alphadesk"] == static[key]
 
 
 def test_datahub_tools_catalog_and_mcp_docs_match_live_availability_and_sources():

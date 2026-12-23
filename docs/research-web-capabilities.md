@@ -4,6 +4,12 @@
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
 
+## 自动化数据就绪条件
+
+内部 `check_readiness` 在日程到点后通过服务端注入的 DataHub 查询与受权 reader 复核。仅在已知时间不晚于验证就绪时间、就绪时间不晚于检查时间，且版本和证据有效时返回 `ready`。截止时仍待定或超过截止时间均阻断。未接入真实调度，不发布 `data_ready`。
+
+事实键绑定主体、授权范围、来源、数据集、所属期与版本。重新验证同版不重复触发，修订产生新键。接入时仅对就绪结果使用 `decision.request_id(definition_version)`，向同一计划的 `run` 同时传入对应 `expected_version`。仍需核验计划启用和执行权限，不能复用旧授权。
+
 ## 历史业绩点评
 
 `earnings-comment` 的历史核验需要保留财报修订、原始知识版本和各自的时间证据。相同股票与报告期不足以确定当时使用的资料。重开时先复核当前权限，再核对[原报告输入](research-web-history-replay.md)。未留版本的旧记录只能按已有证据解释。

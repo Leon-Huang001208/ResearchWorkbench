@@ -3,7 +3,7 @@ import { researchSessionPage } from './qa-navigation.mjs';
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
-const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
+const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
@@ -20,6 +20,11 @@ export function parseRoute(hash = '') {
     page,
     sessionId: ['fingpt', 'qa', 'specialist', 'claw'].includes(page) ? params.get('session') : null,
   };
+  if (page === 'fingpt' && params.get('view') === 'ask') route.terminal = true;
+  if (page === 'fingpt' && !route.sessionId && params.has('symbol')) {
+    const symbol = cleanAsset(params.get('symbol'));
+    if (symbol) { route.terminal = true; route.symbol = symbol; }
+  }
   if (page === 'progress') {
     route.progressTab = sectionSegment === 'changelog' ? 'changelog' : 'overview';
     route.progressInvalid = Boolean(extraSegments.length || (sectionSegment && sectionSegment !== 'changelog'));
@@ -41,6 +46,11 @@ export function parseRoute(hash = '') {
     route.reportRunId = /^[a-f0-9]{32}$/.test(params.get('run') || '') ? params.get('run') : '';
     route.reportQuery = (params.get('q') || '').slice(0, 120);
     route.reportStatus = ['due', 'enabled', 'needs_attention', 'draft', 'disabled'].includes(params.get('status')) ? params.get('status') : 'all';
+  }
+  if (page === 'topics') {
+    route.topicSection = 'embeds';
+    const rawFw = (params.get('fw') || sectionSegment || '').trim();
+    route.topicSlug = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(rawFw) ? rawFw : '';
   }
   if (page === 'market') {
     route.marketView = ['overview', 'quotes', 'ranking', 'sectors', 'macro', 'workbench', 'cockpit'].includes(params.get('view')) ? params.get('view') : params.has('view') ? 'overview' : 'dashboard';
@@ -133,7 +143,7 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'methods', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
       route.simulationView = 'macro';
@@ -185,6 +195,10 @@ export function parseRoute(hash = '') {
 }
 
 export function legacyRouteTarget(hash = '') {
+  if (/^#\/?history\/?\?/.test(hash)) {
+    const { historyMode, historyView } = parseRoute(hash);
+    if (historyMode === 'fingpt' && historyView === 'active') return '#/fingpt?view=ask';
+  }
   const oldAssetTopic = /^#\/intel\/(news|filings)(?:\?([^#]*))?$/.exec(String(hash));
   if (oldAssetTopic) {
     const params = new URLSearchParams({ view: oldAssetTopic[1] === 'news' ? 'news' : 'announcements' });
@@ -248,7 +262,9 @@ export async function prepareClawExampleDraft(controller, prompt, { navigate, cu
   return true;
 }
 
-export const sessionHash = (session) => `#/${researchSessionPage(session)}?session=${segment(session.id)}`;
+export const sessionHash = (session) =>
+  '#/' + researchSessionPage(session) + '?session=' + segment(session.id) +
+  (session.fingpt_terminal ? '&view=ask' : '');
 export function createDeliverySourceOpener({ api, visibleSessions, current, reportsAllowed, navigate }) {
   const { accountId, generation } = current();
   function checkPage() {
@@ -333,10 +349,10 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       }, reading ? Math.min(requestTimeoutMs, 30000) : requestTimeoutMs);
     });
     const combined = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
-    try { return await Promise.race([performRequest(path, { method, body, key, userAction, signal: combined, prefix }), timeout]); }
+    try { return await Promise.race([performRequest(path, { method, body, key, userAction, reading, signal: combined, prefix }), timeout]); }
     finally { clearTimeout(timer); }
   }
-  async function performRequest(path, { method, body, key, userAction, signal, prefix = API_ROOT }) {
+  async function performRequest(path, { method, body, key, userAction, reading, signal, prefix = API_ROOT }) {
     const headers = { Accept: 'application/json' };
     if (globalThis.__RWB_USER_ID__) headers['X-RWB-Page-User'] = String(globalThis.__RWB_USER_ID__);
     const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -355,11 +371,15 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     logger('request_finished', { method, status: response.status });
     let data;
     try { data = response.status === 204 ? {} : await response.json(); } catch {
-      throw new Error(`服务响应格式异常（HTTP ${response.status}），请检查后端日志。`);
+      if (response.status !== 502) throw new Error(`服务响应格式异常（HTTP ${response.status}），请检查后端日志。`);
+      data = null;
     }
     if (!response.ok) {
       const errorObj = data?.error && typeof data.error === 'object' && !Array.isArray(data.error) ? data.error : null;
-      const errorMessage = (typeof errorObj?.message === 'string' && errorObj.message) || (typeof data?.message === 'string' && data.message) || `请求失败（HTTP ${response.status}）`;
+      const fallback = response.status === 502
+        ? (reading ? '服务暂时不可用（HTTP 502），请稍后重新读取。' : '提交结果待确认（HTTP 502），请先核对状态，避免重复提交。')
+        : `请求失败（HTTP ${response.status}）`;
+      const errorMessage = (typeof errorObj?.message === 'string' && errorObj.message) || (typeof data?.message === 'string' && data.message) || fallback;
       const errorCode = (typeof errorObj?.code === 'string' && errorObj.code) || (typeof data?.error === 'string' && data.error) || 'request_failed';
       const error = new Error(errorMessage);
       error.code = errorCode; error.status = response.status;
@@ -750,28 +770,58 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
   };
 }
 
-export function createController({ api, draftStorage, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
-  const state = { route: { page: 'fingpt', sessionId: null }, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
+const nativeTools = new Set(['research_run_script','research_document_operation','query_database_table','get_database_schema']);
+
+// The first attachment may create a session before the first question. Resolve
+// the engine here so picker, paste, drop, and Send use the same decision.
+export function terminalEngineFor(state, requested = state.terminalEngine) {
+  const native = requested === 'dsh' || state.toolIds?.some(id => nativeTools.has(id)) ||
+    state.methodIds?.length || state.expectedFormats?.length;
+  const engine = state.detail?.execution_engine || (native ? 'dsh' : 'alphadesk');
+  if (engine !== 'alphadesk' && state.deskSkill) throw new Error('已选 AlphaDesk 技能，请移除仅限 DSH 的工具、方法或文件格式后再提交。');
+  if (engine === 'alphadesk' && native) throw new Error('请新建研究后选择 DSH 来使用原生工具或生成指定文件。');
+  return engine;
+}
+
+function validDeskSkill(skill) {
+  if (!skill || typeof skill !== 'object' || Array.isArray(skill) ||
+      typeof skill.id !== 'string' || !/^[a-zA-Z0-9._-]{1,120}$/.test(skill.id) ||
+      Object.keys(skill).some(k => !['id','arguments'].includes(k))) return false;
+  const args = skill.arguments;
+  return args && typeof args === 'object' && !Array.isArray(args) && Object.entries(args).every(([key, v]) => {
+    if (key === 'codes') return Array.isArray(v) && v.length<=6 && v.every(c=>typeof c==='string' && c.length<=80);
+    if (key === 'returns') return Array.isArray(v) && v.length<=10000 && v.every(Number.isFinite);
+    if (key === 'periods') return Number.isInteger(v) && v>=1 && v<=366;
+    return ['query','code','country','type','period','focus'].includes(key) && typeof v==='string' && v.length<=500;
+  });
+}
+
+export function createController({ api, draftStorage, onExpiredTerminal, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
+  const state = { route: { page: 'fingpt', sessionId: null }, terminalEngine:'alphadesk', deskSkill:null, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
   const listeners = new Set(); const drafts = new Map(); const pending = new Map(); const createdDraftOrigins = new Map(); const sendingSessions = new Set();
   let generation = 0; let snapshotRevision = 0; let closeStream = () => {}; let hasOpened = false;
   const emit = () => listeners.forEach((listener) => listener(state));
-  const draftKey = () => state.route.sessionId || `new:${state.route.page}`;
+  const draftKey = () => state.route.sessionId || (state.route.terminal ? 'new:fingpt-terminal' : `new:${state.route.page}`);
   const researchMode = (value, depth) => ['quick', 'deep', 'agent', 'specialist'].includes(value) ? value : depth === 'deep' ? 'deep' : 'quick';
   const validResearchAsOf = value => value === '' || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000-') && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
-  const draftState = () => ({ draft: state.draft, dossierHandoff: state.dossierHandoff, attachments: state.attachments, tabbitTabs: state.tabbitTabs, skillId: state.skillId, capability: state.capability, toolIds: state.toolIds, methodIds: state.methodIds, sourceScope: state.sourceScope, researchDepth: state.researchDepth, researchMode: state.researchMode, researchAsOf: state.researchAsOf, specialistBudget: { ...state.specialistBudget }, expectedFormats: state.expectedFormats });
+  const draftState = () => ({
+    ...(state.route.terminal ? {terminalEngine:state.terminalEngine, deskSkill:state.deskSkill} : {}),
+    draft: state.draft, dossierHandoff: state.dossierHandoff, attachments: state.attachments, tabbitTabs: state.tabbitTabs, skillId: state.skillId, capability: state.capability, toolIds: state.toolIds, methodIds: state.methodIds, sourceScope: state.sourceScope, researchDepth: state.researchDepth, researchMode: state.researchMode, researchAsOf: state.researchAsOf, specialistBudget: { ...state.specialistBudget }, expectedFormats: state.expectedFormats });
   const controllerAccount = String(getAccount());
   let dossierScopeID = null;
   const validDossierHandoff = value => value == null || typeof value === 'object' && /^[a-f0-9]{32}$/.test(value.id || '') && /^[a-f0-9]{32}$/.test(value.dossierID || '') && Object.keys(value).every(key => ['id', 'dossierID'].includes(key));
   const accountCurrent = () => {
     if (controllerAccount === String(getAccount())) return true;
-    state.dossierHandoff = null; state.draft = ''; state.attachments = []; drafts.clear(); pending.clear();
+    state.dossierHandoff = null; state.draft = ''; state.deskSkill = null; state.terminalEngine = 'alphadesk'; state.attachments = []; drafts.clear(); pending.clear();
     state.error = '账户已变化，请重新加载页面后继续研究。'; logger('dossier_draft_account_changed'); emit(); return false;
   };
   if (draftStorage === undefined) {
     try { draftStorage = globalThis.sessionStorage; } catch { logger('draft_storage_unavailable', {}); }
   }
-  const userNamespace = /^[a-f0-9-]{36}$/.test(controllerAccount) ? `user:${controllerAccount}:` : '';
-  const storageKey = id => `research-web:${userNamespace}explicit-draft:v1:${id}`;
+  // Late upload and submission receipts may arrive after a route change.
+  // Derive the same key for the owner regardless of which view is open now.
+  const userNamespace = controllerAccount==='local' ? '' : 'user:'+encodeURIComponent(controllerAccount)+':';
+  const storageKey = id => 'research-web:'+userNamespace+'explicit-draft:v1:'+id;
   const validDraft = value => typeof value?.draft === 'string' && Array.isArray(value.attachments) && value.attachments.length <= 100 && value.attachments.every(file => typeof file?.id === 'string' && /^[A-Za-z0-9_-]{1,255}$/.test(file.id) && typeof file.name === 'string' && file.name.length <= 500);
   const draftAttachment = file => {
     const result = { id: file.id, name: file.name };
@@ -804,6 +854,10 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (attempt.session_id !== id || !identifier(attempt.key) || typeof attempt.signature !== 'string' || attempt.signature.length > 200000) throw new Error('pending_identity_invalid');
       const request = JSON.parse(attempt.signature);
       if (typeof request?.text !== 'string' || (request.research_as_of !== undefined && !validResearchAsOf(request.research_as_of))) throw new Error('pending_request_invalid');
+      if (request.desk_skill && !validDeskSkill(request.desk_skill)) throw new Error('pending_desk_skill_invalid');
+      // Older pending submissions only carry their recipe inside the saved request.
+      const recovered = !value.terminalEngine && state.route.terminal && request.desk_skill
+        ? {deskSkill:request.desk_skill,terminalEngine:'alphadesk'} : {};
       const selection = attempt.selection;
       if (request.research_mode === 'specialist' && (specialistBudgetError(request.specialist_budget) || JSON.stringify(request.specialist_budget) !== JSON.stringify(selection?.specialistBudget))) throw new Error('pending_specialist_budget_invalid');
       const identifiers = (value, max) => Array.isArray(value) && value.length <= max && value.every(identifier);
@@ -815,7 +869,7 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (!Array.isArray(selection.tabbitTabs) || selection.tabbitTabs.length > 8 || selection.tabbitTabs.some(tab => !Number.isInteger(tab?.tab_id) || tab.tab_id < 0 || !identifier(tab.instance_id))) throw new Error('pending_tabs_invalid');
       pending.set(id, { signature: attempt.signature, key: attempt.key, durable: true });
       logger('pending_submission_restored', {});
-      return { researchAsOf: request.research_as_of ?? '', ...pendingSelection(selection), ...(request.research_mode === 'specialist' ? { researchMode: 'specialist', specialistBudget: { ...request.specialist_budget } } : {}) };
+      return { ...recovered, researchAsOf: request.research_as_of ?? '', ...pendingSelection(selection), ...(request.research_mode === 'specialist' ? { researchMode: 'specialist', specialistBudget: { ...request.specialist_budget } } : {}) };
     } catch {
       logger('pending_submission_restore_failed', {});
       state.error = '未能恢复上次提交的重试凭据；草稿已保留，请先核对会话记录。';
@@ -828,6 +882,14 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (!validDraft(value)) throw new Error('draft_invalid');
       if (!validResearchAsOf(value.researchAsOf ?? '')) throw new Error('draft_cutoff_invalid');
       const record = { draft: value.draft, attachments: value.attachments.map(draftAttachment), researchMode: researchMode(value.researchMode, value.researchDepth), researchAsOf: value.researchAsOf ?? '', specialistBudget: { ...defaultSpecialistBudget(), ...value.specialistBudget } };
+      if (value.terminalEngine === 'alphadesk' || value.terminalEngine === 'dsh') {
+        record.terminalDraftKey = id;
+        record.terminalEngine = value.terminalEngine;
+        if (value.deskSkill) {
+          if (!validDeskSkill(value.deskSkill)) throw new Error('draft_desk_skill_invalid');
+          record.deskSkill = value.deskSkill;
+        }
+      }
       if (!validDossierHandoff(value.dossierHandoff)) throw new Error('draft_dossier_handoff_invalid');
       if (value.dossierHandoff) record.dossierHandoff = { ...value.dossierHandoff };
       if (JSON.stringify(record).length > 200000) throw new Error('draft_too_large');
@@ -857,7 +919,19 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       const savedDate = Object.hasOwn(value, 'researchAsOf') ? { researchAsOf: validResearchAsOf(value.researchAsOf) ? value.researchAsOf : '' } : {};
       if (Object.hasOwn(value, 'researchAsOf') && !validResearchAsOf(value.researchAsOf)) { logger('draft_cutoff_restore_failed', {}); state.error = '草稿截止日期无效，已保留问题和附件，请重新选择日期。'; }
       if (JSON.stringify({ draft: value.draft, attachments: value.attachments }).length > 200000) throw new Error('draft_too_large');
-      return { draft: value.draft, dossierHandoff: value.dossierHandoff || null, attachments: value.attachments.map(draftAttachment), tabbitTabs: [], skillId: '', methodIds: [], specialistBudget: { ...defaultSpecialistBudget(), ...value.specialistBudget }, ...restorePending(id, value), ...savedDate, ...(value.researchMode !== undefined || value.researchDepth !== undefined ? { researchMode: mode, researchDepth: mode === 'quick' ? 'instant' : 'deep' } : {}) };
+      const terminalDraft = {};
+      if (value.terminalDraftKey && value.terminalDraftKey!==id) {
+        logger('terminal_draft_identity_invalid');
+        state.error='当前草稿不属于本次研究，未载入。';
+        return undefined;
+      }
+      if (state.route.terminal || value.terminalEngine || id==='new:fingpt-terminal') {
+        terminalDraft.terminalEngine = value.terminalEngine === 'dsh' ? 'dsh' : 'alphadesk';
+        const skill = value.deskSkill;
+        if (skill && terminalDraft.terminalEngine !== 'dsh' && validDeskSkill(skill)) terminalDraft.deskSkill = skill;
+        else if (skill) logger('terminal_draft_skill_invalid');
+      }
+      return { ...terminalDraft, draft: value.draft, dossierHandoff: value.dossierHandoff || null, attachments: value.attachments.map(draftAttachment), tabbitTabs: [], skillId: '', methodIds: [], specialistBudget: { ...defaultSpecialistBudget(), ...value.specialistBudget }, ...restorePending(id, value), ...savedDate, ...(value.researchMode !== undefined || value.researchDepth !== undefined ? { researchMode: mode, researchDepth: mode === 'quick' ? 'instant' : 'deep' } : {}) };
     } catch { logger('draft_storage_read_failed', {}); state.error = '草稿恢复副本无效；请重新选择附件。'; return undefined; }
   };
   const saveDraft = () => putDraft(draftKey(), draftState());
@@ -872,23 +946,52 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
   function snapshot(data) {
     if (!data || data.id !== state.route.sessionId || !Array.isArray(data.messages)) throw new Error('会话响应格式异常，请刷新重试。');
     state.detail = data; snapshotRevision++;
+    if (data.fingpt_terminal) {
+      state.terminalEngine = data.execution_engine || 'alphadesk';
+      if(state.terminalEngine!=='alphadesk') state.deskSkill=null;
+      state.sourceScope = [...data.source_scope];
+      state.tabbitTabs = [];
+    }
     if (data.scenario_context) {
       state.sourceScope = [...data.source_scope];
       state.researchAsOf = data.scenario_context.scenario.inputs.as_of;
     }
   }
+  function recoverExpiredTerminal(error) {
+    if (!state.route.terminal || !state.route.sessionId || ![404,410].includes(error?.status) || !onExpiredTerminal || !accountCurrent()) return false;
+    const text = state.draft;
+    logger('fingpt_terminal_session_expired', { status:error.status });
+    onExpiredTerminal();
+    // Only carry unsent text, never files or authority from the deleted thread.
+    void open(parseRoute('#/fingpt?view=ask'));
+    if (text && !state.draft.includes(text)) {
+      state.draft = [state.draft, text].filter(Boolean).join('\n\n');
+      saveDraft();
+    }
+    emit();
+    return true;
+  }
   async function refresh() {
     const ticket = generation; const revision = snapshotRevision; const id = state.route.sessionId;
     if (!id) return;
     try { const data = await api.detail(id); if (ticket === generation && revision === snapshotRevision) { snapshot(data); state.streamError = ''; emit(); } }
-    catch (error) { if (ticket === generation) { fail(error); emit(); } }
+    catch (error) { if (ticket === generation && !recoverExpiredTerminal(error)) { fail(error); emit(); } }
   }
   async function open(route) {
     if (!accountCurrent()) return;
     if (hasOpened) saveDraft(); hasOpened = true; const ticket = ++generation; closeStream(); closeStream = () => {};
     state.route = route; state.detail = null; state.error = ''; state.streamError = ''; state.loading = Boolean(route.sessionId); state.busy = false; state.stopping = false;
     const savedDraft = readDraft(draftKey());
-    Object.assign(state, { sourceScope: ["datahub", "web", "uploads"], researchDepth: "instant", researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), dossierHandoff: null, expectedFormats: null, capability: null, toolIds: [], methodIds: [], tabbitTabs: [] }, savedDraft || { draft: '', attachments: [], tabbitTabs: [], skillId: '', methodIds: [] });
+    Object.assign(state, { terminalEngine:'alphadesk', deskSkill:null, sourceScope: ["datahub", "web", "uploads"], researchDepth: "instant", researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), dossierHandoff: null, expectedFormats: null, capability: null, toolIds: [], methodIds: [], tabbitTabs: [] }, savedDraft || { draft: '', attachments: [], tabbitTabs: [], skillId: '', methodIds: [] });
+    if (!route.terminal) {
+      state.deskSkill=null;
+      state.terminalEngine='alphadesk';
+    }
+    if (route.terminal && !route.sessionId) {
+      state.sourceScope = ['datahub', 'uploads'];
+      state.tabbitTabs = [];
+      if (route.symbol && !state.draft.trim()) state.draft = '研究 ' + route.symbol + ' 的行情、估值和最新披露。';
+    }
     if (route.page === 'specialist') { state.researchMode = 'specialist'; state.researchDepth = 'deep'; }
     emit();
     if (!route.sessionId) return;
@@ -903,13 +1006,17 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (data.mode === 'fingpt' && !Object.hasOwn(savedDraft || {}, 'researchAsOf') && data.research_quality?.as_of && validResearchAsOf(data.research_quality.as_of)) state.researchAsOf = data.research_quality.as_of;
       if (api.events) closeStream = api.events(route.sessionId, {
         snapshot: (next) => { if (ticket === generation) { try { snapshot(next); state.streamError = ''; emit(); } catch (error) { fail(error); emit(); } } },
-        error: (message) => { if (ticket === generation) { state.streamError = message; emit(); } },
+        error: (message) => {
+          if (ticket !== generation) return;
+          state.streamError = message; emit();
+          if (route.terminal) void refresh();
+        },
         open: async () => { if (ticket === generation) await refresh(); },
       });
-    } catch (error) { if (ticket === generation) fail(error); }
+    } catch (error) { if (ticket === generation && !recoverExpiredTerminal(error)) fail(error); }
     finally { if (ticket === generation) { state.loading = false; emit(); } }
   }
-  async function send() {
+  async function send(deskSkill=state.deskSkill) {
     if (!accountCurrent()) return;
     if (state.busy || state.stopping || !state.detail || !state.draft.trim()) return;
     const id = state.detail.id; const ticket = generation; const text = state.draft;
@@ -925,6 +1032,13 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
     } else body = { text: text.trim(), ...(state.capability ? { capability_id: state.capability.id, capability_version: state.capability.version } : state.skillId ? { skill_id: state.skillId } : {}), ...(state.toolIds.length ? { tool_ids: [...state.toolIds] } : {}), ...(state.methodIds.length ? { method_ids: [...state.methodIds] } : {}), ...(state.expectedFormats !== null ? { expected_formats: [...state.expectedFormats] } : {}), ...(state.attachments.length ? { attachment_ids: state.attachments.map((file) => file.id) } : {}), ...(state.tabbitTabs.length ? { tabbit_tabs: state.tabbitTabs.map(({ tab_id, instance_id }) => ({ tab_id, instance_id })), tabbit_live_confirmed: true } : {}) };
     if (!execution && state.detail.mode === 'fingpt') {
       body.research_mode = state.researchMode;
+      if (deskSkill && state.detail.fingpt_terminal && state.detail.execution_engine==='alphadesk') {
+        if (!validDeskSkill(deskSkill)) { fail(new Error('技能参数无效，请重新配置。')); emit(); return; }
+        body.desk_skill = deskSkill;
+      }
+      if (state.detail.fingpt_terminal && state.expectedFormats === null && state.researchMode === 'quick' && state.capability) {
+        if (!/(?:生成|交付|导出|制作|写一|下载|报告|文件|文档|word|excel|pdf|ppt)/i.test(body.text)) body.expected_formats = [];
+      }
       if (state.researchMode === 'specialist') {
         const error = specialistBudgetError(state.specialistBudget);
         if (error) { logger('specialist_budget_rejected'); fail(new Error(error)); emit(); return; }
@@ -937,7 +1051,9 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
     const attachmentIds = new Set(body.attachment_ids || []);
     const tabIdentity = tab => JSON.stringify([tab.instance_id, tab.tab_id]);
     const tabIds = new Set((body.tabbit_tabs || []).map(tabIdentity));
-    const acceptedDraft = value => ({ ...value, draft: value.draft === text ? '' : value.draft, dossierHandoff: value.dossierHandoff?.id === body.dossier_handoff_id ? null : value.dossierHandoff,
+    const clearRecipe = value => body.desk_skill && JSON.stringify(value.deskSkill)===JSON.stringify(body.desk_skill)
+      ? {deskSkill:null} : {};
+    const acceptedDraft = value => ({ ...value, ...clearRecipe(value), draft: value.draft === text ? '' : value.draft, dossierHandoff: value.dossierHandoff?.id === body.dossier_handoff_id ? null : value.dossierHandoff,
       ...(body.specialist_budget ? { specialistBudget: { ...value.specialistBudget, confirmed: false } } : {}),
       attachments: value.attachments.filter(file => !attachmentIds.has(file.id)),
       tabbitTabs: (value.tabbitTabs || []).filter(tab => !tabIds.has(tabIdentity(tab))) });
@@ -972,8 +1088,8 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       if (origin && origin.draft === text) {
         const homepage = readDraft(origin.key);
         if (homepage?.draft === origin.draft) {
-          putDraft(origin.key,{...homepage,draft:'',dossierHandoff:homepage.dossierHandoff?.id === body.dossier_handoff_id ? null : homepage.dossierHandoff});
-          if (draftKey() === origin.key && state.draft === origin.draft) { state.draft = ''; state.dossierHandoff = null; emit(); }
+          putDraft(origin.key,{...homepage,...clearRecipe(homepage),draft:'',dossierHandoff:homepage.dossierHandoff?.id === body.dossier_handoff_id ? null : homepage.dossierHandoff});
+          if (draftKey() === origin.key && state.draft === origin.draft) { Object.assign(state,clearRecipe(state)); state.draft = ''; state.dossierHandoff = null; emit(); }
           logger('accepted_initial_draft_cleared');
         }
       }
@@ -1024,6 +1140,22 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
     setResearchMode: (value) => { if (!['quick', 'deep', 'agent', 'specialist'].includes(value)) throw new Error('不支持的研究模式'); state.researchMode = value; state.specialistBudget = { ...state.specialistBudget, confirmed: false }; state.researchDepth = value === 'quick' ? 'instant' : 'deep'; logger('research_mode_selected', { mode: value }); saveDraft(); emit(); },
     setResearchAsOf: (value) => { if (!validResearchAsOf(value)) throw new Error('研究截止日期须为有效的 YYYY-MM-DD 日期；留空时新研究默认今日，续研沿用原截止日期。'); state.researchAsOf = value; logger('research_cutoff_selected', { configured: Boolean(value) }); saveDraft(); emit(); },
     setDraft: (value) => { state.draft = value; if (!value.trim()) { state.dossierHandoff = null; pending.delete(draftKey()); } saveDraft(); },
+    prefillTerminal: (text, replace=false) => {
+      if (!accountCurrent() || !state.route.terminal || state.route.sessionId || state.busy ||
+          state.loading || state.stopping || typeof text !== 'string' || !text.trim()) return 'blocked';
+      if (!replace && (state.draft || state.deskSkill || state.attachments.length || state.tabbitTabs.length ||
+          state.skillId || state.capability || state.toolIds.length || state.methodIds.length || state.expectedFormats ||
+          state.dossierHandoff || state.researchAsOf || state.researchMode !== 'quick' ||
+          state.terminalEngine !== 'alphadesk' || pending.has(draftKey()))) return 'confirm';
+      pending.delete(draftKey());
+      Object.assign(state, {
+        draft:text.trim(), terminalEngine:'alphadesk', deskSkill:null, attachments:[], tabbitTabs:[],
+        skillId:'', capability:null, toolIds:[], methodIds:[], expectedFormats:null, dossierHandoff:null,
+        researchMode:'quick', researchDepth:'instant', researchAsOf:'', specialistBudget:defaultSpecialistBudget(),
+      });
+      saveDraft(); logger('terminal_prompt_prefilled', {replace}); emit();
+      return 'applied';
+    },
     setDossierDraft: (prompt, context) => {
       if (!accountCurrent()) return false;
       const receipt = { id: context?.handoff_id, dossierID: context?.dossier_id };
@@ -1031,6 +1163,15 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       dossierScopeID = receipt.dossierID; state.dossierHandoff = receipt; state.draft = prompt; saveDraft(); logger('dossier_research_draft_prepared'); return true;
     },
     clearDossierHandoff,
+    setTerminalOptions: (engine, skill=null) => {
+      if(!accountCurrent()) return;
+      if(!state.route.terminal || !['alphadesk','dsh'].includes(engine) ||
+         (state.route.sessionId && state.detail?.execution_engine!==engine)) throw new Error('当前研究不能切换执行方式。');
+      if(skill && (engine!=='alphadesk' || !validDeskSkill(skill))) throw new Error('请核对 AlphaDesk 技能参数。');
+      state.terminalEngine=engine;
+      state.deskSkill=skill ? structuredClone(skill) : null;
+      saveDraft(); emit();
+    },
     setSkill: (value) => { state.skillId = value; state.capability = null; saveDraft(); },
     setCapability: (value) => {
       if (value && (value.enabled !== true || !Number.isInteger(value.version) || value.version < 1)) throw new Error('只能选择已启用的已发布能力版本。');
@@ -1065,16 +1206,37 @@ export function createController({ api, draftStorage, logger = safeLog, makeID =
       state.tabbitTabs = [...state.tabbitTabs, structuredClone(item)]; saveDraft(); emit();
     },
     removeTabbit: (tabId) => { state.tabbitTabs = state.tabbitTabs.filter((item) => item.tab_id !== Number(tabId)); saveDraft(); emit(); },
-    create: async (mode, workspaceId, projectId) => {
+    create: async (mode, workspaceId, projectId, engine) => {
       if (!accountCurrent()) return null;
       if (mode === 'fingpt' && state.researchMode === 'specialist' && specialistBudgetError(state.specialistBudget)) { fail(new Error(specialistBudgetError(state.specialistBudget))); emit(); return null; }
       const ticket = generation;
       const previousDraft = { ...draftState(), attachments: [] };
       const origin = !state.route.sessionId ? {key:draftKey(),draft:previousDraft.draft} : null;
-      const result = await action(() => api.create({ mode, research_depth: state.researchDepth, ...(mode === 'fingpt' ? { research_mode: state.researchMode } : {}), source_scope: state.sourceScope, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(projectId ? { project_id: projectId } : {}) }), { refreshAfter: false });
+      const terminal = mode === 'fingpt' && state.route.terminal === true;
+      let chosen = engine;
+      if (terminal) {
+        try { chosen = terminalEngineFor(state,engine); }
+        catch(error) { fail(error); emit(); return null; }
+      }
+      const result = await action(() => api.create({ mode, ...(terminal ? { fingpt_terminal: true, fingpt_engine: chosen, ...(state.draft.trim() ? {title: Array.from(state.draft.trim().replace(/\s+/g,' ')).slice(0,55).join('')} : {}) } : {}), research_depth: state.researchDepth, ...(mode === 'fingpt' ? { research_mode: state.researchMode } : {}), source_scope: state.sourceScope, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(projectId ? { project_id: projectId } : {}) }), { refreshAfter: false });
       if (!accountCurrent()) return null;
       if (ticket !== generation) return null;
-      if (result?.id) { putDraft(result.id, previousDraft); if (origin) { createdDraftOrigins.set(result.id,origin); putDraft(origin.key, previousDraft); } onNavigate(sessionHash(result)); }
+      if (result?.id) {
+        // Creating the first study moves the visible draft. Do not leave a
+        // second copy to be submitted again from the homepage after a reload.
+        if (origin && terminal) {
+          const transferred = { ...draftState(), attachments: [] };
+          putDraft(result.id,transferred);
+          state.draft=''; state.deskSkill=null; state.terminalEngine='alphadesk';
+          state.toolIds=[]; state.methodIds=[]; state.expectedFormats=null;
+          state.capability=null; state.skillId=''; state.researchAsOf='';
+          saveDraft();
+        } else {
+          putDraft(result.id,previousDraft);
+          if(origin){createdDraftOrigins.set(result.id,origin);putDraft(origin.key,previousDraft);}
+        }
+        onNavigate(sessionHash(result));
+      }
       return result;
     },
     createCapabilitySession: async (kind, goal) => {

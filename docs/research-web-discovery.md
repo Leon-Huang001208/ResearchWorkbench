@@ -1,5 +1,9 @@
 # 今日发现、手动研究与独立跟踪
 
+资讯中心在来源状态发生变化时刷新快照。缓存满 30 秒后，下次读取按上海日期重算今日事件和热度，即使没有新增资讯也会更新。
+
+[情报候选箱](../app/research_web/discovery/README.md#情报候选箱)按上游事件聚合并保留来源。拆分撤销分组授权，更正会使旧待办进入复核。已读和已处理独立记录。
+
 > **2026-12-10 研究洞察知丘研报/纪要接入与情报页精炼**：`research_insights.py` 默认流接入知丘卖方研报与路演纪要，修正 `zhiqiu_report`（`view='detail'`）与 `zhiqiu_meeting`（`view='meeting_detail'`、`report_id`）详情契约，统一东财公告北京时区并降权无摘要噪声；前端阅读器使用 `SafeMarkdown` 渲染纪要正文并支持 PDF 附件卡片，机构观点升级为双栏布局。
 
 Fed RSS 跟踪使用 DataHub `ext_fed/news` 的原始 XML 快照，专用预览接口为 `POST /api/research/discovery/registered-feeds/fed`。历史快照仅作已见基线，执行重新读取真实来源；条目身份和内容决定变化，未知时间保留未知。冻结的来源标题、原始 pubDate、链接及摘要沿原 FinGPT 报告与质量检查，摘要不冒充公告全文。手动运行和历史入口为原 track 下的 `/run` 与 `/runs`。定时/自动触发保持同内容静默和每日一次模型尝试；Fed 显式手动请求在首次运行或前次运行已 completed 时可以执行，包括修复已完成但质量未通过的研究，不清除历史或每日记录。同 request_id 仍去重，进行中、未知或中断的运行不可重放。接口与字段见[模块说明](../app/research_web/discovery/README.md#fed-rss-跟踪)。
@@ -49,6 +53,7 @@ Host按当前owned selection feed再读事件详情，比较展示投影、revis
 | Method / 路径（统一前缀 `/api/research/discovery`） | 合同 |
 |---|---|
 | GET `/feed` | 有界真实预览；`horizon`、显式刷新；不调用模型 |
+| GET `/news-center` | 多源资讯中心聚合（25 路 DataHub 已登记外部媒体源、48 小时账号原子 SWR 缓存、多源事件聚合、24H 半衰期独立信源热度、29 分类与规则简报）；`refresh` 显式刷新；不调用模型 |
 | GET `/selection` | 校验owned feed/theme/horizon，只读所选event完整详情并生成独立scope feed；无会话、模型或Store写入 |
 | POST `/prepare` | 校验选择、冻结、准备同一原生会话 |
 | GET `/handoffs` | 当前用户收据列表 |
@@ -94,3 +99,4 @@ AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实�
 
 
 <!-- sync-note 2026-12-11: `discovery/reading.py` 在全部情报通道不可用且当前非主租户本机数据桥接离线时返回 `local_data_bridge_offline`（503），供前端展示未连接本机数据源引导。 -->
+<!-- sync-note 2026-12-22: 新增 `app/research_web/discovery/news_center.py` 与 `GET /api/research/discovery/news-center` 端点，直接按 `EXTERNAL_SOURCES` 清单并发抓取全部 25 路已登记 HTTPS 外部媒体源（零新增依赖、零 LLM 调用、非主租户 fail-closed 返回 `local_data_bridge_offline`、搜狗微信触发验证时 2 小时熔断绝不绕过），并在 `<store_root>/discovery/news-center-cache.json` 维护 48 小时按账号隔离的原子 SWR 缓存；新增单元测试 `tests/research_web/test_news_center.py`。 -->

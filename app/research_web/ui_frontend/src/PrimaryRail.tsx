@@ -40,6 +40,15 @@ interface ModuleGroupDef {
 
 const MODULE_GROUPS: ModuleGroupDef[] = [
   {
+    page: 'fingpt',
+    title: 'FinGPT',
+    href: '#/fingpt?view=ask',
+    icon: 'chat',
+    items: [
+      { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
+    ],
+  },
+  {
     page: 'market',
     title: '市场',
     href: '#/market',
@@ -92,6 +101,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'cockpit', label: '框架与轮动', href: '#/simulation/cockpit', icon: 'shield' },
       { id: 'journal', label: '持仓与风控', href: '#/simulation/journal', icon: 'listChecks' },
       { id: 'etf', label: 'ETF 组合模拟', href: '#/simulation/etf', icon: 'pieChart' },
+      { id: 'methods', label: '方法论', href: '#/simulation/methods', icon: 'book' },
     ],
   },
   {
@@ -114,6 +124,15 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     items: [{ id: 'delivery', label: '成果交付中心', href: '#/delivery', icon: 'archive' }],
   },
   {
+    page: 'topics',
+    title: '专题',
+    href: '#/topics',
+    icon: 'navTopics',
+    items: [
+      { id: 'embeds', label: '研究看板', href: '#/topics', icon: 'layers' },
+    ],
+  },
+  {
     page: 'skills',
     title: '能力',
     href: '#/skills',
@@ -130,6 +149,7 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
   if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
   if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
+  if (page === 'qa' || page === 'specialist') return 'fingpt';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const seg = activeLink.href.replace(/^#\/?/, '').split(/[/?]/)[0];

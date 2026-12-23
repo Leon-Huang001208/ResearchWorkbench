@@ -3157,6 +3157,62 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_lineage.py`
+
+Module docstring:
+> Freeze authorized NAV inputs for deterministic, request-local drawdown replay.
+
+Imports:
+- `analytics_drawdown`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `pathlib`
+
+Classes:
+- `NavSeries`
+- `NavPoint`
+- `DrawdownTrace`
+  - methods: peak, trough, replay
+
+Functions:
+- `_instant`
+- `_label`
+- `trace_drawdown`
+  - Require one preauthorized series, ordered and available at the query instant.
+
+
+## `app/research_web/analytics_revisions.py`
+
+Module docstring:
+> Point-in-time selection over already authorized historical input vintages.
+
+Imports:
+- `analytics_history`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `typing`
+
+Classes:
+- `SeriesKey`
+- `Vintage`
+- `PeriodChoice`
+- `HistoricalSeries`
+  - methods: coverage, formal_backtest_eligible
+
+Functions:
+- `_utc`
+- `_valid`
+- `select_vintages`
+  - Keep caller period order and gaps. Never silently fall back across definitions.
+
+
 ## `app/research_web/analytics_scores.py`
 
 Module docstring:
@@ -3653,6 +3709,31 @@ Functions:
   - Read-only PIT empirical diagnosis, 7D resonance backfill, wiki Era slot & specialist routing.
 
 
+## `app/research_web/asset_scope.py`
+
+Module docstring:
+> Account-scoped, evidence-backed asset note references (R29-AssetRef-v1).
+
+Imports:
+- `copy`
+- `core.observability`
+- `datahub.subject_identity`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `AssetRef`
+  - methods: target, check_ref, applies_to
+
+Functions:
+- `resolve_asset_scope`
+  - Use only a server-authorized PIT resolution and product mappings for this security.
+- `_authorized`
+- `promote_asset_note`
+  - Server only. Store and Logic must belong to the authenticated account.
+
+
 ## `app/research_web/asset_workspace.py`
 
 Module docstring:
@@ -3783,6 +3864,31 @@ Classes:
   - methods: __init__, _session, list, _get, _no_external_permissions, prepare, _confirmation_receipt, confirm, _enable, prepare_update, confirm_update, dismiss
 
 
+## `app/research_web/automation/events.py`
+
+Module docstring:
+> Account-local event journal. Consumers execute in their owning modules.
+
+Imports:
+- `copy`
+- `core.observability`
+- `hashlib`
+- `itertools`
+- `json`
+- `models`
+- `pydantic`
+- `store`
+- `time`
+- `typing`
+
+Classes:
+- `BusinessEvent`
+  - methods: validate_links
+- `RetrySubscription`
+- `EventJournal`
+  - methods: __init__, _get, _save, publish, list, transition
+
+
 ## `app/research_web/automation/models.py`
 
 Module docstring:
@@ -3820,6 +3926,34 @@ Classes:
   - methods: workflow_ids_are_unique
 
 
+## `app/research_web/automation/readiness.py`
+
+Module docstring:
+> Check a scheduled data dependency without emitting events or admitting runs.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `typing`
+
+Classes:
+- `ReadinessSnapshot`
+  - Structural view of the frozen result supplied by DataHub.
+  - methods: status, reason, known_at, ready_at, version, evidence_refs
+- `ReadinessDecision`
+  - methods: request_id
+
+Functions:
+- `_utc`
+- `_present`
+- `check_readiness`
+  - Use server-injected DataHub query and reader afresh on every eligible tick.
+
+
 ## `app/research_web/automation/routes.py`
 
 Module docstring:
@@ -3827,6 +3961,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `events`
 - `fastapi`
 - `models`
 - `service`
@@ -3842,6 +3977,10 @@ Functions:
 - `create_automation`
 - `preview_report_schedule_migrations`
 - `apply_report_schedule_migrations`
+- `automation_events`
+  - 按登记倒序返回 items 和 total。默认每页 30 条，最多 100 条。
+- `retry_subscription`
+  - 须带 `X-Research-User-Action: ?1`，请求体 `attempt` 为当前领取次数（正整数）。
 - `automation`
 - `update_automation`
 - `delete_automation`
@@ -4113,7 +4252,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -4673,7 +4812,6 @@ Imports:
 - `pathlib`
 - `projection`
 - `runtime_auth`
-- `runtime_protocol`
 - `typing`
 - `urllib.parse`
 - `uuid`
@@ -4688,7 +4826,7 @@ Classes:
   - methods: _reject, close
 - `DSHClient`
   - Translate the stable Workbench call surface to slash-namespaced Typert RPC.
-  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, plugin_json, respond, _stream, _event_envelope, frames, _history_opening, history
+  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, _subagent_reader, plugin_json, respond, _stream, _event_envelope, frames, follow_answer, _history_opening, history
 
 Functions:
 - `_default_auth_path`
@@ -4892,6 +5030,53 @@ Functions:
   - Return a fresh JSON policy declaration, independent of private log files.
 - `validate_adjustment_parameters`
   - Reject requests outside the exact three-series single-Shanghai/Shenzhen scope.
+
+
+## `app/research_web/datahub/alphadesk_fallback.py`
+
+Module docstring:
+> Bounded, turn-local alternate reads for transient FinGPT source failures.
+
+Imports:
+- `asyncio`
+- `calendar`
+- `contextvars`
+- `core.observability`
+- `datetime`
+- `desk_sources`
+- `external_sources`
+- `harness_reader`
+- `hashlib`
+- `json`
+- `math`
+- `providers`
+- `re`
+- `store`
+- `task_contracts`
+
+Functions:
+- `check_backup`
+- `backup_spec`
+  - No model-selected destinations, frozen cutoffs, other markets or pinned sources.
+- `valid_term`
+- `index_candidates`
+  - Global snapshots cannot preserve the membership of a named index set.
+- `alternatives`
+  - Exhaust relevant independent datasets, never retry denied/pinned or PIT requests.
+- `company_periods`
+  - Match identical report periods. Don't compute growth from a loss or zero base.
+- `backup_request`
+  - Revalidate at the provider boundary. Never forward chat history or raw error strings.
+- `macro_rows`
+  - AlphaDesk returns month-start reference stamps, not release dates.
+- `project_backup`
+  - Freeze only usable observations and their actual publishers, never a vendor error.
+- `failure_reason`
+- `read_backup`
+- `macro_sample`
+  - Keep the snapshot row identity even when the caller requested only part of the series.
+- `recent_macro`
+  - Last resort: reauthorize a recent, overlapping primary capture from this session only.
 
 
 ## `app/research_web/datahub/bea_archive_store.py`
@@ -5141,6 +5326,54 @@ Functions:
   - Shared snapshot contract for asset pages and the ``get_stock_quote`` tool.
 
 
+## `app/research_web/datahub/desk_sources.py`
+
+Module docstring:
+> Read-only AlphaDesk market endpoints. Endpoint paths come only from the inventory.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `httpx`
+- `io`
+- `providers`
+- `re`
+- `urllib.parse`
+
+Functions:
+- `desk_url`
+- `_clean`
+- `report_rows`
+- `_cover`
+- `report_excerpt`
+  - Only an ID selected from a DataHub search may be requested. No arbitrary PDF URLs.
+- `desk_rows`
+  - Keep business data only. No previous chats, saved analyses, keys or local paths.
+
+
+## `app/research_web/datahub/desk_wiki.py`
+
+Module docstring:
+> Read the configured AlphaDesk interview collection as the signed-in Feishu user.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `external_sources`
+- `json`
+- `os`
+- `pathlib`
+- `providers`
+- `re`
+
+Functions:
+- `_cli`
+- `_nodes`
+- `wiki_result`
+
+
 ## `app/research_web/datahub/domains.py`
 
 Module docstring:
@@ -5180,7 +5413,9 @@ Module docstring:
 > Versioned external-source inventory; importing it never performs network I/O.
 
 Imports:
+- `contextvars`
 - `json`
+- `os`
 - `pathlib`
 - `re`
 - `typing`
@@ -5192,6 +5427,8 @@ Functions:
 - `readable_endpoints`
 - `inventory_rows`
 - `source_label`
+- `local_research_allowed`
+  - The loopback research library belongs only to an isolated local host.
 - `catalog_entries`
 
 
@@ -5298,6 +5535,32 @@ Functions:
 - `fetch_index_data`
 
 
+## `app/research_web/datahub/harness_reader.py`
+
+Module docstring:
+> Read existing, bounded business tools on the owner's configured RWB Harness.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `desk_sources`
+- `httpx`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `socket`
+- `task_contracts`
+- `tomllib`
+- `urllib.parse`
+- `uuid`
+
+Functions:
+- `_credentials`
+- `_rpc`
+- `fetch_harness`
+
+
 ## `app/research_web/datahub/intraday_contract.py`
 
 Module docstring:
@@ -5310,6 +5573,31 @@ Imports:
 
 Functions:
 - `validate_definitions`
+
+
+## `app/research_web/datahub/local_finance.py`
+
+Module docstring:
+> DataHub adapters for the signed-in user's installed read-only financial tools.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `desk_sources`
+- `external_sources`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `providers`
+- `re`
+- `shutil`
+
+Functions:
+- `local_parameters`
+- `_ifind`
+- `_tradingview`
+- `local_result`
 
 
 ## `app/research_web/datahub/market_reader.py`
@@ -5602,6 +5890,41 @@ Functions:
 - `invoke_public`
 - `fetch`
 - `probe`
+
+
+## `app/research_web/datahub/providers_alphadesk.py`
+
+Module docstring:
+> Read-only, bounded AlphaDesk datasets with no user-selected upstream URL.
+
+Imports:
+- `alphadesk_fallback`
+- `asyncio`
+- `contracts`
+- `core.observability`
+- `desk_sources`
+- `external_sources`
+- `httpx`
+- `json`
+- `pathlib`
+- `providers`
+- `re`
+- `store`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `request_for`
+- `_text`
+- `_sources`
+- `_public_args`
+  - Never forward arbitrary nested request bodies, credentials or free-form tool output.
+- `_replay`
+  - Project whitelisted user-visible events in original order, including tied timestamps.
+- `strategy_recipe`
+  - Only the method ID/labels cross this boundary. The two calls are owned here.
+- `project`
+- `fetch`
 
 
 ## `app/research_web/datahub/providers_analytics.py`
@@ -6954,6 +7277,33 @@ Functions:
 - `main`
 
 
+## `app/research_web/datahub/readiness.py`
+
+Module docstring:
+> Read-only, single-period readiness for authenticated Host callers.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `ReadinessResult`
+- `EvidenceKey`
+- `ReadinessEvidence`
+  - Trusted receipt for the complete metric set, including its original capture.
+- `ReadinessReader`
+
+Functions:
+- `query_readiness`
+  - Read one scalar per declared metric. Never fetch, refresh or fall back.
+
+
 ## `app/research_web/datahub/reliability.py`
 
 Module docstring:
@@ -7557,6 +7907,36 @@ Imports:
 - `service`
 
 
+## `app/research_web/discovery/candidates.py`
+
+Module docstring:
+> Account-local event candidates from server-read Discovery archives.
+
+Imports:
+- `copy`
+- `core.observability`
+- `datetime`
+- `models`
+- `pydantic`
+- `sources`
+- `typing`
+- `uuid`
+
+Classes:
+- `Selection`
+- `Action`
+
+Functions:
+- `reject`
+- `archive`
+- `group`
+- `published`
+- `evaluate`
+- `save`
+- `collect`
+- `act`
+
+
 ## `app/research_web/discovery/fed.py`
 
 Module docstring:
@@ -7672,6 +8052,67 @@ Functions:
 - `observed`
 
 
+## `app/research_web/discovery/news_center.py`
+
+Module docstring:
+> Multi-source News Center aggregator backed by registered DataHub external media sources.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `dataclasses`
+- `datahub.external_sources`
+- `datetime`
+- `email.utils`
+- `hashlib`
+- `html`
+- `httpx`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `re`
+- `sources`
+- `store`
+- `time`
+- `typing`
+- `unicodedata`
+- `urllib.parse`
+- `xml.etree`
+- `zoneinfo`
+
+Classes:
+- `MediaFeedSpec`
+- `_AccountNewsCenter`
+  - Per-account 48h cache and SWR refresh coordinator for the News Center.
+  - methods: __init__, _trim_store, _load_cache, _save_cache, _rebuild_snapshot, _fetch_feed, _fetch_sogou_weixin, refresh, _schedule_background_refresh, get_feed
+- `NewsCenterService`
+  - Account-scoped coordinator for the multi-source News Center.
+  - methods: __init__, _for_research, get_feed
+
+Functions:
+- `_cls_sign`
+- `_strip_html`
+- `_split_title`
+- `_parse_ts_ms`
+- `_classify`
+- `_score_of`
+- `_norm_title`
+- `_bigrams`
+- `_endpoint_url`
+- `parse_rss_xml`
+  - Parse RSS 2.0 / RDF / Atom feeds safely without external entity expansion.
+- `build_events`
+  - Cluster items by inverted-bigram Jaccard similarity (>=0.45, 12h window) and score heat.
+- `build_snapshot`
+  - Project clustered events, top hot cards, 6h category trend, 24h words, digest and source health.
+- `_fetch_text`
+- `_fetch_json`
+- `registered_media_sources`
+  - Return every News Center feed bound to its registered DataHub external source.
+
+
 ## `app/research_web/discovery/opinions.py`
 
 Module docstring:
@@ -7753,6 +8194,7 @@ Imports:
 - `hot_insights`
 - `hot_routes`
 - `models`
+- `news_center`
 - `opinions`
 - `pydantic`
 - `re`
@@ -7781,6 +8223,7 @@ Functions:
 - `research_chart_image`
 - `research_chart_excel`
 - `feed`
+- `news_center`
 - `opinions`
 - `opinion_detail`
 - `prepare`
@@ -7799,6 +8242,11 @@ Functions:
 - `track_runs`
 - `enable_track`
 - `disable_track`
+- `list_candidates`
+- `collect_candidate`
+  - 收录候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
+- `candidate_action`
+  - 处理候选事件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/discovery/service.py`
@@ -8912,6 +9360,30 @@ Classes:
   - methods: __init__, adapter, load_stock_bars, load_macro_series, load_market_regime, load_lhb
 
 
+## `app/research_web/fingpt_live.py`
+
+Module docstring:
+> Per-view display projection for the pinned DSH session/follow transport.
+
+Imports:
+- `asyncio`
+- `client`
+- `contextlib`
+- `core.observability`
+- `projection`
+- `websockets.exceptions`
+
+Classes:
+- `LiveAnswer`
+  - An unfinished text block is never a persisted assistant message.
+  - methods: __init__, _text, accept, restore, overlay
+
+Functions:
+- `_watch`
+- `observe`
+  - Subscribe only while an owned FinGPT session has a viewer.
+
+
 ## `app/research_web/fingpt_retirement.py`
 
 Module docstring:
@@ -8929,6 +9401,61 @@ Imports:
 Functions:
 - `_remove_exclusive`
 - `retire_fingpt_history`
+
+
+## `app/research_web/fingpt_skills.py`
+
+Module docstring:
+> Translate declarative AlphaDesk research skills to session-authorized Workbench tools.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `datahub.providers_alphadesk`
+- `datahub.task_contracts`
+- `datetime`
+- `json`
+- `math`
+- `qa_acceptance`
+- `re`
+- `statistics`
+- `store`
+- `zoneinfo`
+
+Functions:
+- `prioritized_tools`
+  - Order discovery only. Never expand the Host authorization or allowlist.
+- `_equity_research`
+  - Prepare bounded equity evidence before parallel topic searches compete for it.
+- `_application_research`
+- `_asset`
+- `resolved_asset`
+- `resolve_symbols`
+- `_bind`
+- `skill_arguments`
+- `portfolio_metrics`
+- `normalize_inputs`
+  - Translate only unambiguous business identities, never provider permissions.
+- `translate`
+  - A missing entitlement is a gap, never permission to query an unregistered host.
+- `prepare_skill`
+- `catalog`
+- `select_skill`
+- `configure_desk`
+
+
+## `app/research_web/fingpt_terminal.py`
+
+Module docstring:
+> FinGPT's DSH policy. The Host still checks every tool and every child agent.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+
+Functions:
+- `terminal_tools`
+- `instructions`
 
 
 ## `app/research_web/framework_evolution/__init__.py`
@@ -9953,7 +10480,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _current_read, _attribution, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
 
 Functions:
 - `_relation_visible`
@@ -10032,6 +10559,8 @@ Classes:
 - `SecurityCandidates`
 - `AttributionRead`
   - methods: relation_time, distinct
+- `ResearchReuse`
+  - methods: distinct
 - `CurrentFreeze`
   - methods: cited, receipt_ids
 - `SyncConfiguration`
@@ -10123,7 +10652,7 @@ Imports:
 
 Classes:
 - `KnowledgeService`
-  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+  - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, reuse, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
 
 Functions:
 - `bounded`
@@ -11166,6 +11695,37 @@ Imports:
 - `service`
 
 
+## `app/research_web/logic/adjudication.py`
+
+Module docstring:
+> Server-owned promotion identity, PIT observations and human decisions.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `itertools`
+- `json`
+- `math`
+- `pathlib`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `Review`
+
+Functions:
+- `fingerprint`
+- `deny`
+- `promote`
+- `available`
+- `observation`
+- `condition_state`
+- `version`
+- `transition`
+
+
 ## `app/research_web/logic/attribution_engine.py`
 
 Module docstring:
@@ -11415,6 +11975,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `adjudication`
 - `core.observability`
 - `fastapi`
 - `intake_parser`
@@ -11453,6 +12014,10 @@ Functions:
 - `upsert_cockpit_link`
 - `recompute_attribution`
 - `handoff_report_draft`
+- `check_condition`
+  - 复核主张条件需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
+- `review_condition`
+  - 提交主张复核决定需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 
 
 ## `app/research_web/logic/service.py`
@@ -11482,7 +12047,7 @@ Imports:
 Classes:
 - `LogicService`
   - Core service for Logic OS mounted on `ResearchService.logic`.
-  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
+  - methods: __init__, ensure_bootstrapped, get_pulse, list_themes, create_theme, get_theme, update_theme, list_entities, create_entity, get_entity, update_entity, update_resonance, forensic_scan, create_asset_claim, access_asset_claim, check_condition, create_claim, update_claim, analyze_intake, get_intake, list_intakes, commit_intake, harness_apply, list_sources, list_events, create_event, update_event, enrich_pit_insights, get_radar, refresh_radar, upsert_cockpit_link, list_cockpit_links, enrich_cockpit_journal, recompute_attribution, _discover_linked_reports, build_report_draft_handoff
 
 Functions:
 - `_today_iso`
@@ -11520,7 +12085,7 @@ Imports:
 Classes:
 - `LogicStore`
   - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
 
 Functions:
 - `utc_now_iso`
@@ -11553,6 +12118,7 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `credential_backend`
+- `datahub.external_sources`
 - `datahub.routes`
 - `datetime`
 - `delivery_center`
@@ -11565,13 +12131,13 @@ Imports:
 - `event_timeline.routes`
 - `fastapi`
 - `fastapi.exceptions`
-- `fastapi.responses`
-- ... 56 more
+- ... 57 more
 
 Classes:
 - `NewSession`
 - `SessionSearch`
 - `TabbitTabRef`
+- `DeskSelection`
 - `Prompt`
   - methods: bounded_requirements
 - `TabbitConfig`
@@ -12213,7 +12779,7 @@ Classes:
   - methods: __init__, _get, history, commit_batch, version, watermark, read_range, find_gaps, freeze, export_restore
 - `MarketStoreService`
   - Trusted Host boundary. Authorization callback required on every operation.
-  - methods: __init__, _check, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
+  - methods: __init__, _check, require_read_access, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
 
 
 ## `app/research_web/mcp_facade/__init__.py`
@@ -13613,7 +14179,7 @@ Imports:
 
 Classes:
 - `ModelProfilesMixin`
-  - methods: model_profile_registry, model_profile_identity, assert_session_model_profile, require_model_profiles_idle, model_profile_referenced, _store_model_profiles, list_model_profiles, _sync_profile_flags, save_model_profile, activate_model_profile, archive_model_profile
+  - methods: model_profile_registry, model_profile_identity, assert_session_model_profile, _model_activity_reader, require_model_profiles_idle, model_profile_referenced, _store_model_profiles, list_model_profiles, _sync_profile_flags, save_model_profile, activate_model_profile, archive_model_profile
 
 
 ## `app/research_web/model_updater/__init__.py`
@@ -14031,7 +14597,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 16 more
+- ... 18 more
 
 Classes:
 - `StrictBody`
@@ -14380,6 +14946,57 @@ Functions:
 - `_identifier_fingerprint`
 - `_safe_display_label`
 - `_sanitize_event_path`
+
+
+## `app/research_web/multiuser/system_routes.py`
+
+Module docstring:
+> Administrator-only, observational System gateway endpoint.
+
+Imports:
+- `core.observability`
+- `data_bridge`
+- `fastapi`
+- `fastapi.responses`
+- `system_diagnostics`
+- `time`
+
+Functions:
+- `_observe`
+- `system_diagnostics`
+
+
+## `app/research_web/multiuser/watchlist_runs.py`
+
+Module docstring:
+> Freeze a team watchlist once per authenticated user's execution.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `pydantic`
+- `shared_watchlists`
+- `tempfile`
+- `typing`
+
+Classes:
+- `RunKey`
+- `WatchlistRuns`
+  - methods: __init__, _pool, run
+
+Functions:
+- `_digest`
+- `_publish`
+- `configure`
+- `_execute`
+- `freeze`
+- `replay`
 
 
 ## `app/research_web/navigation.py`
@@ -15210,6 +15827,7 @@ Imports:
 - `client`
 - `core.observability`
 - `datahub.security`
+- `httpx`
 - `json`
 - `os`
 - `projection`
@@ -15225,9 +15843,10 @@ Imports:
 
 Classes:
 - `QuestionExecution`
-  - methods: __init__, ledger, persist, add, check_admission, start, run, delivery, cancel, close, status, finalizing_detail, detail
+  - methods: __init__, ledger, persist, add, check_admission, start, run, delivery, cancel, close, status, progress, finalizing_detail, detail
 
 Functions:
+- `recoverable_auxiliary_error`
 - `enabled`
 - `owns`
 - `retired`
@@ -15247,6 +15866,13 @@ Imports:
 - `json`
 - `model_credentials`
 - `qa_acceptance`
+
+Classes:
+- `StreamEndedEarly`
+  - An ordinary stream ended between frames without a completion marker.
+- `_AnswerText`
+  - Separate optional inline reasoning tags even across SSE frame boundaries.
+  - methods: __init__, consume
 
 Functions:
 - `_credential`
@@ -15285,6 +15911,7 @@ Imports:
 - `asyncio`
 - `copy`
 - `core.observability`
+- `datahub`
 - `datahub.contracts`
 - `datahub.providers`
 - `datahub.task_contracts`
@@ -15301,15 +15928,21 @@ Imports:
 - `resources.research_report_plan`
 - `scenario_handoffs`
 - `store`
+- `urllib.parse`
 - `zoneinfo`
 
 Classes:
 - `TurnTools`
-  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, call, record_source, observation_sources, query, frozen_dataset, frozen_discovery, sources, read, report
+  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, _call, record_source, observation_sources, _supplement, _report_preview, _read_one, query, frozen_dataset, frozen_discovery, sources, read, report
 
 Functions:
 - `_tool`
 - `_source`
+- `_desk_document_sources`
+  - Bind each displayed publication to its zero-based row in one owned snapshot.
+- `_market_window`
+  - Only completed observations, never intraday, total return or interpolated prices.
+- `_directory_matches`
 
 
 ## `app/research_web/quant_audit/__init__.py`
@@ -17382,6 +18015,7 @@ Imports:
 
 Functions:
 - `latest_receipt`
+- `_default_cutoff`
 - `prepare_contract`
   - Freeze requirements before sending; continuation preserves original obligations.
 - `write_business_snapshot`
@@ -18904,7 +19538,7 @@ Classes:
   - Enforce Research Store ownership before any session-scoped MCP operation.
   - methods: __init__, __getattr__, start, close, _owned, authorize_session, register_automation_session, read_resource, get_prompt, call_tool, approvals, decide_approval
 - `ResearchService`
-  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
+  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
 
 Functions:
 - `_mcp_internal_url`
@@ -20293,6 +20927,22 @@ Functions:
 - `_summary`
 - `_engine_identity`
 - `_check_database_file`
+
+
+## `app/research_web/system_diagnostics.py`
+
+Module docstring:
+> Read-only projection of account-scoped observations. No collection or dispatch.
+
+Functions:
+- `_record`
+- `_choice`
+- `_flag`
+- `_size`
+- `_device`
+- `_storage`
+- `diagnose`
+  - Use only current, already authorized observations from the same account.
 
 
 ## `app/research_web/tabbit.py`

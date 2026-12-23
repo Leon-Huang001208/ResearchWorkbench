@@ -33,6 +33,31 @@
       ]
     },
     {
+      "id": "automation-business-events",
+      "module": "自动化",
+      "title": "查看业务事件与重试失败订阅",
+      "summary": "在定时任务页展开业务事件，查看来源、修订、触发路径和各订阅状态。失败时可单独重新排队。",
+      "scope": "当前账号的公告、数据及研究更新事件。",
+      "next": "接入真实事件来源和各订阅执行方。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-automation-events.md",
+      "updated": "2026-12-22",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "受自动化开关和租户权限限制。重新排队不代表执行或送达。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "业务事件与订阅契约",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-automation-events.md"
+        }
+      ]
+    },
+    {
       "id": "strategy-workspace-v2-phase3-dynamic-alerts-handoff",
       "module": "策略",
       "title": "策略模块 Phase 3：五态土壤动态择时回测、风控预警推送、周报草稿与 QDII 拆股复权",
