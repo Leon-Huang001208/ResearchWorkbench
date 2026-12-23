@@ -2571,3 +2571,102 @@ async def test_date_job_rearms_new_period_after_second_save_fails(tmp_path, monk
     await callback(*job["args"])
     assert service.get(uid)["readiness"]["reason"] == "missing_authority"
     assert writes == 3 and not clock.executions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [True, False])
+@pytest.mark.parametrize("checkpoint", ["sending", "delivered", "cancel"])
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_recovery_delivery_checkpoint_isolated(
+    tmp_path, monkeypatch, resume, checkpoint, persistent
+):
+    sent = []
+    research = []
+    failures = []
+
+    async def detail(session_id):
+        research.append(session_id)
+        return {"status": "completed", "messages": [{"role": "assistant", "text": "完成"}]}
+
+    def execute(*_):
+        research.append("new")
+        return {"status": "completed", "summary": "完成"}
+
+    async def deliver(run, channel, event):
+        sent.append(channel["id"])
+        if checkpoint == "cancel":
+            raise asyncio.CancelledError
+        return {"status": "delivered", "attempts": 1}
+
+    def service():
+        return AutomationService(
+            Store(tmp_path),
+            scheduler=False,
+            research=SimpleNamespace(detail=detail),
+            executor=execute,
+            channel_store=SimpleNamespace(
+                get=lambda cid: {"id": cid, "enabled": True, "configured": True}
+            ),
+            dispatcher=SimpleNamespace(deliver=deliver),
+            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
+        )
+
+    app = service()
+    plan = app.create(
+        automation_body(delivery={"channel_ids": ["a"], "include_attachments": False})
+    )
+    if resume:
+        row = app._new_run(
+            plan["id"], trigger="schedule", scheduled_for=None, retry_of=None, status="running"
+        )
+        row["session_id"] = "existing"
+        app.store.save()
+    save = app.store.save
+
+    def fault():
+        for run in app.store.data["automation_runs"].values():
+            state = run.get("delivery_receipts", {}).get("a", {}).get("status")
+            if checkpoint == "cancel":
+                match = persistent and run.get("delivery_failure_code") == "service_stopped"
+            else:
+                match = state == checkpoint and not failures
+            if match or (persistent and failures):
+                failures.append(state)
+                raise StoreError("offline", "storage_unavailable", 503)
+        save()
+
+    monkeypatch.setattr(app.store, "save", fault)
+    if resume:
+        await app.start()
+    else:
+        await app.run(plan["id"])
+    if checkpoint == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await app.wait_for_idle()
+    elif persistent:
+        with pytest.raises(StoreError):
+            await app.wait_for_idle()
+    else:
+        await app.wait_for_idle()
+    assert not app.tasks
+    assert app.list_runs()["items"][0]["research_status"] == "completed"
+    disk = service().list_runs()["items"][0]
+    assert disk["research_status"] == "completed" and disk["summary"] == "完成"
+    assert disk["delivery_status"] == ("pending" if persistent else "failed")
+    if not persistent:
+        assert disk["delivery_failure_code"] == (
+            "service_stopped" if checkpoint == "cancel" else "storage_unavailable"
+        )
+    assert len(sent) == int(checkpoint != "sending")
+    for _ in range(2):
+        restored = service()
+        await restored.start()
+        await restored.wait_for_idle()
+        item = restored.list_runs()["items"][0]
+        assert item["research_status"] == "completed"
+        if persistent and checkpoint != "sending":
+            assert item["delivery_receipts"]["a"]["manual_required"] is True
+        if persistent and checkpoint == "sending":
+            assert item["delivery_status"] == "delivered"
+        assert len(sent) == int(persistent or checkpoint != "sending")
+        assert research == (["existing"] if resume else ["new"])

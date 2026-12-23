@@ -1060,24 +1060,6 @@ class AutomationService:
             ):
                 row["delivery_status"] = "pending"
             self.store.save()
-            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
-                try:
-                    self._recheck_run(automation, row)
-                    await self._deliver(automation, row)
-                except MarketStoreCancelled:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - delivery must not alter research.
-                    row.update(
-                        delivery_status="failed",
-                        delivery_failure_code=getattr(exc, "code", "delivery_failed"),
-                        updated_at=time.time(),
-                    )
-                    self.store.save()
-                    log.warning(
-                        "automation_delivery_failed",
-                        automation_id_digest=_id_digest(automation["id"]),
-                        error_type=type(exc).__name__,
-                    )
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1113,6 +1095,9 @@ class AutomationService:
                 automation_id_digest=_id_digest(automation["id"]),
                 error_type=type(exc).__name__,
             )
+        else:
+            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
+                await self._deliver_completed(automation, row)
         finally:
             self.tasks.pop(run_id, None)
             self._notify_research()
@@ -1930,18 +1915,6 @@ class AutomationService:
             ):
                 row["delivery_status"] = "pending"
             self.store.save()
-            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
-                try:
-                    self._recheck_run(automation, row)
-                except AutomationError as exc:
-                    row.update(
-                        delivery_status="failed",
-                        delivery_failure_code=exc.code,
-                        updated_at=time.time(),
-                    )
-                    self.store.save()
-                    return
-                await self._deliver(automation, row)
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1963,6 +1936,9 @@ class AutomationService:
             )
             self.store.save()
             log.warning("automation_resume_failed", error_type=type(exc).__name__)
+        else:
+            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
+                await self._deliver_completed(automation, row)
         finally:
             self.tasks.pop(run_id, None)
             self._notify_research()
@@ -1971,8 +1947,20 @@ class AutomationService:
         row = self._run_row(run_id)
         automation = row.get("definition_snapshot") or self._row(row["automation_id"])
         try:
+            await self._deliver_completed(automation, row, recovering=True)
+        finally:
+            self.tasks.pop(run_id, None)
+            self._notify_research()
+
+    async def _deliver_completed(self, automation: dict, row: dict, *, recovering=False) -> None:
+        """Keep receipt failures outside the persisted research outcome's error handler."""
+        try:
             self._recheck_run(automation, row)
-            if "delivery_receipts" not in row and automation.get("delivery", {}).get("channel_ids"):
+            if (
+                recovering
+                and "delivery_receipts" not in row
+                and automation.get("delivery", {}).get("channel_ids")
+            ):
                 raise AutomationError("旧版投递缺少回执，需人工核实", "delivery_unconfirmed", 409)
             await self._deliver(automation, row)
         except asyncio.CancelledError:
@@ -1981,7 +1969,7 @@ class AutomationService:
                 delivery_failure_code="service_stopped",
                 updated_at=time.time(),
             )
-            self.store.save()
+            self._save_cancellation()
             raise
         except MarketStoreCancelled:
             self._cancel_readiness_run(row)
@@ -1992,15 +1980,12 @@ class AutomationService:
                 delivery_failure_code=getattr(exc, "code", "delivery_failed"),
                 updated_at=time.time(),
             )
-            self.store.save()
             log.warning(
-                "automation_delivery_resume_failed",
+                "automation_delivery_resume_failed" if recovering else "automation_delivery_failed",
                 automation_id_digest=_id_digest(automation["id"]),
                 error_type=type(exc).__name__,
             )
-        finally:
-            self.tasks.pop(run_id, None)
-            self._notify_research()
+            self.store.save()
 
     @staticmethod
     def _session_summary(detail: dict, limit: int = 4000) -> str | None:
