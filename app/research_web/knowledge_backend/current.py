@@ -343,6 +343,7 @@ class CurrentResearch:
     async def _receipt_status(self, client, row):
         from .service import chunk_fingerprint
 
+        meta = None
         try:
             meta = await client.document(row["document_id"])
             if meta["kb_id"] != row["kb_id"]:
@@ -355,7 +356,8 @@ class CurrentResearch:
                 return "changed"
         except StoreError as exc:
             if exc.code == "weknora_not_found" and exc.status == 404:
-                return "deleted"
+                # Only a metadata 404 confirms deletion. Recheck access on missing content.
+                return "deleted" if meta is None else "changed"
             raise
         return "current"
 
