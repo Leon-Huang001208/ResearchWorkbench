@@ -628,3 +628,72 @@ async def test_initial_backoff_crash(tmp_path):
         await restored.start()
         await restored.wait_for_idle()
     assert host.sent == ["a"] and not host.queries and not host.executed
+
+
+@pytest.mark.parametrize("mode", ["single", "transfer", "mixed", "unknown", "retry"])
+async def test_close_delivery_backoff(tmp_path, mode):
+    host = Host(tmp_path)
+    entered = asyncio.Event()
+    channels = ["done", "uncertain", "a", "later"] if mode == "mixed" else ["a"]
+
+    async def pause(_):
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def send(channel, _):
+        cid = channel["id"]
+        if cid == "done":
+            host.sent.append(cid)
+            return
+        if cid == "uncertain" or mode == "retry":
+            raise TimeoutError
+        if mode == "unknown":
+            await pause(0)
+        raise BeforeSendError
+
+    app, uid, clock = _offline_delivery(tmp_path, send, pause, channels)
+    if mode == "retry":
+        app.delivery_lookup = lambda *_: "not_delivered"
+    await app.tick()
+    if mode == "retry":
+        await app.wait_for_idle()
+        rid = app.list_runs()["items"][0]["id"]
+
+        async def fail(*_):
+            raise BeforeSendError
+
+        app.dispatcher.transport = fail
+        job = asyncio.create_task(app.retry_delivery_target(rid, "a"))
+    await asyncio.wait_for(entered.wait(), 5)
+    if mode == "transfer":
+        mark_handoff(app, uid)
+        host.actor = "successor"
+        host.approval = None
+    await app.close()
+    if mode == "retry":
+        assert job.cancelled()
+    row = next(iter(Store(tmp_path).data["automation_runs"].values()))
+    receipt = row["delivery_receipts"]["a"]
+    if mode == "unknown":
+        assert receipt["status"] == "sending"
+    elif mode == "retry":
+        assert receipt["status"] == "not_delivered" and receipt["retry_requires_action"]
+    else:
+        assert receipt["status"] == "paused" and receipt["unsent"] is True
+        assert row["delivery_status"] == "pending"
+    for i in range(2):
+        restored = host.open()
+        restored.now = lambda: clock.now
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        if mode == "transfer" and i == 0:
+            assert not host.sent
+            host.approval = "fresh"
+    expected = {"mixed": ["done", "a", "later"], "unknown": [], "retry": []}
+    assert host.sent == expected.get(mode, ["a"]) and not host.executed
+    receipts = restored._run_row(row["id"])["delivery_receipts"]
+    if mode == "transfer":
+        assert receipts["a"]["actor"] == "successor" and receipts["a"]["approval"] == "fresh"
+    if mode == "mixed":
+        assert receipts["uncertain"]["status"] == "unknown"

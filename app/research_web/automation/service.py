@@ -2151,8 +2151,16 @@ class AutomationService:
                 raise AutomationError("旧版投递缺少回执，需人工核实", "delivery_unconfirmed", 409)
             await self._deliver(automation, row)
         except asyncio.CancelledError:
+            # Only an initial attempt proven unsent keeps the delivery obligation.
+            # Recovery still checks each target and never inherits retry authority.
+            resumable = not row.get("delivery_retry_target") and any(
+                receipt.get("status") == "paused"
+                and receipt.get("unsent") is True
+                and receipt.get("retry_requires_action") is False
+                for receipt in row.get("delivery_receipts", {}).values()
+            )
             row.update(
-                delivery_status="failed",
+                delivery_status="pending" if resumable else "failed",
                 delivery_failure_code="service_stopped",
                 updated_at=time.time(),
             )
