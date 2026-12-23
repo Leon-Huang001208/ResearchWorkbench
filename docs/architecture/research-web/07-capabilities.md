@@ -315,6 +315,8 @@ Claw 首页直接展示同一目录中的已启用 Workflow（含自建），Fin
 
 ## 具体报告 Workflow
 
+[定稿更正影响判定](../../research-web-report-correction-scope.md) 提供 `hit`、`excluded`、`unknown` 三态。仅完整排除可进入后续授权检查，函数本身不执行放行或发送。
+
 华安ETF周报可显式准备`huaan-etf-weekly-v1`生产合同继任版本：保留模板和业务口径，以私有
 DataHub同源API候选、冻结事实、原DSH研究和Host质量门完成原版式交付。首期仅附接主管理员可用，
 每周五15:30开始，数据最多落后各市场一个已结束交易日；其他租户profile保持拒绝。

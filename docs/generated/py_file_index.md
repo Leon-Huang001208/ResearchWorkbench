@@ -16486,6 +16486,36 @@ Functions:
 - `merge_conflict`
 
 
+## `app/research_web/report_workflows/correction_scope.py`
+
+Module docstring:
+> Resolve a trusted correction against one approved report, without changing delivery state.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `re`
+- `store`
+- `typing`
+
+Classes:
+- `Report`
+- `Source`
+- `Citation`
+- `CorrectionEvidence`
+  - Host snapshot including whole-report and all-source authorization for the live actor.
+- `Impact`
+- `CorrectionResolver`
+  - Read current, unfiltered Host evidence once per decision. Never accept a browser analysis.
+  - methods: resolve
+
+Functions:
+- `_identifier`
+- `_versioned`
+
+
 ## `app/research_web/report_workflows/delivery_plans.py`
 
 Module docstring:
