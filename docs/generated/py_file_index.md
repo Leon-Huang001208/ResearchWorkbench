@@ -12569,6 +12569,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asyncio`
 - `backend`
 - `core.observability`
 - `dataclasses`
@@ -12597,12 +12598,12 @@ Classes:
   - methods: public
 - `HarnessTokenStore`
   - Durable per-user Bearer PAT store inside the existing accounts.sqlite3 database.
-  - methods: __init__, create_token, list_tokens, active_token_counts, revoke_token, revoke_all_tokens, verify_token, record_token_used, connectivity_summary
+  - methods: __init__, create_token, list_tokens, active_token_counts, revoke_token, revoke_all_tokens, verify_token, require_configured_grant, record_token_used, connectivity_summary
 - `HarnessDataHubBackend`
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _project_task, _report_edit, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
