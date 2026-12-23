@@ -555,3 +555,94 @@ for(const fault of ['replace','corrupt','duplicate']) test('formal refresh snaps
   };};
   await assert.rejects(amend(f));assert.equal(changed,true);assert.deepEqual(fs.readFileSync(f.filename),before);
 });
+
+const checkpoint = 'refs/t3/orchestration-v2/checkpoints/session/ordinal/1';
+test('amendment rechecks an appended checkpoint without rebuilding the backup', async t => {
+  const f = fixture(t);
+  let backups = 0;
+  f.options.afterPreparedAmendBackup = () => {
+    backups++;
+    git(f.projectRoot, ['update-ref', checkpoint, f.base]);
+  };
+  const result = await amend(f);
+  assert.equal(backups, 1);
+  assert.equal(result.integrationCommit, f.candidate);
+  assert.equal(readManifest(result.preparedAmendment.backupDirectory).manifest.refs[checkpoint], undefined);
+  assert.equal(git(f.projectRoot, ['rev-parse', checkpoint]), f.base);
+});
+
+for (const fault of ['move', 'delete', 'branch', 'symbolic', 'tree', 'late-symbolic', 'late-move', 'malformed']) {
+  test(`amendment rejects checkpoint drift or unrelated refs (${fault})`, async t => {
+    const f = fixture(t), before = fs.readFileSync(f.filename);
+    const update = (...args) => git(f.projectRoot, ['update-ref', ...args]);
+    if (fault === 'move' || fault === 'delete') update(checkpoint, f.base);
+    f.options.afterPreparedAmendBackup = () => {
+      if (fault === 'move') update(checkpoint, f.newFeature);
+      if (fault === 'delete') update('-d', checkpoint);
+      if (fault === 'branch') update('refs/heads/other', f.base);
+      if (fault === 'symbolic') git(f.projectRoot, ['symbolic-ref', checkpoint, 'refs/heads/master']);
+      if (fault === 'tree') update(checkpoint, git(f.projectRoot, ['rev-parse', 'HEAD^{tree}']));
+      if (fault.startsWith('late-')) update(checkpoint, f.base);
+      if (fault === 'malformed') update(checkpoint + '/extra', f.base);
+    };
+    if (fault === 'late-symbolic') f.options.beforePreparedAmendAdopt = () => git(f.projectRoot, ['symbolic-ref', checkpoint, 'refs/heads/master']);
+    if (fault === 'late-move') f.options.beforePreparedAmendAdopt = () => update(checkpoint, f.newFeature);
+    await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+    assert.deepEqual(fs.readFileSync(f.filename), before);
+  });
+}
+
+test('amendment stops after three checkpoint rechecks and keeps the original receipt', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  let count = 0;
+  const write = t.mock.method(process.stderr, 'write', line => {
+    if (line.includes('AMEND_CHECKPOINT_RETRY')) append();
+    return true;
+  });
+  function append() {
+    git(f.projectRoot, ['update-ref', checkpoint + String(++count), f.base]);
+  }
+  f.options.afterPreparedAmendBackup = append;
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(write.mock.calls.filter(call => call.arguments[0].includes('AMEND_CHECKPOINT_RETRY')).length, 3);
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});
+
+test('amendment detects a same-byte receipt replacement during the last worktree probe', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  let probes = 0;
+  let final = false;
+  f.options.beforePreparedAmendAdopt = () => { final = true; };
+  f.options.processProbe = directory => {
+    if (final && directory === f.integration && ++probes === 2) {
+      fs.renameSync(f.filename, f.filename + '.previous');
+      fs.writeFileSync(f.filename, before, {mode:0o600});
+    }
+    return false;
+  };
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(probes, 2);
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});
+
+test('amendment rejects a symbolic checkpoint during backup capture', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  const marker = path.join(f.root, 'source-scan');
+  f.options.gitPath = path.join(f.root, 'checkpoint-git');
+  fs.writeFileSync(f.options.gitPath, `#!/bin/sh
+set -eu
+case "$*" in
+  *' -C ${f.projectRoot} fsck --full --no-reflogs')
+    if test -f '${marker}'; then
+      /usr/bin/git -C '${f.projectRoot}' symbolic-ref '${checkpoint}' refs/heads/master
+    fi
+    touch '${marker}' ;;
+  *' -C ${f.projectRoot} pack-objects '*)
+    /usr/bin/git -C '${f.projectRoot}' update-ref --no-deref '${checkpoint}' '${f.base}' ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode:0o700});
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(git(f.projectRoot, ['symbolic-ref', checkpoint]), 'refs/heads/master');
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});

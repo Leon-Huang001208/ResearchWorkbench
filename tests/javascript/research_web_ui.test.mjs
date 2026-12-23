@@ -233,7 +233,10 @@ test('routing accepts only product routes and safely round trips session identif
   assert.deepEqual(core.parseRoute('#/claw?session=a%2Fb'), { page: 'claw', sessionId: 'a/b' });
   assert.deepEqual(core.parseRoute('#/market'), { page: 'market', sessionId: null, marketView: 'dashboard', marketBoardId: null });
   assert.deepEqual(core.parseRoute('#/unknown-product-route'), { page: 'fingpt', sessionId: null });
-  assert.deepEqual(core.parseRoute('#/history?mode=fingpt'), { page: 'history', sessionId: null, historyMode: 'fingpt', historyView: 'active' });
+  assert.equal(core.legacyRouteTarget('#/history?mode=fingpt'), '#/fingpt?view=ask');
+  assert.equal(core.legacyRouteTarget('#/history?view=active&mode=fingpt'), '#/fingpt?view=ask');
+  assert.ok(!core.legacyRouteTarget('#/history?mode=fingpt&view=deleted'));
+  assert.ok(!core.legacyRouteTarget('#/history?mode=claw'));
   assert.deepEqual(core.parseRoute('#/history?mode=claw&view=deleted'), { page: 'history', sessionId: null, historyMode: 'claw', historyView: 'deleted' });
   assert.deepEqual(core.parseRoute('#/history?mode=unknown&view=unknown'), { page: 'history', sessionId: null, historyMode: null, historyView: 'active' });
   assert.deepEqual(core.parseRoute('#/settings?connection=ifind'), { page: 'settings', sessionId: null, settingsSection: 'data', connectionId: 'ifind', legacySettingsConnection: true });
@@ -480,6 +483,20 @@ test('catalog initializes every default resource as pending and passes runtime p
   assert.match(app, /const runtimePending = catalog\.pending\.has\('runtime'\);/);
   assert.match(app, /const runtimeReady = !runtimePending && catalog\.runtime\?\.connected === true && catalog\.runtime\?\.credential_configured !== false;/);
   assert.match(app, /runtimeReady, runtimePending/);
+});
+
+test('FinGPT ask waits for the requested route before painting the legacy workspace', async () => {
+  const app = await readFile(new URL('app.mjs', root), 'utf8');
+  const controller = core.createController({ api: {} });
+  const bootRoute = controller.state.route;
+  const ask = core.parseRoute('#/fingpt?view=ask');
+  assert.equal(ask.terminal, true);
+  assert.ok(!bootRoute.terminal);
+  const beforePaint = app.slice(app.indexOf('function render() {'), app.indexOf('accountWorkspace.captureFocus();'));
+  assert.match(beforePaint, /if \(state.route === bootRoute && parseRoute\(location.hash\).terminal\) return;/);
+  await controller.open(ask);
+  assert.notEqual(controller.state.route, bootRoute);
+  assert.equal(controller.state.route.terminal, true);
 });
 
 test('catalog loader renders before requests and again as every resource settles', async () => {

@@ -17,6 +17,7 @@ from app.research_web.analytics_impact import (
     Dependency,
     revision_impact,
 )
+from app.research_web.analytics_revisions import SeriesKey, Vintage, select_vintages
 from app.research_web.event_studies.contracts import Calendar, Session, StudyError
 from app.research_web.event_studies.research import (
     independent_episodes,
@@ -533,3 +534,102 @@ def test_factor_rejects_lossy_integer_ranks():
 def test_factor_revalidates_copied_definition():
     with pytest.raises(ValueError, match="horizon_days"):
         review(ROWS, definition=DEF.model_copy(update={"horizon_days": -1}))
+
+
+class VintageSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.key = SeriesKey("desk", "ABC", "roe", "computed", "local", "1")
+        self.original = Vintage(
+            self.key,
+            "FY",
+            "simple",
+            "ratio",
+            Decimal("0.1"),
+            Observation("a", self.at(3), self.at(4)),
+            True,
+        )
+        self.revised = replace(
+            self.original, value=Decimal("0.2"), evidence=Observation("b", self.at(5), self.at(7))
+        )
+
+    @staticmethod
+    def at(month):
+        return datetime(2025, month, 1, tzinfo=UTC)
+
+    def query(self, *rows, **kwargs):
+        params = {
+            "key": self.key,
+            "periods": ["FY"],
+            "definition": "simple",
+            "unit": "ratio",
+            "as_of": self.at(6),
+            "clock": "system",
+        }
+        return select_vintages(iter(rows), **(params | kwargs))
+
+    def test_clock_controls_revision_visibility_and_hides_future_receipt(self):
+        a, b = self.original, self.revised
+        self.assertEqual(self.query(b, a).points[0].selected, a)
+        public = self.query(a, b, clock="publication", as_of=self.at(5))
+        self.assertEqual(public.points[0].selected.evidence, Observation("b", self.at(5), None))
+        self.assertFalse(public.formal_backtest_eligible)
+        self.assertEqual(self.query(b, a, as_of=self.at(7)).points[0].selected, b)
+        self.assertEqual(self.query(a, as_of=self.at(3)).coverage, (0, 1))
+        late = replace(a, evidence=Observation("late", self.at(3), self.at(8)))
+        self.assertEqual(self.query(late, b, as_of=self.at(8)).points[0].selected, b)
+        april = replace(a, evidence=Observation("first", self.at(4).replace(day=25), self.at(5)))
+        self.assertEqual(self.query(april, clock="publication", as_of=self.at(4)).coverage, (0, 1))
+
+    def test_exact_identity_and_gaps_in_requested_order(self):
+        a = self.original
+        for change in (
+            {"scope": "other"},
+            {"subject": "XYZ"},
+            {"source_kind": "vendor"},
+            {"source": "another"},
+            {"formula_version": "2"},
+            {"metric": "roa"},
+        ):
+            self.assertEqual(
+                self.query(replace(a, key=replace(self.key, **change))).coverage, (0, 1)
+            )
+        out = self.query(
+            a, a, replace(a, period="Q1", historical_vintage=False), periods=iter(["Q1", "FY"])
+        )
+        self.assertEqual(out.coverage, (1, 2))
+        self.assertEqual([(p.period, p.selected) for p in out.points], [("Q1", None), ("FY", a)])
+
+    def test_latest_invalid_revision_never_restores_earlier_value(self):
+        a, b = self.original, self.revised
+        for row, reason in [
+            (replace(b, definition="weighted"), "definition_changed"),
+            (replace(b, unit="percent"), "definition_changed"),
+            (replace(b, value=Decimal("sNaN")), "invalid_value"),
+            (replace(b, evidence=replace(b.evidence, revision="")), "revision_missing"),
+        ]:
+            self.assertEqual(self.query(row, a, as_of=self.at(7)).points[0].reason, reason)
+        conflict = replace(b, value=Decimal("0.4"))
+        for rows in [(b, conflict), (conflict, b)]:
+            self.assertEqual(
+                self.query(*rows, as_of=self.at(7)).points[0].reason, "ambiguous_revision"
+            )
+
+    def test_unknown_times_and_invalid_queries(self):
+        for t in (None, datetime(2025, 3, 1), self.at(2)):
+            row = replace(self.original, evidence=Observation("x", self.at(3), t))
+            self.assertEqual(self.query(row).coverage, (0, 1))
+        for kw in (
+            {"clock": "first_observed"},
+            {"as_of": datetime(2025, 6, 1)},
+            {"periods": ["FY", "FY"]},
+            {"key": replace(self.key, formula_version=None)},
+        ):
+            with self.assertRaisesRegex(ValueError, "vintage_query_invalid"):
+                self.query(**kw)
+
+    def test_repeated_hour_compares_real_instants(self):
+        first = datetime(2025, 11, 2, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+        second = first.replace(fold=1)
+        row = replace(self.original, evidence=Observation("z", first, second))
+        self.assertEqual(self.query(row, as_of=first).coverage, (0, 1))
+        self.assertEqual(self.query(row, as_of=second).coverage, (1, 1))

@@ -2668,3 +2668,21 @@ exec /usr/bin/git "$@"
     fs.unlinkSync(wrapper + fault);
   }
 });
+
+test('v2 scans the source once per backup, including reuse', t => {
+  const {root, projectRoot, options} = v2Fixture(t);
+  const scans = path.join(root, 'source-scans');
+  options.gitPath = path.join(root, 'count-git');
+  fs.writeFileSync(options.gitPath, `#!/bin/sh
+case "$*" in
+  *' -C ${projectRoot} fsck --full --no-reflogs') echo scan >> '${scans}' ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  const first = backupRepository({projectRoot}, options);
+  assert.equal(first.restoreVerified, true);
+  assert.equal(fs.readFileSync(scans, 'utf8'), 'scan\n');
+  const second = backupRepository({projectRoot}, options);
+  assert.equal(second.reused, true);
+  assert.equal(fs.readFileSync(scans, 'utf8'), 'scan\nscan\n');
+});
