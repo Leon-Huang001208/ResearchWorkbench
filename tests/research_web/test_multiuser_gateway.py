@@ -109,6 +109,41 @@ def login(browser, username="alice", password="a safe alice password"):
     return response
 
 
+@pytest.mark.parametrize("name", ["recovery", "versions"])
+def test_system_preview_rechecks_session_before_response(server, name):
+    from app.research_web.system_recovery import RecoverySource, Target
+    from app.research_web.system_versions import VersionSource
+
+    browser, store, pool, (admin, alice, _), forwarded = server
+    path = f"/api/server/system/{name}"
+    assert browser.get(path).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(path).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(path, headers={"X-RWB-Page-User": alice.id}).status_code == 401
+    assert browser.get(path, params={"rwb_user": [admin.id, alice.id]}).status_code == 401
+    assert browser.get(path).status_code == 503
+    token = browser.cookies["rwb_session"]
+    revoke = False
+
+    async def source(user_id):
+        assert user_id == admin.id
+        if revoke:
+            store.logout(token)
+        if name == "versions":
+            return VersionSource(user_id, "research", [], lambda *_: True, lambda *_: None)
+        return RecoverySource(Target(user_id, "research", "module", "dossiers", "v1"))
+
+    setattr(browser.app.state, f"system_{name}_source", source)
+    response = browser.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert ("items" if name == "versions" else "needs_review") in response.json()
+    revoke = True
+    denied = browser.get(path)
+    assert denied.status_code == 401 and denied.json()["error"]["code"] == "account_changed"
+    assert not pool.users and not forwarded
+
+
 @pytest.fixture
 def event_gateway(host_event_api, tmp_path, monkeypatch):
     host, service, native = host_event_api
