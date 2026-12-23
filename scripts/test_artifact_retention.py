@@ -382,11 +382,11 @@ def _scan(root: Path, device: int) -> dict:
                 if (
                     info.st_uid != os.getuid()
                     or info.st_dev != device
-                    or getattr(info, "st_flags", 0)
+                    or getattr(info, "st_flags", 0) != 0
                 ):
                     raise RetentionError("nested_identity")
                 relative = "." if name == root else name.relative_to(root).as_posix()
-                entry = {"device": info.st_dev, "inode": info.st_ino}
+                entry: dict[str, int | str] = {"device": info.st_dev, "inode": info.st_ino}
                 if stat.S_ISDIR(info.st_mode):
                     folders += 1
                     entry["kind"] = "directory"
@@ -885,6 +885,17 @@ def run_batch(
     )
 
 
+def _require_missing_junit(evidence: dict) -> None:
+    missing_path = evidence.get("path")
+    if not isinstance(missing_path, str) or not missing_path:
+        raise RetentionError("interrupted_evidence_changed")
+    try:
+        Path(missing_path).lstat()
+    except FileNotFoundError:
+        return
+    raise RetentionError("interrupted_evidence_changed")
+
+
 def _retire_root_under_lock(
     receipt: Path,
     junit: Path | None,
@@ -961,11 +972,8 @@ def _retire_root_under_lock(
     else:
         for name, evidence in files.items():
             if name == "junit" and record.get("junitMissing") is True:
-                try:
-                    Path(evidence["path"]).lstat()
-                except FileNotFoundError:
-                    continue
-                raise RetentionError("interrupted_evidence_changed")
+                _require_missing_junit(evidence)
+                continue
             if evidence["sha256"] is None or (
                 name == "junit" and record.get("junitMissing") is not False
             ):
@@ -975,9 +983,9 @@ def _retire_root_under_lock(
         batch = None
     counts = None
     if not failed:
-        counts = _junit_passed(
-            Path(files["junit"]["path"]), Path(files["stdout"]["path"]), record["nodeIds"]
-        )
+        if junit is None:
+            raise RetentionError("junit_required")
+        counts = _junit_passed(junit.absolute(), stdout.absolute(), record["nodeIds"])
     if record["status"] in {"active", "failed", "retained", "source_changed"}:
         _owner(record, root)
         record["evidence"] = files

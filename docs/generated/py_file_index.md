@@ -34287,6 +34287,7 @@ Functions:
   - Enforce the managed batch size after pytest expands selectors.
 - `_run_pytest`
 - `run_batch`
+- `_require_missing_junit`
 - `_retire_root_under_lock`
 - `retire_root`
 - `recover_interrupted`

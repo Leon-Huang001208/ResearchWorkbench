@@ -22,6 +22,12 @@ from scripts.test_artifact_retention import retire_root as product_retire_root
 CANDIDATE = "a" * 40
 
 
+@pytest.mark.parametrize("evidence", [{}, {"path": None}, {"path": 0}, {"path": ""}])
+def test_interrupted_missing_junit_requires_a_path(evidence):
+    with pytest.raises(RetentionError, match="interrupted_evidence_changed"):
+        retention._require_missing_junit(evidence)
+
+
 def test_usage_probe_accepts_disappeared_child_but_counts_remaining_files(tmp_path, monkeypatch):
     root = tmp_path / "scan"
     root.mkdir()
