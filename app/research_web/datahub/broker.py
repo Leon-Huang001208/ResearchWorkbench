@@ -315,6 +315,7 @@ def resolve(
         if (
             (
                 selected == "ext_finance_mcp"
+                or (selected == "ext_alphadesk" and query.parameters.get("dataset") != "skill_library")
                 or (
                     selected == "ext_gjresearch"
                     and query.parameters.get("dataset") == "index_constituents"

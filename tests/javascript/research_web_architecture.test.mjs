@@ -54,7 +54,7 @@ function fixture(t) {
   const visualReview='docs/architecture/research-web/visual-review.json';
   write(visualReview,{schemaVersion:1,diagrams:human});
   write(mapPath,{schemaVersion:1,canonicalEntry:'docs/architecture/research-web/README.md',reviewRecord:review,visualReview,artifactRoot,groups:[{id:'runtime',sources:[source],documents:[document],diagrams:ids,tests:['tests/check.py']}],diagrams,apis:[{method:'GET',path:'/api/research/runtime',declaredPath:'/api/research/runtime',prefix:'',source}]});
-  const built=spawnSync(process.execPath,[atlasURL.pathname,root],{encoding:'utf8'});
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),root],{encoding:'utf8'});
   assert.equal(built.status,0,built.stderr);
   return {root,write,read};
 }
@@ -317,7 +317,7 @@ test('SDK facade cannot silently omit its separate runtime route contract', asyn
 
 test('Atlas labels SDK routes separately from static declarations and proxy conditions', async () => {
   const {renderArtifacts}=await import(atlasURL);
-  const root=path.resolve(new URL('../..',import.meta.url).pathname);
+  const root=path.resolve(fileURLToPath(new URL('../..',import.meta.url)));
   const result=renderArtifacts(root);
   const map=JSON.parse(fs.readFileSync(path.join(root,mapPath),'utf8'));
   const html=result.artifacts['outputs/research-web-architecture/api-atlas.html'];
@@ -336,7 +336,7 @@ test('reading modules cannot silently deep link to an absent API category', t =>
   map.diagrams[0].level='overview';
   map.reading={levels:[{id:'overview',title:'Overview'},{id:'details',title:'Details'}],modules:[{id:'runtime',group:'runtime',title:'Runtime',category:'absent-category'}]};
   f.write(mapPath,map);
-  const result=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});
+  const result=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});
   assert.notEqual(result.status,0);assert.match(result.stderr,/unknown module API category/);
 });
 
@@ -347,7 +347,7 @@ test('narrow source owners require their own docs without unrelated protocol chu
   map.groups.push({id:'frameworks',sources:['app/research_web/frameworks/'],documents:[owner],diagrams:['03-research-sequence'],tests:['tests/check.py']});
   f.write(mapPath,map);
   f.write(review,'<!-- architecture-review {"group":"frameworks","structure":"unchanged","reason":"Only framework leaf data changes, runtime topology remains unchanged.","diagrams":[]} -->');
-  const built=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
   assert.deepEqual((await check(f,[framework,owner,review])).violations,[]);
   assert.ok((await check(f,[framework,review])).violations.some(x=>x.code==='module_document_not_changed'&&x.path===owner));
   f.write(review,'<!-- architecture-review {"group":"frameworks","structure":"changed","reason":"Framework runtime relationships now require a corresponding graph change.","diagrams":["03-research-sequence"]} -->');
@@ -357,14 +357,14 @@ test('narrow source owners require their own docs without unrelated protocol chu
 test('unchanged structure needs one relevant module document rather than every mapped document', async t => {
   const f=fixture(t),related='docs/related.md',map=f.read(mapPath);
   f.write(related,'# Related module topic');map.groups[0].documents.push(related);f.write(mapPath,map);
-  const built=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
   assert.deepEqual((await check(f,[source,document,review])).violations,[]);
 });
 
 test('unchanged structure still rejects a change with no module document', async t => {
   const f=fixture(t),related='docs/related.md',map=f.read(mapPath);
   f.write(related,'# Related module topic');map.groups[0].documents.push(related);f.write(mapPath,map);
-  const built=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
   const result=await check(f,[source,review]);
   assert.ok(result.violations.some(item=>item.code==='module_document_not_changed'&&item.path===document));
   assert.ok(result.violations.some(item=>item.code==='module_document_not_changed'&&item.path===related));
@@ -373,7 +373,7 @@ test('unchanged structure still rejects a change with no module document', async
 test('changed structure retains all mapped documents and affected graph requirements', async t => {
   const f=fixture(t),related='docs/related.md',map=f.read(mapPath);
   f.write(related,'# Related module topic');map.groups[0].documents.push(related);f.write(mapPath,map);
-  const built=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
   f.write(review,'<!-- architecture-review {"group":"runtime","structure":"changed","reason":"Runtime responsibilities and data relationships changed and require updated documentation.","diagrams":["03-research-sequence"]} -->');
   const result=await check(f,[source,document,review]);
   assert.ok(result.violations.some(item=>item.code==='module_document_not_changed'&&item.path===related));
@@ -393,7 +393,7 @@ test('actual framework route owners retain API/security obligations while collec
   }
   const map=f.read(mapPath);map.groups.push(...groups);f.write(mapPath,map);
   f.write(review,groups.map(g=>`<!-- architecture-review ${JSON.stringify({group:g.id,structure:'unchanged',reason:'Only leaf behavior changes; runtime topology and safety boundaries remain unchanged.',diagrams:[]})} -->`).join('\n'));
-  const built=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const built=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
   const owner='docs/architecture/research-web/08-research-frameworks.md';
   assert.deepEqual((await check(f,[leaf,owner,review])).violations,[]);
   const missing=(await check(f,[route,owner,review])).violations.filter(x=>x.code==='module_document_not_changed').map(x=>x.path);
@@ -530,7 +530,7 @@ test('API Atlas distinguishes unique operations from overlapping source declarat
   map.apis.push({...map.apis[0],source:'app/research_web/compat.py'});
   f.write('app/research_web/compat.py','@router.get("/runtime")\nasync def compatibility_runtime(): pass\n');
   f.write(mapPath,map);
-  const result=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});
+  const result=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   const html=fs.readFileSync(path.join(f.root,'outputs/research-web-architecture/api-atlas.html'),'utf8');
   assert.match(html,/<span><b>1<\/b>唯一接口<\/span>/);
@@ -539,7 +539,7 @@ test('API Atlas distinguishes unique operations from overlapping source declarat
 
 test('generated pages detect API set drift, regenerate deterministically, and check without writes', t => {
   const f=fixture(t);
-  const run=(...args)=>spawnSync(process.execPath,[atlasURL.pathname,f.root,...args],{encoding:'utf8'});
+  const run=(...args)=>spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root,...args],{encoding:'utf8'});
   const artifact='outputs/research-web-architecture/api-atlas.html';
   const initial=fs.readFileSync(path.join(f.root,artifact),'utf8');
   const log=fs.readFileSync(path.join(f.root,'logs/research-api-atlas.jsonl'),'utf8');
@@ -592,7 +592,7 @@ test('reading controls are driven by escaped inventory rather than hardcoded mod
   const f=fixture(t), map=f.read(mapPath);
   map.reading={levels:[{id:'overview',title:'总览'},{id:'details',title:'细节'}],modules:[{id:'runtime',group:'runtime',title:'<img src=x onerror=bad()>',summary:'"<script>bad()</script>',category:'研究会话与 Runtime'}]};
   map.diagrams[0].level='overview';f.write(mapPath,map);
-  assert.equal(spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'}).status,0);
   const index=fs.readFileSync(path.join(f.root,'outputs/research-web-architecture/index.html'),'utf8');
   assert.match(index,/data-reading-search="[^"]*app\/research_web\/main\.py/);
   assert.match(index,/&lt;img src=x/);
@@ -604,7 +604,7 @@ test('reading controls are driven by escaped inventory rather than hardcoded mod
 test('product brand is embedded as its original bounded PNG bytes and rejects aliases', t => {
   const f=fixture(t), asset='app/research_web/ui/assets/brand/brand-mark.png';
   f.write('app/research_web/ui/shell.mjs','// product brand consumer');
-  const run=()=>spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});
+  const run=()=>spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});
   assert.notEqual(run().status,0,'a product shell without its approved asset must fail');
   const bytes=fs.readFileSync(new URL('../../app/research_web/ui/assets/brand/brand-mark.png',import.meta.url));
   fs.mkdirSync(path.dirname(path.join(f.root,asset)),{recursive:true});fs.writeFileSync(path.join(f.root,asset),bytes);
@@ -661,7 +661,7 @@ test('architecture gate detects equal-count stale Atlas entries', async t => {
 test('removing one API from a nonempty inventory detects residual output', t => {
   const f=fixture(t);const map=f.read(mapPath);
   map.apis.push({...map.apis[0],path:'/api/research/obsolete'});f.write(mapPath,map);
-  const run=(...args)=>spawnSync(process.execPath,[atlasURL.pathname,f.root,...args],{encoding:'utf8'});
+  const run=(...args)=>spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root,...args],{encoding:'utf8'});
   assert.equal(run().status,0);map.apis.pop();f.write(mapPath,map);
   assert.notEqual(run('--check').status,0);assert.equal(run().status,0);
   assert.doesNotMatch(fs.readFileSync(path.join(f.root,'outputs/research-web-architecture/api-atlas.html'),'utf8'),/obsolete/);
@@ -670,7 +670,7 @@ test('removing one API from a nonempty inventory detects residual output', t => 
 
 test('API display text is escaped and unsafe methods or source paths are rejected', t => {
   const f=fixture(t);const map=f.read(mapPath);
-  const run=()=>spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});
+  const run=()=>spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});
   map.apis[0].path='/api/research/<img src=x onerror=alert(1)>';f.write(mapPath,map);
   assert.equal(run().status,0);
   const html=fs.readFileSync(path.join(f.root,'outputs/research-web-architecture/api-atlas.html'),'utf8');
@@ -698,7 +698,7 @@ test('generator rejects dangling output and log symlinks without writing outside
     const target=path.join(outside,'not-created');
     const output=path.join(f.root,file);
     fs.unlinkSync(output);fs.symlinkSync(target,output);
-    const result=spawnSync(process.execPath,[atlasURL.pathname,f.root],{encoding:'utf8'});
+    const result=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root],{encoding:'utf8'});
     assert.notEqual(result.status,0,file);
     assert.equal(fs.existsSync(target),false,file);
   }
@@ -723,7 +723,7 @@ test('product overview cannot disappear with the optional legacy fixture reading
 
 test('product documentation cannot lose the layered reading metadata', t => {
   const f=fixture(t);f.write('app/research_web/documentation.py','# production document surface fixture');
-  const result=spawnSync(process.execPath,[atlasURL.pathname,f.root,'--check'],{encoding:'utf8'});
+  const result=spawnSync(process.execPath,[fileURLToPath(atlasURL),f.root,'--check'],{encoding:'utf8'});
   assert.notEqual(result.status,0);assert.match(result.stderr,/product reading metadata is required/);
 });
 
@@ -751,7 +751,7 @@ test('task-scoped architecture receipt replaces the cumulative review record', a
 });
 
 function commitDocumentationBaseline(f) {
-  const built = spawnSync(process.execPath, [atlasURL.pathname, f.root], {encoding: 'utf8'});
+  const built = spawnSync(process.execPath, [fileURLToPath(atlasURL), f.root], {encoding: 'utf8'});
   assert.equal(built.status, 0, built.stderr);
   const git = (...args) => {
     const result = spawnSync('git', args, {cwd: f.root, encoding: 'utf8'});
@@ -874,7 +874,7 @@ for (const value of [null, false, 0, '', [], 'not a map']) {
   test(`invalid top-level map fails closed: ${JSON.stringify(value)}`, async t => {
     const f=fixture(t);f.write(mapPath,JSON.stringify(value));
     assert.ok((await check(f)).violations.some(item=>item.code==='map_schema'));
-    const result=spawnSync(process.execPath,[checkerURL.pathname,'--project',f.root,'--changed-file',source],{encoding:'utf8'});
+    const result=spawnSync(process.execPath,[fileURLToPath(checkerURL),'--project',f.root,'--changed-file',source],{encoding:'utf8'});
     assert.equal(result.status,1);
   });
 }
@@ -999,7 +999,7 @@ test('deleting a mapped top-level research source passes once unmapped from map 
   updated.groups[0].sources = updated.groups[0].sources.filter(item => item !== retired);
   updated.apis = updated.apis.filter(item => item.source !== retired);
   f.write(mapPath, updated);
-  const rebuilt = spawnSync(process.execPath, [atlasURL.pathname, f.root], {encoding: 'utf8'});
+  const rebuilt = spawnSync(process.execPath, [fileURLToPath(atlasURL), f.root], {encoding: 'utf8'});
   assert.equal(rebuilt.status, 0, rebuilt.stderr);
 
   const unreviewed = await check(f, [], base);

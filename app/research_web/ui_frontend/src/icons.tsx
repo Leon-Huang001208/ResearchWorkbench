@@ -4,11 +4,8 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   /* Upgraded primary dock module icons (crisp geometry + subtle duotone fill) */
   navMarket: (
     <>
-      <rect x="4" y="13.5" width="3.5" height="6.5" rx="1.1" fill="currentColor" fillOpacity="0.14" />
-      <rect x="10.25" y="10.5" width="3.5" height="9.5" rx="1.1" fill="currentColor" fillOpacity="0.18" />
-      <rect x="16.5" y="7" width="3.5" height="13" rx="1.1" fill="currentColor" fillOpacity="0.24" />
-      <path d="M4.5 9.5 10 6l3.5 1.8L19.5 3.8" />
-      <path d="M16.5 3.8h3v3" />
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M5 5l2 3 3.5 1.5L12 13h2l1-5h6M2 11h4l1.5 5 3 1.5v4.3M15 21.5l-1-3.5 2.5-3h5"/>
     </>
   ),
   navAssets: (
@@ -46,6 +43,13 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M14 3.5H7.25A2.25 2.25 0 0 0 5 5.75v12.5a2.25 2.25 0 0 0 2.25 2.25h9.5A2.25 2.25 0 0 0 19 18.25V8.5L14 3.5Z" fill="currentColor" fillOpacity="0.11" />
       <path d="M14 3.5V8.5h5" />
       <path d="M8.5 12.25h7M8.5 15.75h4.75" />
+    </>
+  ),
+  navTopics: (
+    <>
+      <polygon points="12 3.5 20.5 8 12 12.5 3.5 8 12 3.5" fill="currentColor" fillOpacity="0.16" />
+      <path d="m3.5 12 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16 8.5 4.5 8.5-4.5" />
     </>
   ),
   navCapability: (
@@ -236,6 +240,19 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M9 4v16" />
     </>
   ),
+  panelSummary: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d="M7 8h10M7 12h10M7 16h10" />
+    </>
+  ),
+  panelRight: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d="M15 3v18" />
+    </>
+  ),
+  panelExpand: <path d="M15 3h6v6M9 21H3v-6M21 3l-8 8M3 21l8-8" />,
   panel: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -435,6 +452,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
     </>
   ),
+  listFilter: <path d="M3 6h18M7 12h10M10 18h4" />,
   filter: <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />,
   arrowUpDown: <path d="M8 4v16m0-16-3.5 3.5M8 4l3.5 3.5M16 20V4m0 16-3.5-3.5M16 20l3.5-3.5" />,
   maximize: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
