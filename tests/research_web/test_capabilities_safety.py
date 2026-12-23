@@ -305,3 +305,40 @@ def test_workflow_rechecks_linked_dependencies(api, monkeypatch):
     installed = "1.5"
     catalog.transition(flow, "enable")
     assert catalog.selection(flow) == before
+
+
+def test_workflow_native_projection_tracks_bound_version(api, monkeypatch):
+    client, _, service = api
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    catalog = service.capabilities
+    cid = create(client)["id"]
+    catalog.publish(cid)
+    value = candidate(name="原生组合", slug="native-combo")
+    step = {"title": "研究", "instruction": "调用技能", "skill_id": cid}
+    value.update(kind="workflow", instructions="", steps=[step, step])
+    flow = create(client, value)["id"]
+    catalog.publish(flow)
+    original = catalog.selection(flow)
+    native = catalog.native_root / original["bindings"][0]["native_name"] / "SKILL.md"
+    saved = native.with_suffix(".saved")
+    root = "/api/research/capabilities"
+    native.rename(saved)
+    for state in ("missing", "changed"):
+        if state == "changed":
+            native.write_text("different version", encoding="utf-8")
+        with pytest.raises(CapabilityError) as error:
+            catalog.selection(flow)
+        assert error.value.code == "native_package_unavailable"
+        listed = {row["id"]: row["readiness"] for row in client.get(root).json()["items"]}
+        for key in (cid, flow):
+            scope = client.get(f"{root}/{key}").json()["readiness"]
+            assert scope == listed[key]
+            assert scope["admitted"] is False
+            assert scope["missing"] == [{"code": "native_package_unavailable"}]
+        external = client.get(f"{root}/{cid}?external=true").json()["readiness"]
+        assert external["admitted"] is False
+    saved.replace(native)
+    assert catalog.selection(flow) == original
+    assert client.get(f"{root}/{flow}").json()["readiness"]["admitted"] is True
+    monkeypatch.delitem(catalog.row(cid)["versions"]["1"], "compiled_sha256")
+    assert catalog.data_readiness(flow, {})["missing"] == [{"code": "native_package_unavailable"}]
