@@ -344,7 +344,9 @@ class CurrentResearch:
             meta = await client.document(row["document_id"])
             if meta["kb_id"] != row["kb_id"]:
                 fail("knowledge_library_access_revoked", 403)
-            if meta.get("parse_status") != "completed" or meta.get("enable_status") != "enabled":
+            if meta.get("enable_status") != "enabled":
+                fail("knowledge_document_not_ready", 409)
+            if meta.get("parse_status") != "completed":
                 return "changed"
             raw = await client.original(row["document_id"])
             chunks = await client.chunks(row["document_id"])
@@ -523,10 +525,10 @@ class CurrentResearch:
             raise
         if meta["kb_id"] != row["kb_id"]:
             fail("knowledge_library_access_revoked", 403)
-        if (
-            meta.get("parse_status") != "completed"
-            or meta.get("enable_status") != "enabled"
-            or (meta.get("file_hash") and meta["file_hash"] != hashlib.md5(raw).hexdigest())
+        if meta.get("enable_status") != "enabled":
+            fail("knowledge_document_not_ready", 409)
+        if meta.get("parse_status") != "completed" or (
+            meta.get("file_hash") and meta["file_hash"] != hashlib.md5(raw).hexdigest()
         ):
             return "changed"
         return (
@@ -566,8 +568,17 @@ class CurrentResearch:
             approved = {
                 row["document_id"]: row for row in self._scope(grant[0], binding)["documents"]
             }
-        elif not self.sync.matches_binding(binding):
-            return []
+        else:
+            if not self.sync.matches_binding(binding):
+                return []
+            state = self.sync.status()
+            if not state.get("enabled") or not state.get("knowledge_base_id"):
+                return []
+            published = {
+                (doc["document_id"], doc["path"], doc["version"], doc["sha256"])
+                for doc in self.sync.current_documents()
+                if doc["kb_id"] == state["knowledge_base_id"]
+            }
         result = deque(maxlen=100)
         for row in self.store.records("receipts"):
             if row.get("session_id") != sid or any(
@@ -587,14 +598,20 @@ class CurrentResearch:
                     or not source
                 ):
                     continue
-            elif row.get("purpose") == "approved_research_scope":
+            elif (
+                row.get("purpose") == "approved_research_scope"
+                or row.get("kb_id") != state["knowledge_base_id"]
+                or (row["document_id"], row["path"], row["document_version"], row["sha256"])
+                not in published
+            ):
                 continue
             result.append(
                 {
                     "id": "knowledge:" + row["id"],
                     "source_id": "knowledge:" + row["id"],
-                    "title": row["title"],
-                    "content": row["chunk"]["content"],
+                    # Offline discovery cannot verify a current remote document grant.
+                    "title": row["title"] if formal else "知识库引用",
+                    **({"content": row["chunk"]["content"]} if formal else {}),
                     "sha256": row["sha256"],
                     "digest_scope": "full_file",
                     "historical_eligible": False,
