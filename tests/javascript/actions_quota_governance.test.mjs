@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {CENTER_DOCUMENT_NAMES} from '../../scripts/build_documentation_center.mjs';
 import test from 'node:test';
 
@@ -283,8 +284,8 @@ test('tiered CI scope routes docs, js_only, scoped, and high-risk full changes a
     fs.mkdirSync(path.join(repo, 'scripts'), {recursive: true});
     fs.copyFileSync(new URL('../../scripts/ci_scope.py', import.meta.url), path.join(repo, 'scripts/ci_scope.py'));
     fs.copyFileSync(new URL('../../scripts/select_ci_pytest_shard.py', import.meta.url), path.join(repo, 'scripts/select_ci_pytest_shard.py'));
-    fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(repo, 'tests'));
-    fs.symlinkSync(new URL('../../app', import.meta.url).pathname, path.join(repo, 'app'));
+    fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(repo, 'tests'));
+    fs.symlinkSync(fileURLToPath(new URL('../../app', import.meta.url)), path.join(repo, 'app'));
     const output = path.join(repo, 'github_output.txt');
     const runner = [
       'import json, os, subprocess',
@@ -389,7 +390,7 @@ test('scoped Python and JavaScript runs execute selected tests once via ci_scope
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.copyFileSync(new URL('../../scripts/ci_scope.py', import.meta.url), path.join(root, 'scripts/ci_scope.py'));
   fs.copyFileSync(new URL('../../scripts/select_ci_pytest_shard.py', import.meta.url), path.join(root, 'scripts/select_ci_pytest_shard.py'));
-  fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(root, 'tests'));
+  fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(root, 'tests'));
   const calls = path.join(root, 'calls.jsonl');
   for (const [file, kind] of [['.venv/bin/python', 'python'], ['bin/git', 'git'], ['bin/node', 'node']]) {
     fs.writeFileSync(path.join(root, file), `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(process.env.CI_SCOPE_RECORD,JSON.stringify({kind:${JSON.stringify(kind)},args:process.argv.slice(2),plugins:process.env.PYTEST_PLUGINS??null,bytecode:process.env.PYTHONDONTWRITEBYTECODE??null})+'\\n');\n`, {mode: 0o700});
@@ -831,7 +832,7 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const name of ['scripts/ci_scope.py', 'scripts/select_ci_pytest_shard.py', 'scripts/ci_pytest_weights.json']) {
     fs.copyFileSync(new URL(`../../${name}`, import.meta.url), path.join(root, name));
   }
-  fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(root, 'tests'));
+  fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(root, 'tests'));
   fs.symlinkSync(
     spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable)'], {encoding: 'utf8'}).stdout.trim(),
     path.join(root, 'bin/python'),
@@ -891,7 +892,8 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const nativeFile of ['test_execution_cancel_native.py', 'test_owned_news_native_sdk.py']) {
     assert.ok(workflows.bootstrap.includes(`tests/research_web/${nativeFile}`), `${nativeFile} must execute on macOS`);
   }
-  assert.equal(moduleOwner.size, 328);
+  assert.equal(moduleOwner.size, 330);
+  assert.ok(moduleOwner.has('tests/research_web/test_fingpt_terminal.py'));
   assert.ok(moduleOwner.has('tests/research_web/test_shell_assets.py'));
   assert.ok(moduleOwner.get('tests/research_web/test_api.py').size >= 2);
   const unknown = spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['scripts/select_ci_pytest_shard.py', '--lane', 'unknown'], {cwd: root, encoding: 'utf8'});

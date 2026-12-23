@@ -56,11 +56,11 @@
 #app .app-shell #main .settings-layout { grid-template-columns: minmax(0, 1fr); }
 #app .app-shell #main .settings-page { min-width: 0; }
 #app .app-shell .page-content { min-width: 0; }
-@media (min-width: 1051px) and (max-width: 1250px) {
+@media (width > 65.625rem) and (max-width: 1250px) {
   #app .app-shell { --secondary-width: 194px; }
   #app .app-shell.claw-shell { --secondary-width: 260px; }
 }
-@media (max-width: 1050px) {
+@media (max-width: 65.625rem) {
   #app .app-shell, #app .app-shell.claw-shell { --primary-width: 68px; }
   #app .app-shell, #app .app-shell.wide-page, #app .app-shell.has-secondary, #app .app-shell.has-secondary.wide-page,
   #app .app-shell.context-open, #app .app-shell.has-secondary.context-open, #app .app-shell.sidebar-collapsed,

@@ -46,23 +46,20 @@ async def run_worker(request, callbacks, event):
     async def exchange():
         await send({"type": "start", **request})
         last_id = 0
-        pending = None
+        pending: set[asyncio.Task] = set()
+        limit = 12 if request.get("terminal") is True else 1
+        reader = None
         try:
             while True:
                 reader = asyncio.create_task(process.stdout.readline())
-                try:
-                    if pending is not None:
-                        ready, _ = await asyncio.wait(
-                            {reader, pending}, return_when=asyncio.FIRST_COMPLETED
-                        )
-                        if pending in ready:
-                            await pending
-                            pending = None
-                    raw = await reader
-                finally:
-                    if not reader.done():
-                        reader.cancel()
-                        await asyncio.gather(reader, return_exceptions=True)
+                while not reader.done():
+                    done, _ = await asyncio.wait(
+                        {reader, *pending}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done & pending:
+                        pending.remove(task)
+                        await task
+                raw = reader.result()
                 if not raw:
                     break
                 if len(raw) > FRAME_LIMIT + 1:
@@ -72,10 +69,12 @@ async def run_worker(request, callbacks, event):
                 if kind == "event":
                     await event(frame["event"], frame["data"])
                 elif kind == "call":
-                    if pending is not None:
-                        if not pending.done():
-                            raise ValueError("qa_worker_overlapping_callbacks")
-                        await pending
+                    for task in list(pending):
+                        if task.done():
+                            pending.remove(task)
+                            await task
+                    if len(pending) >= limit:
+                        raise ValueError("qa_worker_overlapping_callbacks")
                     identifier, method = frame["id"], frame["method"]
                     if (
                         type(identifier) is not int
@@ -84,10 +83,9 @@ async def run_worker(request, callbacks, event):
                     ):
                         raise ValueError("qa_worker_callback_invalid")
                     last_id = identifier
-                    pending = asyncio.create_task(dispatch(identifier, method, frame["params"]))
+                    pending.add(asyncio.create_task(dispatch(identifier, method, frame["params"])))
                 elif kind == "done":
-                    if pending is not None:
-                        await pending
+                    await asyncio.gather(*pending)
                     process.stdin.close()
                     if await process.wait() == 0:
                         return
@@ -97,9 +95,11 @@ async def run_worker(request, callbacks, event):
                 else:
                     raise ValueError("qa_worker_frame_invalid")
         finally:
-            if pending is not None:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
+            if reader is not None:
+                pending.add(reader)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         raise RuntimeFailure("问答执行器未确认完成", "qa_worker_failed")
 
     try:

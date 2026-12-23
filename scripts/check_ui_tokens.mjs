@@ -12,9 +12,10 @@
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const UI = new URL('../app/research_web/ui/', import.meta.url).pathname;
-const BASELINE = new URL('../app/research_web/ui/.token-debt.json', import.meta.url).pathname;
+const UI = fileURLToPath(new URL('../app/research_web/ui/', import.meta.url));
+const BASELINE = join(UI, '.token-debt.json');
 
 // Structural values that have no design meaning in the scale.
 const ALLOWED_PX = new Set(['0px', '1px', '2px', '3px']);

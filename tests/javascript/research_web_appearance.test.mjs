@@ -273,3 +273,19 @@ test('frosted-glass desktop and mobile chrome preserves opaque research canvas a
   assert.match(tokensCss, /--glass-overlay:/);
   assert.match(tokensCss, /:root\[data-glass='solid'\][^}]*--glass-filter: none;/s);
 });
+
+
+test('navigation and research drawer follow the shell font-relative breakpoint', async () => {
+  const app = await readFile(new URL('app.mjs', ui), 'utf8');
+  const query = '(max-width: 65.625rem)';
+  assert.ok(app.includes(`matchMedia('${query}')`));
+  for (const name of ['styles.css', 'appearance.css', 'conversation-navigation.css', 'module-navigation.css']) {
+    const css = await readFile(new URL(name, ui), 'utf8');
+    assert.ok(css.includes(`@media ${query}`), name);
+    for (const [, condition, rules] of css.matchAll(/@media\s*([^{}]+)\{([^@]*)/g)) {
+      if (/\.(?:context-panel|app-shell|mobile-backdrop|navigation-column)\b/.test(rules.split('\n}')[0])) {
+        assert.doesNotMatch(condition, /105[01]px/, name);
+      }
+    }
+  }
+});

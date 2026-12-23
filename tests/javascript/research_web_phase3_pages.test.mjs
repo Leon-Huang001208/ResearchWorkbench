@@ -1114,7 +1114,9 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
     await flush();
     assert.ok(container.querySelector('[data-rwb-react-reports="true"]'));
     assert.ok(container.querySelector('[data-report-workspace]'));
-    assert.ok(container.querySelector('[data-report-directory-filter]'));
+    const reportNav = container.querySelector('[data-report-nav-shell]');
+    assert.ok(reportNav);
+    assert.ok(reportNav.querySelector('input[aria-label="搜索报告和期次"]'));
     assert.equal(container.querySelector('#main').querySelectorAll('script').length, 0);
 
     // 4. OperationsWorkspace (research-bots, claw-views WITHOUT data-rwb-react-fingpt, operations)
