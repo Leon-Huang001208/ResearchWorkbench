@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## 成果交付中心
+
+`app/research_web/delivery_center.py` 提供任务查询与来源复核，界面见 `ui_frontend/src/DeliveryCenter.tsx`。四路全量覆盖 `tests/research_web/test_delivery_center.py`，分片清单见 `scripts/select_ci_pytest_shard.py`。详见[成果交付中心](delivery-center.md)。
+
 ## FinGPT 新版问答
 
 页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
