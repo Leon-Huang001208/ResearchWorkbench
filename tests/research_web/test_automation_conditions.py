@@ -194,3 +194,85 @@ async def test_deadline_and_scope_checked_before_admission(host):
         await host.submit(evaluate=query)
     query.assert_not_called()
     assert not host.app.list_runs()["items"]
+
+
+@pytest.mark.asyncio
+async def test_two_warehouses_recheck_before_revision(host):
+    from dataclasses import replace
+
+    from app.research_web.automation.readiness import check_readiness
+    from app.research_web.datahub.readiness import ReadinessReader, query_readiness
+    from tests.research_web.test_datahub_warehouse import ReadinessTests
+
+    left, right = ReadinessTests(), ReadinessTests()
+    left.setUp()
+    right.setUp()
+    right.scope = replace(right.scope, source="second", config_digest="c" * 64)
+    left.commit(*left.facts)
+    right.commit(right.facts[0])
+    cutoff = left.t + 2 * left.minute
+    limit = cutoff + timedelta(minutes=5)
+    host.app.now = lambda: cutoff
+
+    def evaluate(at):
+        return {
+            w.scope.source: check_readiness(
+                actor="alice",
+                scope=w.scope,
+                source_id=w.scope.source,
+                dataset=w.dataset,
+                target_period=w.period,
+                as_of=at,
+                deadline=limit,
+                reader=ReadinessReader(w.service, w.lookup),
+                query_readiness=query_readiness,
+            )
+            for w in (left, right)
+        }
+
+    def submit():
+        return admit_when_ready(
+            host.app,
+            host.plan,
+            expected_version=host.version,
+            scheduled_for=cutoff,
+            deadline=limit,
+            required=(left.scope.source, right.scope.source),
+            evaluate=evaluate,
+        )
+
+    assert (await submit()).reason == "incomplete_period"
+    right.commit(right.facts[1])
+    right.changes = {"validated_at": cutoff + right.minute}
+    assert (await submit()).reason == "awaiting_validation"
+    right.changes = {}
+    right.lookup.side_effect = MarketStoreCancelled(OperationOutcome(False, True))
+    with pytest.raises(MarketStoreCancelled):
+        await submit()
+    assert not host.app.list_runs()["items"]
+    right.lookup.side_effect = right.receipt
+    host.gate.clear()
+    first = await submit()
+    try:
+        assert first.status == "submitted"
+        await asyncio.wait_for(host.started.wait(), 2)
+        assert (await submit()).run_id == first.run_id
+        right.commit(
+            replace(right.facts[0], source_version="v2", value_json="2", ingested_at=cutoff)
+        )
+        assert (await submit()).reason == "run_active"
+    finally:
+        host.gate.set()
+        await host.app.wait_for_idle()
+    right.allowed = False
+    assert (await submit()).reason == "access_denied"
+    assert len(host.app.list_runs()["items"]) == 1
+    right.allowed = True
+    a, b = await asyncio.gather(submit(), submit())
+    await host.app.wait_for_idle()
+    assert {a.status, b.status} == {"submitted", "existing"}
+    assert a.run_id == b.run_id != first.run_id
+    host.app = host.service()
+    host.app.now = lambda: cutoff
+    assert (await submit()).run_id == a.run_id
+    assert host.calls == [first.run_id, a.run_id]
