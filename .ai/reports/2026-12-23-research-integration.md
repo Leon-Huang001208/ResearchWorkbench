@@ -4,7 +4,7 @@
 
 <!-- architecture-review {"group": "research-api", "structure": "unchanged", "reason": "指标目录与试算沿用既有分析路由和请求内计算，不新增存储或数据授权。", "diagrams": []} -->
 <!-- architecture-review {"group": "strategy-validation", "structure": "unchanged", "reason": "正式实验按账号保存并重放，复用策略服务与研究存储，未增加新的服务或交易通道。", "diagrams": []} -->
-<!-- architecture-review {"group": "private-multiuser", "structure": "unchanged", "reason": "现有网关注入只读账号观测，复核当前主管理员，未新建探测服务和对外通道。", "diagrams": []} -->
+<!-- architecture-review {"group": "private-multiuser", "structure": "unchanged", "reason": "主管理员观测只读。报告授权复用主租户和网关间既有回环、实例密钥与观察池执行存储，新增内部回调，不增加进程或外部入口。", "diagrams": []} -->
 <!-- architecture-review {"group": "report-workflows", "structure": "unchanged", "reason": "报告交接通过既有报告工作流目录建立草稿，沿用原有审核和交付边界。", "diagrams": []} -->
 
 ## 报告交接安全回归
@@ -31,4 +31,11 @@ macOS 本地通过 `scripts/test_artifact_retention.py run --mode wip` 逐批执
 
 ### 运行边界
 
-主租户仅允许受信密钥及主管理员会话下的四个交接操作。`editor_url` 依赖的期次列表、打开及文档读取在该租户实测均为 403，不能宣称该入口可打开编辑器。无密钥的附着实例继续拒绝交接。实验正例使用测试注入的观察池执行核验器，缺少权威执行核验时拒绝正式交接。以上未连接常驻实例、未执行全量 L4 或跨平台验证。
+主租户仅允许受信密钥及主管理员会话下的四个交接操作。`editor_url` 依赖的期次列表、打开及文档读取在该租户实测均为 403，不能宣称该入口可打开编辑器。无密钥的附着实例继续拒绝交接。sec01–15 的实验正例使用测试注入的观察池执行核验器，缺少权威执行核验时拒绝正式交接。以上未连接常驻实例、未执行全量 L4 或跨平台验证。
+
+
+### 主租户在线复验
+
+研究批合入 `ca8271b78` 后，候选 `6121664cb` 本机七项检查和 267 个唯一 pytest 用例通过。重启中断了第 11 批的成功回收，按原封存证据执行 `retire` 后续跑，40 批均已回收。该结果仅属于接入在线复验前的候选。
+
+在该基线的离线合成副本中，首版桥接对异步正文期间的降权、强制改密、主账号变更、实例密钥轮换和结束票据时的主账号变更均回显测试标记，两种操作头被单独替换时也返回 200，注入非 HTTP 异常后 9 次登记只结束 8 次。第二版进程内 ASGI 回归中上述七种拒绝均为 403，正常对照为 200，9 次登记均结束。正文、断连任务收尾、关闭上游及结束票据四处取消测试均通过。受管候选另行按最终提交验证，未切换常驻服务或开发预览。

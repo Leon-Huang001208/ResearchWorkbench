@@ -250,7 +250,13 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
     """Resolve authenticated caller identity from server-owned context only."""
     if os.environ.get("RWB_TENANT_MODE") == "1":
         actor = getattr(request.state, "report_primary_actor", None)
-        verified = bool(actor and actor == os.environ.get("RWB_TENANT_USER"))
+        authorize = getattr(request.state, "report_authorize", None)
+        verified = bool(
+            actor
+            and actor == os.environ.get("RWB_TENANT_USER")
+            and callable(authorize)
+            and authorize() is True
+        )
         return PrincipalContext(
             principal_id=actor or "__unidentified_tenant__",
             is_admin=verified,
@@ -375,6 +381,19 @@ class _RequestSource:
 
 
 def _pool_snapshot_checker_from_request(request: Request) -> PoolSnapshotChecker | None:
+    if os.environ.get("RWB_TENANT_MODE") == "1":
+        authorize = getattr(request.state, "report_authorize", None)
+
+        def verify(*, principal, snapshot):
+            return (
+                principal.is_primary
+                and principal.is_admin
+                and principal.principal_id == getattr(request.state, "report_primary_actor", None)
+                and callable(authorize)
+                and authorize(snapshot=snapshot) is True
+            )
+
+        return verify
     checker = getattr(request.app.state, "report_pool_snapshot_checker", None)
     return checker if callable(checker) else None
 

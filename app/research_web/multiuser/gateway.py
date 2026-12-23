@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
-from .. import shell_assets, valuation
+from .. import report_handoff_bridge, shell_assets, valuation
 from ..ai_news_routes import router as ai_news_router
 from ..ai_news_service import create_ai_news_service
 from ..aihot_routes import router as aihot_router
@@ -50,7 +50,7 @@ from ..shared_reports import SharedReportsError, SharedReportsStore
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
 from ..system_observation import gateway_snapshot_reader
-from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER, REPORT_ACTOR_HEADER, report_handoff_route
+from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER, report_handoff_route
 from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
 from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
 from .data_bridge import (
@@ -714,6 +714,14 @@ def create_gateway(
     app.include_router(plugin_router)
     configure_watchlist_runs(app, accounts, watchlists_store)
     app.include_router(watchlist_runs_router)
+    check_handoff, forward_handoff = report_handoff_bridge.handlers(
+        accounts, pool, app.state.watchlist_runs
+    )
+
+    @app.post("/api/server/internal/report-handoff/check", include_in_schema=False)
+    async def check_report_handoff(request: Request):
+        return await check_handoff(request)
+
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
@@ -877,8 +885,12 @@ def create_gateway(
             "/api/server/data-bridge/install.sh",
             "/api/server/data-bridge/install.ps1",
         } and request.headers.get("authorization", "").lower().startswith("bearer ")
+        internal_handoff = (
+            request.method == "POST" and request.url.path == report_handoff_bridge.CHECK_PATH
+        )
         machine = (
-            (facade is not None and request.url.path in MACHINE_PATHS)
+            internal_handoff
+            or (facade is not None and request.url.path in MACHINE_PATHS)
             or (fingpt is not None and request.url.path in FINGPT_MACHINE)
             or request.url.path in DATA_BRIDGE_MACHINE_PATHS
             or bearer_bridge_read
@@ -936,7 +948,7 @@ def create_gateway(
         try:
             if machine:
                 request.state.user = None
-                if request.url.path in DATA_BRIDGE_MACHINE_PATHS:
+                if internal_handoff or request.url.path in DATA_BRIDGE_MACHINE_PATHS:
                     response = await call_next(request)
                     response.headers["Cache-Control"] = "no-store"
                     response.headers["X-Accel-Buffering"] = "no"
@@ -3253,14 +3265,11 @@ def create_gateway(
                 current.role != "admin" or current.id != getattr(pool, "primary_user_id", None)
             ):
                 return error("primary_administrator_required", 403)
-            if report_handoff_route(request.method, request.url.path):
-                if (
-                    not report_admin
-                    or not backend.key
-                    or not getattr(backend, "service_only", False)
-                ):
-                    return error("primary_administrator_required", 403)
-                headers[REPORT_ACTOR_HEADER] = current.id
+            handoff = report_handoff_route(request.method, request.url.path)
+            if handoff and (
+                not report_admin or not backend.key or not getattr(backend, "service_only", False)
+            ):
+                return error("primary_administrator_required", 403)
             query = httpx.QueryParams(request.url.query).remove("rwb_user")
             target = httpx.URL(backend.url + "/" + path).copy_with(query=str(query).encode())
             outbound = client.build_request(
@@ -3269,6 +3278,26 @@ def create_gateway(
             # httpx's shared cookie jar may have learned a backend Set-Cookie.
             # Backend authentication is exclusively the per-instance header.
             outbound.headers.pop("cookie", None)
+            if handoff:
+                if any(
+                    len(request.headers.getlist(h)) > 1 for h in report_handoff_bridge.BOUND_HEADERS
+                ):
+                    return error("duplicate_handoff_header", 400)
+                try:
+                    rendered = await forward_handoff(
+                        client, outbound, request, current.id, token, backend, RESPONSE_HEADERS
+                    )
+                except RuntimeErrorSafe as exc:
+                    return error(exc.code, exc.status)
+                except httpx.HTTPError as exc:
+                    log.warning("multiuser_proxy_failed", error_type=type(exc).__name__)
+                    return error("runtime_unavailable", 503)
+                finally:
+                    if request.method == "POST":
+                        quota_tracker.invalidate(user.id)
+                if 300 <= rendered.status_code < 400:
+                    return error("runtime_redirect_denied", 502)
+                return rendered
             ticket = None
             if request.method not in {"GET", "HEAD"} and hasattr(pool, "request_started"):
                 try:

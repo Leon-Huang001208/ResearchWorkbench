@@ -15572,6 +15572,44 @@ Functions:
   - Bind native charts and data tables to owned, verified run-copy values.
 
 
+## `app/research_web/report_handoff_bridge.py`
+
+Module docstring:
+> Live authorization for the four primary-tenant report handoff operations only.
+
+Imports:
+- `__future__`
+- `anyio`
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `hashlib`
+- `hmac`
+- `http.client`
+- `httpx`
+- `json`
+- `multiuser.accounts`
+- `re`
+- `secrets`
+- `shared_watchlists`
+- `starlette.responses`
+- `tenant_policy`
+- `threading`
+- `time`
+- `urllib.parse`
+
+Functions:
+- `_binding`
+- `_finish`
+- `_matches`
+- `handlers`
+  - Keep only callbacks in this gateway instance. Each callback closes over one session.
+- `_post`
+- `attach`
+  - Claim an opaque request once. All subsequent checks use this tenant request's nonce.
+
+
 ## `app/research_web/report_render_script.py`
 
 Module docstring:

@@ -1138,7 +1138,8 @@
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
         "app/research_web/fingpt_retirement.py",
-        "app/research_web/system_observation.py"
+        "app/research_web/system_observation.py",
+        "app/research_web/report_handoff_bridge.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -8682,6 +8683,13 @@
       "source": "app/research_web/report_workflow_routes.py",
       "declaredPath": "/report-runs/{run_id}/handoff",
       "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/internal/report-handoff/check",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/internal/report-handoff/check",
+      "prefix": ""
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

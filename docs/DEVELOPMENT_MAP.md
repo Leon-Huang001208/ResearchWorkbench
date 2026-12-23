@@ -2,7 +2,7 @@
 
 ## 正式实验、报告交接与账号观测
 
-在 `app/research_web/` 下沿 `analytics_scores.py` → `analytics_catalog.py` 查评分约束，沿 `report_workflows/draft_handoff.py` → `strategy_experiments.py` 查冻结样本与实验回放。`multiuser/gateway.py` 从 `system_observation.py` 注入快照读取器。见[报告交接](research-web-report-handoff.md)和[系统观测](research-web-system-observation.md)。
+在 `app/research_web/` 下沿 `analytics_scores.py` → `analytics_catalog.py` 查评分约束，沿 `report_workflows/draft_handoff.py` → `strategy_experiments.py` 查冻结样本与实验回放。交接权限沿 `tenant_policy.py` → `report_handoff_bridge.py` → `multiuser/watchlist_runs.py` 检查请求绑定、账号与执行快照。`multiuser/gateway.py` 从 `system_observation.py` 注入快照读取器。见[报告交接](research-web-report-handoff.md)和[系统观测](research-web-system-observation.md)。
 
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 

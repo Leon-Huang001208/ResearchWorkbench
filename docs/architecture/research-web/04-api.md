@@ -2,7 +2,7 @@
 
 `GET /api/research/analytics/metrics` 按 category、subject、scenario 交集筛选。评分试算对目录内指标核实版本和单位。`/api/research/strategy-experiments` 提供草稿、正式实验、重放、修订、核验和对比。`/api/research/report-runs/handoffs` 在可信身份下接收实验预览与幂等草稿。详见[来源核验](../../research-web-report-handoff.md)。
 
-实验交接要求独立的观察池执行 ID 及服务端权威核验。缺少核验返回 403，另存新稿也必须提交稳定请求键。
+主租户经内部 `POST /api/server/internal/report-handoff/check` 认领单次请求并复核原会话，仅允许携带当前实例密钥的本机回环请求。实验交接要求独立的观察池执行 ID 及服务端权威核验。缺少核验返回 403，另存新稿也必须提交稳定请求键。
 
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 

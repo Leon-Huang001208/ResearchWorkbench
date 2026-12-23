@@ -55,9 +55,6 @@ _BLOCKED = (
 )
 
 
-REPORT_ACTOR_HEADER = "X-RWB-Verified-Report-Actor"
-
-
 def report_handoff_route(method: str, path: str) -> bool:
     prefix = "/api/research/report-runs/"
     return (method, path) in {
@@ -204,12 +201,14 @@ async def check_request(request) -> JSONResponse | None:
     except (OSError, ValueError, UnicodeError, TypeError):
         return _denied("tenant_backend_auth_denied")
     if report_handoff_route(request.method, path):
+        from .report_handoff_bridge import attach
+
         actor = os.environ.get("RWB_TENANT_USER", "").strip()
         if (
             actor
             and os.environ.get("RWB_TENANT_PRIMARY") == "1"
             and os.environ.get("RWB_TENANT_SERVICE_ONLY") == "1"
-            and request.headers.getlist(REPORT_ACTOR_HEADER) == [actor]
+            and await attach(request, actor)
         ):
             request.state.report_primary_actor = actor
             return None
