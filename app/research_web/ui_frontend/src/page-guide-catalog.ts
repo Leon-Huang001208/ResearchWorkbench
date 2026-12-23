@@ -41,14 +41,6 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '在新建研究的设置里可以选用 DSH。已创建的会话继续使用原有引擎。',
     ],
   },
-  'fingpt-history': {
-    id: 'fingpt-history',
-    module: 'FinGPT',
-    title: '历史研究',
-    tagline: '从历史记录打开已有会话，查看已保存的研究过程。',
-    modules: [{ name: '历史与回收站', summary: '搜索研究标题，切换到已删除记录可以恢复会话。' }],
-    steps: ['选择研究标题回到对应会话。', '从回收站恢复时会保留原有引擎和资料范围。'],
-  },
   'market-dashboard': {
     id: 'market-dashboard',
     module: '市场',
@@ -657,7 +649,6 @@ export function resolvePageGuide(
   const asset = (params.get('asset') || '').trim();
 
   if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
-  if (path === 'history' && params.get('mode') === 'fingpt') return PAGE_GUIDE_CATALOG['fingpt-history'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
     if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];

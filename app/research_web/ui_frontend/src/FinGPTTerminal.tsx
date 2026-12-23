@@ -120,7 +120,7 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
   return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused}>
     <span className="fg-source-id" aria-label={'S'+n}>{n}</span>
     <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
-      <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}<ShellIcon name="externalLink"/></a> : item.title || item.id}</strong>
+      <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}</a> : item.title || item.id}</strong>
 
       {detail ? <details className="fg-source-detail">
         <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
@@ -130,7 +130,7 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
       </details> : <small className="fg-ref-meta">{[item.channel,label,item.asof].filter(v=>v && v!==item.title).join(' · ')}</small>}
       {item.excerpt && <p>{item.excerpt}</p>}
       {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
-        <ShellIcon name="database"/></Button>}
+        {expanded?'收起':'查看'}</Button>}
       {error && <small role="alert">{error}</small>}
       {expanded && rows && <div className="fg-source-rows"><small>{item.row_offset===undefined?'快照前 '+rows.length+' 条':'原始快照第 '+(item.row_offset+1)+' 条'}</small>
         <pre>{JSON.stringify(rows,null,2)}</pre></div>}
@@ -274,12 +274,12 @@ function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];o
   const filename=name.replace(/[\\/:*?"<>|\r\n]/g,'_').slice(0,72).replace(/\.md$/i,'')+'.md';
   return <div className="fg-note">
     <Button size="sm" variant="ghost" className="fg-note-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
-      <ShellIcon name="document"/>{name}
+      {name}
     </Button>
     {expanded && <div className="fg-note-body">
       <Markdown text={body} sources={refs} open={open}/>
       <Button size="sm" onClick={()=>download(new Blob([body],{type:'text/markdown;charset=utf-8'}),filename)}>
-        <ShellIcon name="download"/>下载
+        下载
       </Button>
     </div>}
   </div>;
@@ -340,7 +340,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [loading,setLoading]=useState(false);
   const [local,setLocal]=useState(false);
   const [search,setSearch]=useState('');
-  const [side,setSide]=useState(false);
+  const localDrawer=useState(false);
+  const [side,setSide]=p.historyDrawer ?? localDrawer;
   const [historyQuery,setHistoryQuery]=useState('');
   const [historyFilter,setHistoryFilter]=useState('all');
   const [activeCollapsed,setActiveCollapsed]=useState(false);
@@ -379,6 +380,28 @@ export function FinGPTTerminal(p:FormProps) {
   const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
   const fileItems=record?[]:t.files;
   const latest=t.messages.filter(m=>m.role==='user').at(-1);
+  const pendingQuestion=running && (!latest || (pending && latest.text!==pending));
+  const questions=record?[]:t.messages.filter(m=>m.role==='user' && !m.intermediate && m.text).map(m=>m.text);
+  if(pendingQuestion)questions.push(currentQuestion);
+  const [activeQuestion,setActiveQuestion]=useState(0);
+  function trackQuestion(el:HTMLDivElement){
+    if(questions.length<2)return;
+    const nodes=el.querySelectorAll<HTMLElement>('.fg-user');
+    let index=nodes.length-1;
+    if(el.scrollTop+el.clientHeight<el.scrollHeight-1){
+      const threshold=el.scrollTop+el.clientHeight*0.15;
+      while(index>0 && nodes[index].offsetTop>threshold)index--;
+    }
+    setActiveQuestion(Math.max(0,index));
+  }
+  function jumpQuestion(index:number){
+    const el=feed.current;
+    const target=el?.querySelectorAll<HTMLElement>('.fg-user')[index];
+    if(!el || !target)return;
+    follow.current=index===questions.length-1;
+    el.scrollTop=Math.max(0,target.offsetTop-12);
+    setActiveQuestion(index);
+  }
   const tasks=record ? [] : currentRound?.plan || t.plan;
   const visibleNotes=notes.length+tasks.length;
   const noteReport=record?.answer ?? currentRound?.answer ?? t.report;
@@ -504,8 +527,11 @@ export function FinGPTTerminal(p:FormProps) {
   const allSkills=[...skills,...methods];
   useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useLayoutEffect(()=>{
-    const el=feed.current;if(el && follow.current)el.scrollTop=el.scrollHeight;
-  },[p.messages,t.steps.length,t.desk?.answer.length,record]);
+    const el=feed.current;
+    if(!el)return;
+    if(follow.current)el.scrollTop=el.scrollHeight;
+    trackQuestion(el);
+  },[p.messages,t.steps.length,t.desk?.answer.length,record,questions.length]);
   useLayoutEffect(()=>{
     const el=feed.current;
     if(!el || typeof ResizeObserver==='undefined')return;
@@ -739,23 +765,23 @@ export function FinGPTTerminal(p:FormProps) {
       <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
       <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
     </div>}
-    {hasWorkNotes && <div className="fg-row fg-ref-tools">
+    {(hasWorkNotes || sharedDesk) && <div className="fg-row fg-ref-tools">
       <span>{workspace==='refs'?`来源 ${refs.length}`:`工作笔记 ${visibleNotes}`}</span>
-      <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
-        {workspace==='refs'?'工作笔记':'返回来源'}<ShellIcon name="chevronRight"/>
-      </Button>
+      {hasWorkNotes && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
+        {workspace==='refs'?'工作笔记':'返回来源'}
+      </Button>}
     </div>}
     <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
       {workspace==='refs' || !hasWorkNotes?<>
         {refs.length===0 && !fileItems.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
         {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
-          <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
+          <div className="fg-query"><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
           <ol className="fg-sources">{group.items.map(item=>{
             const n=sourceNumber(item,refs.indexOf(item));
             return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
           })}</ol>
         </div>)}
-        {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download><ShellIcon name="document"/>{f.name}<ShellIcon name="download"/></a>)}</details>}
+        {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download>{f.name}</a>)}</details>}
       </>:<>
         {tasks.map((item,i)=>{
           const id=item.subId || String(i+1);
@@ -779,7 +805,7 @@ export function FinGPTTerminal(p:FormProps) {
         {(!record && t.report) && <Markdown text={t.report} sources={refs} open={source}/>}
       </>}
     </div>
-    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{notesScroll.current=true;setDeskAway(false);setFocus(0);if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
+    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{notesScroll.current=true;setDeskAway(false);setFocus(0);if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}>回到底部</Button>}
   </div>;
   const exitLookup=(q='')=>{
     setRecord(undefined);setOutput(undefined);dismiss();setPinned(undefined);
@@ -789,7 +815,7 @@ export function FinGPTTerminal(p:FormProps) {
     }else fill(q,true);
   };
   const spaceButton=sharedDesk && <Button size="sm" variant="ghost" className="fg-space-toggle" data-tooltip="研究空间"
-    onClick={()=>{if(!p.researchSpaceOpen)setWorkspace('panels');}}
+    onClick={()=>{if(!p.researchSpaceOpen)setWorkspace('refs');}}
     data-toggle-context="" aria-label="研究空间" aria-expanded={!!p.researchSpaceOpen}>
     <ShellIcon name="panel"/>
   </Button>;
@@ -846,7 +872,7 @@ export function FinGPTTerminal(p:FormProps) {
           </div>}
       </article>;
     })}
-    {(running && (!latest || (pending && latest.text!==pending))) && <>
+    {pendingQuestion && <>
       <article className="fg-msg fg-user">{currentQuestion}</article>
       <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} running stage={pending?'正在提交研究':'正在收集资料'}/>
     </>}
@@ -881,9 +907,18 @@ export function FinGPTTerminal(p:FormProps) {
         {p.sessionId && p.children}
       </div>:<>
         {requestHeader}
+        <div className="fg-reader">
+        {questions.length>1 && <nav className="fg-turn-rail" aria-label="本次会话提问">
+          {questions.map((text,index)=>{
+            const label=`第 ${index+1} 轮 · ${text.trim().replace(/\s+/g,' ').slice(0,80)}`;
+            return <button type="button" key={index} data-tooltip={label} aria-label={label}
+              aria-current={index===activeQuestion?'location':undefined} onClick={()=>jumpQuestion(index)}/>;
+          })}
+        </nav>}
         <div className="fg-feed" ref={feed} onWheel={e=>{if(e.deltaY<0)follow.current=false;}}
-          onTouchMove={()=>{follow.current=false;}} onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
+          onTouchMove={()=>{follow.current=false;}} onScroll={e=>{const n=e.currentTarget;trackQuestion(n);follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
           {record ? lookupFeed:realFeed}
+        </div>
         </div>
         {away && <Button className="fg-bottom" size="sm" variant="ghost" onClick={()=>{follow.current=true;setAway(false);if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
         {record?.local?<div className="fg-row fg-controls">

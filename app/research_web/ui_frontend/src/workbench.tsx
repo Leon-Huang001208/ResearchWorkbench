@@ -322,12 +322,28 @@ function Workbench({
   const sidebarProps = normalizeSidebar(sidebar);
   const contextProps = normalizeContext(context);
   const deskView = useState('refs');
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const historyDrawer = useState(false);
+  const [historyMobile, setHistoryMobile] = useState(false);
+  useLayoutEffect(() => {
+    if (!reactFinGPT || !window.matchMedia) return;
+    const screen = window.matchMedia('(max-width: 65.625rem)');
+    const update = () => {
+      setHistoryMobile(screen.matches);
+      historyDrawer[1](false);
+    };
+    update();
+    screen.addEventListener('change', update);
+    return () => screen.removeEventListener('change', update);
+  }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
   const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
 
+  const researchHistory = Boolean(sharedDesk && !settings);
+  const hideLeft = researchHistory && !historyMobile && historyCollapsed;
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} deskView={sharedDesk ? deskView : undefined} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} deskView={sharedDesk ? deskView : undefined} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -445,13 +461,18 @@ function Workbench({
   return (
     <>
       <div
-        className={`${className} rwb-single-sidebar-shell`.trim()}
+        className={`${className} rwb-single-sidebar-shell ${hideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
         data-shell-marker="rwb-shell-ready"
       >
         <Topbar
           {...effectiveTopbar}
           hasContextControl={!sharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
+          secondaryOpen={researchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
+          onToggleResearchHistory={researchHistory ? () => {
+            if (historyMobile) historyDrawer[1](open => !open);
+            else setHistoryCollapsed(collapsed => !collapsed);
+          } : undefined}
           settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
         />
         <div className="navigation-column">
@@ -474,7 +495,7 @@ function Workbench({
           )}
         </main>
         {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
-        {contextProps ? <ContextPanel {...contextProps} choosingPanel={deskView[0] === 'panels'} onChoosePanel={() => deskView[1]('panels')}
+        {contextProps ? <ContextPanel {...contextProps} spaceOpen={!!topbarProps.contextOpen}
           showingNotes={deskView[0] === 'notes'}
           onShowSources={() => deskView[1]('refs')} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>

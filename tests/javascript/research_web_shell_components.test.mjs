@@ -1939,6 +1939,14 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.match(draftCard.textContent,/未完成的草稿/);
     assert.ok(draftCard.querySelectorAll('button').every(b=>b.hasAttribute('disabled')));
     assert.equal(container.querySelectorAll('.fg-actions').length,0);
+    assert.equal(container.querySelector('.fg-turn-rail'),null);
+    await paintStudy({...detail,qa_events:[...detail.qa_events,{seq:detail.qa_events.length+1,event:'question',data:{content:'第二轮问题'}}]});
+    const marks=container.querySelector('.fg-turn-rail').querySelectorAll('button');
+    assert.equal(marks.length,2);
+    assert.match(marks[1].getAttribute('aria-label'),/第二轮问题/);
+    marks[0].click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(marks[0].getAttribute('aria-current'),'location');
     const partial=[['question',{content:'测试研究',mode:'quick'}],
       ['tool_call',{tool_call_id:'first',tool_name:'get_index_quote'}],
       ['tool_call_result',{tool_call_id:'first',ok:true,ms:3164}],
@@ -2014,6 +2022,13 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(container.querySelectorAll('.context-panel').length,1);
     assert.ok(container.querySelector('.fg-head').querySelector('[data-toggle-context]'));
     assert.equal(container.querySelectorAll('.topbar-context-button').length,0);
+    const historyToggle=container.querySelector('.rwb-sidebar-toggle');
+    for(const open of [false,true]){
+      historyToggle.click();
+      await new Promise(r=>setTimeout(r,45));
+      assert.equal(historyToggle.getAttribute('aria-expanded'),String(open));
+      assert.equal(!!container.querySelector('.fg-history-hidden'),!open);
+    }
     assert.equal(container.querySelectorAll('.context-tabs').length,0);
     assert.match(container.querySelector('.fg-reference-host').textContent,/日线证据/);
     const host=container.querySelector('.fg-reference-host');
@@ -2027,9 +2042,23 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'});
     assert.equal(container.querySelectorAll('.fg-reference-host').length,0);
     assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
-    container.querySelector('.fg-space-nav').querySelectorAll('button').at(-1).click();
+    const currentPanel=container.querySelector('.context-tab-panel');
+    const addPanel=container.querySelector('.fg-panel-switch').querySelector('button');
+    assert.equal(addPanel.getAttribute('aria-label'),'打开面板');
+    assert.deepEqual(Array.from(container.querySelector('.fg-open-panels').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
+    assert.equal(container.querySelector('.context-header').querySelectorAll('svg').length,4);
+    assert.equal(container.querySelector('.fg-panel-picker').querySelector('svg'),null);
+    const dock=container.querySelector('.fg-space-bottom');
+    for(const bottom of [true,false]){
+      dock.click();
+      await new Promise(r=>setTimeout(r,45));
+      assert.equal(container.querySelector('.context-panel').getAttribute('data-bottom'),String(bottom));
+    }
+    addPanel.click();
     await new Promise(r=>setTimeout(r,45));
     assert.deepEqual(Array.from(container.querySelector('.fg-panel-picker').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
+    assert.equal(addPanel.getAttribute('aria-expanded'),'true');
+    assert.equal(container.querySelector('.context-tab-panel'),currentPanel);
     const chooser=container.querySelector('.fg-panel-picker');
     await clickText(chooser,'活动');
     assert.equal(container.querySelector('.fg-panel-picker'),chooser);

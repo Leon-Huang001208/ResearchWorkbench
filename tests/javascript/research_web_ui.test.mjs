@@ -233,7 +233,10 @@ test('routing accepts only product routes and safely round trips session identif
   assert.deepEqual(core.parseRoute('#/claw?session=a%2Fb'), { page: 'claw', sessionId: 'a/b' });
   assert.deepEqual(core.parseRoute('#/market'), { page: 'market', sessionId: null, marketView: 'dashboard', marketBoardId: null });
   assert.deepEqual(core.parseRoute('#/unknown-product-route'), { page: 'fingpt', sessionId: null });
-  assert.deepEqual(core.parseRoute('#/history?mode=fingpt'), { page: 'history', sessionId: null, historyMode: 'fingpt', historyView: 'active' });
+  assert.equal(core.legacyRouteTarget('#/history?mode=fingpt'), '#/fingpt?view=ask');
+  assert.equal(core.legacyRouteTarget('#/history?view=active&mode=fingpt'), '#/fingpt?view=ask');
+  assert.ok(!core.legacyRouteTarget('#/history?mode=fingpt&view=deleted'));
+  assert.ok(!core.legacyRouteTarget('#/history?mode=claw'));
   assert.deepEqual(core.parseRoute('#/history?mode=claw&view=deleted'), { page: 'history', sessionId: null, historyMode: 'claw', historyView: 'deleted' });
   assert.deepEqual(core.parseRoute('#/history?mode=unknown&view=unknown'), { page: 'history', sessionId: null, historyMode: null, historyView: 'active' });
   assert.deepEqual(core.parseRoute('#/settings?connection=ifind'), { page: 'settings', sessionId: null, settingsSection: 'data', connectionId: 'ifind', legacySettingsConnection: true });

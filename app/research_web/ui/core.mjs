@@ -195,6 +195,10 @@ export function parseRoute(hash = '') {
 }
 
 export function legacyRouteTarget(hash = '') {
+  if (/^#\/?history\/?\?/.test(hash)) {
+    const { historyMode, historyView } = parseRoute(hash);
+    if (historyMode === 'fingpt' && historyView === 'active') return '#/fingpt?view=ask';
+  }
   const oldAssetTopic = /^#\/intel\/(news|filings)(?:\?([^#]*))?$/.exec(String(hash));
   if (oldAssetTopic) {
     const params = new URLSearchParams({ view: oldAssetTopic[1] === 'news' ? 'news' : 'announcements' });

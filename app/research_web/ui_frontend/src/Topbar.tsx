@@ -104,6 +104,7 @@ export interface TopbarProps {
   breadcrumb?: { moduleLabel: string; sectionLabel?: string } | null;
   hasContextControl?: boolean;
   hasSidebarControl?: boolean;
+  onToggleResearchHistory?: () => void;
   contextOpen?: boolean;
   settingsActive?: boolean;
   runtimeStatus: { label: string; tone: 'warning' | 'danger'; title: string } | null;
@@ -340,7 +341,6 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
-  { id: 'fingpt-history', label: '历史研究', group: 'FinGPT', href: '#/history?mode=fingpt', icon: 'history', keywords: '恢复 回收站 研究 记录' },
   { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
@@ -376,6 +376,7 @@ export function Topbar({
   breadcrumb = null,
   hasContextControl = false,
   hasSidebarControl = true,
+  onToggleResearchHistory,
   contextOpen = false,
   runtimeStatus,
   searchResults,
@@ -594,7 +595,14 @@ export function Topbar({
   return (
     <header className={`topbar rwb-topbar ${searchOpen ? 'search-open' : ''}`.trim()}>
       <div className="topbar-nav-controls" aria-label="侧栏与页面历史">
-        {hasSidebarControl ? (
+        {onToggleResearchHistory ? (
+          <button type="button" className="rwb-topbar-nav-btn rwb-sidebar-toggle"
+            aria-label={secondaryOpen ? '收起研究记录' : '展开研究记录'}
+            data-tooltip={secondaryOpen ? '收起研究记录' : '展开研究记录'}
+            aria-expanded={secondaryOpen} onClick={onToggleResearchHistory}>
+            <ShellIcon name="sidebar" />
+          </button>
+        ) : hasSidebarControl ? (
           <button
             type="button"
             className="rwb-topbar-nav-btn rwb-sidebar-toggle"
