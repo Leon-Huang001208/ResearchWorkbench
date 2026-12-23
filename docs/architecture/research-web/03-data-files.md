@@ -1214,3 +1214,5 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 <!-- sync-note 2026-12-21-reports-studio: `report-workflows/runs/<run_id>/preview_cache/` 缓存按 revision 键控的 LibreOffice PDF 与 144 DPI 分页图（Fontconfig 临时配置仅置于系统临时目录，不向 `runs/` 写入符号链接）；外部 Agent 配置存于 `report-agents.json`，敏感凭据独立存为 `0600` 权限文件。 -->
 
 固定报告在原运行记录保存 `claim_grant` 和按 `submission_id` 索引的接收摘要，公开运行详情省略这两项。分块追加和摘要登记共用目录锁。
+
+更正证据快照由 Host 按主体、运行、定稿 SHA-256、原审批摘要及更正标识读取。`evidence_id` 指向不可变快照，判定函数不另存副本。
