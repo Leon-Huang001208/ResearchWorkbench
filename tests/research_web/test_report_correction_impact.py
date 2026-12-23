@@ -51,7 +51,13 @@ def _isolated_keyring(monkeypatch):
     monkeypatch.setattr(keyring, "delete_password", lambda s, a: values.pop((s, a), None))
 
 
-def _make_app(state_dir: Path, *, principal_box: dict | None = None, source_checker=None):
+def _authorized_fixture_source(**kwargs):
+    return kwargs["source_kind"] != "" and kwargs["source_run_id"] != ""
+
+
+def _make_app(
+    state_dir: Path, *, principal_box: dict | None = None, source_checker=_authorized_fixture_source
+):
     service = ResearchService(_NativeStub(), Store(state_dir))
     app = create_app(service)
     if principal_box is not None:
@@ -1081,3 +1087,69 @@ def test_overrides_validation_intervening_edit_and_invalid_utf8_store(tmp_path: 
         )
         assert utf8_res.status_code == 503
         assert utf8_res.json()["error"]["code"] == "correction_store_unavailable"
+
+
+def test_citation_source_rechecked_and_private(tmp_path):
+    app, service = _make_app(tmp_path / "state", source_checker=lambda **kw: True)
+    with TestClient(app) as client:
+        rid, wid, _ = _create_three_para_draft(client, service)
+        url = f"/api/research/report-runs/{rid}"
+        headers = {"X-Research-User-Action": "?1"}
+        item = {
+            "source_kind": "announcement",
+            "source_id": "a1",
+            "source_label": "restricted-title",
+            "citation_id": "c1",
+        }
+
+        def save():
+            return client.put(url + "/citations", json={"citations": [item]}, headers=headers)
+
+        assert save().status_code == 200
+        del app.state.report_source_access_checker
+        for path in (url, f"/api/research/report-workflows/{wid}/runs"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert "restricted-title" not in response.text
+        assert client.get(url + "/citations").status_code == 403
+        assert save().status_code == 403
+        assert (
+            client.post(
+                url + "/corrections/analyze",
+                json={"source_kind": "announcement", "source_id": "a1"},
+            ).status_code
+            == 403
+        )
+        for verdict in (False, "yes", {"allowed": 1}):
+            app.state.report_source_access_checker = lambda result=verdict, **kw: result
+            assert client.get(url + "/citations").status_code == 403
+            assert save().status_code == 403
+
+
+def test_citation_rebinding_invalidates_analysis(tmp_path):
+    app, service = _make_app(tmp_path / "state")
+    with TestClient(app) as client:
+        rid, _, _ = _create_three_para_draft(client, service)
+        url = f"/api/research/report-runs/{rid}"
+        headers = {"X-Research-User-Action": "?1"}
+        event = {"source_kind": "announcement", "source_id": "a1"}
+        entry = dict(**event, citation_id="same")
+
+        def save(*items):
+            return client.put(url + "/citations", json={"citations": items}, headers=headers)
+
+        assert save(entry, entry).status_code == 422
+        assert save(entry).status_code == 200
+        impact = client.post(url + "/corrections/analyze", json=event).json()["impacts"][0]
+        assert save(dict(entry, source_id="a2")).status_code == 200
+        result = client.post(
+            url + "/corrections/apply",
+            headers=headers,
+            json={
+                "analysis_id": impact["analysis_id"],
+                "selected_target_ids": [],
+                "acknowledge_whole_report_review": True,
+            },
+        )
+        assert result.status_code == 409
+        assert result.json()["error"]["code"] == "citation_binding_changed"

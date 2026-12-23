@@ -296,33 +296,34 @@ def verify_source_authorization(
         )
         raise WorkflowError("所引用来源授权已撤销，拒绝访问", "correction_source_revoked", 403)
 
-    if source_checker is not None:
-        try:
-            verdict = source_checker(
-                principal=principal,
-                source_kind=source_kind,
-                source_run_id=source_id,
-            )
-        except WorkflowError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "report_correction_source_checker_failed",
-                source_kind=source_kind,
-                error_type=type(exc).__name__,
-            )
-            raise WorkflowError(
-                "来源授权核验未通过，拒绝访问", "correction_source_denied", 403
-            ) from exc
+    if source_checker is None:
+        raise WorkflowError("来源授权服务不可用，拒绝访问", "correction_source_denied", 403)
+    try:
+        verdict = source_checker(
+            principal=principal,
+            source_kind=source_kind,
+            source_run_id=source_id,
+        )
+    except WorkflowError:
+        raise
+    except Exception as exc:
+        log.warning(
+            "report_correction_source_checker_failed",
+            source_kind=source_kind,
+            error_type=type(exc).__name__,
+        )
+        raise WorkflowError(
+            "来源授权核验未通过，拒绝访问", "correction_source_denied", 403
+        ) from exc
 
-        allowed = verdict.get("allowed") if isinstance(verdict, dict) else bool(verdict)
-        if not allowed:
-            code = (
-                str(verdict.get("code") or "correction_source_denied")
-                if isinstance(verdict, dict)
-                else "correction_source_denied"
-            )
-            raise WorkflowError("无权访问所引用来源或来源授权已撤销", code, 403)
+    allowed = verdict.get("allowed") if isinstance(verdict, dict) else verdict
+    if allowed is not True:
+        code = (
+            str(verdict.get("code") or "correction_source_denied")
+            if isinstance(verdict, dict)
+            else "correction_source_denied"
+        )
+        raise WorkflowError("无权访问所引用来源或来源授权已撤销", code, 403)
 
     clean_owner = (source_owner_id or "").strip()
     if clean_owner and clean_owner != principal.principal_id:
@@ -495,17 +496,45 @@ def _suggest_updated_text(
     return updated, sign_flipped, flipped_terms
 
 
+def _check_citations(citations, principal, source_checker):
+    seen = set()
+    for citation in citations:
+        if (
+            not isinstance(citation, dict)
+            or not citation.get("source_kind")
+            or not citation.get("source_id")
+        ):
+            raise WorkflowError("引用缺少来源信息", "correction_source_denied", 403)
+        key = citation.get("citation_id")
+        if not key or key in seen:
+            raise WorkflowError("引用标识缺失或重复", "invalid_citation_id", 422)
+        seen.add(key)
+        verify_source_authorization(
+            principal=principal,
+            source_kind=citation["source_kind"],
+            source_id=citation["source_id"],
+            source_checker=source_checker,
+        )
+
+
+def _citation_digest(row):
+    payload = json.dumps(row.get("source_citations") or [], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def get_run_citations(
     manager,
     run_id: str,
     *,
     principal: PrincipalContext,
+    source_checker: SourceAccessChecker | None = None,
 ) -> dict[str, Any]:
     with manager.catalog._exclusive():
         row = manager.catalog.data["runs"].get(run_id)
         if row is None or not _check_run_acl(manager, row, principal=principal, action="read"):
             raise WorkflowError("当前账号无权查看该报告引用信息", "report_access_denied", 403)
         citations = copy.deepcopy(row.get("source_citations") or [])
+        _check_citations(citations, principal, source_checker)
         return {
             "run_id": run_id,
             "workflow_id": str(row["workflow_id"]),
@@ -520,6 +549,7 @@ def upsert_run_citations(
     body: UpsertCitationsRequest,
     *,
     principal: PrincipalContext,
+    source_checker: SourceAccessChecker | None = None,
 ) -> dict[str, Any]:
     enforce_report_write_boundary(principal)
     with manager.catalog._exclusive():
@@ -575,6 +605,8 @@ def upsert_run_citations(
                 }
             )
 
+        _check_citations(row.get("source_citations") or [], principal, source_checker)
+        _check_citations(normalized, principal, source_checker)
         if body.replace_all:
             row["source_citations"] = normalized
         else:
@@ -825,7 +857,10 @@ def analyze_correction_impact(
             )
             if analysis is not None:
                 impacts.append(analysis)
-                store["analyses"][analysis["analysis_id"]] = copy.deepcopy(analysis)
+                store["analyses"][analysis["analysis_id"]] = {
+                    **copy.deepcopy(analysis),
+                    "citation_digest": _citation_digest(row),
+                }
 
         if impacts:
             _save_store(manager, store)
@@ -1017,6 +1052,8 @@ def apply_correction_update(
             source_checker=source_checker,
         )
 
+        if analysis.get("citation_digest") != _citation_digest(row):
+            raise WorkflowError("报告引用已变化，请重新分析", "citation_binding_changed", 409)
         all_targets = list(analysis.get("targets") or [])
         target_by_id = {str(t["target_id"]): t for t in all_targets if isinstance(t, dict)}
         selected_ids = list(dict.fromkeys(body.selected_target_ids))
@@ -1303,7 +1340,9 @@ def apply_correction_update(
 def get_run_citations_route(run_id: str, request: Request) -> dict[str, Any]:
     manager = _manager(request)
     principal = resolve_request_principal(request)
-    return get_run_citations(manager, run_id, principal=principal)
+    return get_run_citations(
+        manager, run_id, principal=principal, source_checker=_source_checker_from_request(request)
+    )
 
 
 def upsert_run_citations_route(
@@ -1312,7 +1351,13 @@ def upsert_run_citations_route(
     require_explicit_user_action(request)
     manager = _manager(request)
     principal = resolve_request_principal(request)
-    return upsert_run_citations(manager, run_id, body, principal=principal)
+    return upsert_run_citations(
+        manager,
+        run_id,
+        body,
+        principal=principal,
+        source_checker=_source_checker_from_request(request),
+    )
 
 
 def analyze_correction_route(body: CorrectionEventRequest, request: Request) -> dict[str, Any]:

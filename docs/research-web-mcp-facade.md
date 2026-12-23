@@ -1,5 +1,7 @@
 # RWB 入站 MCP 私网只读合同
 
+`list_skills` 的 `query` 按空格组合筛选，所有条件须同时满足。读取指南时可把目录版本作为 `expected_version` 传给 `get_skill_guide`。收到 `skill_version_conflict` 后重新浏览目录并核对变化。
+
 ## 固定报告研究任务交接
 
 具备配置数据权限的入站 MCP 连接用 `list_report_workflows` 查到期项目，按 `run_id` 调用 `claim_report_run` 领取派单和版本简报。未领取的派单保持 `dispatched`，仅到期的 `mcp_pull` 项目等待轮询。RWB 不代为推理或自动切换执行方。个人 `/mcp/harness` 的段落改稿工具保持独立。

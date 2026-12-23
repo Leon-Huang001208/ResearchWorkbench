@@ -1395,7 +1395,10 @@ def report_run_citations_get(run_id: RunPathId, request: Request):
     return correction_impact.get_run_citations_route(run_id, request)
 
 
-@router.put("/report-runs/{run_id}/citations")
+@router.put(
+    "/report-runs/{run_id}/citations",
+    description="保存报告引用绑定。须携带 `X-Research-User-Action: ?1`，缺失或值不符返回 403。",
+)
 def report_run_citations_upsert(
     run_id: RunPathId,
     body: correction_impact.UpsertCitationsRequest,
@@ -1421,7 +1424,10 @@ def report_run_corrections_analyze(
     return correction_impact.analyze_run_correction_route(run_id, body, request)
 
 
-@router.post("/report-runs/{run_id}/corrections/apply")
+@router.post(
+    "/report-runs/{run_id}/corrections/apply",
+    description="应用更正，已定稿报告另建修订版。须携带 `X-Research-User-Action: ?1`，缺失或值不符返回 403。",
+)
 def report_run_corrections_apply(
     run_id: RunPathId,
     body: correction_impact.ApplyCorrectionRequest,

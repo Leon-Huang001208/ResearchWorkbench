@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+研究服务提供引用读取与绑定、全局和单期更正分析、应用更正五项操作。独立网关另提供 GET `/api/server/system/recovery` 和 `/api/server/system/versions`，不计入研究服务的 OpenAPI 操作数。
+
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 
 `/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。

@@ -3217,6 +3217,28 @@ Functions:
   - 按指定版本试算当前请求中的评分，不授予历史使用资格。
 
 
+## `app/research_web/analytics_splits.py`
+
+Module docstring:
+> Partition preauthorized, versioned research samples using actual outcome clocks.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+
+Classes:
+- `ExperimentSample`
+- `ExperimentSplit`
+
+Functions:
+- `_utc`
+- `_reason`
+- `split_experiment`
+  - Assign by signal time. Never move a late training label into a later partition.
+
+
 ## `app/research_web/api_parameter_docs.py`
 
 Module docstring:
@@ -3442,6 +3464,35 @@ Classes:
 - `RegionalIdentity`
 
 
+## `app/research_web/asset_identity.py`
+
+Module docstring:
+> Tenant-only binding of a stored asset note to authorized DataHub evidence.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datahub.subject_identity`
+- `datetime`
+- `os`
+- `pathlib`
+- `store`
+- `tenant_policy`
+- `uuid`
+
+Classes:
+- `Product`
+- `IdentitySnapshot`
+
+Functions:
+- `_stable`
+- `lookup`
+  - Return inputs for resolve_asset_scope. No identity may come from a display alias.
+- `_tenant`
+- `promote_note`
+  - Server-only. Pass the asset_scope module and current, synchronous policy functions.
+
+
 ## `app/research_web/asset_indicator_preferences.py`
 
 Module docstring:
@@ -3639,6 +3690,7 @@ Classes:
   - methods: exact_literals
 - `NoteCreate`
 - `NotePatch`
+  - methods: require_change
 - `AlertCreate`
 - `AlertPatch`
 - `IntradayRequest`
@@ -3737,7 +3789,7 @@ Classes:
 - `AssetWorkspaceError`
   - methods: __init__
 - `AssetWorkspace`
-  - methods: __init__, search_assets, search_assets_ready, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, delete_watchlist, rename_watchlist, add_watchlist_item, delete_watchlist_item, reorder_watchlists, reorder_watchlist_items, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, create_alert, patch_alert, evaluate_alerts, close
+  - methods: __init__, search_assets, search_assets_ready, _mark_cancelled, _track_task, public_observation, chart_preferences, set_chart_preferences, create_observation, refresh_block, _reserve_load_key, load_block, _parameters, _source, _requested_range, _run_block, _run, observation, list_observations, create_watchlist, delete_watchlist, rename_watchlist, add_watchlist_item, delete_watchlist_item, reorder_watchlists, reorder_watchlist_items, preview_watchlist_import, confirm_watchlist_import, create_note, patch_note, _save_note, create_alert, patch_alert, evaluate_alerts, close
 
 Functions:
 - `_recent_range`
@@ -4195,6 +4247,7 @@ Imports:
 - `core.observability`
 - `csv`
 - `datetime`
+- `discovery`
 - `hashlib`
 - `hmac`
 - `importlib.machinery`
@@ -4219,8 +4272,7 @@ Imports:
 - `tempfile`
 - `time`
 - `tools`
-- `uuid`
-- ... 2 more
+- ... 3 more
 
 Classes:
 - `CapabilityCatalog`
@@ -4252,6 +4304,8 @@ Functions:
 - `facets`
   - Index only declared labels. Unclassified dimensions remain empty.
 - `_visible`
+- `package_failures`
+  - Check the declared packages against the current interpreter without importing them.
 - `_dependencies`
 - `published_skills`
 - `public_skill`
@@ -5250,6 +5304,35 @@ Functions:
   - Shared completed daily-stock contract for asset pages and MCP tools.
 - `stock_quote_query`
   - Shared snapshot contract for asset pages and the ``get_stock_quote`` tool.
+
+
+## `app/research_web/datahub/corroboration.py`
+
+Module docstring:
+> Server-only exact numeric comparison of two independently sourced daily observations.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `Origin`
+  - Resolved by the Host for the exact fact version, never by the query caller.
+- `Comparison`
+
+Functions:
+- `_observe`
+- `compare_daily`
+  - Both bindings and the canonical upstream/revision resolver belong to the Host.
+- `validate_daily`
+  - Record comparable results only. A conflict writes a negative verdict for this version.
 
 
 ## `app/research_web/datahub/domains.py`
@@ -14186,7 +14269,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 17 more
+- ... 19 more
 
 Classes:
 - `StrictBody`
@@ -14537,6 +14620,67 @@ Functions:
 - `_sanitize_event_path`
 
 
+## `app/research_web/multiuser/system_device.py`
+
+Module docstring:
+> Read-only, generation-bound snapshot for the System diagnostics router.
+
+Imports:
+- `accounts`
+- `asyncio`
+- `collections.abc`
+- `core.observability`
+- `data_bridge`
+- `dataclasses`
+- `math`
+- `sqlite3`
+- `time`
+
+Classes:
+- `Binding`
+- `DevicePolicy`
+
+Functions:
+- `_bindings`
+- `_flag`
+- `_assessment`
+- `observe_devices`
+  - Return paired bridge and assessments. Caller must authenticate the administrator.
+
+
+## `app/research_web/multiuser/system_recovery_routes.py`
+
+Module docstring:
+> Account-scoped recovery evidence, without a restore or scheduler command.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `system_recovery`
+- `time`
+
+Functions:
+- `recovery`
+
+
+## `app/research_web/multiuser/system_versions_routes.py`
+
+Module docstring:
+> Administrator preview of catalog changes affecting schedule locks.
+
+Imports:
+- `accounts`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `system_versions`
+
+Functions:
+- `versions`
+
+
 ## `app/research_web/multiuser/watchlist_runs.py`
 
 Module docstring:
@@ -14579,6 +14723,7 @@ Imports:
 - `claw_projects`
 - `copy`
 - `core.observability`
+- `project_tasks`
 - `store`
 
 Classes:
@@ -15258,7 +15403,7 @@ Classes:
 - `ManualResult`
 - `Submission`
 - `ProjectTasks`
-  - methods: __init__, rows, _save, session, _project_session, _attachment, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
+  - methods: __init__, rows, _save, session, _project_session, _attachment_chain, _attachment, _check_project, _check_access, _context, create, _get, _owned, assign, cancel, queue, claim, manual_package, _package, submit, manual_result, _receive, review
 
 
 ## `app/research_web/projection.py`
@@ -15870,6 +16015,11 @@ Functions:
 - `report_editor_preview_render`
 - `report_editor_preview_pdf`
 - `report_editor_preview_page`
+- `report_run_citations_get`
+- `report_run_citations_upsert`
+- `report_corrections_analyze_all`
+- `report_run_corrections_analyze`
+- `report_run_corrections_apply`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -16066,6 +16216,157 @@ Functions:
 - `merge_conflict`
 
 
+## `app/research_web/report_workflows/correction_impact.py`
+
+Module docstring:
+> R29 Q7=C: Source correction impact tracing, selective partial updates, and finalized-version preservation.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `PrincipalContext`
+  - Authoritative authenticated caller context.
+- `CitationEntryInput`
+- `UpsertCitationsRequest`
+- `CorrectionEventRequest`
+- `ApplyCorrectionRequest`
+  - methods: _validate_bounds
+
+Functions:
+- `_manager`
+- `resolve_request_principal`
+  - Resolve authenticated caller identity from server-owned context only.
+- `require_explicit_user_action`
+- `enforce_report_write_boundary`
+  - Mirror multiuser gateway primary-admin write boundary so ordinary members cannot bypass.
+- `_source_checker_from_request`
+- `verify_source_authorization`
+  - Fail-closed source authorization without echoing restricted titles or values.
+- `_store_path`
+- `_load_store`
+- `_save_store`
+- `_check_run_acl`
+- `_read_run_document`
+- `_suggest_updated_text`
+- `_check_citations`
+- `_citation_digest`
+- `get_run_citations`
+- `upsert_run_citations`
+- `_analyze_single_run`
+- `analyze_correction_impact`
+  - Trace correction impact across authorized report runs and persist analysis snapshots.
+- `_next_revision_period`
+- `_collect_editable_files_from_run`
+- `_branch_finalized_run_for_revision`
+  - Create a brand-new revision run from a finalized run without touching the original.
+- `apply_correction_update`
+  - Selectively apply user-chosen correction updates while preserving human text, annotations, and finalized versions.
+- `get_run_citations_route`
+- `upsert_run_citations_route`
+- `analyze_correction_route`
+- `analyze_run_correction_route`
+- `apply_run_correction_route`
+
+
+## `app/research_web/report_workflows/delivery_access.py`
+
+Module docstring:
+> Controlled delivery of a pinned customer PDF inside one account catalog.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `external_harness`
+- `hashlib`
+- `math`
+- `models`
+- `pydantic`
+- `store`
+- `time`
+- `uuid`
+
+Classes:
+- `Retention`
+  - Absolute Host-supplied deadlines. Missing permission means no visibility.
+  - methods: visible
+- `_Link`
+- `DeliveryLinks`
+  - Construct with one account's manager and its live source permission resolver.
+  - methods: __init__, _bound_run, _check, issue, download
+
+Functions:
+- `_denied`
+- `_grant`
+
+
+## `app/research_web/report_workflows/delivery_corrections.py`
+
+Module docstring:
+> Compare authorized versions and project correction work without dispatching.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `models`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_Row`
+- `Version`
+- `Exposure`
+- `Replacement`
+
+Functions:
+- `_copy_state`
+- `correction_plan`
+  - Inputs must be server-filtered to one current principal and one report series.
+
+
+## `app/research_web/report_workflows/delivery_notifications.py`
+
+Module docstring:
+> Project visible business events into notification groups without sending.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `models`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_Input`
+- `_Match`
+- `_Preference`
+- `_Window`
+
+Functions:
+- `_route`
+- `notification_groups`
+  - One pre-authorized account, recipient, scope and time window per call.
+
+
 ## `app/research_web/report_workflows/delivery_plans.py`
 
 Module docstring:
@@ -16111,6 +16412,65 @@ Functions:
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
   - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
+
+
+## `app/research_web/report_workflows/delivery_presend.py`
+
+Module docstring:
+> Last synchronous check for one fixed customer PDF. No transport or persistence.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `json`
+- `store`
+- `time`
+
+Classes:
+- `LiveDelivery`
+
+Functions:
+- `_plan_digest`
+- `_matches`
+- `check_pdf`
+  - Host holds the execution lock. Read exact staged bytes, then recheck live rights.
+
+
+## `app/research_web/report_workflows/delivery_tracking.py`
+
+Module docstring:
+> Host-only evidence checks. Never authorize or execute a transport here.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `hashlib`
+- `json`
+- `math`
+- `models`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_Record`
+- `_File`
+- `_Manifest`
+- `_Scope`
+
+Functions:
+- `_digest`
+- `_time`
+- `approve`
+  - Freeze a server-resolved scope after a separate authenticated approval.
+- `assess`
+  - Report changed fields without disclosing recipients or source identifiers.
+- `_evidence`
+- `track`
+  - Read one trusted channel in an already authorized account. Return advice only.
 
 
 ## `app/research_web/report_workflows/document_preview.py`
@@ -20278,6 +20638,58 @@ Functions:
 - `_is_reparse_point`
 
 
+## `app/research_web/strategy_experiment_access.py`
+
+Module docstring:
+> Trusted tenant-backend principal resolution and R29.8 project-resume verification adapter (R29.5 C).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `hmac`
+- `importlib`
+- `os`
+- `pathlib`
+- `re`
+- `store`
+- `threading`
+- `typing`
+- `weakref`
+
+Classes:
+- `StrategyAccessError`
+  - Fail-closed domain error for trusted principal & experiment resume checks.
+  - methods: __init__
+- `TrustedTenantPrincipal`
+  - Verified server/tenant-backend principal. Never supports sponsor/client delegation.
+  - methods: __post_init__, to_strategy_principal
+- `ProjectExperimentResumeVerdict`
+  - Redacted verdict for R29.8 project resume; never exposes restricted titles or payloads.
+  - methods: to_dict
+
+Functions:
+- `_read_live_gateway_key`
+  - Read the tenant backend gateway key live from its protected 0600 file.
+- `_read_tenant_process_binding`
+  - Read and validate authoritative tenant-backend process environment bindings.
+- `_coerce_injected_principal`
+  - Accept only explicit server-injected principal objects, never raw dicts or `request.state.user`.
+- `_run_revocation_check`
+- `resolve_trusted_tenant_principal`
+  - Resolve the authoritative server principal for HTTP requests; never inherits `request.state.user`.
+- `_load_strategy_experiments`
+- `resolve_experiment_store`
+  - Public, lock-safe `StrategyExperimentStore` resolver for R29.8 and downstream callers.
+- `_extract_reference`
+- `verify_project_experiment_reference`
+  - Public R29.8 project-resume verification entrypoint bound to trusted tenant principal.
+- `make_project_experiment_verifier`
+  - Build a `ProjectPlan(..., verify=...)` callback compatible with R29.8 `project_plans.py`.
+
+
 ## `app/research_web/strategy_validation/__init__.py`
 
 Module docstring:
@@ -20470,6 +20882,71 @@ Functions:
 - `_summary`
 - `_engine_identity`
 - `_check_database_file`
+
+
+## `app/research_web/system_business.py`
+
+Module docstring:
+> Attach authorized management observations to the administrator diagnostic snapshot.
+
+Imports:
+- `asyncio`
+- `core.observability`
+- `httpx`
+- `multiuser.accounts`
+- `sqlite3`
+
+Functions:
+- `_summary`
+- `business_snapshot_reader`
+  - Compose trusted server readers. The gateway still verifies the live session.
+
+
+## `app/research_web/system_recovery.py`
+
+Module docstring:
+> Read-only assessment of an authorized backup and its independent drill.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `re`
+
+Classes:
+- `Target`
+- `Drill`
+- `RecoverySource`
+
+Functions:
+- `_seconds`
+- `_state`
+- `_objective`
+- `_coverage`
+- `_scheduler`
+- `assess_recovery`
+
+
+## `app/research_web/system_versions.py`
+
+Module docstring:
+> Read-only schedule lock checks against one proposed catalog snapshot.
+
+Imports:
+- `automation.models`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `multiuser.accounts`
+- `re`
+
+Classes:
+- `VersionSource`
+
+Functions:
+- `_positive`
+- `_digest`
+- `_compare`
+- `schedule_impact`
 
 
 ## `app/research_web/tabbit.py`

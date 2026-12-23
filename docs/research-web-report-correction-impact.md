@@ -2,6 +2,8 @@
 
 本模块文档记录第 29 轮业务协作 Q7=C 在 Reports 模块（`app/research_web/report_workflows/correction_impact.py`）的引用绑定、影响分析、局部更新与定稿不覆盖契约。本模块不修改 Delivery、Strategy、External Harness 或共享索引文件。
 
+通用列表和详情隐藏引用。专用接口逐条核验来源，更新前同时检查已有和新增引用，拒绝重复标识。缺少服务端核验器或未明确允许时，受保护来源返回 403。应用时引用摘要缺失或已变化返回 409，须重新分析。
+
 ## 1. 段落/图表/判断引用绑定
 
 - `GET /api/research/report-runs/{run_id}/citations`：按当前账号 `read` 权限返回期次的来源引用列表。
@@ -10,7 +12,7 @@
 ## 2. 更正影响分析（局部定位与整篇待复核回退）
 
 - `POST /api/research/report-runs/corrections/analyze`（全局受权扫描）与 `POST /api/research/report-runs/{run_id}/corrections/analyze`（单期分析）：
-  - 先复验来源授权（支持 `app.state.report_source_access_checker`），再逐篇按 `collaboration_acl.evaluate_run_access(..., action="read")` 过滤：全局扫描静默排除未授权报告，单期分析返回 `403`，均不泄露受限标题、正文或存在性。
+  - 先复验来源授权（必须由 `app.state.report_source_access_checker` 明确授权），再逐篇按 `collaboration_acl.evaluate_run_access(..., action="read")` 过滤：全局扫描静默排除未授权报告，单期分析返回 `403`，均不泄露受限标题、正文或存在性。
   - 可精确映射到当前文档对象的引用返回 `impact_scope="localized"`，逐项给出 `old_value`、`new_value`、`diff_source`、`suggested_text` 及方向翻转提示（如 `净流入→净流出`）。
   - 凡来源仅在整篇级引用、引用的 `object_id` 在文档中已失效、或更正事件标记 `unlocalizable=true` 时，强制返回 `impact_scope="whole_report_review_required"`、`whole_report_review_required=true`、`unaffected_sections_confirmed=false` 与明确警示，**绝不宣称其余章节未受影响**。
 
@@ -25,7 +27,7 @@
 
 ## 4. Python 进程内直调接口
 
-- `correction_impact.get_run_citations(manager, run_id, *, principal)`
-- `correction_impact.upsert_run_citations(manager, run_id, body, *, principal)`
+- `correction_impact.get_run_citations(manager, run_id, *, principal, source_checker=None)`
+- `correction_impact.upsert_run_citations(manager, run_id, body, *, principal, source_checker=None)`
 - `correction_impact.analyze_correction_impact(manager, event, *, principal, target_run_id=None, source_checker=None)`
 - `correction_impact.apply_correction_update(manager, run_id, body, *, principal, source_checker=None)`
