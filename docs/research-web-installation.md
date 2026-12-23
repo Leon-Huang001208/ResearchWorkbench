@@ -128,6 +128,8 @@ Doctor能力。已核对web.in/web.lock/setup_web无需修改；同候选Mac安�
 
 ## 可选 WeKnora 资料入口（2026-11-06）
 
+团队交接复用现有账号绑定和 Pydantic 2，无需新增安装参数、凭据或数据库迁移。System 需向 Knowledge 注入按成员授权查询的项目索引。单独完成 WeKnora 绑定后，若尚未接入索引，内部清单调用仍返回 `knowledge_team_index_unavailable`。可用已授权项目与未接入索引两种场景分别核验清单和错误码。
+
 L1 文本定位使用标准库，不新增安装项。可用合成 UTF-8 TXT 或 Markdown 登记后请求 `parse`，同步保持关闭。
 
 L0 盘点和登记复用既有绑定、固定收件目录和账号同步库，无新增依赖或迁移步骤。批次查询和撤销沿用同一 SQLite 库。仅登记时保持同步关闭，在[资料入口](research-web-weknora.md#l0-批量盘点和引用登记)显式指定模式和相对路径。
