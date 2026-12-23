@@ -58,6 +58,8 @@ Web 批次只接受上述目录布局及 `web-序号-时间戳` 批次。`logs/v
 
 Research 的 `research-weknora-偏移-纳秒时间戳` 批次沿用上述命令，另传 `--controller-log` 指向原执行窗口 `.system_generated/tasks/task-编号.log` 的绝对路径，并以 `--controller-sha256` 提供从原控制器执行记录独立核实的 SHA-256。不得重建日志或从事后摘要推断控制器退出。仅在原 `rwb-research-batch-YYYYMMDD` 工作树、干净的原候选与 exact 租约下执行。末批唯一失败行和错误输出、原 `interrupted.json`、原执行器核对过的 141 项正式 WeKnora 节点清单按偏移选取的 18 个用例（末批可不足）、实际收集、JUnit 及超额字节必须吻合。缺少任一证据时保留现场。
 
+知识引用 `rwb-knowledge-backrefs-YYYYMMDD` 的 `exact0` 同样须提供独立控制器日志和摘要。指定原候选及 `--receipt logs/TASK/exact/exact0-lease.json`，在登记的原工作树及原分支执行。允许干净的 HEAD 已推进，原候选须为其祖先。逐项核对原 `commands.json` 唯一命令、日志中的完整异常、原租约及 20 个用例。控制器返回 1 不能证明 worker 退出码。
+
 仅此旧中断入口在首次确认失败时冻结根内清单。移动前、隔离后和删除前复核条目身份、内容、根外租约、控制器日志、独立摘要和三份输出。新增、替换、改写或提前移除均停止，仅从 `delete_intent` 续跑可接受原清单中已有条目被删除。普通失败仍使用简短记录。
 
 根外原 lease 在隔离前保存 `outcome=failed`、`failure.reason=interrupted_missing_result`、`failure.exitCode=null`、控制器退出码 1 及输出摘要。即使 XML 全过，worker 退出码仍未知，不补造结果。命令退出码为 1，输出 `status=retired` 表示已回收，`status=blocked` 表示保留现场，均不能认证测试通过。

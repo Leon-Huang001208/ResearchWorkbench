@@ -483,13 +483,10 @@ def _web_controller(record: dict, proof: Path) -> dict:
     return {"controller": controller_id, "summary": summary_id}
 
 
-def _research_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
-    """Only accept the original exact WeKnora runner and its independently pinned log."""
-    task, batch = record["taskId"], record["batchId"]
+def _controller_lines(record: dict, controller: Path, digest: str) -> tuple[dict, list[str]]:
     if (
         record.get("exactCheckout") is not True
-        or Path.cwd().name != task
-        or not re.fullmatch(r"rwb-research-batch-[0-9]{8}", task)
+        or Path.cwd().name != record["taskId"]
         or not controller.is_absolute()
         or controller.parent.parts[-2:] != (".system_generated", "tasks")
         or not re.fullmatch(r"task-[0-9]+[.]log", controller.name)
@@ -497,12 +494,22 @@ def _research_controller(record: dict, proof: Path, controller: Path, digest: st
         or controller.is_relative_to(Path.cwd())
     ):
         raise RetentionError("interrupted_identity")
-    if _checkout_identity(record["candidate"], mode="exact") != Path.cwd():
-        raise RetentionError("interrupted_identity")
     controller_id = _evidence(controller, controller.parent)
     if controller_id["sha256"] != digest:
         raise RetentionError("interrupted_controller_changed")
     lines = [line for line in controller.read_text(encoding="utf-8").splitlines() if line]
+    return controller_id, lines
+
+
+def _research_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    """Only accept the original exact WeKnora runner and its independently pinned log."""
+    task, batch = record["taskId"], record["batchId"]
+    if (
+        not re.fullmatch(r"rwb-research-batch-[0-9]{8}", task)
+        or _checkout_identity(record["candidate"], mode="exact") != Path.cwd()
+    ):
+        raise RetentionError("interrupted_identity")
+    controller_id, lines = _controller_lines(record, controller, digest)
     blocked = 'test_temp_retention status=blocked code=retention_io_error\n{"status": "blocked", "code": "retention_io_error"}\n'
     if (
         len(lines) < 4
@@ -563,6 +570,69 @@ def _research_controller(record: dict, proof: Path, controller: Path, digest: st
     }
 
 
+def _backrefs_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    """An exact0 controller return code never supplies a missing worker wait."""
+    task, candidate, nodes = record["taskId"], record["candidate"], record["nodeIds"]
+    controller_id, lines = _controller_lines(record, controller, digest)
+    head = _checkout_git("rev-parse", "HEAD")
+    common = Path(_checkout_git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    gitdir = Path(_checkout_git("rev-parse", "--absolute-git-dir"))
+    if (
+        not re.fullmatch(r"rwb-knowledge-backrefs-[0-9]{8}", task)
+        or not SHA.fullmatch(head)
+        or _checkout_identity(head) != Path.cwd()
+        or _checkout_git("branch", "--show-current") != f"codex/{task}-knowledge-backrefs"
+        or gitdir != common / "worktrees" / task
+        or (gitdir / "gitdir").read_text().strip() != str(Path.cwd() / ".git")
+    ):
+        raise RetentionError("interrupted_identity")
+    _checkout_git("merge-base", "--is-ancestor", candidate, head)
+    commands = proof / "commands.json"
+    command_id = _evidence(commands, proof)
+    data = json.loads(commands.read_text())
+    match data:
+        case [[code, [str(python), *args]]] if (
+            type(code) is int and code == 1 and Path(python).is_absolute()
+        ):
+            pass
+        case _:
+            raise RetentionError("interruption_unproven")
+    expected = [
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--parent",
+        record["parent"],
+        "--receipt",
+        str((proof / "exact0-lease.json").relative_to(Path.cwd())),
+        "--task-id",
+        task,
+        "--candidate",
+        candidate,
+        "--batch-id",
+        "exact0",
+    ]
+    for node in nodes:
+        expected.extend(["--node-id", node])
+    if (
+        len(nodes) != 20
+        or len(set(nodes)) != 20
+        or args != expected
+        or len(lines) < 5
+        or lines.count("test_temp_retention status=blocked code=retention_io_error") != 1
+        or sum(line.startswith("subprocess.CalledProcessError:") for line in lines) != 1
+        or lines[-1]
+        != f"subprocess.CalledProcessError: Command '{data[0][1]!r}' returned non-zero exit status 1."
+    ):
+        raise RetentionError("interruption_unproven")
+    index = lines.index("test_temp_retention status=blocked code=retention_io_error")
+    if lines[index + 1 : index + 3] != [
+        '{"status": "blocked", "code": "retention_io_error"}',
+        "Traceback (most recent call last):",
+    ] or not re.fullmatch(r'  File "/.+/module[.]py", line [0-9]+, in <module>', lines[index + 3]):
+        raise RetentionError("interruption_unproven")
+    return {"controller": controller_id, "commands": command_id, "checkoutHead": head}
+
+
 def _legacy_proof(
     record: dict,
     proof: Path,
@@ -570,10 +640,11 @@ def _legacy_proof(
     controller_log: Path | None = None,
     controller_sha256: str | None = None,
 ) -> dict:
-    if record["batchId"].startswith("research-weknora-"):
+    if record["batchId"] == "exact0" or record["batchId"].startswith("research-weknora-"):
         if controller_log is None or controller_sha256 is None:
             raise RetentionError("interrupted_controller_required")
-        evidence = _research_controller(record, proof, controller_log, controller_sha256)
+        validate = _backrefs_controller if record["batchId"] == "exact0" else _research_controller
+        evidence = validate(record, proof, controller_log, controller_sha256)
     else:
         if controller_log is not None or controller_sha256 is not None:
             raise RetentionError("interrupted_identity")
@@ -605,7 +676,7 @@ def _verify_legacy_checkpoint(
         for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
     }
     frozen = record["legacyFailure"]
-    controller = frozen["controller"] if "scope" in frozen else None
+    controller = frozen["controller"] if "scope" in frozen or "commands" in frozen else None
     checked = _legacy_proof(
         record,
         proof,
@@ -632,12 +703,12 @@ def retire_interrupted(
     if not callable(globals().get("recover_interrupted")):
         raise RetentionError("managed_recovery_unavailable")
     receipt, parent = receipt.absolute(), parent.absolute()
-    proof = Path.cwd() / "logs" / task_id / candidate
+    proof = Path.cwd() / "logs" / task_id / ("exact" if batch_id == "exact0" else candidate)
     if (
         not TASK_ID.fullmatch(task_id)
         or not SHA.fullmatch(candidate)
         or not re.fullmatch(
-            r"(?:web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
+            r"(?:exact0|web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
             batch_id,
         )
         or receipt != proof / f"{batch_id}-lease.json"
@@ -980,38 +1051,39 @@ def _capacity_reason(root: Path, files: dict[str, Path]) -> str | None:
     return None
 
 
+def _checkout_git(*args: str) -> str:
+    try:
+        completed = subprocess.run(
+            [
+                "/usr/bin/git",
+                "--no-optional-locks",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                *args,
+            ],
+            cwd=Path.cwd(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RetentionError("checkout_identity_unknown") from error
+    if completed.returncode != 0:
+        raise RetentionError("checkout_identity_unknown")
+    return completed.stdout.strip()
+
+
 def _checkout_identity(candidate: str, *, mode: str = "exact") -> Path:
     if mode not in {"exact", "wip"}:
         raise RetentionError("checkout_mode_invalid")
 
-    def git(*args: str) -> str:
-        try:
-            completed = subprocess.run(
-                [
-                    "/usr/bin/git",
-                    "--no-optional-locks",
-                    "-c",
-                    "gc.auto=0",
-                    "-c",
-                    "maintenance.auto=false",
-                    *args,
-                ],
-                cwd=Path.cwd(),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise RetentionError("checkout_identity_unknown") from error
-        if completed.returncode != 0:
-            raise RetentionError("checkout_identity_unknown")
-        return completed.stdout.strip()
-
-    root = Path(git("rev-parse", "--show-toplevel"))
-    if root.resolve() != root or git("rev-parse", "HEAD") != candidate:
+    root = Path(_checkout_git("rev-parse", "--show-toplevel"))
+    if root.resolve() != root or _checkout_git("rev-parse", "HEAD") != candidate:
         raise RetentionError("candidate_head_mismatch")
-    if mode == "exact" and git("status", "--porcelain=v1", "--untracked-files=all"):
+    if mode == "exact" and _checkout_git("status", "--porcelain=v1", "--untracked-files=all"):
         raise RetentionError("candidate_worktree_dirty")
     return root
 

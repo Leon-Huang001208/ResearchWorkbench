@@ -34126,8 +34126,11 @@ Functions:
 - `_require_absent_result`
 - `_require_stopped`
 - `_web_controller`
+- `_controller_lines`
 - `_research_controller`
   - Only accept the original exact WeKnora runner and its independently pinned log.
+- `_backrefs_controller`
+  - An exact0 controller return code never supplies a missing worker wait.
 - `_legacy_proof`
 - `_verify_legacy_checkpoint`
   - Recheck the frozen legacy inventory and independent evidence before destructive steps.
@@ -34139,6 +34142,7 @@ Functions:
 - `_usage_bytes`
 - `_bounded_hash`
 - `_capacity_reason`
+- `_checkout_git`
 - `_checkout_identity`
 - `_terminate_owned`
 - `pytest_collection_finish`

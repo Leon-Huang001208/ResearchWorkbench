@@ -1318,3 +1318,163 @@ def test_failed_cleanup_does_not_delete_an_occupied_or_replaced_root(tmp_path, g
         retire_root(receipt, *files, open_files=lambda _root: guard == "busy", exit_code=1)
     assert root.exists()
     assert json.loads(receipt.read_text())["status"] != "retired"
+
+
+@pytest.fixture
+def backrefs_interruption(tmp_path, monkeypatch):
+    task = "rwb-knowledge-backrefs-20261223"
+    tree = tmp_path / task
+    tree.mkdir()
+    monkeypatch.chdir(tree)
+    monkeypatch.setattr(retention, "_checkout_identity", lambda *a, **kw: tree)
+    monkeypatch.setattr(retention, "_has_open_files", lambda *_: False)
+    monkeypatch.setattr(retention, "MAX_ACTIVE_ROOT_BYTES", 8192)
+    gitdir = tmp_path / ".git/worktrees" / task
+    gitdir.mkdir(parents=True)
+    (gitdir / "gitdir").write_text(str(tree / ".git") + "\n")
+    refs = {
+        ("rev-parse", "HEAD"): "b" * 40,
+        ("branch", "--show-current"): f"codex/{task}-knowledge-backrefs",
+        ("rev-parse", "--absolute-git-dir"): str(gitdir),
+        ("rev-parse", "--path-format=absolute", "--git-common-dir"): str(tmp_path / ".git"),
+        ("merge-base", "--is-ancestor", CANDIDATE, "b" * 40): "",
+    }
+
+    def probe(cmd, **kw):
+        if cmd[0] == "/usr/bin/pgrep":
+            return subprocess.CompletedProcess(cmd, 1)
+        assert cmd[0] == "/usr/bin/git"
+        args = tuple(cmd[cmd.index("maintenance.auto=false") + 1 :])
+        return subprocess.CompletedProcess(cmd, int(args not in refs), stdout=refs.get(args, ""))
+
+    monkeypatch.setattr(retention.subprocess, "run", probe)
+    proof = tree / "logs" / task / "exact"
+    receipt = proof / "exact0-lease.json"
+    nodes = [f"tests/test_fixture.py::test_case_{i}" for i in range(20)]
+    kwargs = {"task_id": task, "candidate": CANDIDATE, "batch_id": "exact0"}
+    root = product_create_root(
+        tmp_path / "temp", receipt, **kwargs, node_ids=nodes, _exact_checkout=True
+    )
+    (root / "large").write_bytes(b"x" * 8193)
+    cases = "".join(
+        f'<testcase classname="tests.test_fixture" name="test_case_{i}"/>' for i in range(20)
+    )
+    (proof / "exact0.xml").write_text(
+        f'<testsuites><testsuite tests="20" failures="0" errors="0" skipped="0">{cases}</testsuite></testsuites>'
+    )
+    (proof / "exact0.stdout").write_text(
+        "rwb-managed-pytest-collection " + json.dumps(nodes) + "\n20 passed\n"
+    )
+    (proof / "exact0.stderr").touch()
+    argv = [
+        sys.executable,
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--parent",
+        str(root.parent),
+        "--receipt",
+        str(receipt.relative_to(tree)),
+        "--task-id",
+        task,
+        "--candidate",
+        CANDIDATE,
+        "--batch-id",
+        "exact0",
+    ]
+    for node in nodes:
+        argv.extend(["--node-id", node])
+    (proof / "commands.json").write_text(json.dumps([[1, argv]]))
+    controller = tmp_path / ".system_generated/tasks/task-1413.log"
+    controller.parent.mkdir(parents=True)
+    controller.write_text(
+        'test_temp_retention status=blocked code=retention_io_error\r\r\n{"status": "blocked", "code": "retention_io_error"}\r\r\nTraceback (most recent call last):\r\r\n  File "/scratch/module.py", line 16, in <module>\r\r\n'
+        + f"subprocess.CalledProcessError: Command '{argv!r}' returned non-zero exit status 1.\r\r\n"
+    )
+    kwargs.update(
+        parent=root.parent,
+        controller_log=controller,
+        controller_sha256=hashlib.sha256(controller.read_bytes()).hexdigest(),
+    )
+    return root, receipt, kwargs, refs
+
+
+def test_backrefs_controller_failure_is_not_worker_wait(backrefs_interruption):
+    root, receipt, kwargs, _ = backrefs_interruption
+    result = retention.retire_interrupted(receipt, **kwargs)
+    assert result["status"] == "retired" and result["outcome"] == "failed"
+    assert result["legacyFailure"]["controllerExitCode"] == 1
+    assert result["legacyFailure"]["checkoutHead"] == "b" * 40
+    assert result["failure"]["exitCode"] is None and result["actualExitCode"] is None
+    assert not root.exists() and not (receipt.parent / "exact0.result.json").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "branch",
+        "registration",
+        "ancestry",
+        "tree",
+        "digest",
+        "exit",
+        "bool",
+        "argv",
+        "node",
+        "other_error",
+        "other_command",
+        "busy",
+        "result",
+        "lease",
+        "phase_commands",
+        "phase_head",
+    ],
+)
+def test_backrefs_rejects_unproven_interruption(backrefs_interruption, monkeypatch, change):
+    root, receipt, kwargs, refs = backrefs_interruption
+    commands = receipt.parent / "commands.json"
+    data = json.loads(commands.read_text())
+    controller = kwargs["controller_log"]
+    if change == "branch":
+        refs[("branch", "--show-current")] = "master"
+    elif change == "registration":
+        (Path(refs[("rev-parse", "--absolute-git-dir")]) / "gitdir").write_text("/another/.git")
+    elif change == "ancestry":
+        del refs[("merge-base", "--is-ancestor", CANDIDATE, "b" * 40)]
+    elif change == "tree":
+        monkeypatch.setattr(retention, "_checkout_identity", lambda *a, **kw: root)
+    elif change == "digest":
+        kwargs["controller_sha256"] = "f" * 64
+    elif change in ("exit", "bool", "argv", "node"):
+        if change in ("exit", "bool"):
+            data[0][0] = 0 if change == "exit" else True
+        else:
+            data[0][1][-1 if change == "node" else 10] = "invalid"
+        commands.write_text(json.dumps(data))
+    elif change in ("other_error", "other_command"):
+        controller.write_text(
+            controller.read_text().replace(
+                "retention_io_error" if change == "other_error" else "exact0", "other"
+            )
+        )
+        kwargs["controller_sha256"] = hashlib.sha256(controller.read_bytes()).hexdigest()
+    elif change == "busy":
+        monkeypatch.setattr(retention, "_has_open_files", lambda *_: True)
+    elif change == "result":
+        (receipt.parent / "exact0.result.json.tmp").touch()
+    elif change == "lease":
+        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), nonce="x")))
+    else:
+        phase = retention._phase
+
+        def drift(path, record, status):
+            phase(path, record, status)
+            if status == "intent":
+                if change == "phase_commands":
+                    commands.write_text("[]")
+                else:
+                    refs[("rev-parse", "HEAD")] = "d" * 40
+
+        monkeypatch.setattr(retention, "_phase", drift)
+    with pytest.raises(RetentionError):
+        retention.retire_interrupted(receipt, **kwargs)
+    assert root.exists() and json.loads(receipt.read_text())["status"] != "retired"
