@@ -91,6 +91,8 @@ from .security import (
     ShieldDecision,
     _valid_ip_text,
 )
+from .watchlist_runs import configure as configure_watchlist_runs
+from .watchlist_runs import router as watchlist_runs_router
 
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -708,6 +710,8 @@ def create_gateway(
 
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
+    configure_watchlist_runs(app, accounts, watchlists_store)
+    app.include_router(watchlist_runs_router)
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
