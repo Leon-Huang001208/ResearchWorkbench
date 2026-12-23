@@ -3,6 +3,7 @@ import { Badge } from './components';
 import { ShellIcon } from './icons';
 
 export type ContextTabId =
+  | 'references'
   | 'activity'
   | 'plan'
   | 'evidence'
@@ -12,6 +13,8 @@ export type ContextTabId =
   | 'files';
 
 export interface ContextPanelProps {
+  terminalTabs?: ContextTabId[];
+  referenceHost?: (node: HTMLDivElement | null) => void;
   mobileOpen: boolean;
   badgeLabel: string;
   selectedTab: ContextTabId;
@@ -29,11 +32,18 @@ export const CONTEXT_TABS: ReadonlyArray<readonly [ContextTabId, string]> = [
 ];
 
 export function ContextPanel({
+  referenceHost,
+  terminalTabs,
   mobileOpen,
   badgeLabel,
   selectedTab,
   panelHtml,
 }: ContextPanelProps) {
+  const references = referenceHost && selectedTab === 'references';
+  const tabs: typeof CONTEXT_TABS = referenceHost ? [
+    ['references', '参考文件'],
+    ...CONTEXT_TABS.filter(([id]) => !terminalTabs || terminalTabs.includes(id)),
+  ] : CONTEXT_TABS;
   const panelRef = useRef<HTMLDivElement>(null);
   const lastHtml = useRef<{ node: HTMLDivElement; html: string } | null>(null);
 
@@ -44,7 +54,7 @@ export function ContextPanel({
       node.innerHTML = panelHtml;
       lastHtml.current = { node, html: panelHtml };
     }
-  }, [panelHtml]);
+  }, [panelHtml, references]);
 
   return (
     <aside
@@ -54,9 +64,9 @@ export function ContextPanel({
       <header className="context-header">
         <div>
           <h2>研究空间</h2>
-          <Badge size="sm" className="badge">
+          {!referenceHost && <Badge size="sm" className="badge">
             {badgeLabel}
-          </Badge>
+          </Badge>}
         </div>
         <button
           type="button"
@@ -67,8 +77,8 @@ export function ContextPanel({
           <ShellIcon name="close" />
         </button>
       </header>
-      <div className="context-tabs" role="tablist">
-        {CONTEXT_TABS.map(([id, label]) => (
+      {tabs.length > 1 && <div className="context-tabs" role="tablist">
+        {tabs.map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -80,8 +90,9 @@ export function ContextPanel({
             {label}
           </button>
         ))}
-      </div>
-      <div className="context-tab-panel" ref={panelRef} />
+      </div>}
+      {references ? <div key="references" className="fg-reference-host" ref={referenceHost} />
+        : <div key="context" className="context-tab-panel" ref={panelRef} />}
     </aside>
   );
 }

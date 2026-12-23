@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const UI_DIR = new URL('../../app/research_web/ui/', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+
+const UI_DIR = fileURLToPath(new URL('../../app/research_web/ui/', import.meta.url));
 
 test('appearance.css defines the single global base-select standard matching .rwb-sp-dropdown', () => {
   const css = readFileSync(join(UI_DIR, 'appearance.css'), 'utf8');

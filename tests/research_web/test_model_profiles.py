@@ -578,3 +578,35 @@ def test_retired_history_preserves_real_activity_gates(profile_api, monkeypatch,
 
         monkeypatch.setattr(runtime, "rpc", rpc)
     assert client.post("/api/research/model-profiles", json=profile_body()).status_code == 503
+
+
+@pytest.mark.parametrize("delivery_status", [None, "completed", "pending", "missing"])
+def test_switch_with_deleted_failed_session(profile_api, delivery_status):
+    from app.research_web.store import StoreError
+
+    client, service, _, _ = profile_api
+    identity = client.post(
+        "/api/research/model-profiles", json=profile_body(api_key="synthetic-new")
+    ).json()["id"]
+    previous = service.model_profile_registry()["active_id"]
+    row = service.store.create("fingpt", "Failed terminal")
+    row.update(created=True, status="failed", fingpt_terminal=True)
+    sid = row["id"]
+    if delivery_status:
+        row["delivery_key"] = "synthetic"
+        if delivery_status != "missing":
+            service.store.data["receipts"][f"{sid}:synthetic"] = {
+                "status": "accepted",
+                "delivery": {"status": delivery_status},
+            }
+    service.store.soft_delete(sid)
+    result = client.post(f"/api/research/model-profiles/{identity}/activate")
+    allowed = delivery_status in (None, "completed")
+    assert result.status_code == (200 if allowed else 503), result.text
+    if not allowed:
+        expected = "model_change_busy" if delivery_status == "pending" else "model_activity_unknown"
+        assert result.json()["error"]["code"] == expected
+    assert service.model_profile_registry()["active_id"] == (identity if allowed else previous)
+    with pytest.raises(StoreError) as exc:
+        service.store.session(sid)
+    assert exc.value.code == "session_deleted"

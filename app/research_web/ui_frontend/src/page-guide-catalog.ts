@@ -25,6 +25,30 @@ const COMMON_SHORTCUTS: PageGuideShortcut[] = [
 ];
 
 export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
+  'fingpt-terminal': {
+    id: 'fingpt-terminal',
+    module: 'FinGPT',
+    title: '新建研究',
+    tagline: '通过 DataHub 查找证据，查看检索过程和引用原件。',
+    modules: [
+      { name: '快速问答', summary: '以两轮检索为上限，优先给出结论和来源。' },
+      { name: '研究模式', summary: '拆分问题，汇总研究笔记和写作计划，形成报告。' },
+      { name: 'Agent 模式', summary: '跟踪各子任务、证据和缺口，复核后撰写完整报告。' },
+    ],
+    steps: [
+      '输入问题，用技能选择原有分析方法，或在工具中指定要查询的数据。',
+      '点击正文引用可定位右栏证据。工作笔记按研究任务分组。',
+      '在新建研究的设置里可以选用 DSH。已创建的会话继续使用原有引擎。',
+    ],
+  },
+  'fingpt-history': {
+    id: 'fingpt-history',
+    module: 'FinGPT',
+    title: '历史研究',
+    tagline: '从历史记录打开已有会话，查看已保存的研究过程。',
+    modules: [{ name: '历史与回收站', summary: '搜索研究标题，切换到已删除记录可以恢复会话。' }],
+    steps: ['选择研究标题回到对应会话。', '从回收站恢复时会保留原有引擎和资料范围。'],
+  },
   'market-dashboard': {
     id: 'market-dashboard',
     module: '市场',
@@ -485,6 +509,43 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       ...COMMON_SHORTCUTS,
     ],
   },
+  'simulation-methods': {
+    id: 'simulation-methods',
+    module: '策略',
+    title: '方法论',
+    tagline: '集中承载 60 套结构化投研方法论（宏观、行业、公司、债券、基金、事件、估值、组合），支持自定义沉淀并一键带入 FinGPT 发起研究。',
+    modules: [
+      {
+        name: '8 大分类检索',
+        summary: '按投研领域与关键词快速筛选，点击卡片即可全宽阅读核心逻辑、分析步骤、指标工具映射与常见误区。',
+      },
+      {
+        name: '一键带入 FinGPT',
+        summary: '点击详情底部「带入 FinGPT 研究」自动把方法论步骤与指标映射预填进 FinGPT 提问框，核对后再发送。',
+      },
+    ],
+    steps: [
+      '通过顶部分类或搜索框找到目标方法论，点击「查看方法论」阅读完整框架。',
+      '可点击「新建方法论」或「复制为自定义」在本机保存个人常用分析步骤。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
+  'topics': {
+    id: 'topics',
+    module: '专题',
+    title: '专题研究看板',
+    tagline: '集中承载 13 套交互式专题研究看板（大宗商品、行业产业、宏观流动性、策略配置），单左栏沉浸浏览。',
+    modules: [
+      {
+        name: '研究看板 · 13',
+        summary: '点击任意卡片即在站内同源展开交互页面，内嵌页侧栏自动收至顶部横向页签条。',
+      },
+    ],
+    steps: [
+      '点击任意研究看板卡片即可在站内同源展开完整交互页面，顶部可一键返回或新标签页打开。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
   'reports': {
     id: 'reports',
     module: '报告',
@@ -595,6 +656,8 @@ export function resolvePageGuide(
   const tab = (params.get('tab') || '').toLowerCase();
   const asset = (params.get('asset') || '').trim();
 
+  if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
+  if (path === 'history' && params.get('mode') === 'fingpt') return PAGE_GUIDE_CATALOG['fingpt-history'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
     if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];
@@ -638,7 +701,12 @@ export function resolvePageGuide(
     if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
     if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
     if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];
+    if (path === 'simulation/methods') return PAGE_GUIDE_CATALOG['simulation-methods'];
     return PAGE_GUIDE_CATALOG['simulation-etf'];
+  }
+
+  if (path === 'topics' || path.startsWith('topics/')) {
+    return PAGE_GUIDE_CATALOG['topics'];
   }
 
   if (path === 'reports' || path.startsWith('reports/')) {

@@ -2,6 +2,7 @@ import { trapTabFocus } from './focus-trap.mjs';
 import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './connection-workspace.mjs';
 import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
+import { terminalModel } from './fingpt-terminal.mjs';
 import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
@@ -360,8 +361,17 @@ function armReportRefresh(ticket) {
 const conversationScrollPositions = new Map();
 let pendingMCPMarketTabFocus = '';
 const questionDrafts = new Map();
-const controller = createController({ api, onNavigate: (hash) => { history.pushState(null, '', hash); } });
+const previewSuffix = document.title.match(/ \[DEV :\d+\]$/)?.[0] || '';
+const controller = createController({
+  api,
+  onNavigate: hash => history.pushState(null, '', hash),
+  onExpiredTerminal: () => {
+    history.replaceState(null, '', '#/fingpt?view=ask');
+    void loadCatalog(['sessions']);
+  },
+});
 const state = controller.state;
+const bootRoute = state.route;
 let sidebarControlFocused = false;
 window.addEventListener('focusin', event => {
   sidebarControlFocused = Boolean(event.target?.matches?.('[data-toggle-sidebar], [data-collapse-sidebar]'));
@@ -971,7 +981,7 @@ function closeConnectionDrawer(workbench, { restoreFocus = true } = {}) {
   return true;
 }
 
-const sendBlockReason = () => qaSendBlockReason({ dossierDraftOpening, state, catalog });
+const sendBlockReason = engine => qaSendBlockReason({ dossierDraftOpening, state, catalog, engine });
 const retryBlockReason = () => qaRetryBlockReason({ dossierDraftOpening, state, catalog });
 
 function composer() {
@@ -1362,7 +1372,7 @@ function buildSettingsModel() {
     runtimeRefreshError: runtimeRefreshState.error,
     runtimeRefreshErrorCode: runtimeRefreshState.errorCode,
     runtimeRefreshErrorStatus: runtimeRefreshState.errorStatus,
-    onRefreshRuntime: () => void refreshRuntimeDiagnostics(),
+    onRefreshRuntime: () => { void refreshRuntimeDiagnostics(); void loadCatalog(['modelProfiles']); },
     tabbit: catalog.tabbit,
     tabbitError: catalog.errors?.tabbit || '',
     tabbitErrorCode: catalog.errorDetails?.tabbit?.code || '',
@@ -1550,6 +1560,7 @@ function capabilityPage() {
 }
 
 function buildSidebarModel() {
+  if (state.route.page === 'fingpt' && (state.route.terminal || state.detail?.fingpt_terminal)) return { mode:'hidden' };
   const specialist = state.route.page === 'specialist';
   const qaSessions = ['qa', 'specialist'].includes(state.route.page)
     ? catalog.sessions.filter(specialist ? isSpecialistSession : isQASession)
@@ -1608,6 +1619,7 @@ function contextPanelOptions() {
   return {
     detail: state.detail,
     selectedTab: contextTab,
+    onTabFallback: tab => { contextTab = tab; },
     researchStage,
     mobileOpen: contextOpen,
     selectedPreview,
@@ -1668,6 +1680,8 @@ function getPhase3Builders() {
 }
 
 function render() {
+  // Runtime catalog updates can paint before controller.open replaces the placeholder route.
+  if (state.route === bootRoute && parseRoute(location.hash).terminal) return;
   if (composingInput?.isConnected !== false && composingInput) { renderAfterComposition = true; return; }
   accountWorkspace.captureFocus();
   if (!document.hidden && state.route.sessionId === state.detail?.id) conversationNavigation.markSeen(state.detail);
@@ -1765,11 +1779,16 @@ function render() {
     );
     const isReactSimulationPage = Boolean(
       workbench &&
-        ((state.route.page === 'simulation' && !isStrategyHubView) ||
+        ((state.route.page === 'simulation' && !isStrategyHubView && state.route.simulationView !== 'methods') ||
           (isDataWorkspaceRoute(state.route) && state.route.section === 'etf-paper')),
     );
     const isReactSkillsPage = Boolean(workbench && state.route.page === 'skills');
     const isReactReportsPage = Boolean(workbench && state.route.page === 'reports');
+    const isReactTopicsPage = Boolean(
+      workbench &&
+        (state.route.page === 'topics' ||
+          (state.route.page === 'simulation' && state.route.simulationView === 'methods')),
+    );
     const isClawViewsPage = Boolean(
       workbench &&
         ((state.route.page === 'fingpt' && state.route.clawView === 'projects') ||
@@ -1791,6 +1810,7 @@ function render() {
       isReactSimulationPage ||
       isReactSkillsPage ||
       isReactReportsPage ||
+      isReactTopicsPage ||
       isReactOperationsPage ||
       isReactProgressPage ||
       isReactAccountHistoryPage;
@@ -1830,6 +1850,15 @@ function render() {
         settings: isSettingsPage ? buildSettingsModel() : null,
         fingpt: isReactFinGPTPage
           ? fingptWorkspaceModel({
+              terminal: terminalModel({api, catalog, controller, researchBots, loadCatalog, ensureSession,
+                openReferences: () => {
+                  contextTab = 'references';
+                  contextOpen = window.matchMedia('(max-width: 1050px)').matches;
+                  contextCollapsed = false;
+                  sidebarOpen = false;
+                  render();
+                },
+                showRoute, render, uploadFiles, sendBlockReason, safeLog, answerFeedback}),
               page: state.route.page,
               accountNamespace,
               route: state.route,
@@ -2124,6 +2153,13 @@ function render() {
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
+        topics: isReactTopicsPage
+          ? {
+              section: state.route.page === 'simulation' && state.route.simulationView === 'methods' ? 'methods' : 'embeds',
+              frameworkSlug: state.route.page === 'topics' ? state.route.topicSlug || '' : '',
+              accountNamespace,
+            }
+          : null,
         operations: isReactOperationsPage
           ? getPhase3Builders().buildOperationsModel(
               state.route.page === 'research-bots'
@@ -2200,7 +2236,7 @@ function render() {
   knowledgeSettingsPanel = mountKnowledgeSettings(root,knowledgeSettingsPanel,{api,logger:safeLog});
   if (modelPanelMount || (modelSettingsPanel && root.contains?.(modelSettingsPanel.element))) {
     const props = {runtime:catalog.runtime || {},models:catalog.models,busy:state.busy};
-    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models']),logger:safeLog,confirm:message=>confirmDialog.confirm(message)});
+    if (!modelSettingsPanel) modelSettingsPanel = createModelSettings({api,...props,changed:()=>loadCatalog(['runtime','models','modelProfiles']),logger:safeLog,confirm:message=>confirmDialog.confirm(message)});
     modelPanelMount?.replaceWith(modelSettingsPanel.element);
     modelSettingsPanel.update(props);
   } else if (modelSettingsPanel) { modelSettingsPanel.dispose(); modelSettingsPanel = null; }
@@ -2310,7 +2346,7 @@ function render() {
       runPostPaintEnhancements();
     });
   }
-  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench`;
+  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', topics: '专题研究', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench` + previewSuffix;
 }
 
 async function loadCatalog(names = defaultCatalogNames) {
@@ -2371,6 +2407,7 @@ async function loadCatalog(names = defaultCatalogNames) {
       catalog.errors[name] = error.message;
       catalog.errorDetails[name] = { message: error.message || '', code: error.code || '', status: error.status ?? null };
       if (name === 'runtime' || name === 'tabbit') catalog[name] = null;
+      if (name === 'modelProfiles') { catalog.modelProfiles = []; safeLog('composer_profiles_unavailable'); }
       if (name === 'localIntegrations') { catalog.localIntegrations = invalidateLocalIntegrationSnapshot(catalog.localIntegrations); scheduleLocalStatusRefresh(); }
     }
     finally {
@@ -2749,11 +2786,11 @@ async function showRoute() {
     history.replaceState(null, '', '#/settings/general');
     requestedRoute = parseRoute(location.hash);
   }
-  if (nativeFinGPT() && requestedRoute.page === 'fingpt' && requestedRoute.projectId && requestedRoute.clawView !== 'projects') {
+  if (!requestedRoute.terminal && nativeFinGPT() && requestedRoute.page === 'fingpt' && requestedRoute.projectId && requestedRoute.clawView !== 'projects') {
     history.replaceState(null, '', `#/qa?project=${encodeURIComponent(requestedRoute.projectId)}`);
     requestedRoute = parseRoute(location.hash);
   }
-  if (requestedRoute.page === 'fingpt' && qaActive() && (!nativeFinGPT() || requestedRoute.sessionId)) {
+  if (!requestedRoute.terminal && requestedRoute.page === 'fingpt' && qaActive() && (!nativeFinGPT() || requestedRoute.sessionId)) {
     const originalHash = location.hash;
     const id = requestedRoute.sessionId;
     let session = visibleSessions().find(item => item.id === id);
@@ -2895,9 +2932,12 @@ async function showRoute() {
     capabilityState.dataView = capabilityState.context === 'data' && capabilityState.view === 'connections' ? 'sources' : 'capabilities';
     if (['skill', 'workflow'].includes(nextKind)) capabilityState.kind = nextKind;
   }
+  if (requestedRoute.page === 'fingpt' && !requestedRoute.sessionId &&
+      !requestedRoute.clawView && !isNativeFinGPTEntry(requestedRoute)) requestedRoute.terminal = true;
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;
   settingsOverlay.markInitialized();
+  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) void loadCatalog(['modelProfiles']);
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
     history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
@@ -3023,11 +3063,11 @@ async function loadConnectionConfiguration(sourceId) {
   render();
 }
 
-async function ensureSession() {
+async function ensureSession(engine) {
   if (dossierDraftOpening) return false;
   if (state.detail) return true;
   if (state.route.sessionId) return false;
-  const result = await controller.create(['qa', 'specialist'].includes(state.route.page) ? 'fingpt' : state.route.page, selectedWorkspace, state.route.projectId);
+  const result = await controller.create(['qa', 'specialist'].includes(state.route.page) ? 'fingpt' : state.route.page, selectedWorkspace, state.route.projectId, engine);
   if (!result?.id) return false;
   await showRoute(); await loadCatalog(['sessions']);
   return state.detail?.id === result.id;
@@ -3097,7 +3137,7 @@ function handleInput(event) {
       if (composerMenu.entry) { tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; }
     }
     const wasOpen = slashOpen; slashOpen = state.route.page !== 'claw' && event.target.value.trimStart().startsWith('/'); slashIndex = 0;
-    const query = state.route.page === 'qa' ? null : tabbitMentionQuery(event.target.value);
+    const query = state.route.page === 'qa' || state.route.terminal ? null : tabbitMentionQuery(event.target.value);
     if (query !== null && !slashOpen && !composerMenu.entry) void loadTabbitCandidates(query);
     else {
       const wasTabbitOpen = tabbitOpen;
@@ -3150,6 +3190,9 @@ root.addEventListener('compositionend', event => {
 
 root.addEventListener('keydown', (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
+  // Let the native picker dismiss before the shell handles Escape.
+  if (event.key === 'Escape' && event.target.closest?.('.fg-terminal select') &&
+      CSS.supports('selector(:open)') && event.target.closest('select').matches(':open')) return;
   if (sidebarOpen) { trapSecondaryFocus(event, root); if (event.defaultPrevented) return; }
   if (contextOpen) {
     const mobileContext = root.querySelector('.context-panel.mobile-open');
@@ -3358,8 +3401,10 @@ async function configureComposerModel(value) {
       if (!connection) { safeLog('compatible_connection_missing'); return; }
       for (const name of ['base_url', 'protocol', 'credential_mode']) selection[name] = connection[name];
     }
-    const result = await controller.action(() => api.configure(selection), { refreshAfter: false });
-    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime']); }
+    const result = await controller.action(() => selection.profileId
+      ? api.activateModelProfile(selection.profileId)
+      : api.configure(selection), { refreshAfter: false });
+    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime', 'models', 'modelProfiles']); }
     return Boolean(result?.configured);
   } catch { safeLog('composer_model_selection_failed'); state.error = '模型选择失败，请刷新模型目录后重试。'; render(); }
 }
@@ -3779,6 +3824,20 @@ root.addEventListener('click', async (event) => {
 
   if (searchOpen && !event.target.closest?.('.search-popover, [data-toggle-search]')) {
     event.preventDefault(); event.stopPropagation(); closeGlobalSearch(); return;
+  }
+  const askTerminal = event.target.closest?.('[data-ask-fingpt]');
+  if (askTerminal && Object.hasOwn(askTerminal.dataset, 'askFingpt')) {
+    event.preventDefault();
+    const question = globalSearch.trim();
+    closeGlobalSearch();
+    history.pushState(null, '', '#/fingpt?view=ask');
+    await showRoute();
+    if (state.route.terminal && !state.route.sessionId && question) {
+      controller.setDraft([state.draft.trim(), question].filter(Boolean).join('\n\n'));
+      render();
+      requestAnimationFrame(() => document.getElementById('fingpt-question')?.focus());
+    }
+    return;
   }
   const closeSearchButton = event.target.closest?.('[data-close-search]');
   if (closeSearchButton && Object.hasOwn(closeSearchButton.dataset, 'closeSearch')) { closeGlobalSearch(); return; }
@@ -4229,7 +4288,7 @@ root.addEventListener('click', async (event) => {
   if ('clearCapability' in data) { controller.setCapability(null); render(); }
   if ('removeTool' in data) { controller.setTools(state.toolIds.filter(id => id !== data.removeTool)); render(); }
   if ('removeMethod' in data) { controller.setMethods(state.methodIds.filter(id => id !== data.removeMethod)); render(); }
-  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : qaActive() ? 'qa' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
+  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : state.route.terminal ? 'fingpt?view=ask' : qaActive() ? 'qa' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
   if ('refresh' in data) {
     success = '';
     state.error = '';
@@ -4345,6 +4404,7 @@ root.addEventListener('click', async (event) => {
     const fromInsideContext = Boolean(event.target?.closest?.('.context-panel'));
     const nextOpen = narrow ? !contextOpen : contextCollapsed;
     if (!fromInsideContext && nextOpen) {
+      if (state.route.page === 'fingpt' && state.detail?.fingpt_terminal) contextTab = 'references';
       lastContextTrigger = event.target?.closest?.('[data-toggle-context]') || document.activeElement;
     }
     if (narrow) contextOpen = !contextOpen;

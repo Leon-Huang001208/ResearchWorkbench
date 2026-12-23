@@ -1079,6 +1079,7 @@ class QueryExternalDataset(TaskArguments):
         "ext_daole",
         "ext_gjresearch",
         "ext_finance_mcp",
+        "ext_alphadesk",
         "zhiqiu_reports",
         "zhiqiu_wechat",
         "zhiqiu_transcript",
@@ -1595,7 +1596,7 @@ TASKS = {
             "query_external_dataset",
             "external_data",
             QueryExternalDataset,
-            "受控调用已配置外部数据源（道乐、国金金工、金融数据 MCP、知丘原生 31 项数据集）的通用逃生舱。",
+            "受控调用道乐、国金金工、金融数据 MCP、知丘及本机 AlphaDesk 独有研究数据。用 catalog 查询数据集。",
         ),
         # 8. derivatives_data (5 tools)
         (
@@ -1724,6 +1725,7 @@ _DIRECT_EXTERNAL_TOOL_SOURCES: dict[str, tuple[str, ...]] = {
         "ext_daole",
         "ext_gjresearch",
         "ext_finance_mcp",
+        "ext_alphadesk",
         "zhiqiu_reports",
         "zhiqiu_wechat",
         "zhiqiu_transcript",

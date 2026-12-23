@@ -33,3 +33,9 @@ test('both forms are named and required errors use the shared Field semantics', 
   assert.match(ui, /setCustomValidity\(filled \? '' : message\)/);
   assert.doesNotMatch(readFileSync(new URL('project-tasks.css', src), 'utf8'), /[0-9]px/);
 });
+
+test('FinGPT terminal exposes external delegation for existing non-specialist sessions', () => {
+  const workspace = readFileSync(new URL('FinGPTWorkspace.tsx', src), 'utf8');
+  const terminal = workspace.slice(workspace.indexOf('<FinGPTTerminal '), workspace.indexOf('</FinGPTTerminal>'));
+  assert.match(terminal, /props.sessionId && props.page !== 'specialist' && <ProjectTasks .*sessionId=\{props.sessionId\}/);
+});

@@ -79,6 +79,8 @@ class ModelProfilesMixin:
             status = row.get("status")
             retired = qa_execution.retired(self, row)
             if not retired and row.get("created") is True and status in {"running", "interrupted"}:
+                if row.get("deleted_at") is not None:
+                    raise RuntimeFailure("已删除会话的活动状态尚未确认", "model_activity_unknown")
                 # The index can miss completion while Host is offline. Reuse the
                 # authoritative history projection, without rewriting old records.
                 self.loaded.discard(row["id"])
@@ -112,9 +114,19 @@ class ModelProfilesMixin:
                 )
             ):
                 raise RuntimeFailure("子研究活动尚未确认结束", "model_change_busy")
-            delivery = self.delivery.current(row["id"])
-            if delivery and delivery.get("status") not in FINAL:
-                raise RuntimeFailure("文件交付尚未确认结束", "model_change_busy")
+            # Inspect only the receipt under the service lock. Opening a deleted
+            # session via delivery.current() would reject the whole switch with 410.
+            key = row.get("delivery_key")
+            if key:
+                try:
+                    delivery = self.store.receipt(row["id"], key).get("delivery")
+                except KeyError:
+                    delivery = None
+                if not isinstance(delivery, dict) or not isinstance(delivery.get("status"), str):
+                    log.warning("research_model_delivery_state_unknown")
+                    raise RuntimeFailure("文件交付状态无法确认", "model_activity_unknown")
+                if delivery["status"] not in FINAL:
+                    raise RuntimeFailure("文件交付尚未确认结束", "model_change_busy")
 
     def model_profile_referenced(self, identity):
         for row in self.store.data["sessions"].values():

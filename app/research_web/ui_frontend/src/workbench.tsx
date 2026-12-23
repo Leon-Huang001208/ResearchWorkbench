@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Field, GlassCard, Select } from './components';
@@ -16,6 +16,7 @@ import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { ReportsWorkspace } from './ReportsWorkspace';
+import { TopicsWorkspace, type TopicsWorkspaceProps } from './TopicsWorkspace';
 import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
 import {
   SimulationWorkspace,
@@ -78,6 +79,7 @@ export interface WorkbenchProps {
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
   reports?: ReportsWorkspaceProps | null;
+  topics?: TopicsWorkspaceProps | null;
   operations?: OperationsWorkspaceProps | null;
   progress?: ProgressWorkspaceProps | null;
   accountHistory?: AccountHistoryWorkspaceProps | null;
@@ -187,6 +189,7 @@ function Workbench({
   simulation = null,
   skills = null,
   reports = null,
+  topics = null,
   operations = null,
   progress = null,
   accountHistory = null,
@@ -218,6 +221,7 @@ function Workbench({
       simulation ||
       skills ||
       reports ||
+      topics ||
       operations ||
       progress ||
       accountHistory,
@@ -240,10 +244,12 @@ function Workbench({
   const topbarProps = normalizeTopbar(topbar);
   const sidebarProps = normalizeSidebar(sidebar);
   const contextProps = normalizeContext(context);
+  const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
+  const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
 
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -291,6 +297,10 @@ function Workbench({
   ) : reports ? (
     <div className="page-content" key="rwb-reports-page">
       <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
+    </div>
+  ) : topics ? (
+    <div className="page-content" key="rwb-topics-page" data-rwb-react-topics="1">
+      <TopicsWorkspace {...topics} />
     </div>
   ) : operations ? (
     <div className="page-content" key="rwb-operations-page">
@@ -362,6 +372,7 @@ function Workbench({
       >
         <Topbar
           {...effectiveTopbar}
+          hasContextControl={!sharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
           settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
         />
@@ -384,7 +395,7 @@ function Workbench({
             nonSettingsMain
           )}
         </main>
-        {contextProps ? <ContextPanel {...contextProps} /> : null}
+        {contextProps ? <ContextPanel {...contextProps} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button

@@ -2041,26 +2041,7 @@ class DevPreviewMiddleware:
                 1,
             )
 
-        badge = (
-            "<style data-rwb-dev-badge>"
-            ".rwb-dev-preview-pill{"
-            "position:fixed;left:72px;bottom:12px;z-index:2147483647;"
-            "pointer-events:none;padding:4px 10px;border-radius:999px;"
-            'font:600 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;'
-            "letter-spacing:0.04em;color:#fff7ed;"
-            "background:rgba(194,65,12,0.92);"
-            "border:1px solid rgba(255,237,213,0.45);"
-            "box-shadow:0 4px 12px rgba(0,0,0,0.22);"
-            "}"
-            "</style>"
-            f'<div class="rwb-dev-preview-pill" aria-hidden="true">DEV PREVIEW :{self.web_port}</div>'
-        )
-        lower = html.lower()
-        body_close = lower.rfind("</body>")
-        if body_close != -1:
-            html = html[:body_close] + badge + html[body_close:]
-        else:
-            html = html + badge
+        # The dev port belongs in the tab title, never over the market ticker.
         return html.encode("utf-8")
 
     def _merge_resident_json(self, body: bytes) -> bytes:

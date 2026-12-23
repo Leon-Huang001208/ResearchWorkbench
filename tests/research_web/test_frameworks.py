@@ -112,6 +112,8 @@ def test_catalog_and_framework_data_use_versioned_specific_contracts(framework_a
         "model-hardware-chain",
         "gold-cycle",
         "ainvest",
+        "aisupply",
+        "jznc",
     ]
 
     response = client.get("/api/research/frameworks/gold/data")
@@ -323,12 +325,13 @@ async def test_framework_runtime_start_and_close_are_idempotent(tmp_path, monkey
     assert service.frameworks._started is False
 
 
-def test_static_embeds_are_dated_and_cannot_create_bot(framework_api):
+@pytest.mark.parametrize("slug", ["ainvest", "aisupply", "jznc"])
+def test_static_embeds_are_dated_and_cannot_create_bot(framework_api, slug):
     client, native, _ = framework_api
-    payload = client.get("/api/research/frameworks/ainvest/data").json()
+    payload = client.get(f"/api/research/frameworks/{slug}/data").json()
     assert payload["framework"]["display"] == {
         "kind": "static-embed",
-        "url": "/frameworks-embed/ainvest/",
+        "url": f"/frameworks-embed/{slug}/",
         "imported_at": "2026-10-14",
         "bot_enabled": False,
     }
@@ -336,7 +339,7 @@ def test_static_embeds_are_dated_and_cannot_create_bot(framework_api):
     assert payload["snapshot"]["as_of"] == "2026-10-14"
     before = len(native.calls)
     response = client.post(
-        "/api/research/frameworks/ainvest/sessions",
+        f"/api/research/frameworks/{slug}/sessions",
         json={"snapshot_revision": payload["snapshot"]["revision"]},
     )
     assert response.status_code == 409
@@ -366,6 +369,8 @@ def test_embed_resources_are_same_origin_and_host_csp_is_unchanged(framework_api
         "gold",
         "dollar",
         "ainvest",
+        "aisupply",
+        "jznc",
         "elnino",
         "ai-economy",
         "bond-framework",

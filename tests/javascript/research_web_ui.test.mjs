@@ -482,6 +482,20 @@ test('catalog initializes every default resource as pending and passes runtime p
   assert.match(app, /runtimeReady, runtimePending/);
 });
 
+test('FinGPT ask waits for the requested route before painting the legacy workspace', async () => {
+  const app = await readFile(new URL('app.mjs', root), 'utf8');
+  const controller = core.createController({ api: {} });
+  const bootRoute = controller.state.route;
+  const ask = core.parseRoute('#/fingpt?view=ask');
+  assert.equal(ask.terminal, true);
+  assert.ok(!bootRoute.terminal);
+  const beforePaint = app.slice(app.indexOf('function render() {'), app.indexOf('accountWorkspace.captureFocus();'));
+  assert.match(beforePaint, /if \(state.route === bootRoute && parseRoute\(location.hash\).terminal\) return;/);
+  await controller.open(ask);
+  assert.notEqual(controller.state.route, bootRoute);
+  assert.equal(controller.state.route.terminal, true);
+});
+
 test('catalog loader renders before requests and again as every resource settles', async () => {
   const app = await readFile(new URL('app.mjs', root), 'utf8');
   const start = app.indexOf('async function loadCatalog');

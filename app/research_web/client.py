@@ -17,13 +17,16 @@ import websockets
 
 from core.observability import get_logger
 
+from . import runtime_protocol as _runtime_protocol
 from .projection import merge_event_records
 from .runtime_auth import RuntimeAuthFileError, read_runtime_auth_record
-from .runtime_protocol import ResearchRuntimeClient as ResearchRuntimeClient
-from .runtime_protocol import RuntimeCapabilities as RuntimeCapabilities
 
 if TYPE_CHECKING:
     from .maintenance import MaintenanceGate
+
+# Keep the client module's public runtime types available to existing callers.
+ResearchRuntimeClient = _runtime_protocol.ResearchRuntimeClient
+RuntimeCapabilities = _runtime_protocol.RuntimeCapabilities
 
 log = get_logger(__name__)
 METHODS = frozenset(
@@ -568,6 +571,16 @@ class DSHClient:
             envelope = self._event_envelope(value)
             if envelope is not None:
                 yield envelope
+
+    async def follow_answer(self, sid: str) -> AsyncIterator[dict]:
+        """Follow the same authenticated, owned session as the history reader."""
+        request = {
+            "address": {"kind": "session", "sessionId": sid},
+            "maxMessages": 100,
+            "assistantStream": True,
+        }
+        async for item in self._stream("session/follow", {"request": request}):
+            yield item
 
     async def _history_opening(self, address: dict, max_messages: int) -> dict:
         if max_messages < 1 or max_messages > 1000:
