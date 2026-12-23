@@ -1077,7 +1077,7 @@ test('R2 app.mjs bootstrap appearance sync applies customized=true, preserves cu
       value: {
         location: globalThis.location,
         ResearchWebTheme: themeApi,
-        matchMedia: (q) => ({ matches: mobile && String(q).includes('1050px'), addEventListener() {} }),
+        matchMedia: (q) => ({ matches: mobile && q === '(max-width: 65.625rem)', addEventListener() {} }),
         addEventListener() {},
       },
     });

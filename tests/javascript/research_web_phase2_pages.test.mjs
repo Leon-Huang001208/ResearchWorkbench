@@ -9,6 +9,7 @@ import { isNativeFinGPTEntry } from '../../app/research_web/ui/qa-navigation.mjs
 import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
 import {
   assetWorkspaceModel,
+  contextPanelModel,
   fingptWorkspaceModel,
   marketWorkspaceModel,
   topbarModel,
@@ -1382,4 +1383,64 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
   } finally {
     env.cleanup();
   }
+});
+
+test('FinGPT selects the active saved connection by id and keeps unavailable profiles visible', () => {
+  const runtime = {provider:'openai-compatible', model:'flash-fast'};
+  const models = [{provider:'deepseek-official', models:[{id:'fast', name:'Fast'}, {id:'pro'}]}];
+  const base = {...runtime, credential_required:true, credential_configured:true};
+  const modelProfiles = [
+    {...base, id:'other', name:'Other'}, {...base, id:'live', name:'Live', active:true},
+    {...base, id:'missing', model:'missing-key', credential_configured:false},
+    {...base, id:'unknown', model:'unknown-key', credential_configured:null},
+    {...base, id:'free', model:'free-model', credential_required:false, credential_configured:null},
+    {...base, id:'official', model:'fast', provider:'deepseek-official'},
+  ];
+  const fg = fingptWorkspaceModel({catalog:{runtime, models, modelProfiles}});
+  assert.deepEqual(JSON.parse(fg.model), {profileId:'live'});
+  const saved = id => fg.modelOptions.find(o => o.value === JSON.stringify({profileId:id}));
+  assert.notEqual(saved('other').label, saved('live').label);
+  assert.equal(saved('missing').disabled, true);
+  assert.match(saved('missing').label, /未配置凭据/);
+  assert.equal(saved('unknown').disabled, true);
+  assert.equal(saved('free').disabled, false);
+  assert.ok(saved('official'));
+  assert.equal(fg.modelOptions.length, modelProfiles.length);
+  assert.equal(saved('live').group, 'Live');
+  assert.equal(saved('official').label, 'Fast');
+  const unknown = fingptWorkspaceModel({catalog:{models,modelProfiles:[modelProfiles[0]]}});
+  assert.equal(unknown.model,'runtime-current');
+  assert.equal(unknown.modelOptions[0].disabled,true);
+  const failed = fingptWorkspaceModel({catalog:{runtime,models,errors:{modelProfiles:'unavailable'}}});
+  assert.deepEqual(failed.modelOptions.map(o=>o.value),['runtime-current']);
+  assert.equal(failed.modelOptions[0].disabled,true);
+  for (const configured of [true,false]) {
+    const current = fingptWorkspaceModel({catalog:{runtime:{...runtime,connected:true,credential_configured:configured},errors:{modelProfiles:'unavailable'}}});
+    assert.equal(current.model,'runtime-current');
+    assert.equal(current.modelOptions[0].disabled,!configured);
+  }
+  const fallback = fingptWorkspaceModel({catalog:{runtime, models}});
+  assert.equal(fallback.modelOptions.find(o => o.value === fallback.model)?.label, 'flash-fast');
+});
+
+test('FinGPT failed text answers omit unrelated file verification only when no files were requested',()=>{
+  const detail={fingpt_terminal:true,status:'failed',delivery:{status:'verification_failed',required_formats:[],files:[]}};
+  assert.doesNotMatch(contextPanelModel({detail}).panelHtml,/文件交付检查/);
+  const empty={fingpt_terminal:true,status:'completed',delivery:{status:'not_required'}};
+  let selectedTab = 'activity';
+  const refresh = detail => contextPanelModel({detail,selectedTab,onTabFallback:tab=>{selectedTab=tab;}});
+  assert.equal(refresh(empty).selectedTab,'references');
+  assert.equal(refresh({...empty,activities:[{title:'检索'}]}).selectedTab,'references');
+  assert.deepEqual(contextPanelModel({detail:empty}).terminalTabs,['references']);
+  assert.equal(contextPanelModel({detail:empty,selectedTab:'report'}).selectedTab,'references');
+  assert.deepEqual(contextPanelModel({detail:{...empty,activities:[{title:'检索'}]}}).terminalTabs,['references','activity']);
+  detail.research_report={notes:[],sections:[],issues:['report_missing']};
+  assert.deepEqual(contextPanelModel({detail}).terminalTabs,['references']);
+  detail.research_report.notes=[{text:'笔记'}];
+  detail.research_report_versions=[{version:1}];
+  assert.deepEqual(contextPanelModel({detail}).terminalTabs,['references','notes','report']);
+  detail.delivery.required_formats=['pdf'];
+  assert.match(contextPanelModel({detail}).panelHtml,/文件交付检查/);
+  assert.ok(contextPanelModel({detail}).terminalTabs.includes('files'));
+  assert.equal(contextPanelModel({detail,selectedTab:'references'}).panelHtml,'');
 });

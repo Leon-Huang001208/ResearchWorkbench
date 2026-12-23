@@ -1,0 +1,1113 @@
+import { createPortal } from 'react-dom';
+import { takePrompt } from './terminal-handoff';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
+import { ShellIcon } from './icons';
+import { wordDocument } from './FinGPTWord';
+import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
+import { SafeMarkdown, sanitizeHref } from './workspace-utils';
+import type { FinGPTWorkspaceProps } from './workspace-types';
+
+type Source = {
+  id:string; title:string; url?:string; provider?:string; asof?:string;
+  excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number;
+};
+type Step = {
+  title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
+  sourceIds?:string[]; callId?:string; at?:number; ms?:number; subId?:string;
+  seq?:number; reason?:string; hint?:string; group?:string; pct?:number;
+};
+type Note = {title:string;body:string;at?:number;subId?:string};
+type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
+type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
+type SkillChoice={id:string;arguments:Record<string,unknown>};
+type ResearchRound={id:number;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string};
+type Turn = {turn?:ResearchRound;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type Answer = {
+  local?:boolean;sessionId?:string;mode?:string;
+  question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
+  suggestions:string[]; timeline?:Step[]; notes?:Note[];
+};
+type Study = {id:string; title:string; href:string; running:boolean; mode:string; time:number; model?:string; status:string; progress?:number};
+type Choice = {id:string; name:string; description:string; availability:string; kind?:string};
+type DataResult = {rows: Record<string,unknown>[]; tool_name:string; source:string; provider:string; as_of:string; retrieved_at:string; limitations:string[]; export_url?:string};
+type Domain = {name:string; tools:{name:string; description:string; input_schema:{properties:Record<string,unknown>; required?:string[]}}[]};
+
+export interface TerminalModel {
+  openReferences?:()=>void;
+  engine:string;desk?:ResearchRound;recipe?:SkillChoice;
+  options:(engine:string,skill?:SkillChoice)=>void;
+  skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
+  methods:(signal:AbortSignal)=>Promise<DeskSkill[]>;
+  ready:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
+  messages:Turn[]; runError:string; errorReading:boolean; reopen:()=>Promise<void>;
+  queryRows:(id:string,historyId?:string,offset?:number)=>Promise<Record<string,unknown>[]>;
+  refreshHistory:()=>Promise<void>;
+  history:Study[]; sources:Source[]; steps:Step[]; plan:Step[]; notes:string[]; report:string;
+  issues:string[]; quality?:string; files:{url:string;name:string}[];
+  tools:Choice[]; capabilities:Choice[]; toolIds:string[]; methodIds:string[]; formats:string[]|null;
+  directory:()=>Promise<Domain[]>;
+  summarize:(question:string,result:DataResult)=>Answer;
+  lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
+  query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
+  send:(question:string)=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
+  prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
+  setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
+  rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
+  choose:(kind:string,id:string)=>void; format:(formats:string[]|null)=>void;
+  vote:(id:string,value:string)=>void; save:(text:string)=>Promise<void>;
+  track:(q:string)=>void; log:(event:string)=>void;
+}
+
+const researchModes = [
+  {value:'quick', label:'快速问答'},
+  {value:'deep', label:'研究模式'},
+  {value:'agent', label:'Agent 模式'},
+];
+const labels:Record<string,string> = {completed:'已完成',done:'已完成',success:'已完成',failed:'失败',running:'执行中',in_progress:'执行中',pending:'待处理',cancelled:'已停止',passed:'核验通过',incomplete:'有待核实',invalid:'检查未通过',unavailable:'不可用',limited:'受限',available:'可用',credential_required:'需要授权',blocked_config:'待配置'};
+const formats = ['md','html','docx','xlsx','pptx','png','pdf'];
+const errorText = (err:unknown)=>err instanceof Error ? err.message : '操作未完成，请重试。';
+function sourceNumber(s:Source,i:number) {
+  return /^S[1-9]\d*$/.test(s.id)?Number(s.id.slice(1)):i+1;
+}
+
+const citationPattern=/\[(S\d+|(?:dataset|file):[^\]\s]+)\]/;
+
+// Only move a complete, numbered bibliography. Keep prose and exports intact.
+function splitSources(text:string,refs:Source[]) {
+  const details=new Map<number,string>();
+  const original={text,details};
+  const lines=text.split(/\r?\n/);
+  const start=lines.findIndex(line=>/^#{1,6}\s+(来源|来源与证据范围|参考来源|参考资料)\s*[：:]?\s*$/.test(line));
+  if(start<0 || lines.slice(0,start).some(line=>/^\s*(```|~~~)/.test(line)))return original;
+  const ids=new Set(refs.map(item=>item.id));
+  const entries=new Map<number,string>();
+  let end=start+1;
+  for(;end<lines.length;end++){
+    const line=lines[end];
+    if(!line.trim())continue;
+    const match=line.match(/^[-*+]\s+(?:\*\*)?\[S([1-9]\d*)\](?:\*\*)?\s+(.+)$/);
+    if(!match){
+      if(/^\s*(?:[-*+]\s|\d+[.)]\s|\[S|\s)/.test(line))return original;
+      break;
+    }
+    const n=Number(match[1]);
+    if(!ids.has('S'+match[1]) || entries.has(n) || citationPattern.test(match[2]))return original;
+    entries.set(n,match[2]);
+  }
+  if(!entries.size)return original;
+  return {text:[...lines.slice(0,start),'',...lines.slice(end)].join('\n').trim(),details:entries};
+}
+
+function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Source;n:number;t:TerminalModel;focused:boolean;historyId?:string}) {
+  const [rows,setRows]=useState<Record<string,unknown>[]>();
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState('');
+  const [expanded,setExpanded]=useState(false);
+  const url=sanitizeHref(item.url);
+  async function inspect() {
+    if(rows || !item.datasetId){setExpanded(!expanded);return;}
+    setLoading(true);setError('');
+    try{
+      const result=await t.queryRows(item.datasetId,historyId,item.row_offset);
+      if(!result.length)throw new Error('这条快照记录暂时无法读取。');
+      setRows(result);setExpanded(true);
+    }
+    catch(e){setError(errorText(e));t.log('source_unavailable');}
+    finally{setLoading(false);}
+  }
+  const label=item.provider==='ext_alphadesk'?'AlphaDesk':item.provider;
+  return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused}>
+    <span className="fg-source-id" aria-label={'S'+n}>S{n}</span>
+    <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
+      <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}</a> : item.title || item.id}</strong>
+
+      {detail ? <details className="fg-source-detail">
+        <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
+        <small>{[item.channel,label].filter(v=>v && !detail.includes(v)).join(' · ')}</small>
+        <p>{detail}</p>
+        {item.asof && <small>来源时间 {item.asof}</small>}
+      </details> : <small className="fg-ref-meta">{[item.channel,label,item.asof].filter(v=>v && v!==item.title).join(' · ')}</small>}
+      {item.excerpt && <p>{item.excerpt}</p>}
+      {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
+        {expanded?'收起':'查看'}</Button>}
+      {error && <small role="alert">{error}</small>}
+      {expanded && rows && <div className="fg-source-rows"><small>{item.row_offset===undefined?'快照前 '+rows.length+' 条':'原始快照第 '+(item.row_offset+1)+' 条'}</small>
+        <pre>{JSON.stringify(rows,null,2)}</pre></div>}
+    </div>
+  </li>;
+}
+
+const kinds:Record<string,string>={'金融数据库':'基础数据库','宏观数据库':'基础数据库','公告资讯':'研究调研','指标':'基础数据库'};
+function toolGroup(s:Step) {
+  if(s.group)return kinds[s.group]||s.group;
+  if(/news|announcements|intel|reports|transcript|wechat/.test(s.name||''))return '研究调研';
+  if(/skill|agent|strategy|glossary|framework|pressure|signal/.test((s.name||'')+(s.hint||'')))return '研究洞察';
+  return '基础数据库';
+}
+function toolQuery(s:Step) {
+  if(s.hint)return s.hint;
+  try {
+    const a=JSON.parse(s.args || '{}');
+    const query=a.query || a.keyword || a.code || a.codes || a.asset || a.assets || a.symbol || a.series || a.index || a.metric || a.dataset || s.title;
+    return Array.isArray(query)?query.join('、'):String(query);
+  } catch {return s.title;}
+}
+function durationLabel(ms?:number) {
+  if(ms===undefined || !Number.isFinite(ms) || ms<0)return '';
+  return ms<1000?`${ms} 毫秒`:`${(ms/1000).toFixed(1)} 秒`;
+}
+function StepLine({step:s}:{step:Step}) {
+  const [expanded,setExpanded]=useState(false);
+  const failed=s.status==='failed';
+  const query=toolQuery(s);
+  const icon=s.kind==='file'?'document':s.kind==='review'?'shield':'search';
+  const verb=s.reason==='未确认完成'?'结果未确认':failed?'检索失败':s.status==='running'?'正在检索':'完成检索';
+  if(s.kind==='summary'||s.kind==='note')return <div className="fg-intro">{s.detail || s.title}</div>;
+  const special=s.name && /^(research_|skill|subagent|ask_user|rwb_record)/.test(s.name);
+  return <div className="fg-step" data-status={s.status}>
+    <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
+      data-tooltip={[toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
+      <ShellIcon name={icon}/>
+      {s.kind==='tool' && !special ? <>
+        <span>{verb}</span><span className="fg-step-query">{query}</span>
+      </> : <span className="fg-step-query">{s.kind==='file'?'完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 '):s.title}</span>}
+      {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
+      {s.kind==='tool' && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
+    </Button>
+    {expanded && <div className="fg-detail">
+      <strong>{s.name || s.title}</strong> · {labels[s.status] || s.status}
+      {s.kind==='tool' && <> · {toolGroup(s)}</>}
+      {s.args && s.args!=='{}' && <pre>{s.args}</pre>}{s.detail && <div className="fg-step-body">{s.detail}</div>}
+    </div>}
+  </div>;
+}
+function Activity({steps}:{steps:Step[]}) {
+  return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s}/>)}</div>;
+}
+function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTask=false}:{
+  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void;backgroundTask?:boolean
+}) {
+  const [expand,setExpand]=useState<boolean|null>(null);
+  const expanded=expand??(agent||running);
+  const completed=plan.filter(p=>p.status==='completed').length;
+  const progress=percent ?? (plan.length?Math.floor(100*completed/plan.length):undefined);
+  const body=useRef<HTMLDivElement>(null);
+  const end=useRef(true);
+  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,expanded]);
+  if(!steps.length && !running && !plan.length)return null;
+  const tools=steps.filter(s=>s.kind==='tool');
+  const succeeded=tools.filter(s=>s.status==='completed').length;
+  const failed=tools.filter(s=>s.status==='failed' && s.reason!=='未确认完成').length;
+  const unresolved=tools.length-succeeded-failed;
+  const hasIssue=failed>0 || (!running && unresolved>0);
+  const grouped=new Set(plan.map((p,i)=>p.subId || String(i+1)));
+  const items=steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成');
+  const loose=items.filter(s=>!s.subId||!grouped.has(s.subId));
+  const intro=loose.filter(s=>s.kind==='summary' && s.title!=='研究小结');
+  const other=loose.filter(s=>!intro.includes(s));
+  return <section className="fg-trail" aria-label="研究过程" data-agent={agent} data-active={running}>
+    {!agent && <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
+      <ShellIcon name={running?'spinner':hasIssue?'search':'checkCircle'}/>
+      {running?'分析中':tools.length?'检索记录':'分析过程'}
+      {succeeded>0 && <span>{succeeded} 次成功</span>}
+      {failed>0 && <span className={failed===tools.length?'fg-reason':'fg-partial'}>{failed} 次失败</span>}
+      {unresolved>0 && <span>{unresolved} 次{running?'进行中':'未确认'}</span>}
+      <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
+    </Button>}
+    {expanded && <div className="fg-think-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
+      {agent && !steps.length && !plan.length && running && <div className="fg-intro">正在理解您的需求并规划任务…</div>}
+      {!agent && !steps.length && running && <div className="fg-intro">{stage || '资料搜集中…'}</div>}
+      {agent && <Activity steps={intro}/>}
+      {plan.map((p,i)=>{
+        const matched=items.filter(s=>s.subId===(p.subId||String(i+1)));
+        const note=matched.find(s=>s.kind==='note');
+        return <section className="fg-task" key={i}>
+          <div className="fg-task-q" data-status={p.status}>
+            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='interrupted'?<ShellIcon name="stop"/>:p.status!=='pending'?<ShellIcon name="spinner"/>:null}</span>
+            <strong>{!agent && (i+1)+'. '}{p.title}</strong>
+          </div>
+          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')}/>
+            {note?.detail && <p>{note.detail.replace(/\[S\d+\]|[*#|>]/g,'').replace(/\s+/g,' ').slice(0,90)}…</p>}
+          </div>
+        </section>;
+      })}
+      <Activity steps={agent?other:loose}/>
+    </div>}
+    {agent && running && <div className="fg-runbar" role="status">
+      <ShellIcon name="spinner"/><div><strong>任务运行中 {progress===undefined?'':progress+'%'}</strong>
+      <small>{stage || plan.find(p=>p.status==='in_progress')?.title || steps.at(-1)?.title || '正在拆解任务'}</small>
+      {backgroundTask && <small>任务已在后台执行，可以切换至其他研究</small>}
+      <progress aria-label="任务进度" value={progress} max={100}/></div>
+      {stop && <Button variant="ghost" size="sm" aria-label="停止回答" data-tooltip="停止回答" onClick={stop}><ShellIcon name="stop"/></Button>}
+    </div>}
+  </section>;
+}
+
+function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:string) {
+  const seen=new Set<string>();
+  const groups:{name:string;kind:string;items:Source[]}[]=[];
+  if(agent)for(const step of steps.filter(s=>s.kind==='tool')){
+    const items=sources.filter(s=>step.sourceIds?.includes(s.id)&&!seen.has(s.id));
+    if(!items.length)continue;
+    items.forEach(s=>seen.add(s.id));
+    groups.push({name:toolQuery(step),kind:toolGroup(step),items});
+  }
+  const rest=sources.filter(s=>!seen.has(s.id));
+  if(rest.length||!agent)groups.push({name:agent?'其他参考文件':question,kind:agent?'数据来源':'',items:rest});
+  return groups;
+}
+
+function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:number)=>void}) {
+  const content = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
+    const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
+    if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
+  });
+  return <div className="fg-body" onClick={event=>{
+    const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
+    if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
+  }}><SafeMarkdown content={content}/></div>;
+}
+
+function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
+  const [expanded,setExpanded]=useState(false);
+  const filename=name.replace(/[\\/:*?"<>|\r\n]/g,'_').slice(0,72).replace(/\.md$/i,'')+'.md';
+  return <div className="fg-note">
+    <Button size="sm" variant="ghost" className="fg-note-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
+      {name}
+    </Button>
+    {expanded && <div className="fg-note-body">
+      <Markdown text={body} sources={refs} open={open}/>
+      <Button size="sm" onClick={()=>download(new Blob([body],{type:'text/markdown;charset=utf-8'}),filename)}>
+        下载
+      </Button>
+    </div>}
+  </div>;
+}
+
+function studyStatus(status:string){
+  const names:Record<string,string>={queued:'排队中',running:'运行中',completed:'已完成',failed:'失败',interrupted:'已中断',cancelled:'已停止',blocked:'受限',waiting_input:'待确认'};
+  return names[status] || '';
+}
+
+function timeOf(seconds:number) {
+  const d=new Date(seconds>1e12?seconds:seconds*1000);
+  if(Number.isNaN(d.valueOf()))return '';
+  return d.toDateString()===new Date().toDateString()
+    ?d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
+    :d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
+}
+
+type FormProps = FinGPTWorkspaceProps & {terminal: TerminalModel;delegation?:React.ReactNode;children:React.ReactNode};
+function SessionHeading({ title }: { title:string }) {
+  const label=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const node=label.current;
+    if(!node || typeof ResizeObserver==='undefined')return;
+    const measure=()=>{
+      if(node.scrollWidth>node.clientWidth)node.setAttribute('data-overflow','');
+      else node.removeAttribute('data-overflow');
+    };
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[title]);
+  return <header className="fg-session-title">
+    <span>FinGPT</span><span aria-hidden="true">/</span><strong ref={label} title={title}>{title}</strong>
+  </header>;
+}
+
+export function FinGPTTerminal(p:FormProps) {
+  const t=p.terminal;
+  const layout=new URLSearchParams(window.location?.search).get('fgLayout');
+  const [compact,setCompact]=useState(()=>window.matchMedia('(max-width: 30rem)').matches);
+  const docked=!['inline','header','focus'].includes(layout || '');
+  const headerMode=!docked && (compact || layout==='header');
+  useEffect(()=>{
+    const screen=window.matchMedia('(max-width: 30rem)');
+    const update=()=>setCompact(screen.matches);
+    screen.addEventListener('change',update);
+    return ()=>screen.removeEventListener('change',update);
+  },[]);
+  const addMenu=useRef<HTMLDivElement>(null);
+  const menuId=React.useId();
+  const [prefill,setPrefill]=useState('');
+  const [draft,setDraft]=useState(p.draft);
+  const [panel,setPanel]=useState('');
+  const [localDesk,setWorkspace]=useState('refs');
+  const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
+  const [hideDesk,setHideDesk]=useState(false);
+  const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
+  const [pending,setPending]=useState('');
+  const [methods,setMethods]=useState<DeskSkill[]>([]);
+  const [methodStatus,setMethodStatus]=useState('idle');
+  const [methodRetry,setMethodRetry]=useState(0);
+  useEffect(()=>{
+    setSkills([]);setMethods([]);setMethodStatus('idle');setSelected(undefined);setRecord(undefined);
+  },[p.accountNamespace]);
+  const [selected,setSelected]=useState<Study>();
+  const [title,setTitle]=useState('');
+  const [pinned,setPinned]=useState<number>();
+  const [skills,setSkills]=useState<DeskSkill[]>([]);
+  const recipe=t.recipe;
+  const [editing,setEditing]=useState<DeskSkill>();
+  const [fields,setFields]=useState<Record<string,string>>({});
+  const [record,setRecord]=useState<Answer>();
+  const [output,setOutput]=useState<DataResult>();
+  const [problem,setProblem]=useState('');
+  const [loading,setLoading]=useState(false);
+  const [local,setLocal]=useState(false);
+  const [search,setSearch]=useState('');
+  const localDrawer=useState(false);
+  const [side,setSide]=p.historyDrawer ?? localDrawer;
+  const [historyQuery,setHistoryQuery]=useState('');
+  const [historyFilter,setHistoryFilter]=useState('all');
+  const [activeCollapsed,setActiveCollapsed]=useState(false);
+  const [view,setView]=useState('tool');
+  const [focus,setFocus]=useState(0);
+  const [direct,setDirect]=useState('');
+  const [args,setArgs]=useState('{}');
+  const [domains,setDomains]=useState<Domain[]>([]);
+  const terminal=useRef<HTMLDivElement>(null);
+  const input=useRef<HTMLTextAreaElement>(null);
+  const attach=useRef<HTMLInputElement>(null);
+  const request=useRef<AbortController | null>(null);
+  const feed=useRef<HTMLDivElement>(null);
+  const follow=useRef(true);
+  const mode=researchModes.find(x=>x.value===p.researchDepth) || researchModes[0];
+  const home=!record && !pending && !t.messages.length && !t.running && !t.steps.length
+    && !t.runError && !t.errorReading && t.status!=='cancelled' && !(p.sessionId && p.loading);
+  const currentRound=t.messages.find(m=>m.turn && m.turn.id===pinned)?.turn || t.desk;
+  const refs=record?.sources || currentRound?.sources || t.sources;
+  const agent=(record?.mode || currentRound?.mode || t.lastMode || mode.value)==='agent';
+  const deskSteps=record?.steps || currentRound?.steps || t.steps;
+  const grouped=agent || (record?.mode || currentRound?.mode || mode.value)==='deep';
+  const [away,setAway]=useState(false);
+  const [deskAway,setDeskAway]=useState(false);
+  const deskScroll=useRef<HTMLDivElement>(null);
+  const notesScroll=useRef(true);
+  const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
+  const [downloadReport,setDownloadReport]=useState<ResearchExport>();
+  const [saving,setSaving]=useState('');
+  const [exportError,setExportError]=useState('');
+  const readMode=record?.mode || mode.value;
+  const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
+  const sharedDesk=!!t.openReferences;
+  const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && !!(refs.length || notes.length || grouped || record);
+  const running=record ? false : t.running || !!pending;
+  const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
+  const fileItems=record?[]:t.files;
+  const latest=t.messages.filter(m=>m.role==='user').at(-1);
+  const pendingQuestion=running && (!latest || (pending && latest.text!==pending));
+  const questions=record?[]:t.messages.filter(m=>m.role==='user' && !m.intermediate && m.text).map(m=>m.text);
+  if(pendingQuestion)questions.push(currentQuestion);
+  const [activeQuestion,setActiveQuestion]=useState(0);
+  function trackQuestion(el:HTMLDivElement){
+    if(questions.length<2)return;
+    const nodes=el.querySelectorAll<HTMLElement>('.fg-user');
+    let index=nodes.length-1;
+    if(el.scrollTop+el.clientHeight<el.scrollHeight-1){
+      const threshold=el.scrollTop+el.clientHeight*0.15;
+      while(index>0 && nodes[index].offsetTop>threshold)index--;
+    }
+    setActiveQuestion(Math.max(0,index));
+  }
+  function jumpQuestion(index:number){
+    const el=feed.current;
+    const target=el?.querySelectorAll<HTMLElement>('.fg-user')[index];
+    if(!el || !target)return;
+    follow.current=index===questions.length-1;
+    el.scrollTop=Math.max(0,target.offsetTop-12);
+    setActiveQuestion(index);
+  }
+  const tasks=record ? [] : currentRound?.plan || t.plan;
+  const visibleNotes=notes.length+tasks.length;
+  const noteReport=record?.answer ?? currentRound?.answer ?? t.report;
+  const showWriting=!record && t.running && currentRound===t.desk;
+  const taskText=tasks.map(s=>'- ['+(s.status==='completed'?'x':' ')+'] '+s.title).join('\n');
+  const showSidebar=(target:string)=>{
+    setWorkspace(target);setHideDesk(false);
+    if(sharedDesk)t.openReferences?.();
+    else if(narrow)setPanel('detail');
+  };
+  const enabled=!pending && !p.busy && !t.running && !p.loading && !loading;
+  const picked=[...t.toolIds,...t.methodIds,p.selectedSkill].filter(Boolean);
+  const modelValue=local?'local':p.model;
+  const modelGroups=new Map<string,typeof p.modelOptions>();
+  for(const option of p.modelOptions){
+    const group=option.group || '';
+    if(!modelGroups.has(group))modelGroups.set(group,[]);
+    modelGroups.get(group)?.push(option);
+  }
+
+  const controls=researchModes.map(({value,label})=>({value,label}));
+
+  const functions=[...t.tools,...t.capabilities];
+  const openExport=(report:ResearchExport)=>{setExportError('');setDownloadReport(report);};
+  async function saveReport(format:string){
+    if(!downloadReport || saving)return;
+    setSaving(format);setExportError('');
+    const report=downloadReport;
+    const file=exportName(report);
+    try{
+      if(format==='pdf')printReport(report);
+      else if(format==='png')download(await exportImage(report),file+'.png');
+      else if(format==='docx')download(wordDocument(report),file+'.docx');
+      else download(new Blob([reportWithSources(report)],{type:'text/markdown;charset=utf-8'}),file+'.md');
+      setDownloadReport(undefined);
+    }catch(error){t.log('report_export_failed');setExportError(errorText(error));}
+    finally{setSaving('');}
+  }
+  const openPanel=(name:string)=>{setPanel(name);setProblem('');setFocus(0);};
+  function dismiss() {
+    request.current?.abort();request.current=null;setLoading(false);setPanel('');
+    if(!record?.local)setOutput(undefined);
+    setProblem('');setFocus(0);setDirect('');
+  }
+  const failed=(err:unknown)=>{t.log('action_failed');setProblem(errorText(err));};
+  async function run(action:()=>void|Promise<void>){
+    try {setProblem('');await action();} catch(err){failed(err);}
+  }
+  function fill(text:string,append=false) {
+    const next=append && draft.trim() && draft.trim()!==text ? draft.trim()+'\n\n'+text : text;
+    setDraft(next);t.setDraft(next);
+    requestAnimationFrame(()=>{input.current?.focus();});
+  }
+  function startNew(){
+    setPinned(undefined);setLocal(false);
+    dismiss();setRecord(undefined);setPending('');setSide(false);
+    void run(async()=>{await t.reset();setDraft('');});
+  }
+  useEffect(()=>{
+    const media=window.matchMedia('(max-width: 74rem)');
+    const update=()=>{setNarrow(media.matches);if(!media.matches)setPanel(current=>current==='detail'?'':current);};
+    media.addEventListener('change',update);
+    return ()=>media.removeEventListener('change',update);
+  },[]);
+  useEffect(()=>{
+    const closeMenu=()=>addMenu.current?.hidePopover?.();
+    window.addEventListener('resize',closeMenu);
+    return ()=>window.removeEventListener('resize',closeMenu);
+  },[]);
+  useLayoutEffect(()=>{setDraft(p.draft);},[p.draft,p.sessionId]);
+  function applyPrefill(prompt:string,replace=false) {
+    const result=t.prefill(prompt,replace);
+    if(result!=='applied'){setPrefill(prompt);return;}
+    setPrefill('');setPinned(undefined);setLocal(false);setRecord(undefined);
+    setDraft(prompt);
+    requestAnimationFrame(()=>{input.current?.focus();});
+  }
+  useEffect(()=>{
+    if(p.sessionId){setPrefill('');return;}
+    const consumePrefill=()=>{
+      const prompt=takePrompt(p.accountNamespace);
+      if(!prompt)return;
+      if(enabled)applyPrefill(prompt);
+      else setPrefill(prompt);
+    };
+    consumePrefill();
+    window.addEventListener('rwb:fingpt-prefill',consumePrefill);
+    return ()=>window.removeEventListener('rwb:fingpt-prefill',consumePrefill);
+  },[p.sessionId,p.accountNamespace,enabled]);
+  useLayoutEffect(()=>{
+    const container=terminal.current?.parentElement;
+    const dock=document.querySelector('.rwb-icon-dock');
+    if(!container || !dock)return;
+    function resize() {
+      if(!container || !dock)return;
+      const inset=Math.max(0,dock.getBoundingClientRect().right-container.getBoundingClientRect().left);
+      container.style.setProperty('--fg-dock-inset',inset+'px');
+    }
+    resize();
+    const observer=new ResizeObserver(resize);
+    observer.observe(dock);observer.observe(container);
+    return ()=>{observer.disconnect();container.style.removeProperty('--fg-dock-inset');};
+  },[]);
+  useEffect(()=>{
+    const abort=new AbortController();
+    void t.skills(abort.signal).then(rows=>{if(!abort.signal.aborted)setSkills(rows);})
+      .catch(()=>{if(!abort.signal.aborted)t.log('skills_unavailable');});
+    return ()=>abort.abort();
+  },[p.accountNamespace]);
+  useEffect(()=>{
+    if(panel!=='tools' || view!=='desk')return;
+    const abort=new AbortController();
+    setMethodStatus('loading');
+    void t.methods(abort.signal).then(rows=>{
+      if(abort.signal.aborted)return;
+      setMethods(rows);setMethodStatus('loaded');
+    }).catch(()=>{
+      if(abort.signal.aborted)return;
+      t.log('strategy_directory_unavailable');setMethods([]);setMethodStatus('failed');
+    });
+    return ()=>abort.abort();
+  },[panel,view,methodRetry,p.accountNamespace]);
+  const allSkills=[...skills,...methods];
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useLayoutEffect(()=>{
+    const el=feed.current;
+    if(!el)return;
+    if(follow.current)el.scrollTop=el.scrollHeight;
+    trackQuestion(el);
+  },[p.messages,t.steps.length,t.desk?.answer.length,record,questions.length]);
+  useLayoutEffect(()=>{
+    const el=feed.current;
+    if(!el || typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(()=>{
+      if(follow.current)el.scrollTop=el.scrollHeight;
+    });
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[home]);
+  useLayoutEffect(()=>{
+    const el=deskScroll.current;
+    if(el && notesScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
+  },[refs.length,notes.length,running,workspace,focus]);
+  useEffect(()=>{
+    if(!focus)return;
+    const frame=requestAnimationFrame(()=>{
+      const node=document.getElementById('fg-source-'+focus);
+      node?.scrollIntoView({block:'center'});node?.focus({preventScroll:true});
+    });return ()=>cancelAnimationFrame(frame);
+  },[focus,panel,workspace,hideDesk,pinned,p.referenceHost]);
+  function source(n:number,turnId?:number){
+    setPinned(turnId);
+    showSidebar('refs');setFocus(n);
+    if(focus===n)document.getElementById('fg-source-'+n)?.scrollIntoView({block:'center'});
+  }
+  async function fetchFor(name:string,task:(signal:AbortSignal)=>Promise<void>){
+    request.current?.abort();
+    const abort=new AbortController();request.current=abort;setLoading(true);openPanel(name);
+    try {await task(abort.signal);} catch(err){if(!abort.signal.aborted)failed(err);}
+    finally{if(request.current===abort)setLoading(false);}
+  }
+  function submit(question=draft) {
+    if(!enabled || t.errorReading || !question.trim())return;
+    if(local) {
+      void fetchFor('lookup',async signal=>{
+        const result=await t.lookup(question,signal);
+        if(signal.aborted)return;
+        const answer=t.summarize(question,result);
+        setOutput(result);setWorkspace('refs');setHideDesk(false);setPanel('');setRecord(answer);
+        follow.current=true;setAway(false);
+      });
+      return;
+    }
+    follow.current=true;
+    void run(async()=>{
+      if(!t.ready)throw new Error('请先配置工作台模型，或选择「本地检索」直接查 DataHub。');
+      setPending(question);setHideDesk(false);setWorkspace('refs');
+      setPinned(undefined);
+      try {await t.send(question);}
+      finally{setPending('');}
+    });
+  }
+  function chooseTool(id:string,kind:string){
+    void run(()=>t.choose(kind,id));
+  }
+  function menu(kind='tool'){
+    setEditing(undefined);setView(kind);setSearch('');openPanel('tools');
+    if(!domains.length) void run(async()=>setDomains(await t.directory()));
+  }
+  function editSkill(skill:DeskSkill){
+    setEditing(skill);setProblem('');
+    const values=Object.fromEntries(Object.entries(skill.inputSchema.properties||{}).map(([id,f])=>{
+      const initial=recipe?.id===skill.id?recipe.arguments[id]:f.default;
+      if(Array.isArray(initial))return [id,initial.map(x=>f.unit==='percent'?Number(x)*100:x).join(', ')];
+      return [id,id==='query'&&draft?draft:String(initial??'')];
+    }));
+    setFields(values);
+  }
+  function useSkill(){
+    if(!editing)return;
+    const args:Record<string,unknown>={};
+    for(const [id,field] of Object.entries(editing.inputSchema.properties||{})){
+      const text=fields[id]?.trim()||'';
+      if(!text && editing.inputSchema.required?.includes(id)){setProblem('请填写'+(field.description||id));return;}
+      if(field.type==='array'){
+        const rows=text.split(/[,，\s]+/).filter(Boolean);
+        if(field.items?.type==='number'){
+          const values=rows.map(x=>Number(x)/(field.unit==='percent'?100:1));
+          if(values.some(v=>!Number.isFinite(v))){setProblem('请输入数值序列');return;}
+          args[id]=values;
+        }else args[id]=rows;
+      }else args[id]=field.type==='integer'?Number(text):text;
+    }
+    try{t.options('alphadesk',{id:editing.id,arguments:args});}
+    catch(error){failed(error);return;}
+    setLocal(false);p.onResearchDepthChange?.(editing.mode);
+    if(!draft.trim())fill(editing.name+' · '+(fields.query || fields.codes || fields.code || fields.focus || '依据当前可用数据研究'));
+    dismiss();
+  }
+  const background=t.history.some(item=>item.running && item.id!==p.sessionId);
+  useEffect(()=>{
+    if(!background)return;
+    let stopped=false;
+    let timer:number;
+    async function refresh(){
+      try{if(!document.hidden)await t.refreshHistory();}
+      catch{t.log('history_refresh_failed');}
+      finally{if(!stopped)timer=window.setTimeout(refresh,5000);}
+    }
+    timer=window.setTimeout(refresh,3000);
+    return ()=>{stopped=true;window.clearTimeout(timer);};
+  },[background,p.sessionId]);
+  const historyTerm=historyQuery.trim().toLowerCase();
+  const visibleStudies=t.history.filter(x=>
+    (historyFilter==='all' || x.running===(historyFilter==='active')) &&
+    (x.title || '未命名研究').toLowerCase().includes(historyTerm));
+  const history=<div className="fg-tasks">
+    <div className="fg-create">
+      <label className="fg-search">
+        <ShellIcon name="search"/>
+        <input type="search" aria-label="搜索研究标题" placeholder="搜索" value={historyQuery}
+          onChange={e=>setHistoryQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape' && historyQuery){e.stopPropagation();setHistoryQuery('');}}}/>
+      </label>
+      <div className="fg-history-filter" data-active={historyFilter!=='all'}
+        data-tooltip={historyFilter==='all'?'筛选研究':historyFilter==='active'?'正在研究':'历史研究'}>
+        <ShellIcon name="listFilter"/>
+        <Select aria-label="筛选研究" value={historyFilter} onChange={e=>setHistoryFilter(e.target.value)}>
+          <option value="all">全部研究</option>
+          <option value="active">正在研究</option>
+          <option value="past">历史研究</option>
+        </Select>
+      </div>
+      <Button variant="ghost" aria-label="新建研究" data-tooltip="新建研究" onClick={startNew}><ShellIcon name="edit"/></Button>
+    </div>
+    <div className="fg-history-list">
+    {!visibleStudies.length && <p>{historyTerm || historyFilter!=='all'?'无匹配记录':'暂无研究记录'}</p>}
+    {[true,false].map(running=>{
+      const group=running?'active':'past';
+      const items=visibleStudies.filter(x=>x.running===running);
+      if(!items.length)return null;
+      const expanded=!running || !!historyTerm || !activeCollapsed;
+      return <section key={group}>
+        {running && <header><button type="button" aria-expanded={expanded} disabled={!!historyTerm}
+          onClick={()=>setActiveCollapsed(prev=>!prev)}>
+          正在研究<span className="is-num">{items.length}</span>
+        </button></header>}
+        {expanded && items.map(item=><div className="fg-study" key={item.id} data-selected={item.id===p.sessionId}>
+          <a href={item.href} aria-current={item.id===p.sessionId?'page':undefined} data-tooltip={item.title} onClick={()=>{setRecord(undefined);setSide(false);}}>
+            <span className="fg-history-title">
+              <strong>{item.title || '未命名研究'}</strong>
+              {item.running ? <small>{item.progress!==undefined?item.progress+'%':studyStatus(item.status) || '运行中'}</small> : <time>{timeOf(item.time)}</time>}
+            </span>
+            <small className="fg-history-meta">
+              <span>{researchModes.find(x=>x.value===item.mode)?.label}</span>
+              {item.model && <span className="fg-history-model" data-tooltip={item.model}>{item.model}</span>}
+              {item.running ? <time>{timeOf(item.time)}</time> : <span>{studyStatus(item.status)}</span>}
+            </small>
+            {item.running && <progress aria-label={item.title+'进度'} max={100} value={item.progress}/>}
+          </a>
+          <Button size="sm" variant="ghost" aria-label="管理研究" data-tooltip="管理研究"
+            onClick={()=>{setSelected(item);setTitle(item.title);setSide(false);openPanel('manage');}}><ShellIcon name="more"/></Button>
+        </div>)}
+      </section>;
+    })}
+    </div>
+  </div>;
+  const message=<div role="alert" className="fg-error">{problem}</div>;
+  const modeToggle=<Select className="fg-mode" aria-label="问答模式" value={readMode}
+    disabled={!enabled || Boolean(record) || !p.onResearchDepthChange}
+    onChange={e=>{setLocal(false);p.onResearchDepthChange?.(e.target.value);}}>
+    {controls.map(x=><option key={x.value} value={x.value}>{x.label}</option>)}
+  </Select>;
+  const add=<>
+    <Button variant="ghost" size="sm" className="fg-add" aria-label="添加与设置" data-tooltip="添加与设置"
+      disabled={!enabled} popoverTarget={menuId} aria-controls={menuId} onClick={e=>{
+        const box=e.currentTarget.getBoundingClientRect();
+        const style=addMenu.current!.style;
+        const below=window.innerHeight-box.bottom;
+        const above=home ? below<80 && box.top>below : box.top>=80;
+        style.left=box.left+'px';
+        style.top=above?'auto':box.bottom+4+'px';
+        style.bottom=above?(window.innerHeight-box.top+4)+'px':'auto';
+        style.maxHeight=Math.max(0,(above?box.top:below)-12)+'px';
+      }}><ShellIcon name="plus"/></Button>
+    <div id={menuId} ref={addMenu} popover="auto" className="fg-add-menu" role="group" aria-label="添加与设置">
+      <Button variant="ghost" disabled={!enabled || local} data-tooltip={local?'本地检索不支持附件':undefined}
+        onClick={()=>{addMenu.current?.hidePopover();attach.current?.click();}}><ShellIcon name="paperclip"/>上传资料{docked && <small>文件与图片</small>}</Button>
+      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
+      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
+      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();openPanel('settings');}}><ShellIcon name="slidersHorizontal"/>研究设置{docked && <small>截止日期与交付格式</small>}</Button>
+      {p.delegation}
+    </div>
+  </>;
+  const composer=<div className="fg-compose" data-dropzone="" data-paste-support="">
+    <div className="fg-input">
+      {(recipe || picked.length>0 || p.attachments?.length || t.formats || p.researchAsOf) ?
+        <div className="fg-row fg-chips">
+          {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
+          {picked.map(id=>{const item=functions.find(f=>f.id===id);return item?<Button size="sm" key={id} onClick={()=>chooseTool(item.id,item.kind || 'tool')}>{item.name}<ShellIcon name="close"/></Button>:null;})}
+          {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}>{a.name}<ShellIcon name="close"/></Button>)}
+          {t.formats && <Button size="sm" onClick={()=>t.format(null)}>{t.formats.join(' / ').toUpperCase() || '仅对话'}<ShellIcon name="close"/></Button>}
+          {p.researchAsOf && <Button size="sm" onClick={()=>p.onResearchAsOfChange?.('')}>{p.researchAsOf}<ShellIcon name="close"/></Button>}
+        </div>:null}
+      <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
+        placeholder={local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题…'}
+        onChange={event=>{setDraft(event.target.value);t.setDraft(event.target.value);}}
+        onKeyDown={event=>{if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
+          event.preventDefault();event.stopPropagation();submit();
+        }}}/>
+      <div className="fg-row fg-bar">
+        {add}
+        {(!home || layout!=='focus' || headerMode) && modeToggle}
+        <Select className="fg-model" aria-label="选择模型" value={modelValue} disabled={!enabled} onChange={e=>{
+          const value=e.target.value;
+          setLocal(value==='local');
+          if(value!=='local' && value!==p.model)p.onModelChange?.(value);
+        }}>
+          {Array.from(modelGroups,([group,items])=>{
+            const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled}>{m.label}</option>);
+            return group?<optgroup key={group} label={group}>{choices}</optgroup>:choices;
+          })}
+          <option value="local">本地检索</option>
+        </Select>
+        <input hidden type="file" ref={attach} multiple onChange={e=>{
+          const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
+        }}/>
+        {home && !headerMode && layout==='focus' && modeToggle}
+        {t.canStop ? <Button variant="primary" aria-label="停止" data-tooltip="停止" disabled={p.busy} onClick={()=>void run(t.cancel)}><ShellIcon name="stop"/>{!docked && '停止'}</Button> :
+          <Button variant="primary" aria-label={local?'检索':'发送'} data-tooltip={local?'检索':'发送'} disabled={!draft.trim() || !enabled || t.errorReading} onClick={()=>submit()}>{docked?<ShellIcon name="arrowUp"/>:<>{local?'检索':'发送'}<ShellIcon name="send"/></>}</Button>}
+      </div>
+    </div>
+    {!panel && problem && message}
+    {p.error && <div className="fg-error">{p.error}</div>}
+    {!t.ready && problem && <a href="#/settings/model">打开模型设置</a>}
+  </div>;
+  const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs).details;
+  const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
+  const hasWorkNotes=visibleNotes>0;
+  const desk=<div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
+    {!sharedDesk && <div className="fg-row fg-desk-title">
+      <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
+      <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
+    </div>}
+    {(hasWorkNotes || sharedDesk) && <div className="fg-row fg-ref-tools">
+      <span>{workspace==='refs'?'引用来源':'工作笔记'} <span className="count">{workspace==='refs'?refs.length:visibleNotes}</span></span>
+      {!sharedDesk && hasWorkNotes && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
+        {workspace==='refs'?'工作笔记':'返回来源'}
+      </Button>}
+    </div>}
+    <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
+      {workspace==='refs' || (!sharedDesk && !hasWorkNotes)?<>
+        {refs.length===0 && !fileItems.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
+        {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
+          <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
+          <ol className="fg-sources">{group.items.map(item=>{
+            const n=sourceNumber(item,refs.indexOf(item));
+            return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
+          })}</ol>
+        </div>)}
+        {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download>{f.name}</a>)}</details>}
+      </>:<>
+        {!hasWorkNotes && <p className="fg-empty">本轮暂无工作笔记</p>}
+        {tasks.map((item,i)=>{
+          const id=item.subId || String(i+1);
+          const files=deskSteps.filter(s=>s.kind==='file' && s.subId===id && /^新建 /.test(s.title));
+          const fileNames=files.map(file=>file.title.slice(3));
+          const taskNotes=notes.filter(n=>n.subId===id);
+          const noteTitle=fileNames.find(name=>name!=='最终报告.md' && name!=='todo.md' && name.endsWith('.md'));
+          return <div key={id} className="fg-group">
+            <div className="fg-query" data-tooltip={item.title}>{i+1}. {item.title.slice(0,40)}</div>
+            {agent && item.status!=='pending' && deskSteps.some(s=>s.kind==='file' && s.title.endsWith('todo.md')) &&
+              <NoteFile name="todo.md" body={taskText} refs={refs} open={n=>source(n,pinned)}/>}
+            {taskNotes.map((n,j)=><NoteFile key={j} name={j===0 && noteTitle?noteTitle:n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
+            {fileNames.includes('最终报告.md') && noteReport && !showWriting &&
+              <NoteFile name="最终报告.md" body={noteReport} refs={refs} open={n=>source(n,pinned)}/>}
+          </div>;
+        })}
+        {notes.filter(n=>!tasks.some((item,i)=>n.subId===(item.subId||String(i+1)))).map((n,i)=>
+          <NoteFile key={i} name={n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
+        {!record && t.quality && <p className="fg-file">{labels[t.quality] || t.quality}</p>}
+        {!record && t.issues.map((item,i)=><p key={i}>{item}</p>)}
+        {(!record && t.report) && <Markdown text={t.report} sources={refs} open={source}/>}
+      </>}
+    </div>
+    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{notesScroll.current=true;setDeskAway(false);setFocus(0);if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}>回到底部</Button>}
+  </div>;
+  const exitLookup=(q='')=>{
+    setRecord(undefined);setOutput(undefined);dismiss();setPinned(undefined);
+    if(!q)return;
+    if(p.sessionId && !draft.trim() && !p.attachments?.length){
+      void run(async()=>{await t.reset();fill(q);});
+    }else fill(q,true);
+  };
+  const requestHeader=<header className="fg-row fg-head">
+    {record?.local && <small>本地检索 · DataHub 原始快照</small>}
+    {!sharedDesk && !deskOpen && refs.length>0 && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
+  </header>;
+  function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
+    if(!text)return null;
+    const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
+      model:record?'本地检索':t.model};
+    const display=!streaming && round?.status==='completed' ? splitSources(text,round.sources).text : text;
+    const body=<Markdown text={display} sources={report.sources} open={n=>source(n,round?.id)}/>;
+    if(!(round?.mode?round.mode==='agent':agent))return body;
+    const title=reportTitle(report);
+    const incomplete=round ? !['completed','running'].includes(round.status) :
+      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
+    const blocked=streaming || incomplete;
+    return <section className="fg-report">
+      <header className="fg-row"><ShellIcon name="document"/><strong>{title}</strong>
+        <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report)}>导出</Button>
+      </header>
+      {body}
+    </section>;
+  }
+  const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
+  const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
+  const realFeed=<>
+    {t.messages.map((m,i)=>{
+      if(m.intermediate || !m.text)return null;
+      if(m.role==='user'){
+        const next=t.messages.slice(i+1).find(x=>x.role==='user');
+        const thisTurn=latest===m && (!pending || pending===m.text);
+        const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
+        return <React.Fragment key={m.id}><article className="fg-msg fg-user">{m.text}</article>
+          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} stage={m.turn?.stage} percent={m.turn?.pct} backgroundTask={t.running && t.engine==='alphadesk'} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
+        </React.Fragment>;
+      }
+      const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
+      return <article key={m.id} className="fg-msg fg-assistant">
+        {answerBody(m.text,question,m.turn,m.streaming)}
+        {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+          busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
+          run={run}/>}
+        {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
+          <div className="fg-followups" role="group" aria-label="后续研究问题">
+            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
+          </div>}
+      </article>;
+    })}
+    {pendingQuestion && <>
+      <article className="fg-msg fg-user">{currentQuestion}</article>
+      <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} running stage={pending?'正在提交研究':'正在收集资料'}/>
+    </>}
+    {!latest && !running && !!t.steps.length && <Activity steps={t.steps}/>}
+    {t.runError && <div role="alert" className="fg-error fg-run-error">
+      {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
+        <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></> : t.runError}
+      {!running && latest?.text && <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>}</div>}
+    {t.errorReading && <div className="fg-row"><Button onClick={()=>void run(t.reopen)}>重新读取</Button><Button onClick={startNew}>新建研究</Button></div>}
+    {t.status==='cancelled' && <p role="status">已停止研究</p>}
+    {p.children}
+  </>;
+  const lookupFeed=record && <>
+    <article className="fg-msg fg-user">{record.question}</article>
+    <article className="fg-recording">
+      <ResearchTrail steps={record.steps} plan={[]} agent={false} running={false} stage="检索过程" percent={100}/>
+      {answerBody(record.answer,record.question)}
+    </article>
+    <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled}/>
+  </>;
+  return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
+    <aside className="fg-history" aria-label="研究任务">{history}</aside>
+    <div className="fg-main">
+      {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find(m=>m.role==='user')?.text || '新研究'}/>}
+      <div className="fg-mobile"><Button variant="ghost" onClick={()=>setSide(true)}><ShellIcon name="sidebar"/>研究记录</Button><Button variant="ghost" onClick={startNew}><ShellIcon name="edit"/>新建研究</Button></div>
+      {p.notices?.filter((n,i,a)=>a.findIndex(x=>x.text===n.text)===i).map((n,i)=><div className="fg-notice" key={i} role="status">{n.text}</div>)}
+      {home?<div className="fg-home">
+        <header className="fg-welcome">
+          <h1><span className="brand-mark"><img src="/static/assets/brand/brand-mark.png" alt="华安" width={108} height={120}/></span><span>今天想在FinGPT研究什么</span></h1>
+        </header>
+        {composer}
+        {p.sessionId && p.children}
+      </div>:<>
+        {requestHeader}
+        <div className="fg-reader">
+        {questions.length>1 && <nav className="fg-turn-rail" aria-label="本次会话提问">
+          {questions.map((text,index)=>{
+            const label=`第 ${index+1} 轮 · ${text.trim().replace(/\s+/g,' ').slice(0,80)}`;
+            return <button type="button" key={index} data-tooltip={label} aria-label={label}
+              aria-current={index===activeQuestion?'location':undefined} onClick={()=>jumpQuestion(index)}/>;
+          })}
+        </nav>}
+        <div className="fg-feed" ref={feed} onWheel={e=>{if(e.deltaY<0)follow.current=false;}}
+          onTouchMove={()=>{follow.current=false;}} onScroll={e=>{const n=e.currentTarget;trackQuestion(n);follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
+          {record ? lookupFeed:realFeed}
+        </div>
+        </div>
+        {away && <Button className="fg-bottom" size="sm" variant="ghost" onClick={()=>{follow.current=true;setAway(false);if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
+        {record?.local?<div className="fg-row fg-controls">
+          <Button variant="ghost" onClick={()=>openPanel('lookup')}>查看原始数据</Button>
+          <Button variant="ghost" onClick={()=>exitLookup()}>返回提问</Button>
+          <Button variant="primary" onClick={()=>{setLocal(false);exitLookup();}}>用模型研究</Button>
+        </div>:composer}
+      </>}
+    </div>
+    {sharedDesk && p.referenceHost && createPortal(desk,p.referenceHost)}
+    {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
+    <GlassModal open={!!prefill && !p.sessionId} size="sm" title="替换当前草稿？" onClose={()=>setPrefill('')}>
+      <div className="fg-dialog">
+        <p>替换将清除原问题和研究配置，解除附件关联。原文件仍会保留，新问题不会自动发送。</p>
+        <p>{prefill.slice(0,160)}{prefill.length>160?'…':''}</p>
+        <div className="fg-row">
+          <Button onClick={()=>setPrefill('')}>保留草稿</Button>
+          <Button variant="danger" disabled={!enabled} onClick={()=>applyPrefill(prefill,true)}>替换草稿</Button>
+        </div>
+      </div>
+    </GlassModal>
+    <GlassModal open={Boolean(full)} size="lg" className="fg-report-reader" title={full?reportTitle(full.report):'最终报告'} onClose={()=>setFull(undefined)}>
+      {full && <>
+        <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
+          <ShellIcon name="download"/>导出
+        </Button></div>
+        <Markdown text={full.report.markdown} sources={full.report.sources} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+      </>}
+    </GlassModal>
+    <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={()=>{if(!saving)setDownloadReport(undefined);}}>
+      {downloadReport && <div className="fg-dialog fg-export-options">
+        <strong>{reportTitle(downloadReport)}</strong>
+        {Object.entries({docx:'Word 文档',pdf:'打印 / PDF',png:'长图 PNG',md:'Markdown'}).map(([format,name])=>
+          <Button key={format} variant="ghost" disabled={!!saving} pending={saving===format} onClick={()=>void saveReport(format)}>
+            <ShellIcon name={saving===format?'spinner':'download'}/>{saving===format?'导出中…':name}
+          </Button>)}
+        {exportError && <p className="fg-error" role="alert">{exportError}</p>}
+      </div>}
+    </GlassModal>
+    <GlassModal open={side} title="研究任务" drawer onClose={()=>setSide(false)}>{side && history}</GlassModal>
+    <GlassModal open={Boolean(panel)} size="lg" drawer={panel==='detail'} onClose={dismiss}
+      title={({manage:'管理研究',trash:'删除研究',tools:'工具与技能',settings:'研究设置',detail:'研究详情',lookup:'DataHub 检索',} as Record<string,string>)[panel] || 'FinGPT'}>
+      <div className="fg-dialog">
+        {problem && message}
+        {loading && <p role="status">正在读取 DataHub…</p>}
+        {selected && panel==='manage' && <>
+          <input className="rwb-input" aria-label="研究标题" value={title} onChange={e=>setTitle(e.target.value)} maxLength={80}/>
+          <div className="fg-row">
+            <Button variant="primary" disabled={!title.trim()} onClick={()=>void run(async()=>{await t.rename(selected.id,title.trim());dismiss();})}>重命名</Button>
+            <Button disabled={selected.running} variant="danger" onClick={()=>openPanel('trash')}>删除</Button>
+          </div>
+        </>}
+        {selected && panel==='trash' && <>
+          <p>将「{selected.title}」移到回收站？</p>
+          <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
+        </>}
+        {panel==='settings' && <>
+          <SegmentedControl label="执行方式" options={[{value:'alphadesk',label:'AlphaDesk'},{value:'dsh',label:'DSH'}]} value={t.engine} disabled={Boolean(p.sessionId) || !enabled} onChange={value=>void run(()=>t.options(value))}/>
+          <small>新会话默认使用制定计划、取证和成稿的 AlphaDesk 流程。原生脚本、数据库、指定文件交付和方法使用 DSH。执行方式随会话保留。</small>
+          <label>研究截止日期 <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/></label>
+          <h3>交付格式</h3><div className="fg-row">
+            <Button pressed={t.formats===null} onClick={()=>t.format(null)}>自动</Button>
+            <Button pressed={t.formats?.length===0} onClick={()=>t.format([])}>仅对话</Button>
+            {formats.map(f=><Button key={f} disabled={Boolean(t.formats && t.formats.length>=5 && !t.formats.includes(f))} pressed={t.formats?.includes(f)} onClick={()=>t.format(t.formats?.includes(f)?t.formats.filter(x=>x!==f):[...(t.formats||[]),f])}>{f.toUpperCase()}</Button>)}
+          </div><p>数据来自 DataHub 与本会话上传的资料。模型和工具沿用工作台授权。</p>
+          <div className="fg-row"><a href="#/settings/model">模型设置</a><a href="#/settings/data">数据源设置</a><a href="#/skills">能力中心</a></div>
+        </>}
+        {panel==='tools' && <>
+          <SegmentedControl label="能力类型" hideLegend value={view} onChange={v=>{setView(v);setSearch('');setDirect('');setEditing(undefined);setProblem('');}}
+            options={[{value:'desk',label:'AlphaDesk · '+allSkills.length},{value:'tool',label:'工具 · '+t.tools.length},{value:'skill',label:'技能'},{value:'method',label:'方法'},{value:'apps',label:'工作台'}]}/>
+          {view==='desk'?<>
+            {editing?<div className="fg-direct">
+              <strong>{editing.name}</strong><p>{editing.desc}</p>
+              {editing.execution==='method-reference' && <small>从 DataHub 读取方法原文和标的行情，按实际证据核对。不会运行原生策略或交易。</small>}
+              {Object.entries(editing.inputSchema.properties||{}).map(([id,f])=><label className="fg-param" key={id}>
+                {f.description||({focus:'研究方向',query:'研究问题',periods:'年化期数',country:'国家地区'} as Record<string,string>)[id]||id}
+                {f.enum?<Select value={fields[id]||''} onChange={e=>setFields({...fields,[id]:e.target.value})}>{f.enum.filter(v=>!(id==='period' && v==='5y')).map(v=><option key={v} value={v}>{v}</option>)}</Select>:
+                <input className="rwb-input" maxLength={f.maxLength} value={fields[id]||''} onChange={e=>setFields({...fields,[id]:e.target.value})}/>}
+              </label>)}
+              <small>原版步骤 · {editing.steps.map(a=>a.tool).join(' → ')}</small>
+              <div className="fg-row"><Button onClick={()=>setEditing(undefined)}>返回</Button><Button variant="primary" onClick={useSkill}>选用</Button></div>
+            </div>:<>
+              <input className="rwb-input" aria-label="搜索 AlphaDesk 技能" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索技能、研究主题或分类"/>
+              {p.sessionId && t.engine==='dsh' && <p>当前为 DSH 会话，请在新研究中选择 AlphaDesk 技能。</p>}
+              {!skills.length && <p>原技能目录未连接，请检查 DataHub 中的本机研究库。</p>}
+              <div className="fg-row">
+                <small>{skills.length} 个固定技能 · {methodStatus==='loading'?'读取策略方法中…':methodStatus==='failed'?'本机策略库未连接':methods.length+' 个策略方法'}</small>
+                {methodStatus==='failed' && <Button size="sm" variant="ghost" onClick={()=>setMethodRetry(v=>v+1)}>重试</Button>}
+              </div>
+              <div className="fg-options">{allSkills.filter(s=>(s.name+s.id+s.category+s.desc).toLowerCase().includes(search.trim().toLowerCase())).map(s=><section key={s.id}>
+                <div className="fg-row"><strong>{s.name}</strong><small>{s.category} · {researchModes.find(x=>x.value===s.mode)?.label}</small><Button size="sm" disabled={!!p.sessionId && t.engine!=='alphadesk'} onClick={()=>editSkill(s)}>配置</Button></div>
+                <small>{s.desc}{s.execution==='method-reference'?' · 方法参考，使用项目行情核对，不运行外部代码':''}{!s.available?' · 原 iFinD 步骤仅有部分替代':''}</small>
+              </section>)}</div>
+            </>}
+          </>:view==='apps'?<div className="fg-links">{[['资产研究','assets'],['资讯发现','intel/discovery'],['研究框架','frameworks'],['策略','simulation/macro'],['报告','reports'],['跟踪任务','research-bots'],['能力中心','skills'],['知识库','settings/knowledge']].map(([name,href])=><a key={href} href={'#/'+href}>{name}<ShellIcon name="arrowRight"/></a>)}</div>:<>
+            <input className="rwb-input" type="search" placeholder="搜索名称、用途或工具 ID" aria-label="搜索工具与技能" value={search} onChange={e=>setSearch(e.target.value)}/>
+            <small>{view==='tool'?'DSH 按需调用，也可以指定最多 3 个优先工具。数据工具可直接检索。':view==='method'?'每次可选择 3 种研究方法。':'选择一项技能接入当前研究。'}</small>
+            <div className="fg-options">
+              {(view==='tool'?t.tools:t.capabilities.filter(c=>view==='method'?c.kind==='method':c.kind!=='method')).filter(item=>(item.id+item.name+item.description).toLowerCase().includes(search.toLowerCase().trim())).map(item=>{
+                const schema=domains.flatMap(d=>d.tools).find(tool=>tool.name===item.id)?.input_schema;
+                return <section key={item.id}>
+                  <div className="fg-row"><strong>{item.name}</strong><small>{labels[item.availability] || ''}</small>
+                    {schema && <Button size="sm" variant="ghost" onClick={()=>{setDirect(direct===item.id?'':item.id);setArgs('{}');}}>直接查</Button>}
+                    <Button size="sm" pressed={picked.includes(item.id)} onClick={()=>chooseTool(item.id,item.kind||view)}>{picked.includes(item.id)?'移除':'选用'}</Button>
+                  </div>
+                  <small>{item.id} · {item.description}</small>
+                  {direct===item.id && schema && <div className="fg-direct">
+                    <small>参数 {Object.keys(schema.properties).filter(k=>k!=='request_id').join('、')}</small>
+                    <textarea aria-label="业务参数 JSON" className="rwb-input" rows={3} value={args} onChange={e=>setArgs(e.target.value)}/>
+                    <Button onClick={()=>void run(async()=>{
+                      const values=JSON.parse(args);if(!values||Array.isArray(values)||typeof values!=='object')throw new Error('请输入 JSON 对象。');
+                      await fetchFor('lookup',async signal=>{const r=await t.query(item.id,values,signal);if(!signal.aborted)setOutput(r);});
+                    })}>从 DataHub 获取</Button>
+                  </div>}
+                </section>;
+              })}
+            </div>
+            <div className="fg-row"><Button variant="primary" onClick={dismiss}>完成</Button><small>已选 {picked.length} 项</small></div>
+          </>}
+        </>}
+        {panel==='detail' && !deskOpen && desk}
+        {panel==='lookup' && output && <>
+          <strong>{output.tool_name} · {output.provider || output.source}</strong><small>{output.as_of || output.retrieved_at}</small>
+          {output.rows.map((r,i)=><pre key={i}>{JSON.stringify(r,null,2)}</pre>)}
+          {output.limitations?.map((v,i)=><small key={i}>{v}</small>)}
+          {output.export_url && <a href={sanitizeHref(output.export_url)} download>下载 CSV</a>}
+        </>}
+
+      </div>
+    </GlassModal>
+  </div>;
+}
+
+function download(blob:Blob,filename:string) {
+  const href=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=href;a.download=filename;a.click();
+  window.setTimeout(()=>URL.revokeObjectURL(href),1000);
+}
+
+function reportWithSources({question,markdown,sources}:ResearchExport){
+  const citations=sources.map((s,i)=>'[S'+sourceNumber(s,i)+'] '+[s.title,s.provider,s.asof,(s as Source).url].filter(Boolean).join(' · '));
+  return [question,markdown,...citations].join('\n\n');
+}
+
+function AnswerActions({t,question,text,sources,sessionId,retry,run,busy,origin,onExport}:{
+  onExport:(report:ResearchExport)=>void;
+  t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
+  retry?:()=>void;
+  run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
+}) {
+  const [expanded,setExpanded]=useState(false);
+  const toolbar=useRef<HTMLDivElement>(null);
+  function collapse(){
+    if(!expanded)return;
+    const group=toolbar.current;
+    const more=group?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    if(more && document.activeElement && group?.contains(document.activeElement) && (more.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING))more.focus();
+    setExpanded(false);
+  }
+  const report={question,markdown:text,sources,model:sessionId?t.model:origin||t.model};
+  const body=reportWithSources(report);
+  const action=(icon:string,name:string,fn:()=>void|Promise<void>)=>
+    <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
+  return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
+    {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
+    {action('download','导出',()=>onExport(report))}
+    {retry && !busy && action('refresh','重新回答',retry)}
+    <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
+      aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
+    {expanded && <>
+      {action('share','分享含出处的回答',async()=>{
+        if(navigator.share)await navigator.share({title:question,text:body});
+        else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
+      })}
+      {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
+      {action('bell','创建跟踪草稿',()=>t.track(question))}
+    </>}
+  </div>;
+}
