@@ -800,7 +800,7 @@ export function FinGPTTerminal(p:FormProps) {
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setPinned(m.turn?.id);showSidebar('refs');}}>参考 {m.turn.sources.length} 篇文档{!!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">
-            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" onClick={()=>draft.trim()?fill(q,true):submit(q)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
+            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
           </div>}
       </article>;
     })}

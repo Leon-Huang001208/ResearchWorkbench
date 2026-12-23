@@ -1859,6 +1859,8 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     let stops=0;
     const paintStudy=async (snapshot,context=null)=>{
       const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state:{...state,detail:snapshot},cancel:async()=>{stops++;}},catalog,safeLog(){},answerFeedback:new Map()});
+      terminal.setDraft=q=>drafts.push(q);
+      terminal.send=async q=>sends.push(q);
       if(context)terminal.openReferences=()=>{};
       wb.paint({className:'app-shell',context,topbar:topbarModel({route}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail:snapshot,catalog,terminal})});
       await new Promise(r=>setTimeout(r,90));
@@ -1980,6 +1982,11 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.deepEqual(Array.from(toolbar.querySelectorAll('button'),b=>b.getAttribute('aria-label')),['复制回答','重新回答','导出','更多回答操作']);
     assert.doesNotMatch(toolbar.textContent,/继续研究|翻译/);
     assert.deepEqual(Array.from(container.querySelector('.fg-followups').querySelectorAll('button'),b=>b.textContent),['问题一','问题二','问题三']);
+    const beforeFollowup=sends.length;
+    for(const question of ['问题一','问题二'])await clickText(container.querySelector('.fg-followups'),question);
+    assert.equal(container.querySelector('#fingpt-question').value,'问题一\n\n问题二');
+    assert.equal(drafts.at(-1),'问题一\n\n问题二');
+    assert.equal(sends.length,beforeFollowup);
     const splitter=container.querySelector('.fg-space-splitter');
     assert.equal(splitter.getAttribute('role'),'separator');
     assert.equal(splitter.getAttribute('aria-orientation'),'vertical');

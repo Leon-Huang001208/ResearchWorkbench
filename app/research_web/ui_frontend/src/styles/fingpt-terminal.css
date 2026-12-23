@@ -175,8 +175,8 @@
 .fg-user { width: fit-content; margin-inline-start: auto; max-width: 85%; white-space: pre-wrap; padding: var(--space-3) var(--space-4); background: var(--hover); border-radius: var(--radius-lg); }
 .fg-body { overflow-x: auto; line-height: var(--leading-relaxed); }
 .fg-body :is(p,li,h2,h3) { margin-block: var(--space-2); }
-.fg-followups { display:grid; gap:var(--space-1); margin-block-start:var(--space-2); }
-#app .fg-followups .rwb-button { justify-content:space-between; text-align:start; white-space:normal; height:auto; min-height:var(--space-8); }
+.fg-followups { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:var(--space-1) var(--space-3); margin-block-start:var(--space-2); }
+#app .fg-followups .rwb-button { flex:0 1 auto; max-width:100%; padding-inline:0; justify-content:flex-start; text-align:start; white-space:normal; height:auto; min-height:var(--space-8); }
 .fg-followups span { overflow-wrap:anywhere; }
 .fg-followups svg { flex:none; }
 .fg-actions { gap: var(--space-1); margin-top: var(--space-2); }
