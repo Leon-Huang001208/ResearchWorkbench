@@ -4,6 +4,10 @@
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
 
+## 工作流的模型工具准入
+
+列表、详情与发送共用已发布版本的工具要求。顶层声明工具、绑定技能或任一步骤声明工具时，模型工具能力须已验证。未验证时发送返回 409 和 `model_tool_capability_unverified`，不提交模型请求，也不创建回执或能力快照。编辑草稿不影响当前发布版本，无工具且无绑定的工作流不受此项限制。
+
 ## 自动化数据就绪条件
 
 内部 `check_readiness` 在日程到点后通过服务端注入的 DataHub 查询与受权 reader 复核。仅在已知时间不晚于验证就绪时间、就绪时间不晚于检查时间，且版本和证据有效时返回 `ready`。截止时仍待定或超过截止时间均阻断。未接入真实调度，不发布 `data_ready`。

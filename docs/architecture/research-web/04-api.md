@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+能力列表与详情的 `readiness.admitted` 包含已发布工作流的步骤工具要求。模型工具能力未验证时，显式发送需要工具的工作流返回 HTTP 409 和 `model_tool_capability_unverified`。
+
 `GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
 
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。

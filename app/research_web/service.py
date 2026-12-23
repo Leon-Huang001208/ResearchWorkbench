@@ -2828,7 +2828,11 @@ class ResearchService(ModelProfilesMixin):
         record = row["versions"].get(str(row["version"]), row["draft"])
         verified = self._model_tools_verified(sid)
         scope["model_tools"] = "verified" if verified else "unverified"
-        if (record["metadata"].get("required_tools") or record["bindings"]) and not verified:
+        if not verified and (
+            record["metadata"].get("required_tools")
+            or record["bindings"]
+            or any(step.get("tools") for step in record.get("steps", []))
+        ):
             scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": "model_tool_capability_unverified"})
         if self.plugins.manages_capability(cid) and not self.plugins.capability_authorized(cid):
