@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "新增 FinGPT 研究终端、资讯中心、专题看板及策略方法论，更新导航说明。",
-  "reason": "沿用现有安装方式，入口及数据范围见研究问答和资讯手册。"
+  "disposition": "unchanged",
+  "summary": "当前研究可按命中 ID 反查已选冻结证据的原始引用和转述位置。",
+  "reason": "README 已说明知识库入口。本次仅扩展既有标注读取接口的可选筛选条件，安装、导航与用户配置保持不变。"
 }

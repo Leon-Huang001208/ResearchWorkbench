@@ -201,6 +201,8 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 
 当前研究 `POST /freeze` 接受可选 `attributions`。用户主动 `POST /read` 使用 `mode="attribution"` 读取同一会话的标注并按原件摘要去重。可传 `relation_at` 按用户标注的有效区间和可得时间筛选待核关系。`mode="security_candidates"` 仅按用户操作提供当前账号天软 A 股离线目录候选，按截断前数量判断歧义。详见[证据合同](../../research-web-weknora.md#当前证据的提出者与转述路径)。
 
+在 `mode="attribution"` 下可用 `cited_hit_id` 限定所选证据中的原始或转述命中，并可同时传 `relation_at`。结果按冻结标注返回从 0 起的 `claim_index` 和 `citation_role`，转述另带从 1 起的 `relay_position`。省略命中 ID 时沿用原响应。
+
 认证域 `/api/research/knowledge` 提供状态、绑定、库列表、范围、检索、读取及证据冻结／下载；`POST /login` 以 `{email, password}` 登录已有WeKnora账号，再沿既有bind核验身份和保存JWT，原JWT高级绑定保留，不代用户注册。`GET /sync` 读取状态，`POST /sync/config` 以 `knowledge_base_id`／`enabled` 配置固定目录，`POST /sync/scan` 显式扫描。详见[完整接口表](../../research-web-weknora.md#接口与权限)。状态不探测上游；登录／绑定、同步配置／扫描、scope及freeze要求明确用户动作，不接受任意owner、root或上游地址，密码不保存或回显。当前检索／读取分别使用 `{session_id, query}`／`{session_id, hit_id}`，冻结使用 `{session_id, hit_ids}`；旧报告路径保留scope批准。内部 `/api/research/internal/data/knowledge-query` 与 `/knowledge-read` 沿原DataKey、可信会话与来源准入，仅接受会话 query/read 协议，正式 scope 由 Host grant 派生，不开放模型指定范围或写入口。现有四项只读MCP不变，不因新增HTTP扩大OAuth scope。[API Atlas](../../../outputs/research-web-architecture/api-atlas.html)从字面量路由清单生成。
 
 统一导航只增加显式本机维护CLI apply-navigation-ui，不增加HTTP业务接口、代理路径或权限。导航产品API保持b192字节；source/tool资格、双向实际MCP关闭和账号数据保全均由原v4维护链认证。
