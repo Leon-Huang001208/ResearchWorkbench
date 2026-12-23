@@ -525,6 +525,251 @@ def test_low_level_exact_flag_cannot_be_asserted_without_matching_checkout(tmp_p
     assert not parent.exists() or not list(parent.glob("rwb-test-*"))
 
 
+@pytest.fixture
+def interrupted_batch(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    proof = tmp_path / "logs" / "retention-test" / CANDIDATE
+    receipt = proof / "web-060-12345-lease.json"
+    nodes = [f"tests/test_fixture.py::test_safe_{i}" for i in range(20)]
+    root = product_create_root(
+        tmp_path / "temp",
+        receipt,
+        task_id="retention-test",
+        candidate=CANDIDATE,
+        batch_id="web-060-12345",
+        node_ids=nodes,
+    )
+    monkeypatch.setattr(retention, "MAX_ACTIVE_ROOT_BYTES", 8192)
+    (root / "oversize").write_bytes(b"x" * 8193)
+    cases = "".join(
+        f'<testcase classname="tests.test_fixture" name="test_safe_{i}"/>' for i in range(20)
+    )
+    (proof / "web-060-12345.xml").write_text(
+        f'<testsuite tests="20" failures="0" errors="0">{cases}</testsuite>'
+    )
+    (proof / "web-060-12345.stdout").write_text(
+        "rwb-managed-pytest-collection " + json.dumps(nodes) + "\n20 passed\n"
+    )
+    (proof / "web-060-12345.stderr").touch()
+    (proof / "interrupted-060-summary.txt").write_text(
+        f"Task retention-test candidate {CANDIDATE} batch web-060-12345 root {root}\n"
+        "run exit 1 retention_io_error. Worker exit unknown. Original result absent. JUnit tests=20 failures=0 errors=0 skipped=0. stdout 20 passed. No failing node. Not accepted.\n"
+        "admit blocked active_root_budget. Lease active.\n" + "\n".join(nodes) + "\n"
+    )
+    log = tmp_path / "logs" / "verification" / CANDIDATE / "business-python.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(
+        '60 web-060-12345 1 21.99  test_temp_retention status=blocked code=retention_io_error\n{"status": "blocked", "code": "retention_io_error"}\n'
+    )
+    monkeypatch.setattr(retention, "_has_open_files", lambda *_paths: False)
+    monkeypatch.setattr(
+        retention.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1)
+    )
+    return (
+        root,
+        receipt,
+        {
+            "parent": root.parent,
+            "task_id": "retention-test",
+            "candidate": CANDIDATE,
+            "batch_id": "web-060-12345",
+        },
+    )
+
+
+def test_interrupted_cli_never_certifies_worker(interrupted_batch, monkeypatch, capsys):
+    root, receipt, kwargs = interrupted_batch
+    junit, stdout, stderr, result = [
+        receipt.parent / f"web-060-12345.{ext}"
+        for ext in ("xml", "stdout", "stderr", "result.json")
+    ]
+    with pytest.raises(RetentionError, match="evidence_identity"):
+        product_retire_root(receipt, junit, stdout, stderr, result)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "retention",
+            "retire-interrupted",
+            "--parent",
+            str(root.parent),
+            "--receipt",
+            str(receipt),
+            "--task-id",
+            kwargs["task_id"],
+            "--candidate",
+            CANDIDATE,
+            "--batch-id",
+            kwargs["batch_id"],
+        ],
+    )
+    assert retention.main() == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "retired" and output["outcome"] == "failed"
+    assert output["testExitCode"] is None
+    summary = json.loads(receipt.read_text())
+    assert summary["failure"] == {
+        "reason": "interrupted_missing_result",
+        "exitCode": None,
+        "junitPresent": True,
+    }
+    assert summary["batchResult"] is None and "junitCounts" not in summary
+    assert not result.exists() and not root.exists()
+    assert stdout.read_text().endswith("20 passed\n") and stderr.is_file()
+    assert summary["actualExitCode"] is None and "waitedWorker" not in summary
+    assert summary["legacyFailure"]["controllerExitCode"] == 1
+    assert retention.retire_interrupted(receipt, **kwargs) == summary
+    assert (
+        summary["evidence"]["stdout"]["sha256"] == hashlib.sha256(stdout.read_bytes()).hexdigest()
+    )
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        "summary",
+        "controller",
+        "size",
+        "junit",
+        "taskId",
+        "candidate",
+        "batchId",
+        "nonce",
+        "inode",
+        "outcome",
+        "result",
+        "partial",
+        "link",
+        "missing",
+        "busy",
+        "process",
+        "inventory",
+        "lock",
+    ],
+)
+def test_interrupted_preserves_unconfirmed_root(interrupted_batch, monkeypatch, guard):
+    root, receipt, kwargs = interrupted_batch
+    result = receipt.parent / "web-060-12345.result.json"
+    if guard in {"taskId", "candidate", "batchId", "nonce", "inode", "outcome"}:
+        record = json.loads(receipt.read_text())
+        record[guard] = "other" if guard != "inode" else 123
+        receipt.write_text(json.dumps(record))
+    elif guard == "summary":
+        (receipt.parent / "interrupted-060-summary.txt").write_text("worker failed")
+    elif guard == "controller":
+        (Path.cwd() / "logs" / "verification" / CANDIDATE / "business-python.log").write_text(
+            "60 web-060-12345 0 21.99  passed"
+        )
+    elif guard == "size":
+        (root / "oversize").unlink()
+    elif guard == "junit":
+        (receipt.parent / "web-060-12345.xml").unlink()
+    elif guard == "result":
+        result.write_text('{"exitCode":0}')
+    elif guard == "partial":
+        result.with_suffix(".json.pending.tmp").touch()
+    elif guard == "link":
+        result.symlink_to(root / "missing")
+    elif guard == "missing":
+        (receipt.parent / "web-060-12345.stdout").unlink()
+    elif guard == "busy":
+        monkeypatch.setattr(
+            retention,
+            "_has_open_files",
+            lambda *paths: receipt.parent / "web-060-12345.stderr" in paths,
+        )
+    elif guard in {"process", "inventory"}:
+        monkeypatch.setattr(
+            retention.subprocess,
+            "run",
+            lambda *a, **kw: subprocess.CompletedProcess(a, 0 if guard == "process" else 2),
+        )
+    before = receipt.read_bytes()
+    if guard == "lock":
+        with (
+            retention._task_lock(root.parent, kwargs["task_id"]),
+            pytest.raises(RetentionError, match="task_lock_busy_or_invalid"),
+        ):
+            retention.retire_interrupted(receipt, **kwargs)
+    else:
+        with pytest.raises(RetentionError):
+            retention.retire_interrupted(receipt, **kwargs)
+    assert (root / "owner.json").is_file() and receipt.read_bytes() == before
+
+
+@pytest.mark.parametrize("stage", ["sealed", "quarantined"])
+def test_interrupted_resume_verifies_original_outputs(interrupted_batch, monkeypatch, stage):
+    root, receipt, kwargs = interrupted_batch
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            retention,
+            "_has_open_files",
+            lambda path, *other: json.loads(receipt.read_text())["status"] == stage,
+        )
+        with pytest.raises(RetentionError, match="root_in_use"):
+            retention.retire_interrupted(receipt, **kwargs)
+    frozen = json.loads(receipt.read_text())
+    assert frozen["status"] == stage and frozen["failure"]["exitCode"] is None
+    target = root if stage == "sealed" else Path(frozen["quarantine"]) / root.name
+    stderr = receipt.parent / "web-060-12345.stderr"
+    stderr.write_text("changed")
+    with pytest.raises(RetentionError, match="interrupted_state"):
+        retention.retire_interrupted(receipt, **kwargs)
+    assert target.is_dir()
+    stderr.write_text("")
+    resumed = retention.retire_interrupted(receipt, **kwargs)
+    assert resumed["status"] == "retired" and resumed["outcome"] == "failed"
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("role", ["run", "--pytest-worker"])
+def test_interrupted_live_legacy_command(tmp_path, monkeypatch, role):
+    monkeypatch.setattr(retention, "_has_open_files", lambda *_paths: False)
+    batch_id = f"web-060-{os.getpid()}"
+    script = tmp_path / "test_artifact_retention.py"
+    script.write_text('print("ready", flush=True)\ninput()\n')
+    args = (
+        ["--task-id", "retention-test", "--batch-id", batch_id]
+        if role == "run"
+        else ["-p", "no:cacheprovider", f"--basetemp={tmp_path / 'active'}"]
+    )
+    with subprocess.Popen(
+        [sys.executable, str(script), role, *args],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdout.readline() == "ready\n"
+            with pytest.raises(RetentionError, match="interrupted_execution_unconfirmed"):
+                retention._require_stopped(tmp_path, batch_id, ())
+        finally:
+            process.communicate("done\n", timeout=10)
+    assert process.returncode == 0
+    retention._require_stopped(tmp_path, batch_id, ())
+
+
+def test_interrupted_missing_quarantine_cannot_certify_retirement(interrupted_batch, monkeypatch):
+    root, receipt, kwargs = interrupted_batch
+    phase = retention._phase
+
+    def stop_before_final_write(path, record, status):
+        if status == "retired":
+            raise OSError("final write failed")
+        phase(path, record, status)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retention, "_phase", stop_before_final_write)
+        with pytest.raises(OSError, match="final write failed"):
+            retention.retire_interrupted(receipt, **kwargs)
+    frozen = json.loads(receipt.read_text())
+    assert frozen["status"] == "delete_intent" and frozen["outcome"] == "failed"
+    assert not root.exists() and not Path(frozen["quarantine"]).exists()
+    with pytest.raises(FileNotFoundError):
+        retention.retire_interrupted(receipt, **kwargs)
+    assert json.loads(receipt.read_text()) == frozen
+
+
 def test_open_test_root_remains_available_for_diagnosis(tmp_path):
     receipt = tmp_path / "proof" / "lease.json"
     root = create_root(

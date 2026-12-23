@@ -340,7 +340,7 @@ def _batch_result(path: Path, proof_root: Path, record: dict, files: dict, *, fa
     return {**identity, "batchId": value["batchId"], "nodeIds": value["nodeIds"]}
 
 
-def _has_open_files(root: Path) -> bool:
+def _has_open_files(root: Path, *other: Path) -> bool:
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-Fn"],
@@ -353,9 +353,10 @@ def _has_open_files(root: Path) -> bool:
         raise RetentionError("open_file_inventory") from error
     if result.returncode != 0:
         raise RetentionError("open_file_inventory")
+    names = {str(path) for path in (root, *other)}
     prefix = str(root) + "/"
     return any(
-        line.startswith("n") and (line[1:] == str(root) or line[1:].startswith(prefix))
+        line.startswith("n") and (line[1:] in names or line[1:].startswith(prefix))
         for line in result.stdout.splitlines()
     )
 
@@ -427,6 +428,186 @@ def _assert_contents(root: Path, record: dict, *, allow_removed: bool) -> None:
         "." not in current or any(expected.get(path) != value for path, value in current.items())
     ):
         raise RetentionError("root_contents_changed")
+
+
+def _require_absent_result(result: Path) -> None:
+    with os.scandir(result.parent) as entries:
+        if any(
+            entry.name == result.name or entry.name.startswith(result.name + ".")
+            for entry in entries
+        ):
+            raise RetentionError("interrupted_result_present")
+
+
+def _require_stopped(root: Path, batch_id: str, outputs: tuple[Path, ...]) -> None:
+    # Older controllers did not hold the task lock after starting a worker.
+    batch = re.escape(batch_id)
+    base = re.escape(str(root / "active"))
+    pattern = rf"test_artifact_retention[.]py (run .*--batch-id[ =]{batch}( |$)|--pytest-worker .*--basetemp={base}( |$))"
+    probe = subprocess.run(
+        ["/usr/bin/pgrep", "-f", pattern], capture_output=True, timeout=30, check=False
+    )
+    if probe.returncode != 1 or probe.stderr or _has_open_files(root, *outputs):
+        raise RetentionError("interrupted_execution_unconfirmed")
+
+
+def _legacy_proof(record: dict, proof: Path, outputs: dict[str, Path]) -> dict:
+    batch, candidate = record["batchId"], record["candidate"]
+    offset = batch.split("-")[1]
+    summary = proof / f"interrupted-{offset}-summary.txt"
+    controller = Path.cwd() / "logs" / "verification" / candidate / "business-python.log"
+    summary_id = _evidence(summary, proof)
+    controller_id = _evidence(controller, controller.parent)
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    entries = [
+        line
+        for line in controller.read_text(encoding="utf-8").splitlines()
+        if batch in line.split()
+    ]
+    if (
+        len(entries) != 1
+        or not re.fullmatch(
+            rf"{int(offset)} +{batch} +1 +[0-9]+(?:[.][0-9]+)? +test_temp_retention status=blocked code=retention_io_error *",
+            entries[0],
+        )
+        or len(lines) < 4
+        or lines[0]
+        != f"Task {record['taskId']} candidate {candidate} batch {batch} root {record['root']}"
+        or not lines[1].startswith(
+            "run exit 1 retention_io_error. Worker exit unknown. Original result absent."
+        )
+        or not lines[2].startswith("admit blocked active_root_budget.")
+        or lines[3:] != record["nodeIds"]
+    ):
+        raise RetentionError("interruption_unproven")
+    hashes = {key: _evidence(path, proof)["sha256"] for key, path in outputs.items()}
+    if _collected_node_ids(outputs["stdout"]) != record["nodeIds"]:
+        raise RetentionError("interrupted_selection")
+    _junit_passed(outputs["junit"], outputs["stdout"], record["nodeIds"])
+    return {
+        "controller": controller_id,
+        "summary": summary_id,
+        "controllerExitCode": 1,
+        "outputHashes": hashes,
+    }
+
+
+def retire_interrupted(
+    receipt: Path, *, parent: Path, task_id: str, candidate: str, batch_id: str
+) -> dict:
+    """Retire only legacy Web batches with an independently logged controller failure."""
+    if not callable(globals().get("recover_interrupted")):
+        raise RetentionError("managed_recovery_unavailable")
+    receipt, parent = receipt.absolute(), parent.absolute()
+    proof = Path.cwd() / "logs" / task_id / candidate
+    if (
+        not TASK_ID.fullmatch(task_id)
+        or not SHA.fullmatch(candidate)
+        or not re.fullmatch(r"web-[0-9]{3,6}-[0-9]{1,20}", batch_id)
+        or receipt != proof / f"{batch_id}-lease.json"
+        or receipt.resolve(strict=True) != receipt
+        or parent.resolve(strict=True) != parent
+        or receipt.is_relative_to(parent)
+    ):
+        raise RetentionError("interrupted_identity")
+    with _task_lock(parent, task_id):
+        record = _load(receipt)
+        root = Path(record["root"])
+        info = parent.stat()
+        if (
+            record["taskId"] != task_id
+            or record["candidate"] != candidate
+            or record["batchId"] != batch_id
+            or record["parent"] != str(parent)
+            or root.parent != parent
+            or record["uid"] != os.getuid()
+            or (record["parentDevice"], record["parentInode"]) != (info.st_dev, info.st_ino)
+            or any(
+                k in record
+                for k in (
+                    "keepFailedReason",
+                    "waitedWorker",
+                    "resultWriteError",
+                    "sourceDrifted",
+                    "junitCounts",
+                )
+            )
+        ):
+            raise RetentionError("interrupted_identity")
+        outputs = {
+            key: proof / f"{batch_id}.{ext}"
+            for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
+        }
+        result = proof / f"{batch_id}.result.json"
+        _require_absent_result(result)
+        if record["status"] == "active":
+            _owner(record, root)
+            if any(
+                k in record
+                for k in (
+                    "outcome",
+                    "actualExitCode",
+                    "batchResult",
+                    "failure",
+                    "failureReason",
+                    "quarantine",
+                    "evidence",
+                    "legacyFailure",
+                    "outputHashes",
+                    "junitMissing",
+                )
+            ):
+                raise RetentionError("interrupted_state")
+        _require_stopped(root, batch_id, tuple(outputs.values()))
+        evidence = _legacy_proof(record, proof, outputs)
+        reason = "interrupted_missing_result"
+        failure = {
+            "outcome": "failed",
+            "actualExitCode": None,
+            "failureReason": reason,
+            "junitMissing": False,
+            "outputHashes": evidence["outputHashes"],
+            "legacyFailure": evidence,
+        }
+        if record["status"] == "active":
+            if _usage_bytes(root) <= MAX_ACTIVE_ROOT_BYTES or _load(receipt) != record:
+                raise RetentionError("interruption_unproven")
+            _owner(record, root)
+            _require_absent_result(result)
+            record.update(failure)
+            _phase(receipt, record, "failed")
+        elif (
+            record["status"]
+            not in {"failed", "sealed", "intent", "quarantined", "delete_intent", "retired"}
+            or any(
+                key not in record or record[key] != expected for key, expected in failure.items()
+            )
+            or record.get("batchResult") is not None
+            or (
+                record["status"] != "failed"
+                and record.get("failure")
+                != {"reason": reason, "exitCode": None, "junitPresent": True}
+            )
+        ):
+            raise RetentionError("interrupted_state")
+        if record["status"] == "retired":
+            if root.exists() or root.is_symlink():
+                raise RetentionError("root_reappeared")
+            return record
+
+        def busy(path: Path) -> bool:
+            _require_absent_result(result)
+            return _has_open_files(path, *outputs.values())
+
+        return _retire_root_under_lock(
+            receipt,
+            outputs["junit"],
+            outputs["stdout"],
+            outputs["stderr"],
+            result,
+            interrupted=record,
+            open_files=busy,
+        )
 
 
 def _make_writable(root: Path, device: int) -> int:
@@ -1043,6 +1224,12 @@ def retire_root(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    interrupted = sub.add_parser("retire-interrupted")
+    interrupted.add_argument("--parent", type=Path, required=True)
+    interrupted.add_argument("--receipt", type=Path, required=True)
+    interrupted.add_argument("--task-id", required=True)
+    interrupted.add_argument("--candidate", required=True)
+    interrupted.add_argument("--batch-id", required=True)
     create = sub.add_parser("create")
     create.add_argument("--parent", type=Path, required=True)
     create.add_argument("--receipt", type=Path, required=True)
@@ -1082,6 +1269,26 @@ def main() -> int:
                 node_ids=args.node_id,
             )
             print(json.dumps({"status": "active", "root": str(root)}))
+        elif args.action == "retire-interrupted":
+            record = retire_interrupted(
+                args.receipt,
+                parent=args.parent,
+                task_id=args.task_id,
+                candidate=args.candidate,
+                batch_id=args.batch_id,
+            )
+            print(
+                json.dumps(
+                    {
+                        "status": record["status"],
+                        "outcome": "failed",
+                        "testExitCode": None,
+                        "controllerExitCode": 1,
+                        "physicalReclaimedBytes": record["physicalReclaimedBytes"],
+                    }
+                )
+            )
+            return 1
         elif args.action == "admit":
             print(json.dumps(admit_batch(args.receipt)))
         elif args.action == "run":

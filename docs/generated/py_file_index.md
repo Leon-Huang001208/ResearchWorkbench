@@ -34123,6 +34123,11 @@ Functions:
 - `_has_open_files`
 - `_scan`
 - `_assert_contents`
+- `_require_absent_result`
+- `_require_stopped`
+- `_legacy_proof`
+- `retire_interrupted`
+  - Retire only legacy Web batches with an independently logged controller failure.
 - `_make_writable`
 - `create_root`
 - `admit_batch`
