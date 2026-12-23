@@ -320,7 +320,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   for (const source of (desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
   const validReport = d.research_quality?.status !== 'invalid' && ['checked','passed','incomplete'].includes(d.research_report?.quality);
   return {
-    openReferences: sid ? openReferences : undefined,
+    openReferences,
     engine:d.execution_engine || s.terminalEngine || 'alphadesk', model:d.model || '',
     recipe:s.deskSkill || undefined,
     options:(engine,recipe)=>controller.setTerminalOptions(engine,recipe),

@@ -126,14 +126,14 @@ function ResearchSplitter({ open }: { open: boolean }) {
   const [preferred, setPreferred] = useState<number | null>(null);
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
-  const widthLimit = (available:number) => Math.max(264, Math.min(720, Math.floor(available - 752)));
+  const widthLimit = (available:number) => Math.max(264, Math.min(960, Math.floor(available - 752)));
   const width = Math.min(preferred ?? defaultWidth, limit);
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       // Reserve room for the history, composer and navigation rail.
-      setDefaultWidth(Math.max(264, Math.round(entry.contentRect.width * 7 / 24)));
+      setDefaultWidth(Math.max(264, Math.round(entry.contentRect.width * 37 / 96)));
       setLimit(widthLimit(entry.contentRect.width));
     });
     observer.observe(shell);
@@ -320,7 +320,6 @@ function Workbench({
 
   const topbarProps = normalizeTopbar(topbar);
   const sidebarProps = normalizeSidebar(sidebar);
-  const contextProps = normalizeContext(context);
   const deskView = useState('refs');
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const historyDrawer = useState(false);
@@ -340,6 +339,10 @@ function Workbench({
   const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
 
   const researchHistory = Boolean(sharedDesk && !settings);
+  const contextProps: ContextPanelProps | null = normalizeContext(context) ?? (researchHistory ? {
+    mobileOpen: historyMobile && !!topbarProps.contextOpen, badgeLabel: 'FINGPT',
+    terminalTabs: ['references'], selectedTab: 'references', panelHtml: '',
+  } : null);
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
@@ -496,6 +499,7 @@ function Workbench({
         </main>
         {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
         {contextProps ? <ContextPanel {...contextProps} spaceOpen={!!topbarProps.contextOpen}
+          study={researchHistory && fingpt ? fingpt : undefined}
           showingNotes={deskView[0] === 'notes'}
           onShowSources={() => deskView[1]('refs')} referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
       </div>

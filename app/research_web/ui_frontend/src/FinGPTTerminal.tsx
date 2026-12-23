@@ -299,6 +299,25 @@ function timeOf(seconds:number) {
 }
 
 type FormProps = FinGPTWorkspaceProps & {terminal: TerminalModel;delegation?:React.ReactNode;children:React.ReactNode};
+function SessionHeading({ title }: { title:string }) {
+  const label=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const node=label.current;
+    if(!node || typeof ResizeObserver==='undefined')return;
+    const measure=()=>{
+      if(node.scrollWidth>node.clientWidth)node.setAttribute('data-overflow','');
+      else node.removeAttribute('data-overflow');
+    };
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[title]);
+  return <header className="fg-session-title">
+    <span>FinGPT</span><span aria-hidden="true">/</span><strong ref={label} title={title}>{title}</strong>
+  </header>;
+}
+
 export function FinGPTTerminal(p:FormProps) {
   const t=p.terminal;
   const layout=new URLSearchParams(window.location?.search).get('fgLayout');
@@ -814,14 +833,8 @@ export function FinGPTTerminal(p:FormProps) {
       void run(async()=>{await t.reset();fill(q);});
     }else fill(q,true);
   };
-  const spaceButton=sharedDesk && <Button size="sm" variant="ghost" className="fg-space-toggle" data-tooltip="研究空间"
-    onClick={()=>{if(!p.researchSpaceOpen)setWorkspace('refs');}}
-    data-toggle-context="" aria-label="研究空间" aria-expanded={!!p.researchSpaceOpen}>
-    <ShellIcon name="panel"/>
-  </Button>;
   const requestHeader=<header className="fg-row fg-head">
     {record?.local && <small>本地检索 · DataHub 原始快照</small>}
-    {spaceButton}
     {!sharedDesk && !deskOpen && refs.length>0 && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
   </header>;
   function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
@@ -861,7 +874,6 @@ export function FinGPTTerminal(p:FormProps) {
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
-        {!m.streaming && i===t.messages.length-1 && <div className="fg-meta"><small>{[p.sessionModel,t.skillName,t.duration>0?(t.duration/1000).toFixed(1)+'s':''].filter(Boolean).join(' · ')}</small></div>}
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           run={run}/>}
@@ -896,12 +908,12 @@ export function FinGPTTerminal(p:FormProps) {
   return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
     <aside className="fg-history" aria-label="研究任务">{history}</aside>
     <div className="fg-main">
+      {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find(m=>m.role==='user')?.text || '新研究'}/>}
       <div className="fg-mobile"><Button variant="ghost" onClick={()=>setSide(true)}><ShellIcon name="sidebar"/>研究记录</Button><Button variant="ghost" onClick={startNew}><ShellIcon name="edit"/>新建研究</Button></div>
       {p.notices?.filter((n,i,a)=>a.findIndex(x=>x.text===n.text)===i).map((n,i)=><div className="fg-notice" key={i} role="status">{n.text}</div>)}
       {home?<div className="fg-home">
         <header className="fg-welcome">
           <h1><span className="brand-mark"><img src="/static/assets/brand/brand-mark.png" alt="华安" width={108} height={120}/></span><span>今天想在FinGPT研究什么</span></h1>
-          {spaceButton}
         </header>
         {composer}
         {p.sessionId && p.children}

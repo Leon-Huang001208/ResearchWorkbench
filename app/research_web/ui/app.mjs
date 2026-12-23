@@ -1634,9 +1634,6 @@ function contextPanelOptions() {
   };
 }
 
-function contextPanel() {
-  return renderContextPanel(contextPanelOptions());
-}
 
 let composingInput = null;
 let renderAfterComposition = false;
@@ -1733,7 +1730,8 @@ function render() {
   const renderedMode = root.querySelector('[data-nav-mode]')?.dataset.navMode;
   if (navigationList?.clientHeight > 0 && conversationNavigation.state(renderedMode)) conversationNavigation.state(renderedMode).scrollTop = navigationList.scrollTop;
   const research = ['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page);
-  const hasContext = research && Boolean(state.detail) && !contextCollapsed;
+  const desk = state.detail?.fingpt_terminal || state.route.terminal;
+  const hasContext = research && !contextCollapsed && !!(state.detail || desk);
   const searchableCapabilities = searchableCapabilityList();
   const visibleErrors = Object.entries(catalog.errors).filter(([name]) => {
     if (name === 'artifacts') return false;
@@ -1848,7 +1846,7 @@ function render() {
         rail: primaryRailModel(rail),
         sidebar: buildSidebarModel(),
         page,
-        context: hasContext || contextOpen ? contextPanelModel(contextPanelOptions()) : null,
+        context: hasContext || contextOpen || desk ? contextPanelModel(contextPanelOptions()) : null,
         backdropOpen: Boolean((sidebarOpen && !preserveFinGPT) || contextOpen),
         overlays,
         preserveFinGPT,
@@ -2193,7 +2191,7 @@ function render() {
       nativeSearch: state.route.page === 'claw' ? nativeSessionSearch.state : null,
     });
     const secondary = sidebar();
-    const context = hasContext || contextOpen ? contextPanel() : '';
+    const context = hasContext || contextOpen ? renderContextPanel(contextPanelOptions()) : '';
     const backdrop = (sidebarOpen && !preserveFinGPT) || contextOpen ? '<button class="mobile-backdrop" data-close-drawers aria-label="关闭面板"></button>' : '';
     const markup = `<div class="${className}">${topbar}<div class="navigation-column">${renderPrimaryRail(rail)}${secondary}</div><main id="main" tabindex="-1"><div class="page-content">${page}</div></main>${context}</div>${backdrop}${overlays}`;
     paintFinGPTShell(root, markup, preserveFinGPT);
@@ -3196,7 +3194,7 @@ root.addEventListener('compositionend', event => {
 
 root.addEventListener('keydown', (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
-  // Let the native picker dismiss before the shell handles Escape.
+  if (event.key === 'Escape' && root.querySelector('.fg-overview:popover-open')) return;
   if (event.key === 'Escape' && event.target.closest?.('.fg-terminal select') &&
       CSS.supports('selector(:open)') && event.target.closest('select').matches(':open')) return;
   if (sidebarOpen) { trapSecondaryFocus(event, root); if (event.defaultPrevented) return; }

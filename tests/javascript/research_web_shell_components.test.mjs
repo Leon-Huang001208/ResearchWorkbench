@@ -1857,12 +1857,12 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
       {id:'c',name:'Provider B',model:'test-c',credential_required:false},
     ]};
     let stops=0;
-    const paintStudy=async (snapshot,context=null)=>{
+    const paintStudy=async (snapshot,context=null,contextOpen=false)=>{
       const terminal=terminalModel({api:{executeDataTool:async()=>({data_success:false})},controller:{state:{...state,detail:snapshot},cancel:async()=>{stops++;}},catalog,safeLog(){},answerFeedback:new Map()});
       terminal.setDraft=q=>drafts.push(q);
       terminal.send=async q=>sends.push(q);
       if(context)terminal.openReferences=()=>{};
-      wb.paint({className:'app-shell',context,topbar:topbarModel({route}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail:snapshot,catalog,terminal})});
+      wb.paint({className:'app-shell',context,topbar:topbarModel({route,contextOpen}),rail:primaryRailModel({route}),page:'',fingpt:fingptWorkspaceModel({state,route,detail:snapshot,catalog,terminal})});
       await new Promise(r=>setTimeout(r,90));
     };
     const homeRoute={page:'fingpt',terminal:true};
@@ -2020,7 +2020,16 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(splitter.getAttribute('aria-valuenow'),'0');
     assert.equal(container.querySelectorAll('.fg-desk').length,0);
     assert.equal(container.querySelectorAll('.context-panel').length,1);
-    assert.ok(container.querySelector('.fg-head').querySelector('[data-toggle-context]'));
+    assert.equal(container.querySelector('.fg-head').querySelector('[data-toggle-context]'),null);
+    assert.equal(container.querySelector('.fg-session-title').querySelector('strong').textContent,'测试研究');
+    assert.equal(container.querySelector('.fg-meta'),null);
+    assert.equal(container.querySelector('.topbar-right').querySelector('.fg-top-tools'),null);
+    const tools=container.querySelector('.fg-top-tools');
+    assert.equal(tools.parentElement,container.querySelector('.app-shell'));
+    assert.equal(tools.querySelectorAll('svg').length,2);
+    assert.ok(tools.querySelector('.fg-space-toggle').hasAttribute('data-toggle-context'));
+    assert.equal(tools.querySelector('.fg-open-bottom'),null);
+    assert.match(tools.querySelector('.fg-overview').textContent,/研究状态.*模型.*研究空间.*来源/s);
     assert.equal(container.querySelectorAll('.topbar-context-button').length,0);
     const historyToggle=container.querySelector('.rwb-sidebar-toggle');
     for(const open of [false,true]){
@@ -2039,21 +2048,16 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.match(host.textContent,/日线证据/);
     assert.match(container.querySelector('.fg-add-menu').textContent,/外部委托/);
     assert.doesNotMatch(container.querySelector('.fg-feed').textContent,/外部委托/);
-    await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'});
+    await paintStudy(detail,{...context,terminalTabs:['references','activity'],selectedTab:'activity',panelHtml:'活动'},true);
     assert.equal(container.querySelectorAll('.fg-reference-host').length,0);
     assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
     const currentPanel=container.querySelector('.context-tab-panel');
     const addPanel=container.querySelector('.fg-panel-switch').querySelector('button');
     assert.equal(addPanel.getAttribute('aria-label'),'打开面板');
-    assert.deepEqual(Array.from(container.querySelector('.fg-open-panels').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
-    assert.equal(container.querySelector('.context-header').querySelectorAll('svg').length,4);
+    assert.deepEqual(Array.from(container.querySelector('.fg-open-panels').querySelectorAll('[data-context-tab]'),b=>b.textContent),['来源','活动']);
+    assert.equal(container.querySelector('.context-header').querySelectorAll('svg').length,3);
     assert.equal(container.querySelector('.fg-panel-picker').querySelector('svg'),null);
-    const dock=container.querySelector('.fg-space-bottom');
-    for(const bottom of [true,false]){
-      dock.click();
-      await new Promise(r=>setTimeout(r,45));
-      assert.equal(container.querySelector('.context-panel').getAttribute('data-bottom'),String(bottom));
-    }
+    assert.equal(container.querySelector('.fg-space-bottom'),null);
     addPanel.click();
     await new Promise(r=>setTimeout(r,45));
     assert.deepEqual(Array.from(container.querySelector('.fg-panel-picker').querySelectorAll('button'),b=>b.textContent),['来源','活动']);
@@ -2064,6 +2068,13 @@ test('FinGPT mounts the actual terminal with a task, inline evidence, note count
     assert.equal(container.querySelector('.fg-panel-picker'),chooser);
     assert.ok(chooser.hasAttribute('hidden'));
     assert.equal(container.querySelector('.context-tab-panel').innerHTML,'活动');
+    const strip=container.querySelector('.fg-open-panels');
+    const closes=strip.querySelectorAll('[data-close-panel]');
+    assert.deepEqual(Array.from(closes,b=>b.getAttribute('aria-label')),['关闭来源','关闭活动']);
+    closes[0].click();
+    await new Promise(r=>setTimeout(r,45));
+    assert.equal(strip.querySelectorAll('[data-context-tab]').length,1);
+    assert.equal(strip.querySelector('.fg-current-panel').textContent,'活动');
     await paintStudy({...detail,status:'failed',datasets:[],qa_events:[],research_quality:{status:'missing',issues:['report_missing']},error:'模型服务返回 HTTP 403，本轮未成稿。'},context);
     assert.doesNotMatch(container.querySelector('.fg-reference-host').textContent,/工作笔记/);
     assert.match(container.querySelector('.fg-run-error').textContent,/HTTP 403.*模型权限/);

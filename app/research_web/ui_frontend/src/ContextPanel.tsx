@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import type { FinGPTWorkspaceProps } from './workspace-types';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Badge } from './components';
 import { ShellIcon } from './icons';
 
@@ -13,6 +14,7 @@ export type ContextTabId =
   | 'files';
 
 export interface ContextPanelProps {
+  study?: FinGPTWorkspaceProps;
   terminalTabs?: ContextTabId[];
   spaceOpen?: boolean;
   showingNotes?: boolean;
@@ -36,25 +38,29 @@ export const CONTEXT_TABS: ReadonlyArray<readonly [ContextTabId, string]> = [
 
 export function ContextPanel({
   spaceOpen, showingNotes, onShowSources, referenceHost,
-  terminalTabs,
+  study, terminalTabs,
   mobileOpen,
   badgeLabel,
   selectedTab,
   panelHtml,
 }: ContextPanelProps) {
+  const summaryId = useId();
+  const summary = useRef<HTMLElement>(null);
+  const terminal = study?.terminal;
+  const status = study?.loading ? '读取中' : terminal?.errorReading ? '读取失败' : terminal?.running ? '研究中' :
+    terminal?.runError ? '研究失败' : terminal?.status === 'cancelled' ? '已停止' :
+    terminal?.status === 'completed' ? '已完成' : study?.sessionId ? '已保存' : '新研究';
   const [choosing, setChoosing] = useState(false);
-  const [bottom, setBottom] = useState(false);
   const [wide, setWide] = useState(false);
   const [opened, setOpened] = useState<ContextTabId[]>(['references']);
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!referenceHost) return;
-    if (!opened.includes(selectedTab)) {
-      setOpened(previous => [...previous, selectedTab]);
-      return;
-    }
+    if (!referenceHost || spaceOpen === false) return;
+    setOpened(previous => previous.includes(selectedTab) ? previous : [...previous, selectedTab]);
+  }, [selectedTab, referenceHost, spaceOpen]);
+  useLayoutEffect(() => {
     const row = strip.current;
-    const active = row?.querySelector<HTMLElement>('.fg-current-panel');
+    const active = row?.querySelector<HTMLElement>('.fg-current-panel')?.parentElement;
     if (!row || !active) return;
     if (active.offsetLeft < row.scrollLeft) row.scrollLeft = active.offsetLeft;
     else if (active.offsetLeft + active.offsetWidth > row.scrollLeft + row.clientWidth)
@@ -66,7 +72,6 @@ export function ContextPanel({
     if (!spaceOpen) {
       setChoosing(false);
       setWide(false);
-      setBottom(false);
     }
   }, [spaceOpen]);
   useLayoutEffect(() => {
@@ -86,6 +91,20 @@ export function ContextPanel({
     ['references', '来源'],
     ...CONTEXT_TABS.filter(([id]) => !terminalTabs || terminalTabs.includes(id)),
   ] : CONTEXT_TABS;
+  function closePanel(id: ContextTabId) {
+    const visible = opened.filter(key => tabs.some(([tab]) => tab === key));
+    const index = visible.indexOf(id);
+    const next = visible[index + 1] ?? visible[index - 1];
+    if (!next) {
+      setOpened([]);
+      strip.current?.closest('aside')?.querySelector<HTMLButtonElement>('.context-close')?.click();
+      return;
+    }
+    const target = strip.current?.querySelector<HTMLButtonElement>(`[data-context-tab="${next}"]`);
+    if (id === selectedTab) target?.click();
+    setOpened(visible.filter(key => key !== id));
+    target?.focus();
+  }
   const panelRef = useRef<HTMLDivElement>(null);
   const lastHtml = useRef<{ node: HTMLDivElement; html: string } | null>(null);
 
@@ -99,9 +118,9 @@ export function ContextPanel({
   }, [panelHtml, references]);
 
   return (
+    <>
     <aside
       className={`context-panel ${mobileOpen ? 'mobile-open' : ''}`.trim()}
-      data-bottom={Boolean(referenceHost && bottom && !wide)}
       data-wide={Boolean(referenceHost && wide)}
       aria-label="研究活动、资料与文件"
     >
@@ -111,11 +130,14 @@ export function ContextPanel({
             {opened.map(id => {
               const tab = tabs.find(([key]) => key === id);
               if (!tab) return null;
-              return <button key={id} type="button" data-context-tab={id}
-                className={id === selectedTab ? 'fg-current-panel' : undefined}
-                aria-pressed={id === selectedTab} onClick={onShowSources}>
-                {id === 'references' && showingNotes ? '工作笔记' : tab[1]}
-              </button>;
+              const label = id === 'references' && showingNotes ? '工作笔记' : tab[1];
+              return <span key={id} className="fg-panel-tab">
+                <button type="button" data-context-tab={id}
+                  className={id === selectedTab ? 'fg-current-panel' : undefined}
+                  aria-pressed={id === selectedTab} onClick={onShowSources}>{label}</button>
+                <button type="button" data-close-panel={id} aria-label={`关闭${label}`}
+                  onClick={() => closePanel(id)}>×</button>
+              </span>;
             })}
           </div>
           <div className="fg-panel-switch" ref={picker} onKeyDown={event => {
@@ -155,11 +177,6 @@ export function ContextPanel({
           data-tooltip={wide ? '恢复分栏' : '放大面板'} aria-label={wide ? '恢复分栏' : '放大面板'} onClick={() => setWide(!wide)}>
           <ShellIcon name={wide ? 'minimize' : 'panelExpand'}/>
         </button>}
-        {referenceHost && <button type="button" className="fg-space-bottom" aria-pressed={bottom && !wide}
-          aria-label={bottom && !wide ? '移回右侧' : '移到底部'} data-tooltip={bottom && !wide ? '移回右侧' : '移到底部'}
-          onClick={() => { setBottom(wide || !bottom); setWide(false); }}>
-          <ShellIcon name="panelBottom"/>
-        </button>}
         <button
           type="button"
           className={referenceHost ? "context-close fg-space-close" : "icon-button context-close"}
@@ -186,5 +203,29 @@ export function ContextPanel({
       {references ? <div key="references" className="fg-reference-host" ref={referenceHost} />
         : <div key="context" className="context-tab-panel" ref={panelRef} />}
     </aside>
+      {terminal && <div className="fg-top-tools">
+        <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
+          popoverTarget={summaryId}><ShellIcon name="panelSummary"/></button>
+        <section popover="auto" ref={summary} id={summaryId} className="fg-overview" aria-label="会话概览">
+          <div>
+            <strong>{study?.sessionTitle || terminal.messages.find(m => m.role === 'user')?.text || '新研究'}</strong>
+            <span>研究状态<small>{status}</small></span>
+            <span>模型<small>{study?.sessionModel || terminal.model || '未选择'}</small></span>
+            {terminal.skillName && <span>技能<small>{terminal.skillName}</small></span>}
+          </div>
+          <div>
+            <small>研究空间</small>
+            {tabs.map(([id,label]) => <button key={id} type="button" data-context-tab={id}
+              onClick={() => { summary.current?.hidePopover(); onShowSources?.(); }}>
+              {label}{id === 'references' && <small>{terminal.sources.length}</small>}
+              {id === 'files' && <small>{terminal.files.length}</small>}
+            </button>)}
+          </div>
+        </section>
+        <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
+          aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}
+          onClick={() => { if (!spaceOpen) onShowSources?.(); }}><ShellIcon name="panelRight"/></button>
+      </div>}
+    </>
   );
 }

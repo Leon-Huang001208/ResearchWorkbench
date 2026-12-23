@@ -240,10 +240,10 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M9 4v16" />
     </>
   ),
-  panelBottom: (
+  panelSummary: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="2.5" />
-      <path d="M3 15h18" />
+      <path d="M7 8h10M7 12h10M7 16h10" />
     </>
   ),
   panelRight: (
