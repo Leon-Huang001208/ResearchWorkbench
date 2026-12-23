@@ -1,5 +1,8 @@
 # 研究协议、执行状态与恢复
 
+Automation 在截止时点内查询 DataHub。相同计划版本和事实版本复用执行请求，重新验证不重复执行，数据修订生成新请求。查询本身不会启动调度。外部委托重放回执前仍需验证会话。
+
+
 `migrate-research-data --dry-run --audit-manifest` 在本地 CLI 输出核对结果后退出，不启动研究任务、不重放旧会话，也不修改执行状态。
 
 外部委托从 waiting 进入 claimed，再进入 received。未分配时保持 waiting。撤回后状态为 revoked，已交付的副本无法收回。

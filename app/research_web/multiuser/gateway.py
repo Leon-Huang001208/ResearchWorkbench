@@ -50,7 +50,7 @@ from ..shared_reports import SharedReportsError, SharedReportsStore
 from ..shared_templates import SharedTemplatesError, SharedTemplatesStore
 from ..shared_watchlists import SharedWatchlistsError, SharedWatchlistsStore
 from ..tenant_policy import ALLOW_CUSTOM_MODELS_HEADER
-from .accounts import SESSION_TTL_SECONDS, AccountError, AccountStore
+from .accounts import SESSION_TTL_SECONDS, Account, AccountError, AccountStore
 from .alerts import ALERT_EVENT_TYPES, AdminAlertNotifier
 from .data_bridge import (
     LOCAL_REPORTS_ERROR_STATUS,
@@ -93,6 +93,9 @@ from .security import (
 )
 from .system_impact_routes import configure as configure_system_impact
 from .system_impact_routes import router as system_impact_router
+from .system_routes import router as system_router
+from .watchlist_runs import configure as configure_watchlist_runs
+from .watchlist_runs import router as watchlist_runs_router
 
 log = get_logger(__name__)
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -712,9 +715,12 @@ def create_gateway(
     app.include_router(system_impact_router)
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
+    configure_watchlist_runs(app, accounts, watchlists_store)
+    app.include_router(watchlist_runs_router)
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
+    app.include_router(system_router)
     # One server-owned news store, outside every user's DSH/data/credential namespace.
     # Constructing the default bridge does no I/O and never starts a runtime or DB.
     app.state.ai_news = (ai_news_factory or create_ai_news_service)(
@@ -847,6 +853,16 @@ def create_gateway(
         return None
 
     gateway_revision = _resolve_gateway_revision()
+
+    def check_system_session(token: str, expected: Account) -> None:
+        fresh = accounts.authenticate(token, require_current_password=True)
+        if (
+            fresh is None
+            or fresh.id != expected.id
+            or fresh.role != expected.role
+            or not fresh.enabled
+        ):
+            raise AccountError("account_changed", 401)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -1053,6 +1069,9 @@ def create_gateway(
                         return error("administrator_required", 403)
                     if news_admin:
                         log.info("multiuser_ai_news_control_admitted", user_id=fresh.id)
+            system_read = request.url.path == "/api/server/system/diagnostics"
+            if system_read and user is not None:
+                await asyncio.to_thread(check_system_session, _session_token(request), user)
             impact = request.url.path == "/api/server/system/impact" and user is not None
             if impact:
                 governance = await asyncio.to_thread(accounts.get_user_governance, user.id)
@@ -1065,6 +1084,8 @@ def create_gateway(
                 if original_reading(request)
                 else await call_next(request)
             )
+            if system_read and user is not None:
+                await asyncio.to_thread(check_system_session, _session_token(request), user)
             if impact:
                 fresh = await asyncio.to_thread(accounts.authenticate, _session_token(request))
                 if (

@@ -350,3 +350,100 @@ async def test_discovery_opinions_quiet_hours_graceful():
     opinions = await DiscoveryOpinionsCache().get(research, clusters=[])
     assert opinions["quiet_hours"] is True
     assert opinions["status"] == "quiet_hours"
+
+
+def test_candidate_grouping_rule_split_and_correction(discovery_api):
+    client, _native, service = discovery_api
+    selection = {
+        k: v for k, v in prepare_body(client).items() if k in ("feed_id", "theme_id", "horizon")
+    }
+    event = dict(EVENT, verification={"closed_loop": True, "blockers": []})
+    articles = [
+        dict(
+            ARTICLE,
+            id=str(i),
+            source=f"出版者{i}",
+            url=f"https://example.org/{i}",
+            published_at=1680000000,
+        )
+        for i in range(3)
+    ]
+
+    async def reader(path, params=None):
+        assert path == "/intelligence/events/event_one"
+        return {"event": event, "articles": articles}
+
+    service.discovery.reader = reader
+    path = "/api/research/discovery/candidates"
+
+    def refresh():
+        response = client.post(path, json=selection, headers=ACTION)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def act(row, action, **kwargs):
+        response = client.post(
+            path + "/event_one/actions",
+            json=dict(
+                expected_revision=row["revision"],
+                group_id=row["groups"][0]["id"],
+                action=action,
+                **kwargs,
+            ),
+            headers=ACTION,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert client.post(path, json=selection).status_code == 403
+    assert client.post(path, json=dict(selection, articles=[]), headers=ACTION).status_code == 422
+    row = refresh()
+    assert len(row["groups"]) == 1 and len(row["groups"][0]["sources"]) == 3
+    assert not row["groups"][0]["task"]
+    row = act(row, "read")
+    assert not row["groups"][0]["processed"]
+    row = act(row, "authorize")
+    task = row["groups"][0]["task"]
+    assert task["status"] == "open"
+    articles.reverse()
+    assert refresh() == row
+    row = act(row, "split", source_ids=task["source_ids"][:1])
+    assert row["groups"][0]["task"]["status"] == "needs_review"
+    assert not row["groups"][1]["authorized"] and not row["groups"][1]["task"]
+    row = act(row, "authorize")
+    current = row["groups"][0]
+    assert current["task_history"] == [dict(task, status="needs_review")]
+    assert current["task"]["source_ids"] == task["source_ids"][1:]
+    assert current["task"]["status"] == "open" and current["task"]["id"] != task["id"]
+    assert act(row, "authorize") == row
+    row = act(row, "read")
+    articles[0]["content"] = "更正"
+    updated = refresh()
+    assert updated["previous_version"] == row["version"] and not updated["groups"][0]["read"]
+    assert [len(g["sources"]) for g in updated["groups"]] == [2, 1]
+    assert client.get(path).json()["items"] == [updated]
+    assert not service.store.data["sessions"]
+
+
+def test_candidate_schedule_and_incomplete_evidence_disallow_upgrade(discovery_api):
+    client, _, service = discovery_api
+    selection = {
+        k: v for k, v in prepare_body(client).items() if k in ("feed_id", "theme_id", "horizon")
+    }
+    event = dict(EVENT, lifecycle="announced", verification={"closed_loop": True, "blockers": []})
+
+    async def reader(path, params=None):
+        return {"event": event, "articles": [ARTICLE]}
+
+    service.discovery.reader = reader
+    path = "/api/research/discovery/candidates"
+    row = client.post(path, json=selection, headers=ACTION).json()
+    body = {"action": "authorize", "expected_revision": 1, "group_id": row["groups"][0]["id"]}
+    response = client.post(path + "/event_one/actions", headers=ACTION, json=body)
+    group = response.json()["groups"][0]
+    assert (
+        "check_only" in group["reasons"]
+        and "incomplete_sources" in group["reasons"]
+        and group["task"] is None
+    )
+    assert client.post(path + "/event_one/actions", headers=ACTION, json=body).status_code == 409

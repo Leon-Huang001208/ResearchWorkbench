@@ -29,9 +29,11 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from ..store import StoreError
+from . import adjudication
 from .models import normalize_logic_symbol
 
 log = get_logger(__name__)
+_COMPLIANCE_FIELDS = ("compliance_block", "compliance_reason", "allow_add_on_dip")
 
 
 def utc_now_iso() -> str:
@@ -502,6 +504,43 @@ class LogicStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=5000")
+        # Connection-local views keep filters ahead of ordering, limits and aggregation.
+        conn.executescript("""
+            CREATE TEMP VIEW protected_claims AS
+                SELECT * FROM logic_claims WHERE id GLOB 'asset_*'
+                OR CASE WHEN json_valid(metrics_snapshot_json)
+                    THEN json_type(metrics_snapshot_json, '$._promotion') IS NOT NULL
+                    ELSE 1 END;
+            CREATE TEMP VIEW legacy_promotions AS
+                SELECT * FROM protected_claims WHERE CASE WHEN json_valid(metrics_snapshot_json)
+                    THEN json_extract(metrics_snapshot_json, '$._promotion.account') IS NULL
+                    ELSE 1 END;
+            -- Legacy group decisions copied the same private resolution to every peer.
+            CREATE TEMP VIEW ordinary_claims AS
+                SELECT c.id, target_kind, target_id, theme_node_id, claim_kind, evidence_tier,
+                    stance, title, body, verify_metric, verify_deadline, status, status_reason,
+                    metrics_snapshot_json, source_id, source_label, source_date, intake_batch_id,
+                    mixed.gid IS NOT NULL AS mixed_group,
+                    CASE WHEN mixed.gid IS NULL THEN conflict_group_id END AS conflict_group_id,
+                    CASE WHEN mixed.gid IS NULL THEN conflict_resolved ELSE 0 END AS conflict_resolved,
+                    CASE WHEN mixed.gid IS NULL THEN resolution_note ELSE '' END AS resolution_note,
+                    created_at, updated_at
+                FROM logic_claims c LEFT JOIN (
+                    SELECT DISTINCT conflict_group_id AS gid FROM protected_claims
+                    WHERE conflict_group_id IS NOT NULL
+                ) mixed ON c.conflict_group_id = mixed.gid
+                WHERE c.id NOT IN (SELECT id FROM protected_claims);
+            CREATE TEMP VIEW protected_sources AS
+                SELECT source_id AS id FROM protected_claims WHERE source_id IS NOT NULL
+                UNION SELECT source_id FROM logic_journal_links WHERE source_id IS NOT NULL
+                    AND (claim_id GLOB 'asset_*' OR claim_id IN (SELECT id FROM protected_claims))
+                UNION SELECT id FROM logic_source_credits WHERE name IN
+                    (SELECT source_label FROM legacy_promotions WHERE source_label != '');
+            CREATE TEMP VIEW ordinary_links AS
+                SELECT * FROM logic_journal_links WHERE
+                (claim_id IS NULL OR (claim_id NOT GLOB 'asset_*' AND claim_id NOT IN (SELECT id FROM protected_claims)))
+                AND (source_id IS NULL OR (source_id NOT GLOB 'asset_*' AND source_id NOT IN (SELECT id FROM protected_sources)));
+        """)
         return conn
 
     def _init_schema(self, conn: sqlite3.Connection) -> None:
@@ -815,7 +854,28 @@ class LogicStore:
         }
 
     @staticmethod
-    def _serialize_entity(row: sqlite3.Row) -> dict[str, Any]:
+    def _legacy_targets(conn):
+        return {r[0] for r in conn.execute("SELECT target_id FROM legacy_promotions")}
+
+    @staticmethod
+    def _serialize_entity(row: sqlite3.Row, legacy_targets) -> dict[str, Any]:
+        rule = _loads(row["beta_alpha_rule_json"], {})
+        forensic = _loads(row["forensic_layer2_json"], {})
+        if row["id"] in legacy_targets:
+            # Older scans copied private text without any source provenance.
+            for key in _COMPLIANCE_FIELDS:
+                rule.pop(key, None)
+            if (
+                isinstance(forensic, list)
+                and len(forensic) == 3
+                and forensic[0] == "ordinary_scan_v1"
+                and isinstance(forensic[1], dict)
+                and isinstance(forensic[2], dict)
+            ):
+                rule.update({k: forensic[2][k] for k in _COMPLIANCE_FIELDS if k in forensic[2]})
+                forensic = forensic[1]
+            else:
+                forensic = {}
         return {
             "id": row["id"],
             "symbol": row["symbol"],
@@ -825,8 +885,8 @@ class LogicStore:
             "lifecycle_stage": row["lifecycle_stage"],
             "verdict_tier": row["verdict_tier"],
             "business_purity": _loads(row["business_purity_json"], []),
-            "beta_alpha_rule": _loads(row["beta_alpha_rule_json"], {}),
-            "forensic_layer2": _loads(row["forensic_layer2_json"], {}),
+            "beta_alpha_rule": rule,
+            "forensic_layer2": forensic,
             "red_team_questions": _loads(row["red_team_questions_json"], []),
             "watchlist_rules": _loads(row["watchlist_rules_json"], {}),
             "seven_dim_overrides": _loads(row["seven_dim_overrides_json"], {}),
@@ -839,7 +899,7 @@ class LogicStore:
 
     @staticmethod
     def _serialize_claim(row: sqlite3.Row) -> dict[str, Any]:
-        return {
+        claim = {
             "id": row["id"],
             "target_kind": row["target_kind"],
             "target_id": row["target_id"],
@@ -865,8 +925,47 @@ class LogicStore:
             "updated_at": row["updated_at"],
         }
 
+        snapshot = claim["metrics_snapshot"]
+        state = adjudication.condition_state(snapshot)
+        if state is not None:
+            claim["condition"] = state
+            claim["needs_review"] = state["pending"]
+            claim["review_version"] = adjudication.version(claim)
+        if claim["id"].startswith("asset_") and "_promotion" in snapshot:
+            claim["asset_ref"] = snapshot["_promotion"]["asset_ref"]
+        return claim
+
     @staticmethod
-    def _serialize_intake(row: sqlite3.Row) -> dict[str, Any]:
+    def _serialize_intake(row: sqlite3.Row, conn) -> dict[str, Any]:
+        conflicts = _loads(row["detected_conflicts_json"], [])
+        items = _loads(row["proposed_items_json"], [])
+        refs = _loads(row["committed_refs_json"], {})
+        if (
+            conflicts
+            or refs.get("claim_ids")
+            or any(item.get("conflict_claim_ids") for item in items)
+        ):
+            protected = {r[0] for r in conn.execute("SELECT id FROM protected_claims")}
+
+            def visible(cid):
+                return (
+                    isinstance(cid, str) and not cid.startswith("asset_") and cid not in protected
+                )
+
+            conflicts = [c for c in conflicts if visible(c.get("existing_claim_id"))]
+            for item in items:
+                if item.get("conflict_claim_ids"):
+                    item["conflict_claim_ids"] = [
+                        cid for cid in item["conflict_claim_ids"] if visible(cid)
+                    ]
+                    if (
+                        not item["conflict_claim_ids"]
+                        and item.get("severity") == "high"
+                        and item.get("claim_kind", "thesis") == "thesis"
+                    ):
+                        item["severity"] = "medium"
+            if refs.get("claim_ids"):
+                refs["claim_ids"] = [cid for cid in refs["claim_ids"] if visible(cid)]
         return {
             "id": row["id"],
             "parent_batch_id": row["parent_batch_id"],
@@ -885,10 +984,10 @@ class LogicStore:
             "separation": _loads(row["separation_json"], {}),
             "l0_crosscheck": _loads(row["l0_crosscheck_json"], []),
             "version_diff": _loads(row["version_diff_json"], {}),
-            "detected_conflicts": _loads(row["detected_conflicts_json"], []),
-            "proposed_items": _loads(row["proposed_items_json"], []),
+            "detected_conflicts": conflicts,
+            "proposed_items": items,
             "review_status": row["review_status"],
-            "committed_refs": _loads(row["committed_refs_json"], {}),
+            "committed_refs": refs,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -1088,7 +1187,7 @@ class LogicStore:
     def get_entity(self, id_or_symbol: str) -> dict[str, Any] | None:
         with self.read_conn() as conn:
             row = self._find_entity_row(conn, id_or_symbol)
-            return self._serialize_entity(row) if row else None
+            return self._serialize_entity(row, self._legacy_targets(conn)) if row else None
 
     def list_entities(
         self,
@@ -1126,7 +1225,8 @@ class LogicStore:
                 f"SELECT * FROM logic_entities WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC",
                 params,
             ).fetchall()
-            return [self._serialize_entity(r) for r in rows]
+            legacy_targets = self._legacy_targets(conn)
+            return [self._serialize_entity(r, legacy_targets) for r in rows]
 
     def create_entity(self, data: dict[str, Any]) -> dict[str, Any]:
         now = utc_now_iso()
@@ -1181,7 +1281,7 @@ class LogicStore:
                 ),
             )
             row = conn.execute("SELECT * FROM logic_entities WHERE id = ?", (ent_id,)).fetchone()
-            return self._serialize_entity(row)
+            return self._serialize_entity(row, self._legacy_targets(conn))
 
     def ensure_entity(
         self,
@@ -1197,7 +1297,7 @@ class LogicStore:
         with self.write_tx() as conn:
             row = conn.execute("SELECT * FROM logic_entities WHERE symbol = ?", (sym,)).fetchone()
             if row is not None:
-                return self._serialize_entity(row)
+                return self._serialize_entity(row, self._legacy_targets(conn))
             theme_slug = None
             if primary_theme_slug:
                 t_ok = conn.execute(
@@ -1221,9 +1321,11 @@ class LogicStore:
             created = conn.execute(
                 "SELECT * FROM logic_entities WHERE id = ?", (ent_id,)
             ).fetchone()
-            return self._serialize_entity(created)
+            return self._serialize_entity(created, self._legacy_targets(conn))
 
-    def update_entity(self, id_or_symbol: str, updates: dict[str, Any]) -> dict[str, Any]:
+    def update_entity(
+        self, id_or_symbol: str, updates: dict[str, Any], *, ordinary_scan=False
+    ) -> dict[str, Any]:
         now = utc_now_iso()
         expected_rev = updates.get("expected_revision")
         json_map = {
@@ -1254,6 +1356,18 @@ class LogicStore:
                     409,
                 )
             merged_updates = dict(updates)
+            if row["id"] in self._legacy_targets(conn):
+                if ordinary_scan:
+                    # The public create/patch models accept objects only, never this array.
+                    rule = merged_updates["beta_alpha_rule"]
+                    compliance = {k: rule[k] for k in _COMPLIANCE_FIELDS if k in rule}
+                    merged_updates["forensic_layer2"] = [
+                        "ordinary_scan_v1",
+                        merged_updates["forensic_layer2"],
+                        compliance,
+                    ]
+                elif merged_updates.get("forensic_layer2") is not None:
+                    raise StoreError("请通过重新扫描更新历史取证", "logic_scan_required", 409)
             if merged_updates.get("primary_theme_slug"):
                 t_ok = conn.execute(
                     "SELECT 1 FROM logic_themes WHERE slug = ?",
@@ -1301,7 +1415,7 @@ class LogicStore:
             updated = conn.execute(
                 "SELECT * FROM logic_entities WHERE id = ?", (row["id"],)
             ).fetchone()
-            return self._serialize_entity(updated)
+            return self._serialize_entity(updated, self._legacy_targets(conn))
 
     def upsert_resonance(
         self,
@@ -1341,7 +1455,7 @@ class LogicStore:
                 created = conn.execute(
                     "SELECT * FROM logic_entities WHERE id = ?", (ent_id,)
                 ).fetchone()
-                return self._serialize_entity(created)
+                return self._serialize_entity(created, self._legacy_targets(conn))
 
             current_rev = int(row["revision"])
             if expected_revision is not None and current_rev != expected_revision:
@@ -1363,7 +1477,7 @@ class LogicStore:
             updated = conn.execute(
                 "SELECT * FROM logic_entities WHERE id = ?", (row["id"],)
             ).fetchone()
-            return self._serialize_entity(updated)
+            return self._serialize_entity(updated, self._legacy_targets(conn))
 
     # ---------- Sources Credits ----------
 
@@ -1429,7 +1543,7 @@ class LogicStore:
     def list_sources(self) -> list[dict[str, Any]]:
         with self.read_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM logic_source_credits ORDER BY total_intakes DESC, claims_supported DESC, name ASC"
+                "SELECT * FROM logic_source_credits WHERE id NOT IN (SELECT id FROM protected_sources) ORDER BY total_intakes DESC, claims_supported DESC, name ASC"
             ).fetchall()
             return [self._serialize_source(r) for r in rows]
 
@@ -1439,9 +1553,18 @@ class LogicStore:
         self,
         conn: sqlite3.Connection,
         data: dict[str, Any],
+        *,
+        promotion=None,
     ) -> dict[str, Any]:
         now = utc_now_iso()
+        snapshot = dict(data.get("metrics_snapshot") or {})
+        for key in ("_promotion", "_condition", adjudication.STATE_KEY):
+            snapshot.pop(key, None)
+        if promotion:
+            snapshot["_promotion"] = promotion
         claim_id = data.get("id") or f"clm_{uuid4().hex[:16]}"
+        if not promotion and claim_id.startswith("asset_"):
+            adjudication.deny()
         target_kind = data["target_kind"]
         target_id = data["target_id"]
         stance = data.get("stance", "neutral")
@@ -1451,7 +1574,7 @@ class LogicStore:
             raise StoreError("情报来源须由待办生成", "discovery_claim_reserved", 422)
 
         source_id = data.get("source_id")
-        if not source_id and data.get("source_label"):
+        if not promotion and not source_id and data.get("source_label"):
             source_id = self._upsert_source_in_tx(
                 conn,
                 data["source_label"],
@@ -1460,15 +1583,22 @@ class LogicStore:
             )
 
         conflict_group_id = data.get("conflict_group_id")
-        if stance in {"bullish", "bearish"} and not conflict_group_id:
+        if (
+            conflict_group_id
+            and conn.execute(
+                "SELECT 1 FROM protected_claims WHERE conflict_group_id=?", (conflict_group_id,)
+            ).fetchone()
+        ):
+            adjudication.deny()
+        if not promotion and stance in {"bullish", "bearish"} and not conflict_group_id:
             opposite = "bearish" if stance == "bullish" else "bullish"
             peers = conn.execute(
                 """
                 SELECT id, conflict_group_id, created_at, source_date
-                FROM logic_claims
+                FROM ordinary_claims
                 WHERE target_kind = ? AND target_id = ?
                   AND stance = ? AND status IN ('open', 'overdue')
-                  AND conflict_resolved = 0
+                  AND mixed_group = 0 AND conflict_resolved = 0
                 ORDER BY created_at DESC
                 LIMIT 10
                 """,
@@ -1483,7 +1613,7 @@ class LogicStore:
                 for p in peers:
                     if not p["conflict_group_id"]:
                         conn.execute(
-                            "UPDATE logic_claims SET conflict_group_id = ?, updated_at = ? WHERE id = ?",
+                            "UPDATE logic_claims SET conflict_group_id = ?, updated_at = ? WHERE id = ? AND COALESCE(conflict_group_id, '') = ''",
                             (conflict_group_id, now, p["id"]),
                         )
 
@@ -1510,7 +1640,7 @@ class LogicStore:
                 data.get("verify_deadline"),
                 data.get("status", "open"),
                 data.get("status_reason", ""),
-                _dumps(data.get("metrics_snapshot", {})),
+                _dumps(snapshot),
                 source_id,
                 data.get("source_label", ""),
                 data.get("source_date"),
@@ -1527,88 +1657,110 @@ class LogicStore:
         with self.write_tx() as conn:
             return self._insert_claim_in_tx(conn, data)
 
-    def update_claim(self, claim_id: str, updates: dict[str, Any]) -> dict[str, Any]:
-        now = utc_now_iso()
+    def update_claim(
+        self, claim_id: str, updates: dict[str, Any], *, observed=None, review=None
+    ) -> dict[str, Any]:
         with self.write_tx() as conn:
-            row = conn.execute("SELECT * FROM logic_claims WHERE id = ?", (claim_id,)).fetchone()
+            row = conn.execute("SELECT * FROM ordinary_claims WHERE id = ?", (claim_id,)).fetchone()
             if row is None:
                 raise StoreError("命题不存在", "logic_claim_not_found", 404)
-            prev_status = str(row["status"])
-            new_status = updates.get("status") or prev_status
-
-            set_clauses: list[str] = ["updated_at = ?"]
-            params: list[Any] = [now]
-            for key in (
-                "status",
-                "status_reason",
-                "evidence_tier",
-                "stance",
-                "title",
-                "body",
-                "verify_metric",
-                "verify_deadline",
-                "resolution_note",
+            if row["mixed_group"] and {"resolution_note", "conflict_resolved"}.intersection(
+                updates
             ):
-                if key in updates and updates[key] is not None:
-                    set_clauses.append(f"{key} = ?")
-                    params.append(updates[key])
-            if "conflict_resolved" in updates and updates["conflict_resolved"] is not None:
-                set_clauses.append("conflict_resolved = ?")
-                params.append(1 if updates["conflict_resolved"] else 0)
-            params.append(claim_id)
+                raise StoreError("历史混组裁决不可修改", "logic_legacy_conflict", 409)
+            return self._update_claim_in_tx(conn, row, updates, observed=observed, review=review)
+
+    def _update_claim_in_tx(
+        self, conn, row, updates, *, observed=None, review=None, promoted=False
+    ):
+        claim_id = row["id"]
+        now = utc_now_iso()
+        claim = self._serialize_claim(row)
+        if observed is not None or review is not None:
+            updates = adjudication.transition(claim, observed, review, now)
+            if updates is None:
+                return claim
             conn.execute(
-                f"UPDATE logic_claims SET {', '.join(set_clauses)} WHERE id = ?",
-                params,
+                "UPDATE logic_claims SET metrics_snapshot_json=? WHERE id=?",
+                (_dumps(claim["metrics_snapshot"]), claim_id),
+            )
+        elif claim.get("needs_review") and set(updates).intersection(
+            {"status", "status_reason", "body", "title", "stance", "verify_metric"}
+        ):
+            raise StoreError("请先裁决待复核条件", "logic_review_required", 409)
+        prev_status = str(row["status"])
+        new_status = updates.get("status") or prev_status
+
+        set_clauses: list[str] = ["updated_at = ?"]
+        params: list[Any] = [now]
+        for key in (
+            "status",
+            "status_reason",
+            "evidence_tier",
+            "stance",
+            "title",
+            "body",
+            "verify_metric",
+            "verify_deadline",
+            "resolution_note",
+        ):
+            if key in updates and updates[key] is not None:
+                set_clauses.append(f"{key} = ?")
+                params.append(updates[key])
+        if "conflict_resolved" in updates and updates["conflict_resolved"] is not None:
+            set_clauses.append("conflict_resolved = ?")
+            params.append(1 if updates["conflict_resolved"] else 0)
+        params.append(claim_id)
+        conn.execute(
+            f"UPDATE logic_claims SET {', '.join(set_clauses)} WHERE id = ?",
+            params,
+        )
+
+        # Resolve entire conflict group if requested
+        if (
+            updates.get("conflict_resolved") is True
+            and updates.get("resolve_group", True)
+            and row["conflict_group_id"]
+        ):
+            note = updates.get("resolution_note") or row["resolution_note"] or ""
+            conn.execute(
+                """
+                UPDATE logic_claims
+                SET conflict_resolved = 1,
+                    resolution_note = CASE WHEN resolution_note = '' THEN ? ELSE resolution_note END,
+                    updated_at = ?
+                WHERE conflict_group_id = ? AND id IN (SELECT id FROM ordinary_claims)
+                """,
+                (note, now, row["conflict_group_id"]),
             )
 
-            # Resolve entire conflict group if requested
-            if (
-                updates.get("conflict_resolved") is True
-                and updates.get("resolve_group", True)
-                and row["conflict_group_id"]
-            ):
-                note = updates.get("resolution_note") or row["resolution_note"] or ""
-                conn.execute(
-                    """
-                    UPDATE logic_claims
-                    SET conflict_resolved = 1,
-                        resolution_note = CASE WHEN resolution_note = '' THEN ? ELSE resolution_note END,
-                        updated_at = ?
-                    WHERE conflict_group_id = ?
-                    """,
-                    (note, now, row["conflict_group_id"]),
-                )
+        # Update source credits when transitioning into supported/refuted
+        if not promoted and new_status != prev_status and (row["source_id"] or row["source_label"]):
+            inc_sup = 1 if new_status == "supported" else (-1 if prev_status == "supported" else 0)
+            inc_ref = 1 if new_status == "refuted" else (-1 if prev_status == "refuted" else 0)
+            if inc_sup or inc_ref:
+                if row["source_id"]:
+                    conn.execute(
+                        """
+                        UPDATE logic_source_credits
+                        SET claims_supported = MAX(0, claims_supported + ?),
+                            claims_refuted = MAX(0, claims_refuted + ?),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (inc_sup, inc_ref, now, row["source_id"]),
+                    )
+                elif row["source_label"]:
+                    self._upsert_source_in_tx(
+                        conn,
+                        row["source_label"],
+                        inc_supported=max(0, inc_sup),
+                        inc_refuted=max(0, inc_ref),
+                    )
 
-            # Update source credits when transitioning into supported/refuted
-            if new_status != prev_status and (row["source_id"] or row["source_label"]):
-                inc_sup = (
-                    1 if new_status == "supported" else (-1 if prev_status == "supported" else 0)
-                )
-                inc_ref = 1 if new_status == "refuted" else (-1 if prev_status == "refuted" else 0)
-                if inc_sup or inc_ref:
-                    if row["source_id"]:
-                        conn.execute(
-                            """
-                            UPDATE logic_source_credits
-                            SET claims_supported = MAX(0, claims_supported + ?),
-                                claims_refuted = MAX(0, claims_refuted + ?),
-                                updated_at = ?
-                            WHERE id = ?
-                            """,
-                            (inc_sup, inc_ref, now, row["source_id"]),
-                        )
-                    elif row["source_label"]:
-                        self._upsert_source_in_tx(
-                            conn,
-                            row["source_label"],
-                            inc_supported=max(0, inc_sup),
-                            inc_refuted=max(0, inc_ref),
-                        )
-
-            updated = conn.execute(
-                "SELECT * FROM logic_claims WHERE id = ?", (claim_id,)
-            ).fetchone()
-            return self._serialize_claim(updated)
+        table = "logic_claims" if promoted else "ordinary_claims"
+        updated = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (claim_id,)).fetchone()
+        return self._serialize_claim(updated)
 
     def list_claims(
         self,
@@ -1634,7 +1786,7 @@ class LogicStore:
             if unresolved_conflicts_only:
                 clauses.append("conflict_group_id IS NOT NULL AND conflict_resolved = 0")
             rows = conn.execute(
-                f"SELECT * FROM logic_claims WHERE {' AND '.join(clauses)} ORDER BY created_at DESC",
+                f"SELECT * FROM ordinary_claims WHERE {' AND '.join(clauses)} ORDER BY created_at DESC",
                 params,
             ).fetchall()
             return [self._serialize_claim(r) for r in rows]
@@ -1653,10 +1805,10 @@ class LogicStore:
         with self.read_conn() as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM logic_claims
+                SELECT * FROM ordinary_claims
                 WHERE target_kind = ? AND target_id = ?
                   AND stance = ? AND status IN ('open', 'overdue')
-                  AND conflict_resolved = 0
+                  AND mixed_group = 0 AND conflict_resolved = 0
                 ORDER BY created_at DESC
                 LIMIT 20
                 """,
@@ -1737,7 +1889,7 @@ class LogicStore:
                 ),
             )
             row = conn.execute("SELECT * FROM logic_intake_batches WHERE id = ?", (bid,)).fetchone()
-            return self._serialize_intake(row)
+            return self._serialize_intake(row, conn)
 
     def get_intake_batch(self, batch_id: str) -> dict[str, Any] | None:
         with self.read_conn() as conn:
@@ -1746,13 +1898,13 @@ class LogicStore:
             ).fetchone()
             if row is None:
                 return None
-            item = self._serialize_intake(row)
+            item = self._serialize_intake(row, conn)
             if item["input_type"] == "zip_parent":
                 children = conn.execute(
                     "SELECT * FROM logic_intake_batches WHERE parent_batch_id = ? ORDER BY created_at ASC",
                     (batch_id,),
                 ).fetchall()
-                item["children"] = [self._serialize_intake(c) for c in children]
+                item["children"] = [self._serialize_intake(c, conn) for c in children]
             return item
 
     def list_intake_batches(
@@ -1780,7 +1932,7 @@ class LogicStore:
                 f"SELECT * FROM logic_intake_batches WHERE {' AND '.join(clauses)} ORDER BY COALESCE(doc_date, created_at) DESC, created_at DESC LIMIT ?",
                 params,
             ).fetchall()
-            return [self._serialize_intake(r) for r in rows]
+            return [self._serialize_intake(r, conn) for r in rows]
 
     def find_intake_by_sha256(self, content_sha256: str) -> dict[str, Any] | None:
         with self.read_conn() as conn:
@@ -1788,7 +1940,7 @@ class LogicStore:
                 "SELECT * FROM logic_intake_batches WHERE content_sha256 = ? ORDER BY created_at DESC LIMIT 1",
                 (content_sha256,),
             ).fetchone()
-            return self._serialize_intake(row) if row else None
+            return self._serialize_intake(row, conn) if row else None
 
     def get_latest_intake_for_symbol(
         self,
@@ -1818,7 +1970,7 @@ class LogicStore:
                     """,
                     (sym,),
                 ).fetchone()
-            return self._serialize_intake(row) if row else None
+            return self._serialize_intake(row, conn) if row else None
 
     def update_intake_proposed_items(
         self,
@@ -1839,7 +1991,7 @@ class LogicStore:
             updated = conn.execute(
                 "SELECT * FROM logic_intake_batches WHERE id = ?", (batch_id,)
             ).fetchone()
-            return self._serialize_intake(updated)
+            return self._serialize_intake(updated, conn)
 
     def commit_intake_batch(
         self,
@@ -1870,7 +2022,7 @@ class LogicStore:
                 updated = conn.execute(
                     "SELECT * FROM logic_intake_batches WHERE id = ?", (batch_id,)
                 ).fetchone()
-                return self._serialize_intake(updated)
+                return self._serialize_intake(updated, conn)
 
             eff_theme = target_theme_slug or row["target_theme_slug"]
             if eff_theme:
@@ -2074,7 +2226,7 @@ class LogicStore:
             updated = conn.execute(
                 "SELECT * FROM logic_intake_batches WHERE id = ?", (batch_id,)
             ).fetchone()
-            return self._serialize_intake(updated)
+            return self._serialize_intake(updated, conn)
 
     # ---------- Event Windows ----------
 
@@ -2189,7 +2341,7 @@ class LogicStore:
         computed_at: str | None = None,
     ) -> dict[str, Any]:
         ts = computed_at or utc_now_iso()
-        snap_id = f"rad_{uuid4().hex[:16]}"
+        snap_id = f"rad_ordinary_{uuid4().hex[:16]}"
         to_store = {**payload, "snapshot_id": snap_id, "computed_at": ts}
         with self.write_tx() as conn:
             conn.execute(
@@ -2215,6 +2367,7 @@ class LogicStore:
             row = conn.execute("""
                 SELECT id, computed_at, payload_json
                 FROM logic_radar_snapshots
+                WHERE id GLOB 'rad_ordinary_*' OR NOT EXISTS (SELECT 1 FROM legacy_promotions)
                 ORDER BY computed_at DESC, rowid DESC
                 LIMIT 1
                 """).fetchone()
@@ -2289,9 +2442,14 @@ class LogicStore:
                 if not t_ok:
                     theme_slug = None
 
+            if claim_id and (
+                claim_id.startswith("asset_")
+                or conn.execute("SELECT 1 FROM protected_claims WHERE id=?", (claim_id,)).fetchone()
+            ):
+                adjudication.deny()
             if claim_id and not source_id:
                 c_row = conn.execute(
-                    "SELECT source_id FROM logic_claims WHERE id = ?", (claim_id,)
+                    "SELECT source_id FROM ordinary_claims WHERE id = ?", (claim_id,)
                 ).fetchone()
                 if c_row and c_row["source_id"]:
                     source_id = str(c_row["source_id"])
@@ -2299,6 +2457,20 @@ class LogicStore:
             existing = conn.execute(
                 "SELECT * FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
             ).fetchone()
+            if source_id and (
+                source_id.startswith("asset_")
+                or conn.execute(
+                    "SELECT 1 FROM protected_sources WHERE id=?", (source_id,)
+                ).fetchone()
+            ):
+                adjudication.deny()
+            if (
+                existing
+                and not conn.execute(
+                    "SELECT 1 FROM ordinary_links WHERE entry_id=?", (entry_id,)
+                ).fetchone()
+            ):
+                adjudication.deny()
             if existing is None:
                 conn.execute(
                     """
@@ -2385,7 +2557,7 @@ class LogicStore:
                 clauses.append(f"entry_id IN ({placeholders})")
                 params.extend(entry_ids)
             rows = conn.execute(
-                f"SELECT * FROM logic_journal_links WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC",
+                f"SELECT * FROM ordinary_links WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC",
                 params,
             ).fetchall()
             return [self._serialize_journal_link(r) for r in rows]
@@ -2403,7 +2575,7 @@ class LogicStore:
         ts = computed_at or now
         with self.write_tx() as conn:
             row = conn.execute(
-                "SELECT entry_id FROM logic_journal_links WHERE entry_id = ?", (entry_id,)
+                "SELECT entry_id FROM ordinary_links WHERE entry_id = ?", (entry_id,)
             ).fetchone()
             if row is None:
                 return None
