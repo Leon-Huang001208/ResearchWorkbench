@@ -1,5 +1,7 @@
 # 团队项目交接（R33.1B、3B）
 
+本批仅交付内部交接服务。下文的 `KnowledgeTeamItems`、`TeamEvidenceIndex` 和 Automation `mark_handoff` 描述后续 Host 接入契约。当前候选未包含这些实现。知识服务初始化或读取发生 I/O 错误时返回 503，保留原交接修订，取消请求继续向上传播。
+
 `app/research_web/multiuser/team_handoff.py` 提供服务端 `TeamHandoff`。Host 为当前已认证主体构造实例，注入所有成员共用、受保护的本机 SQLite 文件路径、同步 `current_actor()`、`directory(**scope)`、`permission(**key, actor_id, action)` 和 `mark_handoff(plan_id=...)`。此模块不建公开路由，不迁移现有账号库。未配置实际团队目录时不得以个人空间替代。
 
 `scope` 为 `actor_id/team_id/project_id`。目录每次按当前权限只提供明确发布的团队事项，返回同名作用域与 `items`。每项有 `visibility=team`、五字段 `key`（`team_id/project_id/kind/object_id/version`）、`author_id`、可空 `owner_id` 和完整 `plan_ids`（确无计划时显式空列表）。版本必须稳定、不可复用。目录须从服务端核验主体与项目成员关系，未获权时拒绝。禁止从请求体传目录或枚举私人空间。只有另行批准公开的项目清单可生成缺口提示，私人项不提示。

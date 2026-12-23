@@ -125,7 +125,11 @@ class TeamHandoff:
                 _require(query == scope)
                 return self._index(self._project(**query), target)
 
-            rows = await self.knowledge(index).list_team_items(**scope)
+            try:
+                rows = await self.knowledge(index).list_team_items(**scope)
+            except OSError as exc:
+                log.warning("handoff_knowledge_unavailable", error_type=type(exc).__name__)
+                raise StoreError("交接资料暂时不可用", "handoff_unavailable", 503) from None
             _require(isinstance(rows, list), 503)
             items = [i for i in items if i["kind"] != EVIDENCE or _public(i) in rows]
             _require(project == self._project(**scope), 409)

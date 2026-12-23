@@ -903,3 +903,32 @@ def test_reassignment_during_approval(host):
 
     service.permission = changed
     assert not service.approval_current(actor_id="a", approver_id="reviewer", revision=2, **KEY)
+
+
+@pytest.mark.parametrize("failure", ["factory", "read", "cancel", "denied"])
+def test_handoff_knowledge_interruption_preserves_offer(host, failure):
+    host.act("lead", "offer", 0)
+    marks = list(host.marks)
+
+    def interrupt(*args):
+        if failure == "cancel":
+            raise asyncio.CancelledError
+        if failure == "denied":
+            raise StoreError("拒绝", "handoff_denied", 403)
+        raise OSError("private backend detail")
+
+    if failure == "factory":
+        host.knowledge = interrupt
+    else:
+        host.hook = interrupt
+    with pytest.raises(asyncio.CancelledError if failure == "cancel" else StoreError) as error:
+        host.act("a", "accept", 1)
+    if failure != "cancel":
+        assert error.value.status == (403 if failure == "denied" else 503)
+        assert "private backend detail" not in str(error.value)
+    assert host.marks == marks
+    assert host.open("lead").read_assignment(actor_id="lead", **KEY) == {
+        "state": "offered",
+        "assignee_id": None,
+        "revision": 1,
+    }
