@@ -87,12 +87,14 @@ export function harnessModelsFor(item) {
   return out;
 }
 
-export function encodeExternalHarnessValue(harnessId, model = '') {
-  return JSON.stringify({
+export function encodeExternalHarnessValue(harnessId, model = '', reasoningEffort = '') {
+  const payload = {
     kind: 'external_harness',
     harnessId: safeText(harnessId),
     model: safeText(model),
-  });
+  };
+  if (reasoningEffort) payload.reasoningEffort = safeText(reasoningEffort);
+  return JSON.stringify(payload);
 }
 
 export function encodeBuiltinModelValue({ engine = 'alphadesk', profileId = '', provider = '', model = '' } = {}) {
@@ -115,6 +117,7 @@ export function parseComposerModelSelection(rawValue) {
         kind: 'external_harness',
         harnessId: safeText(parsed.harnessId),
         model: safeText(parsed.model),
+        reasoningEffort: safeText(parsed.reasoningEffort || parsed.reasoning_effort || ''),
       };
     }
     if (parsed.kind === 'builtin') {
@@ -165,6 +168,7 @@ export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
     if (preferredId) {
       state.selectedHarnessId = preferredId;
       state.selectedHarnessModel = pref.effective_model || pref.model || '';
+      state.selectedReasoningEffort = pref.reasoning_effort || '';
     }
   }
   if (allowed) void loadCatalog(['harnessSessions']);
@@ -185,12 +189,30 @@ export function handleHarnessesCatalogError({ name, catalog, error, safeLog }) {
   }
 }
 
-export function bindHarnessesCatalogSync(loadCatalog) {
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('rwb:harnesses-updated', () => {
-      void loadCatalog(['harnesses']);
-    });
-  }
+export function bindHarnessesCatalogSync(arg) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  const loadCatalog = typeof arg === 'function' ? arg : arg?.loadCatalog;
+  const catalog = typeof arg === 'object' ? arg?.catalog : null;
+  const state = typeof arg === 'object' ? arg?.state : null;
+  const render = typeof arg === 'object' ? arg?.render : null;
+  window.addEventListener('rwb:harnesses-updated', (event) => {
+    const payload = event?.detail?.payload;
+    if (payload && catalog) {
+      catalog.harnesses = {
+        ...(catalog.harnesses || emptyHarnessesCatalog()),
+        allowed: true,
+        access_allowed: true,
+        ...(Array.isArray(payload.items) ? { items: payload.items } : {}),
+        ...(payload.preference !== undefined ? { preference: payload.preference } : {}),
+      };
+      if (state?.route?.page && ['fingpt', 'qa', 'specialist'].includes(state.route.page)) {
+        render?.();
+      }
+      return;
+    }
+    if (state?.route?.page && state.route.page === 'settings') return;
+    if (typeof loadCatalog === 'function') void loadCatalog(['harnesses']);
+  });
 }
 
 export function fetchCatalogEntry(name, api, state, currentSettingsSection) {
@@ -218,6 +240,201 @@ export function harnessesAuthorized(catalog) {
  * - When external harnesses are NOT present/authorized (non-primary tenant or legacy views),
  *   preserves the exact legacy built-in profile options without leaking external harnesses.
  */
+function normalizeReasoningLevels(raw) {
+  return asArray(raw)
+    .map((lvl) => {
+      if (!lvl || typeof lvl !== 'object') return null;
+      const id = safeText(lvl.id).trim();
+      if (!id) return null;
+      return {
+        id,
+        label: safeText(lvl.label || id).trim() || id,
+        ...(lvl.model_id ? { modelId: safeText(lvl.model_id).trim() } : {}),
+      };
+    })
+    .filter(Boolean);
+}
+
+function providerShortLabel(item) {
+  const id = safeText(item?.id).toLowerCase();
+  const name = safeText(item?.name).trim();
+  if (id === 'builtin-codex' || /codex/i.test(name)) return 'Codex';
+  if (id === 'builtin-claude' || /claude/i.test(name)) return 'Claude';
+  if (id === 'builtin-agy' || /antigravity|\bagy\b/i.test(name)) return 'Agy';
+  if (id === 'builtin-external-dsh' || /\bdsh\b|deepseek/i.test(name)) return 'DSH';
+  if (id === 'builtin-opencode' || /opencode/i.test(name)) return 'OC';
+  if (id === 'builtin-openclaw' || /openclaw/i.test(name)) return 'Claw';
+  if (id === 'builtin-hermes' || /hermes/i.test(name)) return 'Hermes';
+  return name.slice(0, 6) || 'CLI';
+}
+
+/**
+ * Build structured 3-pane picker data (Providers rail + Base Models + Thinking Levels)
+ * for FinGPTModelPicker when external harnesses are authorized.
+ */
+export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null, page = 'fingpt', modelOptions = [] } = {}) {
+  if (page !== 'fingpt' || !harnessesAuthorized(catalog)) return null;
+  const sessionFamily = resolveSessionFamily(detail);
+  const externalDisabled = sessionFamily === 'builtin';
+  const builtinDisabled = sessionFamily === 'external_harness';
+  const harnessItems = asArray(catalog.harnesses.items).filter(isHarnessAllowedForFinGPT);
+  const pref = catalog.harnesses.preference || {};
+
+  const activeHarnessId =
+    sessionFamily === 'external_harness'
+      ? safeText(detail?.harness_id || state?.selectedHarnessId)
+      : sessionFamily === 'builtin'
+        ? ''
+        : safeText(
+            state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
+              ? state.selectedHarnessId
+              : pref.effective_harness_id || pref.harness_id || '',
+          );
+  const activeModelId =
+    sessionFamily === 'external_harness'
+      ? safeText(detail?.base_model || detail?.model || state?.selectedHarnessModel)
+      : sessionFamily === 'builtin'
+        ? ''
+        : safeText(
+            state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
+              ? state.selectedHarnessModel
+              : pref.effective_model || pref.model || '',
+          );
+  const activeReasoningEffort =
+    sessionFamily === 'external_harness'
+      ? safeText(detail?.reasoning_effort || state?.selectedReasoningEffort || '')
+      : sessionFamily === 'builtin'
+        ? ''
+        : safeText(
+            state?.selectedReasoningEffort !== undefined && state?.selectedReasoningEffort !== null
+              ? state.selectedReasoningEffort
+              : pref.reasoning_effort || '',
+          );
+
+  const providers = [];
+  const favorites = [];
+
+  for (const item of harnessItems) {
+    const statusText = harnessStatusLabel(item);
+    const isReady = Boolean(item.available) && safeText(item.status || 'ready').toLowerCase() === 'ready';
+    const labelMap = item.model_labels && typeof item.model_labels === 'object' ? item.model_labels : {};
+    const models = [];
+
+    if (Array.isArray(item.model_entries)) {
+      for (const entry of item.model_entries) {
+        if (!entry || entry.enabled === false) continue;
+        const id = safeText(entry.id).trim();
+        if (!id) continue;
+        const label = safeText(entry.label || labelMap[id] || id).trim() || id;
+        const reasoningLevels = normalizeReasoningLevels(entry.reasoning_levels);
+        const defaultReasoningEffort = safeText(
+          entry.default_reasoning_effort || reasoningLevels[0]?.id || '',
+        ).trim();
+        const modelItem = {
+          id,
+          label,
+          favorite: Boolean(entry.favorite),
+          custom: Boolean(entry.custom),
+          reasoningLevels,
+          defaultReasoningEffort,
+        };
+        models.push(modelItem);
+        if (modelItem.favorite) {
+          favorites.push({
+            harnessId: item.id,
+            harnessName: item.name,
+            harnessShortLabel: providerShortLabel(item),
+            modelId: id,
+            modelLabel: label,
+            reasoningLevels,
+            defaultReasoningEffort,
+            disabled: externalDisabled,
+            disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+          });
+        }
+      }
+    } else {
+      for (const m of harnessModelsFor(item)) {
+        models.push({
+          id: m.id,
+          label: m.label,
+          favorite: asArray(item.favorite_models).includes(m.id),
+          custom: asArray(item.custom_models).includes(m.id),
+          reasoningLevels: [],
+          defaultReasoningEffort: '',
+        });
+      }
+    }
+
+    providers.push({
+      id: item.id,
+      name: item.name,
+      shortLabel: providerShortLabel(item),
+      status: safeText(item.status || (isReady ? 'ready' : 'not_installed')),
+      statusLabel: statusText,
+      available: isReady,
+      defaultModel: safeText(item.default_model || item.model || ''),
+      disabled: externalDisabled,
+      disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+      models,
+    });
+  }
+
+  const builtinOptions = asArray(modelOptions)
+    .filter((opt) => opt.family === 'builtin')
+    .map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      disabled: Boolean(opt.disabled || builtinDisabled),
+      disabledReason: opt.disabledReason || (builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined),
+    }));
+
+  // Resolve concise trigger summary
+  let activeProvider = providers.find((p) => p.id === activeHarnessId) || null;
+  let activeModelObj = null;
+  let resolvedEffort = activeReasoningEffort;
+  if (activeProvider) {
+    activeModelObj =
+      activeProvider.models.find(
+        (m) =>
+          m.id === activeModelId ||
+          m.reasoningLevels.some((lvl) => lvl.modelId && lvl.modelId === activeModelId),
+      ) || null;
+    if (activeModelObj && activeModelObj.reasoningLevels.length) {
+      const byVariant = activeModelObj.reasoningLevels.find((lvl) => lvl.modelId === activeModelId);
+      if (!resolvedEffort && byVariant) resolvedEffort = byVariant.id;
+      if (!resolvedEffort) resolvedEffort = activeModelObj.defaultReasoningEffort || activeModelObj.reasoningLevels[0].id;
+    }
+  }
+  const activeLevelObj = activeModelObj?.reasoningLevels?.find((lvl) => lvl.id === resolvedEffort) || null;
+  const triggerLabel = activeProvider
+    ? activeModelObj
+      ? activeLevelObj
+        ? `${activeModelObj.label} · ${activeLevelObj.label}`
+        : activeModelObj.label
+      : activeModelId || activeProvider.name
+    : '';
+
+  return {
+    sessionFamily,
+    externalDisabled,
+    builtinDisabled,
+    providers,
+    favorites,
+    builtinOptions,
+    active: {
+      kind: activeProvider ? 'external_harness' : 'builtin',
+      harnessId: activeProvider?.id || '',
+      harnessName: activeProvider?.name || '',
+      modelId: activeModelObj?.id || activeModelId,
+      modelLabel: activeModelObj?.label || activeModelId || activeProvider?.name || '',
+      reasoningEffort: activeLevelObj?.id || resolvedEffort || '',
+      reasoningLabel: activeLevelObj?.label || '',
+      triggerLabel,
+    },
+  };
+}
+
 export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, detail = null, page = 'fingpt' } = {}) {
   const activeRuntimeModel = safeText(catalog?.runtime?.model || state?.model || '');
   const provider = catalog?.runtime?.provider;
@@ -502,10 +719,12 @@ export function createOptimisticModelSwitcher({
     const previous = {
       selectedHarnessId: state.selectedHarnessId,
       selectedHarnessModel: state.selectedHarnessModel,
+      selectedReasoningEffort: state.selectedReasoningEffort,
       terminalEngine: state.terminalEngine,
       detailHarnessId: state.detail?.harness_id,
       detailHarnessName: state.detail?.harness_name,
       detailModel: state.detail?.model,
+      detailReasoningEffort: state.detail?.reasoning_effort,
       pref: catalog?.harnesses?.preference ? { ...catalog.harnesses.preference } : null,
       runtimeModel: catalog?.runtime?.model,
       runtimeProvider: catalog?.runtime?.provider,
@@ -516,11 +735,13 @@ export function createOptimisticModelSwitcher({
       const items = asArray(catalog?.harnesses?.items);
       const target = items.find((item) => item.id === selection.harnessId);
       const nextModel = selection.model || safeText(target?.default_model || target?.model || '');
+      const nextEffort = safeText(selection.reasoningEffort || '');
       const nextName = safeText(target?.name || selection.harnessId);
 
       // 1. Synchronous optimistic update (ZERO busy lock, instant UI feedback)
       state.selectedHarnessId = selection.harnessId;
       state.selectedHarnessModel = nextModel;
+      state.selectedReasoningEffort = nextEffort;
       state.terminalEngine = 'external_harness';
       if (state.detail && sessionFamily === 'external_harness') {
         state.detail = {
@@ -528,6 +749,7 @@ export function createOptimisticModelSwitcher({
           harness_id: selection.harnessId,
           harness_name: nextName,
           model: nextModel,
+          reasoning_effort: nextEffort,
         };
       }
       if (catalog?.harnesses) {
@@ -535,6 +757,7 @@ export function createOptimisticModelSwitcher({
           ...(catalog.harnesses.preference || {}),
           harness_id: selection.harnessId,
           model: nextModel,
+          reasoning_effort: nextEffort,
           effective_harness_id: selection.harnessId,
           effective_model: nextModel,
         };
@@ -556,6 +779,7 @@ export function createOptimisticModelSwitcher({
             api.switchFingptHarness(state.detail.id, {
               harness_id: selection.harnessId,
               model: nextModel || undefined,
+              reasoning_effort: nextEffort || undefined,
               mode: state.researchMode || undefined,
             }),
           );
@@ -565,6 +789,7 @@ export function createOptimisticModelSwitcher({
             api.setHarnessPreference({
               harness_id: selection.harnessId,
               model: nextModel || undefined,
+              reasoning_effort: nextEffort || undefined,
               mode: state.researchMode || undefined,
             }),
           );
@@ -586,6 +811,7 @@ export function createOptimisticModelSwitcher({
         // Rollback cleanly on error
         state.selectedHarnessId = previous.selectedHarnessId;
         state.selectedHarnessModel = previous.selectedHarnessModel;
+        state.selectedReasoningEffort = previous.selectedReasoningEffort;
         state.terminalEngine = previous.terminalEngine;
         if (state.detail && sessionFamily === 'external_harness') {
           state.detail = {
@@ -593,6 +819,7 @@ export function createOptimisticModelSwitcher({
             harness_id: previous.detailHarnessId,
             harness_name: previous.detailHarnessName,
             model: previous.detailModel,
+            reasoning_effort: previous.detailReasoningEffort,
           };
         }
         if (catalog?.harnesses) {
@@ -611,6 +838,7 @@ export function createOptimisticModelSwitcher({
     // Built-in engine / legacy model switch (non-blocking optimistic)
     state.selectedHarnessId = '';
     state.selectedHarnessModel = '';
+    state.selectedReasoningEffort = '';
     state.terminalEngine = selection.engine || 'alphadesk';
     onBuiltinEngineChange?.(state.terminalEngine);
 
@@ -909,6 +1137,7 @@ function projectTurnMeta(raw, fallbackDetail) {
     harnessId: safeText(raw.harness_id || fallbackDetail?.harness_id || ''),
     harnessName: safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || ''),
     model: safeText(raw.model || fallbackDetail?.model || ''),
+    reasoningEffort: safeText(raw.reasoning_effort || fallbackDetail?.reasoning_effort || ''),
     mode: safeText(raw.mode || fallbackDetail?.mode || ''),
     status: safeText(raw.status || ''),
     resumedNative: Boolean(raw.resumed_native),

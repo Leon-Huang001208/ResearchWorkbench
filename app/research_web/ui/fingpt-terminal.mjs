@@ -445,13 +445,14 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       if (isExternalSelected) {
         const harnessId = s.selectedHarnessId || d.harness_id;
         const model = s.selectedHarnessModel || d.model || undefined;
+        const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || undefined;
         const mode = s.researchMode || 'quick';
         const asOf = s.researchAsOf || undefined;
         if (!harnessId) throw new Error('请先选择一个外置 Harness。');
         let targetId = sid;
         if (!targetId) {
           const title = Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 55).join('');
-          const created = await api.createFingptHarnessSession({ title, harness_id: harnessId, model, mode, as_of: asOf });
+          const created = await api.createFingptHarnessSession({ title, harness_id: harnessId, model, reasoning_effort: reasoningEffort, mode, as_of: asOf });
           if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
           targetId = created.id;
           history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
@@ -461,6 +462,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           prompt: text.trim(),
           harness_id: harnessId,
           model,
+          reasoning_effort: reasoningEffort,
           mode,
           as_of: asOf,
           ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),

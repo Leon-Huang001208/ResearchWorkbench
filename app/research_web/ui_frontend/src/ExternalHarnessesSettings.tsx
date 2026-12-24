@@ -25,6 +25,12 @@ export interface ExternalHarnessProbe {
   checked_at?: number | string;
 }
 
+export interface ExternalHarnessReasoningLevel {
+  id: string;
+  label: string;
+  model_id?: string;
+}
+
 export interface ExternalHarnessModelEntry {
   id: string;
   label?: string;
@@ -32,6 +38,8 @@ export interface ExternalHarnessModelEntry {
   enabled: boolean;
   favorite?: boolean;
   order?: number;
+  reasoning_levels?: ExternalHarnessReasoningLevel[];
+  default_reasoning_effort?: string;
 }
 
 export interface ExternalHarnessSpec {
@@ -154,6 +162,8 @@ function resolveModelEntries(item: ExternalHarnessSpec): ExternalHarnessModelEnt
       enabled: entry.enabled !== false,
       favorite: Boolean(entry.favorite),
       order: typeof entry.order === 'number' ? entry.order : idx,
+      reasoning_levels: Array.isArray(entry.reasoning_levels) ? entry.reasoning_levels : [],
+      default_reasoning_effort: String(entry.default_reasoning_effort || ''),
     })).filter((e) => Boolean(e.id));
   }
   const hiddenSet = new Set((item.hidden_models || []).map((id) => String(id).trim()));
@@ -261,9 +271,9 @@ function draftFromProvider(item: ExternalHarnessSpec): ProviderDraft {
   };
 }
 
-function emitHarnessesUpdated() {
+function emitHarnessesUpdated(payload?: { items?: ExternalHarnessSpec[]; preference?: ExternalHarnessPreference | null }) {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent('rwb:harnesses-updated'));
+    window.dispatchEvent(new CustomEvent('rwb:harnesses-updated', { detail: payload ? { payload } : undefined }));
   }
 }
 
@@ -444,13 +454,15 @@ export function ExternalHarnessesSettings({
         });
         if (!ok) throw new Error(data?.error?.message || `更新失败（HTTP ${status}）`);
         const updated = data.item || data.harness;
-        if (Array.isArray(data.items)) {
-          setItems(data.items);
-        } else if (updated) {
-          setItems((prev) => prev.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));
-        }
-        if (data.preference) setPreference(data.preference);
-        emitHarnessesUpdated();
+        const nextItems = Array.isArray(data.items)
+          ? data.items
+          : updated
+            ? snapshot.map((it) => (it.id === updated.id ? { ...it, ...updated } : it))
+            : snapshot.map((it) => (it.id === target.id ? optimisticSpec : it));
+        setItems(nextItems);
+        const nextPref = data.preference !== undefined ? data.preference : preference;
+        if (data.preference !== undefined) setPreference(data.preference);
+        emitHarnessesUpdated({ items: nextItems, preference: nextPref });
         return true;
       } catch (err) {
         setItems(snapshot);
@@ -458,7 +470,7 @@ export function ExternalHarnessesSettings({
         return false;
       }
     },
-    [items, requestJson],
+    [items, preference, requestJson],
   );
 
   async function handleToggleProvider(item: ExternalHarnessSpec, nextEnabled: boolean) {
@@ -589,11 +601,9 @@ export function ExternalHarnessesSettings({
       };
       setProbes((prev) => ({ ...prev, [item.id]: probeResult }));
       const updatedSpec = data.item || data.harness;
-      if (updatedSpec) {
-        setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, ...updatedSpec } : it)));
-      } else {
-        setItems((prev) =>
-          prev.map((it) =>
+      const nextItems = updatedSpec
+        ? items.map((it) => (it.id === item.id ? { ...it, ...updatedSpec } : it))
+        : items.map((it) =>
             it.id === item.id
               ? {
                   ...it,
@@ -605,10 +615,9 @@ export function ExternalHarnessesSettings({
                   last_probe: probeResult,
                 }
               : it,
-          ),
-        );
-      }
-      emitHarnessesUpdated();
+          );
+      setItems(nextItems);
+      emitHarnessesUpdated({ items: nextItems, preference });
       notifyToast(probeResult.message || `${item.name}：${probeResult.available ? '已就绪' : '未就绪'}`, {
         tone: probeResult.available ? 'success' : 'warning',
       });
@@ -634,7 +643,7 @@ export function ExternalHarnessesSettings({
       );
       if (!ok) throw new Error(data?.error?.message || `设置默认失败（HTTP ${status}）`);
       setPreference(data);
-      emitHarnessesUpdated();
+      emitHarnessesUpdated({ items, preference: data });
       notifyToast(`已将「${item.name}」设为 FinGPT 默认底座`, { tone: 'success' });
     } catch (err) {
       notifyToast((err as Error).message || '设置默认失败', { tone: 'error' });
@@ -686,19 +695,23 @@ export function ExternalHarnessesSettings({
       >(path, { method, body: JSON.stringify(payload) });
       if (!ok) throw new Error(data?.error?.message || `保存失败（HTTP ${status}）`);
       const savedItem = data.item || data.harness;
+      let nextItems = items;
       if (Array.isArray(data.items)) {
-        setItems(data.items);
+        nextItems = data.items;
+        setItems(nextItems);
       } else if (savedItem) {
-        setItems((prev) =>
-          editing.isNew ? [...prev, savedItem] : prev.map((it) => (it.id === savedItem.id ? { ...it, ...savedItem } : it)),
-        );
+        nextItems = editing.isNew
+          ? [...items, savedItem]
+          : items.map((it) => (it.id === savedItem.id ? { ...it, ...savedItem } : it));
+        setItems(nextItems);
       } else {
         await load(true);
       }
       if (savedItem?.id) setSelectedId(savedItem.id);
-      if (data.preference) setPreference(data.preference);
+      const nextPref = data.preference !== undefined ? data.preference : preference;
+      if (data.preference !== undefined) setPreference(data.preference);
       closeProviderEditor();
-      emitHarnessesUpdated();
+      emitHarnessesUpdated({ items: nextItems, preference: nextPref });
       notifyToast(`已保存「${savedItem?.name || editing.name}」`, { tone: 'success' });
     } catch (err) {
       setModalError((err as Error).message || '保存配置失败');
@@ -715,11 +728,12 @@ export function ExternalHarnessesSettings({
         ExternalHarnessesResponse & { deleted?: string; error?: { message?: string } }
       >(`/harnesses/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
       if (!ok) throw new Error(data?.error?.message || `删除失败（HTTP ${status}）`);
-      if (Array.isArray(data.items)) setItems(data.items);
-      else setItems((prev) => prev.filter((it) => it.id !== item.id));
-      if (data.preference) setPreference(data.preference);
+      const nextItems = Array.isArray(data.items) ? data.items : items.filter((it) => it.id !== item.id);
+      setItems(nextItems);
+      const nextPref = data.preference !== undefined ? data.preference : preference;
+      if (data.preference !== undefined) setPreference(data.preference);
       if (selectedId === item.id) setSelectedId('');
-      emitHarnessesUpdated();
+      emitHarnessesUpdated({ items: nextItems, preference: nextPref });
       notifyToast(`已移除提供方「${item.name}」`, { tone: 'info' });
     } catch (err) {
       notifyToast((err as Error).message || '删除失败', { tone: 'error' });
@@ -765,10 +779,12 @@ export function ExternalHarnessesSettings({
             <span className="rwb-hm-provider-name" data-tooltip={item.name}>
               {item.name}
             </span>
-            {verLabel && <span className="rwb-hm-provider-ver">{verLabel}</span>}
           </span>
-          <span className="rwb-hm-provider-sub" data-tone={st.tone}>
-            {st.short}
+          <span className="rwb-hm-provider-meta">
+            <span className="rwb-hm-provider-sub" data-tone={st.tone}>
+              {st.short}
+            </span>
+            {verLabel && <span className="rwb-hm-provider-ver">· {verLabel}</span>}
           </span>
         </button>
         <div className="rwb-hm-provider-toggle">
@@ -1018,6 +1034,11 @@ export function ExternalHarnessesSettings({
                                       <span className="rwb-hm-model-label" data-tooltip={entry.label || entry.id}>
                                         {entry.label || entry.id}
                                       </span>
+                                      {entry.reasoning_levels && entry.reasoning_levels.length > 0 && (
+                                        <Badge size="sm" tone="neutral" data-reasoning-count={entry.reasoning_levels.length}>
+                                          {entry.reasoning_levels.length} 档思考
+                                        </Badge>
+                                      )}
                                       {entry.custom && (
                                         <Badge size="sm" tone="neutral">
                                           自定义
@@ -1115,6 +1136,11 @@ export function ExternalHarnessesSettings({
                                         <span className="rwb-hm-model-label" data-tooltip={entry.label || entry.id}>
                                           {entry.label || entry.id}
                                         </span>
+                                        {entry.reasoning_levels && entry.reasoning_levels.length > 0 && (
+                                          <Badge size="sm" tone="neutral" data-reasoning-count={entry.reasoning_levels.length}>
+                                            {entry.reasoning_levels.length} 档思考
+                                          </Badge>
+                                        )}
                                         {entry.custom && (
                                           <Badge size="sm" tone="neutral">
                                             自定义
