@@ -5,6 +5,7 @@ import { toTone } from './intel/intel-shared';
 import { IntelNewsWorkspace } from './IntelNewsWorkspace';
 import { IntelResearchWorkspace } from './IntelResearchWorkspace';
 import { IntelCalendarWorkspace } from './IntelCalendarWorkspace';
+import { IndustryChain } from './IndustryChain';
 import {
   AihotWorkspaceView,
   DossierWorkspaceView,
@@ -33,6 +34,7 @@ export function IntelWorkspace(props: IntelWorkspaceProps) {
         </div>
       ) : null}
 
+      {props.view === 'chain' ? <IndustryChain hash={props.routeHash} onError={props.onChainError} assetHref={props.chainAssetHref} /> : null}
       {props.view === 'intel' ? <IntelFeedView props={props} /> : null}
       {props.view === 'discovery' ? <IntelNewsWorkspace props={props} /> : null}
       {props.view === 'hot' ? <HotWorkspaceView props={props} /> : null}

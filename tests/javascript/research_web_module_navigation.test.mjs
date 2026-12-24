@@ -80,13 +80,14 @@ test('secondary focus wraps without making the persistent primary part of the tr
   pane.ownerDocument.activeElement=first;trapSecondaryFocus({key:'Tab',shiftKey:true,preventDefault(){}},{querySelector:()=>pane});assert.equal(focused,'last');
 });
 
-test('Research Bot is removed from primary rail while Intel secondary nav exposes 3 pure seats and preserves archived direct routes', async () => {
+test('Research Bot is removed from primary rail while Intel secondary nav exposes 4 canonical seats (incl. 产业图谱) and preserves archived direct routes', async () => {
   const { renderPrimaryRail } = await import('../../app/research_web/ui/shell.mjs');
   const route = parseRoute('#/research-bots');
   assert.doesNotMatch(renderPrimaryRail({ route }), /href="#\/research-bots"/);
   const expectedIntel = [
     ['discovery', '实时资讯', '#/intel/discovery'],
     ['search', '研究洞察', '#/intel/search'],
+    ['chain', '产业图谱', '#/intel/chain'],
     ['timeline', '财经日历', '#/intel/timeline'],
   ];
   const intelDefault = secondaryEntries(parseRoute('#/intel/discovery'));

@@ -49,6 +49,7 @@ test('resolveIntelView and intelNavTabs map all Domain 1 routes cleanly', () => 
     [
       ['discovery', '实时资讯', '#/intel/discovery'],
       ['search', '研究洞察', '#/intel/search'],
+      ['chain', '产业图谱', '#/intel/chain'],
       ['timeline', '财经日历', '#/intel/timeline'],
     ],
   );

@@ -1,3 +1,5 @@
+import { safeLog } from './core.mjs';
+import { assetHref } from './asset-navigation.mjs';
 import { assetTabs, intelPrimaryTabs, intelTabs } from './navigation-catalog.mjs';
 import {
   filterIntelEvents,
@@ -124,6 +126,7 @@ export function resolveIntelView(route = {}) {
     if (route.intelTab === 'discovery') return 'discovery';
     if (route.intelTab === 'hot') return 'hot';
     if (route.intelTab === 'signals') return 'dossiers';
+    if (route.intelTab === 'chain') return 'chain';
     if (route.intelTab === 'timeline') return 'timeline';
     if (route.intelTab === 'search') return 'search';
     return 'intel';
@@ -150,9 +153,11 @@ export function intelNavTabs(view, route = {}) {
           ? 'signals'
           : view === 'search'
             ? 'search'
-            : view === 'timeline'
-              ? 'timeline'
-              : route?.intelTab || 'discovery';
+            : view === 'chain'
+              ? 'chain'
+              : view === 'timeline'
+                ? 'timeline'
+                : route?.intelTab || 'discovery';
   const tabs = [
     ...intelPrimaryTabs,
     ...(activeId === 'hot' ? [['hot', '旧版热点洞察', '#/intel/hot']] : []),
@@ -2021,6 +2026,7 @@ export function intelWorkspaceModel({
       route?.page === 'intel' && route?.intelTab === 'signals'
         ? ['机会与风险', '关注对象的证据变化与待验证信号；扫描不会自动改写观点。']
         : ['长期研究档案', '跨会话积累判断、原始证据与受控研究成果。'],
+    chain: ['产业图谱', '按产业链与环节查看公司归属。'],
     timeline: ['财经日历', '研究情报 / 财经日历 · 全球宏观、公司交易、产业大会与中/美/港休市一站式工作台。'],
     search: ['研究洞察', '研究情报 / 研究洞察 · 卖方研报、公司公告、业绩纪要与本地知识库。'],
     aihot: ['AI 资讯', '本机自主资讯库 · 按日报、周报、月报与热点榜浏览。'],
@@ -2116,6 +2122,7 @@ export function intelWorkspaceModel({
   return {
     view,
     routeHash: safeText(route?.hash || ''),
+    ...(view === 'chain' ? { onChainError: safeLog, chainAssetHref: assetHref } : {}),
     title,
     subtitle,
     notices: asArray(notices),
