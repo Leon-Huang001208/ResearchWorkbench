@@ -136,8 +136,10 @@ async def calendar_push(body: CalendarPushRequest, request: Request):
 
 @router.get("/calendar-macro-trend")
 async def calendar_macro_trend(
-    title: str = Query("", max_length=240),
-    region: str = Query("", max_length=20),
+    title: str = Query("", max_length=240, description="宏观指标事件标题，用于匹配 PIT 湖历史序列"),
+    region: str = Query(
+        "", max_length=20, description="宏观指标所属国家或地区代码（如 CN、US、EU、JP）"
+    ),
     limit: int = Query(6, ge=2, le=12),
 ):
     """Return read-only last N historical observations from WorkDisk PIT lake macro_series_pit."""
@@ -148,7 +150,9 @@ async def calendar_macro_trend(
 async def calendar_related_news(
     request: Request,
     q: str = Query("", max_length=200),
-    stock_code: str = Query("", max_length=32),
+    stock_code: str = Query(
+        "", max_length=32, description="关联股票代码，用于筛选近 48 小时相关快讯"
+    ),
     limit: int = Query(3, ge=1, le=6),
 ):
     """Return up to N matching flashes from the current account's local 48h news-center cache."""
