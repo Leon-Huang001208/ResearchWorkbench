@@ -56,6 +56,18 @@ class StartTurnRequest(BaseModel):
     work_notes: str | None = Field(default=None, max_length=20000)
 
 
+class SteerTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    mode: Literal["quick", "deep", "agent"] | None = None
+    harness_id: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    as_of: date | None = None
+    selected_input_files: list[str] | None = Field(default=None, max_length=50)
+
+
 class ToggleInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -364,6 +376,116 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.post("/sessions/{sid}/steer")
+    async def steer_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: SteerTurnRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            new_turn_id, start_after_seq = await orch.steer_turn(
+                sid,
+                instruction=body.instruction,
+                mode=body.mode,
+                harness_id=body.harness_id,
+                model=body.model,
+                reasoning_effort=body.reasoning_effort,
+                as_of=body.as_of.isoformat() if body.as_of else None,
+                selected_input_files=body.selected_input_files,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def steer_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=start_after_seq,
+                    turn_id=new_turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_steer_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            steer_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.get("/sessions/{sid}/stream")
+    async def stream_session_resumable(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+        after_seq: Annotated[
+            int,
+            Query(
+                ge=0,
+                description="断点续传起始事件序号（仅回放 seq 大于该值的缓冲事件并接续实时流）",
+            ),
+        ] = 0,
+        turn_id: Annotated[
+            str | None,
+            Query(
+                max_length=120,
+                description="可选，仅回放与订阅指定研究轮次的事件流",
+            ),
+        ] = None,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            orch.detail(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def resumable_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=after_seq,
+                    turn_id=turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_resumable_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            resumable_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     @api.get("/sessions/{sid}/events")
     async def stream_events(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
@@ -384,8 +506,10 @@ def create_router(
                     if event_name == "heartbeat":
                         yield ": heartbeat\n\n"
                     else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
                         encoded = json.dumps(payload, ensure_ascii=False)
-                        yield f"event: {event_name}\ndata: {encoded}\n\n"
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
             except StoreError as exc:
                 log.warning("fingpt_harness_sse_error", session_id=sid, code=exc.code)
                 err_json = json.dumps(
