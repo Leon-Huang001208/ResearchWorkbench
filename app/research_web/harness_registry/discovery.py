@@ -1211,11 +1211,64 @@ def probe_profile(profile: dict[str, Any], secrets: dict[str, str]) -> dict[str,
     started = time.perf_counter()
     harness_id = str(profile["id"])
     kind = str(profile["kind"])
+    effective_transport = str(profile.get("effective_transport") or "")
+    acp_command = str(profile.get("acp_command") or "").strip()
+    resolved_acp = str(profile.get("resolved_acp_command") or "")
+
+    def _with_acp_meta(result: dict[str, Any], *, eff: str = "") -> dict[str, Any]:
+        return {
+            **result,
+            "effective_transport": eff or effective_transport,
+            "acp_command": acp_command,
+            "resolved_acp_command": (
+                result.get("executable_path", "")
+                if (eff or effective_transport) == "acp"
+                else resolved_acp
+            ),
+        }
 
     if kind == "local_cli":
-        return _probe_cli(harness_id, str(profile.get("command") or ""), started)
+        if effective_transport == "acp":
+            target_cmd = acp_command or str(profile.get("command") or "")
+            if not target_cmd:
+                return _with_acp_meta(
+                    {
+                        "harness_id": harness_id,
+                        "agent_id": harness_id,
+                        "status": "unconfigured",
+                        "available": False,
+                        "executable_path": "",
+                        "resolved_command": "",
+                        "version": "",
+                        "latency_ms": int((time.perf_counter() - started) * 1000),
+                        "message": "请先配置 ACP 可执行命令",
+                        "checked_at": time.time(),
+                    },
+                    eff="acp",
+                )
+            return _with_acp_meta(_probe_cli(harness_id, target_cmd, started), eff="acp")
+        return _with_acp_meta(_probe_cli(harness_id, str(profile.get("command") or ""), started))
 
     if kind == "external_dsh":
+        if effective_transport == "acp":
+            target_cmd = acp_command or str(profile.get("command") or "")
+            if not target_cmd:
+                return _with_acp_meta(
+                    {
+                        "harness_id": harness_id,
+                        "agent_id": harness_id,
+                        "status": "unconfigured",
+                        "available": False,
+                        "executable_path": "",
+                        "resolved_command": "",
+                        "version": "",
+                        "latency_ms": int((time.perf_counter() - started) * 1000),
+                        "message": "请先配置 ACP 可执行命令",
+                        "checked_at": time.time(),
+                    },
+                    eff="acp",
+                )
+            return _with_acp_meta(_probe_cli(harness_id, target_cmd, started), eff="acp")
         transport = infer_external_dsh_transport(profile)
         endpoint = str(
             profile.get("endpoint_url") or profile.get("base_url") or profile.get("url") or ""
@@ -1226,23 +1279,25 @@ def probe_profile(profile: dict[str, Any], secrets: dict[str, str]) -> dict[str,
             token = resolve_secret_token(profile, secrets)
             if token and "Authorization" not in headers:
                 headers["Authorization"] = f"Bearer {token}"
-            return _probe_http(harness_id, endpoint, headers, started)
+            return _with_acp_meta(_probe_http(harness_id, endpoint, headers, started), eff="http")
         if transport == "ws" and endpoint:
-            return _probe_ws(harness_id, endpoint, started)
+            return _with_acp_meta(_probe_ws(harness_id, endpoint, started), eff="ws")
         if transport == "cli" and command:
-            return _probe_cli(harness_id, command, started)
-        return {
-            "harness_id": harness_id,
-            "agent_id": harness_id,
-            "status": "unconfigured",
-            "available": False,
-            "executable_path": "",
-            "resolved_command": "",
-            "version": "",
-            "latency_ms": int((time.perf_counter() - started) * 1000),
-            "message": "请先配置外部 DSH 的 CLI 命令或 HTTP/WS 服务地址",
-            "checked_at": time.time(),
-        }
+            return _with_acp_meta(_probe_cli(harness_id, command, started), eff="cli")
+        return _with_acp_meta(
+            {
+                "harness_id": harness_id,
+                "agent_id": harness_id,
+                "status": "unconfigured",
+                "available": False,
+                "executable_path": "",
+                "resolved_command": "",
+                "version": "",
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "message": "请先配置外部 DSH 的 CLI 命令或 HTTP/WS 服务地址",
+                "checked_at": time.time(),
+            }
+        )
 
     if kind == "desktop_app":
         raw_app = str(profile.get("app_path") or "").strip()
