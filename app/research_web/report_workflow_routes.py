@@ -17,6 +17,7 @@ from .report_workflows import (
     document_preview,
     editor,
     knowledge_views,
+    office_companion,
     orchestration,
     production_control,
     quality_gates,
@@ -1400,6 +1401,71 @@ def report_editor_preview_page(
     request: Request,
 ):
     return document_preview.preview_page_response(run_id, filename, page_no, request)
+
+
+@router.get("/office-addin/bootstrap")
+def office_addin_bootstrap(request: Request):
+    return office_companion.bootstrap(request)
+
+
+@router.get("/office-addin/manifest.xml")
+def office_addin_manifest(
+    request: Request,
+    origin: str | None = Query(
+        default=None,
+        max_length=240,
+        description="可选 HTTPS 或 localhost 源地址，用于生成 Office 插件清单",
+    ),
+):
+    return office_companion.manifest_response(request, origin=origin)
+
+
+@router.get("/office-addin/threads/{doc_key}")
+def office_addin_thread_get(
+    doc_key: Annotated[str, Path(description="Office 文档或报告期次对话键")],
+    request: Request,
+):
+    return office_companion.get_thread(doc_key, request)
+
+
+@router.delete(
+    "/office-addin/threads/{doc_key}",
+    description="清空指定文档的 Office/Web AI 助手对话线程。须携带 `X-Research-User-Action: ?1`。",
+)
+def office_addin_thread_clear(
+    doc_key: Annotated[str, Path(description="Office 文档或报告期次对话键")],
+    request: Request,
+):
+    return office_companion.clear_thread(doc_key, request)
+
+
+@router.post("/office-addin/stream")
+def office_addin_stream(body: office_companion.OfficeStreamRequest, request: Request):
+    return office_companion.stream_route(body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/companion/apply-operations",
+    description="将 Web 阅读器内采纳的 Word 修订操作写回本期 .docx 原稿。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_companion_apply_operations(
+    run_id: RunPathId,
+    body: office_companion.ApplyWebOperationsRequest,
+    request: Request,
+):
+    return office_companion.apply_web_operations(run_id, body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/open-in-office",
+    description="在 macOS 上用本机 Microsoft Word / Excel / PowerPoint 打开本期 Office 产物。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_open_in_office(
+    run_id: RunPathId,
+    body: office_companion.OpenInOfficeRequest,
+    request: Request,
+):
+    return office_companion.open_in_office(run_id, body, request)
 
 
 @router.get("/report-runs/{run_id}/citations")

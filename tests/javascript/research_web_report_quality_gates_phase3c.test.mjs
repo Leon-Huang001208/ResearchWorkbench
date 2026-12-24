@@ -31,7 +31,11 @@ test('Phase 3C mounts quality review sections in ReportsWorkspace and ReportEdit
     fs.readFileSync(path.join(SRC, 'reports/ReportSeriesView.tsx'), 'utf8'),
     fs.readFileSync(path.join(SRC, 'reports/ReportSeriesSettingsDrawer.tsx'), 'utf8'),
   ].join('\n');
-  const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
+  const editor = [
+    fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportClaudeSidebar.tsx'), 'utf8'),
+  ].join('\n');
   assert.match(workspace, /WorkflowQualityPolicySection/);
   assert.match(workspace, /RunQualityReviewSection/);
   assert.match(editor, /RunQualityReviewSection/);

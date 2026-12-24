@@ -926,6 +926,8 @@ def document(run_id: str, name: str, request: Request):
         "revision": _digest(raw),
         "items": list(model.items.values()),
         "hasFormulas": model.has_formulas,
+        "headers": list(model.headers),
+        "footers": list(model.footers),
     }
 
 

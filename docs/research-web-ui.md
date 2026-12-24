@@ -1293,3 +1293,8 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 - 消除中间系列详情页，点击任意报告或定期系列 **1 跳直达文档工作室（`ReportEditor`）**；定期系列在工作室顶栏直接提供期次下拉切换（`TightSelect`）与 `⚙ 流程与治理` 侧滑抽屉（收纳当期与派发、流程规范与 6 组高级治理面板，按需展开）；移除 `ReportDesk.tsx` 重复外部 Agent 管理弹窗入口，统一对接共享外置 Harness（`fetchExternalAgents` 优先读取 `GET /api/research/harnesses?scope=reports` 并过滤 `desktop_app`，404 时平滑回退 `/api/research/report-agents`），并在列表行以 `BG-3` 纯文字语义透出 `更正待复核` / `引用失效`。
 - `ReportsWorkspace.tsx` 拆解为薄状态壳并抽离 `reports/{ReportSeriesView,ReportSeriesSettingsDrawer,ReportLibraryViews,ReportHandoffInboxModal,report-workspace-helpers}`；`ReportCreateModal.tsx` 收敛为 3 起点弹窗（`起草与汇稿`｜`上传原稿`｜`新建定期`）并抽离 `reports/create/{ResearchSourcePicker,TemplateHistoryPicker}`，支持全站 9 类只读素材筛选汇稿；`ReportHandoffInboxModal` 承接跨模块 R29 两段式预览落稿（`X-Research-User-Action: ?1` + 稳定 `request_id`，永不自动定稿或外发，404 时自动本地预览并回退既有新建流程）。
 
+### 报告模块 Phase 2 原生 Office 插件与极简 A4 阅读器（2026-12-24）
+
+- **Microsoft Office 原生插件（`/office-addin/`，零新增 npm 依赖）**：在 `src/entry.tsx` 导出 `mountOfficeAddin` 并通过静态页 `app/research_web/ui/office-addin.html` + `office-addin-boot.mjs`（保持 `shell-dist` 产物集合与 CSP 校验不变）提供 Word / Excel / PowerPoint 统一 Office.js 侧栏（`src/office-addin/{office-host-bridge.ts,OfficeAddinApp.tsx}`，支持 Word 自动开启原生修订/批注、Excel 选区写回与 PPT 文本框替换，浏览器预览自动降级为 `?host=word|excel|powerpoint` Mock 宿主），配套 `scripts/office_addin_sideload.py` 一键安装/卸载 macOS `wef` 清单。
+- **Web 端极简 A4 阅读器与内联修订（`ReportEditor.tsx` 2,244 → 284 行）**：抽离 `reports/editor/{ReportReaderCanvas,ReportClaudeSidebar}`，纸面零裸输入框与冗余按钮，支持红删绿增内联 Track Changes（`✓ 接受 / ✕ 拒绝` + 顶栏 `全部接受 | 全部拒绝`）、锚定页边批注、一键「在 Word/Excel/PPT 中打开」及「配置插件」引导弹窗；右侧 `ReportClaudeSidebar` 收敛为纯净对话流 + 定位卡 + 底部内嵌 Harness 选择器。
+

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "报告模块 Phase 1 拆解前端 ReportsWorkspace/ReportCreateModal、收敛定期期次 4 步主线与高级策略折叠抽屉、对接共享外置 Harness 与 R29 草稿交接弹窗，并扩展 GET /api/research/report-runs/editor/sources 只读聚合 FinGPT/逻辑/市场/情报/策略五类跨模块素材（策略持仓严格脱敏、外盘未挂载静默降级）。",
-  "reason": "改动全部在既有报告工作台路由与编辑接口内演进，未新增 Python/Node 依赖、安装命令、启动入口、环境变量或对外渠道，根 README.md 无需变更。"
+  "summary": "报告模块 Phase 2（方案一）落地原生 Microsoft Office Add-in（Word/Excel/PowerPoint Office.js 侧栏、统一 XML 清单与 macOS 一键 sideload CLI）并将 Web 端 ReportEditor 收敛为极简 A4 印刷阅读器 + 纸面内联修订/批注 + 纯净 Claude 风格 AI 侧栏与一键唤起本机 Office，前后端均零新增第三方依赖。",
+  "reason": "未新增任何 Python 或 npm 依赖（package.json / package-lock.json / shell-dist 产物集合保持不变），安装脚本 ./setup-web.sh 与 scripts/setup_web.py 及主启动方式未改变，根 README.md 无需变更。"
 }

@@ -1786,3 +1786,442 @@ export function openRunInEditor(api: string, runId: string) {
     { method: 'POST' },
   );
 }
+
+// ============================================================================
+// Phase 2 (Scheme 1): Unified Office Native Add-in & Web Reader Companion APIs
+// ============================================================================
+
+export type OfficeHostKind = 'word' | 'excel' | 'powerpoint' | 'web_preview';
+
+export interface OfficeBootstrapHarness {
+  id: string;
+  name: string;
+  kind: string;
+  model: string;
+  available: boolean;
+  enabled: boolean;
+  is_default: boolean;
+}
+
+export interface OfficeBootstrapStyleRule {
+  id: string;
+  title: string;
+  category: string;
+  instruction: string;
+  status: string;
+}
+
+export interface OfficeBootstrapRun {
+  id: string;
+  workflow: string;
+  workflow_name: string;
+  period: string;
+  status: string;
+  artifacts: string[];
+}
+
+export interface OfficeHostCapabilities {
+  platform: string;
+  macos_office_available: boolean;
+  installed_apps: string[];
+  sideload_manifest_url: string;
+  sideload_command: string;
+}
+
+export interface OfficeBootstrapResponse {
+  harnesses: OfficeBootstrapHarness[];
+  default_harness_id: string;
+  style_rules: OfficeBootstrapStyleRule[];
+  confirmed_rules_count: number;
+  active_runs: OfficeBootstrapRun[];
+  host_capabilities: OfficeHostCapabilities;
+}
+
+export interface OfficeDiffSegment {
+  op: 'eq' | 'del' | 'ins';
+  text: string;
+}
+
+export interface CompanionNumericIssue {
+  category: string;
+  severity: string;
+  description: string;
+  original_value?: string;
+  proposed_value?: string;
+  suggested_fix?: string;
+}
+
+export interface CompanionNumericCheck {
+  status: 'consistent' | 'changed' | 'warning';
+  original_numbers: string[];
+  proposed_numbers: string[];
+  issues: CompanionNumericIssue[];
+  checked_at: number;
+}
+
+export interface WordReplaceParagraphOp {
+  op_id: string;
+  kind: 'word_replace_paragraph';
+  target_index: number;
+  object_id?: string | null;
+  original_text: string;
+  new_text: string;
+  use_track_changes: true;
+  reason: string;
+  diff_segments: OfficeDiffSegment[];
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface WordInsertAfterOp {
+  op_id: string;
+  kind: 'word_insert_after';
+  target_index: number;
+  object_id?: string | null;
+  new_text: string;
+  style?: string;
+  use_track_changes: true;
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface WordAddCommentOp {
+  op_id: string;
+  kind: 'word_add_comment';
+  target_index: number;
+  object_id?: string | null;
+  anchor_text: string;
+  comment_text: string;
+  reason: string;
+}
+
+export interface ExcelSetValuesOp {
+  op_id: string;
+  kind: 'excel_set_values';
+  sheet_name: string;
+  address: string;
+  values: unknown[][];
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface ExcelAddNoteOp {
+  op_id: string;
+  kind: 'excel_add_note';
+  sheet_name: string;
+  address: string;
+  note_text: string;
+  reason: string;
+}
+
+export interface PptReplaceTextOp {
+  op_id: string;
+  kind: 'ppt_replace_text';
+  slide_index: number;
+  shape_id: string;
+  original_text: string;
+  new_text: string;
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export type OfficeOperation =
+  | WordReplaceParagraphOp
+  | WordInsertAfterOp
+  | WordAddCommentOp
+  | ExcelSetValuesOp
+  | ExcelAddNoteOp
+  | PptReplaceTextOp;
+
+export interface OfficeCompanionStepEvent {
+  turn_id: string;
+  stage: string;
+  label: string;
+  detail?: string;
+  at: number;
+}
+
+export interface OfficeCompanionTurn {
+  turn_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  host?: OfficeHostKind;
+  harness_id?: string;
+  model?: string;
+  duration_ms?: number;
+  token_usage?: Record<string, number> | null;
+  steps?: OfficeCompanionStepEvent[];
+  operations?: OfficeOperation[];
+  numeric_check?: CompanionNumericCheck | null;
+  created_at: number;
+}
+
+export interface OfficeThreadResponse {
+  doc_key: string;
+  turns: OfficeCompanionTurn[];
+  confirmed_rules_count: number;
+  updated_at: number;
+}
+
+export interface OfficeDocumentContext {
+  title?: string;
+  paragraphs?: Array<{ index: number; object_id?: string | null; text: string }>;
+  tables?: Array<{ index: number; rows: string[][] }>;
+  excel_sheet?: {
+    name: string;
+    address?: string;
+    values?: unknown[][];
+    formulas?: unknown[][];
+  };
+  ppt_slide?: {
+    slide_index: number;
+    shapes: Array<{ shape_id: string; text: string }>;
+  };
+}
+
+export interface OfficeSelectionPayload {
+  text?: string;
+  location?: string;
+  object_id?: string | null;
+  paragraph_index?: number | null;
+}
+
+export interface OfficeCompanionStreamRequest {
+  host: OfficeHostKind;
+  doc_key: string;
+  run_id?: string | null;
+  instruction: string;
+  harness_id?: string;
+  model?: string;
+  selection?: OfficeSelectionPayload | null;
+  document_context?: OfficeDocumentContext | null;
+  attach_run_workbook?: boolean;
+}
+
+export interface OfficeCompanionStreamCallbacks {
+  onStep?: (ev: OfficeCompanionStepEvent) => void;
+  onDelta?: (ev: { turn_id: string; text: string }) => void;
+  onOperations?: (ev: {
+    turn_id: string;
+    operations: OfficeOperation[];
+    numeric_check: CompanionNumericCheck;
+  }) => void;
+  onDone?: (ev: { turn_id: string; turn: OfficeCompanionTurn; thread_length: number }) => void;
+  onError?: (ev: { turn_id?: string; code: string; message: string }) => void;
+}
+
+export interface ApplyWebCompanionOperationItem {
+  op_id: string;
+  kind: 'word_replace_paragraph' | 'word_insert_after';
+  object_id?: string | null;
+  target_index?: number | null;
+  new_text: string;
+}
+
+export interface ApplyWebCompanionOperationsRequest {
+  filename?: string | null;
+  expected_revision?: string | null;
+  doc_key?: string | null;
+  turn_id?: string | null;
+  operations: ApplyWebCompanionOperationItem[];
+}
+
+export interface ApplyWebCompanionOperationsResponse {
+  run_id: string;
+  filename: string;
+  revision: string;
+  applied_op_ids: string[];
+  applied_count: number;
+  run: Period;
+}
+
+export interface OpenRunInOfficeResponse {
+  ok: boolean;
+  app: 'Microsoft Word' | 'Microsoft Excel' | 'Microsoft PowerPoint' | string;
+  filename: string;
+  launched: boolean;
+}
+
+export function fetchOfficeBootstrap(
+  api: string,
+  signal?: AbortSignal,
+): Promise<OfficeBootstrapResponse> {
+  return reportRequest<OfficeBootstrapResponse>(`${api}/office-addin/bootstrap`, { signal });
+}
+
+export function fetchOfficeThread(
+  api: string,
+  docKey: string,
+  signal?: AbortSignal,
+): Promise<OfficeThreadResponse> {
+  return reportRequest<OfficeThreadResponse>(
+    `${api}/office-addin/threads/${encodeURIComponent(docKey)}`,
+    { signal },
+  );
+}
+
+export function clearOfficeThread(
+  api: string,
+  docKey: string,
+): Promise<{ doc_key: string; cleared: boolean }> {
+  return reportRequest<{ doc_key: string; cleared: boolean }>(
+    `${api}/office-addin/threads/${encodeURIComponent(docKey)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Research-User-Action': '?1' },
+    },
+  );
+}
+
+function dispatchOfficeSseFrame(frame: string, callbacks: OfficeCompanionStreamCallbacks): void {
+  const lines = frame.split(/\r?\n/);
+  let eventName = 'message';
+  const dataLines: string[] = [];
+  for (const rawLine of lines) {
+    if (!rawLine || rawLine.startsWith(':')) continue;
+    if (rawLine.startsWith('event:')) {
+      eventName = rawLine.slice(6).trim();
+    } else if (rawLine.startsWith('data:')) {
+      dataLines.push(rawLine.slice(5).trimStart());
+    }
+  }
+  if (!dataLines.length) return;
+  const rawData = dataLines.join('\n').trim();
+  if (!rawData || rawData === '[DONE]') return;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(rawData) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (eventName === 'step') {
+    callbacks.onStep?.(parsed as unknown as OfficeCompanionStepEvent);
+  } else if (eventName === 'delta') {
+    callbacks.onDelta?.(parsed as unknown as { turn_id: string; text: string });
+  } else if (eventName === 'operations') {
+    callbacks.onOperations?.(
+      parsed as unknown as {
+        turn_id: string;
+        operations: OfficeOperation[];
+        numeric_check: CompanionNumericCheck;
+      },
+    );
+  } else if (eventName === 'done') {
+    callbacks.onDone?.(
+      parsed as unknown as { turn_id: string; turn: OfficeCompanionTurn; thread_length: number },
+    );
+  } else if (eventName === 'error') {
+    callbacks.onError?.(
+      parsed as unknown as { turn_id?: string; code: string; message: string },
+    );
+  }
+}
+
+export async function streamOfficeCompanion(
+  api: string,
+  payload: OfficeCompanionStreamRequest,
+  callbacks: OfficeCompanionStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers = new Headers({
+    Accept: 'text/event-stream',
+    'Content-Type': 'application/json',
+    'X-Research-User-Action': '?1',
+  });
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
+  if (user) headers.set('X-RWB-Page-User', user);
+
+  const response = await fetch(`${api}/office-addin/stream`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+
+  if (!response.ok) {
+    const rawText = await response.text().catch(() => '');
+    let errMessage = `AI 助手请求失败（HTTP ${response.status}）`;
+    let errCode = 'office_companion_stream_error';
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText) as {
+          error?: { message?: string; code?: string };
+          message?: string;
+          detail?: string;
+        };
+        errMessage = parsed.error?.message || parsed.message || parsed.detail || errMessage;
+        errCode = parsed.error?.code || errCode;
+      } catch {
+        // Keep HTTP fallback message.
+      }
+    }
+    callbacks.onError?.({ code: errCode, message: errMessage });
+    throw Object.assign(new Error(errMessage), { code: errCode, status: response.status });
+  }
+
+  if (!response.body) {
+    const fullText = await response.text();
+    for (const chunk of fullText.split(/\r?\n\r?\n/)) {
+      if (chunk.trim()) dispatchOfficeSseFrame(chunk, callbacks);
+    }
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const frame of parts) {
+        if (frame.trim()) dispatchOfficeSseFrame(frame, callbacks);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      dispatchOfficeSseFrame(buffer, callbacks);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function applyWebCompanionOperations(
+  api: string,
+  runId: string,
+  payload: ApplyWebCompanionOperationsRequest,
+): Promise<ApplyWebCompanionOperationsResponse> {
+  return reportRequest<ApplyWebCompanionOperationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/companion/apply-operations`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function openRunInOffice(
+  api: string,
+  runId: string,
+  filename?: string | null,
+): Promise<OpenRunInOfficeResponse> {
+  return reportRequest<OpenRunInOfficeResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/open-in-office`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({ filename: filename || null }),
+    },
+  );
+}
+
+export function getOfficeManifestUrl(api: string, origin?: string): string {
+  const qs = origin ? `?origin=${encodeURIComponent(origin)}` : '';
+  return `${api}/office-addin/manifest.xml${qs}`;
+}

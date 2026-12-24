@@ -7,7 +7,11 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SRC = path.join(ROOT, 'app/research_web/ui_frontend/src');
 
 test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external agents and PDF preview', () => {
-  const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
+  const editor = [
+    fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportClaudeSidebar.tsx'), 'utf8'),
+  ].join('\n');
   const css = fs.readFileSync(path.join(SRC, 'styles/report-editor.css'), 'utf8');
   const modal = fs.readFileSync(path.join(SRC, 'ReportExternalAgentsModal.tsx'), 'utf8');
   const ws = [
@@ -28,9 +32,9 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   assert.match(editor, /label:\s*'审阅'/);
   assert.match(editor, /label:\s*'交付'/);
   assert.match(editor, /TightSelect/);
-  assert.match(editor, /ReportExternalAgentsModal/);
-  assert.match(editor, /executeExternalAgentJob/);
-  assert.match(editor, /applyAgentJob/);
+  assert.match(editor, /streamOfficeCompanion/);
+  assert.match(editor, /applyWebCompanionOperations/);
+  assert.match(editor, /openRunInOffice/);
   assert.match(editor, /renderDocumentPreview/);
 
   assert.match(modal, /ExternalAgentsManager/);

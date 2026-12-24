@@ -94,6 +94,8 @@ export {
 } from './SimulationWorkspace';
 export { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
 export { ReportsWorkspace } from './ReportsWorkspace';
+export { mountOfficeAddin, type OfficeAddinHandle } from './office-addin/main';
+export { OfficeAddinApp } from './office-addin/OfficeAddinApp';
 export { OperationsWorkspace } from './OperationsWorkspace';
 export { ProgressWorkspace } from './ProgressWorkspace';
 export { AccountHistoryWorkspace } from './AccountHistoryWorkspace';

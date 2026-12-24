@@ -66,6 +66,8 @@ class OfficeDocument:
         self.dirty: set[str] = set()
         self.cells: dict[tuple[str, str], str] = {}
         self.has_formulas = False
+        self.headers: list[str] = []
+        self.footers: list[str] = []
         self._is_markdown = self.suffix in MARKDOWN_SUFFIXES
         self._md_blocks: list[dict[str, Any]] = []
         if self._is_markdown:
@@ -80,6 +82,8 @@ class OfficeDocument:
                 self._workbook()
             else:
                 self._pages()
+                if self.suffix == ".docx":
+                    self._headers_footers()
             self._charts()
         except WorkflowError:
             raise
@@ -260,6 +264,43 @@ class OfficeDocument:
                             "position",
                             attr=attr,
                         )
+
+    def _headers_footers(self) -> None:
+        """Read-only extraction of Word header/footer visible paragraph text."""
+        header_seen: set[str] = set()
+        footer_seen: set[str] = set()
+        matched: list[tuple[str, int, str]] = []
+        for part in self.parts:
+            match = re.fullmatch(r"word/(header|footer)(\d*)\.xml", part)
+            if not match:
+                continue
+            order = int(match.group(2)) if match.group(2) else 0
+            matched.append((match.group(1), order, part))
+        matched.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+        for kind, _order, part in matched:
+            try:
+                root = _xml(self.parts[part])
+            except (etree.XMLSyntaxError, ValueError, TypeError) as exc:
+                log.debug(
+                    "report_office_header_footer_skip",
+                    part_name=part,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            target = self.headers if kind == "header" else self.footers
+            seen = header_seen if kind == "header" else footer_seen
+            for paragraph in root.iter(f"{{{W}}}p"):
+                chunks: list[str] = []
+                for elem in paragraph.iter():
+                    tag = elem.tag
+                    if tag == f"{{{W}}}t" and elem.text:
+                        chunks.append(elem.text)
+                    elif tag in (f"{{{W}}}tab", f"{{{W}}}br", f"{{{W}}}cr"):
+                        chunks.append(" ")
+                text = re.sub(r"\s+", " ", "".join(chunks)).strip()
+                if text and text not in seen:
+                    seen.add(text)
+                    target.append(text)
 
     @staticmethod
     def _style(paragraph):

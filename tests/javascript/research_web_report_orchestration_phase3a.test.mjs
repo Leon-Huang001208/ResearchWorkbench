@@ -30,7 +30,11 @@ test('Phase 3A mounts orchestration & collaboration panels in ReportsWorkspace a
     fs.readFileSync(path.join(SRC, 'reports/ReportSeriesView.tsx'), 'utf8'),
     fs.readFileSync(path.join(SRC, 'reports/ReportSeriesSettingsDrawer.tsx'), 'utf8'),
   ].join('\n');
-  const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
+  const editor = [
+    fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/editor/ReportClaudeSidebar.tsx'), 'utf8'),
+  ].join('\n');
   assert.match(workspace, /WorkflowOrchestrationSection/);
   assert.match(workspace, /RunCollaborationSection/);
   assert.match(editor, /RunCollaborationSection/);

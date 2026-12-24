@@ -16627,6 +16627,13 @@ Functions:
 - `report_editor_preview_render`
 - `report_editor_preview_pdf`
 - `report_editor_preview_page`
+- `office_addin_bootstrap`
+- `office_addin_manifest`
+- `office_addin_thread_get`
+- `office_addin_thread_clear`
+- `office_addin_stream`
+- `report_run_companion_apply_operations`
+- `report_run_open_in_office`
 - `report_run_citations_get`
 - `report_run_citations_upsert`
 - `report_corrections_analyze_all`
@@ -17559,6 +17566,86 @@ Classes:
   - methods: manifest_path_is_a_logical_reference
 
 
+## `app/research_web/report_workflows/office_companion.py`
+
+Module docstring:
+> Unified Microsoft Office Add-in (Word/Excel/PowerPoint) + Web Reader AI Companion backend.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `difflib`
+- `external_harness`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `subprocess`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+- `xml.sax.saxutils`
+
+Classes:
+- `OfficeSelection`
+- `OfficeStreamRequest`
+- `WebApplyOperationItem`
+- `ApplyWebOperationsRequest`
+- `OpenInOfficeRequest`
+
+Functions:
+- `require_user_action`
+- `_validate_doc_key`
+- `_scrub`
+- `build_diff_segments`
+  - Produce fine-grained inline Track Changes segments (`eq` / `del` / `ins`).
+- `_extract_unit_near`
+- `_extract_period_near`
+- `_extract_numeric_tokens`
+- `_units_match`
+- `_periods_match`
+- `check_proposal_numbers`
+  - Deterministically verify numbers in proposed text against original & workbook evidence.
+- `_aggregate_numeric_checks`
+- `_thread_path`
+- `_load_thread`
+- `_save_thread`
+- `get_thread`
+- `clear_thread`
+- `_discover_harnesses_readonly`
+  - Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app.
+- `_detect_macos_office_apps`
+- `_request_origin`
+- `bootstrap`
+- `validate_manifest_origin`
+- `render_office_manifest_xml`
+- `manifest_response`
+- `_read_linked_run_context`
+  - Return (workflow_id, docx_paragraphs, workbook_metric_snippets) from a linked run.
+- `_synthesize_operations`
+  - Produce structured OfficeOperation[] and concise reply when offline/deterministic.
+- `_enrich_operations_with_checks`
+- `_sse_frame`
+- `_run_office_stream`
+- `stream_route`
+- `apply_web_operations`
+  - Apply accepted Word operations to a run's .docx via office_edits.py with SHA-256 snapshot.
+- `_launch_macos_office_app`
+- `open_in_office`
+  - Safely launch the run's Office file in native Microsoft Word / Excel / PowerPoint on macOS.
+
+
 ## `app/research_web/report_workflows/office_edits.py`
 
 Module docstring:
@@ -17582,7 +17669,7 @@ Imports:
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _markdown, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
+  - methods: __init__, _add, _markdown, _workbook, _pages, _headers_footers, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`
@@ -33985,6 +34072,32 @@ Functions:
   - Run the full derived state rebuild after re-ingestion.
 - `run_smoke_validation`
   - Run end-to-end smoke validation after recovery.
+- `main`
+
+
+## `scripts/office_addin_sideload.py`
+
+Module docstring:
+> One-command macOS Microsoft Office Add-in sideload CLI (Word / Excel / PowerPoint).
+
+Imports:
+- `__future__`
+- `app.research_web.report_workflows.office_companion`
+- `argparse`
+- `json`
+- `os`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `wef_directory`
+- `_parse_apps`
+- `_assert_safe_dir`
+- `install_manifest`
+- `sideload_status`
+- `uninstall_manifest`
+- `build_parser`
 - `main`
 
 
