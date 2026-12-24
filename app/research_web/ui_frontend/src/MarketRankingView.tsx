@@ -485,7 +485,7 @@ export const MarketRankingView = memo(function MarketRankingView({
               className="rwb-mkt-search rwb-mkt-rank-search"
               data-mkt-ranking-search=""
               value={searchQuery}
-              placeholder={isOverseas ? '搜港美代码/名称…' : '搜代码/名称直达预览…'}
+              placeholder="搜代码/名称…"
               aria-label="快速检索标的"
               onFocus={() => setSearchOpen(true)}
               onChange={(ev) => {
@@ -562,44 +562,38 @@ export const MarketRankingView = memo(function MarketRankingView({
                   热图
                 </button>
               </div>
-              <label className="rwb-toggle rwb-mkt-toggle" data-tooltip="剔除 ST 与 *ST 风险警示股">
-                <span className="rwb-toggle-control">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={excludeSt}
-                    data-mkt-ranking-nost=""
-                    checked={excludeSt}
-                    onChange={(ev) => setExcludeSt(ev.target.checked)}
-                  />
-                  <span className="rwb-toggle-track" aria-hidden="true">
-                    <span className="rwb-toggle-thumb" />
-                  </span>
-                </span>
-                <span className="rwb-toggle-copy">
-                  <span className="rwb-toggle-label">去ST</span>
-                </span>
-              </label>
-              <button
-                type="button"
-                className={`rwb-mkt-flag-btn${excludeNew ? ' is-active' : ''}`}
-                data-mkt-ranking-nonew=""
-                aria-pressed={excludeNew}
-                data-tooltip="剔除上市不足 60 个自然日的次新股"
-                onClick={() => setExcludeNew((v) => !v)}
-              >
-                去次新
-              </button>
-              <button
-                type="button"
-                className={`rwb-mkt-flag-btn${focusOnly ? ' is-active' : ''}`}
-                data-mkt-ranking-focus=""
-                aria-pressed={focusOnly}
-                data-tooltip="只看活跃持仓与自选标的（未开启时仍自动高亮）"
-                onClick={() => setFocusOnly((v) => !v)}
-              >
-                持仓/自选
-              </button>
+              <div className="rwb-mkt-rank-filters" role="group" aria-label="快捷筛选">
+                <button
+                  type="button"
+                  className={`rwb-mkt-flag-btn${excludeSt ? ' is-active' : ''}`}
+                  data-mkt-ranking-nost=""
+                  aria-pressed={excludeSt}
+                  data-tooltip="剔除 ST 与 *ST 风险警示股"
+                  onClick={() => setExcludeSt((v) => !v)}
+                >
+                  去ST
+                </button>
+                <button
+                  type="button"
+                  className={`rwb-mkt-flag-btn${excludeNew ? ' is-active' : ''}`}
+                  data-mkt-ranking-nonew=""
+                  aria-pressed={excludeNew}
+                  data-tooltip="剔除上市不足 60 个自然日的次新股"
+                  onClick={() => setExcludeNew((v) => !v)}
+                >
+                  去次新
+                </button>
+                <button
+                  type="button"
+                  className={`rwb-mkt-flag-btn${focusOnly ? ' is-active' : ''}`}
+                  data-mkt-ranking-focus=""
+                  aria-pressed={focusOnly}
+                  data-tooltip="只看活跃持仓与自选标的（未开启时仍自动高亮）"
+                  onClick={() => setFocusOnly((v) => !v)}
+                >
+                  持仓/自选
+                </button>
+              </div>
               <TightSelect
                 label="成交额门槛"
                 value={minAmountStr}

@@ -2797,30 +2797,31 @@
   font-variant-numeric: tabular-nums;
 }
 
-.rwb-mkt-scope-tight-select {
+.rwb-sp-dropdown.rwb-mkt-scope-tight-select {
   flex-shrink: 0;
   min-width: 0;
   width: auto;
 }
 
-.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger {
+.rwb-sp-dropdown.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger {
   min-width: 0;
   width: auto;
-  min-height: var(--space-7);
+  height: 1.75rem;
+  min-height: 1.75rem;
   padding: 0 var(--space-2);
   gap: var(--space-1);
   background: transparent;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
-.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger:hover,
-.rwb-mkt-scope-tight-select.is-open .rwb-sp-dropdown-trigger {
+.rwb-sp-dropdown.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger:hover,
+.rwb-sp-dropdown.rwb-mkt-scope-tight-select.is-open .rwb-sp-dropdown-trigger {
   background: var(--hover);
   color: var(--text);
 }
 
-.rwb-mkt-scope-tight-select .rwb-sp-dropdown-menu {
+.rwb-sp-dropdown.rwb-mkt-scope-tight-select .rwb-sp-dropdown-menu {
   left: auto;
   right: 0;
   min-width: 5.5rem;
@@ -4409,19 +4410,65 @@
 }
 
 /* Ranking Phase 2: Instant Search Dropdown, Scope Separator, Watchlist Outline & Overseas View */
-.rwb-mkt-scope-sep {
-  margin: 0 var(--space-1);
+.rwb-mkt-rank-toolbar {
+  gap: var(--space-1-5) var(--space-3);
 }
 
-.rwb-mkt-rank-search-wrap {
+.rwb-mkt-rank-toolbar .rwb-mkt-rank-tb-left {
+  gap: var(--space-2);
+}
+
+.rwb-mkt-rank-toolbar .rwb-mkt-scope-btn {
+  padding: var(--space-1) var(--space-1-5);
+}
+
+.rwb-mkt-rank-toolbar .rwb-mkt-controls {
+  gap: var(--space-2);
+}
+
+.rwb-mkt-rank-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+}
+
+.rwb-mkt-scope-sep {
+  margin: 0 var(--space-0-5);
+}
+
+.rwb-search-box.rwb-mkt-rank-search-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
-.rwb-mkt-rank-search {
-  min-width: 10.5rem;
-  width: 11.5rem;
+.rwb-search-box.rwb-mkt-rank-search-wrap .rwb-mkt-rank-search {
+  min-width: 8.5rem;
+  width: 9rem;
+  height: 1.75rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+}
+
+.rwb-search-box.rwb-mkt-rank-search-wrap .rwb-mkt-rank-search:hover {
+  background: color-mix(in srgb, var(--text) 6.5%, transparent);
+}
+
+.rwb-search-box.rwb-mkt-rank-search-wrap .rwb-mkt-rank-search:focus {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 45%, transparent);
+}
+
+@media (max-width: 82rem) {
+  .rwb-mkt-rank-toolbar .rwb-mkt-pulse-pill {
+    display: none;
+  }
 }
 
 .rwb-mkt-rank-search-pop {
