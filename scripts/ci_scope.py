@@ -16,7 +16,7 @@ from scripts.select_ci_pytest_shard import FULL_LANES, load_selectors
 
 log = logging.getLogger(__name__)
 
-MAX_SCOPED_MODULES = 45
+MAX_SCOPED_MODULES = 48
 TEST_PATH = re.compile(r"tests/research_web/test_[a-z0-9_]+\.py")
 UNIT_TEST_PATH = re.compile(r"tests/unit/test_[a-z0-9_]+\.py")
 CSS_PATH = re.compile(r"app/research_web/ui/[a-z0-9_/-]+\.css")
@@ -63,6 +63,7 @@ FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
 GOVERNANCE_JS_TESTS = frozenset(
     {
         "tests/javascript/actions_quota_governance.test.mjs",
+        "tests/javascript/contract_reuse.test.mjs",
         "tests/javascript/documentation_governance.test.mjs",
         "tests/javascript/research_web_architecture.test.mjs",
         "tests/javascript/research_web_bootstrap_dispatch.test.mjs",
@@ -133,6 +134,7 @@ FULL_FORCE_PATHS = frozenset(
         "rwb-docker",
         "scripts/setup_web.py",
         "scripts/ci_scope.py",
+        "scripts/contract_reuse.mjs",
         "scripts/select_ci_pytest_shard.py",
         "scripts/ci_pytest_weights.json",
         "scripts/run_ci_pytest_partitions.py",
@@ -151,6 +153,8 @@ FULL_FORCE_PATHS = frozenset(
         "tests/research_web/event_test_support.py",
         "app/research_web/__init__.py",
         "app/research_web/main.py",
+        "app/research_web/market_store/__init__.py",
+        "app/research_web/market_store/operation.py",
         "app/research_web/service.py",
         "app/research_web/store.py",
         "app/research_web/client.py",
@@ -240,6 +244,11 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_workbench_operations.py",
     ),
     "app/research_web/asset_research.py": ("tests/research_web/test_asset_research_workspace.py",),
+    "app/research_web/market_brief.py": (
+        "tests/research_web/test_market_phase1_backend.py",
+        "tests/research_web/test_market_phase2_backend.py",
+        "tests/research_web/test_market_service.py",
+    ),
     "app/research_web/pit_cockpit_routes.py": (
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_strategy_workspace_v2.py",
@@ -425,6 +434,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_event_timeline",
             "test_event_api.py",
             "test_event_datahub_bridge.py",
+            "test_calendar_insights",
             "test_market_daily_scores.py",
             "test_market_daily_sources.py",
             "test_market_dashboard_http_contract.py",
@@ -504,6 +514,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_news_center.py",
             "test_hot_insights.py",
             "test_opinions.py",
+            "test_research_insights_phase2.py",
             "test_fingpt_comparison.py",
             "test_alphadesk_qa.py",
             "test_research_bots.py",
@@ -511,14 +522,42 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_local_data_bridge.py",
         ),
     ),
-    ("app/research_web/knowledge_backend/", ("test_weknora_", "test_fingpt_identity.py")),
+    (
+        "app/research_web/knowledge_backend/",
+        ("test_weknora_", "test_fingpt_identity.py", "test_fingpt_m2_history_and_library.py"),
+    ),
+    (
+        "app/research_web/harness_registry/",
+        (
+            "test_harness_registry.py",
+            "test_fingpt_harness_m1.py",
+            "test_report_external_agents_and_preview.py",
+            "test_report_workflow_external_harness.py",
+        ),
+    ),
+    (
+        "app/research_web/fingpt_harness/",
+        (
+            "test_fingpt_100_resilience_and_audit.py",
+            "test_fingpt_harness_m1.py",
+            "test_fingpt_m2_history_and_library.py",
+            "test_fingpt_m2_workspace_and_notes.py",
+            "test_fingpt_m3_exports.py",
+            "test_fingpt_m3_linkages.py",
+            "test_harness_registry.py",
+            "test_fingpt_terminal.py",
+        ),
+    ),
     ("deploy/weknora/", ("test_weknora_",)),
     (
         "app/research_web/report_workflows/",
         (
             "test_report_",
+            "test_automation_schedule.py",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
+            "test_fingpt_m2_history_and_library.py",
+            "test_fingpt_m3_linkages.py",
             "test_legacy_weekly_monitoring.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
@@ -555,12 +594,16 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/automation/",
         (
             "test_automation_",
+            "test_datahub_warehouse.py",
+            "test_fingpt_m3_linkages.py",
             "test_research_bots.py",
             "test_api.py",
             "test_capabilities_admission.py",
             "test_discovery.py",
             "test_discovery_tracking.py",
             "test_dossier_scans.py",
+            "test_market_phase1_backend.py",
+            "test_market_phase2_backend.py",
             "test_multiuser_runtime.py",
             "test_resident_deploy.py",
             "test_store.py",
@@ -733,28 +776,30 @@ def changed_pr_files(base: str, head: str) -> list[str]:
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) and sha != "0" * 40 for sha in (base, head)):
         return []
     try:
-        fetch = subprocess.run(
-            [
-                "git",
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=false",
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-auto-maintenance",
-                "--depth=1",
-                "origin",
-                base,
-                head,
-            ],
-            capture_output=True,
-            check=False,
-        )
-        if fetch.returncode != 0:
-            log.warning("ci_scope_git_fetch_failed returncode=%s", fetch.returncode)
-            return []
+        # The workflow already checked out both trees and the refresh history.
+        if os.environ.get("RWB_SCOPE_LOCAL") != "1":
+            fetch = subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-auto-maintenance",
+                    "--depth=1",
+                    "origin",
+                    base,
+                    head,
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if fetch.returncode != 0:
+                log.warning("ci_scope_git_fetch_failed returncode=%s", fetch.returncode)
+                return []
         diff = subprocess.run(
             ["git", "diff", "--name-status", "--no-renames", "-z", base, head],
             capture_output=True,

@@ -24,6 +24,19 @@ from .config import RESPONSE_BYTES
 from .models import CONFIGURED_DATA_SCOPE, SCOPE, has_data_scope
 
 log = get_logger(__name__)
+
+SKILL_LIST_DESCRIPTION = (
+    "List enabled public skills. Combine space-separated keywords and filters in query "
+    "(domain:, object:, industry:, chain:, method:, task:, tool:, package:, data:, dataset:, "
+    "readiness:). All must match. Example: chain:算力链 readiness:available. "
+    "Use the returned version as expected_version in get_skill_guide."
+)
+SKILL_GUIDE_DESCRIPTION = (
+    "Read a public skill's current instructions, tools, inputs and optional references. "
+    "Pass expected_version from list_skills to reject changes. On skill_version_conflict, "
+    "list again and review the new version. Omit it to read the current version."
+)
+
 # These defaults only apply to the standard view. Preserve omission across the
 # SDK's signature validation, which otherwise injects defaults into kwargs.
 CONDITIONAL_DEFAULT_FIELDS = {
@@ -48,7 +61,7 @@ CONFIGURED_TOOL_ARGUMENTS = {
     "rwb_datahub_describe_tool": frozenset({"tool_name"}),
     "rwb_datahub_execute_tool": frozenset({"tool_name", "arguments"}),
     "list_skills": frozenset({"institute_group", "scope", "query"}),
-    "get_skill_guide": frozenset({"skill_id", "include_references"}),
+    "get_skill_guide": frozenset({"skill_id", "include_references", "expected_version"}),
     "list_report_workflows": frozenset({"due_only", "include_drafts"}),
     "get_report_workflow_brief": frozenset(
         {"workflow_id", "run_id", "period_label", "include_templates"}
@@ -396,13 +409,12 @@ def register_tools(server, store, backend, datahub=None):
         except KeyError:
             raise ToolError("unknown_business_tool") from None
 
-    @server.tool(annotations=annotations)
+    @server.tool(annotations=annotations, description=SKILL_LIST_DESCRIPTION)
     async def list_skills(
         institute_group: str | None = None,
         scope: Literal["shared", "dedicated"] | None = None,
         query: str | None = None,
     ) -> dict:
-        """List enabled public Research Workbench skills (built-in and user-created) with institute routing and bound DataHub tools."""
         if not callable(getattr(datahub, "list_skills", None)):
             raise ToolError("skills_unavailable")
         return await data_operation(
@@ -413,18 +425,19 @@ def register_tools(server, store, backend, datahub=None):
             configured=True,
         )
 
-    @server.tool(annotations=annotations)
+    @server.tool(annotations=annotations, description=SKILL_GUIDE_DESCRIPTION)
     async def get_skill_guide(
         skill_id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")],
         include_references: bool = False,
+        expected_version: Annotated[int, Field(ge=1, strict=True)] | None = None,
     ) -> dict:
-        """Read full SKILL.md instructions, required DataHub tools, inputs, and optional reference index for one enabled public skill."""
         if not callable(getattr(datahub, "get_skill_guide", None)):
             raise ToolError("skills_unavailable")
         return await data_operation(
             datahub.get_skill_guide,
             skill_id,
             include_references=include_references,
+            expected_version=expected_version,
             configured=True,
         )
 

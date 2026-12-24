@@ -208,7 +208,11 @@ async def test_opinions_cache_sequential_fetch_conditional_focus_and_partial_deg
             try:
                 await asyncio.sleep(0.01)
                 calls.append((tool, dict(args)))
-                if tool == "search_wechat_articles" and args.get("view") == "news":
+                if (
+                    tool == "query_external_dataset"
+                    and args.get("source") == "zhiqiu_wechat"
+                    and args.get("dataset") == "news"
+                ):
                     return {
                         "data_success": True,
                         "rows": [
@@ -221,9 +225,9 @@ async def test_opinions_cache_sequential_fetch_conditional_focus_and_partial_deg
                             for i in range(1, 4)  # < 8 triggers focus supplement
                         ],
                     }
-                if tool == "get_earnings_transcript":
+                if tool == "query_external_dataset" and args.get("source") == "zhiqiu_transcript":
                     raise RuntimeError("meeting_timeout")  # single-source failure
-                if tool == "search_research_reports":
+                if tool == "query_external_dataset" and args.get("source") == "zhiqiu_reports":
                     return {
                         "data_success": True,
                         "rows": [
@@ -262,15 +266,27 @@ async def test_opinions_cache_sequential_fetch_conditional_focus_and_partial_deg
 
     assert max_in_flight == 1, "Zhiqiu calls must execute sequentially without op_lock contention"
     assert [c[0] for c in calls] == [
-        "search_wechat_articles",
-        "get_earnings_transcript",
-        "search_research_reports",
+        "query_external_dataset",
+        "query_external_dataset",
+        "query_external_dataset",
         "search_wechat_articles",
     ]
-    assert calls[0][1]["view"] == "news"
-    assert calls[1][1] == {"source": "zhiqiu", "view": "meeting", "limit": 15}
-    assert calls[2][1] == {"source": "zhiqiu", "limit": 12}
-    assert calls[3][1]["view"] == "focus"
+    assert calls[0][1] == {
+        "source": "zhiqiu_wechat",
+        "dataset": "news",
+        "arguments_json": {"limit": 24},
+    }
+    assert calls[1][1] == {
+        "source": "zhiqiu_transcript",
+        "dataset": "meeting",
+        "arguments_json": {"limit": 15},
+    }
+    assert calls[2][1] == {
+        "source": "zhiqiu_reports",
+        "dataset": "report",
+        "arguments_json": {"limit": 12},
+    }
+    assert calls[3][1] == {"view": "focus", "limit": 8}
     assert all(tool != "get_intel_feed" for tool, _ in calls)
 
     assert result["status"] == "ready"
@@ -285,7 +301,11 @@ async def test_opinions_cache_sequential_fetch_conditional_focus_and_partial_deg
     class RichNewsHub:
         async def query_system(self, scope, tool, args, refresh=False):
             calls.append((tool, dict(args)))
-            if tool == "search_wechat_articles" and args.get("view") == "news":
+            if (
+                tool == "query_external_dataset"
+                and args.get("source") == "zhiqiu_wechat"
+                and args.get("dataset") == "news"
+            ):
                 return {
                     "data_success": True,
                     "rows": [
@@ -312,7 +332,11 @@ async def test_staleness_filtering_date_only_strings_and_all_stale_fallback():
 
     class MixedAgeHub:
         async def query_system(self, scope, tool, args, refresh=False):
-            if tool == "search_wechat_articles" and args.get("view") == "news":
+            if (
+                tool == "query_external_dataset"
+                and args.get("source") == "zhiqiu_wechat"
+                and args.get("dataset") == "news"
+            ):
                 return {
                     "data_success": True,
                     "rows": [
@@ -358,7 +382,11 @@ async def test_staleness_filtering_date_only_strings_and_all_stale_fallback():
     # When ALL items are stale, retain up to 10 newest and mark stale=True
     class AllStaleHub:
         async def query_system(self, scope, tool, args, refresh=False):
-            if tool == "search_wechat_articles" and args.get("view") == "news":
+            if (
+                tool == "query_external_dataset"
+                and args.get("source") == "zhiqiu_wechat"
+                and args.get("dataset") == "news"
+            ):
                 return {
                     "data_success": True,
                     "rows": [
@@ -474,7 +502,11 @@ def test_opinions_and_detail_routes_validation_sanitization_and_no_poison_cache(
 
     async def fake_query_system(scope, tool, args, refresh=False):
         view = args.get("view")
-        if tool == "search_wechat_articles" and view == "news":
+        if (
+            tool == "query_external_dataset"
+            and args.get("source") == "zhiqiu_wechat"
+            and args.get("dataset") == "news"
+        ):
             return {
                 "data_success": True,
                 "rows": [
@@ -487,7 +519,11 @@ def test_opinions_and_detail_routes_validation_sanitization_and_no_poison_cache(
                     }
                 ],
             }
-        if tool == "get_earnings_transcript" and view == "meeting":
+        if (
+            tool == "query_external_dataset"
+            and args.get("source") == "zhiqiu_transcript"
+            and args.get("dataset") == "meeting"
+        ):
             return {
                 "data_success": True,
                 "rows": [
@@ -499,7 +535,11 @@ def test_opinions_and_detail_routes_validation_sanitization_and_no_poison_cache(
                     }
                 ],
             }
-        if tool == "search_research_reports":
+        if (
+            tool == "query_external_dataset"
+            and args.get("source") == "zhiqiu_reports"
+            and args.get("dataset") == "report"
+        ):
             return {
                 "data_success": True,
                 "rows": [
@@ -652,7 +692,11 @@ async def test_partial_quiet_hours_does_not_cache_quiet_status_and_recovers_on_n
 
     class PartialQuietHub:
         async def query_system(self, scope, tool, args, refresh=False):
-            if tool == "search_wechat_articles":
+            if (
+                tool == "query_external_dataset"
+                and args.get("source") == "zhiqiu_wechat"
+                and args.get("dataset") == "news"
+            ):
                 return {
                     "data_success": True,
                     "rows": [
@@ -664,9 +708,13 @@ async def test_partial_quiet_hours_does_not_cache_quiet_status_and_recovers_on_n
                         }
                     ],
                 }
-            if tool == "get_earnings_transcript" and state["in_quiet"]:
+            if (
+                tool == "query_external_dataset"
+                and args.get("source") == "zhiqiu_transcript"
+                and state["in_quiet"]
+            ):
                 return {"data_success": False, "error_code": "quiet_hours", "error": "quiet_hours"}
-            if tool == "get_earnings_transcript":
+            if tool == "query_external_dataset" and args.get("source") == "zhiqiu_transcript":
                 return {
                     "data_success": True,
                     "rows": [

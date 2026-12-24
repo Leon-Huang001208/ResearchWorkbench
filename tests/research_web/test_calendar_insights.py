@@ -129,6 +129,7 @@ def test_build_calendar_feed_response_counts_dedups_and_upcoming():
     assert out["summary"] == {
         "week_total": 2,
         "week_high": 2,
+        "week_holding": 0,
         "week_watchlist": 1,
         "total_loaded": 3,
     }
@@ -151,7 +152,19 @@ async def test_calendar_insights_service_aggregates_and_caches(monkeypatch):
     monkeypatch.setattr(ci_mod, "fetch_eastmoney_calendar", _empty_source)
     monkeypatch.setattr(ci_mod, "fetch_cls_calendar", _empty_source)
     monkeypatch.setattr(ci_mod, "fetch_public_holidays_cn_us_hk", _empty_source)
+    monkeypatch.setattr(ci_mod, "fetch_treasury_auctions", _empty_source)
     monkeypatch.setattr(ci_mod, "curated_major_event_items", list)
+    monkeypatch.setattr(ci_mod, "market_mechanics_event_items", lambda *a, **kw: [])
+    monkeypatch.setattr(ci_mod, "central_bank_and_china_macro_items", lambda *a, **kw: [])
+    monkeypatch.setattr(ci_mod, "_load_active_holding_sets", lambda *a, **kw: (set(), set(), {}))
+    monkeypatch.setattr(
+        ci_mod,
+        "_load_logic_event_window_items",
+        lambda *a, **kw: (
+            [],
+            {"id": "logic_event_windows", "label": "Logic", "status": "empty", "count": 0},
+        ),
+    )
 
     call_count = 0
 

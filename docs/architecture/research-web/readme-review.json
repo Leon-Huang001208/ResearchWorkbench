@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Knowledge 按当前授权列出团队项目证据。冻结证据读取时明确标记其不具备历史计算资格。",
-  "reason": "主线 README 已说明研究终端和导航。本批由 System 在服务端注入团队索引，复用已有 WeKnora 绑定，安装步骤、启动命令和用户配置均不变。主线的定稿报告更正判定仍为内部函数，报告入口不变。"
+  "summary": "复核 Knowledge 团队项目证据只读清单与冻结证据历史资格标记（historical_eligible=false），并保留主线 FinGPT 外置 Harness 架构迭代（M1–M3 与长程韧性收尾）、专题页前缀修复、情报与市场 Phase 1+2 及管理中心清理说明：均复用既有单入口安装、Web 启动方式、WeKnora 绑定与依赖锁文件。",
+  "reason": "公开安装入口（./setup-web.sh、setup-web.cmd）、启动命令、用户配置、依赖清单及顶层目录结构均无变更；本批由 System 在服务端注入团队索引并复用已有 WeKnora 绑定，其余新增能力已记录在问答说明、UI 文档、接口清单与文档中心。"
 }

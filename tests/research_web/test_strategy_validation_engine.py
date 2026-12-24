@@ -22,6 +22,7 @@ from app.research_web.strategy_validation.rules import (
     moving_average_break,
     volume_stall,
 )
+from tests.research_web.analytics_splits_cases import AnalyticsSplitsCases
 
 
 def test_volume_threshold_is_inclusive_and_day_return_cap_is_strict():
@@ -143,3 +144,7 @@ def test_rejects_configuration_outside_supported_research_contract(tmp_path):
     ):
         with pytest.raises(ValueError, match=r"(?i)strategy validation"):
             engine.run_validation(tmp_path, config)
+
+
+class TestAnalyticsSplits(AnalyticsSplitsCases):
+    """Keep future observations out of earlier strategy samples."""

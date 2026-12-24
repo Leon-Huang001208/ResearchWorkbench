@@ -1,6 +1,12 @@
 # GitHub Actions 免费额度治理
 
+主线刷新时按[合同复用条件](delivery-preflight.md#主线更新与分级复用)减少重复分片。scope 只读查询 Actions，保留当前 PR 两项必需检查和所有主线、手动、平台任务。
+
+2026-12-24 自动化调度新增取消结果与仓库就绪检查。`market_` 定向测试已达 45 个模块，`app/research_web/market_store/` 下的 `__init__.py` 和 `operation.py` 变更升至四路全量，覆盖调度测试。仅改这两处时，合同作业的合计时限由 25 增至 100 个 runner 分钟。其余行情存储路径保持原范围。`automation/` 定向测试补入 `test_datahub_warehouse.py`，从 13 增至 14 个模块，仍走单路。每个作业的 25 分钟时限及工作流配置保持不变。
+
 本地 Node 合批只减少同一候选的重复文件执行。新增路径继续保留 `project-constraints`，涉及代码与测试的新增规则还会选中 `research-web-checks`。本地计时不抵扣 Actions 用量，PR 和主线工作流的触发、分片及配额核对方式保持不变。
+
+> **2026-12-24 市场模块 Phase 1 & 2 分片登记**：登记 `test_market_phase1_backend.py` 与 `test_market_phase2_backend.py`（全量模块 `330 → 332`）并同步配额治理测试，不改工作流拓扑或时限。
 
 > **2026-12-21 策略模块 Phase 1A 分片登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py` 登记 `tests/research_web/test_strategy_workspace_v2.py`（全量模块 `327 → 328`），并同步 `tests/javascript/actions_quota_governance.test.mjs`，不改变工作流拓扑、runner 或作业时限。
 

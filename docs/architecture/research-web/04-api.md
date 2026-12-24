@@ -1,10 +1,22 @@
 # Research Web 接口清单
 
-`GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
+市场模块新增只读 `GET /api/research/market/lake-anchors`（按 SQLite `mode=ro` 返回本地湖十年国债、汇率、南向净流与两融锚点）与 `POST /api/research/market/brief/push`（要求 `X-Research-User-Action: ?1`，支持 `dry_run` 预览并复用既有 `DeliveryChannelStore` / `DeliveryTransport` 推送盘后速报）。
+
+能力列表与详情的 `readiness.admitted` 包含已发布工作流的步骤工具要求。模型工具能力未验证时，显式发送需要工具的工作流返回 HTTP 409 和 `model_tool_capability_unverified`。
+
+研究服务提供引用读取与绑定、全局和单期更正分析、应用更正五项操作。独立网关另提供 GET `/api/server/system/recovery` 和 `/api/server/system/versions`，不计入研究服务的 OpenAPI 操作数。
+
+`GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。快照提供方拒绝业务访问时返回 403 `access_denied`，带系统错误号的文件权限故障及其他 I/O 异常返回 503 `diagnostics_unavailable`。两类错误只返回 `code`，见[快照约定](../../research-web-system-diagnostics.md)。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
 
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 
 `/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。
+
+
+## 个人影响和情报待办
+
+- [网关](../../research-web-system-impact.md)的 `GET /api/server/system/impact` 要求登录会话和唯一匹配的 `X-RWB-Page-User`，响应禁止缓存。仅网关向已运行的个人租户调用 `POST /api/research/internal/system-impact`，校验网关密钥及绑定账号。内部调用不列入公开 OpenAPI。
+- [情报待办转主张](../../../app/research_web/logic/discovery-claims.md)使用 `POST /api/research/logic/discovery-claims`，要求 `X-Research-User-Action: ?1`。关联写入失败返回 `503 discovery_claim_link_pending`，用原请求重试。授权失效或归档已变化时须重新核对。
 
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
@@ -88,6 +100,8 @@ sequenceDiagram
 > **2026-12-18 统一 `rwb` 本地数据桥安装器、清单自更新、天软离线轮子与目录选择接口（v2.6.1）**：在既有 `/api/server/data-bridge/*` 族下维护 9 条接口（均登记于 `architecture-map.json` 且全部 `Cache-Control: no-store`）：`GET /api/server/data-bridge/{manifest,script,cjpy.whl,install.sh,install.ps1}`（Bearer PAT 或已登录会话鉴权，绝不接受 URL 查询串令牌；`manifest` 下发 `latest_version`、`min_supported_version`、`script_sha256`、`deps_fingerprint` 与 `cjpy_wheel_filename` / `cjpy_wheel_sha256` / `cjpy_wheel_url`；`cjpy.whl` 返回仓库内置 `cjpy` wheel 并附 `X-RWB-Cjpy-SHA256` 与 `nosniff`，供安装器与 `rwb update` 校验后 `--no-index --no-deps` 自动离线安装）、`POST /api/server/data-bridge/self-update`（会话鉴权、租户严格隔离，支持单设备或 `all_devices=true` 批量下发 `bridge.self_update`）、`GET/PUT /api/server/data-bridge/preferences`（会话鉴权、零服务端持久化，经用户本人在线桥接读写本机 `cache_max_mb` 与 `reports_dir`）、`POST /api/server/data-bridge/pick-directory`（会话鉴权、CSRF 与 `X-RWB-Page-User` 校验，要求 `v2.6.1+` 客户端，派发 `bridge.prefs.pick_dir` 在用户电脑拉起原生文件夹选择弹窗并拒绝符号链接）；`POST /api/server/data-bridge/poll` 同步支持上报 `disk_free_bytes` 并在 `204/200` 响应头附带 `X-RWB-Bridge-Latest-Version` 与 `X-RWB-Bridge-Min-Version` 协议握手字段。
 
 > **2026-12-14 `PUT /api/research/delivery-channels` 扩展 `feishu_app` 渠道类型**：`DeliveryChannelPut.kind` 新增 `"feishu_app"` 及可选字段 `app_id` / `receive_id` / `receive_id_type`（复用 `secret` 存 `app_secret`，全部落入本机加密凭据库，零明文落盘与回传）；`POST /api/research/delivery-channels/{id}/test` 与定时交付经既有 `PinnedHTTPSTransport` 调用飞书 OpenAPI 单聊发送；公开路由集合不变。
+
+> **2026-12-24 外置 Harness 注册表与 FinGPT 运行/导出/联动接口族（M1–M3）**：在单用户/主管理员边界下直接挂载 5 组子路由（非主租户 fail-closed 返回 `403 external_harness_forbidden`）：(1) `harness_registry/routes.py` 提供 `/api/research/harnesses`、`/{harness_id}`、`/probe`、`/preference`（返回 `legacy_engines_enabled`）；(2) `fingpt_harness/routes.py` 提供 `/api/research/fingpt-harness/{folders,library/knowledge,library/reports,sessions,sessions/search}` 及会话下 `organization`、`harness`、`turns`、`stop`、`steer`、`stream`（`after_seq` 续传）、`events`、`uploads`、`inputs`、`references`、`files`、`notes`；(3) `fingpt_harness/export_routes.py` 提供 `POST /api/research/fingpt-harness/sessions/{sid}/export`（`docx`/`pdf`/`zip`/`md`，`nosniff` + `no-store`）；(4) `fingpt_harness/linkage_routes.py` 提供 `GET /linkages/targets` 与 `save-knowledge`、`send-delivery`、`handoff-report-project`（均要求 `X-Research-User-Action: ?1`）及严格只读的 `automation-prefill`；(5) `fingpt_harness/mcp_bridge.py` 在 `not service_only` 时挂载受控 `GET/POST /mcp/harness`（`include_in_schema=False`，校验短时效 per-turn Bearer Token，缺省或失效返回 `401`）。全部公开路由与参数说明同步登记于 `architecture-map.json` 及 `docs/manual/api-reference.json`。
 
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
 
@@ -1299,7 +1313,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 ### 自动化业务事件
 
-沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。
+沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。有前置条件时，`dependencies` 按订阅名列出依赖的事件和订阅，未指定事件编号表示当前事件。首次登记后依赖固定，旧记录可省略此字段。前置订阅全部成功后才能领取，等待期间不增加尝试次数。订阅成功不能替代真实业务就绪检查。
 
 `POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
 

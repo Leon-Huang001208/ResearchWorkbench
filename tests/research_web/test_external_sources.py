@@ -25,16 +25,19 @@ def query(source="ext_fred", dataset="series", **params):
 
 
 def test_inventory_preserves_all_sources_and_reference_boundary():
-    assert len(EXTERNAL_SOURCES) == 73
+    assert len(EXTERNAL_SOURCES) == 76
     assert EXTERNAL_SOURCES["ext_alphadesk"]["status"] == "local_only"
     assert "ext_golddata_intel" in EXTERNAL_SOURCES and "ext_official_schedule" in EXTERNAL_SOURCES
     for media_source in (
         "ext_cls",
         "ext_wallstreetcn",
         "ext_jin10",
+        "ext_gelonghui",
         "ext_eastmoney",
         "ext_ths",
         "ext_sina",
+        "ext_gov_cn",
+        "ext_hkex",
         "ext_coindesk",
         "ext_cointelegraph",
         "ext_cnbc",
@@ -44,6 +47,7 @@ def test_inventory_preserves_all_sources_and_reference_boundary():
         "ext_investing",
         "ext_bbc",
         "ext_fed",
+        "ext_fed_text",
         "ext_ecb",
         "ext_bls",
         "ext_bea",
@@ -53,7 +57,7 @@ def test_inventory_preserves_all_sources_and_reference_boundary():
         "ext_sogou_weixin",
     ):
         assert media_source in EXTERNAL_SOURCES
-    assert len(inventory_rows()) == 83
+    assert len(inventory_rows()) == 86
     assert len([row for row in inventory_rows() if row["status"] == "reference_only"]) == 10
     catalog = build_catalog(environ={}, connection_statuses={})
     by_id = {source["id"]: source for source in catalog["sources"]}
@@ -420,7 +424,7 @@ async def test_source_catalog_is_offline_and_does_not_fetch_credentials():
 
     result = await fetch(query("ext_registry", "catalog"), transport=httpx.MockTransport(reject))
     assert result.status == "snapshot"
-    assert len(result.rows) == 83
+    assert len(result.rows) == 86
 
 
 @pytest.mark.asyncio
