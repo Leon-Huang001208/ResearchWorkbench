@@ -539,8 +539,20 @@ def report_editor_periods(request: Request):
 
 
 @router.get("/report-runs/editor/sources")
-def report_editor_sources(request: Request):
-    return editor.sources(request)
+def report_editor_sources(
+    request: Request,
+    kind: str | None = Query(
+        default=None,
+        max_length=120,
+        description="可选来源类别筛选（单个或逗号分隔，如 fingpt,logic,market,intel,strategy）",
+    ),
+    q: str = Query(
+        default="",
+        max_length=200,
+        description="可选关键词检索（匹配标题、摘要、来源模块与元数据）",
+    ),
+):
+    return editor.sources(request, kind=kind, q=q)
 
 
 @router.post("/report-runs/editor/create", status_code=201)

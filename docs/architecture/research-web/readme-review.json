@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "新增管理中心的个人跟踪异常入口，说明情报待办转主张、日程采集时点与测试中断恢复；同时保留主线日线证据与知识文档复核、能力目录原生正文与步骤工具准入、数据就绪等待、报告带键登记、报告引用与更正窗口、资产笔记归属、组合筛选、管理员恢复与版本预览及事件订阅依赖。",
-  "reason": "登录用户可从设置进入管理中心，复用已有多用户网关与已运行的个人租户；其余改动沿用既有入口、内置技能、公开工具与安装启动方式，未新增依赖、凭据或外发通道。"
+  "disposition": "unchanged",
+  "summary": "报告模块 Phase 1 拆解前端 ReportsWorkspace/ReportCreateModal、收敛定期期次 4 步主线与高级策略折叠抽屉、对接共享外置 Harness 与 R29 草稿交接弹窗，并扩展 GET /api/research/report-runs/editor/sources 只读聚合 FinGPT/逻辑/市场/情报/策略五类跨模块素材（策略持仓严格脱敏、外盘未挂载静默降级）。",
+  "reason": "改动全部在既有报告工作台路由与编辑接口内演进，未新增 Python/Node 依赖、安装命令、启动入口、环境变量或对外渠道，根 README.md 无需变更。"
 }

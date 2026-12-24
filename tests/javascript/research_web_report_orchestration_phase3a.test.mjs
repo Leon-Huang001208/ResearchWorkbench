@@ -25,7 +25,11 @@ test('Phase 3A ReportOrchestrationPanel exposes L0-L5 depths, institute division
 });
 
 test('Phase 3A mounts orchestration & collaboration panels in ReportsWorkspace and ReportEditor', () => {
-  const workspace = fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8');
+  const workspace = [
+    fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesView.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesSettingsDrawer.tsx'), 'utf8'),
+  ].join('\n');
   const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
   assert.match(workspace, /WorkflowOrchestrationSection/);
   assert.match(workspace, /RunCollaborationSection/);

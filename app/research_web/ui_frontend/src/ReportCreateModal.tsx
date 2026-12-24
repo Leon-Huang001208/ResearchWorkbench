@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Badge,
   Button,
   Field,
   GlassModal,
   SegmentedControl,
-  StateView,
   StatusBanner,
   Tabs,
   TightSelect,
@@ -21,6 +19,13 @@ import {
   type ResearchSourcesResponse,
   type SmartTemplateItem,
 } from './report-editor-api';
+import { ResearchSourcePicker } from './reports/create/ResearchSourcePicker';
+import {
+  HistoryPeriodPicker,
+  TemplateSourcePicker,
+  type PresetTemplateData,
+  type TemplateSourceKind,
+} from './reports/create/TemplateHistoryPicker';
 
 export interface ReportCreatePreset {
   mode?: ReportCreateMode;
@@ -50,20 +55,15 @@ const MODE_OPTIONS: Array<{ value: ReportCreateMode; label: string }> = [
   { value: 'history', label: '历史更新' },
 ];
 
-const SOURCE_KIND_FILTERS = [
-  { value: 'all', label: '全部' },
-  { value: 'observation', label: '观察' },
-  { value: 'dossier', label: '档案' },
-  { value: 'strategy_run', label: '回测' },
-  { value: 'framework', label: '框架' },
-] as const;
-
 function todayPeriod(): string {
   return new Date().toLocaleDateString('sv-SE');
 }
 
 function canReuseRun(run: Period): boolean {
-  return run.final !== 'invalidated' && run.artifacts.some((name) => /\.(docx|pptx|xlsx)$/i.test(name));
+  return (
+    run.final !== 'invalidated' &&
+    run.artifacts.some((name) => /\.(docx|pptx|xlsx)$/i.test(name))
+  );
 }
 
 export function ReportCreateModal({
@@ -98,21 +98,18 @@ export function ReportCreateModal({
   const workbookFileRef = useRef<HTMLInputElement>(null);
 
   // Template state
-  const [templateKind, setTemplateKind] = useState<'project' | 'smart' | 'shared'>('project');
+  const [templateKind, setTemplateKind] = useState<TemplateSourceKind>('project');
   const [sharedTemplates, setSharedTemplates] = useState<SharedTemplateItem[]>([]);
   const [smartTemplates, setSmartTemplates] = useState<SmartTemplateItem[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templatesError, setTemplatesError] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [selectedSmartTemplateId, setSelectedSmartTemplateId] = useState('');
-  const [presetTemplate, setPresetTemplate] = useState<{
-    id: string;
-    title: string;
-    content: string;
-  } | null>(null);
+  const [presetTemplate, setPresetTemplate] = useState<PresetTemplateData | null>(null);
 
   // Research sources state
   const [researchItems, setResearchItems] = useState<ResearchSourceItem[]>([]);
+  const [researchCounts, setResearchCounts] = useState<Record<string, number>>({});
   const [researchLoading, setResearchLoading] = useState(false);
   const [researchError, setResearchError] = useState('');
   const [sourceKindFilter, setSourceKindFilter] = useState('all');
@@ -221,7 +218,7 @@ export function ReportCreateModal({
     return () => controller.abort();
   }, [open, mode, base, api]);
 
-  // Load research sources when entering research mode
+  // Load 6-source cross-module research materials when entering research mode
   useEffect(() => {
     if (!open || mode !== 'research') return;
     const controller = new AbortController();
@@ -231,7 +228,10 @@ export function ReportCreateModal({
       signal: controller.signal,
     })
       .then((data) => {
-        if (!controller.signal.aborted) setResearchItems(data.items || []);
+        if (!controller.signal.aborted) {
+          setResearchItems(data.items || []);
+          setResearchCounts(data.counts || {});
+        }
       })
       .catch((err) => {
         if (!controller.signal.aborted && (err as Error).name !== 'AbortError') {
@@ -262,15 +262,6 @@ export function ReportCreateModal({
     if (reusableRuns.length) setSourceRunId(reusableRuns[0].id);
     else setSourceRunId('');
   }, [mode, reusableRuns, sourceRunId]);
-
-  const visibleResearch = useMemo(() => {
-    const q = sourceQuery.trim().toLowerCase();
-    return researchItems.filter((item) => {
-      if (sourceKindFilter !== 'all' && item.kind !== sourceKindFilter) return false;
-      if (!q) return true;
-      return `${item.title} ${item.kind_label} ${item.summary}`.toLowerCase().includes(q);
-    });
-  }, [researchItems, sourceKindFilter, sourceQuery]);
 
   const activeSharedTemplate = useMemo(() => {
     if (presetTemplate && selectedTemplateId === presetTemplate.id) {
@@ -567,7 +558,7 @@ export function ReportCreateModal({
                 <ShellIcon name="upload" />
                 <span>{mainFile ? '更换原稿' : '选择原稿'}</span>
               </Button>
-              <span className="rwb-muted-sm rwb-ellipsis">
+              <span className="rwb-muted-sm rwb-ellipsis" data-tooltip={mainFile?.name}>
                 {mainFile
                   ? `${mainFile.name}（${(mainFile.size / 1024).toFixed(1)} KB）`
                   : '支持 .docx / .pptx / .xlsx，自动识别章节与图表'}
@@ -586,7 +577,7 @@ export function ReportCreateModal({
                 <ShellIcon name="table" />
                 <span>{workbookFile ? '更换底稿' : '附加 Excel 底稿'}</span>
               </Button>
-              <span className="rwb-muted-sm rwb-ellipsis">
+              <span className="rwb-muted-sm rwb-ellipsis" data-tooltip={workbookFile?.name}>
                 {workbookFile ? workbookFile.name : '可选 · 用于图表联动刷新'}
               </span>
             </div>
@@ -670,341 +661,80 @@ export function ReportCreateModal({
                 { value: 'smart', label: `智能 (${smartTemplates.length})` },
                 { value: 'shared', label: `团队 (${sharedTemplates.length})` },
               ]}
-              onChange={(next) => setTemplateKind(next as 'project' | 'smart' | 'shared')}
+              onChange={(next) => setTemplateKind(next as TemplateSourceKind)}
             />
-
-            {templateKind === 'project' ? (
-              !available.length ? (
-                <StateView
-                  variant="empty"
-                  title="暂无固定报告项目模板"
-                  action={<a href="#/reports?view=workflows">前往固定报告</a>}
-                />
-              ) : (
-                <Field label="项目模板" required>
-                  {() => (
-                    <TightSelect
-                      name="tpl_project"
-                      label="项目模板"
-                      value={workflowId}
-                      options={[
-                        ['', '请选择项目'] as [string, string],
-                        ...available.map((p): [string, string] => [
-                          p.id,
-                          `${p.name}（v${p.currentVersion}）`,
-                        ]),
-                      ]}
-                      onChange={setWorkflowId}
-                    />
-                  )}
-                </Field>
-              )
-            ) : templateKind === 'smart' ? (
-              <>
-                {templatesError && <StatusBanner tone="warning">{templatesError}</StatusBanner>}
-                {templatesLoading && !smartTemplates.length ? (
-                  <StateView variant="loading" layout="feed" title="正在读取智能模板" />
-                ) : !smartTemplates.length ? (
-                  <StateView
-                    variant="empty"
-                    title="暂无智能模板"
-                    action={<a href="#/reports?view=templates">前往模板库提取</a>}
-                  />
-                ) : (
-                  <div className="rwb-report-form-grid">
-                    <Field label="智能模板" required>
-                      {() => (
-                        <TightSelect
-                          name="tpl_smart"
-                          label="智能模板"
-                          value={selectedSmartTemplateId}
-                          options={smartTemplates.map((t): [string, string] => [
-                            t.id,
-                            `${t.name}（${t.sections.length} 节）`,
-                          ])}
-                          onChange={(val) => {
-                            setSelectedSmartTemplateId(val);
-                            const picked = smartTemplates.find((t) => t.id === val);
-                            if (picked && !title.trim()) setTitle(picked.name);
-                          }}
-                        />
-                      )}
-                    </Field>
-                    <Field label="报告标题">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          placeholder="默认沿用模板名"
-                          maxLength={160}
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                {templatesError && <StatusBanner tone="warning">{templatesError}</StatusBanner>}
-                {templatesLoading && !sharedTemplates.length && !presetTemplate ? (
-                  <StateView variant="loading" layout="feed" title="正在读取团队模板" />
-                ) : !sharedTemplates.length && !presetTemplate ? (
-                  <StateView
-                    variant="empty"
-                    title="暂无团队模板"
-                    action={<a href="#/reports?view=templates">查看模板库</a>}
-                  />
-                ) : (
-                  <div className="rwb-report-form-grid">
-                    <Field label="团队模板" required>
-                      {() => (
-                        <TightSelect
-                          name="tpl_shared"
-                          label="团队模板"
-                          value={selectedTemplateId}
-                          options={[
-                            ...(presetTemplate
-                              ? ([[presetTemplate.id, presetTemplate.title]] as Array<[string, string]>)
-                              : []),
-                            ...sharedTemplates
-                              .filter((t) => t.id !== presetTemplate?.id)
-                              .map((t): [string, string] => [
-                                t.id,
-                                t.category ? `${t.title} · ${t.category}` : t.title,
-                              ]),
-                          ]}
-                          onChange={(val) => {
-                            setSelectedTemplateId(val);
-                            const picked = sharedTemplates.find((t) => t.id === val);
-                            if (picked && !title.trim()) setTitle(picked.title);
-                          }}
-                        />
-                      )}
-                    </Field>
-                    <Field label="报告标题">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          placeholder="默认沿用模板名"
-                          maxLength={160}
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                )}
-              </>
-            )}
-
-            <div className="rwb-report-form-grid">
-              <Field label="报告期" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    value={period}
-                    maxLength={80}
-                    onChange={(e) => setPeriod(e.target.value)}
-                  />
-                )}
-              </Field>
-              <Field label="目标读者">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    placeholder="可选"
-                    maxLength={120}
-                    value={audience}
-                    onChange={(e) => setAudience(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
-            <Field label="补充要求">
-              {(attrs) => (
-                <textarea
-                  {...attrs}
-                  className="rwb-re-well-area"
-                  rows={2}
-                  maxLength={4000}
-                  placeholder="如 重点突出资金流向和行业轮动（可选）"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-              )}
-            </Field>
+            <TemplateSourcePicker
+              templateKind={templateKind}
+              availableProjects={available}
+              smartTemplates={smartTemplates}
+              sharedTemplates={sharedTemplates}
+              presetTemplate={presetTemplate}
+              templatesLoading={templatesLoading}
+              templatesError={templatesError}
+              workflowId={workflowId}
+              selectedSmartTemplateId={selectedSmartTemplateId}
+              selectedTemplateId={selectedTemplateId}
+              title={title}
+              period={period}
+              audience={audience}
+              prompt={prompt}
+              onWorkflowIdChange={setWorkflowId}
+              onSelectSmartTemplate={(val) => {
+                setSelectedSmartTemplateId(val);
+                const picked = smartTemplates.find((t) => t.id === val);
+                if (picked && !title.trim()) setTitle(picked.name);
+              }}
+              onSelectSharedTemplate={(val) => {
+                setSelectedTemplateId(val);
+                const picked = sharedTemplates.find((t) => t.id === val);
+                if (picked && !title.trim()) setTitle(picked.title);
+              }}
+              onTitleChange={setTitle}
+              onPeriodChange={setPeriod}
+              onAudienceChange={setAudience}
+              onPromptChange={setPrompt}
+            />
           </div>
         )}
 
         {mode === 'research' && (
-          <div className="rwb-stack-sm">
-            <div className="rwb-rd-bar">
-              <SegmentedControl
-                label="成果类型"
-                hideLegend
-                size="sm"
-                value={sourceKindFilter}
-                options={SOURCE_KIND_FILTERS.map((opt) => ({ value: opt.value, label: opt.label }))}
-                onChange={setSourceKindFilter}
-              />
-              <input
-                type="search"
-                className="rwb-rd-search-input"
-                aria-label="搜索研究成果"
-                placeholder="搜索观察、档案、回测…"
-                value={sourceQuery}
-                onChange={(e) => setSourceQuery(e.target.value)}
-              />
-            </div>
-
-            {researchError && <StatusBanner tone="danger">{researchError}</StatusBanner>}
-            {researchLoading && !researchItems.length ? (
-              <StateView variant="loading" layout="feed" title="正在汇总研究成果" />
-            ) : !visibleResearch.length ? (
-              <StateView
-                variant="empty"
-                title={sourceQuery || sourceKindFilter !== 'all' ? '没有匹配的研究成果' : '暂无可引用的研究成果'}
-              />
-            ) : (
-              <div className="rwb-report-source-list" role="listbox" aria-label="研究成果清单">
-                {visibleResearch.map((item) => {
-                  const key = `${item.kind}:${item.id}`;
-                  const checked = selectedKeys.includes(key);
-                  return (
-                    <label
-                      key={key}
-                      className={`rwb-report-source-item${checked ? ' is-selected' : ''}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSource(item)}
-                      />
-                      <span className="rwb-report-source-copy">
-                        <strong>
-                          {item.title}
-                          <Badge size="sm" tone="neutral">
-                            {item.kind_label}
-                          </Badge>
-                        </strong>
-                        <small data-tooltip={item.summary}>{item.summary}</small>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="rwb-report-form-grid">
-              <Field label="报告标题">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    placeholder="留空按首条成果命名"
-                    maxLength={160}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                )}
-              </Field>
-              <Field label="报告期" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    value={period}
-                    maxLength={80}
-                    onChange={(e) => setPeriod(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
-            <Field label={`整理要求（已选 ${selectedKeys.length} 项）`}>
-              {(attrs) => (
-                <textarea
-                  {...attrs}
-                  className="rwb-re-well-area"
-                  rows={2}
-                  maxLength={4000}
-                  placeholder="可选"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-              )}
-            </Field>
-          </div>
+          <ResearchSourcePicker
+            items={researchItems}
+            counts={researchCounts}
+            loading={researchLoading}
+            error={researchError}
+            kindFilter={sourceKindFilter}
+            query={sourceQuery}
+            selectedKeys={selectedKeys}
+            title={title}
+            period={period}
+            prompt={prompt}
+            onKindFilterChange={setSourceKindFilter}
+            onQueryChange={setSourceQuery}
+            onToggleSource={toggleSource}
+            onClearSelected={() => setSelectedKeys([])}
+            onTitleChange={setTitle}
+            onPeriodChange={setPeriod}
+            onPromptChange={setPrompt}
+          />
         )}
 
         {mode === 'history' && (
-          <div className="rwb-stack-sm">
-            {!available.length ? (
-              <StateView
-                variant="empty"
-                title="暂无可更新的报告项目"
-                action={<a href="#/reports?view=workflows">查看固定报告</a>}
-              />
-            ) : (
-              <>
-                <div className="rwb-report-form-grid">
-                  <Field label="报告项目" required>
-                    {() => (
-                      <TightSelect
-                        name="hist_workflow"
-                        label="报告项目"
-                        value={workflowId}
-                        options={available.map((p): [string, string] => [p.id, p.name])}
-                        onChange={(val) => {
-                          setWorkflowId(val);
-                          setSourceRunId('');
-                        }}
-                      />
-                    )}
-                  </Field>
-                  <Field label="新报告期" required>
-                    {(attrs) => (
-                      <input
-                        {...attrs}
-                        value={period}
-                        maxLength={80}
-                        onChange={(e) => setPeriod(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                </div>
-                <Field label="来源历史期次" required>
-                  {() => (
-                    <TightSelect
-                      name="hist_source_run"
-                      label="来源历史期次"
-                      value={sourceRunId}
-                      options={
-                        reusableRuns.length
-                          ? reusableRuns.map((r): [string, string] => [
-                              r.id,
-                              `${r.period || new Date(r.updated * 1000).toLocaleDateString('zh-CN')} · ${r.final === 'finalized' ? '已定稿' : r.status}`,
-                            ])
-                          : [['', '暂无可续写的 Office 历史稿']]
-                      }
-                      onChange={setSourceRunId}
-                    />
-                  )}
-                </Field>
-                <Field label="本期更新重点">
-                  {(attrs) => (
-                    <textarea
-                      {...attrs}
-                      className="rwb-re-well-area"
-                      rows={2}
-                      maxLength={4000}
-                      placeholder="如 沿用上期版式，更新本周数据与判断（可选）"
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                    />
-                  )}
-                </Field>
-              </>
-            )}
-          </div>
+          <HistoryPeriodPicker
+            availableProjects={available}
+            reusableRuns={reusableRuns}
+            workflowId={workflowId}
+            sourceRunId={sourceRunId}
+            period={period}
+            prompt={prompt}
+            onWorkflowIdChange={(val) => {
+              setWorkflowId(val);
+              setSourceRunId('');
+            }}
+            onSourceRunIdChange={setSourceRunId}
+            onPeriodChange={setPeriod}
+            onPromptChange={setPrompt}
+          />
         )}
       </div>
     </GlassModal>

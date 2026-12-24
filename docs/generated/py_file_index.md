@@ -17200,8 +17200,8 @@ Imports:
 - `pathlib`
 - `pydantic`
 - `re`
+- `research_sources`
 - `store`
-- `strategy_validation.storage`
 - `time`
 - `typing`
 - `urllib.parse`
@@ -17802,6 +17802,62 @@ Functions:
 - `get_run_review_pack`
 - `create_annotation`
 - `update_annotation`
+
+
+## `app/research_web/report_workflows/research_sources.py`
+
+Module docstring:
+> Cross-module read-only research source aggregation for report creation.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `json`
+- `logic.storage`
+- `math`
+- `models`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `store`
+- `strategy_validation.storage`
+- `typing`
+
+Functions:
+- `_scrub_text`
+- `_sanitize_meta`
+- `_to_epoch`
+- `_to_float`
+- `_build_item`
+- `_safe_read_text`
+- `_collect_legacy_observations`
+- `_collect_legacy_dossiers`
+- `_collect_legacy_strategy_runs`
+- `_collect_legacy_frameworks`
+- `_collect_fingpt_sources`
+  - Collect read-only FinGPT sessions, conclusions, workspace artifacts, and personal notes.
+- `_collect_logic_sources`
+  - Collect read-only Logic OS active themes and target dossiers.
+- `_collect_market_sources`
+  - Collect read-only cached market snapshot, breadth, and cross-asset summaries.
+- `_collect_intel_sources`
+  - Collect read-only saved/recent insights, news items, and calendar events.
+- `_table_exists`
+- `_table_columns`
+- `_normalize_holding_direction`
+- `_direction_label`
+- `_collect_strategy_pit_sources`
+  - Read-only PIT cockpit soil, SW 31 rotation, and desensitized active holdings.
+- `collect_research_sources`
+  - Aggregate read-only research sources across all workbench modules.
+- `_matches_query`
+- `_parse_kind_filter`
+- `list_research_sources`
+  - Return filtered cross-module research sources and per-kind counts.
+- `resolve_research_sources`
+  - Resolve selected source references into full records with content_markdown.
 
 
 ## `app/research_web/report_workflows/runtime.py`

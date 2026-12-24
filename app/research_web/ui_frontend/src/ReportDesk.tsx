@@ -12,7 +12,6 @@ import type { ReportProjectSummary } from './workspace-types';
 import { openRunInEditor, reportRequest, type Period } from './report-editor-api';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportEditor } from './ReportEditor';
-import { ReportExternalAgentsModal } from './ReportExternalAgentsModal';
 import { ReportLibraryInsightsSection } from './ReportKnowledgeInsightsPanel';
 import './styles/report-editor.css';
 
@@ -83,10 +82,40 @@ function humanizeGapItem(raw: string): string {
   const s = String(raw || '').trim();
   if (!s) return '';
   if (s === 'weekly_excel_economic_replay_unverified') return '待核验底稿经济指标';
+  if (/citation_invalid|invalidated|reference_invalid/i.test(s)) return '引用失效，请核对来源';
+  if (/whole_report_review|correction/i.test(s)) return '来源数据已更正，待复核';
   if (s.startsWith('workbooks/')) return `待更新底稿：${s.slice('workbooks/'.length)}`;
   if (s.startsWith('artifact:')) return `缺少产物：${s.slice('artifact:'.length)}`;
   if (s.startsWith('block:')) return '';
   return s;
+}
+
+interface CorrectionHint {
+  kind: 'invalidated' | 'correction_review';
+  label: string;
+  tone: 'danger' | 'warning';
+}
+
+function runCorrectionHint(run: Period): CorrectionHint | null {
+  const missing = run.missing || [];
+  const status = String(run.status || '').toLowerCase();
+  const notes = String(run.notes || '');
+  if (
+    run.final === 'invalidated' ||
+    missing.some((m) => /citation_invalid|invalidated|reference_invalid/i.test(String(m)))
+  ) {
+    return { kind: 'invalidated', label: '引用失效', tone: 'danger' };
+  }
+  if (
+    status === 'correction_review' ||
+    status === 'whole_report_review_required' ||
+    status === 'correction_pending' ||
+    missing.some((m) => /correction|whole_report_review/i.test(String(m))) ||
+    /更正待复核|整篇待复核/.test(notes)
+  ) {
+    return { kind: 'correction_review', label: '更正待复核', tone: 'warning' };
+  }
+  return null;
 }
 
 function formatRunSummary(run: Period): string {
@@ -118,6 +147,7 @@ function formatArtifactTypes(artifacts: string[]): string {
 }
 
 function bucket(run: Period): 'todo' | 'running' | 'recent' {
+  if (runCorrectionHint(run)) return 'todo';
   if (run.final === 'finalized' || ['completed', 'cancelled'].includes(run.status)) return 'recent';
   if (['dispatched', 'running', 'queued', 'preparing_data', 'validating'].includes(run.status)) {
     return 'running';
@@ -161,7 +191,6 @@ export function ReportDesk({
   const [knowledgeMode, setKnowledgeMode] = useState<'search' | 'viewpoints'>('search');
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<ReportCreatePreset | undefined>(undefined);
   const [attachingId, setAttachingId] = useState('');
   const [attachError, setAttachError] = useState('');
@@ -421,6 +450,16 @@ export function ReportDesk({
                 onChange={(e) => setQuery(e.target.value)}
               />
 
+              <a
+                className="rwb-rd-harness-link"
+                href="#/settings/agents"
+                data-report-harness-settings=""
+                data-tooltip="前往「设置 → 外置 Harness」统一配置"
+              >
+                <ShellIcon name="sliders" />
+                <span>外置 Harness</span>
+              </a>
+
               <RefreshButton
                 iconOnly
                 size="sm"
@@ -451,6 +490,7 @@ export function ReportDesk({
                   const formatText = formatArtifactTypes(run.artifacts);
                   const periodLabel =
                     run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN');
+                  const correctionHint = runCorrectionHint(run);
                   return (
                     <a
                       key={`spot-${run.id}`}
@@ -467,6 +507,14 @@ export function ReportDesk({
                       </div>
                       <div className="rwb-rd-spot-meta">
                         <span className="rwb-rd-cell-period">{periodLabel}</span>
+                        {correctionHint && (
+                          <span
+                            className={`rwb-rep-correction-hint is-${correctionHint.tone}`}
+                            data-report-correction-hint={correctionHint.kind}
+                          >
+                            {correctionHint.label}
+                          </span>
+                        )}
                         <Badge size="sm" tone={statusTone(run)}>
                           {run.final === 'finalized'
                             ? '已定稿'
@@ -523,6 +571,7 @@ export function ReportDesk({
                     : '';
                   const periodLabel =
                     run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN');
+                  const correctionHint = runCorrectionHint(run);
                   return (
                     <div key={run.id} className="rwb-rd-doc-row">
                       <a className="rwb-rd-doc-link" href={periodHref(run)}>
@@ -537,6 +586,14 @@ export function ReportDesk({
                             <Badge size="sm" tone="neutral">
                               {modeTag}
                             </Badge>
+                          )}
+                          {correctionHint && (
+                            <span
+                              className={`rwb-rep-correction-hint is-${correctionHint.tone}`}
+                              data-report-correction-hint={correctionHint.kind}
+                            >
+                              {correctionHint.label}
+                            </span>
                           )}
                           {summary && (
                             <span className="rwb-rd-doc-summary rwb-ellipsis" data-tooltip={summary}>
@@ -583,12 +640,6 @@ export function ReportDesk({
         preset={createPreset}
         onClose={() => setCreating(false)}
         onCreated={handleCreated}
-      />
-
-      <ReportExternalAgentsModal
-        open={agentsOpen}
-        api={api}
-        onClose={() => setAgentsOpen(false)}
       />
     </div>
   );

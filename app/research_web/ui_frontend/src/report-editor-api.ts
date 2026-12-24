@@ -30,18 +30,36 @@ export interface EditorLayoutPrefs {
   rightCollapsed: boolean;
 }
 
+export type ResearchSourceKind =
+  | 'fingpt'
+  | 'logic'
+  | 'market'
+  | 'intel'
+  | 'strategy'
+  | 'observation'
+  | 'dossier'
+  | 'strategy_run'
+  | 'framework'
+  | string;
+
 export interface ResearchSourceItem {
-  kind: 'observation' | 'dossier' | 'strategy_run' | 'framework';
+  kind: ResearchSourceKind;
   kind_label: string;
   id: string;
   title: string;
   summary: string;
   updated_at?: number;
+  source_module?: string;
+  source_kind?: string;
+  meta?: Record<string, unknown>;
+  citation_hint?: string | Record<string, unknown>;
 }
 
 export interface ResearchSourcesResponse {
   items: ResearchSourceItem[];
   counts: Record<string, number>;
+  total?: number;
+  filters?: { kind: string | null; q: string };
 }
 
 export type TemplateScope = 'full' | 'section' | 'block';
@@ -723,9 +741,15 @@ export async function reportRequest<T>(url: string, options: RequestInit = {}): 
           ? '稿件版本已变化，请重新核对'
           : `报告请求失败，HTTP ${response.status}`),
     );
-    throw Object.assign(error, { code: errObj?.code });
+    throw Object.assign(error, { code: errObj?.code, status: response.status });
   }
   return result as T;
+}
+
+export function isRouteNotMountedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = (err as { status?: unknown }).status;
+  return status === 404 || status === 405 || status === 501;
 }
 
 export async function fileDigest(file: File) {
@@ -1117,14 +1141,20 @@ export interface RunDeliveriesResponse {
   formats: string[];
 }
 
+export const HARNESS_SETTINGS_HREF = '#/settings';
+
 export type ExternalAgentKind = 'local_cli' | 'desktop_app' | 'webhook' | 'openai_compatible' | 'mcp';
+export type SharedHarnessKind = ExternalAgentKind | 'external_dsh';
 
 export interface ExternalAgentProfile {
   id: string;
   name: string;
   kind: ExternalAgentKind;
+  harness_kind?: SharedHarnessKind;
   builtin?: boolean;
   description?: string;
+  adapter_type?: string;
+  tier?: string;
   command?: string;
   args?: string[];
   input_mode?: 'arg' | 'stdin';
@@ -1132,6 +1162,8 @@ export interface ExternalAgentProfile {
   url_scheme?: string;
   mcp_config_path?: string;
   model?: string;
+  default_model?: string;
+  available_models?: string[];
   model_flag?: string;
   working_dir?: string;
   url?: string;
@@ -1144,6 +1176,8 @@ export interface ExternalAgentProfile {
   enabled?: boolean;
   resolved_command?: string;
   has_secret?: boolean;
+  supports_streaming?: boolean;
+  source_registry?: 'shared_harnesses' | 'legacy_report_agents';
   available: boolean;
   status: 'ready' | 'missing_binary' | 'needs_config' | 'unreachable';
   status_label: string;
@@ -1222,9 +1256,436 @@ export interface DocumentPreviewStatus {
   duration_ms?: number;
 }
 
-export function fetchExternalAgents(api: string, workflowId = '') {
-  const qs = workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : '';
-  return reportRequest<ExternalAgentsResponse>(`${api}/report-agents${qs}`);
+interface SharedHarnessRawItem {
+  id?: string;
+  name?: string;
+  kind?: string;
+  builtin?: boolean;
+  description?: string;
+  adapter_type?: string;
+  tier?: string;
+  command?: string;
+  args?: string[];
+  input_mode?: 'arg' | 'stdin';
+  app_path?: string;
+  url_scheme?: string;
+  mcp_config_path?: string;
+  model?: string;
+  default_model?: string;
+  available_models?: string[];
+  model_flag?: string;
+  working_dir?: string;
+  url?: string;
+  base_url?: string;
+  endpoint_url?: string;
+  transport?: string;
+  effective_transport?: string;
+  api_key_env?: string;
+  auth_env?: string;
+  system_prompt?: string;
+  headers?: Record<string, string>;
+  timeout_seconds?: number;
+  enabled?: boolean;
+  resolved_command?: string;
+  executable_path?: string;
+  has_secret?: boolean;
+  supports_streaming?: boolean;
+  available?: boolean;
+  status?: string;
+  status_label?: string;
+}
+
+interface SharedHarnessesResponse {
+  items?: SharedHarnessRawItem[];
+  default_agent_id?: string;
+  workflow_default_agent_id?: string;
+  effective_default_agent_id?: string;
+  preference?: { harness_id?: string; model?: string };
+}
+
+function mapSharedHarnessStatus(status?: string): ExternalAgentProfile['status'] {
+  if (status === 'ready') return 'ready';
+  if (status === 'unconfigured' || status === 'needs_config') return 'needs_config';
+  if (status === 'not_installed' || status === 'disabled' || status === 'missing_binary') {
+    return 'missing_binary';
+  }
+  return 'unreachable';
+}
+
+function normalizeSharedHarnessKind(
+  kind?: string,
+  transport?: string,
+): { kind: ExternalAgentKind; harnessKind: SharedHarnessKind } {
+  if (kind === 'external_dsh') {
+    const isRemote = transport === 'http' || transport === 'ws';
+    return { kind: isRemote ? 'webhook' : 'local_cli', harnessKind: 'external_dsh' };
+  }
+  if (
+    kind === 'local_cli' ||
+    kind === 'desktop_app' ||
+    kind === 'webhook' ||
+    kind === 'openai_compatible' ||
+    kind === 'mcp'
+  ) {
+    return { kind, harnessKind: kind };
+  }
+  return { kind: 'local_cli', harnessKind: 'local_cli' };
+}
+
+export function normalizeSharedHarnessesResponse(
+  raw: SharedHarnessesResponse,
+): ExternalAgentsResponse {
+  const sourceItems = Array.isArray(raw.items) ? raw.items : [];
+  const items: ExternalAgentProfile[] = [];
+  for (const entry of sourceItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.kind === 'desktop_app') continue;
+    const { kind, harnessKind } = normalizeSharedHarnessKind(
+      entry.kind,
+      entry.effective_transport || entry.transport,
+    );
+    const id = String(entry.id || '').trim();
+    if (!id) continue;
+    const status = mapSharedHarnessStatus(entry.status);
+    const available = typeof entry.available === 'boolean' ? entry.available : status === 'ready';
+    const model = String(entry.model || entry.default_model || '').trim();
+    items.push({
+      id,
+      name: String(entry.name || id),
+      kind,
+      harness_kind: harnessKind,
+      builtin: entry.builtin,
+      description: entry.description,
+      adapter_type: entry.adapter_type,
+      tier: entry.tier,
+      command: entry.command,
+      args: Array.isArray(entry.args) ? entry.args : undefined,
+      input_mode: entry.input_mode,
+      app_path: entry.app_path,
+      url_scheme: entry.url_scheme,
+      mcp_config_path: entry.mcp_config_path,
+      model,
+      default_model: String(entry.default_model || model),
+      available_models: Array.isArray(entry.available_models) ? entry.available_models : undefined,
+      model_flag: entry.model_flag,
+      working_dir: entry.working_dir,
+      url: entry.url || entry.endpoint_url,
+      base_url: entry.base_url || entry.endpoint_url,
+      api_key_env: entry.api_key_env,
+      auth_env: entry.auth_env,
+      system_prompt: entry.system_prompt,
+      headers: entry.headers,
+      timeout_seconds: entry.timeout_seconds,
+      enabled: entry.enabled,
+      resolved_command: entry.resolved_command || entry.executable_path,
+      has_secret: entry.has_secret,
+      supports_streaming: entry.supports_streaming,
+      source_registry: 'shared_harnesses',
+      available,
+      status,
+      status_label: String(entry.status_label || (available ? '已就绪' : '待配置')),
+    });
+  }
+
+  const validIds = new Set(items.map((item) => item.id));
+  const preferredId = String(
+    raw.preference?.harness_id || raw.effective_default_agent_id || raw.default_agent_id || '',
+  ).trim();
+  const defaultAgentId = preferredId && validIds.has(preferredId) ? preferredId : '';
+  const workflowDefaultId =
+    raw.workflow_default_agent_id && validIds.has(raw.workflow_default_agent_id)
+      ? raw.workflow_default_agent_id
+      : '';
+  const firstReady = items.find((item) => item.available)?.id || items[0]?.id || '';
+  const effectiveDefaultId = workflowDefaultId || defaultAgentId || firstReady;
+  const readyCount = items.filter((item) => item.available).length;
+
+  return {
+    items,
+    default_agent_id: defaultAgentId,
+    workflow_default_agent_id: workflowDefaultId,
+    effective_default_agent_id: effectiveDefaultId,
+    ready_count: readyCount,
+  };
+}
+
+export async function fetchExternalAgents(
+  api: string,
+  workflowId = '',
+): Promise<ExternalAgentsResponse> {
+  try {
+    const shared = await reportRequest<SharedHarnessesResponse>(`${api}/harnesses?scope=reports`);
+    return normalizeSharedHarnessesResponse(shared);
+  } catch (err) {
+    if (!isRouteNotMountedError(err)) {
+      throw err;
+    }
+    const qs = workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : '';
+    return reportRequest<ExternalAgentsResponse>(`${api}/report-agents${qs}`);
+  }
+}
+
+export function fetchResearchSources(
+  api: string,
+  params?: { kind?: string; q?: string },
+  signal?: AbortSignal,
+): Promise<ResearchSourcesResponse> {
+  const query = new URLSearchParams();
+  if (params?.kind && params.kind !== 'all') query.set('kind', params.kind);
+  if (params?.q && params.q.trim()) query.set('q', params.q.trim());
+  const qs = query.toString();
+  return reportRequest<ResearchSourcesResponse>(
+    `${api}/report-runs/editor/sources${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export type HandoffSourceKind =
+  | 'strategy_run'
+  | 'pit_cockpit'
+  | 'logic_thesis'
+  | 'experiment'
+  | 'dossier'
+  | 'observation'
+  | 'framework';
+
+export interface FrozenPoolSnapshotInput {
+  pool_id: string;
+  snapshot_id: string;
+  as_of: string;
+  members: string[];
+  snapshot_sha256?: string;
+  source_contract?: 'watchlist_run_snapshot' | 'market_pool_snapshot';
+  execution_id?: string;
+}
+
+export interface HandoffEvidenceRefInput {
+  evidence_id: string;
+  origin_kind:
+    | 'knowledge_original'
+    | 'datahub_capture'
+    | 'strategy_artifact'
+    | 'dossier_attachment';
+  source_kind?: string;
+  source_ref?: string;
+  capture_ref?: string;
+  sha256?: string;
+  as_of?: string;
+  label?: string;
+  as_knowledge_original?: boolean;
+}
+
+export interface HandoffDeclaredGap {
+  code: string;
+  detail: string;
+  severity?: 'info' | 'warning' | 'blocking';
+  message?: string;
+}
+
+export interface HandoffCitationInput {
+  source_kind?: string;
+  source_id: string;
+  source_version?: string;
+  source_label?: string;
+  metric_key?: string;
+  captured_value?: string;
+  captured_unit?: string;
+  captured_at?: string;
+  target_kind?: 'paragraph' | 'chart' | 'table' | 'judgment' | 'report_level';
+}
+
+export interface HandoffSectionInput {
+  id?: string;
+  heading: string;
+  markdown?: string;
+  body?: string;
+  citations?: HandoffCitationInput[];
+}
+
+export interface DraftHandoffPayload {
+  source_kind: HandoffSourceKind;
+  source_run_id: string;
+  source_version?: string;
+  source_snapshot_ref?: string;
+  source_title?: string;
+  source_route?: string;
+  request_id?: string;
+  save_as_new?: boolean;
+  workflow_id?: string | null;
+  space_type?: ReportSpaceType;
+  title?: string;
+  period?: string;
+  summary?: string;
+  markdown?: string;
+  sections?: HandoffSectionInput[];
+  citations?: HandoffCitationInput[];
+  universe_version?: string;
+  frozen_pool_snapshot?: FrozenPoolSnapshotInput | null;
+  evidence_refs?: HandoffEvidenceRefInput[];
+  declared_gaps?: HandoffDeclaredGap[];
+  claim_versions?: string[];
+  data_as_of?: string;
+  expected_account_id?: string | null;
+}
+
+export interface HandoffNormalizedSection {
+  id: string;
+  heading: string;
+  text: string;
+  citations?: HandoffCitationInput[];
+}
+
+export interface HandoffEvidenceItem {
+  evidence_id: string;
+  origin_kind: string;
+  source_kind?: string;
+  source_ref?: string;
+  capture_ref?: string;
+  sha256?: string;
+  as_of?: string;
+  label?: string;
+}
+
+export interface HandoffProvenance {
+  source_kind: string;
+  source_run_id: string;
+  source_version?: string;
+  source_snapshot_ref?: string;
+  source_route?: string;
+  universe_version?: string;
+  frozen_pool_snapshot?: FrozenPoolSnapshotInput | null;
+  knowledge_originals?: HandoffEvidenceItem[];
+  datahub_captures?: HandoffEvidenceItem[];
+  other_evidence?: HandoffEvidenceItem[];
+  claim_versions?: string[];
+  data_as_of?: string;
+}
+
+export interface ReportHandoffPreviewResponse {
+  preview_id: string;
+  persisted: false;
+  in_formal_report_list: false;
+  approved: boolean;
+  sent: boolean;
+  auto_delivery_triggered: boolean;
+  account_id?: string;
+  title: string;
+  period: string;
+  workflow_id?: string | null;
+  sections: HandoffNormalizedSection[];
+  markdown_preview: string;
+  provenance: HandoffProvenance;
+  has_gaps: boolean;
+  gaps: HandoffDeclaredGap[];
+  generated_at?: number;
+  fallback_local?: boolean;
+}
+
+export interface ReportHandoffDraftResponse {
+  draft_id: string;
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  title: string;
+  status: string;
+  finalization_status: string;
+  delivery_status: string;
+  approved: boolean;
+  sent: boolean;
+  auto_delivery_triggered: boolean;
+  persisted: boolean;
+  in_formal_report_list: boolean;
+  created: boolean;
+  idempotent_replay: boolean;
+  editor_url: string;
+  source_handoff?: HandoffProvenance & {
+    draft_id?: string;
+    workflow_id?: string;
+    request_id?: string;
+    save_as_new?: boolean;
+    source_title?: string;
+    title?: string;
+    created_at?: number;
+  };
+  has_gaps: boolean;
+  gaps: HandoffDeclaredGap[];
+  citations_count?: number;
+  updated_at?: number;
+}
+
+export interface ReportHandoffDraftListResponse {
+  items: ReportHandoffDraftResponse[];
+  total?: number;
+}
+
+export function previewReportHandoff(
+  api: string,
+  payload: DraftHandoffPayload,
+  signal?: AbortSignal,
+): Promise<ReportHandoffPreviewResponse> {
+  return reportRequest<ReportHandoffPreviewResponse>(`${api}/report-runs/handoffs/preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function createReportHandoffDraft(
+  api: string,
+  payload: DraftHandoffPayload,
+  options?: { idempotencyKey?: string; signal?: AbortSignal },
+): Promise<ReportHandoffDraftResponse> {
+  const key = (options?.idempotencyKey || payload.request_id || '').trim();
+  const headers: Record<string, string> = {
+    'X-Research-User-Action': '?1',
+  };
+  if (key) {
+    headers['Idempotency-Key'] = key;
+  }
+  const bodyPayload: DraftHandoffPayload = key
+    ? { ...payload, request_id: payload.request_id || key }
+    : payload;
+  return reportRequest<ReportHandoffDraftResponse>(`${api}/report-runs/handoffs/drafts`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(bodyPayload),
+    signal: options?.signal,
+  });
+}
+
+export function listReportHandoffDrafts(
+  api: string,
+  params?: {
+    request_id?: string;
+    source_kind?: string;
+    source_run_id?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<ReportHandoffDraftListResponse> {
+  const query = new URLSearchParams();
+  if (params?.request_id) query.set('request_id', params.request_id);
+  if (params?.source_kind) query.set('source_kind', params.source_kind);
+  if (params?.source_run_id) query.set('source_run_id', params.source_run_id);
+  if (typeof params?.limit === 'number' && Number.isFinite(params.limit)) {
+    query.set('limit', String(params.limit));
+  }
+  const qs = query.toString();
+  return reportRequest<ReportHandoffDraftListResponse>(
+    `${api}/report-runs/handoffs/drafts${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export function getReportRunHandoff(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<ReportHandoffDraftResponse> {
+  return reportRequest<ReportHandoffDraftResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/handoff`,
+    { signal },
+  );
 }
 
 export function saveExternalAgent(api: string, payload: Record<string, unknown>) {

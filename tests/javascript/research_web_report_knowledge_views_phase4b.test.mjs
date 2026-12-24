@@ -21,10 +21,20 @@ test('Phase 4B ReportKnowledgeInsightsPanel exposes KB policy, incremental inges
 });
 
 test('Phase 4B mounts knowledge policy, ingest and library insights across ReportsWorkspace, ReportEditor and ReportDesk', () => {
-  const ws = fs.readFileSync(
-    path.join(ROOT, 'app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
-    'utf8',
-  );
+  const ws = [
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
+      'utf8',
+    ),
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/reports/ReportSeriesView.tsx'),
+      'utf8',
+    ),
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/reports/ReportSeriesSettingsDrawer.tsx'),
+      'utf8',
+    ),
+  ].join('\n');
   const ed = fs.readFileSync(
     path.join(ROOT, 'app/research_web/ui_frontend/src/ReportEditor.tsx'),
     'utf8',

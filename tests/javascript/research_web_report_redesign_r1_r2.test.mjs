@@ -10,11 +10,16 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   const editor = fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8');
   const css = fs.readFileSync(path.join(SRC, 'styles/report-editor.css'), 'utf8');
   const modal = fs.readFileSync(path.join(SRC, 'ReportExternalAgentsModal.tsx'), 'utf8');
-  const ws = fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8');
+  const ws = [
+    fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesView.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesSettingsDrawer.tsx'), 'utf8'),
+  ].join('\n');
   const settings = fs.readFileSync(path.join(SRC, 'SettingsWorkbench.tsx'), 'utf8');
   const nav = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/navigation-catalog.mjs'), 'utf8');
   const core = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/core.mjs'), 'utf8');
   const desk = fs.readFileSync(path.join(SRC, 'ReportDesk.tsx'), 'utf8');
+  const navShell = fs.readFileSync(path.join(SRC, 'ReportNavShell.tsx'), 'utf8');
 
   assert.match(editor, /rwb-re-paper/);
   assert.match(editor, /rwb-re-prose-view/);
@@ -41,7 +46,9 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   assert.match(nav, /id: 'agents'/);
   assert.match(core, /settingsSections[^\n]*'agents'/);
   assert.match(ws, /rwb-re-subtab-bar/);
-  assert.match(desk, /ReportExternalAgentsModal/);
+  assert.doesNotMatch(desk, /ReportExternalAgentsModal/);
+  assert.match(desk, /#\/settings/);
+  assert.match(navShell, /#\/settings/);
   assert.match(css, /\.rwb-re-paper/);
   assert.match(css, /\.rwb-re-pdf-sheet/);
 });

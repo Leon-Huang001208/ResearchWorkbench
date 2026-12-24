@@ -100,7 +100,10 @@ test('Phase 2A layout preference storage isolates scenarios and accounts cleanly
 });
 
 test('Phase 2A templates view exposes direct creation entry with preset template', async () => {
-  const wsSrc = await readFile(new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root), 'utf8');
+  const wsSrc = [
+    await readFile(new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/ReportLibraryViews.tsx', root), 'utf8'),
+  ].join('\n');
   const deskSrc = await readFile(new URL('app/research_web/ui_frontend/src/ReportDesk.tsx', root), 'utf8');
   assert.match(wsSrc, /ReportCreateModal/);
   assert.match(wsSrc, /以此创建/);

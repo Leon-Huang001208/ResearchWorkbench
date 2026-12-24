@@ -21,7 +21,11 @@ test('Phase 3B ReportProductionControlPanel exposes trigger dedup, recovery swit
 });
 
 test('Phase 3B mounts production control sections in ReportsWorkspace', () => {
-  const workspace = fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8');
+  const workspace = [
+    fs.readFileSync(path.join(SRC, 'ReportsWorkspace.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesView.tsx'), 'utf8'),
+    fs.readFileSync(path.join(SRC, 'reports/ReportSeriesSettingsDrawer.tsx'), 'utf8'),
+  ].join('\n');
   assert.match(workspace, /WorkflowProductionControlSection/);
   assert.match(workspace, /RunProductionControlSection/);
 });

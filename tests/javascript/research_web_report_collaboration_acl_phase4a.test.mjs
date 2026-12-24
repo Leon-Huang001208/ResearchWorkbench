@@ -22,10 +22,20 @@ test('Phase 4A ReportAccessCollabPanel exposes space policy, 15-action ACL, chap
 });
 
 test('Phase 4A mounts access policy and collaboration sections in ReportsWorkspace and ReportEditor', () => {
-  const ws = fs.readFileSync(
-    path.join(ROOT, 'app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
-    'utf8',
-  );
+  const ws = [
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
+      'utf8',
+    ),
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/reports/ReportSeriesView.tsx'),
+      'utf8',
+    ),
+    fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/reports/ReportSeriesSettingsDrawer.tsx'),
+      'utf8',
+    ),
+  ].join('\n');
   const ed = fs.readFileSync(
     path.join(ROOT, 'app/research_web/ui_frontend/src/ReportEditor.tsx'),
     'utf8',

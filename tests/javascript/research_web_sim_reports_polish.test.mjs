@@ -696,17 +696,23 @@ test('EventLabSection.tsx styles all disclosures with chevron icons, adds filter
 
 test('ReportsWorkspace.tsx implements borderless editorial hairline list, MCP guide, review controls, and sticky fallback views', () => {
   const src = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');
+  const bundleSrc = [
+    src,
+    read('app/research_web/ui_frontend/src/ReportNavShell.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesView.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesSettingsDrawer.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportLibraryViews.tsx'),
+  ].join('\n');
 
-  assert.equal(src.includes('dangerouslySetInnerHTML'), false);
-  assert.equal(src.includes('LegacyMarkup'), false);
-  assert.equal(/<GlassCard\b/.test(src), false, 'ReportsWorkspace.tsx must flatten GlassCard wrappers into borderless hairline sections');
+  assert.equal(bundleSrc.includes('dangerouslySetInnerHTML'), false);
+  assert.equal(bundleSrc.includes('LegacyMarkup'), false);
+  assert.equal(/<GlassCard\b/.test(bundleSrc), false, 'Reports workspace modules must flatten GlassCard wrappers into borderless hairline sections');
   assert.ok(/<GlassModal\b/.test(src), 'ReportsWorkspace.tsx uses global GlassModal primitives');
 
   for (const attr of [
     'data-rwb-react-reports="true"',
     'data-report-workspace=""',
-    'data-report-directory-filter=""',
-    'data-create-report-workflow=""',
+    'data-report-nav-create=""',
     'data-report-workflow-detail={detail.id}',
     'data-report-run-select=""',
     'data-cancel-report-run={run.id}',
@@ -721,8 +727,10 @@ test('ReportsWorkspace.tsx implements borderless editorial hairline list, MCP gu
     'name="hour"',
     'name="minute"',
     'data-report-trigger=""',
+    'data-report-mainline=""',
+    'data-report-advanced-policy=""',
   ]) {
-    assert.ok(src.includes(attr), `ReportsWorkspace.tsx must preserve ${attr}`);
+    assert.ok(bundleSrc.includes(attr), `Reports workspace modules must preserve ${attr}`);
   }
 
   // Fallback states (!allowed, invalid, !detail) live inside unified ReportNavShell with borderless StateView

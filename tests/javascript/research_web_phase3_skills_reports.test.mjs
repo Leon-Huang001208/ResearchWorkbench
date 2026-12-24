@@ -433,6 +433,13 @@ test('skill categories keep names and counts, favorites stay identifiable withou
 test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css satisfy Phase 3 security, leaf host, and token contracts', () => {
   const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
   const reportsSrc = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');
+  const reportsBundleSrc = [
+    reportsSrc,
+    read('app/research_web/ui_frontend/src/ReportNavShell.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesView.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesSettingsDrawer.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportLibraryViews.tsx'),
+  ].join('\n');
 
   for (const [name, src, cssImport] of [
     ['SkillsWorkspace.tsx', skillsSrc, /import '\.\/styles\/phase3-skills-reports\.css';/],
@@ -443,6 +450,8 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
     assert.match(src, cssImport);
     assert.match(src, /sanitizeHref/);
   }
+  assert.equal(reportsBundleSrc.includes('dangerouslySetInnerHTML'), false, 'reports modules must not use dangerouslySetInnerHTML');
+  assert.equal(reportsBundleSrc.includes('LegacyMarkup'), false, 'reports modules must not use LegacyMarkup');
 
   assert.match(skillsSrc, /data-rwb-react-skills="true"/);
   assert.match(
@@ -488,12 +497,14 @@ test('SkillsWorkspace.tsx, ReportsWorkspace.tsx, and phase3-skills-reports.css s
   assert.match(reportsSrc, /data-rwb-react-reports="true"/);
   for (const attr of [
     'data-report-workspace',
-    'data-report-directory-filter',
+    'data-report-nav-create',
     'data-report-run-select',
     'data-report-workflow-detail',
     'data-report-trigger',
+    'data-report-mainline',
+    'data-report-advanced-policy',
   ]) {
-    assert.ok(reportsSrc.includes(attr), `ReportsWorkspace.tsx must preserve ${attr}`);
+    assert.ok(reportsBundleSrc.includes(attr), `Reports workspace modules must preserve ${attr}`);
   }
 
   const rawSkillsCss = read('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css');
@@ -643,7 +654,12 @@ test('Gate 2 Shard 3 / Challenger repairs: route priority, MCP remote/artifacts,
 
   // 4. TSX source contracts for repaired Domain 3 surfaces
   const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
-  const reportsSrc = read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx');
+  const reportsSrc = [
+    read('app/research_web/ui_frontend/src/ReportsWorkspace.tsx'),
+    read('app/research_web/ui_frontend/src/ReportNavShell.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesView.tsx'),
+    read('app/research_web/ui_frontend/src/reports/ReportSeriesSettingsDrawer.tsx'),
+  ].join('\n');
 
   for (const snippet of [
     'draft: nextLocal',
