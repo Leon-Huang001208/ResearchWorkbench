@@ -1367,3 +1367,41 @@ def test_mutations_honor_scope_all_and_include_disabled_query_params(tmp_path: P
     assert del_data["scope"] == "all"
     assert reports_only_ids.issubset({it["id"] for it in del_data["items"]})
     assert cid not in {it["id"] for it in del_data["items"]}
+
+
+def test_builtin_ollama_enable_disable_without_model_configured(tmp_path: Path) -> None:
+    client, _svc = _make_harness_app(tmp_path)
+
+    # Disabling builtin-ollama (which ships with default model="") MUST succeed with HTTP 200
+    dis_res = client.put(
+        "/api/research/harnesses/builtin-ollama?scope=all&include_disabled=true",
+        json={"enabled": False},
+    )
+    assert dis_res.status_code == 200, dis_res.text
+    dis_item = dis_res.json()["item"]
+    assert dis_item["id"] == "builtin-ollama"
+    assert dis_item["enabled"] is False
+    assert dis_item["status"] == "disabled"
+
+    # Re-enabling builtin-ollama without touching model also succeeds cleanly (status="unconfigured")
+    en_res = client.put(
+        "/api/research/harnesses/builtin-ollama?scope=all&include_disabled=true",
+        json={"enabled": True},
+    )
+    assert en_res.status_code == 200, en_res.text
+    en_item = en_res.json()["item"]
+    assert en_item["enabled"] is True
+    assert en_item["status"] == "unconfigured"
+
+    # Creating a custom enabled openai_compatible provider without a model still fails 422
+    bad_custom = client.post(
+        "/api/research/harnesses",
+        json={
+            "name": "Custom OpenAI No Model",
+            "kind": "openai_compatible",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "",
+        },
+    )
+    assert bad_custom.status_code == 422
+    assert bad_custom.json()["error"]["code"] == "agent_model_required"
