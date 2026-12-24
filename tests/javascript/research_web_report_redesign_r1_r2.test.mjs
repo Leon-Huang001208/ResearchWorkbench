@@ -47,7 +47,7 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   assert.match(core, /settingsSections[^\n]*'agents'/);
   assert.match(ws, /rwb-re-subtab-bar/);
   assert.doesNotMatch(desk, /ReportExternalAgentsModal/);
-  assert.match(desk, /#\/settings/);
+  assert.doesNotMatch(desk, /#\/settings/);
   assert.match(navShell, /#\/settings/);
   assert.match(css, /\.rwb-re-paper/);
   assert.match(css, /\.rwb-re-pdf-sheet/);

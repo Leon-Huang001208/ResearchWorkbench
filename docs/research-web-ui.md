@@ -1287,9 +1287,9 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 
 `AutomationEvents` 为无参数命名导出，供计划页在 Hot 提示与表单之间挂载。展开后按页读取五条事件，显示来源、对象、修订、登记时间、触发路径、循环或层数拦截及独立订阅结果。仅失败项可显式提交当前尝试次数，202 表示等待领取。状态冲突需刷新核对。列表和重试均在页面提供账号时携带 `X-RWB-Page-User`。收到 401 时提示刷新，不自动重试。
 
-### 报告模块 Phase 1 拆解、治理降噪与跨模块汇稿（2026-12-24）
+### 报告模块 Phase 1 极简双页架构、1 跳工作室与跨模块汇稿（2026-12-24）
 
-- `ReportsWorkspace.tsx` 拆解为薄状态壳并按职责抽离 `reports/{ReportSeriesView,ReportSeriesSettingsDrawer,ReportLibraryViews,ReportHandoffInboxModal,report-workspace-helpers}`；`ReportCreateModal.tsx` 抽离 `reports/create/{ResearchSourcePicker,TemplateHistoryPicker}`，支持全站 9 类只读素材（FinGPT / 逻辑 / 市场 / 情报 / 策略 + 既有资产观察 / 研究档案 / 策略回测 / 研究框架）筛选、搜索与多选汇稿。
-- 定期系列期次主舞台收敛为「1. 数据与底稿 / 2. 编辑与修订 / 3. 质检与定稿 / 4. 交付与沉淀」四步主线，将 6 组细粒度治理面板收纳至按需展开的「高级策略」折叠区；移除 `ReportDesk.tsx` 重复外部 Agent 管理弹窗入口，统一指向 `#/settings` 共享外置 Harness（前端 `fetchExternalAgents` 优先读取 `GET /api/research/harnesses?scope=reports` 并过滤 `desktop_app`，404 时平滑回退 `/api/research/report-agents`），并在左树与卡片透出 `BG-3` 纯文字语义提示（`更正待复核` / `引用失效`）。
-- 接入 `ReportHandoffInboxModal` 承接跨模块草稿交接（优先调用 R29 `POST /report-runs/handoffs/preview` → 显式确认 `X-Research-User-Action: ?1` + 稳定 `request_id` 落稿，永不自动定稿或外发；当前主线未挂载该路由返回 404 时自动本地预览并回退既有新建流程）。
+- 移除报告页 220px 二级左树，统一收敛为与市场/情报一致的顶部双页导航（`报告`｜`资产`）：`报告` 页以单行等高三列文档流统一承载个人报告、定期系列（带轻量 `定期` 标记）与团队/本机来源切换，提供状态筛选（`全部 / 待处理 / 定期 / 已定稿`）、搜索与单一主动作 `+ 新建报告`；`资产` 页收口为 `模板与规则`（智能模板 / 团队模板 / 写作规则）与 `观点复盘` 两项子视图。
+- 消除中间系列详情页，点击任意报告或定期系列 **1 跳直达文档工作室（`ReportEditor`）**；定期系列在工作室顶栏直接提供期次下拉切换（`TightSelect`）与 `⚙ 流程与治理` 侧滑抽屉（收纳当期与派发、流程规范与 6 组高级治理面板，按需展开）；移除 `ReportDesk.tsx` 重复外部 Agent 管理弹窗入口，统一对接共享外置 Harness（`fetchExternalAgents` 优先读取 `GET /api/research/harnesses?scope=reports` 并过滤 `desktop_app`，404 时平滑回退 `/api/research/report-agents`），并在列表行以 `BG-3` 纯文字语义透出 `更正待复核` / `引用失效`。
+- `ReportsWorkspace.tsx` 拆解为薄状态壳并抽离 `reports/{ReportSeriesView,ReportSeriesSettingsDrawer,ReportLibraryViews,ReportHandoffInboxModal,report-workspace-helpers}`；`ReportCreateModal.tsx` 收敛为 3 起点弹窗（`起草与汇稿`｜`上传原稿`｜`新建定期`）并抽离 `reports/create/{ResearchSourcePicker,TemplateHistoryPicker}`，支持全站 9 类只读素材筛选汇稿；`ReportHandoffInboxModal` 承接跨模块 R29 两段式预览落稿（`X-Research-User-Action: ?1` + 稳定 `request_id`，永不自动定稿或外发，404 时自动本地预览并回退既有新建流程）。
 

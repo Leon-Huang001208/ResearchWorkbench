@@ -126,14 +126,25 @@ type RightTab = 'ai' | 'review' | 'delivery';
 type CanvasMode = 'edit' | 'pdf';
 type AgentTaskKind = 'rewrite_object' | 'section_review' | 'custom_prompt';
 
+export interface ReportEditorSeriesHeader {
+  workflowName: string;
+  runs: Period[];
+  activeRunId: string;
+  onSelectRun: (runId: string) => void;
+  onOpenGovernance: () => void;
+  onTriggerPeriod?: () => void;
+}
+
 export function ReportEditor({
   initial,
   api,
   title,
+  seriesHeader,
 }: {
   initial: Period;
   api: string;
   title: string;
+  seriesHeader?: ReportEditorSeriesHeader;
 }) {
   const [run, setRun] = useState(initial);
   const versions = run.editor!.versions;
@@ -833,28 +844,38 @@ export function ReportEditor({
       <header className="rwb-report-toolbar rwb-re-studio-bar">
         <div className="rwb-action-row rwb-re-title-group">
           {!count && (
-            <>
-              <a
-                className="rwb-re-back-link"
-                href="#/reports"
-                data-tooltip="返回全部报告"
-              >
-                <ShellIcon name="arrowLeft" />
-                <span>全部报告</span>
-              </a>
-              <a
-                className="rwb-re-back-link"
-                href={'#/reports/' + run.workflow + '?tab=production&run=' + run.id}
-                data-tooltip="查看本期生产流程与规范"
-              >
-                <span>流程</span>
-              </a>
-            </>
+            <a
+              className="rwb-re-back-link"
+              href="#/reports"
+              data-tooltip="返回报告列表"
+            >
+              <ShellIcon name="arrowLeft" />
+              <span>返回</span>
+            </a>
           )}
-          <h1 className="rwb-re-doc-title" data-tooltip={title}>
-            {title}
+          <h1 className="rwb-re-doc-title" data-tooltip={seriesHeader?.workflowName || title}>
+            {seriesHeader?.workflowName || title}
           </h1>
-          <span className="rwb-re-period-chip">{run.period}</span>
+          {seriesHeader && seriesHeader.runs.length > 0 ? (
+            <div className="rwb-re-period-select" data-editor-period-select="">
+              <TightSelect
+                name="editor_period_select"
+                label="切换期次"
+                value={seriesHeader.activeRunId}
+                options={seriesHeader.runs.map((item): [string, string] => [
+                  item.id,
+                  item.period || new Date(item.updated * 1000).toLocaleDateString('zh-CN'),
+                ])}
+                onChange={(nextRunId) => {
+                  if (nextRunId && nextRunId !== seriesHeader.activeRunId) {
+                    seriesHeader.onSelectRun(nextRunId);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <span className="rwb-re-period-chip">{run.period}</span>
+          )}
           <Badge tone={run.final === 'finalized' ? 'success' : run.status === 'awaiting_review' ? 'info' : 'neutral'}>
             {cancelled
               ? '已取消'
@@ -971,6 +992,19 @@ export function ReportEditor({
             >
               <ShellIcon name="save" />
               保存{count ? ` (${count})` : ''}
+            </Button>
+          )}
+
+          {seriesHeader?.onOpenGovernance && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-studio-open-governance=""
+              data-tooltip="打开流程与治理抽屉"
+              onClick={seriesHeader.onOpenGovernance}
+            >
+              <ShellIcon name="settings" />
+              <span>流程与治理</span>
             </Button>
           )}
         </div>

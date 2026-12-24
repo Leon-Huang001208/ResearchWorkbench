@@ -19,6 +19,7 @@ import {
   type ResearchSourcesResponse,
   type SmartTemplateItem,
 } from './report-editor-api';
+import { slugifyId } from './reports/report-workspace-helpers';
 import { ResearchSourcePicker } from './reports/create/ResearchSourcePicker';
 import {
   HistoryPeriodPicker,
@@ -27,8 +28,11 @@ import {
   type TemplateSourceKind,
 } from './reports/create/TemplateHistoryPicker';
 
+export type ReportCreateEntryTab = 'draft' | 'upload' | 'series';
+export type SeriesCadence = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'ad_hoc';
+
 export interface ReportCreatePreset {
-  mode?: ReportCreateMode;
+  mode?: ReportCreateMode | 'series';
   workflowId?: string;
   sourceRunId?: string;
   templateId?: string;
@@ -37,7 +41,7 @@ export interface ReportCreatePreset {
   templateContent?: string;
 }
 
-interface ReportCreateModalProps {
+export interface ReportCreateModalProps {
   open: boolean;
   base: string;
   projects: ReportProjectSummary[];
@@ -45,14 +49,30 @@ interface ReportCreateModalProps {
   preset?: ReportCreatePreset;
   onClose: () => void;
   onCreated: (created: Period) => void;
+  onQuickCreateSeries?: (name: string, cadence?: string) => Promise<void> | void;
 }
 
-const MODE_OPTIONS: Array<{ value: ReportCreateMode; label: string }> = [
-  { value: 'scratch', label: '从零起草' },
-  { value: 'upload', label: '上传旧稿' },
-  { value: 'template', label: '使用模板' },
-  { value: 'research', label: '研究成果' },
-  { value: 'history', label: '历史更新' },
+const ENTRY_TAB_OPTIONS: Array<{ value: ReportCreateEntryTab; label: string }> = [
+  { value: 'draft', label: '起草与汇稿' },
+  { value: 'upload', label: '上传原稿' },
+  { value: 'series', label: '新建定期' },
+];
+
+type DraftOriginMode = 'scratch' | 'research' | 'template' | 'history';
+
+const DRAFT_ORIGIN_OPTIONS: Array<{ value: DraftOriginMode; label: string }> = [
+  { value: 'scratch', label: '空白起草' },
+  { value: 'research', label: '全站研究成果' },
+  { value: 'template', label: '套用模板' },
+  { value: 'history', label: '历史续写' },
+];
+
+const SERIES_CADENCE_OPTIONS: Array<[SeriesCadence, string]> = [
+  ['weekly', '每周（周一例行）'],
+  ['biweekly', '双周例行'],
+  ['monthly', '每月例行'],
+  ['quarterly', '每季例行'],
+  ['ad_hoc', '按需手动派发'],
 ];
 
 function todayPeriod(): string {
@@ -66,6 +86,17 @@ function canReuseRun(run: Period): boolean {
   );
 }
 
+function buildScheduleForCadence(cadence: SeriesCadence): Record<string, unknown> | null {
+  if (cadence === 'ad_hoc') return null;
+  if (cadence === 'monthly') {
+    return { enabled: true, frequency: 'monthly', day_of_month: 1, time: '09:00' };
+  }
+  if (cadence === 'quarterly') {
+    return { enabled: true, frequency: 'monthly', day_of_month: 1, time: '09:00' };
+  }
+  return { enabled: true, frequency: 'weekly', weekday: 0, time: '09:00' };
+}
+
 export function ReportCreateModal({
   open,
   base,
@@ -74,13 +105,16 @@ export function ReportCreateModal({
   preset,
   onClose,
   onCreated,
+  onQuickCreateSeries,
 }: ReportCreateModalProps) {
   const api = base + '/api/research';
   const available = useMemo(
     () => projects.filter((p) => p.currentVersion && p.status !== 'disabled'),
     [projects],
   );
-  const [mode, setMode] = useState<ReportCreateMode>('scratch');
+
+  const [entryTab, setEntryTab] = useState<ReportCreateEntryTab>('draft');
+  const [draftOrigin, setDraftOrigin] = useState<DraftOriginMode>('scratch');
   const [workflowId, setWorkflowId] = useState('');
   const [title, setTitle] = useState('');
   const [period, setPeriod] = useState(todayPeriod);
@@ -90,6 +124,10 @@ export function ReportCreateModal({
   const [sectionsText, setSectionsText] = useState('');
   const [sourceRunId, setSourceRunId] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  // Series creation state
+  const [seriesName, setSeriesName] = useState('');
+  const [seriesCadence, setSeriesCadence] = useState<SeriesCadence>('weekly');
 
   // Upload state
   const [mainFile, setMainFile] = useState<File | null>(null);
@@ -119,16 +157,40 @@ export function ReportCreateModal({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
+  // Effective legacy mode for create payload / effects
+  const effectiveMode: ReportCreateMode | 'series' =
+    entryTab === 'upload' ? 'upload' : entryTab === 'series' ? 'series' : draftOrigin;
+
   useEffect(() => {
     if (!open) return;
-    const nextMode = preset?.mode || (preset?.sourceRunId ? 'history' : 'scratch');
-    setMode(nextMode);
+    const presetMode = preset?.mode;
+    if (presetMode === 'upload') {
+      setEntryTab('upload');
+      setDraftOrigin('scratch');
+    } else if (presetMode === 'series') {
+      setEntryTab('series');
+      setDraftOrigin('scratch');
+    } else {
+      setEntryTab('draft');
+      const nextOrigin: DraftOriginMode =
+        presetMode === 'research' || presetMode === 'template' || presetMode === 'history'
+          ? presetMode
+          : preset?.sourceRunId
+            ? 'history'
+            : preset?.smartTemplateId || preset?.templateContent
+              ? 'template'
+              : 'scratch';
+      setDraftOrigin(nextOrigin);
+    }
+
     setError('');
     setPeriod(todayPeriod());
     setPrompt('');
     setAudience('');
     setDeliveryNote('');
     setSectionsText('');
+    setSeriesName('');
+    setSeriesCadence('weekly');
     setMainFile(null);
     setWorkbookFile(null);
     setSelectedKeys([]);
@@ -161,18 +223,18 @@ export function ReportCreateModal({
       setTemplateKind(available.length ? 'project' : 'smart');
       setSelectedTemplateId('');
       setSelectedSmartTemplateId('');
-      const initialWorkflow =
-        preset?.workflowId ||
-        (nextMode === 'history' || nextMode === 'template' ? available[0]?.id || '' : '');
+      const wantsWorkflow =
+        presetMode === 'history' || presetMode === 'template' || Boolean(preset?.sourceRunId);
+      const initialWorkflow = preset?.workflowId || (wantsWorkflow ? available[0]?.id || '' : '');
       setWorkflowId(initialWorkflow);
       setSourceRunId(preset?.sourceRunId || '');
       setTitle('');
     }
   }, [open, preset, available]);
 
-  // Load smart & shared templates when entering template mode
+  // Load smart & shared templates when entering template origin
   useEffect(() => {
-    if (!open || mode !== 'template') return;
+    if (!open || effectiveMode !== 'template') return;
     const controller = new AbortController();
     setTemplatesLoading(true);
     setTemplatesError('');
@@ -216,11 +278,11 @@ export function ReportCreateModal({
         if (!controller.signal.aborted) setTemplatesLoading(false);
       });
     return () => controller.abort();
-  }, [open, mode, base, api]);
+  }, [open, effectiveMode, base, api]);
 
-  // Load 6-source cross-module research materials when entering research mode
+  // Load cross-module research materials when entering research origin
   useEffect(() => {
-    if (!open || mode !== 'research') return;
+    if (!open || effectiveMode !== 'research') return;
     const controller = new AbortController();
     setResearchLoading(true);
     setResearchError('');
@@ -242,7 +304,7 @@ export function ReportCreateModal({
         if (!controller.signal.aborted) setResearchLoading(false);
       });
     return () => controller.abort();
-  }, [open, mode, api]);
+  }, [open, effectiveMode, api]);
 
   const reusableRuns = useMemo(
     () => runs.filter((r) => (!workflowId || r.workflow === workflowId) && canReuseRun(r)),
@@ -250,18 +312,18 @@ export function ReportCreateModal({
   );
 
   useEffect(() => {
-    if (mode !== 'history') return;
+    if (effectiveMode !== 'history') return;
     if (!workflowId && available.length) {
       setWorkflowId(available[0].id);
     }
-  }, [mode, workflowId, available]);
+  }, [effectiveMode, workflowId, available]);
 
   useEffect(() => {
-    if (mode !== 'history') return;
+    if (effectiveMode !== 'history') return;
     if (sourceRunId && reusableRuns.some((r) => r.id === sourceRunId)) return;
     if (reusableRuns.length) setSourceRunId(reusableRuns[0].id);
     else setSourceRunId('');
-  }, [mode, reusableRuns, sourceRunId]);
+  }, [effectiveMode, reusableRuns, sourceRunId]);
 
   const activeSharedTemplate = useMemo(() => {
     if (presetTemplate && selectedTemplateId === presetTemplate.id) {
@@ -292,21 +354,24 @@ export function ReportCreateModal({
   }
 
   const canSubmit = useMemo(() => {
-    if (pending || !period.trim()) return false;
-    if (mode === 'scratch') return Boolean(title.trim() || workflowId);
-    if (mode === 'upload') return Boolean(mainFile);
-    if (mode === 'template') {
+    if (pending) return false;
+    if (effectiveMode === 'series') return Boolean(seriesName.trim());
+    if (!period.trim()) return false;
+    if (effectiveMode === 'scratch') return Boolean(title.trim() || workflowId);
+    if (effectiveMode === 'upload') return Boolean(mainFile);
+    if (effectiveMode === 'template') {
       if (templateKind === 'project') return Boolean(workflowId);
       if (templateKind === 'smart') return Boolean(activeSmartTemplate);
       return Boolean(activeSharedTemplate?.content);
     }
-    if (mode === 'research') return selectedKeys.length > 0;
-    if (mode === 'history') return Boolean(workflowId && sourceRunId);
+    if (effectiveMode === 'research') return selectedKeys.length > 0;
+    if (effectiveMode === 'history') return Boolean(workflowId && sourceRunId);
     return false;
   }, [
     pending,
+    effectiveMode,
+    seriesName,
     period,
-    mode,
     title,
     workflowId,
     mainFile,
@@ -322,8 +387,30 @@ export function ReportCreateModal({
     setPending(true);
     setError('');
     try {
+      if (effectiveMode === 'series') {
+        const cleanName = seriesName.trim();
+        if (onQuickCreateSeries) {
+          await onQuickCreateSeries(cleanName, seriesCadence);
+        } else {
+          const id = slugifyId(cleanName) || `report-${Date.now().toString(36)}`;
+          await reportRequest(`${api}/report-workflows/quick-create`, {
+            method: 'POST',
+            body: JSON.stringify({
+              workflow_id: id,
+              name: cleanName,
+              delivery_formats: ['docx', 'md'],
+              schedule: buildScheduleForCadence(seriesCadence),
+              publish: true,
+            }),
+          });
+          notifyToast(`已创建定期系列「${cleanName}」`, { tone: 'success' });
+        }
+        onClose();
+        return;
+      }
+
       let created: Period;
-      if (mode === 'upload') {
+      if (effectiveMode === 'upload') {
         const form = new FormData();
         form.set('file', mainFile!);
         form.set('period', period.trim());
@@ -342,7 +429,7 @@ export function ReportCreateModal({
             { tone: 'success' },
           );
         }
-      } else if (mode === 'template' && templateKind === 'smart' && activeSmartTemplate) {
+      } else if (effectiveMode === 'template' && templateKind === 'smart' && activeSmartTemplate) {
         created = await reportRequest<Period>(
           `${api}/report-templates/${encodeURIComponent(activeSmartTemplate.id)}/apply`,
           {
@@ -364,7 +451,7 @@ export function ReportCreateModal({
           .filter(Boolean)
           .slice(0, 32);
         const payload: Record<string, unknown> = {
-          mode,
+          mode: effectiveMode,
           period: period.trim(),
           workflow_id: workflowId || null,
           title: title.trim(),
@@ -373,13 +460,13 @@ export function ReportCreateModal({
           delivery_note: deliveryNote.trim(),
           sections,
         };
-        if (mode === 'history') {
+        if (effectiveMode === 'history') {
           payload.source = sourceRunId;
-        } else if (mode === 'template' && templateKind === 'shared' && activeSharedTemplate) {
+        } else if (effectiveMode === 'template' && templateKind === 'shared' && activeSharedTemplate) {
           payload.template_id = activeSharedTemplate.id;
           payload.template_title = activeSharedTemplate.title;
           payload.template_content = activeSharedTemplate.content;
-        } else if (mode === 'research') {
+        } else if (effectiveMode === 'research') {
           payload.research_sources = selectedKeys.map((key) => {
             const idx = key.indexOf(':');
             return { kind: key.slice(0, idx), id: key.slice(idx + 1) };
@@ -408,7 +495,7 @@ export function ReportCreateModal({
       }}
       footer={
         <>
-          <Button disabled={pending} onClick={onClose}>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>
             取消
           </Button>
           <Button variant="primary" disabled={!canSubmit} pending={pending} onClick={handleSubmit}>
@@ -421,125 +508,233 @@ export function ReportCreateModal({
         <Tabs
           label="创建方式"
           gliding
-          value={mode}
+          value={entryTab}
           onChange={(next) => {
-            setMode(next as ReportCreateMode);
+            setEntryTab(next as ReportCreateEntryTab);
             setError('');
             setShowAdvanced(false);
           }}
-          items={MODE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+          items={ENTRY_TAB_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
         />
 
         {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 
-        {mode === 'scratch' && (
-          <div className="rwb-stack-sm">
-            <div className="rwb-report-form-grid">
-              <Field label="报告标题" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    placeholder="如 2026Q4 半导体产业链专题"
-                    maxLength={160}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                )}
-              </Field>
-              <Field label="报告期" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    value={period}
-                    maxLength={80}
-                    onChange={(e) => setPeriod(e.target.value)}
-                  />
-                )}
-              </Field>
-            </div>
+        {entryTab === 'draft' && (
+          <div className="rwb-stack-sm" data-report-create-draft="">
+            <SegmentedControl
+              label="引用素材起点（可选）"
+              hideLegend
+              size="sm"
+              value={draftOrigin}
+              options={DRAFT_ORIGIN_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+              onChange={(next) => {
+                setDraftOrigin(next as DraftOriginMode);
+                setError('');
+                setShowAdvanced(false);
+              }}
+            />
 
-            <Field label="写作要求">
-              {(attrs) => (
-                <textarea
-                  {...attrs}
-                  className="rwb-re-well-area"
-                  rows={3}
-                  maxLength={4000}
-                  placeholder="核心问题、重点维度或结论方向（可选）"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-              )}
-            </Field>
-
-            <div className="rwb-re-adv-section">
-              <button
-                type="button"
-                className="rwb-re-adv-toggle"
-                aria-expanded={showAdvanced}
-                onClick={() => setShowAdvanced((v) => !v)}
-              >
-                <span>高级选项</span>
-                <ShellIcon name={showAdvanced ? 'chevronUp' : 'chevronDown'} />
-              </button>
-
-              {showAdvanced && (
-                <div className="rwb-stack-sm rwb-re-details-body">
-                  <div className="rwb-report-form-grid">
-                    <Field label="归属项目">
-                      {() => (
-                        <TightSelect
-                          name="create_workflow"
-                          label="归属项目"
-                          value={workflowId}
-                          options={projectSelectOptions}
-                          onChange={setWorkflowId}
-                        />
-                      )}
-                    </Field>
-                    <Field label="目标读者">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          placeholder="如 投委会 / 机构客户"
-                          maxLength={120}
-                          value={audience}
-                          onChange={(e) => setAudience(e.target.value)}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                  <Field label="初始大纲（每行一节）">
-                    {(attrs) => (
-                      <textarea
-                        {...attrs}
-                        className="rwb-re-well-area"
-                        rows={2}
-                        placeholder={'核心结论\n行业复盘\n驱动拆解\n风险提示'}
-                        value={sectionsText}
-                        onChange={(e) => setSectionsText(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="交付要求">
+            {draftOrigin === 'scratch' && (
+              <div className="rwb-stack-sm">
+                <div className="rwb-report-form-grid">
+                  <Field label="报告标题" required>
                     {(attrs) => (
                       <input
                         {...attrs}
-                        placeholder="如 控制 3 页以内，保留核心指标口径"
-                        maxLength={1000}
-                        value={deliveryNote}
-                        onChange={(e) => setDeliveryNote(e.target.value)}
+                        placeholder="如 2026Q4 半导体产业链专题"
+                        maxLength={160}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label="报告期" required>
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        value={period}
+                        maxLength={80}
+                        onChange={(e) => setPeriod(e.target.value)}
                       />
                     )}
                   </Field>
                 </div>
-              )}
-            </div>
+
+                <Field label="写作要求">
+                  {(attrs) => (
+                    <textarea
+                      {...attrs}
+                      className="rwb-re-well-area"
+                      rows={3}
+                      maxLength={4000}
+                      placeholder="核心问题、重点维度或结论方向（可选）"
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                    />
+                  )}
+                </Field>
+
+                <div className="rwb-re-adv-section">
+                  <button
+                    type="button"
+                    className="rwb-re-adv-toggle"
+                    aria-expanded={showAdvanced}
+                    onClick={() => setShowAdvanced((v) => !v)}
+                  >
+                    <span>高级选项</span>
+                    <ShellIcon name={showAdvanced ? 'chevronUp' : 'chevronDown'} />
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="rwb-stack-sm rwb-re-details-body">
+                      <div className="rwb-report-form-grid">
+                        <Field label="归属项目">
+                          {() => (
+                            <TightSelect
+                              name="create_workflow"
+                              label="归属项目"
+                              value={workflowId}
+                              options={projectSelectOptions}
+                              onChange={setWorkflowId}
+                            />
+                          )}
+                        </Field>
+                        <Field label="目标读者">
+                          {(attrs) => (
+                            <input
+                              {...attrs}
+                              placeholder="如 投委会 / 机构客户"
+                              maxLength={120}
+                              value={audience}
+                              onChange={(e) => setAudience(e.target.value)}
+                            />
+                          )}
+                        </Field>
+                      </div>
+                      <Field label="初始大纲（每行一节）">
+                        {(attrs) => (
+                          <textarea
+                            {...attrs}
+                            className="rwb-re-well-area"
+                            rows={2}
+                            placeholder={'核心结论\n行业复盘\n驱动拆解\n风险提示'}
+                            value={sectionsText}
+                            onChange={(e) => setSectionsText(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field label="交付要求">
+                        {(attrs) => (
+                          <input
+                            {...attrs}
+                            placeholder="如 控制 3 页以内，保留核心指标口径"
+                            maxLength={1000}
+                            value={deliveryNote}
+                            onChange={(e) => setDeliveryNote(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {draftOrigin === 'research' && (
+              <ResearchSourcePicker
+                items={researchItems}
+                counts={researchCounts}
+                loading={researchLoading}
+                error={researchError}
+                kindFilter={sourceKindFilter}
+                query={sourceQuery}
+                selectedKeys={selectedKeys}
+                title={title}
+                period={period}
+                prompt={prompt}
+                onKindFilterChange={setSourceKindFilter}
+                onQueryChange={setSourceQuery}
+                onToggleSource={toggleSource}
+                onClearSelected={() => setSelectedKeys([])}
+                onTitleChange={setTitle}
+                onPeriodChange={setPeriod}
+                onPromptChange={setPrompt}
+              />
+            )}
+
+            {draftOrigin === 'template' && (
+              <div className="rwb-stack-sm">
+                <SegmentedControl
+                  label="模板来源"
+                  hideLegend
+                  size="sm"
+                  value={templateKind}
+                  options={[
+                    { value: 'project', label: `项目 (${available.length})` },
+                    { value: 'smart', label: `智能 (${smartTemplates.length})` },
+                    { value: 'shared', label: `团队 (${sharedTemplates.length})` },
+                  ]}
+                  onChange={(next) => setTemplateKind(next as TemplateSourceKind)}
+                />
+                <TemplateSourcePicker
+                  templateKind={templateKind}
+                  availableProjects={available}
+                  smartTemplates={smartTemplates}
+                  sharedTemplates={sharedTemplates}
+                  presetTemplate={presetTemplate}
+                  templatesLoading={templatesLoading}
+                  templatesError={templatesError}
+                  workflowId={workflowId}
+                  selectedSmartTemplateId={selectedSmartTemplateId}
+                  selectedTemplateId={selectedTemplateId}
+                  title={title}
+                  period={period}
+                  audience={audience}
+                  prompt={prompt}
+                  onWorkflowIdChange={setWorkflowId}
+                  onSelectSmartTemplate={(val) => {
+                    setSelectedSmartTemplateId(val);
+                    const picked = smartTemplates.find((t) => t.id === val);
+                    if (picked && !title.trim()) setTitle(picked.name);
+                  }}
+                  onSelectSharedTemplate={(val) => {
+                    setSelectedTemplateId(val);
+                    const picked = sharedTemplates.find((t) => t.id === val);
+                    if (picked && !title.trim()) setTitle(picked.title);
+                  }}
+                  onTitleChange={setTitle}
+                  onPeriodChange={setPeriod}
+                  onAudienceChange={setAudience}
+                  onPromptChange={setPrompt}
+                />
+              </div>
+            )}
+
+            {draftOrigin === 'history' && (
+              <HistoryPeriodPicker
+                availableProjects={available}
+                reusableRuns={reusableRuns}
+                workflowId={workflowId}
+                sourceRunId={sourceRunId}
+                period={period}
+                prompt={prompt}
+                onWorkflowIdChange={(val) => {
+                  setWorkflowId(val);
+                  setSourceRunId('');
+                }}
+                onSourceRunIdChange={setSourceRunId}
+                onPeriodChange={setPeriod}
+                onPromptChange={setPrompt}
+              />
+            )}
           </div>
         )}
 
-        {mode === 'upload' && (
-          <div className="rwb-stack-sm">
+        {entryTab === 'upload' && (
+          <div className="rwb-stack-sm" data-report-create-upload="">
             <div className="rwb-report-upload-row">
               <input
                 ref={mainFileRef}
@@ -649,92 +844,36 @@ export function ReportCreateModal({
           </div>
         )}
 
-        {mode === 'template' && (
-          <div className="rwb-stack-sm">
-            <SegmentedControl
-              label="模板来源"
-              hideLegend
-              size="sm"
-              value={templateKind}
-              options={[
-                { value: 'project', label: `项目 (${available.length})` },
-                { value: 'smart', label: `智能 (${smartTemplates.length})` },
-                { value: 'shared', label: `团队 (${sharedTemplates.length})` },
-              ]}
-              onChange={(next) => setTemplateKind(next as TemplateSourceKind)}
-            />
-            <TemplateSourcePicker
-              templateKind={templateKind}
-              availableProjects={available}
-              smartTemplates={smartTemplates}
-              sharedTemplates={sharedTemplates}
-              presetTemplate={presetTemplate}
-              templatesLoading={templatesLoading}
-              templatesError={templatesError}
-              workflowId={workflowId}
-              selectedSmartTemplateId={selectedSmartTemplateId}
-              selectedTemplateId={selectedTemplateId}
-              title={title}
-              period={period}
-              audience={audience}
-              prompt={prompt}
-              onWorkflowIdChange={setWorkflowId}
-              onSelectSmartTemplate={(val) => {
-                setSelectedSmartTemplateId(val);
-                const picked = smartTemplates.find((t) => t.id === val);
-                if (picked && !title.trim()) setTitle(picked.name);
-              }}
-              onSelectSharedTemplate={(val) => {
-                setSelectedTemplateId(val);
-                const picked = sharedTemplates.find((t) => t.id === val);
-                if (picked && !title.trim()) setTitle(picked.title);
-              }}
-              onTitleChange={setTitle}
-              onPeriodChange={setPeriod}
-              onAudienceChange={setAudience}
-              onPromptChange={setPrompt}
-            />
+        {entryTab === 'series' && (
+          <div className="rwb-stack-sm" data-report-create-series="">
+            <div className="rwb-report-form-grid">
+              <Field label="系列名称" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    placeholder="如 华安 ETF 周报 / 半导体月度跟踪"
+                    maxLength={160}
+                    value={seriesName}
+                    onChange={(e) => setSeriesName(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="周期" required>
+                {() => (
+                  <TightSelect
+                    name="series_cadence"
+                    label="周期"
+                    value={seriesCadence}
+                    options={SERIES_CADENCE_OPTIONS}
+                    onChange={(val) => setSeriesCadence(val as SeriesCadence)}
+                  />
+                )}
+              </Field>
+            </div>
+            <p className="rwb-muted-sm">
+              创建后自动建立定期报告系列，可在文档工作室顶栏直接派发新期或配置流程与治理策略。
+            </p>
           </div>
-        )}
-
-        {mode === 'research' && (
-          <ResearchSourcePicker
-            items={researchItems}
-            counts={researchCounts}
-            loading={researchLoading}
-            error={researchError}
-            kindFilter={sourceKindFilter}
-            query={sourceQuery}
-            selectedKeys={selectedKeys}
-            title={title}
-            period={period}
-            prompt={prompt}
-            onKindFilterChange={setSourceKindFilter}
-            onQueryChange={setSourceQuery}
-            onToggleSource={toggleSource}
-            onClearSelected={() => setSelectedKeys([])}
-            onTitleChange={setTitle}
-            onPeriodChange={setPeriod}
-            onPromptChange={setPrompt}
-          />
-        )}
-
-        {mode === 'history' && (
-          <HistoryPeriodPicker
-            availableProjects={available}
-            reusableRuns={reusableRuns}
-            workflowId={workflowId}
-            sourceRunId={sourceRunId}
-            period={period}
-            prompt={prompt}
-            onWorkflowIdChange={(val) => {
-              setWorkflowId(val);
-              setSourceRunId('');
-            }}
-            onSourceRunIdChange={setSourceRunId}
-            onPeriodChange={setPeriod}
-            onPromptChange={setPrompt}
-          />
         )}
       </div>
     </GlassModal>

@@ -251,6 +251,7 @@ export function ReportHandoffInboxModal({
 
   const [saving, setSaving] = useState<'primary' | 'save_as_new' | null>(null);
   const [saveError, setSaveError] = useState('');
+  const [hasExistingDraft, setHasExistingDraft] = useState(false);
 
   // Stable request_id per incoming payload so network retries stay idempotent.
   const requestIdRef = useRef<{ identity: string; requestId: string }>({
@@ -261,6 +262,7 @@ export function ReportHandoffInboxModal({
   useEffect(() => {
     if (!open) return;
     setSaveError('');
+    setHasExistingDraft(false);
     setActiveTab(effectivePayload ? 'preview' : 'recent');
   }, [open, effectivePayload]);
 
@@ -349,6 +351,7 @@ export function ReportHandoffInboxModal({
       const saved = await createReportHandoffDraft(api, payloadToSave, {
         idempotencyKey: requestId,
       });
+      if (saved.idempotent_replay) setHasExistingDraft(true);
       notifyToast(
         saved.idempotent_replay
           ? '已找回同一请求对应的报告草稿（未重复建稿）'
@@ -367,7 +370,6 @@ export function ReportHandoffInboxModal({
       });
     } catch (err) {
       if (isRouteNotMountedError(err)) {
-        // Clean 404 fallback when server R29 handoff routes are not yet mounted on current master
         const fallbackTitle = preview?.title || effectivePayload.title || '交接研报草稿';
         const fallbackPeriod =
           preview?.period || effectivePayload.period || new Date().toLocaleDateString('sv-SE');
@@ -387,7 +389,7 @@ export function ReportHandoffInboxModal({
               template_content: fallbackMarkdown,
             }),
           });
-          notifyToast('已通过草稿建稿通道保存为可编辑报告草稿（未定稿、未外发）', {
+          notifyToast('已保存为可编辑报告草稿（未定稿、未外发）', {
             tone: 'success',
           });
           onDismissIncoming?.();
@@ -412,6 +414,9 @@ export function ReportHandoffInboxModal({
           return;
         }
       }
+      if ((err as { status?: number })?.status === 409) {
+        setHasExistingDraft(true);
+      }
       setSaveError((err as Error).message || '保存报告草稿失败，请重试（重试将沿用同一幂等键）');
     } finally {
       setSaving(null);
@@ -424,6 +429,7 @@ export function ReportHandoffInboxModal({
   const frozenPool = preview?.provenance.frozen_pool_snapshot || null;
   const gaps = preview?.gaps || [];
   const hasBlockingGap = gaps.some((g) => g.severity === 'blocking');
+  const showSaveAsNew = hasExistingDraft || Boolean(saveError);
 
   return (
     <GlassModal
@@ -436,18 +442,21 @@ export function ReportHandoffInboxModal({
       footer={
         activeTab === 'preview' && effectivePayload ? (
           <>
-            <Button disabled={Boolean(saving)} onClick={onClose}>
+            <Button variant="ghost" disabled={Boolean(saving)} onClick={onClose}>
               取消
             </Button>
-            <Button
-              variant="secondary"
-              disabled={Boolean(saving) || previewLoading || !preview}
-              pending={saving === 'save_as_new'}
-              data-handoff-save-as-new=""
-              onClick={() => handleSaveDraft(true)}
-            >
-              另存为新草稿
-            </Button>
+            {showSaveAsNew ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={Boolean(saving) || previewLoading || !preview}
+                pending={saving === 'save_as_new'}
+                data-handoff-save-as-new=""
+                onClick={() => handleSaveDraft(true)}
+              >
+                另存为新草稿
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               disabled={Boolean(saving) || previewLoading || !preview}
@@ -455,22 +464,24 @@ export function ReportHandoffInboxModal({
               data-handoff-save-draft=""
               onClick={() => handleSaveDraft(false)}
             >
-              正式保存为报告草稿
+              保存为报告草稿
             </Button>
           </>
         ) : (
-          <Button onClick={onClose}>关闭</Button>
+          <Button variant="ghost" onClick={onClose}>
+            关闭
+          </Button>
         )
       }
     >
-      <div className="rwb-stack-md" data-report-handoff-inbox-modal="">
+      <div className="rwb-handoff-modal rwb-handoff-body" data-report-handoff-inbox-modal="">
         <Tabs
           label="交接视图"
           gliding
           value={activeTab}
           onChange={(next) => setActiveTab(next as 'preview' | 'recent')}
           items={[
-            ...(effectivePayload ? [{ value: 'preview', label: '交接预览与落稿' }] : []),
+            ...(effectivePayload ? [{ value: 'preview', label: '交接预览' }] : []),
             { value: 'recent', label: '近期交接草稿' },
           ]}
         />
@@ -481,157 +492,163 @@ export function ReportHandoffInboxModal({
             {previewError && <StatusBanner tone="danger">{previewError}</StatusBanner>}
 
             {previewLoading && !preview ? (
-              <StateView variant="loading" layout="detail" title="正在校验来源权限并生成交接预览" />
+              <StateView variant="loading" layout="detail" title="正在校验来源并生成交接预览" />
             ) : preview ? (
               <>
-                {preview.fallback_local ? (
-                  <StatusBanner tone="info">
-                    服务端 R29 幂等交接接口尚未挂载，当前展示本地结构预览；点击保存将写入可编辑草稿。
-                  </StatusBanner>
-                ) : null}
-
-                <div className="rwb-list-row rwb-report-hairline-row">
-                  <div className="rwb-stack-xs">
-                    <strong>{preview.title}</strong>
-                    <span className="rwb-muted-sm">
-                      报告期 {preview.period}
+                <div className="rwb-handoff-head">
+                  <div className="rwb-handoff-head-copy">
+                    <h3 className="rwb-handoff-title" data-tooltip={preview.title}>
+                      {preview.title}
+                    </h3>
+                    <span className="rwb-handoff-meta">
+                      {preview.period}
                       {preview.provenance.data_as_of
-                        ? ` · 数据截止 ${preview.provenance.data_as_of}`
+                        ? ` · 截至 ${preview.provenance.data_as_of}`
                         : ''}
                       {preview.provenance.universe_version
                         ? ` · 观察池 ${preview.provenance.universe_version}`
                         : ''}
+                      {preview.fallback_local ? ' · 本地预览' : ''}
                     </span>
                   </div>
-                  <div className="rwb-row-gap-sm">
+                  <div className="rwb-handoff-tags">
                     <Badge size="sm" tone="neutral">
                       {SOURCE_KIND_LABELS[preview.provenance.source_kind] ||
                         preview.provenance.source_kind}
                     </Badge>
                     <Badge size="sm" tone="info">
-                      预览态 · 未落库
+                      未落库
                     </Badge>
                   </div>
                 </div>
 
                 {gaps.length > 0 ? (
-                  <div className="rwb-stack-xs" data-handoff-gaps="">
+                  <div className="rwb-handoff-section" data-handoff-gaps="">
                     <StatusBanner tone={hasBlockingGap ? 'danger' : 'warning'}>
-                      发现 {gaps.length} 项显式缺口，保存为草稿后不会自动定稿或外发，请逐项核验补齐。
+                      发现 {gaps.length} 项缺口，保存草稿后不会自动定稿或外发，请逐项核验。
                     </StatusBanner>
-                    <div className="rwb-stack-xs">
-                      {gaps.map((gap, idx) => (
-                        <div
-                          key={`${gap.code}-${idx}`}
-                          className="rwb-list-row rwb-report-hairline-row"
-                        >
-                          <div className="rwb-stack-xs">
-                            <span className="rwb-muted-sm">{gap.detail || gap.message || gap.code}</span>
-                          </div>
+                    {gaps.map((gap, idx) => {
+                      const detailText = gap.detail || gap.message || gap.code;
+                      return (
+                        <div key={`${gap.code}-${idx}`} className="rwb-handoff-row">
+                          <span className="rwb-handoff-row-text" data-tooltip={detailText}>
+                            {detailText}
+                          </span>
                           <Badge size="sm" tone={gapTone(gap.severity)}>
                             {gapSeverityLabel(gap.severity)}
                           </Badge>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <StatusBanner tone="info">
-                    未检测到显式缺口。保存为可编辑草稿后不会自动审批、定稿或触发外部推送。
-                  </StatusBanner>
+                  <p className="rwb-handoff-meta">
+                    未检测到显式缺口。保存为可编辑草稿后不会自动审批、定稿或外发。
+                  </p>
                 )}
 
                 {(frozenPool ||
                   knowledgeOriginals.length > 0 ||
                   datahubCaptures.length > 0 ||
                   otherEvidence.length > 0) && (
-                  <div className="rwb-stack-xs" data-handoff-evidence-pool="">
-                    <div className="rwb-list-row">
-                      <strong>冻结证据池与来源快照</strong>
-                      <span className="rwb-muted-sm rwb-mono-num">
+                  <div className="rwb-handoff-section" data-handoff-evidence-pool="">
+                    <div className="rwb-handoff-sec-head">
+                      <strong>冻结证据池与来源</strong>
+                      <span className="rwb-mono-num">
                         知识原件 {knowledgeOriginals.length} · 抓取快照 {datahubCaptures.length}
                         {otherEvidence.length > 0 ? ` · 其他 ${otherEvidence.length}` : ''}
                       </span>
                     </div>
 
                     {frozenPool ? (
-                      <div className="rwb-list-row rwb-report-hairline-row">
-                        <span className="rwb-muted-sm">
-                          冻结观察池 {frozenPool.pool_id} · 快照 {frozenPool.snapshot_id} · 截至{' '}
+                      <div className="rwb-handoff-row">
+                        <span
+                          className="rwb-handoff-row-text rwb-handoff-row-sub"
+                          data-tooltip={`${frozenPool.pool_id} · ${frozenPool.snapshot_id} · 截至 ${frozenPool.as_of}`}
+                        >
+                          观察池 {frozenPool.pool_id} · {frozenPool.snapshot_id} · 截至{' '}
                           {frozenPool.as_of}
                         </span>
                         <Badge size="sm" tone="neutral">
-                          {frozenPool.members.length} 个成员
+                          {frozenPool.members.length} 成员
                         </Badge>
                       </div>
                     ) : null}
 
-                    {knowledgeOriginals.map((item) => (
-                      <div
-                        key={`kb-${item.evidence_id}`}
-                        className="rwb-list-row rwb-report-hairline-row"
-                        data-evidence-origin="knowledge_original"
-                      >
-                        <span
-                          className="rwb-ellipsis"
-                          data-tooltip={item.source_ref || item.label || item.evidence_id}
+                    {knowledgeOriginals.map((item) => {
+                      const label = item.label || item.evidence_id;
+                      const full = item.source_ref ? `${label} · ${item.source_ref}` : label;
+                      return (
+                        <div
+                          key={`kb-${item.evidence_id}`}
+                          className="rwb-handoff-row"
+                          data-evidence-origin="knowledge_original"
                         >
-                          {item.label || item.evidence_id}
-                          {item.source_ref ? ` · ${item.source_ref}` : ''}
-                        </span>
-                        <Badge size="sm" tone="success">
-                          知识库原件
-                        </Badge>
-                      </div>
-                    ))}
+                          <span className="rwb-handoff-row-text" data-tooltip={full}>
+                            {label}
+                            {item.source_ref ? (
+                              <span className="rwb-handoff-row-sub"> · {item.source_ref}</span>
+                            ) : null}
+                          </span>
+                          <Badge size="sm" tone="success">
+                            知识库原件
+                          </Badge>
+                        </div>
+                      );
+                    })}
 
-                    {datahubCaptures.map((item) => (
-                      <div
-                        key={`dh-${item.evidence_id}`}
-                        className="rwb-list-row rwb-report-hairline-row"
-                        data-evidence-origin="datahub_capture"
-                      >
-                        <span
-                          className="rwb-ellipsis"
-                          data-tooltip={item.capture_ref || item.source_ref || item.evidence_id}
+                    {datahubCaptures.map((item) => {
+                      const label = item.label || item.evidence_id;
+                      const full = item.capture_ref ? `${label} · ${item.capture_ref}` : label;
+                      return (
+                        <div
+                          key={`dh-${item.evidence_id}`}
+                          className="rwb-handoff-row"
+                          data-evidence-origin="datahub_capture"
                         >
-                          {item.label || item.evidence_id}
-                          {item.capture_ref ? ` · ${item.capture_ref}` : ''}
-                        </span>
-                        <Badge size="sm" tone="warning">
-                          DataHub capture_ref
-                        </Badge>
-                      </div>
-                    ))}
+                          <span className="rwb-handoff-row-text" data-tooltip={full}>
+                            {label}
+                            {item.capture_ref ? (
+                              <span className="rwb-handoff-row-sub"> · {item.capture_ref}</span>
+                            ) : null}
+                          </span>
+                          <Badge size="sm" tone="warning">
+                            DataHub capture_ref
+                          </Badge>
+                        </div>
+                      );
+                    })}
 
-                    {otherEvidence.map((item) => (
-                      <div
-                        key={`other-${item.evidence_id}`}
-                        className="rwb-list-row rwb-report-hairline-row"
-                      >
-                        <span
-                          className="rwb-ellipsis"
-                          data-tooltip={item.source_ref || item.label || item.evidence_id}
-                        >
-                          {item.label || item.evidence_id}
-                        </span>
-                        <Badge size="sm" tone="neutral">
-                          {item.origin_kind}
-                        </Badge>
-                      </div>
-                    ))}
+                    {otherEvidence.map((item) => {
+                      const label = item.label || item.evidence_id;
+                      return (
+                        <div key={`other-${item.evidence_id}`} className="rwb-handoff-row">
+                          <span
+                            className="rwb-handoff-row-text"
+                            data-tooltip={item.source_ref || label}
+                          >
+                            {label}
+                          </span>
+                          <Badge size="sm" tone="neutral">
+                            {item.origin_kind}
+                          </Badge>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
-                <div className="rwb-stack-xs">
-                  <div className="rwb-list-row">
-                    <strong>拟生成章节与正文预览</strong>
-                    <span className="rwb-muted-sm rwb-mono-num">{preview.sections.length} 节</span>
-                  </div>
-                  <div className="rwb-report-source-list">
+                <details
+                  className="rwb-handoff-preview-details rwb-handoff-preview-disclosure"
+                  data-handoff-markdown-preview=""
+                >
+                  <summary className="rwb-handoff-preview-summary">
+                    <span>展开正文预览（{preview.sections.length} 节）</span>
+                  </summary>
+                  <div className="rwb-handoff-preview-body">
                     <SafeMarkdown markdown={preview.markdown_preview} />
                   </div>
-                </div>
+                </details>
               </>
             ) : null}
           </div>
@@ -649,7 +666,7 @@ export function ReportHandoffInboxModal({
                 从 Logic OS、策略工作台、FinGPT 或情报模块发起「生成报告草稿」后，会在此统一预览与落稿。
               </StateView>
             ) : (
-              <div className="rwb-report-source-list">
+              <div className="rwb-handoff-section">
                 {recentDrafts.map((item) => {
                   const sourceKind = item.source_handoff?.source_kind || '';
                   const href = sanitizeHref(
@@ -657,22 +674,21 @@ export function ReportHandoffInboxModal({
                       `#/reports/${encodeURIComponent(item.workflow_id)}?run=${encodeURIComponent(item.run_id)}&tab=production&view=edit`,
                   );
                   return (
-                    <div
-                      key={item.run_id || item.draft_id}
-                      className="rwb-list-row rwb-report-hairline-row"
-                    >
-                      <div className="rwb-stack-xs">
-                        <strong className="rwb-ellipsis" data-tooltip={item.title}>
-                          {item.title || item.draft_id}
-                        </strong>
-                        <span className="rwb-muted-sm">
-                          {item.period || '未设报告期'}
+                    <div key={item.run_id || item.draft_id} className="rwb-handoff-row">
+                      <span
+                        className="rwb-handoff-row-text"
+                        data-tooltip={item.title || item.draft_id}
+                      >
+                        {item.title || item.draft_id}
+                        <span className="rwb-handoff-row-sub">
+                          {' '}
+                          · {item.period || '未设报告期'}
                           {sourceKind
                             ? ` · ${SOURCE_KIND_LABELS[sourceKind] || sourceKind}`
                             : ''}
                         </span>
-                      </div>
-                      <div className="rwb-row-gap-sm">
+                      </span>
+                      <span className="rwb-handoff-tags">
                         {item.has_gaps ? (
                           <Badge size="sm" tone="warning">
                             缺口 {item.gaps?.length || 0}
@@ -691,7 +707,7 @@ export function ReportHandoffInboxModal({
                             <ShellIcon name="chevronRight" />
                           </a>
                         ) : null}
-                      </div>
+                      </span>
                     </div>
                   );
                 })}
