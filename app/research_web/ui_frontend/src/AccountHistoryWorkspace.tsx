@@ -146,7 +146,7 @@ function HistorySection({ props }: { props: AccountHistoryWorkspaceProps }) {
           }}
         >
           <option value="all">全部模式</option>
-          <option value="fingpt">FinGPT</option>
+          {view === 'deleted' && <option value="fingpt">FinGPT</option>}
           <option value="claw">Claw</option>
         </Select>
       </div>

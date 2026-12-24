@@ -1,6 +1,7 @@
 # Automation 研究完成后的投递恢复
 
 <!-- architecture-review {"group":"automations","structure":"unchanged","reason":"沿用 AutomationService、账号 Store 和逐目标回执，复核实际发送前授权、尝试回执及恢复时的渠道版本。","diagrams":[]} -->
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"仅将新增回归 tests/research_web/test_automation_handoff.py 纳入 scripts/select_ci_pytest_shard.py 四路全量基线并同步计数，不改变工作流拓扑或触发门。","diagrams":[]} -->
 
 Product-Progress: not-required — 仅修复现有调度恢复逻辑。
 

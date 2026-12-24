@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
+
 ## 按截止时点只读查询就绪状态
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
@@ -29,6 +31,20 @@ Host 调用 `datahub.readiness.query_readiness(actor=..., scope=..., source_id=.
 `connections` 列出 `connection_ref`、`status` 和 `available`。单连接使用 `default`，多账号用来源和配置项 ID 的摘要作关联标识，不返回账号名。知丘按实际命中账号归属。缺少可信匹配的池级结果只留在 `execution_evidence`（引用为空），不推断首个账号成功。状态区分 `unconfigured`、`unverified`、`success`、`empty`、`partial`、`failed`。来源级探测、目录和缓存均不能验证具体能力。改配使整个来源旧证据失效，探测幂等键也按配置隔离。授权复核失败或最长 300 秒过期后须重新取数。
 
 验证只表明该能力近期有成功样本，不保证全部数据集、市场、历史覆盖或时点真实性。历史日线多口径、北交所缺口及分段来源仍须分别核对。
+
+> **2026-12-24 情报模块 27 路实时媒体源、美债拍卖日程与知丘公众号契约修复**：在 `app/research_web/datahub/external_sources.json` 新增 3 源 4 路公开只读媒体源（`ext_gelonghui/live-flash`、`ext_gov_cn/latest-policy`、`ext_gov_cn/news`、`ext_hkex/news-releases`）并补齐 `ext_wallstreetcn/global-articles` 端点，使 `EXTERNAL_SOURCES` 增至 76、连接中心清单行增至 86（同步下线资讯中心 5 路噪音/熔断/403 源）；财经日历复用既有 `ext_treasury/upcoming`（2026-12-24 macOS 本机实测 HTTP 200，失败优雅降级）；修复 `opinions.py` 与 `research_insights.py` 无关键词读取知丘公众号/晨报时的参数契约，统一经 `query_external_dataset("zhiqiu_wechat", ...)` 执行。
+
+> **2026-12-22 资讯中心 25 路外部媒体源与专题看板 4 路外部接口全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）与 4 个专题看板公开数据源（`ext_gold_api`、`ext_noaa_enso`、`ext_sge`、`ext_naver_finance`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 与 `ext_eastmoney`（`global-quotes` / `global-kline`）补齐端点，使 `EXTERNAL_SOURCES` 由 57 增至 73、连接中心总清单行由 67 增至 83；所有外部来源均统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
+
+## FinGPT 工具与来源
+
+已授权的单用户开发实例从自身运行目录的 `fingpt-wiki.json` 读取面对面知识库配置。该文件仅本机当前用户可读写，包含空间编号和已确认的人物节点映射。查询通过已登录用户的飞书 CLI 只读执行，不写回云文档。飞书同步的研究集合和术语仍经原服务读取。实例配置、令牌、文档内容与临时快照不纳入源码。
+
+普通本机问答还可按业务问题补查空结果、未配置来源和缺失字段。个人 RWB 只调用授权的同名只读业务工具，禁用嵌套外部查询、任意 SQL 与写入工具。使用 Codex 的 rwb 连接地址和系统凭据库。远端返回的原始供应商与日期保存在独立会话快照。工具目录与实际取数分开验证。
+
+本机问答可在已知临时执行故障后经已有外部数据工具[补查 AlphaDesk](DATA_SOURCES.md#fingpt-本机临时故障补查)。补查参数由宿主根据已校验的主查询生成，在调用、缓存回执和连接器入口核对本轮授权。宏观概览仅发出一次，按观察期过滤。旧资料仅限同会话近期可重授权的同指标，不能补全未覆盖年份。
+
+普通研究与 DSH 工具共享 DataHub。新增的 `ext_alphadesk` 经 `query_external_dataset` 接收白名单数据集和具名参数，固定技能读取项目配方，额外策略从本机目录选择，原库独有数据由受限回环连接器提供。适配器不读取原始密钥，不接收自定义域名。`recorded_case` 仅保留用户可见材料，不保存原始隐藏过程。开发预览通过私网访问时无法发起本机研究库查询。非租户工作台的直接本机请求沿用独立的请求上下文，不把本机权限写入配置。通用工具文档不列出仅限本机的 AlphaDesk，传入运行时目录时按当前请求的权限展示该来源。实际来源按每份快照的供数方和时间确认。详见 [26 项来源对照](DATA_SOURCES.md)。
 
 `get_financial_news` 显式指定 `source="cnstock"` 时，通过 `search_news` 只读查询 Market Pulse 的 `/Volumes/WorkDisk/Data/market-pulse/db/market_pulse.sqlite3`。原来只查新闻或快讯的调用改用 `content_type="news"` 或 `content_type="flash"`。默认 `all` 在同一次查询中合并排序后截取，逐行返回 `content_type` 和原频道。数据库缺失时目录显示依赖不可用。默认选源不包含归档。查询只匹配标题和正文，快讯覆盖快讯、快讯·公司、盯盘。采集状态见 `provider_metadata`，停更时保留历史快照并提示风险。非主租户需由本人运行的 RWB 模式桥接端提供归档，客户端校验快照的来源及各行来源。独立版桥接端未接入该归档。
 
@@ -277,6 +293,10 @@ BaoStock 0.9.4支持公开沪深股票原始日线、股票目录和交易日历
 取消将子 DataHub `call_id` 联动取消，但同步SDK的真实 Future 结束前仍为 `cancelling/draining`，不释放来源容量、不发布迟到结果。Host关闭、会话取消/清理及恢复都覆盖历史任务；遗留无owner任务恢复为 `interrupted`，不自动重试。常驻空闲证明同时检查 Store 非终态任务和真实 CJPY Future，未知 witness 保持未知并阻止切换。API、持久化及UI合同分别见[接口](architecture/research-web/04-api.md#资产历史任务与图表偏好)、[文件](architecture/research-web/03-data-files.md#资产历史与图表偏好存储)与[工作台](research-web-ui.md#资产观察工作台)。
 
 ## 无会话财经日历
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"日历采集和解析时间及原文摘要沿用现有来源适配器和快照元数据保存，沿用原业务工具及权限边界，无新增路由、存储表或调度入口。","diagrams":[]} -->
+
+官方日程元数据分别记录 `captured_at`（本机拿到完整响应的时间）、`parsed_at`（解析完成时间）与 `raw_sha256`。中国日历按 `schedule_captures[source_id]` 分开记录，失败来源没有成功凭证。聚合 `as_of` 取成功来源中最晚的采集时刻，统一显示为 UTC。旧记录缺少 `captured_at` 时兼容 `observed_at`，无效或无时区的时间按来源失败处理。任一来源失败或总行数超限均返回 `pagination_complete=false`，部分成功或截断标为 `partial`，截断单列 `row_limit`。全部失败时保留 `failed`，`as_of` 为空。分页、截断或空结果不能证明目标期完整。日程解析成功只证明本地读过该版本，不能据此填写实际发布时间、事实验证时间、上游修订时间或触发数据就绪。
 
 全市场财经日历仅通过 RWB Host 读取固定 DataHub 来源。首批复用事件来源的 Fed FOMC、BLS CPI、
 BLS Employment Situation 下载限制和纯解析器，不读可人工编辑的事件列表、不创建研究会话或采集任务。
@@ -949,6 +969,14 @@ DataHub 业务目录已扩展至全 7 个 Wind 业务域共 52 个工具（20 �
 ## 统一 PIT 研究湖多资产优先直读（2026-12-19）
 
 `app/research_web/local_store/reader.py` 的 `LocalDataReader` 已扩展对 `/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3`（兼容 `RWB_PIT_LAKE_ROOT` 与 `RWB_RESEARCH_LAKE_ROOT`）的多资产只读直读：除 A 股/ETF/指数/交易日历/财报外，新增港股（`hk_stock`）、美股（`us_stock`）、国际商品（`XAUUSD`/`XAGUSD`/`BRENT`/`LMECU`/`WTI`/`COMEXGC`↔`GC.CMX`/`COMEXSI`/`COMEXHG`）、国内期货主连（`derivatives_data`）、可转债与债券（`bond_data`）以及场内 ETF 净值（`fund_data`），全部遵循既有 `_authorize_query` 与 `as_of` PIT 门禁；2026-12-20 补齐基于 `dim_assets.list_date` 与请求起止窗口的覆盖守卫（并对无独立 `trading_calendar` 的港美股避免将节假日误判为缺口），保障长区间 K 线直读命中且不截断。
+
+## 单日数值的独立上游核验
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"核验在 DataHub 内复用授权单期读取、原件摘要和既有回执历史，不增加数据获取路径、表或对外工具。","diagrams":[]} -->
+
+Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_period=..., resolve=..., authorize=...)` 检查两份已授权的日频数据。两个读取器均由服务端绑定。`authorize(actor, scope, dataset)` 必须核实两边当前账号、共享和来源许可，包含比较所需的原件访问权。`resolve(actor, scope, dataset, period, version)` 必须从受信血缘记录返回该版本的 `Origin`，包含归一化的最终上游、可跨源比较的修订标识、实际采集时间和原件。上游别名、转载关系或修订依据不明时必须拒绝解析。请求参数、供应商品牌和默认来源不能代替血缘。
+
+仅支持单份原件覆盖全组数值指标、同主体、相同数据集和目标日的精确比较。按两侧共同的当前截止时间读取，校验每项事实的原件摘要。缺证、同上游、相同原件、版本不同或复合行拒绝比较。`validate_daily(..., history=...)` 将比较结论登记到主数据版本的回执历史，独立一致时通过，冲突时写入拒绝并返回冲突指标。无法比较时不产生新结论，不撤销既有历史，调用方不得把本次失败当作通过。复验由 Host 发起，当前未接入生产血缘目录、调度或跨进程保存。
 
 ## 指定时点的企业与证券解析
 

@@ -5,7 +5,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from test_automation_service import _offline_delivery, automation_body
+from test_automation_schedule import _offline_delivery
+from test_automation_service import automation_body
 
 from app.research_web.automation.delivery import BeforeSendError, DeliveryDispatcher
 from app.research_web.automation.handoff import Confirmation, Grant, mark_handoff

@@ -25,6 +25,22 @@ const COMMON_SHORTCUTS: PageGuideShortcut[] = [
 ];
 
 export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
+  'fingpt-terminal': {
+    id: 'fingpt-terminal',
+    module: 'FinGPT',
+    title: '新建研究',
+    tagline: '通过 DataHub 查找证据，查看检索过程和引用原件。',
+    modules: [
+      { name: '快速问答', summary: '以两轮检索为上限，优先给出结论和来源。' },
+      { name: '研究模式', summary: '拆分问题，汇总研究笔记和写作计划，形成报告。' },
+      { name: 'Agent 模式', summary: '跟踪各子任务、证据和缺口，复核后撰写完整报告。' },
+    ],
+    steps: [
+      '输入问题，用技能选择原有分析方法，或在工具中指定要查询的数据。',
+      '点击正文引用可定位右栏证据。工作笔记按研究任务分组。',
+      '在新建研究的设置里可以选用 DSH。已创建的会话继续使用原有引擎。',
+    ],
+  },
   'market-dashboard': {
     id: 'market-dashboard',
     module: '市场',
@@ -174,36 +190,35 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
   'intel-discovery': {
     id: 'intel-discovery',
     module: '情报',
-    title: '实时资讯与机构观点',
-    tagline: '聚合 7×24 实时快讯与知丘投研公众号、路演纪要及卖方晨会研报，快速筛出高价值投研信号。',
+    title: '实时资讯',
+    tagline: '双态极简的买方实时信息入口：多源聚类实时快讯与 AI 资讯专栏。',
     modules: [
-      { name: '实时快讯流', summary: '按时间倒序汇总财联社等实时电报，支持关键词、来源、期限和「仅看自选关联」过滤。' },
-      { name: '机构观点聚合', summary: '整合投研公众号、路演纪要与卖方研报，按子类型胶囊筛选并自动匹配关联股票与主线。' },
-      { name: '正文与附件阅读抽屉', summary: '点击任意资讯或机构观点在右侧抽屉查看完整正文、纪要发言人及 PDF 附件信息。' },
+      { name: '实时快讯（轻量三栏）', summary: '多源直连聚类电报流，左栏 13 席研究所分类、中栏日分组时间流、右栏重点高热/今日要闻与持仓自选动态。' },
+      { name: 'AI 资讯', summary: '承接每日/周/月 AI 科技热点 Top 10 与分类动态，同骨架左栏按周期与分区筛选。' },
+      { name: '全文阅读抽屉与闭环', summary: '点击标题即开阅读抽屉，支持键盘 ↑/↓ 连续翻条、海外英文按需翻译正文、入逻辑库及预填 FinGPT 解读。' },
     ],
     steps: [
-      '切换「实时快讯 / 机构观点」页签，配合搜索框或子类型筛选聚焦目标行业与个股。',
-      '点击任意条目打开阅读抽屉，支持键盘 j / k 连续上下翻阅，提升扫读效率。',
-      '遇到高价值线索可直接点相关个股标签下钻行情，或一键转入 AI 深度追问。',
+      '在单行顶栏切换「实时快讯 / AI 资讯」，配合搜索历史或左侧分类栏快速聚焦重点与持仓自选。',
+      '点击任意标题打开阅读抽屉，用 ↑ / ↓ 连续扫读并查看多源合并报道或海外英文原文对照。',
+      '悬停条目可一键「入逻辑库」或「AI 解读」预填 FinGPT 提问框。',
     ],
     shortcuts: [
-      { keys: ['j', 'k'], label: '阅读抽屉内切换下一条 / 上一条' },
+      { keys: ['↑', '↓'], label: '阅读抽屉内切换上一条 / 下一条' },
       ...COMMON_SHORTCUTS,
     ],
   },
   'intel-hot': {
     id: 'intel-hot',
     module: '情报',
-    title: '热点洞察',
-    tagline: '基于持续事件流提炼当前市场核心主线、催化脉络与产业链映射，把握题材演进节奏。',
+    title: '旧版热点洞察（历史归档）',
+    tagline: '已退出情报主导航的旧版热点洞察页面（精华已拆入实时资讯、逻辑与策略模块），仅作历史归档回看。',
     modules: [
-      { name: '主线热度与简报卡片', summary: '按热度与新鲜度汇总当下最活跃的投资主题、催化摘要与影响方向。' },
-      { name: '产业链与关联标的', summary: '呈现每条热点的上下游环节、代表标的及最新市场表现联动。' },
-      { name: '热点时间线详情', summary: '点开单条热点查看完整事件演化路径与多源新闻佐证。' },
+      { name: '主线热度与简报卡片', summary: '按热度与新鲜度汇总历史投资主题、催化摘要与影响方向。' },
+      { name: '产业链与关联标的', summary: '保留旧版热点的上下游环节、代表标的及事件时间线查看。' },
     ],
     steps: [
-      '先通过顶部状态胶囊筛选主升/新增/高关注主线，锁定今日最核心催化。',
-      '点击热点卡片展开事件时间线和受益标的列表，直接跳转个股核验量价共振。',
+      '日常扫流请使用「情报 → 实时资讯」，跨天主线追踪请使用「逻辑 → 主线图谱」。',
+      '此页面可通过「设置 → 历史归档」随时回看旧版事件流与本地 Hot 引擎数据。',
     ],
   },
   'intel-search': {
@@ -219,6 +234,21 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
     steps: [
       '输入公司名称、代码或细分赛道关键词，并按文档类型过滤（研报 / 公告 / 纪要）。',
       '点开多份卖方报告对比核心盈利预测与逻辑分歧，提炼关键跟踪指标。',
+    ],
+  },
+  'intel-chain': {
+    id: 'intel-chain',
+    module: '情报',
+    title: '产业图谱',
+    tagline: '沿产业链查看公司所在环节，比较同环节公司。示例仅说明业务归属，不代表公司之间存在供货关系。',
+    modules: [
+      { name: '产业链与环节', summary: '切换产业链，按上游、中游或下游筛选公司。选择「全部环节」可恢复全链视图。' },
+      { name: '跨链搜索', summary: '输入公司名称或证券代码，查看所有示例产业链中的匹配结果。' },
+      { name: '公司归属与来源', summary: '选择公司后，切换所属环节查看同环节公司，点击「公司来源」核对公开资料。' },
+    ],
+    steps: [
+      '先核对示例的整理日期和覆盖范围，再选择产业链或搜索公司。',
+      '选中公司后，可复制当前页面链接保存位置，或点击「资产概览 F9」查看资产资料。港美股代码需与证券目录精确匹配才能跳转。',
     ],
   },
   'intel-timeline': {
@@ -485,6 +515,43 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       ...COMMON_SHORTCUTS,
     ],
   },
+  'simulation-methods': {
+    id: 'simulation-methods',
+    module: '策略',
+    title: '方法论',
+    tagline: '集中承载 60 套结构化投研方法论（宏观、行业、公司、债券、基金、事件、估值、组合），支持自定义沉淀并一键带入 FinGPT 发起研究。',
+    modules: [
+      {
+        name: '8 大分类检索',
+        summary: '按投研领域与关键词快速筛选，点击卡片即可全宽阅读核心逻辑、分析步骤、指标工具映射与常见误区。',
+      },
+      {
+        name: '一键带入 FinGPT',
+        summary: '点击详情底部「带入 FinGPT 研究」自动把方法论步骤与指标映射预填进 FinGPT 提问框，核对后再发送。',
+      },
+    ],
+    steps: [
+      '通过顶部分类或搜索框找到目标方法论，点击「查看方法论」阅读完整框架。',
+      '可点击「新建方法论」或「复制为自定义」在本机保存个人常用分析步骤。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
+  'topics': {
+    id: 'topics',
+    module: '专题',
+    title: '专题研究看板',
+    tagline: '集中承载 13 套交互式专题研究看板（大宗商品、行业产业、宏观流动性、策略配置），单左栏沉浸浏览。',
+    modules: [
+      {
+        name: '研究看板 · 13',
+        summary: '点击任意卡片即在站内同源展开交互页面，内嵌页侧栏自动收至顶部横向页签条。',
+      },
+    ],
+    steps: [
+      '点击任意研究看板卡片即可在站内同源展开完整交互页面，顶部可一键返回或新标签页打开。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
   'reports': {
     id: 'reports',
     module: '报告',
@@ -538,6 +605,28 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '点击右上角「派发本期给 Harness」生成锁定版本的生产单，或等待外部 Codex 定时自动认领。',
       '外部 Agent 回传或手动上传文件后，直接在页内预览核对数据与排版。',
       '满意点击「确认正式定稿」锁定文件摘要；需修改点击「退回并重派」附批注自动生成下一轮任务单。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
+  'delivery': {
+    id: 'delivery',
+    module: '成果',
+    title: '成果交付中心',
+    tagline: '按当前账号权限集中检索研究任务与单件成果文件，回跳前重新核验来源与状态。',
+    modules: [
+      {
+        name: '任务与单件检索',
+        summary: '按关键词、视图（任务/文件）与定稿状态筛选当前账号可读的研究会话与报告运行成果。',
+      },
+      {
+        name: '来源复核回跳',
+        summary: '打开来源前重新校验活动会话或报告工作流访问权，撤权或失效记录统一拒绝并提示。',
+      },
+    ],
+    steps: [
+      '在顶部搜索框按名称或关键词筛选研究任务或单件成果文件。',
+      '切换「全部 / 草稿 / 已定稿 / 缺件」快速定位待补件或已定稿条目。',
+      '点击「查看来源」复核权限后跳回原研究会话或报告生产页指定运行。',
     ],
     shortcuts: COMMON_SHORTCUTS,
   },
@@ -595,6 +684,7 @@ export function resolvePageGuide(
   const tab = (params.get('tab') || '').toLowerCase();
   const asset = (params.get('asset') || '').trim();
 
+  if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
     if (view === 'sectors' || path === 'market/sectors') return PAGE_GUIDE_CATALOG['market-sectors'];
@@ -616,6 +706,7 @@ export function resolvePageGuide(
   if (path === 'intel' || path.startsWith('intel/') || path.startsWith('aihot')) {
     if (path.includes('/hot') || path.startsWith('aihot')) return PAGE_GUIDE_CATALOG['intel-hot'];
     if (path.includes('/search') || path.includes('/research')) return PAGE_GUIDE_CATALOG['intel-search'];
+    if (path === 'intel/chain') return PAGE_GUIDE_CATALOG['intel-chain'];
     if (path.includes('/timeline') || path.includes('/calendar')) return PAGE_GUIDE_CATALOG['intel-timeline'];
     return PAGE_GUIDE_CATALOG['intel-discovery'];
   }
@@ -638,13 +729,22 @@ export function resolvePageGuide(
     if (path === 'simulation/strategies') return PAGE_GUIDE_CATALOG['simulation-strategies'];
     if (path === 'simulation/events') return PAGE_GUIDE_CATALOG['simulation-events'];
     if (path === 'simulation/scores') return PAGE_GUIDE_CATALOG['simulation-scores'];
+    if (path === 'simulation/methods') return PAGE_GUIDE_CATALOG['simulation-methods'];
     return PAGE_GUIDE_CATALOG['simulation-etf'];
+  }
+
+  if (path === 'topics' || path.startsWith('topics/')) {
+    return PAGE_GUIDE_CATALOG['topics'];
   }
 
   if (path === 'reports' || path.startsWith('reports/')) {
     return path.startsWith('reports/')
       ? PAGE_GUIDE_CATALOG['reports-detail']
       : PAGE_GUIDE_CATALOG['reports'];
+  }
+
+  if (path === 'delivery' || path.startsWith('delivery/')) {
+    return PAGE_GUIDE_CATALOG['delivery'];
   }
 
   if (path === 'skills' || path.startsWith('skills/')) {

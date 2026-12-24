@@ -1221,15 +1221,21 @@ class AutomationService:
                 rejected = exc
                 raise
 
+        checkpoint_error = None
+
         def before(attempt):
             from ..market_store.operation import checkpoint
 
+            nonlocal checkpoint_error
             channel = validate_target()
             if retry and attempt > 1 and pinned is not None:
                 self._confirm_delivery(run, channel_id, receipt)
                 if receipt["status"] != "not_delivered":
                     raise handoff.Paused
                 channel = validate_target()
+            previous = copy.deepcopy(receipt)
+            previous_count = run["delivery_attempts"]
+            previous_intent = run.get("delivery_retry_target")
             prior = {k: receipt[k] for k in ("actor", "approval") if k in receipt}
             handoff.review_send(
                 self, run, channel_id, receipt, starting=True, retry=retry, pinned=pinned
@@ -1255,7 +1261,19 @@ class AutomationService:
             if retry:
                 run["delivery_retry_target"] = {"channel_id": channel_id}
             run["delivery_attempts"] = max(run["delivery_attempts"], receipt["attempts"])
-            self.store.save()
+            try:
+                self.store.save()
+            except (StoreError, OSError) as exc:
+                # Nothing was dispatched for this attempt. Keep any earlier one.
+                checkpoint_error = exc
+                if previous["attempts"]:
+                    receipts[channel_id] = previous
+                else:
+                    del receipts[channel_id]
+                run["delivery_attempts"] = previous_count
+                if retry:
+                    run["delivery_retry_target"] = previous_intent
+                raise
             checkpoint()
             return channel
 
@@ -1292,7 +1310,9 @@ class AutomationService:
                 failure_code="readiness_cancelled",
             )
             raise
-        except Exception as exc:  # noqa: BLE001 - stop this target on a failed guard.
+        except Exception as exc:
+            if exc is checkpoint_error:
+                raise
             if getattr(exc, "code", None) == "delivery_review_required":
                 if not receipt.get("attempt_id"):
                     receipt.update(status="paused", failure_code=exc.code)
@@ -1379,6 +1399,8 @@ class AutomationService:
         if guarded and ("delivery_receipts" not in run or "delivery_targets" not in run):
             raise AutomationError("缺少原始交付回执", "delivery_unconfirmed", 409)
         retry_attempt = None
+        previous_status = run["delivery_status"]
+        previous_intent = run.get("delivery_retry_target")
         if guarded:
             if retry_target is not None:
                 retry_attempt = run["delivery_receipts"][retry_target].get("attempt_id")
@@ -1398,7 +1420,15 @@ class AutomationService:
                     # Legacy target-only intents cannot authorize a new send.
                     retry_target = intent
         run["delivery_status"] = "pending"
-        self.store.save()
+        try:
+            self.store.save()
+        except (StoreError, OSError):
+            run["delivery_status"] = previous_status
+            if previous_intent is None:
+                run.pop("delivery_retry_target", None)
+            else:
+                run["delivery_retry_target"] = previous_intent
+            raise
         results = []
         event_id = f"automation-event-{run['id']}"
         event = {
@@ -1462,7 +1492,12 @@ class AutomationService:
                 continue
             receipt = {"status": "sending", "attempts": 1, "attempt_id": uuid4().hex}
             receipts[channel_id] = receipt
-            self.store.save()
+            try:
+                self.store.save()
+            except (StoreError, OSError):
+                # The dispatcher has not run. Do not checkpoint a phantom attempt.
+                del receipts[channel_id]
+                raise
             try:
                 channel = self._delivery_channel(channel_id)
                 expected = run.get("delivery_targets", {}).get(channel_id)
@@ -1917,13 +1952,49 @@ class AutomationService:
             }
         raise AutomationError("旧报告日程不受支持", "schedule_migration_unsupported", 409)
 
+    def _simulate_report_schedule(self, workflow_id: str, schedule: dict, payload: dict) -> dict:
+        from ..report_workflows.external_harness import compute_next_run
+
+        now = self.now()
+        candidate = self._next_iso(self._legacy_schedule(schedule), now)
+        legacy = compute_next_run(schedule, now)
+        saved = datetime.fromisoformat(schedule.get("next_run_at") or "")
+        if saved.tzinfo is None:
+            raise ValueError("missing_schedule_timezone")
+        saved_iso = saved.astimezone(UTC).isoformat()
+        reason = None
+        if schedule.get("owner_id") or payload.get("weekly_production") is not None:
+            reason = "schedule_owner_required"
+        elif schedule.get("dispatch_mode") not in (None, "local_claw"):
+            reason = "schedule_external_dispatch"
+        elif not candidate or saved_iso != legacy or candidate != legacy:
+            reason = "schedule_time_mismatch"
+        elif any(
+            row.get("enabled")
+            and row["target"]["kind"] == "report_workflow"
+            and row["target"]["id"] == workflow_id
+            for row in self.store.data["automations"].values()
+        ):
+            reason = "schedule_already_managed"
+        return {
+            "eligible": reason is None,
+            "reason": reason,
+            "saved_next_run_at": saved_iso,
+            "legacy_next_run_at": legacy,
+            "automation_next_run_at": candidate,
+        }
+
     @_definition_transaction
     def preview_report_schedule_migrations(self) -> dict:
         if self.research is None:
             raise AutomationError("研究服务不可用", "automation_unavailable", 503)
         catalog = self.research.report_workflows.catalog
+        from ..report_workflows.models import WorkflowError
+
+        with catalog._exclusive():
+            workflows = copy.deepcopy(catalog.data.get("workflows", {}))
         items = []
-        for workflow_id, row in catalog.data.get("workflows", {}).items():
+        for workflow_id, row in workflows.items():
             schedule = row.get("schedule") or {}
             version = row.get("current_version")
             if not schedule.get("enabled") or version is None:
@@ -1932,7 +2003,15 @@ class AutomationService:
                 manifest = catalog.manifest(workflow_id, version)
                 payload = manifest.model_dump(mode="json")
                 normalized = self._legacy_schedule(schedule)
-            except (AutomationError, OSError, ValueError, TypeError) as exc:
+                simulation = self._simulate_report_schedule(workflow_id, schedule, payload)
+            except (
+                AutomationError,
+                WorkflowError,
+                OSError,
+                ValueError,
+                TypeError,
+                OverflowError,
+            ) as exc:
                 items.append(
                     {
                         "workflow_id": workflow_id,
@@ -1947,7 +2026,7 @@ class AutomationService:
                     "name": payload.get("name") or workflow_id,
                     "version": version,
                     "schedule": normalized,
-                    "eligible": True,
+                    **simulation,
                 }
             )
         return {"items": items}
@@ -1957,6 +2036,10 @@ class AutomationService:
         if self.research is None:
             raise AutomationError("研究服务不可用", "automation_unavailable", 503)
         catalog = self.research.report_workflows.catalog
+        with catalog._exclusive():
+            return self._migrate_locked(catalog, workflow_ids)
+
+    def _migrate_locked(self, catalog, workflow_ids: Sequence[str]) -> dict:
         store_before = copy.deepcopy(self.store.data)
         catalog_before = copy.deepcopy(catalog.data)
         created_ids: list[str] = []
@@ -1988,24 +2071,44 @@ class AutomationService:
                         "delivery": {"channel_ids": [], "include_attachments": False},
                     }
                 )
+                simulation = self._simulate_report_schedule(workflow_id, row["schedule"], payload)
+                if not simulation["eligible"]:
+                    raise AutomationError("旧报告日程无法安全移交", simulation["reason"], 409)
                 automation = self.create(body)
                 created_ids.append(automation["id"])
-                automation = self.enable(automation["id"])
                 row["schedule"].update(
                     enabled=False,
                     next_run_at=None,
                     migrated_automation_id=automation["id"],
                 )
                 catalog._save()
+                automation = self.enable(automation["id"])
+                if automation["next_run_at"] != simulation["automation_next_run_at"]:
+                    raise AutomationError("移交时触发时间已变化", "schedule_time_mismatch", 409)
                 migrated.append({"workflow_id": workflow_id, "automation_id": automation["id"]})
         except Exception as exc:
             for automation_id in created_ids:
                 self._remove_job(automation_id)
             self.store.data = store_before
             catalog.data = catalog_before
-            self.store.save()
-            catalog._save()
+            failed = []
+            for index, save in (("automation", self.store.save), ("catalog", catalog._save)):
+                try:
+                    save()
+                except Exception as restore_error:  # noqa: BLE001 - always attempt both restores
+                    failed.append(index)
+                    log.error(
+                        "automation_schedule_restore_failed",
+                        index=index,
+                        error_type=type(restore_error).__name__,
+                    )
             log.warning("automation_schedule_migration_failed", error_type=type(exc).__name__)
+            if failed:
+                raise AutomationError(
+                    "日程移交失败，恢复不完整。请核对新旧日程后再重试。",
+                    "schedule_recovery_required",
+                    500,
+                ) from exc
             raise AutomationError(
                 "旧报告日程迁移失败；原日程保持不变",
                 "schedule_migration_failed",
@@ -2149,7 +2252,24 @@ class AutomationService:
                 and automation.get("delivery", {}).get("channel_ids")
             ):
                 raise AutomationError("旧版投递缺少回执，需人工核实", "delivery_unconfirmed", 409)
-            await self._deliver(automation, row)
+            try:
+                await self._deliver(automation, row)
+            except (StoreError, OSError) as exc:
+                # Completion and the pending obligation are durable before dispatch. Keep
+                # known receipts if possible, otherwise restart from the last saved attempt.
+                log.warning(
+                    "automation_delivery_save_failed",
+                    automation_id_digest=_id_digest(automation["id"]),
+                    error_type=type(exc).__name__,
+                )
+                try:
+                    self.store.save()
+                except (StoreError, OSError) as retry_error:
+                    log.error(
+                        "automation_delivery_checkpoint_unavailable",
+                        automation_id_digest=_id_digest(automation["id"]),
+                        error_type=type(retry_error).__name__,
+                    )
         except asyncio.CancelledError:
             # Only an initial attempt proven unsent keeps the delivery obligation.
             # Recovery still checks each target and never inherits retry authority.

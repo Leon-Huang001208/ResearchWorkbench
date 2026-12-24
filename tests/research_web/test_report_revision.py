@@ -15,6 +15,9 @@ from test_research_quality import example, saved_report
 from app.research_web.research_evidence import report_projection
 from app.research_web.resources.research_report import archive_report_version, write_research_report
 from app.research_web.store import Store
+from tests.research_web.report_correction_impact_cases import (
+    ReportCorrectionImpactCases,
+)
 
 
 @pytest.mark.parametrize("failed_name", ["report.md", "research-report.json", "rollback-md"])
@@ -812,3 +815,7 @@ def test_real_failed_fomc_summary_cannot_pass_by_alias_or_wrong_basis_points():
     with pytest.raises(ValueError, match="research_summary_invalid") as caught:
         numeric_summary(renamed, sample["expected"])
     assert str(caught.value.__cause__) == "research_summary_numeric_mismatch"
+
+
+class TestReportCorrectionImpact(ReportCorrectionImpactCases):
+    """Revise cited sections while preserving human edits and final versions."""

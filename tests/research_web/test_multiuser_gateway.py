@@ -1,7 +1,10 @@
 """Real HTTP contracts for authenticated per-user request routing."""
 
 import asyncio
+import errno
 import json
+from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
@@ -10,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.research_web.multiuser.accounts import AccountStore
+from app.research_web.multiuser.accounts import Account, AccountStore
 from app.research_web.multiuser.data_bridge import (
     LocalDataBridgeBroker,
     _DeviceBridgeState,
@@ -19,7 +22,11 @@ from app.research_web.multiuser.data_bridge import (
 from app.research_web.multiuser.gateway import create_gateway
 from app.research_web.multiuser.system_routes import router
 from app.research_web.system_diagnostics import diagnose
+from app.research_web.system_impact import ImpactSource, management_impact
 from tests.research_web import test_event_api
+from tests.research_web.system_device_cases import SystemDeviceCases
+from tests.research_web.system_recovery_cases import SystemRecoveryCases
+from tests.research_web.system_versions_cases import SystemVersionsCases
 
 host_event_api = test_event_api.event_api
 
@@ -64,6 +71,15 @@ def server(tmp_path):
                 text="<p>untrusted</p>",
                 headers={"Content-Security-Policy": "sandbox; default-src 'none'"},
             )
+        if request.url.path == "/frameworks-embed/fund-track-selection/":
+            return httpx.Response(
+                200,
+                text='<script src="/frameworks-embed/fund-track-selection/assets/index.js"></script>',
+                headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": "script-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
+                },
+            )
         if request.url.path.startswith("/frameworks-embed/"):
             return httpx.Response(
                 200,
@@ -107,6 +123,41 @@ def login(browser, username="alice", password="a safe alice password"):
     if response.status_code == 200:
         browser.headers["X-RWB-Page-User"] = response.json()["user"]["id"]
     return response
+
+
+@pytest.mark.parametrize("name", ["recovery", "versions"])
+def test_system_preview_rechecks_session_before_response(server, name):
+    from app.research_web.system_recovery import RecoverySource, Target
+    from app.research_web.system_versions import VersionSource
+
+    browser, store, pool, (admin, alice, _), forwarded = server
+    path = f"/api/server/system/{name}"
+    assert browser.get(path).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(path).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(path, headers={"X-RWB-Page-User": alice.id}).status_code == 401
+    assert browser.get(path, params={"rwb_user": [admin.id, alice.id]}).status_code == 401
+    assert browser.get(path).status_code == 503
+    token = browser.cookies["rwb_session"]
+    revoke = False
+
+    async def source(user_id):
+        assert user_id == admin.id
+        if revoke:
+            store.logout(token)
+        if name == "versions":
+            return VersionSource(user_id, "research", [], lambda *_: True, lambda *_: None)
+        return RecoverySource(Target(user_id, "research", "module", "dossiers", "v1"))
+
+    setattr(browser.app.state, f"system_{name}_source", source)
+    response = browser.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert ("items" if name == "versions" else "needs_review") in response.json()
+    revoke = True
+    denied = browser.get(path)
+    assert denied.status_code == 401 and denied.json()["error"]["code"] == "account_changed"
+    assert not pool.users and not forwarded
 
 
 @pytest.fixture
@@ -945,6 +996,20 @@ def test_gateway_supports_forwarded_subpath_prefix_and_rejects_invalid_prefixes(
     assert 'href="/rwb/static/styles.css"' in index_resp.text
     assert 'src="/rwb/server-static/session.mjs"' in index_resp.text
 
+    embed_prefixed = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={**prefixed_headers, "Cookie": f"rwb_session={token}"},
+    )
+    assert embed_prefixed.status_code == 200
+    assert 'src="/rwb/frameworks-embed/fund-track-selection/assets/index.js"' in embed_prefixed.text
+
+    embed_root = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={"Cookie": f"rwb_session={token}"},
+    )
+    assert embed_root.status_code == 200
+    assert 'src="/frameworks-embed/fund-track-selection/assets/index.js"' in embed_root.text
+
     # Invalid / unsafe prefixes fail closed to root path.
     for bad_prefix in ("//evil.com", "/../escape", "/RWB", '/rwb"onload=x'):
         bad_auth = browser.get(
@@ -1049,6 +1114,44 @@ def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
     admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
     assert mini_item["session_id"] not in admin_ids
     assert iphone_item["session_id"] not in admin_ids
+
+
+@pytest.mark.parametrize(
+    ("result", "status"),
+    [
+        pytest.param(PermissionError("observation_denied"), 403, id="observation-scope"),
+        pytest.param(PermissionError("impact_scope_denied"), 403, id="impact-scope"),
+        pytest.param(PermissionError("private"), 403, id="impact-revoked"),
+        pytest.param(OSError("private"), 503, id="io"),
+        pytest.param(RuntimeError("private"), 503, id="runtime"),
+        pytest.param(ValueError("private"), 503, id="value"),
+        pytest.param({"environment": "testing"}, 200, id="environment-only"),
+        pytest.param(PermissionError(errno.EACCES, "private"), 503, id="filesystem"),
+    ],
+)
+def test_system_diagnostic_snapshot(result, status):
+    app = FastAPI()
+    app.include_router(router)
+    app.state.data_bridge = LocalDataBridgeBroker()
+    reader = AsyncMock(side_effect=[result])
+    app.state.system_snapshot = reader
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        request.state.user = SimpleNamespace(id="current", role="admin")
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        response = client.get("/api/server/system/diagnostics")
+    reader.assert_awaited_once_with("current")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.status_code == status, response.status_code
+    if status == 200:
+        assert response.json()["facts"]["environment"] == "testing"
+    else:
+        assert response.json() == {
+            "code": "access_denied" if status == 403 else "diagnostics_unavailable"
+        }
 
 
 def test_gateway_system_diagnostics(server):
@@ -1290,3 +1393,137 @@ def test_business_device_link_survives_reordering_and_rejects_ambiguity():
     ambiguous = diagnose({"devices": [device, device]}, snapshot)
     assert ambiguous["impact"][0]["possible_blockers"] == []
     assert "business.analysis" in ambiguous["unknown"]
+
+
+# Management impact permissions and read-only actions.
+USER = Account("a", "alice", "user", True)
+ADMIN = replace(USER, role="admin")
+
+
+def _impact_source():
+    run = {
+        "id": "r",
+        "research_status": "failed",
+        "failure_code": "report_failed",
+        "report_run_id": "p",
+        "definition_snapshot": {"target": {"id": "w", "kind": "report_workflow", "version": 1}},
+        "delivery_attempts": 0,
+        "summary": "private",
+    }
+    report = {"id": "p", "workflow_id": "w", "version": 1, "status": "failed"}
+    return ImpactSource("a", {"r": run}, {"p": report}, lambda *args: True, lambda key: "Alice")
+
+
+def test_current_scope_and_revocation():
+    data = _impact_source()
+    for account in (replace(USER, enabled=False), replace(ADMIN, id="b"), None):
+        with pytest.raises(PermissionError):
+            management_impact(account, data)
+    permissions = {("a", "run", "r", "read")}
+    data = replace(
+        data, permits=lambda *args: args in permissions, responsible=lambda key: pytest.fail()
+    )
+    for account in (USER, ADMIN):
+        (row,) = management_impact(account, data)["tasks"]
+        assert row["actions"] == [] and row["responsible"] is None and "technical" not in row
+        assert row["reason"] == "unknown"
+    permissions.clear()
+    assert management_impact(ADMIN, data) == {"tasks": []}
+
+
+def test_admin_drill_down_and_no_write():
+    data = _impact_source()
+    before = deepcopy(data)
+    (row,) = management_impact(USER, data)["tasks"]
+    assert row == {
+        "run_id": "r",
+        "stage": "research",
+        "status": "failed",
+        "reason": "report_failed",
+        "responsible": "Alice",
+        "actions": ["view_report", "retry"],
+    }
+    (admin,) = management_impact(ADMIN, data)["tasks"]
+    assert admin.pop("technical") == {"report_link_verified": True, "delivery_attempts": 0}
+    assert admin == row and before == data
+
+
+def test_incomplete_or_unrelated_evidence():
+    for patch in ({"id": "other"}, {"workflow_id": "other"}, {"version": 2}, {"version": True}):
+        data = _impact_source()
+        data.reports["p"].update(patch)
+        (row,) = management_impact(USER, data)["tasks"]
+        assert row["reason"] == "unknown" and row["actions"] == ["retry"]
+    data = _impact_source()
+    data.runs["r"]["failure_code"] = "private"
+    assert management_impact(USER, data)["tasks"][0]["reason"] == "unknown"
+
+
+def test_delivery_not_research_and_no_implicit_retry():
+    data = _impact_source()
+    data.runs["r"].update(
+        research_status="completed",
+        delivery_status="failed",
+        delivery_failure_code="service_stopped",
+    )
+    (row,) = management_impact(USER, data)["tasks"]
+    assert (
+        row["stage"] == "delivery"
+        and row["reason"] == "service_stopped"
+        and "retry" not in row["actions"]
+    )
+    data.runs["r"]["delivery_status"] = "delivered"
+    assert management_impact(USER, data)["tasks"] == []
+
+
+def test_gateway_rechecks_scope_and_permissions():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web.multiuser.system_impact_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    account = USER
+    data = _impact_source()
+    calls = []
+
+    @app.middleware("http")
+    async def identify(request, call_next):
+        request.state.user = account
+        return await call_next(request)
+
+    async def read(key):
+        calls.append(key)
+        return data
+
+    url = "/api/server/system/impact"
+    with TestClient(app, headers={"X-RWB-Page-User": "a"}) as client:
+        assert client.get(url).status_code == 503
+        app.state.system_impact_source = read
+        assert client.get(url + "?rwb_user=b&rwb_user=a").status_code == 401
+        assert client.get(url, headers={"X-RWB-Page-User": "b"}).status_code == 401
+        assert calls == []
+        result = client.get(url + "?is_admin=true")
+        assert result.headers["cache-control"] == "no-store" and "technical" not in result.text
+        account = ADMIN
+        assert "technical" in client.get(url).json()["tasks"][0]
+        data = replace(data, permits=lambda *args: False)
+        assert client.get(url).json() == {"tasks": []}
+        data = replace(data, tenant_id="b")
+        assert client.get(url).status_code == 403
+        account = None
+        assert client.get(url).status_code == 401
+        assert calls == ["a"] * 4
+
+
+class TestSystemDevice(SystemDeviceCases):
+    """Recheck device grants when the connection changes."""
+
+
+class TestSystemRecovery(SystemRecoveryCases):
+    """Require current recovery evidence for each protected resource."""
+
+
+class TestSystemVersions(SystemVersionsCases):
+    """Bind scheduled work to the exact approved version."""

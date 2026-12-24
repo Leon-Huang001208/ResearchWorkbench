@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
@@ -64,1138 +65,6 @@ async def test_create_locks_resolved_version_and_is_disabled(tmp_path):
         "sha256": "a" * 64,
     }
     assert created["next_run_at"] is None
-
-
-def _gated_service(root, provider=None):
-    clock = SimpleNamespace(now=datetime(2026, 9, 11, tzinfo=UTC), executions=[])
-
-    def execute(_plan, run):
-        clock.executions.append(run["id"])
-        return {"status": "completed", "suppress_delivery": True}
-
-    service = AutomationService(
-        Store(root),
-        target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
-        scheduler=False,
-        executor=execute,
-        readiness_provider=provider,
-        now=lambda: clock.now,
-    )
-    plan = service.create(automation_body(), readiness_wait_minutes=5, creation_key="controlled")
-    enabled = service.enable(plan["id"])
-    clock.now = datetime.fromisoformat(enabled["next_run_at"])
-    return service, plan["id"], clock
-
-
-@pytest.mark.asyncio
-async def test_readiness_missing_binding_survives_restart_and_expires(tmp_path):
-    service, uid, clock = _gated_service(tmp_path)
-    await service.tick()
-    assert service.get(uid)["readiness"] == {"status": "blocked", "reason": "missing_authority"}
-    restored = AutomationService(Store(tmp_path), scheduler=False, now=lambda: clock.now)
-    with pytest.raises(AutomationError) as error:
-        await restored.run(uid, request_id="anything")
-    assert error.value.code == "readiness_missing_authority"
-    assert restored.get(uid)["next_run_at"] == clock.now.isoformat()
-    clock.now = clock.now.replace(minute=6)
-    await restored.tick()
-    assert restored.get(uid)["readiness"]["reason"] == "deadline_exceeded"
-    assert datetime.fromisoformat(restored.get(uid)["next_run_at"]) > clock.now
-    assert restored.list_runs()["items"] == []
-
-
-@pytest.mark.asyncio
-async def test_readiness_switch_and_cancellation(tmp_path, monkeypatch):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    outcome = OperationOutcome(False, True)
-
-    def cancelled(*_args):
-        raise MarketStoreCancelled(outcome)
-
-    service, uid, _ = _gated_service(tmp_path, cancelled)
-    monkeypatch.setenv("RESEARCH_AUTOMATIONS_ENABLED", "0")
-    await service.tick()
-    assert service.get(uid)["readiness"]["reason"] == "inactive_definition"
-    monkeypatch.setenv("RESEARCH_AUTOMATIONS_ENABLED", "1")
-    with pytest.raises(MarketStoreCancelled) as error:
-        await service.run(uid)
-    assert error.value.outcome is outcome
-    assert service.list_runs()["items"] == []
-
-
-@pytest.mark.asyncio
-async def test_readiness_schedule_manual_and_revision_share_key(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    key = "automation-run-" + "a" * 64
-    monkeypatch.setattr(service, "_readiness_key", lambda _: ("ready", "verified", key))
-    await service.tick()
-    first = await service.run(uid, request_id="client-supplied")
-    assert first["id"] == key and first["trigger"] == "schedule"
-    assert first["definition_snapshot"]["readiness_wait_minutes"] == 5
-    await service.wait_for_idle()
-    await service.tick()
-    assert clock.executions == [key]
-    key = "automation-run-" + "b" * 64
-    second = await service.run(uid, request_id="client-supplied")
-    await service.tick()
-    await service.wait_for_idle()
-    assert second["trigger"] == "manual"
-    assert clock.executions == [first["id"], second["id"]]
-
-
-@pytest.mark.asyncio
-async def test_readiness_rechecks_before_executor_and_before_replay(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    decision = ("ready", "verified", "automation-run-" + "c" * 64)
-    monkeypatch.setattr(service, "_readiness_key", lambda _: decision)
-    await service.run(uid)
-    decision = ("blocked", "access_denied", None)
-    await service.wait_for_idle()
-    assert service.list_runs()["items"][0]["failure_code"] == "readiness_access_denied"
-    with pytest.raises(AutomationError) as error:
-        await service.run(uid)
-    assert error.value.code == "readiness_access_denied"
-    assert not clock.executions
-
-
-@pytest.mark.asyncio
-async def test_readiness_no_early_fire_or_stale_version(tmp_path):
-    service, uid, clock = _gated_service(tmp_path)
-    clock.now = clock.now.replace(hour=0)
-    with pytest.raises(AutomationError) as error:
-        await service.run(uid, scheduled_for=clock.now.isoformat())
-    assert error.value.code == "readiness_not_due"
-    with pytest.raises(AutomationError) as error:
-        await service.run(uid, expected_version=2)
-    assert error.value.code == "automation_version_conflict"
-    with pytest.raises(AutomationError) as error:
-        service.create(automation_body(), creation_key="controlled")
-    assert error.value.code == "draft_confirmation_conflict"
-    assert not service.list_runs()["items"]
-
-
-@pytest.mark.asyncio
-async def test_readiness_rearm_keeps_original_due_and_rollback(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    jobs = []
-    service.scheduler = SimpleNamespace(
-        remove_job=lambda _id: None, add_job=lambda *args, **kwargs: jobs.append(kwargs)
-    )
-    await service.tick()
-    assert jobs[-1]["args"] == [uid, clock.now.isoformat()]
-    assert jobs[-1]["run_date"] == clock.now.replace(minute=1)
-    original = service.get(uid)
-
-    def fail_save():
-        raise OSError("offline")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(service.store, "save", fail_save)
-        clock.now = clock.now.replace(minute=6)
-        with pytest.raises(OSError):
-            await service.tick()
-        assert service.get(uid) == original
-    await service.tick()
-    assert len(jobs) == 2
-    assert service.get(uid)["next_run_at"] != original["next_run_at"]
-    assert service.list_runs()["items"] == []
-
-
-@pytest.mark.asyncio
-async def test_readiness_pending_revision_never_consumes_key(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    key = "automation-run-" + "a" * 64
-    monkeypatch.setattr(service, "_readiness_key", lambda _: ("ready", "verified", key))
-    await service.tick()
-    await service.wait_for_idle()
-    original = service.list_runs()["items"][0]
-    key = "automation-run-" + "b" * 64
-    with monkeypatch.context() as patch:
-        patch.setattr(service, "_active_run", lambda _: original)
-        await service.tick()
-        assert service.get(uid)["readiness"] == {"status": "pending", "reason": "run_active"}
-        assert len(service.list_runs()["items"]) == 1
-    await asyncio.gather(service.tick(), service.run(uid))
-    await service.wait_for_idle()
-    assert clock.executions == [original["id"], key]
-
-
-@pytest.mark.asyncio
-async def test_readiness_duplicate_fire_and_changed_definition(tmp_path, monkeypatch):
-    from app.research_web.automation.models import AutomationUpdate
-
-    service, uid, clock = _gated_service(tmp_path)
-    due = clock.now.isoformat()
-
-    def ready(plan):
-        return "ready", "verified", "automation-run-" + str(plan["definition_version"]) * 64
-
-    monkeypatch.setattr(service, "_readiness_key", ready)
-
-    async def twice():
-        await asyncio.gather(*(service._scheduled_fire(uid, due) for _ in range(2)))
-        await service.wait_for_idle()
-
-    await twice()
-    first = await service.run(uid, expected_version=1)
-    assert clock.executions == [first["id"]]
-    service.update(uid, AutomationUpdate(name="新版日程", expected_version=1))
-    with pytest.raises(AutomationError) as stale:
-        await service.run(uid, expected_version=1)
-    assert stale.value.code == "automation_version_conflict"
-    await twice()
-    second = await service.run(uid, expected_version=2)
-    assert first["id"] != second["id"]
-    assert clock.executions == [first["id"], second["id"]]
-    assert {r["definition_version"] for r in service.list_runs()["items"]} == {1, 2}
-
-
-@pytest.mark.asyncio
-async def test_readiness_version_drift_while_queued(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    key = "automation-run-" + "c" * 64
-    monkeypatch.setattr(service, "_readiness_key", lambda _: ("ready", "verified", key))
-    await service.tick()
-    service.target_resolver = lambda *_: {"version": 3, "sha256": "a" * 64}
-    await service.wait_for_idle()
-    assert not clock.executions
-    assert service.list_runs()["items"][0]["failure_code"] == "blocked_version"
-    await service.tick()
-    assert (await service.run(uid))["id"] == key
-    assert len(service.list_runs()["items"]) == 1
-    assert service.get(uid)["readiness"]["status"] == "blocked"
-
-
-@pytest.mark.asyncio
-async def test_readiness_cancelled_queue_restart(tmp_path, monkeypatch):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    service, uid, clock = _gated_service(tmp_path)
-    outcome = OperationOutcome(True, True, "offline")
-
-    def cancel(_):
-        raise MarketStoreCancelled(outcome)
-
-    key = "automation-run-" + "d" * 64
-
-    def ready(_):
-        return "ready", "verified", key
-
-    monkeypatch.setattr(service, "_readiness_key", ready)
-    await service.tick()
-    monkeypatch.setattr(service, "_readiness_key", cancel)
-    with pytest.raises(MarketStoreCancelled) as error:
-        await service.wait_for_idle()
-    assert error.value.outcome is outcome
-    restored = AutomationService(
-        Store(tmp_path),
-        scheduler=False,
-        now=lambda: clock.now,
-        executor=service.executor,
-        target_resolver=service.target_resolver,
-    )
-    monkeypatch.setattr(restored, "_readiness_key", ready)
-    await restored.start()
-    await restored.wait_for_idle()
-    row = await restored.run(uid)
-    assert (row["id"], row["research_status"], row["failure_code"]) == (
-        key,
-        "interrupted",
-        "readiness_cancelled",
-    )
-    assert restored.get(uid)["readiness"]["status"] == "blocked"
-    assert len(restored.list_runs()["items"]) == 1 and not clock.executions
-
-
-@pytest.mark.asyncio
-async def test_readiness_cancel_outcome_survives_save_failure(tmp_path, monkeypatch):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    outcome = OperationOutcome(True, True, "committed")
-
-    def cancel(*_):
-        raise MarketStoreCancelled(outcome)
-
-    def fail():
-        raise OSError("offline")
-
-    service, uid, _ = _gated_service(tmp_path, cancel)
-    monkeypatch.setattr(service.store, "save", fail)
-    with pytest.raises(MarketStoreCancelled) as error:
-        await service.run(uid)
-    assert error.value.outcome is outcome
-    assert not service.list_runs()["items"]
-
-
-def _offline_delivery(root, transport, sleep, channels):
-    from app.research_web.automation.delivery import DeliveryDispatcher
-
-    service, uid, clock = _gated_service(root)
-    service.dispatcher = DeliveryDispatcher(transport=transport, sleep=sleep)
-    service.channel_store = SimpleNamespace(
-        get=lambda cid: {"id": cid, "enabled": True, "configured": True}
-    )
-    service.store.data["automations"][uid]["delivery"]["channel_ids"] = channels
-    service.executor = lambda *_: {"status": "completed"}
-    clock.decision = ("ready", "verified", "automation-run-" + "a" * 64)
-
-    def ready(_):
-        if isinstance(clock.decision, Exception):
-            raise clock.decision
-        return clock.decision
-
-    service._readiness_key = ready
-    return service, uid, clock
-
-
-@pytest.mark.asyncio
-async def test_readiness_retry_boundary(tmp_path):
-    from app.research_web.automation.models import AutomationUpdate
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    async def scenario(mode):
-        attempts = []
-        outcome = OperationOutcome(True, True, "queued")
-
-        async def send(_channel, event):
-            attempts.append(event["event_id"])
-            if mode == "timeout":
-                raise TimeoutError
-            if len(attempts) == 1:
-                from app.research_web.automation.delivery import BeforeSendError
-
-                raise BeforeSendError
-
-        async def pause(_delay):
-            if mode == "revoke":
-                clock.decision = ("blocked", "access_denied", None)
-            elif mode == "update":
-                service.update(uid, AutomationUpdate(name="已更新", expected_version=1))
-            elif mode == "cancel":
-                clock.decision = MarketStoreCancelled(outcome)
-
-        service, uid, clock = _offline_delivery(tmp_path / mode, send, pause, ["a"])
-        await service.tick()
-        if mode == "cancel":
-            with pytest.raises(MarketStoreCancelled) as error:
-                await service.wait_for_idle()
-            assert error.value.outcome is outcome
-        else:
-            await service.wait_for_idle()
-        row = service.list_runs()["items"][0]
-        assert len(attempts) == (2 if mode == "success" else 1), (mode, attempts)
-        assert row["research_status"] == "completed"
-        assert row["delivery_status"] == ("delivered" if mode == "success" else "failed")
-        assert row["delivery_attempts"] == len(attempts)
-
-    for mode in ("revoke", "update", "cancel", "timeout", "success"):
-        await scenario(mode)
-
-
-@pytest.mark.asyncio
-async def test_readiness_crash_during_second_channel(tmp_path):
-    class Crash(BaseException):
-        pass
-
-    sent = []
-
-    async def send(channel, _event):
-        sent.append(channel["id"])
-        if sent == ["a", "b"]:
-            raise Crash
-
-    service, _uid, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a", "b"])
-    await service.tick()
-    with pytest.raises(Crash):
-        await service.wait_for_idle()
-    restored = AutomationService(
-        Store(tmp_path),
-        scheduler=False,
-        now=lambda: clock.now,
-        target_resolver=service.target_resolver,
-        dispatcher=service.dispatcher,
-        channel_store=service.channel_store,
-    )
-    restored._readiness_key = service._readiness_key
-    await restored.start()
-    await restored.wait_for_idle()
-    assert sent == ["a", "b"], sent
-    row = restored.list_runs()["items"][0]
-    assert row["delivery_failure_code"] == "delivery_unconfirmed"
-    assert row["delivery_receipts"]["a"]["status"] == "delivered"
-    assert row["delivery_receipts"]["b"]["status"] == "unknown"
-    assert row["research_status"] == "completed"
-
-
-@pytest.mark.asyncio
-async def test_readiness_latest_open_period(tmp_path):
-    from datetime import timedelta
-
-    app, uid, clock = _gated_service(tmp_path)
-    first = clock.now
-    clock.now += timedelta(days=3, seconds=1)
-    await app.tick()
-    assert app.get(uid)["next_run_at"] == (first + timedelta(days=3)).isoformat(), app.get(uid)[
-        "next_run_at"
-    ]
-    assert app.get(uid)["readiness"]["reason"] == "missing_authority"
-    interval = {"kind": "interval", "interval_minutes": 5, "timezone": "UTC"}
-    assert app._window_due(
-        interval, first, first + timedelta(minutes=5, seconds=1), 5
-    ) == first + timedelta(minutes=5)
-    assert app._window_due(interval, first, first + timedelta(minutes=17), 5) == first + timedelta(
-        minutes=15
-    )
-
-
-@pytest.mark.asyncio
-async def test_readiness_start_cancel_rearms_all(tmp_path):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    outcome = OperationOutcome(False, True)
-
-    def cancel(*_):
-        raise MarketStoreCancelled(outcome)
-
-    app, uid, clock = _gated_service(tmp_path, cancel)
-    due = clock.now
-    clock.now = due.replace(hour=0)
-    other = app.create(automation_body())["id"]
-    app.enable(other)
-    clock.now = due
-    jobs = {}
-    started = []
-    app.scheduler = SimpleNamespace(
-        running=False,
-        remove_job=lambda key: jobs.pop(key, None),
-        add_job=lambda *_, **kw: jobs.update({kw["id"]: kw}),
-        start=lambda: started.append(True),
-    )
-    with pytest.raises(MarketStoreCancelled) as error:
-        await app.start()
-    assert error.value.outcome is outcome
-    await app.wait_for_idle()
-    assert started and "automation:" + uid in jobs and "automation:" + other in jobs, jobs
-    assert len(clock.executions) == 1
-
-
-@pytest.mark.asyncio
-async def test_readiness_revoked_replay(tmp_path):
-    app, uid, clock = _gated_service(tmp_path)
-    ready = ("ready", "verified", "automation-run-" + "c" * 64)
-    app._readiness_key = lambda _: ready
-    run = await app.run(uid)
-    app._readiness_key = lambda _: ("blocked", "access_denied", None)
-    await app.wait_for_idle()
-    app._readiness_key = lambda _: ready
-    await app.tick()
-    assert app.get(uid)["readiness"]["status"] == "blocked", app.get(uid)["readiness"]
-    assert not clock.executions
-    assert (await app.run(uid))["id"] == run["id"]
-    retried = await app.retry(run["id"])
-    await app.wait_for_idle()
-    assert retried["id"] == run["id"] and clock.executions == [run["id"]]
-    with pytest.raises(AutomationError):
-        await app.retry(run["id"])
-
-
-@pytest.mark.asyncio
-async def test_readiness_confirmed_target_only(tmp_path):
-    sent = []
-    checked = []
-
-    async def send(channel, event):
-        sent.append((channel["id"], event["event_id"]))
-        if len(sent) == 2:
-            raise TimeoutError
-
-    app, _uid, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a", "b"])
-    verdict = None
-
-    def lookup(run_id, target, attempt):
-        checked.append((run_id, target, attempt))
-        return verdict
-
-    app.delivery_lookup = lookup
-    await app.tick()
-    await app.wait_for_idle()
-    row = app.list_runs()["items"][0]
-    assert row["delivery_failure_code"] == "delivery_unconfirmed"
-    assert row["delivery_receipts"]["b"]["manual_required"] is True
-    assert checked == [(row["id"], "b", row["delivery_receipts"]["b"]["attempt_id"])]
-    await app.retry_delivery_target(row["id"], "b")
-    assert len(sent) == 2
-    verdict = "not_delivered"
-    ready = clock.decision
-    clock.decision = ("blocked", "access_denied", None)
-    with pytest.raises(AutomationError):
-        await app.retry_delivery_target(row["id"], "b")
-    assert len(sent) == 2
-    clock.decision = ready
-    result = await app.retry_delivery_target(row["id"], "b")
-    assert result["delivery_status"] == "delivered"
-    assert [item[0] for item in sent] == ["a", "b", "b"] and sent[1] == sent[2]
-    with pytest.raises(AutomationError):
-        await app.retry_delivery_target(row["id"], "b")
-
-
-@pytest.mark.asyncio
-async def test_readiness_accepted_timeout_and_changed_channel(tmp_path):
-    sent = []
-
-    async def send(channel, _event):
-        sent.append(channel["id"])
-        if channel["id"] == "a":
-            raise TimeoutError
-        from app.research_web.automation.delivery import BeforeSendError
-
-        raise BeforeSendError
-
-    async def pause(_delay):
-        app.channel_store.get = lambda cid: {
-            "id": cid,
-            "enabled": True,
-            "configured": True,
-            "configuration_revision": "new",
-        }
-
-    app, _uid, _clock = _offline_delivery(tmp_path, send, pause, ["a", "b"])
-    app.delivery_lookup = lambda *_: "accepted"
-    await app.tick()
-    await app.wait_for_idle()
-    row = app.list_runs()["items"][0]
-    assert sent == ["a", "b"] and row["delivery_receipts"]["a"]["status"] == "delivered"
-    assert row["delivery_failure_code"] == "delivery_target_changed"
-
-
-@pytest.mark.asyncio
-async def test_readiness_window_only_limits_admission(tmp_path):
-    from datetime import timedelta
-
-    app, uid, clock = _gated_service(tmp_path)
-    due = clock.now
-    plan = app.store.data["automations"][uid]
-    plan["schedule"] = {"kind": "once", "timezone": "UTC", "once_at": due.isoformat()}
-
-    def missing(*_):
-        return None
-
-    app.readiness_provider = missing
-    clock.now = due + timedelta(minutes=6)
-    assert app._readiness_key(plan)[1] == "deadline_exceeded"
-    await app.tick()
-    assert not app.get(uid)["enabled"]
-    run = {"definition_version": 1, "id": "offline", "scheduled_for": due.isoformat()}
-    with pytest.raises(AutomationError) as denied:
-        app._recheck_run(app._definition_snapshot(plan), run)
-    assert denied.value.code == "readiness_missing_authority"
-    app.disable(uid)
-    with pytest.raises(AutomationError) as stopped:
-        app._recheck_run(app._definition_snapshot(plan), run)
-    assert stopped.value.code == "inactive_definition"
-
-
-@pytest.mark.asyncio
-async def test_readiness_pinned_errors(tmp_path, monkeypatch):
-    import http.client
-
-    from app.research_web.automation import transport
-
-    async def scenario(mode):
-        calls = []
-        checks = []
-
-        class Connection(transport._PinnedHTTPSConnection):
-            def connect(self):
-                calls.append("connect")
-                if mode == "connect" and len(calls) == 1:
-                    raise ConnectionRefusedError
-
-            def request(self, *args, **kwargs):
-                if not calls or calls[-1] != "connect":
-                    self.connect()
-                calls.append("request")
-                if mode == "request":
-                    raise OSError
-
-            def getresponse(self):
-                if mode == "response":
-                    raise OSError
-
-                def read(_):
-                    if mode == "read":
-                        raise http.client.IncompleteRead(b"")
-                    return b"{}"
-
-                return SimpleNamespace(status=200, getheaders=list, read=read)
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(transport, "_PinnedHTTPSConnection", Connection)
-        channels = SimpleNamespace(
-            get=lambda cid: {"id": cid, "kind": "wecom", "enabled": True, "configured": True},
-            configuration=lambda _: {"endpoint": "https://test.example.org/post"},
-        )
-        sender = transport.DeliveryTransport(channels, resolver=lambda *_: ["93.184.216.34"])
-        app, _, _ = _offline_delivery(tmp_path / mode, sender, lambda _: asyncio.sleep(0), ["a"])
-        app.channel_store = channels
-        app.delivery_lookup = lambda *args: checks.append(args)
-        await app.tick()
-        await app.wait_for_idle()
-        receipt = app.list_runs()["items"][0]["delivery_receipts"]["a"]
-        if mode == "connect":
-            assert (
-                calls == ["connect", "connect", "request"] and receipt["status"] == "delivered"
-            ), calls
-        else:
-            assert (
-                calls.count("request") == 1 and len(checks) == 1 and receipt["manual_required"]
-            ), (mode, calls, receipt)
-
-    for mode in ("response", "read", "request", "connect"):
-        await scenario(mode)
-
-
-@pytest.mark.asyncio
-async def test_readiness_token_gap(tmp_path):
-    import httpx
-
-    from app.research_web.automation.transport import DeliveryTransport
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    async def scenario(mode):
-        calls = []
-        row = {"id": "a", "kind": "feishu_app", "enabled": True, "configured": True}
-        outcome = OperationOutcome(True, True, "token")
-
-        async def handler(request):
-            calls.append(request.url.path)
-            if len(calls) == 1:
-                if mode == "change":
-                    row["configuration_revision"] = "new"
-                if mode == "revoke":
-                    clock.decision = ("blocked", "access_denied", None)
-                if mode == "cancel":
-                    clock.decision = MarketStoreCancelled(outcome)
-                return httpx.Response(200, json={"code": 0, "tenant_access_token": "offline"})
-            return httpx.Response(200, json={"code": 0})
-
-        channels = SimpleNamespace(
-            get=lambda _: dict(row),
-            configuration=lambda _: {
-                "app_id": "cli_example",
-                "secret": "offline",
-                "receive_id": "ou_offline",
-                "receive_id_type": "open_id",
-            },
-        )
-        app, _, clock = _offline_delivery(
-            tmp_path / mode,
-            DeliveryTransport(channels, http_transport=httpx.MockTransport(handler)),
-            asyncio.sleep,
-            ["a"],
-        )
-        app.channel_store = channels
-        await app.tick()
-        if mode == "cancel":
-            with pytest.raises(MarketStoreCancelled) as err:
-                await app.wait_for_idle()
-            assert err.value.outcome is outcome
-        else:
-            await app.wait_for_idle()
-        assert len(calls) == (2 if mode == "ok" else 1), (mode, calls)
-        receipt = app.list_runs()["items"][0]["delivery_receipts"]["a"]
-        assert receipt["status"] == ("delivered" if mode == "ok" else "failed"), receipt
-
-    for mode in ("revoke", "change", "cancel", "ok"):
-        await scenario(mode)
-
-
-@pytest.mark.asyncio
-async def test_readiness_disabled_then_next(tmp_path):
-    app, uid, clock = _offline_delivery(tmp_path, None, asyncio.sleep, ["a"])
-    app.channel_store.get = lambda cid: {"id": cid, "enabled": False, "configured": True}
-    due = clock.now
-    clock.now = due.replace(hour=0)
-    other = app.create(automation_body())["id"]
-    app.enable(other)
-    clock.now = due
-    jobs = {}
-    app.scheduler = SimpleNamespace(
-        running=False,
-        remove_job=lambda key: jobs.pop(key, None),
-        add_job=lambda *_, **kw: jobs.update({kw["id"]: kw}),
-        start=lambda: None,
-    )
-    await app.start()
-    await app.wait_for_idle()
-    assert app.get(uid)["readiness"]["reason"] == "delivery_channel_unavailable"
-    assert "automation:" + uid in jobs and "automation:" + other in jobs
-    assert [(r["automation_id"], r["research_status"]) for r in app.list_runs()["items"]] == [
-        (other, "completed")
-    ]
-
-
-@pytest.mark.asyncio
-async def test_readiness_config_crash(tmp_path, monkeypatch):
-    from app.research_web.automation.channels import DeliveryChannelStore
-    from app.research_web.automation.models import DeliveryChannelPut
-
-    class Crash(BaseException):
-        pass
-
-    def crash():
-        raise Crash
-
-    vault = {}
-    backend = SimpleNamespace(
-        get_password=lambda s, a: vault.get((s, a)),
-        set_password=lambda s, a, v: vault.update({(s, a): v}),
-        delete_password=lambda s, a: vault.pop((s, a), None),
-    )
-    store = Store(tmp_path)
-    channels = DeliveryChannelStore(store, keyring_backend=backend)
-
-    def body(endpoint, uid=None):
-        return DeliveryChannelPut(
-            id=uid, name="offline", kind="wecom", endpoint="https://example.org/" + endpoint
-        )
-
-    old = channels.put(body("old"))
-    uid = old["id"]
-    monkeypatch.setattr(store, "save", crash)
-    with pytest.raises(Crash):
-        channels.put(body("new", uid))
-    restored = DeliveryChannelStore(Store(tmp_path), keyring_backend=backend)
-    value = restored.configuration(uid)["endpoint"]
-    assert value.endswith("/old"), value
-    restored.put(body("new", uid))
-    with pytest.raises(AutomationError):
-        restored.configuration_for(old)
-    assert restored.configuration(uid)["endpoint"].endswith("/new")
-    restored.delete(uid)
-
-
-@pytest.mark.asyncio
-async def test_readiness_retry_crash_consumes_intent(tmp_path):
-    class Crash(BaseException):
-        pass
-
-    sent = []
-    checked = []
-
-    async def send(*_):
-        sent.append(1)
-        if len(sent) == 2:
-            raise Crash
-        raise TimeoutError
-
-    def lookup(_run, _target, attempt):
-        checked.append(attempt)
-        return "not_delivered"
-
-    app, _, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a"])
-    app.delivery_lookup = lookup
-    await app.tick()
-    await app.wait_for_idle()
-    row = app.list_runs()["items"][0]
-    with pytest.raises(Crash):
-        await app.retry_delivery_target(row["id"], "a")
-    restored = AutomationService(
-        Store(tmp_path),
-        scheduler=False,
-        now=lambda: clock.now,
-        target_resolver=app.target_resolver,
-        dispatcher=app.dispatcher,
-        channel_store=app.channel_store,
-        delivery_lookup=lookup,
-    )
-    restored._readiness_key = app._readiness_key
-    await restored.start()
-    await restored.wait_for_idle()
-    assert len(sent) == 2 and len(set(checked)) == 2, (sent, checked)
-    assert restored.list_runs()["items"][0]["delivery_receipts"]["a"]["status"] == "not_delivered"
-    await restored.retry_delivery_target(row["id"], "a")
-    assert len(sent) == 3
-
-
-@pytest.mark.asyncio
-async def test_readiness_retry_initial_cancel(tmp_path):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    async def send(*_):
-        raise TimeoutError
-
-    app, _, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a"])
-    app.delivery_lookup = lambda *_: "not_delivered"
-    await app.tick()
-    await app.wait_for_idle()
-    row = app.list_runs()["items"][0]
-    outcome = OperationOutcome(True, True, "retry")
-    clock.decision = MarketStoreCancelled(outcome)
-    with pytest.raises(MarketStoreCancelled) as err:
-        await app.retry_delivery_target(row["id"], "a")
-    assert err.value.outcome is outcome
-    restored = AutomationService(Store(tmp_path), scheduler=False).list_runs()["items"][0]
-    assert restored["delivery_failure_code"] == "readiness_cancelled", restored[
-        "delivery_failure_code"
-    ]
-    assert restored["delivery_receipts"] == row["delivery_receipts"]
-
-
-@pytest.mark.asyncio
-async def test_readiness_unproven_connect_errors(tmp_path):
-    import httpx
-
-    async def scenario(error):
-        calls = []
-
-        async def send(*_):
-            calls.append(1)
-            raise error("offline")
-
-        app, _, _ = _offline_delivery(
-            tmp_path / error.__name__, send, lambda _: asyncio.sleep(0), ["a"]
-        )
-        await app.tick()
-        await app.wait_for_idle()
-        receipt = app.list_runs()["items"][0]["delivery_receipts"]["a"]
-        assert calls == [1] and receipt["status"] == "unknown" and receipt["manual_required"]
-
-    for error in (
-        ConnectionRefusedError,
-        httpx.ConnectError,
-        httpx.ConnectTimeout,
-        httpx.PoolTimeout,
-    ):
-        await scenario(error)
-
-
-@pytest.mark.asyncio
-async def test_readiness_retry_scope_survives_sending_restart(tmp_path):
-    from app.research_web.market_store import MarketStoreCancelled, OperationOutcome
-
-    class Crash(BaseException):
-        pass
-
-    sent = []
-    checked = []
-    outcome = OperationOutcome(False, True)
-
-    async def send(channel, _event):
-        sent.append(channel["id"])
-        if len(sent) == 2:
-            raise Crash
-        raise TimeoutError
-
-    def lookup(_run, target, attempt):
-        checked.append((target, attempt))
-        if len(checked) == 1:
-            raise MarketStoreCancelled(outcome)
-        return "not_delivered"
-
-    app, _, clock = _offline_delivery(tmp_path, send, asyncio.sleep, ["a", "b"])
-    app.delivery_lookup = lookup
-    await app.tick()
-    with pytest.raises(MarketStoreCancelled) as err:
-        await app.wait_for_idle()
-    assert err.value.outcome is outcome
-    row = app.list_runs()["items"][0]
-    assert set(row["delivery_receipts"]) == {"a"}
-    with pytest.raises(Crash):
-        await app.retry_delivery_target(row["id"], "a")
-    restored = AutomationService(
-        Store(tmp_path),
-        scheduler=False,
-        now=lambda: clock.now,
-        target_resolver=app.target_resolver,
-        dispatcher=app.dispatcher,
-        channel_store=app.channel_store,
-        delivery_lookup=lookup,
-    )
-    restored._readiness_key = app._readiness_key
-    pending = restored.list_runs()["items"][0]
-    assert pending["delivery_receipts"]["a"]["status"] == "sending"
-    await restored.start()
-    await restored.wait_for_idle()
-    assert sent == ["a", "a"], sent
-    assert pending["delivery_retry_target"] == {"channel_id": "a"}
-    assert checked[0] == checked[1] and checked[2][1] != checked[1][1] and len(checked) == 3
-    final = restored.list_runs()["items"][0]
-    assert set(final["delivery_receipts"]) == {"a"}
-    assert (
-        final["delivery_status"] == "failed"
-        and final["delivery_receipts"]["a"]["status"] == "not_delivered"
-    )
-    assert "delivery_retry_target" not in final
-    await restored.retry_delivery_target(row["id"], "a")
-    assert sent == ["a", "a", "a"]
-
-
-@pytest.mark.asyncio
-async def test_readiness_channel_test_refusal_502(tmp_path, monkeypatch):
-    from app.research_web.automation import transport
-    from app.research_web.automation.channels import DeliveryChannelStore
-
-    class Refusal(transport._PinnedHTTPSConnection):
-        def connect(self):
-            raise ConnectionRefusedError
-
-        def request(self, *args, **kwargs):
-            raise AssertionError("unexpected request")
-
-    monkeypatch.setattr(transport, "_PinnedHTTPSConnection", Refusal)
-    store = Store(tmp_path)
-    channels = DeliveryChannelStore(store, keyring_backend=SimpleNamespace())
-    store.data["delivery_channels"]["a"] = {"id": "a", "name": "test", "kind": "wecom"}
-    monkeypatch.setattr(
-        channels, "configuration_for", lambda _: {"endpoint": "https://test.example.org/post"}
-    )
-    sender = transport.DeliveryTransport(channels, resolver=lambda *_: ["93.184.216.34"])
-    with pytest.raises(AutomationError) as err:
-        await channels.test("a", transport=sender)
-    assert (err.value.status, err.value.code) == (502, "delivery_channel_test_failed")
-
-
-@pytest.mark.asyncio
-async def test_readiness_smtp_login_gap(tmp_path):
-    import threading
-
-    from app.research_web.automation.transport import DeliveryTransport
-    from app.research_web.market_store import MarketStoreCancelled
-    from app.research_web.market_store.operation import operation_context
-
-    async def scenario(mode):
-        calls = []
-        owner = threading.get_ident()
-
-        class SMTP:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_):
-                calls.append("close")
-
-            def starttls(self, **kwargs):
-                calls.append("tls")
-
-            def login(self, *_):
-                assert threading.get_ident() != owner
-                calls.append("login")
-                if mode == "revoke":
-                    clock.decision = ("blocked", "access_denied", None)
-                if mode == "cancel":
-                    context.cancel()
-
-            def send_message(self, _message):
-                calls.append("send")
-
-        channels = SimpleNamespace(
-            get=lambda cid: {"id": cid, "kind": "smtp", "enabled": True, "configured": True},
-            configuration=lambda _: {
-                "smtp_host": "smtp.example.test",
-                "smtp_port": 587,
-                "smtp_username": "offline",
-                "secret": "sample",
-                "sender": "a@example.test",
-                "recipients": ["b@example.test"],
-            },
-        )
-        sender = DeliveryTransport(channels, smtp_factory=lambda *args, **kwargs: SMTP())
-        app, _, clock = _offline_delivery(tmp_path / mode, sender, asyncio.sleep, ["a"])
-        app.channel_store = channels
-        ready = app._readiness_key
-
-        def check(plan):
-            assert threading.get_ident() == owner
-            return ready(plan)
-
-        app._readiness_key = check
-        with operation_context() as context:
-            context.record_committed("offline")
-            await app.tick()
-            if mode == "cancel":
-                with pytest.raises(MarketStoreCancelled) as err:
-                    await app.wait_for_idle()
-                assert err.value.outcome == context.outcome
-            else:
-                await app.wait_for_idle()
-        assert calls == ["tls", "login"] + (["send"] if mode == "ok" else []) + ["close"], (
-            mode,
-            calls,
-        )
-        row = app.list_runs()["items"][0]
-        assert row["delivery_status"] == ("delivered" if mode == "ok" else "failed")
-        if mode != "ok":
-            assert row["delivery_failure_code"] == (
-                "readiness_cancelled" if mode == "cancel" else "readiness_access_denied"
-            )
-
-    for mode in ("revoke", "cancel", "ok"):
-        await scenario(mode)
-
-
-@pytest.mark.asyncio
-async def test_readiness_ordinary_transport_policy(tmp_path, monkeypatch):
-    from app.research_web.automation import transport
-    from app.research_web.automation.delivery import DeliveryDispatcher
-
-    async def scenario(mode):
-        calls = []
-        delays = []
-
-        class Connection(transport._PinnedHTTPSConnection):
-            def connect(self):
-                calls.append("connect")
-                if mode == "refused":
-                    raise ConnectionRefusedError
-
-            def request(self, *args, **kwargs):
-                calls.append("post")
-
-            def getresponse(self):
-                if mode == "lost":
-                    raise OSError
-                return SimpleNamespace(status=503, getheaders=list, read=lambda _: b"")
-
-        monkeypatch.setattr(transport, "_PinnedHTTPSConnection", Connection)
-        channels = SimpleNamespace(
-            get=lambda cid: {"id": cid, "kind": "wecom", "enabled": True, "configured": True},
-            configuration=lambda _: {"endpoint": "https://test.example.org/post"},
-        )
-        sender = transport.DeliveryTransport(channels, resolver=lambda *_: ["93.184.216.34"])
-
-        async def pause(delay):
-            delays.append(delay)
-
-        app = AutomationService(
-            Store(tmp_path / mode),
-            scheduler=False,
-            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
-            executor=lambda *_: {"status": "completed"},
-            channel_store=channels,
-            dispatcher=DeliveryDispatcher(transport=sender, sleep=pause),
-        )
-        uid = app.create(automation_body())["id"]
-        app.store.data["automations"][uid]["delivery"]["channel_ids"] = ["a"]
-        await app.run(uid)
-        await app.wait_for_idle()
-        row = app.list_runs()["items"][0]
-        assert row["research_status"] == "completed" and row["delivery_status"] == "failed"
-        if mode == "refused":
-            assert calls == ["connect"] * 4 and delays == [5, 30, 120]
-            assert row["delivery_failure_code"] == "delivery_failed"
-        else:
-            assert calls == ["connect", "post"] and delays == [], (mode, calls, delays)
-            assert row["delivery_failure_code"] == "delivery_unconfirmed"
-
-    for mode in ("refused", "lost", "503"):
-        await scenario(mode)
-
-
-@pytest.mark.asyncio
-async def test_readiness_legacy_account_rollback(tmp_path, monkeypatch):
-    import json
-
-    from app.research_web.automation.channels import KEYRING_SERVICE, DeliveryChannelStore
-    from app.research_web.automation.models import DeliveryChannelPut
-
-    uid = "delivery-offline"
-    account = f"channel:{uid}:configuration"
-    raw = json.dumps({"endpoint": "https://example.org/old", "secret": "offline"})
-    vault = {(KEYRING_SERVICE, account): raw}
-    backend = SimpleNamespace(
-        get_password=lambda s, a: vault.get((s, a)),
-        set_password=lambda s, a, v: vault.update({(s, a): v}),
-        delete_password=lambda s, a: vault.pop((s, a), None),
-    )
-    store = Store(tmp_path)
-    channels = DeliveryChannelStore(store, keyring_backend=backend)
-    old = {
-        "id": uid,
-        "name": "old",
-        "kind": "webhook",
-        "configured": True,
-        "enabled": True,
-        "credential_ref": {"service": KEYRING_SERVICE, "account": account},
-    }
-    store.data["delivery_channels"][uid] = old
-    store.save()
-    body = DeliveryChannelPut(
-        id=uid, name="new", kind="webhook", endpoint="https://example.org/new"
-    )
-
-    def fail():
-        raise OSError("offline")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "save", fail)
-        with pytest.raises(OSError):
-            channels.put(body)
-    assert channels.get(uid) == old and vault == {(KEYRING_SERVICE, account): raw}
-    restored = DeliveryChannelStore(Store(tmp_path), keyring_backend=backend)
-    assert restored.configuration(uid)["endpoint"].endswith("/old")
-    new = restored.put(body)
-    assert new["credential_ref"]["account"] != account and (KEYRING_SERVICE, account) not in vault
-    assert restored.configuration(uid)["secret"] == "offline"
-    assert restored.configuration(uid)["endpoint"].endswith("/new")
-    with pytest.raises(AutomationError):
-        restored.configuration_for(old)
-
-
-@pytest.mark.asyncio
-async def test_readiness_smtp_cancel_task_during_login():
-    import threading
-
-    from app.research_web.automation.transport import DeliveryTransport
-
-    loop = asyncio.get_running_loop()
-    entered = asyncio.Event()
-    closed = asyncio.Event()
-    release = threading.Event()
-    calls = []
-
-    class SMTP:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            loop.call_soon_threadsafe(closed.set)
-
-        def starttls(self, **kwargs):
-            calls.append("tls")
-
-        def login(self, *_):
-            calls.append("login")
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(5)
-
-        def send_message(self, _message):
-            calls.append("send")
-
-    channels = SimpleNamespace(
-        configuration=lambda _: {
-            "smtp_host": "smtp.example.test",
-            "smtp_port": 587,
-            "smtp_username": "offline",
-            "secret": "sample",
-            "sender": "a@example.test",
-            "recipients": ["b@example.test"],
-        }
-    )
-    sender = DeliveryTransport(channels, smtp_factory=lambda *args, **kwargs: SMTP())
-    task = asyncio.create_task(sender({"id": "a", "kind": "smtp"}, {"status": "completed"}))
-    try:
-        await asyncio.wait_for(entered.wait(), 5)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    finally:
-        release.set()
-    await asyncio.wait_for(closed.wait(), 5)
-    assert calls == ["tls", "login"], calls
 
 
 @pytest.mark.asyncio
@@ -1468,7 +337,8 @@ async def test_start_resumes_confirmed_running_session_and_completes(tmp_path):
     assert resumed["summary"] == "完成摘要"
 
 
-def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_path):
+@pytest.fixture
+def migration_case(tmp_path):
     store = Store(tmp_path)
     manifest = SimpleNamespace(
         model_dump=lambda mode="json": {
@@ -1479,6 +349,7 @@ def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_
         }
     )
     catalog = SimpleNamespace(
+        _exclusive=nullcontext,
         data={
             "workflows": {
                 "weekly-report": {
@@ -1499,22 +370,64 @@ def test_report_schedule_migration_saves_automation_before_disabling_legacy(tmp_
         _save=lambda: None,
     )
     research = SimpleNamespace(report_workflows=SimpleNamespace(catalog=catalog))
-    service = AutomationService(store, research=research, scheduler=False)
+    service = AutomationService(
+        store, research=research, scheduler=False, now=lambda: datetime(2026, 9, 10, tzinfo=UTC)
+    )
+    return service, catalog
 
+
+def test_report_schedule_migration_saves_automation_before_disabling_legacy(migration_case):
+    service, catalog = migration_case
+    snapshots = []
+    catalog._save = lambda: snapshots.append(
+        (
+            catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"],
+            service.list()["items"][0]["enabled"],
+        )
+    )
+    before = deepcopy(catalog.data)
     preview = service.preview_report_schedule_migrations()
+    item = preview["items"][0]
+    assert (
+        item["eligible"]
+        and item["automation_next_run_at"]
+        == item["legacy_next_run_at"]
+        == item["saved_next_run_at"]
+    )
+    assert catalog.data == before and not service.list()["items"] and not snapshots
     applied = service.apply_report_schedule_migrations(["weekly-report"])
 
     assert preview["items"][0]["workflow_id"] == "weekly-report"
     automation = service.list()["items"][0]
     assert automation["target"]["version"] == 3
+    assert snapshots == [(False, False)]
     assert automation["enabled"] is True
     assert catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"] is False
     assert applied["migrated"][0]["automation_id"] == automation["id"]
 
 
+def test_transfer_restores_catalog_when_store_stays_unwritable(migration_case, monkeypatch):
+    service, catalog = migration_case
+    persisted = []
+
+    def unavailable():
+        raise OSError("unavailable")
+
+    def save_catalog():
+        persisted.append(catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"])
+        monkeypatch.setattr(service.store, "save", unavailable)
+
+    catalog._save = save_catalog
+    with pytest.raises(AutomationError, match="恢复不完整"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert persisted == [False, True]
+    assert not service.list()["items"]
+
+
 def test_report_schedule_migration_rolls_back_both_indexes_on_failure(tmp_path):
     store = Store(tmp_path)
     catalog = SimpleNamespace(
+        _exclusive=nullcontext,
         data={
             "workflows": {
                 "broken": {
@@ -1545,6 +458,41 @@ def test_report_schedule_migration_rolls_back_both_indexes_on_failure(tmp_path):
 
     assert service.list()["items"] == []
     assert catalog.data == before
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"next_run_at": "2026-09-04T10:00:00+00:00"}, "schedule_time_mismatch"),
+        ({"owner_id": "owner"}, "schedule_owner_required"),
+        ({"dispatch_mode": "mcp_pull"}, "schedule_external_dispatch"),
+        ({"next_run_at": None}, "schedule_migration_invalid"),
+        ({"kind": "once", "once_at": "2026-09-01T00:00:00+00:00"}, "schedule_time_mismatch"),
+    ],
+)
+def test_simulation_blocks_unsafe_transfer(migration_case, changes, reason):
+    service, catalog = migration_case
+    assert service.preview_report_schedule_migrations()["items"][0]["eligible"]
+    catalog.data["workflows"]["weekly-report"]["schedule"].update(changes)
+    before = deepcopy(catalog.data)
+    item = service.preview_report_schedule_migrations()["items"][0]
+    assert not item["eligible"] and item["reason"] == reason
+    with pytest.raises(AutomationError, match="迁移失败"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert catalog.data == before and not service.list()["items"]
+
+
+def test_transfer_crossing_due_time_rolls_back(migration_case):
+    service, catalog = migration_case
+    before = deepcopy(catalog.data)
+
+    def advance_clock():
+        service.now = lambda: datetime(2026, 9, 11, 10, tzinfo=UTC)
+
+    catalog._save = advance_clock
+    with pytest.raises(AutomationError, match="迁移失败"):
+        service.apply_report_schedule_migrations(["weekly-report"])
+    assert catalog.data == before and not service.list()["items"]
 
 
 @pytest.mark.asyncio
@@ -2047,6 +995,25 @@ async def test_initial_checkpoint_failure_stops_only_verified_new_report(tmp_pat
     )
 
 
+@pytest.mark.asyncio
+async def test_weekly_transfer_runs_once_for_repeated_tick(migration_case):
+    service, catalog = migration_case
+    executions = []
+
+    async def execute(automation, run):
+        executions.append((automation["target"]["id"], run["scheduled_for"]))
+        return {"status": "completed", "summary": "fixture"}
+
+    service.executor = execute
+    service.apply_report_schedule_migrations(["weekly-report"])
+    assert not catalog.data["workflows"]["weekly-report"]["schedule"]["enabled"]
+    due = datetime(2026, 9, 11, 10, tzinfo=UTC)
+    await asyncio.gather(service.tick(due), service.tick(due))
+    await service.wait_for_idle()
+    assert executions == [("weekly-report", due.isoformat())]
+    assert len(service.list_runs()["items"]) == 1
+
+
 T = datetime(2026, 12, 22, 8, tzinfo=UTC)
 MIN = timedelta(minutes=1)
 SCOPE = StoreScope("owner", "licensed", "src", "c" * 64)
@@ -2311,269 +1278,6 @@ async def test_warehouse_to_automation(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("seconds", [299, 300, 301])
-async def test_readiness_real_scheduler_revision(tmp_path, seconds):
-    from app.research_web.automation.service import ScheduledReader
-    from app.research_web.datahub.readiness import ReadinessReader
-    from tests.research_web.test_datahub_warehouse import ReadinessTests
-
-    warehouse = ReadinessTests()
-    warehouse.setUp()
-
-    def provider(uid, version, due):
-        assert (uid, version, due) == (plan_id, 1, original)
-        return (
-            ScheduledReader(
-                "alice",
-                warehouse.scope,
-                warehouse.dataset,
-                ReadinessReader(warehouse.service, warehouse.lookup),
-            ),
-            warehouse.period,
-        )
-
-    app, plan_id, clock = _gated_service(tmp_path, provider)
-    original = clock.now
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def execute(plan, row):
-        clock.executions.append(row["id"])
-        entered.set()
-        await release.wait()
-        return {"status": "completed", "suppress_delivery": True}
-
-    app.executor = execute
-
-    async def fire():
-        await asyncio.gather(
-            *(app._scheduled_fire(plan_id, original.isoformat()) for _ in range(2))
-        )
-
-    await fire()
-    assert app.get(plan_id)["readiness"]["status"] == "pending" and not app.list_runs()["items"]
-    warehouse.commit(*warehouse.facts)
-    await fire()
-    await asyncio.wait_for(entered.wait(), 3)
-    try:
-        warehouse.commit(
-            replace(
-                warehouse.facts[0],
-                source_version="v2",
-                value_json="2",
-                ingested_at=warehouse.t + 2 * MIN,
-            )
-        )
-        clock.now = original + MIN
-        await fire()
-        assert app.get(plan_id)["readiness"] == {"status": "pending", "reason": "run_active"}
-        assert len(app.list_runs()["items"]) == 1
-    finally:
-        release.set()
-        await app.wait_for_idle()
-    clock.now = original + timedelta(seconds=seconds)
-    await fire()
-    await app.wait_for_idle()
-    if seconds <= 300:
-        await asyncio.gather(app.run(plan_id), app.tick())
-    else:
-        assert app.get(plan_id)["readiness"]["reason"] == "deadline_exceeded"
-    restored = AutomationService(
-        Store(tmp_path),
-        scheduler=False,
-        now=lambda: clock.now,
-        readiness_provider=provider,
-        target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
-        executor=execute,
-    )
-    await restored.start()
-    await restored.wait_for_idle()
-    runs = restored.list_runs()["items"]
-    assert len(runs) == len(clock.executions) == (2 if seconds <= 300 else 1)
-    assert all(row["research_status"] == "completed" for row in runs)
-    assert {row["id"] for row in runs} == set(clock.executions)
-
-
-@pytest.mark.asyncio
-async def test_readiness_ordinary_restart_does_not_repeat_partial_delivery(tmp_path):
-    class Crash(BaseException):
-        pass
-
-    sent = []
-
-    async def deliver(run, channel, event):
-        sent.append(channel["id"])
-        if channel["id"] == "b":
-            raise Crash
-        return {"status": "delivered", "attempts": 1, "failure_code": None}
-
-    def service():
-        return AutomationService(
-            Store(tmp_path),
-            scheduler=False,
-            executor=lambda *_: pytest.fail("unexpected research"),
-            channel_store=SimpleNamespace(
-                get=lambda cid: {"id": cid, "enabled": True, "configured": True}
-            ),
-            dispatcher=SimpleNamespace(deliver=deliver),
-            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
-        )
-
-    app = service()
-    plan = app.create(
-        automation_body(delivery={"channel_ids": ["a", "b"], "include_attachments": False})
-    )
-    row = app._new_run(
-        plan["id"], trigger="schedule", scheduled_for=None, retry_of=None, status="completed"
-    )
-    with pytest.raises(Crash):
-        await app._deliver(row["definition_snapshot"], row)
-    for _ in range(2):
-        restored = service()
-        await asyncio.gather(restored.start(), restored.start())
-        await restored.wait_for_idle()
-        run = restored.list_runs()["items"][0]
-        assert (
-            run["delivery_status"] == "failed"
-            and run["delivery_failure_code"] == "delivery_unconfirmed"
-        )
-        assert run["delivery_receipts"]["a"]["status"] == "delivered"
-        assert run["delivery_receipts"]["b"]["manual_required"] is True
-        assert sent == ["a", "b"]
-    # Old snapshots cannot distinguish not-yet-sent from accepted without an ack.
-    legacy = restored.store.data["automation_runs"][row["id"]]
-    legacy.pop("delivery_receipts")
-    legacy.update(delivery_status="pending", delivery_failure_code=None)
-    restored.store.save()
-    restored = service()
-    await restored.start()
-    await restored.wait_for_idle()
-    assert restored.list_runs()["items"][0]["delivery_failure_code"] == "delivery_unconfirmed"
-    assert sent == ["a", "b"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("startup", [False, True])
-async def test_failed_date_job_rearms_and_allows_peer(tmp_path, monkeypatch, startup):
-    service, uid, clock = _gated_service(tmp_path)
-    due = clock.now.isoformat()
-    peer = service.create(automation_body(), readiness_wait_minutes=5)
-    service.enable(peer["id"])
-    service.store.data["automations"][peer["id"]]["next_run_at"] = due
-    jobs = {}
-    service.scheduler = SimpleNamespace(
-        running=True,
-        remove_job=lambda key: jobs.pop(key, None),
-        get_job=jobs.get,
-        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
-    )
-    save = service.store.save
-
-    def fail_once():
-        if not service.store.data["automations"][uid].get("readiness"):
-            return save()
-        monkeypatch.setattr(service.store, "save", save)
-        raise OSError("offline")
-
-    monkeypatch.setattr(service.store, "save", fail_once)
-    with pytest.raises(OSError):
-        if startup:
-            await service.start()
-        else:
-            await service._scheduled_fire(uid, due)
-    assert service.get(peer["id"])["readiness"]["reason"] == "missing_authority"
-    callback, job = jobs.pop("automation:" + uid)
-    assert job["args"] == [uid, due] and job["run_date"] > clock.now
-    clock.now = job["run_date"]
-    await callback(*job["args"])
-    assert service.get(uid)["readiness"]["reason"] == "missing_authority"
-    assert not clock.executions
-
-
-@pytest.mark.asyncio
-async def test_running_save_failure_releases_revision(tmp_path, monkeypatch):
-    service, _uid, clock = _gated_service(tmp_path)
-    key = "automation-run-" + "a" * 64
-    monkeypatch.setattr(service, "_readiness_key", lambda _: ("ready", "verified", key))
-    await service.tick()
-    save = service.store.save
-
-    def fail_once():
-        monkeypatch.setattr(service.store, "save", save)
-        raise StoreError("offline")
-
-    monkeypatch.setattr(service.store, "save", fail_once)
-    await asyncio.gather(service.tasks[key], return_exceptions=True)
-    assert key not in service.tasks and not clock.executions
-    assert Store(tmp_path).data["automation_runs"][key]["research_status"] == "failed"
-    key = "automation-run-" + "b" * 64
-    await service.tick()
-    await service.wait_for_idle()
-    assert clock.executions == [key]
-
-
-@pytest.mark.asyncio
-async def test_date_callback_respects_maintenance_and_latest_eligibility(tmp_path):
-    service, uid, clock = _gated_service(tmp_path)
-    jobs = {}
-    service.scheduler = SimpleNamespace(
-        remove_job=lambda key: jobs.pop(key, None),
-        get_job=jobs.get,
-        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
-    )
-    service.research = SimpleNamespace(maintenance=SimpleNamespace(transaction=True))
-    due = clock.now.isoformat()
-    await service._scheduled_fire(uid, due)
-    callback, job = jobs.pop("automation:" + uid)
-    assert job["args"] == [uid, due] and job["run_date"] > clock.now
-    assert not service.get(uid).get("readiness") and not clock.executions
-    service.research.maintenance.transaction = False
-    clock.now = job["run_date"]
-
-    async def collection_failure(now):
-        service.eligibility = lambda _: False
-        raise RuntimeError("offline")
-
-    service.collection_tick = collection_failure
-    with pytest.raises(RuntimeError, match="offline"):
-        await callback(*job["args"])
-    assert not jobs and not clock.executions
-
-
-@pytest.mark.asyncio
-async def test_date_job_rearms_new_period_after_second_save_fails(tmp_path, monkeypatch):
-    service, uid, clock = _gated_service(tmp_path)
-    due = clock.now
-    latest = due + timedelta(days=3)
-    clock.now = latest + timedelta(seconds=1)
-    jobs = {}
-    service.scheduler = SimpleNamespace(
-        remove_job=lambda key: jobs.pop(key, None),
-        get_job=jobs.get,
-        add_job=lambda callback, *args, **kw: jobs.update({kw["id"]: (callback, kw)}),
-    )
-    save = service.store.save
-    writes = 0
-
-    def fail_second():
-        nonlocal writes
-        writes += 1
-        if writes == 2:
-            raise StoreError("offline")
-        return save()
-
-    monkeypatch.setattr(service.store, "save", fail_second)
-    with pytest.raises(StoreError):
-        await service._scheduled_fire(uid, due.isoformat())
-    assert Store(tmp_path).data["automations"][uid]["next_run_at"] == latest.isoformat()
-    callback, job = jobs.pop("automation:" + uid)
-    assert job["args"] == [uid, latest.isoformat()] and job["run_date"] > clock.now
-    clock.now = job["run_date"]
-    await callback(*job["args"])
-    assert service.get(uid)["readiness"]["reason"] == "missing_authority"
-    assert writes == 3 and not clock.executions
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("resume", [True, False])
 @pytest.mark.parametrize("checkpoint", ["sending", "delivered", "cancel", "completion"])
 @pytest.mark.parametrize("persistent", [False, True])
@@ -2649,7 +1353,7 @@ async def test_recovery_delivery_checkpoint_isolated(
     if checkpoint == "cancel":
         with pytest.raises(asyncio.CancelledError):
             await app.wait_for_idle()
-    elif persistent:
+    elif checkpoint == "completion" and persistent:
         with pytest.raises(StoreError):
             await app.wait_for_idle()
     else:
@@ -2679,11 +1383,12 @@ async def test_recovery_delivery_checkpoint_isolated(
         assert sent == ["a"] and research == (["existing"] if resume else ["new"])
         return
     assert disk["research_status"] == "completed" and disk["summary"] == "完成"
-    assert disk["delivery_status"] == ("pending" if persistent else "failed")
-    if not persistent:
-        assert disk["delivery_failure_code"] == (
-            "service_stopped" if checkpoint == "cancel" else "storage_unavailable"
-        )
+    if checkpoint == "cancel":
+        assert disk["delivery_status"] == ("pending" if persistent else "failed")
+        if not persistent:
+            assert disk["delivery_failure_code"] == "service_stopped"
+    else:
+        assert disk["delivery_status"] == "pending"
     assert len(sent) == int(checkpoint != "sending")
     for _ in range(2):
         restored = service()
@@ -2693,9 +1398,9 @@ async def test_recovery_delivery_checkpoint_isolated(
         assert item["research_status"] == "completed"
         if persistent and checkpoint != "sending":
             assert item["delivery_receipts"]["a"]["manual_required"] is True
-        if persistent and checkpoint == "sending":
+        if checkpoint == "sending" or (checkpoint == "delivered" and not persistent):
             assert item["delivery_status"] == "delivered"
-        assert len(sent) == int(persistent or checkpoint != "sending")
+        assert len(sent) == 1
         assert research == (["existing"] if resume else ["new"])
 
 
@@ -2704,6 +1409,8 @@ async def test_recovery_delivery_checkpoint_isolated(
 @pytest.mark.parametrize("change", ["cancel", "revoke", "revision", "allow"])
 async def test_business_connection_guard(tmp_path, monkeypatch, kind, change):
     import threading
+
+    from test_automation_schedule import _offline_delivery
 
     from app.research_web.automation import transport
 
@@ -2776,6 +1483,8 @@ async def test_business_connection_guard(tmp_path, monkeypatch, kind, change):
 
 @pytest.mark.asyncio
 async def test_retry_start_exclusion(tmp_path):
+    from test_automation_schedule import _offline_delivery
+
     from app.research_web.automation.delivery import BeforeSendError
 
     paused, release = asyncio.Event(), asyncio.Event()
@@ -2827,6 +1536,8 @@ async def test_retry_start_exclusion(tmp_path):
 @pytest.mark.parametrize("recover", [False, True])
 @pytest.mark.parametrize("verdict", ["accepted", "delivered", "missing", "error", "not_delivered"])
 async def test_recheck_retry_receipt(tmp_path, recover, verdict):
+    from test_automation_schedule import _offline_delivery
+
     calls = []
     checked = []
 
@@ -2882,6 +1593,8 @@ async def test_recheck_retry_receipt(tmp_path, recover, verdict):
 @pytest.mark.asyncio
 async def test_smtp_partial_refusal(tmp_path):
     from unittest.mock import MagicMock
+
+    from test_automation_schedule import _offline_delivery
 
     from app.research_web.automation.transport import DeliveryTransport
 

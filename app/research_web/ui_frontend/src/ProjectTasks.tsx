@@ -155,7 +155,7 @@ export function ProjectTasks({ sessionId }: { sessionId: string }) {
   }
 
   return <>
-    <Button size="sm" aria-haspopup="dialog" disabled={busy} onClick={() => { setOpen(true); refresh(); }}>外部委托</Button>
+    <Button size="sm" aria-haspopup="dialog" disabled={busy} onClick={e => { e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover(); setOpen(true); refresh(); }}>外部委托</Button>
     <GlassModal open={open} title="外部研究委托" onClose={() => {
       setOpen(false); setHistory(undefined); setChosen([]); setGrant('');
     }}>

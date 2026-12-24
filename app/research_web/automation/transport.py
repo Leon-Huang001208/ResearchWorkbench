@@ -333,7 +333,7 @@ class DeliveryTransport:
         return "\n\n".join(values)
 
     async def _webhook(
-        self, kind: str, configuration: dict, event: dict, business_extensions
+        self, kind: str, configuration: dict, event: dict, business_extensions=None
     ) -> None:
         endpoint = configuration.get("endpoint")
         if not endpoint:
@@ -386,7 +386,7 @@ class DeliveryTransport:
                     endpoint,
                     content=body.encode("utf-8"),
                     headers=headers,
-                    extensions=business_extensions(transport),
+                    extensions=business_extensions(transport) if business_extensions else {},
                 )
         finally:
             _DELIVERY_SUPPRESS_HTTP_CLIENT_LOGS.reset(token)
