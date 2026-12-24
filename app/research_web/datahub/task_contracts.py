@@ -246,8 +246,8 @@ class StockQuote(TaskArguments):
     assets: list[str] | None = Field(
         default=None,
         min_length=1,
-        max_length=20,
-        description="最多 20 只同市场股票，如 600519.SH、00700.HK 或 AAPL.US。",
+        max_length=50,
+        description="标准 snapshot 最多 20 只同市场股票；view=tencent_overseas 最多 50 只同市场港股（如 00700.HK）或美股（如 AAPL.US）。",
     )
     windcode: str | None = Field(default=None, max_length=64)
     indexes: str | list[str] | None = Field(
@@ -261,9 +261,13 @@ class StockQuote(TaskArguments):
     fields: list[_QuoteField] = Field(
         default_factory=_default_quote_fields, description="仅 snapshot 可传，默认仅 price。"
     )
-    view: Literal["snapshot", "sina_source", "sina_market_page"] = Field(
+    view: Literal["snapshot", "sina_source", "sina_market_page", "tencent_overseas"] = Field(
         default="snapshot",
-        description="snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。",
+        description=(
+            "snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；"
+            "sina_market_page=新浪沪深全市场分页快照；"
+            "tencent_overseas=腾讯公开接口批量港股/美股快照（单次最多 50 只同市场标的）。"
+        ),
     )
     refresh: bool = False
 
@@ -271,6 +275,22 @@ class StockQuote(TaskArguments):
     def validate_quote_target(self):
         if self.windcode is not None:
             _single_windcode(self.windcode)
+        if self.view == "tencent_overseas":
+            if not self.assets:
+                raise ValueError("quote_target_required")
+            if (
+                self.windcode is not None
+                or self.begin is not None
+                or self.end is not None
+                or self.exchange is not None
+                or self.board is not None
+                or self.page is not None
+                or self.indexes is not None
+            ):
+                raise ValueError("unsupported_overseas_quote")
+            return self
+        if self.assets and len(self.assets) > 20:
+            raise ValueError("invalid_asset_count")
         if self.view == "sina_market_page":
             return self
         has_pool = self.exchange is not None or self.board is not None or self.page is not None
@@ -403,23 +423,63 @@ class StockFlowMargin(TaskArguments):
 
 
 class StockBoard(TaskArguments):
-    dataset: Literal["limit_up_pool", "billboard"] = Field(
-        description="limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。"
+    dataset: Literal[
+        "limit_up_pool",
+        "broken_limit_pool",
+        "limit_down_pool",
+        "prev_limit_up_pool",
+        "billboard",
+        "daily_billboard",
+    ] = Field(
+        description=(
+            "limit_up_pool=东财指定交易日涨停池；broken_limit_pool=炸板池；"
+            "limit_down_pool=跌停池；prev_limit_up_pool=昨日涨停今日表现；"
+            "billboard=东财个股龙虎榜；daily_billboard=指定交易日全市场龙虎榜。"
+        )
     )
-    date: str | None = Field(default=None, description="limit_up_pool 必填，格式 YYYY-MM-DD。")
+    date: str | None = Field(
+        default=None,
+        description=(
+            "limit_up_pool / broken_limit_pool / limit_down_pool / prev_limit_up_pool / "
+            "daily_billboard 必填，格式 YYYY-MM-DD。"
+        ),
+    )
     asset: str | None = Field(
-        default=None, description="billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。"
+        default=None, description="billboard 必填，如 600519.SH。其余数据集不接受 asset。"
     )
-    page: int = Field(default=1, ge=1, le=9999, description="billboard 分页页码。")
+    page: int = Field(
+        default=1, ge=1, le=9999, description="billboard / daily_billboard 分页页码。"
+    )
+    page_size: int | None = Field(
+        default=None,
+        ge=1,
+        le=200,
+        description="仅 daily_billboard 可选，默认 100，最大 200。",
+    )
 
     @model_validator(mode="after")
     def validate_board_args(self):
-        if self.dataset == "limit_up_pool" and not self.date:
-            raise ValueError("limit_up_date_required")
-        if self.dataset == "limit_up_pool" and self.asset is not None:
-            raise ValueError("limit_up_pool_asset_unsupported")
+        date_datasets = {
+            "limit_up_pool",
+            "broken_limit_pool",
+            "limit_down_pool",
+            "prev_limit_up_pool",
+            "daily_billboard",
+        }
+        if self.dataset in date_datasets:
+            if not self.date:
+                err = (
+                    "limit_up_date_required"
+                    if self.dataset == "limit_up_pool"
+                    else f"{self.dataset}_date_required"
+                )
+                raise ValueError(err)
+            if self.asset is not None:
+                raise ValueError(f"{self.dataset}_asset_unsupported")
         if self.dataset == "billboard" and not self.asset:
             raise ValueError("billboard_asset_required")
+        if self.page_size is not None and self.dataset != "daily_billboard":
+            raise ValueError("page_size_unsupported")
         return self
 
 
@@ -1400,7 +1460,7 @@ TASKS = {
             "get_stock_quote",
             "market_snapshot",
             StockQuote,
-            "按来源覆盖查询港美股快照，获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+            "按来源覆盖查询港美股快照（含腾讯免密钥批量港美快照 view=tencent_overseas），获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
         ),
         (
             "get_stock_kline",
@@ -1436,7 +1496,7 @@ TASKS = {
             "get_stock_board",
             "external_data",
             StockBoard,
-            "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。",
+            "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）、炸板池（broken_limit_pool）、跌停池（limit_down_pool）、昨日涨停表现（prev_limit_up_pool）、全市场龙虎榜（daily_billboard）或个股龙虎榜（billboard）。",
         ),
         (
             "get_stock_consensus",
@@ -1692,8 +1752,18 @@ _STOCK_SAMPLE_ROUTES = {
     "market_page": ("ext_sina", "cn-stock-market-page", {"page"}, set()),
     "daily_sample": ("ext_sina", "cn-stock-daily-sample", {"asset", "count"}, {"asset"}),
     "tencent_daily": ("ext_tencent", "cn-stock-qfq-daily", {"asset"}, {"asset"}),
+    "tencent_overseas": ("ext_tencent", "overseas-stock-quote-batch", {"codes"}, {"codes"}),
     "sina_quote": ("ext_sina", "cn-stock-quote", {"asset"}, {"asset"}),
     "limit_up": ("ext_eastmoney", "stock-limit-up-pool", {"date"}, {"date"}),
+    "broken_limit": ("ext_eastmoney", "stock-broken-limit-pool", {"date"}, {"date"}),
+    "limit_down": ("ext_eastmoney", "stock-limit-down-pool", {"date"}, {"date"}),
+    "prev_limit_up": ("ext_eastmoney", "stock-prev-limit-up-pool", {"date"}, {"date"}),
+    "daily_billboard": (
+        "ext_eastmoney",
+        "stock-daily-billboard",
+        {"date", "page", "page_size"},
+        {"date"},
+    ),
 }
 _STOCK_RESEARCH_DATASETS = {
     "financial_highlights": "stock-financial-highlights",
@@ -1855,7 +1925,7 @@ def _tool_implemented_sources(tool_name: str, static_catalog: dict) -> list[str]
         candidates = (
             capability_sources("market_snapshot")
             | capability_sources("market_intraday")
-            | {_STOCK_SAMPLE_ROUTES["sina_quote"][0]}
+            | {_STOCK_SAMPLE_ROUTES["sina_quote"][0], _STOCK_SAMPLE_ROUTES["tencent_overseas"][0]}
         )
         return sorted(candidates)
 
@@ -2223,11 +2293,22 @@ def _stock_external_query(name: str, selected: str, values: dict) -> BusinessQue
             params_match(allowed, required)
             if selected == "market_page":
                 params = {"page": values.get("page", 1)}
-            elif selected == "limit_up":
+            elif selected == "tencent_overseas":
+                params = {"codes": values["codes"]}
+            elif selected in {"limit_up", "broken_limit", "limit_down", "prev_limit_up"}:
                 day = values["date"]
                 if date.fromisoformat(day).isoformat() != day:
                     raise ValueError("invalid_date_range")
                 params = {"date": day.replace("-", "")}
+            elif selected == "daily_billboard":
+                day = values["date"]
+                if date.fromisoformat(day).isoformat() != day:
+                    raise ValueError("invalid_date_range")
+                params = {
+                    "trade_date": day,
+                    "page": values.get("page", 1),
+                    "page_size": values.get("page_size", 100),
+                }
             else:
                 code, exchange = stock_code()
                 symbol = exchange.lower() + code
@@ -2481,8 +2562,26 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     if name == "get_stock_board":
         board_ds = values.pop("dataset")
-        if board_ds == "limit_up_pool":
-            return request_id, _stock_external_query(name, "limit_up", {"date": values["date"]})
+        pool_routes = {
+            "limit_up_pool": "limit_up",
+            "broken_limit_pool": "broken_limit",
+            "limit_down_pool": "limit_down",
+            "prev_limit_up_pool": "prev_limit_up",
+        }
+        if board_ds in pool_routes:
+            return request_id, _stock_external_query(
+                name, pool_routes[board_ds], {"date": values["date"]}
+            )
+        if board_ds == "daily_billboard":
+            return request_id, _stock_external_query(
+                name,
+                "daily_billboard",
+                {
+                    "date": values["date"],
+                    "page": values.get("page", 1),
+                    "page_size": values.get("page_size", 100),
+                },
+            )
         return request_id, _stock_external_query(
             name, "billboard", {"asset": values["asset"], "page": values.get("page", 1)}
         )
@@ -3660,6 +3759,35 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     # Stock quote (market_snapshot)
     if capability == "market_snapshot":
+        if values.get("view") == "tencent_overseas":
+            if "fields" in arguments:
+                raise ValueError("stock_tool_parameter_mismatch")
+            raw_assets = list(values.get("assets") or [])
+            if not 1 <= len(raw_assets) <= 50:
+                raise ValueError("invalid_asset_count")
+            tencent_codes: list[str] = []
+            seen_codes: set[str] = set()
+            markets: set[str] = set()
+            for asset in raw_assets:
+                overseas = foreign_equity(asset)
+                if not overseas:
+                    raise ValueError("invalid_asset")
+                market = overseas[-2:]
+                markets.add(market)
+                ticker = overseas[:-3]
+                code = f"hk{ticker}" if market == "HK" else f"us{ticker.replace('-', '.')}"
+                if code in seen_codes:
+                    raise ValueError("invalid_asset")
+                seen_codes.add(code)
+                tencent_codes.append(code)
+            if len(markets) != 1:
+                raise ValueError("invalid_asset")
+            query = _stock_external_query(
+                name, "tencent_overseas", {"codes": ",".join(tencent_codes)}
+            )
+            if values.get("refresh"):
+                query = query.model_copy(update={"refresh": True})
+            return request_id, query
         targets = list(values.get("assets", []))
         if values.get("windcode"):
             targets.append(values["windcode"])

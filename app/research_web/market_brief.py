@@ -172,6 +172,57 @@ def _read_yield_anchor(conn: sqlite3.Connection, series_id: str) -> dict[str, An
     }
 
 
+def _read_southbound_anchor(conn: sqlite3.Connection) -> dict[str, Any]:
+    empty = {"net_buy": None, "date": None, "unit": None}
+    if not _table_exists(conn, "macro_series_pit"):
+        return empty
+    row = conn.execute("""
+        SELECT business_date, value
+        FROM macro_series_pit
+        WHERE series_id = 'HK_SOUTHBOUND_NET_BUY' AND value IS NOT NULL
+        ORDER BY business_date DESC
+        LIMIT 1
+        """).fetchone()
+    if row is None:
+        return empty
+    val = _to_float(row["value"])
+    dt = str(row["business_date"] or "").strip() or None
+    if val is None:
+        return empty
+    return {
+        "net_buy": round(val, 2),
+        "date": dt,
+        "unit": "亿元",
+    }
+
+
+def _read_margin_anchor(conn: sqlite3.Connection) -> dict[str, Any]:
+    empty = {"balance": None, "change": None, "date": None, "unit": None}
+    if not _table_exists(conn, "macro_series_pit"):
+        return empty
+    rows = conn.execute("""
+        SELECT business_date, value
+        FROM macro_series_pit
+        WHERE series_id = 'CN_MARGIN_BALANCE_TOTAL_YI' AND value IS NOT NULL
+        ORDER BY business_date DESC
+        LIMIT 2
+        """).fetchall()
+    if not rows:
+        return empty
+    latest_val = _to_float(rows[0]["value"])
+    latest_dt = str(rows[0]["business_date"] or "").strip() or None
+    if latest_val is None:
+        return empty
+    prev_val = _to_float(rows[1]["value"]) if len(rows) >= 2 else None
+    change = round(latest_val - prev_val, 2) if prev_val is not None else None
+    return {
+        "balance": round(latest_val, 2),
+        "change": change,
+        "date": latest_dt,
+        "unit": "亿元",
+    }
+
+
 def _read_prev_a_share_turnover(
     conn: sqlite3.Connection,
     *,
@@ -255,6 +306,8 @@ def read_lake_anchors(*, before_date: str | None = None) -> dict[str, Any]:
         turnover = _read_prev_a_share_turnover(conn, before_date=before_date)
         cn_10y = _read_yield_anchor(conn, "CN_BOND_10Y")
         us_10y = _read_yield_anchor(conn, "US_BOND_10Y")
+        southbound = _read_southbound_anchor(conn)
+        margin = _read_margin_anchor(conn)
     except sqlite3.Error as exc:
         log.warning("market_lake_anchors_query_failed", error_type=type(exc).__name__)
         return _empty_lake_anchors()
@@ -263,12 +316,24 @@ def read_lake_anchors(*, before_date: str | None = None) -> dict[str, Any]:
 
     dates = [
         d
-        for d in (turnover.get("trade_date"), cn_10y.get("date"), us_10y.get("date"))
+        for d in (
+            turnover.get("trade_date"),
+            cn_10y.get("date"),
+            us_10y.get("date"),
+            southbound.get("date"),
+            margin.get("date"),
+        )
         if isinstance(d, str) and d
     ]
     available = any(
         v is not None
-        for v in (turnover.get("total_amount"), cn_10y.get("value"), us_10y.get("value"))
+        for v in (
+            turnover.get("total_amount"),
+            cn_10y.get("value"),
+            us_10y.get("value"),
+            southbound.get("net_buy"),
+            margin.get("balance"),
+        )
     )
     return {
         "available": available,
@@ -278,6 +343,8 @@ def read_lake_anchors(*, before_date: str | None = None) -> dict[str, Any]:
             "cn_10y": cn_10y,
             "us_10y": us_10y,
         },
+        "southbound": southbound,
+        "margin": margin,
     }
 
 
@@ -450,6 +517,28 @@ def build_market_brief_markdown(snapshot: dict[str, Any] | None) -> tuple[str, s
         lines.append(f"- 两市成交额：{_fmt_money_cn(total_amt)}{comp_part}{est_part}")
     if up_cnt is None and down_cnt is None and total_amt is None:
         lines.append("- A股广度与成交额：暂无快照数据")
+
+    southbound = data.get("southbound") if isinstance(data.get("southbound"), dict) else {}
+    margin = data.get("margin") if isinstance(data.get("margin"), dict) else {}
+    sb_net = _to_float(southbound.get("net_buy"))
+    mg_bal = _to_float(margin.get("balance"))
+    mg_chg = _to_float(margin.get("change"))
+    anchor_parts: list[str] = []
+    if sb_net is not None:
+        sb_unit = _sanitize_text(southbound.get("unit") or "亿元", max_len=12)
+        sb_sign = "+" if sb_net > 0 else ""
+        sb_dt = _sanitize_text(southbound.get("date"), max_len=16)
+        dt_part = f"（截至 {sb_dt}）" if sb_dt else ""
+        anchor_parts.append(f"南向净买 {sb_sign}{sb_net:.2f}{sb_unit}{dt_part}")
+    if mg_bal is not None:
+        mg_unit = _sanitize_text(margin.get("unit") or "亿元", max_len=12)
+        mg_dt = _sanitize_text(margin.get("date"), max_len=16)
+        chg_part = f"{'+' if mg_chg > 0 else ''}{mg_chg:.2f}{mg_unit}" if mg_chg is not None else ""
+        meta = "，".join(p for p in (chg_part, f"截至 {mg_dt}" if mg_dt else "") if p)
+        meta_part = f"（{meta}）" if meta else ""
+        anchor_parts.append(f"两融余额 {mg_bal:.2f}{mg_unit}{meta_part}")
+    if anchor_parts:
+        lines.append(f"- 资金锚点：{' · '.join(anchor_parts)}")
     lines.append("")
 
     # 3. 短线情绪
@@ -466,13 +555,18 @@ def build_market_brief_markdown(snapshot: dict[str, Any] | None) -> tuple[str, s
         else breadth.get("limit_down")
     )
     broken = _to_int(sentiment.get("broken_count"))
-    seal_rate = _to_float(sentiment.get("seal_rate_pct"))
+    seal_rate = _to_float(
+        sentiment.get("true_seal_rate_pct")
+        if sentiment.get("true_seal_rate_pct") is not None
+        else sentiment.get("seal_rate_pct")
+    )
+    prev_lu_avg = _to_float(sentiment.get("prev_limit_up_avg_pct"))
     max_boards = _to_int(
         sentiment.get("max_consecutive_boards")
         if sentiment.get("max_consecutive_boards") is not None
         else sentiment.get("max_boards")
     )
-    if any(v is not None for v in (lu, ld, broken, seal_rate, max_boards)):
+    if any(v is not None for v in (lu, ld, broken, seal_rate, prev_lu_avg, max_boards)):
         parts: list[str] = []
         if lu is not None or ld is not None:
             parts.append(
@@ -481,7 +575,10 @@ def build_market_brief_markdown(snapshot: dict[str, Any] | None) -> tuple[str, s
         if broken is not None:
             parts.append(f"炸板 {broken} 家")
         if seal_rate is not None:
-            parts.append(f"封板率 {seal_rate:.1f}%")
+            rate_label = "真封板率" if sentiment.get("true_seal_rate_pct") is not None else "封板率"
+            parts.append(f"{rate_label} {seal_rate:.1f}%")
+        if prev_lu_avg is not None:
+            parts.append(f"昨涨停均涨 {_fmt_signed_pct(prev_lu_avg)}")
         if max_boards is not None:
             parts.append(f"最高连板 {max_boards} 板")
         lines.append(f"- {' · '.join(parts)}")

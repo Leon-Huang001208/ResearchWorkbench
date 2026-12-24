@@ -229,7 +229,7 @@
     "get_stock_quote": {
       "domain": "stock_data",
       "capability": "market_snapshot",
-      "description": "按来源覆盖查询港美股快照，获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
+      "description": "按来源覆盖查询港美股快照（含腾讯免密钥批量港美快照 view=tencent_overseas），获取沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
       "business_fields": [
         "assets",
         "windcode",
@@ -263,7 +263,7 @@
                 "type": "null"
               }
             ],
-            "description": "最多 20 只同市场股票，如 600519.SH、00700.HK 或 AAPL.US。",
+            "description": "标准 snapshot 最多 20 只同市场股票；view=tencent_overseas 最多 50 只同市场港股（如 00700.HK）或美股（如 AAPL.US）。",
             "title": "Assets",
             "default": null
           },
@@ -392,11 +392,12 @@
           },
           "view": {
             "default": "snapshot",
-            "description": "snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。",
+            "description": "snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照；tencent_overseas=腾讯公开接口批量港股/美股快照（单次最多 50 只同市场标的）。",
             "enum": [
               "snapshot",
               "sina_source",
-              "sina_market_page"
+              "sina_market_page",
+              "tencent_overseas"
             ],
             "title": "View",
             "type": "string"
@@ -1140,12 +1141,13 @@
     "get_stock_board": {
       "domain": "stock_data",
       "capability": "external_data",
-      "description": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）或个股龙虎榜（billboard）。",
+      "description": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool）、炸板池（broken_limit_pool）、跌停池（limit_down_pool）、昨日涨停表现（prev_limit_up_pool）、全市场龙虎榜（daily_billboard）或个股龙虎榜（billboard）。",
       "business_fields": [
         "dataset",
         "date",
         "asset",
-        "page"
+        "page",
+        "page_size"
       ],
       "policy_source_field": "source",
       "parameters": {
@@ -1156,10 +1158,14 @@
             "type": "string"
           },
           "dataset": {
-            "description": "limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。",
+            "description": "limit_up_pool=东财指定交易日涨停池；broken_limit_pool=炸板池；limit_down_pool=跌停池；prev_limit_up_pool=昨日涨停今日表现；billboard=东财个股龙虎榜；daily_billboard=指定交易日全市场龙虎榜。",
             "enum": [
               "limit_up_pool",
-              "billboard"
+              "broken_limit_pool",
+              "limit_down_pool",
+              "prev_limit_up_pool",
+              "billboard",
+              "daily_billboard"
             ],
             "title": "Dataset",
             "type": "string"
@@ -1173,7 +1179,7 @@
                 "type": "null"
               }
             ],
-            "description": "limit_up_pool 必填，格式 YYYY-MM-DD。",
+            "description": "limit_up_pool / broken_limit_pool / limit_down_pool / prev_limit_up_pool / daily_billboard 必填，格式 YYYY-MM-DD。",
             "title": "Date",
             "default": null
           },
@@ -1186,15 +1192,28 @@
                 "type": "null"
               }
             ],
-            "description": "billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。",
+            "description": "billboard 必填，如 600519.SH。其余数据集不接受 asset。",
             "title": "Asset",
             "default": null
           },
           "page": {
             "default": 1,
-            "description": "billboard 分页页码。",
+            "description": "billboard / daily_billboard 分页页码。",
             "title": "Page",
             "type": "integer"
+          },
+          "page_size": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "仅 daily_billboard 可选，默认 100，最大 200。",
+            "title": "Page Size",
+            "default": null
           },
           "allow_fallback": {
             "type": "boolean"

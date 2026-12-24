@@ -105,7 +105,7 @@ async def lake_anchors(
         description="可选截止交易日（YYYY-MM-DD），仅查询该日期之前最近一个交易日的 A 股成交额锚点。",
     ),
 ) -> dict[str, Any]:
-    """Read-only local PIT lake anchors (prev A-share turnover and CN/US 10Y yields)."""
+    """Read-only local PIT lake anchors (prev A-share turnover, CN/US 10Y yields, southbound net flow & margin balance)."""
     return read_lake_anchors(before_date=before_date)
 
 
