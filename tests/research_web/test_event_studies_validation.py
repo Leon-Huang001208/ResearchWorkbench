@@ -1,12 +1,22 @@
 """Frozen validation family, overlapping episodes and matched-control regressions."""
 
 import unittest
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from app.research_web.analytics_comparison import compare_values, series_changes
+from app.research_web.analytics_factors import FactorPair, review_factor
 from app.research_web.analytics_history import Calculation, Execution, Observation, review_history
+from app.research_web.analytics_impact import (
+    CalculationContext,
+    CalculationKey,
+    Dependency,
+    revision_impact,
+)
 from app.research_web.analytics_revisions import SeriesKey, Vintage, select_vintages
 from app.research_web.event_studies.contracts import Calendar, Session, StudyError
 from app.research_web.event_studies.research import (
@@ -15,6 +25,7 @@ from app.research_web.event_studies.research import (
     window_returns,
 )
 from app.research_web.event_studies.validation import assess, bootstrap_family, sample_gaps
+from core.contracts.factors import FactorDefinition
 from tests.research_web.test_event_studies import calendar
 
 
@@ -207,6 +218,322 @@ class HistoryReviewTests(unittest.TestCase):
         early = Execution(self.signal - timedelta(seconds=1), None, True, True, True)
         findings = review_history(self.signal, [], [], early).findings
         self.assertEqual([i.reason for i in findings[-2:]], ["before_signal", "unknown_time"])
+
+
+@dataclass(frozen=True)
+class Key:
+    scope: str = "desk"
+    subject: str = "ABC"
+    metric: str = "roe"
+    source_kind: str = "computed"
+    source: str = "local"
+    formula_version: str | None = "v1"
+
+
+NOW = datetime(2025, 5, 1, tzinfo=UTC)
+ORIGINAL = Observation("r1", NOW, NOW)
+
+
+@dataclass(frozen=True)
+class Value:
+    key: Key = Key()
+    period: str = "2024"
+    definition: str = "simple_parent_equity"
+    unit: str = "ratio"
+    value: Decimal = Decimal("0.3448")
+    evidence: Observation = ORIGINAL
+    historical_vintage: bool = True
+
+
+def test_different_sources_retain_original_evidence_and_delta_direction():
+    a = Value()
+    b = replace(
+        a,
+        key=Key(source_kind="vendor", source="V", formula_version="release3"),
+        value=Decimal("0.3452"),
+        evidence=Observation("r2", NOW, NOW),
+    )
+    with localcontext() as ctx:
+        ctx.prec = 1
+        result = compare_values(a, b, scope="desk")
+    assert result.left is a and result.right is b
+    assert result.delta == Decimal("0.0004")
+    assert compare_values(b, a, scope="desk").delta == Decimal("-0.0004")
+
+
+def test_semantics_precede_numbers():
+    a = Value()
+    b = replace(
+        a,
+        key=Key(source_kind="disclosed", source="issuer", formula_version=None),
+        definition="weighted",
+        unit="pct",
+        value=Decimal("NaN"),
+    )
+    result = compare_values(a, b, scope="desk")
+    assert result.incompatible == ("definition", "unit") and result.delta is None
+    for row, reason in [
+        (replace(a, key=Key(formula_version="v2")), "formula_version"),
+        (replace(a, period="2023"), "period"),
+        (replace(a, historical_vintage=False), "historical_vintage"),
+        (replace(a, key=Key(subject="DEF")), "subject"),
+    ]:
+        assert compare_values(a, row, scope="desk").incompatible == (reason,)
+
+
+def test_invalid_identity_and_nonfinite_values():
+    a = Value()
+    with pytest.raises(PermissionError):
+        compare_values(a, replace(a, key=Key(scope="private")), scope="desk")
+    for bad in (
+        replace(a, key=Key(formula_version=None)),
+        replace(a, evidence=Observation("", NOW, NOW)),
+        replace(a, key=Key(source_kind="unknown")),
+    ):
+        with pytest.raises(ValueError, match="identity_invalid"):
+            compare_values(a, bad, scope="desk")
+    for raw in ("sNaN", "Infinity", "1e9999"):
+        with pytest.raises(ValueError, match="value_invalid"):
+            compare_values(a, replace(a, value=Decimal(raw)), scope="desk")
+
+
+def test_series_reports_changes_across_gaps_without_treating_new_revisions_as_definition_changes():
+    a = Value()
+    b = replace(a, period="2025", evidence=Observation("r2", NOW, NOW))
+    c = replace(
+        b,
+        period="2027",
+        key=Key(source_kind="vendor", source="V", formula_version=None),
+        definition="weighted",
+    )
+    (change,) = series_changes(iter([a, b, c]), scope="desk")
+    assert (change.previous_period, change.period) == ("2025", "2027")
+    assert change.fields == ("source_kind", "source", "definition", "formula_version")
+    for invalid in (a, replace(b, key=Key(metric="roa"))):
+        with pytest.raises(ValueError, match="series_invalid"):
+            series_changes([a, invalid], scope="desk")
+
+
+CTX = CalculationContext("desk", datetime(2026, 6, 30, tzinfo=UTC), "A+B")
+
+
+def key(subject, year, operation, context=CTX):
+    parameters = (("window", "3"),) if operation == "rolling" else ()
+    return Dependency(
+        context, CalculationKey(subject, str(year), operation, "v1", "consolidated", parameters)
+    )
+
+
+def test_profit_revision_affects_three_windows_and_both_companies_scores():
+    graph = {}
+    for year in range(2019, 2026):
+        for company in "AB":
+            graph[key(company, year, "profit")] = []
+            if year >= 2021:
+                graph[key(company, year, "rolling")] = [
+                    key(company, y, "profit") for y in range(year - 2, year + 1)
+                ]
+        if year >= 2021:
+            rank = key("sector", year, "rank")
+            graph[rank] = [key(company, year, "rolling") for company in "AB"]
+            for company in "AB":
+                graph[key(company, year, "score")] = [rank, key(company, year, "rolling")]
+    root = key("A", 2022, "profit")
+    plan = revision_impact(graph, [root, root], context=CTX)
+    assert revision_impact(dict(reversed(list(graph.items()))), [root], context=CTX) == plan
+    expected = {root}
+    for year in (2022, 2023, 2024):
+        expected.update(
+            [
+                key("A", year, "rolling"),
+                key("sector", year, "rank"),
+                key("A", year, "score"),
+                key("B", year, "score"),
+            ]
+        )
+    assert len(plan) == len(expected) == 13
+    assert {step.target for step in plan} == expected
+    seen = set()
+    for step in plan:
+        assert set(step.causes) == set(graph[step.target]) & expected
+        assert set(step.causes) <= seen
+        seen.add(step.target)
+
+
+def test_frozen_snapshots_and_other_contexts_are_isolated():
+    root = key("A", 2022, "profit")
+    for other in (
+        replace(CTX, scope="other"),
+        replace(CTX, universe="A"),
+        replace(CTX, snapshot="frozen"),
+        replace(CTX, as_of=CTX.as_of.replace(year=2027)),
+    ):
+        foreign = replace(root, context=other)
+        assert not revision_impact({foreign: []}, [], context=CTX)
+        with pytest.raises(ValueError, match="context_mismatch"):
+            revision_impact({root: [foreign], foreign: []}, [root], context=CTX)
+        with pytest.raises(ValueError, match="context_mismatch"):
+            revision_impact({foreign: []}, [foreign], context=CTX)
+    frozen = replace(CTX, snapshot="saved")
+    with pytest.raises(ValueError, match="snapshot_frozen"):
+        revision_impact({}, [], context=frozen)
+
+
+def test_cycles_unknown_inputs_and_formula_versions_fail_closed():
+    a = key("A", 2022, "profit")
+    b = replace(a, key=replace(a.key, version="v2"))
+    for graph, reason in [
+        ({a: [b], b: [a]}, "cycle"),
+        ({a: [b]}, "dependency_unknown"),
+        ({b: []}, "revision_unknown"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            revision_impact(graph, [a], context=CTX)
+    assert [s.target for s in revision_impact({a: [], b: []}, [a], context=CTX)] == [a]
+
+
+def test_parameter_order_and_repeated_wall_clock_hour():
+    a = key("A", 2022, "rolling").key
+    args = (("window", "3"), ("scale", "ratio"))
+    assert replace(a, parameters=args) == replace(a, parameters=args[::-1])
+    with pytest.raises(ValueError, match="key_invalid"):
+        replace(a, parameters=args + args)
+    first = datetime(2025, 11, 2, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    assert replace(CTX, as_of=first) != replace(CTX, as_of=first.replace(fold=1))
+    with pytest.raises(ValueError, match="context_invalid"):
+        replace(CTX, as_of=first.replace(tzinfo=None))
+
+
+def test_multiple_revisions_share_one_consumer_and_keep_direct_causes():
+    a, b = (key(company, 2022, "profit") for company in "AB")
+    rank = key("sector", 2022, "rank")
+    score = key("A", 2022, "score")
+    graph = {score: [rank], rank: [b, a, b], b: [], a: []}
+    plan = revision_impact(graph, [b, a, b], context=CTX)
+    assert [(step.target, step.causes) for step in plan] == [
+        (a, ()),
+        (b, ()),
+        (rank, (a, b)),
+        (score, (rank,)),
+    ]
+    assert revision_impact(graph, [], context=CTX) == ()
+    with pytest.raises(ValueError, match="context_invalid"):
+        replace(CTX, scope=" ")
+
+
+SIGNAL = datetime(2026, 1, 1, tzinfo=UTC)
+END = SIGNAL + timedelta(days=5)
+DEF = FactorDefinition(factor_id="quality", name="quality", category="quality", horizon_days=5)
+ROWS = tuple(
+    FactorPair(str(i), v, SIGNAL, i / 100, SIGNAL, END, END) for i, v in enumerate([1, 1, 2, 3])
+)
+
+
+def review(rows, purpose="forward_return", definition=DEF):
+    return review_factor(
+        definition, rows, purpose=purpose, signal_at=SIGNAL, evaluated_at=END, sample_version="u1"
+    )
+
+
+def test_forward_ties_use_average_rank_and_preserve_raw_sign():
+    result = review(ROWS)
+    assert result == review(ROWS[::-1])
+    assert result.rank_ic == pytest.approx(0.9**0.5)
+    assert result.ic == pytest.approx(3.5 / (2.75 * 5) ** 0.5)
+    assert result.horizon_days == 5 and result.exposure_correlation is None
+    assert review([replace(r, value=-r.value) for r in ROWS]).ic == pytest.approx(-result.ic)
+
+
+def test_exposure_is_contemporaneous_and_not_a_return_ic():
+    rows = [replace(r, target_end=SIGNAL, target_known_at=SIGNAL, target=r.value) for r in ROWS]
+    result = review(rows, "risk_exposure")
+    assert result.exposure_correlation == pytest.approx(1)
+    assert result.ic is result.rank_ic is result.horizon_days is None
+    assert review(rows).coverage == review(ROWS, "risk_exposure").coverage == 0
+
+
+def test_late_or_missing_data_stays_in_denominator():
+    bad = [
+        replace(ROWS[0], subject="A", available_at=END),
+        replace(ROWS[0], subject="B", value=None),
+        replace(ROWS[0], subject="C", target_known_at=END + timedelta(microseconds=1)),
+        replace(ROWS[0], subject="D", target=None),
+    ]
+    result = review([*ROWS, *bad])
+    assert result.coverage == 0.5 and result.sample_size == 4
+    assert result.excluded == (
+        ("A", "factor_late"),
+        ("B", "factor_missing"),
+        ("C", "target_unavailable"),
+        ("D", "target_missing"),
+    )
+    assert result.ic == review(ROWS).ic
+
+
+def test_zero_is_distinct_from_unknown():
+    assert review(ROWS[:2]).reason == "insufficient_pairs"
+    flat = review([replace(r, value=0) for r in ROWS])
+    assert flat.reason == "constant_series" and flat.ic is flat.rank_ic is None
+    zero = review(
+        [
+            replace(r, value=x, target=y)
+            for r, x, y in zip(ROWS, [-1, 1, 1, -1], [-1, -1, 1, 1], strict=True)
+        ]
+    )
+    assert zero.ic == zero.rank_ic == 0 and zero.reason is None
+
+
+def test_bad_universe_clock_and_invalid_values_fail_closed():
+    for rows in (
+        [],
+        [*ROWS, ROWS[0]],
+        [replace(ROWS[0], available_at=SIGNAL.replace(tzinfo=None))],
+        [replace(ROWS[0], target=float("inf"))],
+    ):
+        with pytest.raises(ValueError):
+            review(rows)
+    with pytest.raises(ValueError, match="horizon_missing"):
+        review(ROWS, definition=DEF.model_copy(update={"horizon_days": None}))
+
+
+def test_scale_cannot_turn_correlation_into_a_false_zero():
+    for scale in (1e-200, 1e-100, 1e100, 1e200):
+        rows = [replace(r, value=r.value * scale, target=r.target * scale) for r in ROWS]
+        assert review(rows).ic == pytest.approx(3.5 / (2.75 * 5) ** 0.5)
+
+
+def test_delayed_history_and_overlapping_returns_are_not_forward_returns():
+    before = SIGNAL - timedelta(microseconds=1)
+    for row in (
+        replace(ROWS[0], target_start=before, target_end=SIGNAL),
+        replace(ROWS[0], target_start=before),
+        replace(ROWS[0], target_known_at=SIGNAL),
+        replace(ROWS[0], target_start=END),
+    ):
+        assert review([row]).excluded == (("0", "target_clock_mismatch"),)
+    assert review([replace(ROWS[0], target_start=None)]).excluded == (("0", "target_missing"),)
+
+
+def test_factor_nearly_constant_series_preserves_offset():
+    for sign in (1, -1):
+        rows = [replace(r, value=sign, target=sign) for r in ROWS[:3]]
+        neighbor = sign * 1.0000000000000002
+        rows[1] = replace(rows[1], target=neighbor)
+        rows[2] = replace(rows[2], value=neighbor)
+        result = review(rows)
+        assert result.ic == pytest.approx(-0.5)
+        assert result.rank_ic == pytest.approx(-0.5)
+
+
+def test_factor_rejects_lossy_integer_ranks():
+    for field in ("value", "target"):
+        with pytest.raises(ValueError, match="factor_integer_precision"):
+            review([replace(r, **{field: 2**53 + i}) for i, r in enumerate(ROWS)])
+
+
+def test_factor_revalidates_copied_definition():
+    with pytest.raises(ValueError, match="horizon_days"):
+        review(ROWS, definition=DEF.model_copy(update={"horizon_days": -1}))
 
 
 class VintageSelectionTests(unittest.TestCase):
