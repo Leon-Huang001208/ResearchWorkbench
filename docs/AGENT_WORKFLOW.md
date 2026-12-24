@@ -335,6 +335,14 @@ master
 
 一个并行任务对应一个明确 branch，原则上对应一个独立 worktree。合并后仅在确认提交已进入 `master`、worktree 没有未归并修改且没有进程占用时，才移除该 worktree 和失效短期分支。2026-10-07已启用master保护：PR、最新基线和Actions check（app15368）强制通过，管理员也受约束；平台条件门继续由任务回执校验。禁止强推/删除主线及未解决讨论由远端保护执行；各平台条件 CI 与真机证据仍是项目任务合同，不能宣称全部被远端无条件强制。
 
+## 存量任务迁移
+
+按[单工作树 PR](../AGENTS.md#单工作树-pr)核对原登记、依赖和目录身份。未绑定的独立冻结成员在主仓执行，随后用 `--queue` 核对 `singleIds` 和 `pending`。
+
+```bash
+node scripts/git_safety.mjs delivery --project "$PWD" --backup-root /Volumes/WorkDisk/Data/RWB/git-safety --task-id "$TASK" --single --candidate "$FROZEN_SHA"
+```
+
 ## 多窗口批量集成
 
 仅明确共用一个 PR 的模块从最新主线分别 `--start`，指定集成窗口。以下冻结和计时只适用于显式 `--ready` 成员。独立窗口直接提 PR，无须排队。
