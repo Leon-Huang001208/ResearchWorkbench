@@ -1,9 +1,13 @@
 """Explicit authenticated event actions; generic trusted records remain server-only."""
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..calendar_insights import CalendarInsightsService
+from ..calendar_insights import (
+    CalendarInsightsService,
+    get_calendar_related_news,
+    get_macro_historical_trend,
+)
 from ..store import StoreError
 from . import initial_batch, models, sources
 
@@ -20,6 +24,17 @@ class CalendarCustomEventCreate(BaseModel):
     category: str = Field("events", max_length=20)
     stock_code: str = Field("", max_length=24)
     notes: str = Field("", max_length=400)
+
+
+class CalendarPushRequest(BaseModel):
+    """Strict payload for previewing or pushing next N days financial calendar brief."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: str | None = Field(default=None, max_length=128)
+    dry_run: bool = Field(default=True)
+    days: int = Field(default=7, ge=1, le=14)
+
 
 router = APIRouter(prefix="/api/research/events", tags=["events"])
 _calendar_insights = CalendarInsightsService()
@@ -104,6 +119,44 @@ async def calendar_custom_create(body: CalendarCustomEventCreate, request: Reque
 async def calendar_custom_delete(event_id: str, request: Request):
     return _calendar_insights.user_store.delete_custom_event(
         request.app.state.research, event_id=event_id
+    )
+
+
+@router.post("/calendar-push")
+async def calendar_push(body: CalendarPushRequest, request: Request):
+    """Preview (dry_run=true) or dispatch next N days calendar brief to a configured delivery channel."""
+    _action(request)
+    return await _calendar_insights.push_schedule(
+        request.app.state.research,
+        channel_id=body.channel_id,
+        dry_run=body.dry_run,
+        days=body.days,
+    )
+
+
+@router.get("/calendar-macro-trend")
+async def calendar_macro_trend(
+    title: str = Query("", max_length=240),
+    region: str = Query("", max_length=20),
+    limit: int = Query(6, ge=2, le=12),
+):
+    """Return read-only last N historical observations from WorkDisk PIT lake macro_series_pit."""
+    return get_macro_historical_trend(title=title, region=region, limit=limit)
+
+
+@router.get("/calendar-related-news")
+async def calendar_related_news(
+    request: Request,
+    q: str = Query("", max_length=200),
+    stock_code: str = Query("", max_length=32),
+    limit: int = Query(3, ge=1, le=6),
+):
+    """Return up to N matching flashes from the current account's local 48h news-center cache."""
+    return get_calendar_related_news(
+        request.app.state.research,
+        q=q,
+        stock_code=stock_code,
+        limit=limit,
     )
 
 

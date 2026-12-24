@@ -4560,6 +4560,27 @@
       "prefix": "/api/research/events"
     },
     {
+      "method": "POST",
+      "path": "/api/research/events/calendar-push",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-push",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-macro-trend",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-macro-trend",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-related-news",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-related-news",
+      "prefix": "/api/research/events"
+    },
+    {
       "method": "GET",
       "path": "/api/research/events/coverage",
       "source": "app/research_web/event_timeline/routes.py",

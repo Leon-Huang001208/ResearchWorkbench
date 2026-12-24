@@ -4241,14 +4241,17 @@ Imports:
 - `datetime`
 - `discovery.sources`
 - `json`
+- `pathlib`
 - `re`
+- `sqlite3`
 - `time`
 - `typing`
+- `uuid`
 
 Classes:
 - `CalendarInsightsService`
   - Bounded multi-source calendar aggregator with memory cache, disk fallback & user store.
-  - methods: __init__, get_feed
+  - methods: __init__, get_feed, push_schedule
 
 Functions:
 - `_localize_macro_title`
@@ -4267,6 +4270,25 @@ Functions:
 - `_normalize_timeline_records`
 - `_latest_disk_calendar_rows`
 - `_watchlist_cn_targets`
+- `_canonical_symbol`
+- `_sqlite_table_exists`
+- `_load_active_holding_sets`
+  - Read active (OPEN) strategy holdings read-only from WorkDisk PIT lake.
+- `_is_code_in_sets`
+- `_store_root_from_research`
+- `_load_logic_event_window_items`
+  - Read-only projection of Logic OS `logic_event_windows` into unified calendar items.
+- `_resolve_delivery_channel_store`
+- `list_delivery_channels_safe`
+  - Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
+- `_match_macro_series`
+- `get_macro_historical_trend`
+  - Read-only lookup of the last N observations from WorkDisk PIT lake `macro_series_pit`.
+- `_extract_related_news_tokens`
+- `get_calendar_related_news`
+  - Read local `news-center-cache.json` (zero network I/O) and return up to `limit` matching flashes.
+- `build_calendar_push_brief`
+  - Format next N days high-priority calendar items into a clean Markdown brief.
 - `build_calendar_feed_response`
 
 
@@ -4323,6 +4345,21 @@ Functions:
 - `fetch_cls_calendar`
 - `fetch_public_holidays_cn_us_hk`
 - `curated_major_event_items`
+- `_iter_year_months`
+- `_nth_weekday`
+  - Return the n-th occurrence (1-indexed) of weekday (Mon=0..Sun=6) in year-month.
+- `_last_day_of_month`
+- `_next_business_day`
+- `_prev_business_day`
+- `market_mechanics_event_items`
+  - Pure deterministic market-mechanics key dates (zero external calls).
+- `central_bank_and_china_macro_items`
+  - Deterministic China monthly macro schedule hints + official ECB & BoJ decision dates.
+- `_format_treasury_term_zh`
+- `_format_usd_offering`
+- `_normalize_treasury_auctions`
+- `fetch_treasury_auctions`
+  - Fetch upcoming US Treasury securities auctions from registered ext_treasury/upcoming.
 
 
 ## `app/research_web/capabilities/__init__.py`
@@ -9371,6 +9408,8 @@ Imports:
 Classes:
 - `CalendarBookmarkToggle`
 - `CalendarCustomEventCreate`
+- `CalendarPushRequest`
+  - Strict payload for previewing or pushing next N days financial calendar brief.
 
 Functions:
 - `_service`
@@ -9380,6 +9419,12 @@ Functions:
 - `calendar_bookmark_toggle`
 - `calendar_custom_create`
 - `calendar_custom_delete`
+- `calendar_push`
+  - Preview (dry_run=true) or dispatch next N days calendar brief to a configured delivery channel.
+- `calendar_macro_trend`
+  - Return read-only last N historical observations from WorkDisk PIT lake macro_series_pit.
+- `calendar_related_news`
+  - Return up to N matching flashes from the current account's local 48h news-center cache.
 - `coverage`
 - `catalog`
 - `jobs`
@@ -18428,6 +18473,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datetime`
+- `discovery.news_center`
 - `discovery.opinions`
 - `discovery.sources`
 - `email.utils`
@@ -18459,6 +18505,9 @@ Functions:
 - `_normalize_zhiqiu_mornings`
 - `_normalize_zhiqiu_comments`
 - `_normalize_zhiqiu_concept_dailies`
+- `_normalize_zhiqiu_wechat`
+- `_apply_holding_tags`
+  - Deterministically tag ``is_holding: bool`` on every research doc (zero LLM).
 - `_normalize_zhiqiu_announcements`
 - `_normalize_gangtise_announcements`
 - `_normalize_gjresearch_reports`

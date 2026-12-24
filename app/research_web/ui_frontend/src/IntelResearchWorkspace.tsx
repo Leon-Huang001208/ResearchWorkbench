@@ -16,17 +16,32 @@ import { ShellIcon } from './icons';
 import { DataTable, SafeMarkdown, sanitizeHref, type DataTableColumn, type DataTableRow } from './workspace-utils';
 import type { IntelWorkspaceProps } from './workspace-types';
 import { IntelSearchBox } from './intel/IntelSearchBox';
-import { handoffToLogicIntake } from './intel/intel-handoffs';
+import { handoffToFinGPT, handoffToLogicIntake } from './intel/intel-handoffs';
 import {
   IntelNavStrip,
   formatByteSize,
-  mapDiscoveryCategoryToInstituteGroup,
 } from './intel/intel-shared';
+import './styles/intel-research.css';
+
+type ResearchRailTab =
+  | 'all'
+  | 'watchlist'
+  | 'report'
+  | 'announcement'
+  | 'transcript'
+  | 'charts'
+  | 'wechat'
+  | 'quant'
+  | 'overseas'
+  | 'local';
+
+type ResearchReportSubFilter = 'all' | 'report' | 'brief';
 
 interface ResearchDocItem {
   id: string;
   doc_type: string;
-  tab_key: 'report' | 'announcement' | 'transcript' | 'brief' | 'quant' | 'overseas' | 'local';
+  tab_key: 'report' | 'announcement' | 'transcript' | 'brief' | 'wechat' | 'quant' | 'overseas' | 'local';
+  sub_type?: string;
   source_channel?: string;
   source_label?: string;
   attach_obj_id?: string | null;
@@ -40,7 +55,9 @@ interface ResearchDocItem {
   pages: number | null;
   has_pdf?: boolean;
   is_deep: boolean;
+  is_holding?: boolean;
   is_watchlist: boolean;
+  tags?: string[];
   status_label: string;
   summary: string;
   body_preview?: string;
@@ -61,12 +78,15 @@ interface ResearchDocAttachment {
 interface ResearchDocDetail {
   status: string;
   title?: string;
+  author?: string;
+  published_at?: string | null;
   body: string;
   sections: Array<{ title: string; text: string }>;
   attachments?: ResearchDocAttachment[];
   attach_obj_id?: string | null;
   analysts?: string[];
   pdf_url?: string | null;
+  url?: string | null;
   note?: string;
 }
 
@@ -75,11 +95,16 @@ interface ResearchDocsPayload {
   featured: ResearchDocItem[];
   counts: {
     all: number;
+    holding?: number;
     watchlist: number;
+    portfolio?: number;
     report: number;
     announcement: number;
     transcript: number;
     brief?: number;
+    wechat?: number;
+    quant?: number;
+    overseas?: number;
     local: number;
   };
   channel_counts?: Record<string, number>;
@@ -87,6 +112,7 @@ interface ResearchDocsPayload {
   active_source?: string;
   sources_status: Array<{ id: string; label: string; status: string; count: number }>;
   knowledge_status: { configured: boolean; enabled: boolean };
+  holding_assets?: Array<{ asset: string; name: string }>;
   watchlist_assets: Array<{ asset: string; name: string }>;
   retrieved_at?: string;
 }
@@ -257,9 +283,49 @@ const RESEARCH_CHANNEL_LABELS: Record<string, string> = {
 };
 
 const RESEARCH_QUANT_SORT_OPTIONS = [
-  { value: 'date', label: '最新' },
-  { value: 'citations', label: '高引' },
+  { value: 'date', label: '按日期' },
+  { value: 'citations', label: '引用数' },
 ] as const;
+
+const RESEARCH_REPORT_SUBFILTERS: Array<{
+  key: ResearchReportSubFilter;
+  label: string;
+}> = [
+  { key: 'all', label: '全部研报' },
+  { key: 'report', label: '深度与点评' },
+  { key: 'brief', label: '晨会' },
+];
+
+const RESEARCH_RAIL_TAB_KEYS = new Set<string>([
+  'all',
+  'watchlist',
+  'report',
+  'transcript',
+  'announcement',
+  'charts',
+  'wechat',
+  'quant',
+  'overseas',
+  'local',
+]);
+
+function parseResearchHashParams(rawHash: string): {
+  q: string;
+  asset: string;
+  tab: string;
+} {
+  const hash = String(rawHash || '');
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) return { q: '', asset: '', tab: '' };
+  const routePath = hash.slice(0, qIdx).toLowerCase();
+  if (!routePath.includes('/intel/search')) return { q: '', asset: '', tab: '' };
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  return {
+    q: (params.get('q') || '').trim(),
+    asset: (params.get('asset') || '').trim().toUpperCase(),
+    tab: (params.get('tab') || '').trim().toLowerCase(),
+  };
+}
 
 const RESEARCH_QUANT_PRESETS = ['因子', '深度学习', '高频', '组合', '择时', '机器学习'];
 
@@ -324,7 +390,6 @@ function isTickerLike(raw: string): boolean {
 function buildResearchDocHarnessPrompt(
   doc: ResearchDocItem,
   detail: ResearchDocDetail | null,
-  mode: 'extract' | 'deep',
 ): string {
   const excerpt = (
     detail?.body ||
@@ -332,32 +397,52 @@ function buildResearchDocHarnessPrompt(
     doc.body_preview ||
     doc.summary
   ).slice(0, 2600);
+  const attachId = detail?.attach_obj_id || doc.attach_obj_id || '';
+  const refUrl = detail?.url || doc.url || '';
   const header = [
-    `请基于以下【${doc.doc_type}】进行${mode === 'extract' ? '要点与分歧快速提炼' : '机构级深度研读'}：`,
+    `请基于以下【${doc.doc_type}】进行买方深度解读：`,
     `标题：${doc.title}`,
-    `来源：${doc.source}${doc.stock_code ? ` · 标的：${doc.stock_name || ''} ${doc.stock_code}` : ''}`,
-    detail?.analysts?.length ? `分析师：${detail.analysts.join('、')}` : '',
+    `来源：${doc.broker || doc.source}${doc.stock_code ? ` · 标的：${doc.stock_name || ''} ${doc.stock_code}` : ''}${doc.is_holding ? '（当前持仓股）' : ''}`,
+    detail?.analysts?.length
+      ? `分析师：${detail.analysts.join('、')}`
+      : detail?.author
+        ? `作者：${detail.author}`
+        : '',
     doc.published_at ? `发布时间：${formatDocDate(doc.published_at)}` : '',
-    detail?.attach_obj_id
-      ? `知丘原版 PDF 附件编号（attach_obj_id）：${detail.attach_obj_id}（可用 read_research_report(source='zhiqiu', view='docqa'/'pdf', report_id='${detail.attach_obj_id}') 读取全文）`
+    `文档引用：doc_id=${doc.id} · kind=${doc.detail_kind} · detail_id=${doc.detail_id}${attachId ? ` · attach_id=${attachId}` : ''}`,
+    attachId
+      ? `知丘原版 PDF 附件编号（attach_obj_id）：${attachId}（可用 read_research_report(source='zhiqiu', view='docqa'/'pdf', report_id='${attachId}') 读取全文）`
       : '',
-    doc.url ? `原文链接：${doc.url}` : '',
+    refUrl ? `原文链接：${refUrl}` : '',
     excerpt ? `\n文档摘录/正文：\n${excerpt}` : '',
   ]
     .filter(Boolean)
     .join('\n');
-  if (mode === 'extract') {
-    return `${header}\n\n请用简洁结构输出：\n1. 核心增量事实（3 条以内，标注具体数据/口径）\n2. 预期差与多空分歧点\n3. 对相关标的/产业链的实质影响与下一步核验项`;
-  }
-  return `${header}\n\n请展开深度研究：\n1. 拆解核心驱动逻辑、财务或行业口径影响\n2. 交叉检索最新行情、财务或同业公告验证该结论\n3. 给出关键跟踪指标、时间窗口与潜在证伪条件`;
+  return `${header}\n\n请按买方研究框架输出：\n1. 核心增量事实与关键数据口径（3~5 条）\n2. 预期差、多空分歧点及对相关标的/产业链的实质影响\n3. 关键跟踪指标、验证时间窗口与潜在证伪条件`;
 }
 
 function buildBatchCompareHarnessPrompt(docs: ResearchDocItem[]): string {
-  const lines = docs.map(
-    (d, i) =>
-      `${i + 1}. [${d.doc_type}] ${d.title}（${d.source}${d.stock_code ? ` · ${d.stock_code}` : ''} · ${formatDocDate(d.published_at)}）\n   摘要：${d.summary}`,
-  );
-  return `请对以下 ${docs.length} 份研究文档进行横向对比分析：\n\n${lines.join('\n\n')}\n\n请按买方研究框架输出：\n1. 核心共识点（多份文档一致印证的事实或趋势）\n2. 关键分歧点与口径差异（各文档在假设、增速、节奏或风险判断上的不同）\n3. 综合投资启示与最值得优先核验的 2~3 个关键变量`;
+  const lines = docs.map((d, i) => {
+    const meta = [
+      d.broker || d.source,
+      d.stock_code ? `${d.stock_name ? `${d.stock_name} ` : ''}${d.stock_code}` : '',
+      d.is_holding ? '当前持仓' : '',
+      formatDocDate(d.published_at),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const refParts = [
+      `doc_id=${d.id}`,
+      `kind=${d.detail_kind}`,
+      `detail_id=${d.detail_id}`,
+      d.attach_obj_id ? `attach_id=${d.attach_obj_id}` : '',
+      d.url ? `url=${d.url}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    return `${i + 1}. [${d.doc_type}] ${d.title}（${meta}）\n   引用标识：${refParts}\n   核心摘要：${d.summary || '（待读取正文）'}`;
+  });
+  return `请对以下 ${docs.length} 篇研究文档进行交叉对比与联合深研：\n\n${lines.join('\n\n')}\n\n请按买方研究框架输出：\n1. 核心共识点（多份文档一致印证的事实或趋势）\n2. 关键分歧点与口径差异（各文档在假设、增速、节奏或风险判断上的不同）\n3. 综合投资启示与最值得优先核验的 2~3 个关键变量`;
 }
 
 function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
@@ -370,32 +455,56 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   );
 
   // Page 3 Research Insights state
+  const initialHashParams = useMemo(
+    () => parseResearchHashParams(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
+    [],
+  );
   const [docsData, setDocsData] = useState<ResearchDocsPayload | null>(null);
+  const [stableCounts, setStableCounts] = useState<ResearchDocsPayload['counts']>({
+    all: 0,
+    holding: 0,
+    watchlist: 0,
+    portfolio: 0,
+    report: 0,
+    announcement: 0,
+    transcript: 0,
+    brief: 0,
+    wechat: 0,
+    local: 0,
+  });
   const [docsLoading, setDocsLoading] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    | 'all'
-    | 'watchlist'
-    | 'report'
-    | 'announcement'
-    | 'transcript'
-    | 'brief'
-    | 'charts'
-    | 'quant'
-    | 'overseas'
-    | 'local'
-  >('all');
-  const [keyword, setKeyword] = useState(search?.routeQuery || '');
-  const [serverQuery, setServerQuery] = useState(
-    search?.routeQuery && !isTickerLike(search.routeQuery) ? search.routeQuery.trim() : '',
+  const [activeTab, setActiveTab] = useState<ResearchRailTab>(() => {
+    if (initialHashParams.tab === 'brief') return 'report';
+    if (RESEARCH_RAIL_TAB_KEYS.has(initialHashParams.tab)) {
+      return initialHashParams.tab as ResearchRailTab;
+    }
+    return 'all';
+  });
+  const [reportSubFilter, setReportSubFilter] = useState<ResearchReportSubFilter>(() =>
+    initialHashParams.tab === 'brief' ? 'brief' : 'all',
   );
-  const [activeAsset, setActiveAsset] = useState(
-    search?.routeQuery && isTickerLike(search.routeQuery) ? search.routeQuery.trim().toUpperCase() : '',
-  );
+  const [keyword, setKeyword] = useState(initialHashParams.q || search?.routeQuery || '');
+  const [serverQuery, setServerQuery] = useState(() => {
+    if (initialHashParams.q && (!isTickerLike(initialHashParams.q) || initialHashParams.asset)) {
+      return initialHashParams.q;
+    }
+    return search?.routeQuery && !isTickerLike(search.routeQuery) ? search.routeQuery.trim() : '';
+  });
+  const [activeAsset, setActiveAsset] = useState(() => {
+    if (initialHashParams.asset) return initialHashParams.asset;
+    if (initialHashParams.q && isTickerLike(initialHashParams.q)) {
+      return initialHashParams.q.toUpperCase();
+    }
+    return search?.routeQuery && isTickerLike(search.routeQuery)
+      ? search.routeQuery.trim().toUpperCase()
+      : '';
+  });
   const [sourceChannel, setSourceChannel] = useState<string>('all');
   const [dateRange, setDateRange] = useState<'all' | '7d' | '30d'>('all');
   const [deepOnly, setDeepOnly] = useState(false);
+  const [negativeOnly, setNegativeOnly] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [syntheticDoc, setSyntheticDoc] = useState<ResearchDocItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -407,9 +516,34 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
   const overseasAbortRef = useRef<AbortController | null>(null);
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const lastHashQueryKeyRef = useRef<string>(
+    `${initialHashParams.q}|${initialHashParams.asset}|${initialHashParams.tab}`,
+  );
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [basketDocs, setBasketDocs] = useState<Record<string, ResearchDocItem>>({});
   const [copiedDocId, setCopiedDocId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
   const [showAdvancedSnapshot, setShowAdvancedSnapshot] = useState(false);
+
+  useEffect(() => {
+    if (!filterOpen || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const node = filterPopoverRef.current;
+      if (node && ev.target instanceof Node && !node.contains(ev.target)) {
+        setFilterOpen(false);
+      }
+    };
+    const onEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [filterOpen]);
   const [docqaOpen, setDocqaOpen] = useState(false);
   const [docqaInput, setDocqaInput] = useState('');
   const [docqaLoading, setDocqaLoading] = useState(false);
@@ -469,15 +603,22 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     asset?: string;
     query?: string;
     tab?: string;
+    negativeOnly?: boolean;
     refresh?: boolean;
   }) => {
     const targetAsset = opts?.asset !== undefined ? opts.asset : activeAsset;
     const targetQuery = opts?.query !== undefined ? opts.query : serverQuery;
     const targetTab = opts?.tab !== undefined ? opts.tab : activeTab;
+    const targetNeg = opts?.negativeOnly !== undefined ? opts.negativeOnly : negativeOnly;
     const qs = new URLSearchParams();
     if (targetAsset.trim()) qs.set('asset', targetAsset.trim());
     if (targetQuery.trim()) qs.set('q', targetQuery.trim());
-    if (targetTab === 'brief' || targetTab === 'transcript') qs.set('tab', targetTab);
+    if (targetTab === 'wechat' || targetTab === 'transcript') {
+      qs.set('tab', targetTab);
+    } else if (targetTab === 'watchlist') {
+      qs.set('tab', 'portfolio');
+    }
+    if (targetNeg) qs.set('negative_only', 'true');
     if (opts?.refresh) qs.set('refresh', 'true');
     const url = `/api/research/discovery/research-docs${qs.toString() ? `?${qs.toString()}` : ''}`;
     docsAbortRef.current?.abort();
@@ -491,6 +632,58 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       const payload = (await resp.json()) as ResearchDocsPayload;
       if (ctrl.signal.aborted) return;
       setDocsData(payload);
+      if (payload.counts) {
+        const isFilteredQuery = Boolean(
+          targetAsset.trim() || targetQuery.trim() || targetNeg,
+        );
+        if (targetTab === 'all' && !isFilteredQuery) {
+          setStableCounts(payload.counts);
+        } else if (!isFilteredQuery) {
+          setStableCounts((prev) => {
+            const next: ResearchDocsPayload['counts'] = { ...prev };
+            if (targetTab === 'wechat' && typeof payload.counts.wechat === 'number') {
+              next.wechat = payload.counts.wechat;
+            } else if (
+              targetTab === 'transcript' &&
+              typeof payload.counts.transcript === 'number'
+            ) {
+              next.transcript = payload.counts.transcript;
+            } else if (targetTab === 'watchlist') {
+              if (typeof payload.counts.portfolio === 'number') {
+                next.portfolio = payload.counts.portfolio;
+              }
+              if (typeof payload.counts.watchlist === 'number') {
+                next.watchlist = payload.counts.watchlist;
+              }
+              if (typeof payload.counts.holding === 'number') {
+                next.holding = payload.counts.holding;
+              }
+            }
+            const mergeKeys: Array<keyof ResearchDocsPayload['counts']> = [
+              'all',
+              'holding',
+              'watchlist',
+              'portfolio',
+              'report',
+              'announcement',
+              'transcript',
+              'brief',
+              'wechat',
+              'quant',
+              'overseas',
+              'local',
+            ];
+            for (const key of mergeKeys) {
+              const incoming = payload.counts[key];
+              const existing = prev[key];
+              if (typeof incoming === 'number' && incoming > 0 && !(existing && existing > 0)) {
+                next[key] = incoming;
+              }
+            }
+            return next;
+          });
+        }
+      }
       setLastSyncedAt(Date.now());
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
@@ -664,16 +857,60 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     }
   }, [search?.kind, search?.selectedSource, search?.query, search?.limit, search?.routeQuery]);
 
-  const fetchTabScope = activeTab === 'brief' || activeTab === 'transcript' ? activeTab : 'all';
+  // Hydrate #/intel/search?q=<kw>&asset=<symbol>&tab=<tab> (e.g., from Calendar deep links)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const applyHashParams = () => {
+      const parsed = parseResearchHashParams(window.location?.hash || '');
+      const nextKey = `${parsed.q}|${parsed.asset}|${parsed.tab}`;
+      if (nextKey === lastHashQueryKeyRef.current) return;
+      lastHashQueryKeyRef.current = nextKey;
+      if (!parsed.q && !parsed.asset && !parsed.tab) return;
+      if (parsed.tab === 'brief') {
+        setActiveTab('report');
+        setReportSubFilter('brief');
+      } else if (RESEARCH_RAIL_TAB_KEYS.has(parsed.tab)) {
+        setActiveTab(parsed.tab as ResearchRailTab);
+      }
+      if (parsed.asset) {
+        setActiveAsset(parsed.asset);
+      }
+      if (parsed.q) {
+        setKeyword(parsed.q);
+        setQueryText(parsed.q);
+        if (!parsed.asset && isTickerLike(parsed.q)) {
+          setActiveAsset(parsed.q.toUpperCase());
+          setServerQuery('');
+        } else {
+          setServerQuery(parsed.q);
+        }
+      } else if (parsed.asset) {
+        setKeyword('');
+        setServerQuery('');
+      }
+    };
+    window.addEventListener('hashchange', applyHashParams);
+    return () => {
+      if (typeof window.removeEventListener === 'function') {
+        window.removeEventListener('hashchange', applyHashParams);
+      }
+    };
+  }, []);
+
+  const fetchTabScope =
+    activeTab === 'wechat' || activeTab === 'transcript' || activeTab === 'watchlist'
+      ? activeTab
+      : 'all';
   useEffect(() => {
     void loadResearchDocs({
       asset: activeAsset,
       query: serverQuery,
       tab: fetchTabScope,
+      negativeOnly,
       refresh: false,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAsset, serverQuery, fetchTabScope]);
+  }, [activeAsset, serverQuery, fetchTabScope, negativeOnly]);
 
   const activeFeedData =
     activeTab === 'quant' ? quantData : activeTab === 'overseas' ? overseasData : docsData;
@@ -887,14 +1124,15 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         : dateRange === '30d'
           ? nowMs - 30 * 86400 * 1000
           : 0;
-    return allItems.filter((doc) => {
+    const filtered = allItems.filter((doc) => {
       if (sourceChannel !== 'all' && (doc.source_channel || '') !== sourceChannel) return false;
-      if (activeTab === 'watchlist' && !doc.is_watchlist) return false;
-      if (
-        activeTab !== 'all' &&
-        activeTab !== 'watchlist' &&
-        doc.tab_key !== activeTab
-      ) {
+      if (activeTab === 'watchlist') {
+        if (!doc.is_holding && !doc.is_watchlist) return false;
+      } else if (activeTab === 'report') {
+        if (doc.tab_key !== 'report' && doc.tab_key !== 'brief') return false;
+        if (reportSubFilter === 'report' && doc.tab_key !== 'report') return false;
+        if (reportSubFilter === 'brief' && doc.tab_key !== 'brief') return false;
+      } else if (activeTab !== 'all' && doc.tab_key !== activeTab) {
         return false;
       }
       if (deepOnly && !doc.is_deep) return false;
@@ -908,9 +1146,16 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       }
       return true;
     });
+    if (activeTab === 'watchlist') {
+      return [...filtered].sort(
+        (a, b) => Number(Boolean(b.is_holding)) - Number(Boolean(a.is_holding)),
+      );
+    }
+    return filtered;
   }, [
     allItems,
     activeTab,
+    reportSubFilter,
     sourceChannel,
     quantChannel,
     overseasChannel,
@@ -994,15 +1239,12 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     search.handoffSessionId && search.handoffDatasetIds?.length && !props.busy,
   );
 
-  const counts = docsData?.counts || {
-    all: 0,
-    watchlist: 0,
-    report: 0,
-    announcement: 0,
-    transcript: 0,
-    brief: 0,
-    local: 0,
-  };
+  const isFilteredFeed = Boolean(activeAsset.trim() || serverQuery.trim() || negativeOnly);
+  const counts = isFilteredFeed
+    ? docsData?.counts || stableCounts
+    : stableCounts.all > 0 || !docsData?.counts
+      ? stableCounts
+      : docsData.counts;
   const channelCounts = docsData?.channel_counts || {};
   const availableChannels = Object.entries(channelCounts).filter(
     ([ch, cnt]) => ch !== 'all' && Number(cnt) > 0,
@@ -1015,48 +1257,73 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
       sourceChannel !== 'all' ||
       dateRange !== 'all' ||
       deepOnly ||
+      negativeOnly ||
+      reportSubFilter !== 'all' ||
       activeTab !== 'all',
   );
 
   const resetAllFilters = () => {
     setActiveTab('all');
+    setReportSubFilter('all');
     setActiveAsset('');
     setServerQuery('');
     setKeyword('');
     setSourceChannel('all');
     setDateRange('all');
     setDeepOnly(false);
+    setNegativeOnly(false);
   };
 
-  const toggleCompare = (docId: string) => {
+  const toggleCompare = (docOrId: string | ResearchDocItem) => {
+    const docId = typeof docOrId === 'string' ? docOrId : docOrId.id;
+    const resolvedDoc =
+      typeof docOrId === 'string'
+        ? allItems.find((d) => d.id === docId) ||
+          docsData?.items?.find((d) => d.id === docId) ||
+          quantData?.items?.find((d) => d.id === docId) ||
+          overseasData?.items?.find((d) => d.id === docId) ||
+          (syntheticDoc && syntheticDoc.id === docId ? syntheticDoc : null)
+        : docOrId;
     setCompareIds((prev) => {
-      if (prev.includes(docId)) return prev.filter((id) => id !== docId);
+      if (prev.includes(docId)) {
+        setBasketDocs((map) => {
+          const next = { ...map };
+          delete next[docId];
+          return next;
+        });
+        return prev.filter((id) => id !== docId);
+      }
       if (prev.length >= 5) return prev;
+      if (resolvedDoc) {
+        setBasketDocs((map) => ({ ...map, [docId]: resolvedDoc }));
+      }
       return [...prev, docId];
     });
   };
 
-  const dispatchResearchHarness = (prompt: string, statusMessage: string, topicHint: string) => {
-    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
-    window.dispatchEvent(
-      new CustomEvent('rwb:harness-open', {
-        detail: {
-          groupId: mapDiscoveryCategoryToInstituteGroup(topicHint),
-          prompt,
-          statusMessage,
-        },
-      }),
-    );
+  const clearCompareBasket = () => {
+    setCompareIds([]);
+    setBasketDocs({});
   };
 
   const handleBatchCompare = () => {
-    const picked = allItems.filter((d) => compareIds.includes(d.id));
+    const picked = compareIds
+      .map(
+        (id) =>
+          basketDocs[id] ||
+          allItems.find((d) => d.id === id) ||
+          docsData?.items?.find((d) => d.id === id) ||
+          quantData?.items?.find((d) => d.id === id) ||
+          overseasData?.items?.find((d) => d.id === id) ||
+          null,
+      )
+      .filter((d): d is ResearchDocItem => Boolean(d));
     if (!picked.length) return;
-    dispatchResearchHarness(
-      buildBatchCompareHarnessPrompt(picked),
-      `已带入 ${picked.length} 份研究文档到 Harness 进行横向对比（未自动发送）`,
-      picked[0].title,
-    );
+    handoffToFinGPT({
+      prompt: buildBatchCompareHarnessPrompt(picked),
+      title: `${picked.length} 篇研究文档联合深研`,
+      toastPrefix: '已带入 FinGPT 联合深研',
+    });
   };
 
   const handleUnifiedSearchCommit = (rawValue: string) => {
@@ -1166,37 +1433,129 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     }
   };
 
-  const docTabs: Array<{
-    key:
-      | 'all'
-      | 'watchlist'
-      | 'report'
-      | 'announcement'
-      | 'transcript'
-      | 'brief'
-      | 'charts'
-      | 'quant'
-      | 'overseas'
-      | 'local';
-    label: string;
-    count: number | null;
+  const portfolioCount = counts.portfolio ?? counts.watchlist ?? 0;
+  const reportCombinedCount = (counts.report ?? 0) + (counts.brief ?? 0);
+  const quantVisibleCount =
+    quantData && quantData.items.length > 0
+      ? quantData.items.length
+      : counts.quant && counts.quant > 0
+        ? counts.quant
+        : null;
+  const overseasVisibleCount =
+    overseasData && overseasData.items.length > 0
+      ? overseasData.items.length
+      : counts.overseas && counts.overseas > 0
+        ? counts.overseas
+        : null;
+  const localVisibleCount = counts.local && counts.local > 0 ? counts.local : null;
+  const chartsVisibleCount = chartsData && chartsData.total > 0 ? chartsData.total : null;
+  const docRailGroups: Array<{
+    group: string;
+    items: Array<{
+      key: ResearchRailTab;
+      label: string;
+      count: number | null;
+      isHoldingAccent?: boolean;
+    }>;
   }> = [
-    { key: 'all', label: '全部', count: counts.all },
-    { key: 'watchlist', label: '自选', count: counts.watchlist },
-    { key: 'report', label: '卖方研报', count: counts.report },
-    { key: 'transcript', label: '调研与纪要', count: counts.transcript },
-    { key: 'announcement', label: '公司公告', count: counts.announcement },
-    { key: 'brief', label: '晨会与点评', count: counts.brief ?? 0 },
-    { key: 'charts', label: '研报图表', count: chartsData ? chartsData.total : null },
-    { key: 'quant', label: '量化论文', count: quantData ? quantData.items.length : null },
-    { key: 'overseas', label: '海外官方', count: overseasData ? overseasData.items.length : null },
-    { key: 'local', label: '本地库', count: counts.local },
+    {
+      group: '快捷',
+      items: [
+        { key: 'all', label: '全部', count: counts.all },
+        {
+          key: 'watchlist',
+          label: '持仓与自选',
+          count: portfolioCount,
+          isHoldingAccent: (counts.holding ?? 0) > 0,
+        },
+      ],
+    },
+    {
+      group: '核心文档',
+      items: [
+        { key: 'report', label: '卖方研报', count: reportCombinedCount },
+        { key: 'transcript', label: '调研纪要', count: counts.transcript },
+        { key: 'announcement', label: '公司公告', count: counts.announcement },
+        { key: 'charts', label: '研报图表', count: chartsVisibleCount },
+        { key: 'wechat', label: '投研公众号', count: counts.wechat ?? null },
+      ],
+    },
+    {
+      group: '专题资料',
+      items: [
+        { key: 'quant', label: '量化论文', count: quantVisibleCount },
+        { key: 'overseas', label: '海外官方', count: overseasVisibleCount },
+        { key: 'local', label: '本地知识库', count: localVisibleCount },
+      ],
+    },
   ];
+
+  const activeFilterCount =
+    activeTab === 'charts'
+      ? chartQuery !== 'AI算力'
+        ? 1
+        : 0
+      : activeTab === 'quant'
+        ? (quantQuery ? 1 : 0) + (quantSortBy !== 'date' ? 1 : 0) + (quantChannel !== 'all' ? 1 : 0)
+        : activeTab === 'overseas'
+          ? (overseasAsset ? 1 : 0) +
+            (overseasQuery ? 1 : 0) +
+            (overseasChannel !== 'all' ? 1 : 0)
+          : (dateRange !== 'all' ? 1 : 0) +
+            (deepOnly ? 1 : 0) +
+            (negativeOnly ? 1 : 0) +
+            (sourceChannel !== 'all' ? 1 : 0) +
+            (activeAsset ? 1 : 0) +
+            (serverQuery ? 1 : 0) +
+            (activeTab === 'report' && reportSubFilter !== 'all' ? 1 : 0);
+
+  const resetActiveTabFilters = () => {
+    if (activeTab === 'charts') {
+      setChartQuery('AI算力');
+      setKeyword('');
+    } else if (activeTab === 'quant') {
+      setQuantQuery('');
+      setQuantSortBy('date');
+      setQuantChannel('all');
+      setKeyword('');
+    } else if (activeTab === 'overseas') {
+      setOverseasAsset('');
+      setOverseasQuery('');
+      setOverseasChannel('all');
+      setKeyword('');
+    } else {
+      setReportSubFilter('all');
+      setActiveAsset('');
+      setServerQuery('');
+      setKeyword('');
+      setSourceChannel('all');
+      setDateRange('all');
+      setDeepOnly(false);
+      setNegativeOnly(false);
+    }
+  };
 
   const featuredDocs = activeFeedData?.featured || [];
   const syncClockLabel = formatSyncClock(lastSyncedAt);
+  const quickPortfolioAssets = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ asset: string; name: string; isHolding: boolean }> = [];
+    for (const h of docsData?.holding_assets || []) {
+      if (!h.asset || seen.has(h.asset)) continue;
+      seen.add(h.asset);
+      out.push({ asset: h.asset, name: h.name || h.asset, isHolding: true });
+      if (out.length >= 7) return out;
+    }
+    for (const w of docsData?.watchlist_assets || []) {
+      if (!w.asset || seen.has(w.asset)) continue;
+      seen.add(w.asset);
+      out.push({ asset: w.asset, name: w.name || w.asset, isHolding: false });
+      if (out.length >= 7) return out;
+    }
+    return out;
+  }, [docsData?.holding_assets, docsData?.watchlist_assets]);
   const quickAssetCodes = new Set([
-    ...(docsData?.watchlist_assets || []).slice(0, 6).map((w) => w.asset),
+    ...quickPortfolioAssets.map((w) => w.asset),
     'NVDA.US',
   ]);
   const showCustomAssetPill = Boolean(activeAsset && !quickAssetCodes.has(activeAsset));
@@ -1226,31 +1585,8 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
     <section className="intel-page workbench-search-page rwb-res-page" data-workbench-search="true">
       <IntelNavStrip tabs={props.navTabs} />
 
-      <div className="rwb-wl-subnav rwb-res-subnav">
-        <div className="rwb-wl-subnav-links rwb-wl-subnav-scroll" role="tablist" aria-label="研究文档分类">
-          {docTabs.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === t.key}
-              className={`rwb-wl-subnav-tab${activeTab === t.key ? ' is-active' : ''}`}
-              onClick={() => {
-                setActiveTab(t.key);
-                if (t.key === 'charts' && serverQuery && chartQuery === 'AI算力') {
-                  setChartQuery(serverQuery);
-                }
-                if (t.key === 'quant' || t.key === 'overseas') {
-                  setSelectedDocId(null);
-                }
-              }}
-            >
-              <span>{t.label}</span>
-              {t.count !== null ? <span className="rwb-wl-subnav-cnt">{t.count}</span> : null}
-            </button>
-          ))}
-        </div>
-        <div className="rwb-wl-subnav-right rwb-res-subnav-tools">
+      <div className="rwb-wl-subnav rwb-res-subnav rwb-res-topbar-row">
+        <div className="rwb-res-topbar-search-wrap">
           <div className="rwb-res-search-shell">
             <svg
               className="rwb-res-search-icon"
@@ -1276,16 +1612,16 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     ? '输入金工论文关键词、因子或作者回车检索'
                     : activeTab === 'overseas'
                       ? '输入美股代码或关键词检索 SEC 官方申报与美联储原文'
-                      : '输入主题关键词或证券代码回车全库检索'
+                      : '搜索研报、纪要、公告或证券代码回车检索'
               }
               placeholder={
                 activeTab === 'charts'
-                  ? '搜研报图表：AI算力 / 光模块 / 渗透率 回车…'
+                  ? '搜索研报图表：AI算力 / 光模块 / 渗透率 回车…'
                   : activeTab === 'quant'
-                    ? '搜金工论文 / 因子 / 作者 回车…'
+                    ? '搜索金工论文 / 因子 / 作者 回车…'
                     : activeTab === 'overseas'
-                      ? '搜 SEC 10-K / 美联储 / 美股代码 回车…'
-                      : '搜全库主题 / 研报 / 代码回车…'
+                      ? '搜索 SEC 10-K / 美联储 / 美股代码 回车…'
+                      : '搜索研报 / 纪要 / 公告 / 代码回车…'
               }
               onChange={(next) => {
                 setKeyword(next);
@@ -1298,101 +1634,25 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               onSubmit={handleUnifiedSearchCommit}
             />
           </div>
-          {activeTab === 'quant' ? (
-            <SegmentedControl
-              label="论文排序"
-              hideLegend
-              size="sm"
-              className="rwb-res-date-seg"
-              options={RESEARCH_QUANT_SORT_OPTIONS}
-              value={quantSortBy}
-              onChange={(val) => setQuantSortBy(val as 'date' | 'citations')}
-            />
-          ) : activeTab !== 'charts' && activeTab !== 'overseas' ? (
-            <>
-              <SegmentedControl
-                label="时间范围"
-                hideLegend
-                size="sm"
-                className="rwb-res-date-seg"
-                options={RESEARCH_DATE_RANGE_OPTIONS}
-                value={dateRange}
-                onChange={(val) => setDateRange(val as 'all' | '7d' | '30d')}
-              />
-              <ToggleSwitch
-                className="rwb-res-deep-toggle"
-                label="仅深度"
-                checked={deepOnly}
-                onChange={(ev) => setDeepOnly(ev.currentTarget.checked)}
-              />
-            </>
-          ) : null}
-          <span className="rwb-res-tool-sep" aria-hidden="true" />
-          <div className="rwb-res-icon-group">
-            <RefreshButton
-              iconOnly
-              size="sm"
-              loading={activeTab === 'charts' ? chartsLoading : activeFeedLoading}
-              aria-label={
-                activeTab === 'charts'
-                  ? chartsLoading
-                    ? '正在刷新研报图表'
-                    : '刷新研报图表'
-                  : activeTab === 'quant'
-                    ? quantLoading
-                      ? '正在刷新量化论文'
-                      : '刷新量化论文'
-                    : activeTab === 'overseas'
-                      ? overseasLoading
-                        ? '正在刷新海外官方披露'
-                        : '刷新海外官方披露'
-                      : docsLoading
-                        ? '正在刷新研究洞察'
-                        : '刷新研究洞察'
-              }
-              data-tooltip={
-                activeTab === 'charts'
-                  ? chartsLoading
-                    ? '正在检索最新图表…'
-                    : `刷新「${chartQuery}」研报图表`
-                  : activeTab === 'quant'
-                    ? '刷新金工量化论文与因子研报'
-                    : activeTab === 'overseas'
-                      ? '刷新 SEC EDGAR 与美联储/欧央行原文'
-                      : docsLoading
-                        ? '正在同步最新文档…'
-                        : syncClockLabel
-                          ? `刷新研究洞察（上次同步 ${syncClockLabel}）`
-                          : '刷新研究洞察'
-              }
-              onClick={() => {
-                if (activeTab === 'charts') {
-                  void loadResearchCharts(chartQuery, true);
-                } else if (activeTab === 'quant') {
-                  void loadQuantDocs({ query: quantQuery, sortBy: quantSortBy, refresh: true });
-                } else if (activeTab === 'overseas') {
-                  void loadOverseasDocs({
-                    asset: overseasAsset,
-                    query: overseasQuery,
-                    refresh: true,
-                  });
-                } else {
-                  void loadResearchDocs({ asset: activeAsset, refresh: true });
-                }
-              }}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              pressed={showAdvancedSnapshot}
-              className="rwb-intel-subtle-toggle rwb-res-snapshot-btn"
-              data-res-snapshot-toggle=""
-              data-tooltip="打开 DataHub 高级快照检索抽屉"
-              onClick={() => setShowAdvancedSnapshot((v) => !v)}
+        </div>
+        <div className="rwb-wl-subnav-right rwb-res-subnav-tools rwb-res-topbar-controls">
+          <div className="rwb-res-filter-wrap" ref={filterPopoverRef}>
+            <button
+              type="button"
+              className={`rwb-res-filter-btn${filterOpen || activeFilterCount > 0 ? ' is-active' : ''}`}
+              aria-expanded={filterOpen}
+              aria-haspopup="dialog"
+              data-res-filter-toggle="true"
+              data-tooltip="筛选时间范围、来源渠道、持仓快捷筛与历史快照"
+              onClick={() => setFilterOpen((v) => !v)}
             >
+              <span>筛选</span>
+              {activeFilterCount > 0 ? (
+                <span className="rwb-res-filter-cnt">{activeFilterCount}</span>
+              ) : null}
               <svg
-                className="rwb-res-btn-ico"
-                viewBox="0 0 16 16"
+                className="rwb-res-filter-caret"
+                viewBox="0 0 12 12"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.6"
@@ -1400,384 +1660,453 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <ellipse cx="8" cy="3.5" rx="5.2" ry="1.8" />
-                <path d="M2.8 3.5v4.5c0 1 2.33 1.8 5.2 1.8s5.2-.8 5.2-1.8V3.5" />
-                <path d="M2.8 8v4.5c0 1 2.33 1.8 5.2 1.8s5.2-.8 5.2-1.8V8" />
+                <path d="M3 4.5L6 7.5L9 4.5" />
               </svg>
-              <span>快照</span>
-            </Button>
+            </button>
+
+            {filterOpen ? (
+              <div
+                className="rwb-res-filter-popover"
+                role="dialog"
+                aria-label="研究洞察筛选"
+                data-res-filter-popover="true"
+              >
+                <div className="rwb-res-popover-head">
+                  <span className="rwb-res-popover-title">筛选与工具</span>
+                  {activeFilterCount > 0 ? (
+                    <button
+                      type="button"
+                      className="rwb-res-text-btn"
+                      onClick={resetActiveTabFilters}
+                    >
+                      重置筛选
+                    </button>
+                  ) : null}
+                </div>
+
+                {activeTab === 'charts' ? (
+                  <div className="rwb-res-popover-section">
+                    <span className="rwb-res-popover-label">图库主题</span>
+                    <div className="rwb-res-popover-chips">
+                      {RESEARCH_CHART_PRESETS.map((topic) => {
+                        const isPicked = chartQuery === topic;
+                        return (
+                          <button
+                            key={topic}
+                            type="button"
+                            aria-pressed={isPicked}
+                            className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
+                            data-res-chart-preset={topic}
+                            onClick={() => {
+                              setChartQuery(topic);
+                              setKeyword(topic);
+                            }}
+                          >
+                            <span>{topic}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : activeTab === 'quant' ? (
+                  <>
+                    <div className="rwb-res-popover-section">
+                      <span className="rwb-res-popover-label">排序</span>
+                      <SegmentedControl
+                        label="论文排序"
+                        hideLegend
+                        size="sm"
+                        className="rwb-res-date-seg"
+                        options={RESEARCH_QUANT_SORT_OPTIONS}
+                        value={quantSortBy}
+                        onChange={(val) => setQuantSortBy(val as 'date' | 'citations')}
+                      />
+                    </div>
+                    <div className="rwb-res-popover-section">
+                      <span className="rwb-res-popover-label">金工主题</span>
+                      <div className="rwb-res-popover-chips">
+                        {RESEARCH_QUANT_PRESETS.map((topic) => {
+                          const isPicked = quantQuery === topic;
+                          return (
+                            <button
+                              key={topic}
+                              type="button"
+                              aria-pressed={isPicked}
+                              className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
+                              data-res-quant-preset={topic}
+                              onClick={() => {
+                                if (isPicked) {
+                                  setQuantQuery('');
+                                  setKeyword('');
+                                } else {
+                                  setQuantQuery(topic);
+                                  setKeyword(topic);
+                                }
+                              }}
+                            >
+                              <span>{topic}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {Object.entries(quantData?.channel_counts || {}).filter(
+                      ([ch, cnt]) => ch !== 'all' && Number(cnt) > 0,
+                    ).length > 1 ? (
+                      <div className="rwb-res-popover-section">
+                        <span className="rwb-res-popover-label">来源渠道</span>
+                        <div className="rwb-res-popover-chips">
+                          {Object.entries(quantData?.channel_counts || {})
+                            .filter(([ch, cnt]) => ch !== 'all' && Number(cnt) > 0)
+                            .map(([ch, cnt]) => {
+                              const isChActive = quantChannel === ch;
+                              return (
+                                <button
+                                  key={ch}
+                                  type="button"
+                                  aria-pressed={isChActive}
+                                  className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
+                                  onClick={() =>
+                                    setQuantChannel((prev) => (prev === ch ? 'all' : ch))
+                                  }
+                                >
+                                  <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
+                                  <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                ) : activeTab === 'overseas' ? (
+                  <>
+                    <div className="rwb-res-popover-section">
+                      <span className="rwb-res-popover-label">美股 SEC 快捷筛</span>
+                      <div className="rwb-res-popover-chips">
+                        {RESEARCH_OVERSEAS_TICKERS.map((tk) => {
+                          const isPicked = overseasAsset === tk.asset;
+                          return (
+                            <button
+                              key={tk.asset}
+                              type="button"
+                              aria-pressed={isPicked}
+                              className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
+                              data-res-overseas-ticker={tk.asset}
+                              onClick={() => {
+                                setOverseasQuery('');
+                                setOverseasChannel('all');
+                                setOverseasAsset((prev) => (prev === tk.asset ? '' : tk.asset));
+                              }}
+                            >
+                              <span>{tk.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {Object.entries(overseasData?.channel_counts || {}).filter(
+                      ([ch, cnt]) => ch !== 'all' && Number(cnt) > 0,
+                    ).length > 1 ? (
+                      <div className="rwb-res-popover-section">
+                        <span className="rwb-res-popover-label">来源渠道</span>
+                        <div className="rwb-res-popover-chips">
+                          {Object.entries(overseasData?.channel_counts || {})
+                            .filter(([ch, cnt]) => ch !== 'all' && Number(cnt) > 0)
+                            .map(([ch, cnt]) => {
+                              const isChActive = overseasChannel === ch;
+                              return (
+                                <button
+                                  key={ch}
+                                  type="button"
+                                  aria-pressed={isChActive}
+                                  className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
+                                  onClick={() =>
+                                    setOverseasChannel((prev) => (prev === ch ? 'all' : ch))
+                                  }
+                                >
+                                  <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
+                                  <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div className="rwb-res-popover-section">
+                      <span className="rwb-res-popover-label">时间范围</span>
+                      <SegmentedControl
+                        label="时间范围"
+                        hideLegend
+                        size="sm"
+                        className="rwb-res-date-seg"
+                        options={RESEARCH_DATE_RANGE_OPTIONS}
+                        value={dateRange}
+                        onChange={(val) => setDateRange(val as 'all' | '7d' | '30d')}
+                      />
+                    </div>
+
+                    <div className="rwb-res-popover-section">
+                      <span className="rwb-res-popover-label">过滤开关</span>
+                      <div className="rwb-res-popover-toggles">
+                        <ToggleSwitch
+                          className="rwb-res-deep-toggle"
+                          label="仅深度"
+                          checked={deepOnly}
+                          onChange={(ev) => setDeepOnly(ev.currentTarget.checked)}
+                        />
+                        <ToggleSwitch
+                          className="rwb-res-deep-toggle"
+                          label="只看负面"
+                          checked={negativeOnly}
+                          onChange={(ev) => setNegativeOnly(ev.currentTarget.checked)}
+                        />
+                      </div>
+                    </div>
+
+                    {activeTab === 'report' ? (
+                      <div className="rwb-res-popover-section">
+                        <span className="rwb-res-popover-label">研报子类型</span>
+                        <div className="rwb-res-subfilter-group" role="group" aria-label="卖方研报子类型筛选">
+                          {RESEARCH_REPORT_SUBFILTERS.map((sub) => {
+                            const isSubActive = reportSubFilter === sub.key;
+                            return (
+                              <button
+                                key={sub.key}
+                                type="button"
+                                aria-pressed={isSubActive}
+                                data-res-report-subfilter={sub.key}
+                                className={`rwb-res-subfilter-btn${isSubActive ? ' is-active' : ''}`}
+                                onClick={() => setReportSubFilter(sub.key)}
+                              >
+                                {sub.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {availableChannels.length > 0 ? (
+                      <div className="rwb-res-popover-section">
+                        <span className="rwb-res-popover-label">来源渠道</span>
+                        <div className="rwb-res-popover-chips">
+                          <button
+                            type="button"
+                            aria-pressed={sourceChannel === 'all'}
+                            className={`rwb-res-quick-chip is-channel${sourceChannel === 'all' ? ' active' : ''}`}
+                            onClick={() => setSourceChannel('all')}
+                          >
+                            <span>全部</span>
+                          </button>
+                          {availableChannels.map(([ch, cnt]) => {
+                            const isChActive = sourceChannel === ch;
+                            return (
+                              <button
+                                key={ch}
+                                type="button"
+                                aria-pressed={isChActive}
+                                className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
+                                onClick={() =>
+                                  setSourceChannel((prev) => (prev === ch ? 'all' : ch))
+                                }
+                              >
+                                <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
+                                <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {(quickPortfolioAssets.length > 0 || showCustomAssetPill || serverQuery) ? (
+                      <div className="rwb-res-popover-section">
+                        <span className="rwb-res-popover-label">持仓与自选快捷筛</span>
+                        <div className="rwb-res-popover-chips">
+                          {serverQuery ? (
+                            <span className="rwb-res-active-asset-pill">
+                              <span>检索：{serverQuery}</span>
+                              <button
+                                type="button"
+                                aria-label="清除全库检索"
+                                onClick={() => {
+                                  setServerQuery('');
+                                  setKeyword('');
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ) : null}
+                          {showCustomAssetPill ? (
+                            <span className="rwb-res-active-asset-pill">
+                              <span className="rwb-res-mono">{activeAsset}</span>
+                              <button
+                                type="button"
+                                aria-label="清除标的筛选"
+                                onClick={() => setActiveAsset('')}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ) : null}
+                          {quickPortfolioAssets.map((w) => {
+                            const isPicked = activeAsset === w.asset;
+                            return (
+                              <button
+                                key={w.asset}
+                                type="button"
+                                aria-pressed={isPicked}
+                                className={`rwb-res-quick-chip${w.isHolding ? ' is-holding-chip' : ''}${isPicked ? ' active' : ''}`}
+                                onClick={() => triggerQuickAsset(w.asset, 'all')}
+                              >
+                                <span>{w.isHolding ? `持仓 · ${w.name}` : w.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+
+                <div className="rwb-res-popover-foot">
+                  <button
+                    type="button"
+                    className="rwb-res-popover-snapshot-btn"
+                    data-res-snapshot-toggle=""
+                    onClick={() => {
+                      setFilterOpen(false);
+                      setShowAdvancedSnapshot(true);
+                    }}
+                  >
+                    <svg
+                      className="rwb-res-btn-ico"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <ellipse cx="8" cy="3.5" rx="5.2" ry="1.8" />
+                      <path d="M2.8 3.5v4.5c0 1 2.33 1.8 5.2 1.8s5.2-.8 5.2-1.8V3.5" />
+                      <path d="M2.8 8v4.5c0 1 2.33 1.8 5.2 1.8s5.2-.8 5.2-1.8V8" />
+                    </svg>
+                    <span>历史快照</span>
+                  </button>
+                  <span className="rwb-res-popover-meta">
+                    {activeTab === 'charts'
+                      ? `${chartItems.length} 张图表`
+                      : `${filteredDocs.length} 篇${syncClockLabel ? ` · ${syncClockLabel}` : ''}`}
+                  </span>
+                </div>
+              </div>
+            ) : null}
           </div>
+
+          <RefreshButton
+            iconOnly
+            size="sm"
+            loading={activeTab === 'charts' ? chartsLoading : activeFeedLoading}
+            aria-label={
+              activeTab === 'charts'
+                ? chartsLoading
+                  ? '正在刷新研报图表'
+                  : '刷新研报图表'
+                : activeTab === 'quant'
+                  ? quantLoading
+                    ? '正在刷新量化论文'
+                    : '刷新量化论文'
+                  : activeTab === 'overseas'
+                    ? overseasLoading
+                      ? '正在刷新海外官方披露'
+                      : '刷新海外官方披露'
+                    : docsLoading
+                      ? '正在刷新研究洞察'
+                      : '刷新研究洞察'
+            }
+            data-tooltip={
+              activeTab === 'charts'
+                ? chartsLoading
+                  ? '正在检索最新图表…'
+                  : `刷新「${chartQuery}」研报图表`
+                : activeTab === 'quant'
+                  ? '刷新金工量化论文与因子研报'
+                  : activeTab === 'overseas'
+                    ? '刷新 SEC EDGAR 与美联储/欧央行原文'
+                    : docsLoading
+                      ? '正在同步最新文档…'
+                      : syncClockLabel
+                        ? `刷新研究洞察（上次同步 ${syncClockLabel}）`
+                        : '刷新研究洞察'
+            }
+            onClick={() => {
+              if (activeTab === 'charts') {
+                void loadResearchCharts(chartQuery, true);
+              } else if (activeTab === 'quant') {
+                void loadQuantDocs({ query: quantQuery, sortBy: quantSortBy, refresh: true });
+              } else if (activeTab === 'overseas') {
+                void loadOverseasDocs({
+                  asset: overseasAsset,
+                  query: overseasQuery,
+                  refresh: true,
+                });
+              } else {
+                void loadResearchDocs({ asset: activeAsset, negativeOnly, refresh: true });
+              }
+            }}
+          />
         </div>
       </div>
 
-      <div className="rwb-res-compact-bar">
-        {activeTab === 'charts' ? (
-          <>
-            <div className="rwb-res-quick-row">
-              {!RESEARCH_CHART_PRESETS.includes(chartQuery) ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span>图表：{chartQuery}</span>
-                  <button
-                    type="button"
-                    aria-label="重置图表检索词"
-                    data-tooltip="恢复默认 AI算力 图表主题"
-                    onClick={() => {
-                      setChartQuery('AI算力');
-                      setKeyword('');
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              <span className="rwb-res-strip-label">图库主题</span>
-              {RESEARCH_CHART_PRESETS.map((topic) => {
-                const isPicked = chartQuery === topic;
+      <div className="rwb-res-shell">
+        <nav className="rwb-res-rail" data-res-rail="true" aria-label="研究洞察分类">
+          {docRailGroups.map((grp, gIdx) => (
+            <React.Fragment key={grp.group}>
+              <div className={`rwb-res-rail-group${gIdx === 0 ? ' is-first' : ''}`}>
+                {grp.group}
+              </div>
+              {grp.items.map((item) => {
+                const isActive = activeTab === item.key;
                 return (
                   <button
-                    key={topic}
+                    key={item.key}
                     type="button"
-                    aria-pressed={isPicked}
-                    className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
-                    data-res-chart-preset={topic}
-                    data-tooltip={`语义检索「${topic}」相关卖方研报图表`}
+                    aria-pressed={isActive}
+                    data-res-rail-tab={item.key}
+                    className={`rwb-res-rail-item${isActive ? ' is-active' : ''}`}
                     onClick={() => {
-                      setChartQuery(topic);
-                      setKeyword(topic);
-                    }}
-                  >
-                    <span>{topic}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="rwb-res-status-inline">
-              {chartsLoading && !chartsData ? (
-                <span className="rwb-skel rwb-skel-badge" aria-hidden="true" />
-              ) : (
-                <span className="rwb-res-list-count">
-                  <strong className="rwb-res-mono">{chartItems.length}</strong> 张图表
-                </span>
-              )}
-              {chartsLoading && chartsData ? (
-                <span className="rwb-res-sync-pill is-syncing" role="status" aria-live="polite">
-                  <i aria-hidden="true" />
-                  检索中…
-                </span>
-              ) : null}
-            </div>
-          </>
-        ) : activeTab === 'quant' ? (
-          <>
-            <div className="rwb-res-quick-row">
-              {quantQuery ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span>论文：{quantQuery}</span>
-                  <button
-                    type="button"
-                    aria-label="清除论文检索词"
-                    data-tooltip="清除关键词并返回默认金工论文流"
-                    onClick={() => {
-                      setQuantQuery('');
-                      setKeyword('');
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              <span className="rwb-res-strip-label">金工主题</span>
-              {RESEARCH_QUANT_PRESETS.map((topic) => {
-                const isPicked = quantQuery === topic;
-                return (
-                  <button
-                    key={topic}
-                    type="button"
-                    aria-pressed={isPicked}
-                    className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
-                    data-res-quant-preset={topic}
-                    data-tooltip={`检索「${topic}」相关金工量化论文与因子研报`}
-                    onClick={() => {
-                      if (isPicked) {
-                        setQuantQuery('');
-                        setKeyword('');
-                      } else {
-                        setQuantQuery(topic);
-                        setKeyword(topic);
+                      setActiveTab(item.key);
+                      if (item.key === 'charts' && serverQuery && chartQuery === 'AI算力') {
+                        setChartQuery(serverQuery);
+                      }
+                      if (item.key === 'quant' || item.key === 'overseas') {
+                        setSelectedDocId(null);
                       }
                     }}
                   >
-                    <span>{topic}</span>
-                    {isPicked ? <span className="rwb-res-chip-x" aria-hidden="true">×</span> : null}
-                  </button>
-                );
-              })}
-              {Object.entries(quantData?.channel_counts || {}).filter(
-                ([ch, cnt]) => ch !== 'all' && Number(cnt) > 0,
-              ).length > 1 ? (
-                <>
-                  <span className="rwb-res-chip-sep" aria-hidden="true" />
-                  <span className="rwb-res-strip-label">来源</span>
-                  {Object.entries(quantData?.channel_counts || {})
-                    .filter(([ch, cnt]) => ch !== 'all' && Number(cnt) > 0)
-                    .map(([ch, cnt]) => {
-                      const isChActive = quantChannel === ch;
-                      return (
-                        <button
-                          key={ch}
-                          type="button"
-                          aria-pressed={isChActive}
-                          className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
-                          data-tooltip={`仅看${RESEARCH_CHANNEL_LABELS[ch] || ch}（${cnt} 篇）`}
-                          onClick={() => setQuantChannel((prev) => (prev === ch ? 'all' : ch))}
-                        >
-                          <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
-                          <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
-                        </button>
-                      );
-                    })}
-                </>
-              ) : null}
-            </div>
-            <div className="rwb-res-status-inline">
-              {quantLoading && !quantData ? (
-                <span className="rwb-skel rwb-skel-badge" aria-hidden="true" />
-              ) : (
-                <span className="rwb-res-list-count">
-                  <strong className="rwb-res-mono">{filteredDocs.length}</strong> 篇
-                </span>
-              )}
-              {quantLoading && quantData ? (
-                <span className="rwb-res-sync-pill is-syncing" role="status" aria-live="polite">
-                  <i aria-hidden="true" />
-                  检索中…
-                </span>
-              ) : null}
-            </div>
-          </>
-        ) : activeTab === 'overseas' ? (
-          <>
-            <div className="rwb-res-quick-row">
-              {overseasQuery ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span>SEC全文：{overseasQuery}</span>
-                  <button
-                    type="button"
-                    aria-label="清除海外全文检索"
-                    data-tooltip="返回默认 SEC 与央行官方流"
-                    onClick={() => {
-                      setOverseasQuery('');
-                      setKeyword('');
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              {overseasAsset &&
-              !RESEARCH_OVERSEAS_TICKERS.some((t) => t.asset === overseasAsset) ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span className="rwb-res-mono">{overseasAsset}</span>
-                  <button
-                    type="button"
-                    aria-label="清除美股 SEC 筛选"
-                    data-tooltip="清除美股筛选"
-                    onClick={() => setOverseasAsset('')}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              <span className="rwb-res-strip-label">美股 SEC</span>
-              {RESEARCH_OVERSEAS_TICKERS.map((tk) => {
-                const isPicked = overseasAsset === tk.asset;
-                return (
-                  <button
-                    key={tk.asset}
-                    type="button"
-                    aria-pressed={isPicked}
-                    className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
-                    data-res-overseas-ticker={tk.asset}
-                    data-tooltip={`查看 ${tk.asset} 官方 SEC 10-K / 10-Q / 8-K 申报`}
-                    onClick={() => {
-                      setOverseasQuery('');
-                      setOverseasChannel('all');
-                      setOverseasAsset((prev) => (prev === tk.asset ? '' : tk.asset));
-                    }}
-                  >
-                    <span>{tk.label}</span>
-                    {isPicked ? <span className="rwb-res-chip-x" aria-hidden="true">×</span> : null}
-                  </button>
-                );
-              })}
-              {Object.entries(overseasData?.channel_counts || {}).filter(
-                ([ch, cnt]) => ch !== 'all' && Number(cnt) > 0,
-              ).length > 1 ? (
-                <>
-                  <span className="rwb-res-chip-sep" aria-hidden="true" />
-                  <span className="rwb-res-strip-label">来源</span>
-                  {Object.entries(overseasData?.channel_counts || {})
-                    .filter(([ch, cnt]) => ch !== 'all' && Number(cnt) > 0)
-                    .map(([ch, cnt]) => {
-                      const isChActive = overseasChannel === ch;
-                      return (
-                        <button
-                          key={ch}
-                          type="button"
-                          aria-pressed={isChActive}
-                          className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
-                          data-tooltip={`仅看${RESEARCH_CHANNEL_LABELS[ch] || ch}（${cnt} 篇）`}
-                          onClick={() => setOverseasChannel((prev) => (prev === ch ? 'all' : ch))}
-                        >
-                          <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
-                          <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
-                        </button>
-                      );
-                    })}
-                </>
-              ) : null}
-            </div>
-            <div className="rwb-res-status-inline">
-              {overseasLoading && !overseasData ? (
-                <span className="rwb-skel rwb-skel-badge" aria-hidden="true" />
-              ) : (
-                <span className="rwb-res-list-count">
-                  <strong className="rwb-res-mono">{filteredDocs.length}</strong> 篇
-                </span>
-              )}
-              {overseasLoading && overseasData ? (
-                <span className="rwb-res-sync-pill is-syncing" role="status" aria-live="polite">
-                  <i aria-hidden="true" />
-                  同步中…
-                </span>
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="rwb-res-quick-row">
-              {serverQuery ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span>全库：{serverQuery}</span>
-                  <button
-                    type="button"
-                    aria-label="清除全库检索"
-                    data-tooltip="退出全库检索并返回默认流"
-                    onClick={() => {
-                      setServerQuery('');
-                      setKeyword('');
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              <span className="rwb-res-strip-label">标的</span>
-              {showCustomAssetPill ? (
-                <span className="rwb-res-active-asset-pill">
-                  <span className="rwb-res-mono">{activeAsset}</span>
-                  <button
-                    type="button"
-                    aria-label="清除标的筛选"
-                    data-tooltip="清除标的筛选"
-                    onClick={() => setActiveAsset('')}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : null}
-              {(docsData?.watchlist_assets || []).slice(0, 6).map((w) => {
-                const isPicked = activeAsset === w.asset;
-                return (
-                  <button
-                    key={w.asset}
-                    type="button"
-                    aria-pressed={isPicked}
-                    className={`rwb-res-quick-chip${isPicked ? ' active' : ''}`}
-                    data-tooltip={
-                      isPicked
-                        ? `点击取消筛选 ${w.name || w.asset}`
-                        : `全源检索 ${w.name || w.asset}（${w.asset}）研报、公告与纪要`
-                    }
-                    onClick={() => triggerQuickAsset(w.asset, 'all')}
-                  >
-                    <span>{w.name || w.asset}</span>
-                    {isPicked ? <span className="rwb-res-chip-x" aria-hidden="true">×</span> : null}
-                  </button>
-                );
-              })}
-              <span className="rwb-res-chip-sep" aria-hidden="true" />
-              <button
-                type="button"
-                aria-pressed={activeAsset === 'NVDA.US'}
-                className={`rwb-res-quick-chip is-special${activeAsset === 'NVDA.US' ? ' active' : ''}`}
-                data-tooltip="快速检索 NVDA.US 业绩电话会纪要"
-                onClick={() => triggerQuickAsset('NVDA.US', 'transcript')}
-              >
-                <span>NVDA 纪要</span>
-                {activeAsset === 'NVDA.US' ? (
-                  <span className="rwb-res-chip-x" aria-hidden="true">×</span>
-                ) : null}
-              </button>
-              {availableChannels.length > 1 ? (
-                <>
-                  <span className="rwb-res-chip-sep" aria-hidden="true" />
-                  <span className="rwb-res-strip-label">来源</span>
-                  {availableChannels.map(([ch, cnt]) => {
-                    const isChActive = sourceChannel === ch;
-                    return (
-                      <button
-                        key={ch}
-                        type="button"
-                        aria-pressed={isChActive}
-                        className={`rwb-res-quick-chip is-channel${isChActive ? ' active' : ''}`}
-                        data-tooltip={`仅看${RESEARCH_CHANNEL_LABELS[ch] || ch}数据源（${cnt} 篇）`}
-                        onClick={() => setSourceChannel((prev) => (prev === ch ? 'all' : ch))}
+                    <span className="rwb-res-rail-label">{item.label}</span>
+                    {item.count !== null ? (
+                      <span
+                        className={`rwb-res-rail-cnt${item.isHoldingAccent ? ' is-holding' : ''}`}
                       >
-                        <span>{RESEARCH_CHANNEL_LABELS[ch] || ch}</span>
-                        <span className="rwb-res-mono rwb-res-chip-cnt">{cnt}</span>
-                      </button>
-                    );
-                  })}
-                </>
-              ) : null}
-            </div>
+                        {item.count}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </nav>
 
-            <div className="rwb-res-status-inline">
-              {docsLoading && !docsData ? (
-                <span className="rwb-skel rwb-skel-badge" aria-hidden="true" />
-              ) : (
-                <span className="rwb-res-list-count">
-                  <strong className="rwb-res-mono">{filteredDocs.length}</strong>
-                  {hasActiveFilters && allItems.length > 0 ? (
-                    <span className="rwb-res-mono"> / {allItems.length}</span>
-                  ) : null}{' '}
-                  篇
-                </span>
-              )}
-              {docsLoading && docsData ? (
-                <span className="rwb-res-sync-pill is-syncing" role="status" aria-live="polite">
-                  <i aria-hidden="true" />
-                  同步中…
-                </span>
-              ) : syncClockLabel ? (
-                <span className="rwb-res-sync-clock" data-tooltip="上次同步时间">
-                  · {syncClockLabel}
-                </span>
-              ) : null}
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  className="rwb-res-text-btn"
-                  onClick={resetAllFilters}
-                >
-                  重置
-                </button>
-              ) : null}
-            </div>
-          </>
-        )}
-      </div>
+        <div className="rwb-res-main">
 
       {activeFeedError && allItems.length > 0 ? (
         <StatusBanner
@@ -1996,11 +2325,11 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       size="sm"
                       className="rwb-res-cta-btn"
                       onClick={() =>
-                        dispatchResearchHarness(
-                          buildResearchChartHarnessPrompt(selectedChart),
-                          `已带入图表「${selectedChart.title}」到 Harness 深度解读（未自动发送）`,
-                          selectedChart.title,
-                        )
+                        handoffToFinGPT({
+                          prompt: buildResearchChartHarnessPrompt(selectedChart),
+                          title: selectedChart.title,
+                          toastPrefix: '已带入 FinGPT 解读图表',
+                        })
                       }
                     >
                       <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -2155,13 +2484,16 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   const isChecked = compareIds.includes(doc.id);
                   const fullDate = formatDocDate(doc.published_at);
                   const shortDate = formatCompactDocDate(doc.published_at);
+                  const metaLine = [doc.doc_type, doc.source || doc.broker, doc.industry]
+                    .filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx)
+                    .join(' · ');
                   return (
                     <li
                       key={doc.id}
                       role="button"
                       tabIndex={0}
                       aria-current={isSelected ? 'true' : undefined}
-                      className={`rwb-res-card${isSelected ? ' is-selected' : ''}${isChecked ? ' is-checked' : ''}`}
+                      className={`rwb-res-card rwb-res-card-compact${isSelected ? ' is-selected' : ''}${isChecked ? ' is-checked' : ''}${doc.is_holding ? ' is-holding-hit' : ''}`}
                       onClick={() => setSelectedDocId(doc.id)}
                       onKeyDown={(ev) => {
                         if (ev.target !== ev.currentTarget) return;
@@ -2171,75 +2503,79 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         }
                       }}
                     >
-                      <div className="rwb-res-card-top">
-                        <label
-                          className={`rwb-res-check${isChecked ? ' is-checked' : ''}`}
-                          onClick={(e) => e.stopPropagation()}
-                          data-tooltip={isChecked ? '移出多文档对比' : '加入对比（最多 5 份）'}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`勾选对比 ${doc.title}`}
-                            checked={isChecked}
-                            disabled={!isChecked && compareIds.length >= 5}
-                            onChange={() => toggleCompare(doc.id)}
-                          />
-                          <span className="rwb-res-check-box" aria-hidden="true">
-                            {isChecked ? (
-                              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M2.5 6.2L5 8.7L9.5 3.5" />
-                              </svg>
-                            ) : null}
-                          </span>
-                        </label>
-                        <span className={`rwb-res-type-badge is-${doc.tab_key}`}>{doc.doc_type}</span>
-                        {doc.is_watchlist ? (
-                          <span className="rwb-res-wl-star" data-tooltip="自选标的" aria-label="自选标的">
-                            <svg viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-                              <path d="M7 1.4l1.68 3.4 3.76.55-2.72 2.65.64 3.74L7 9.97 3.64 11.74l.64-3.74L1.56 5.35l3.76-.55L7 1.4z" />
-                            </svg>
-                          </span>
-                        ) : null}
-                        {doc.has_pdf ? (
-                          <span className="rwb-res-pdf-tag">
-                            <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M8.5 1.75H4a1.25 1.25 0 0 0-1.25 1.25v8A1.25 1.25 0 0 0 4 12.25h6A1.25 1.25 0 0 0 11.25 11V4.5L8.5 1.75z" />
-                              <path d="M8.25 1.75V4.75h3" />
-                            </svg>
-                            PDF
-                          </span>
-                        ) : null}
-                        {doc.is_deep && !doc.has_pdf ? (
-                          <span className="rwb-res-deep-badge">深度</span>
-                        ) : null}
-                        {doc.stock_code ? (
-                          <a
-                            href={`#/assets?asset=${encodeURIComponent(doc.stock_code)}`}
-                            className="rwb-res-stock-link"
-                            data-tooltip={`查看 ${doc.stock_name || doc.stock_code} 行情与 F9`}
+                      <div className="rwb-res-card-head-row">
+                        <div className="rwb-res-card-meta-left">
+                          <label
+                            className={`rwb-res-check${isChecked ? ' is-checked' : ''}`}
                             onClick={(e) => e.stopPropagation()}
+                            data-tooltip={isChecked ? '移出研报对比篮' : '加入研报对比篮（最多 5 篇，支持跨分类混选）'}
                           >
-                            {doc.stock_name ? <span className="rwb-res-stock-name">{doc.stock_name}</span> : null}
-                            <span className="rwb-res-mono rwb-res-stock-code">{doc.stock_code}</span>
-                          </a>
-                        ) : null}
+                            <input
+                              type="checkbox"
+                              aria-label={`勾选加入 FinGPT 对比篮 ${doc.title}`}
+                              checked={isChecked}
+                              disabled={!isChecked && compareIds.length >= 5}
+                              onChange={() => toggleCompare(doc)}
+                            />
+                            <span className="rwb-res-check-box" aria-hidden="true">
+                              {isChecked ? (
+                                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M2.5 6.2L5 8.7L9.5 3.5" />
+                                </svg>
+                              ) : null}
+                            </span>
+                          </label>
+                          {doc.is_holding ? (
+                            <span
+                              className="rwb-res-holding-badge"
+                              data-res-holding-badge="true"
+                              data-tooltip="命中当前策略持仓股"
+                            >
+                              持仓
+                            </span>
+                          ) : null}
+                          <span
+                            className="rwb-res-card-meta-line"
+                            data-tooltip={metaLine || undefined}
+                          >
+                            {metaLine || '—'}
+                          </span>
+                          {doc.is_watchlist && !doc.is_holding ? (
+                            <span className="rwb-res-wl-star" data-tooltip="自选标的" aria-label="自选标的">
+                              <svg viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                                <path d="M7 1.4l1.68 3.4 3.76.55-2.72 2.65.64 3.74L7 9.97 3.64 11.74l.64-3.74L1.56 5.35l3.76-.55L7 1.4z" />
+                              </svg>
+                            </span>
+                          ) : null}
+                          {doc.has_pdf ? <span className="rwb-res-inline-tag">PDF</span> : null}
+                          {doc.is_deep && !doc.has_pdf ? (
+                            <span className="rwb-res-inline-tag">深度</span>
+                          ) : null}
+                        </div>
+                        <div className="rwb-res-card-meta-right">
+                          {doc.stock_code ? (
+                            <a
+                              href={`#/assets?asset=${encodeURIComponent(doc.stock_code)}`}
+                              className="rwb-res-stock-link"
+                              data-tooltip={`查看 ${doc.stock_name || doc.stock_code} 行情与 F9`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {doc.stock_name ? <span className="rwb-res-stock-name">{doc.stock_name}</span> : null}
+                              <span className="rwb-res-mono rwb-res-stock-code">{doc.stock_code}</span>
+                            </a>
+                          ) : null}
+                          <span className="rwb-res-mono rwb-res-card-time" data-tooltip={fullDate}>
+                            {doc.pages ? `${doc.pages}${doc.tab_key === 'quant' ? '引' : '页'} · ` : ''}
+                            {shortDate}
+                          </span>
+                        </div>
                       </div>
                       <h3 className="rwb-res-card-title" data-tooltip={doc.title}>
                         {doc.title}
                       </h3>
-                      {doc.summary ? <p className="rwb-res-card-summary">{doc.summary}</p> : null}
-                      <div className="rwb-res-card-meta">
-                        <span className="rwb-res-card-src" data-tooltip={doc.source || undefined}>
-                          {doc.source || '—'}
-                          {doc.source_label ? (
-                            <span className="rwb-res-card-ch"> · {doc.source_label}</span>
-                          ) : null}
-                        </span>
-                        <span className="rwb-res-mono rwb-res-card-time" data-tooltip={fullDate}>
-                          {doc.pages ? `${doc.pages}${doc.tab_key === 'quant' ? '引用' : '页'} · ` : ''}
-                          {shortDate}
-                        </span>
-                      </div>
+                      {doc.summary && doc.summary.trim() !== doc.title.trim() ? (
+                        <p className="rwb-res-card-summary">{doc.summary}</p>
+                      ) : null}
                     </li>
                   );
                 })}
@@ -2248,15 +2584,28 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
           </div>
 
           {compareIds.length > 0 ? (
-            <div className="rwb-res-batch-bar" role="region" aria-label="多文档批量对比">
-              <span className="rwb-res-batch-text">
-                已选 <strong className="rwb-res-mono">{compareIds.length}/5</strong> 份
-              </span>
+            <div
+              className="rwb-res-batch-bar rwb-res-basket-bar"
+              role="region"
+              aria-label="多文档研报对比篮"
+              data-res-basket-bar="true"
+            >
+              <div className="rwb-res-basket-meta">
+                <span className="rwb-res-batch-text">
+                  已选 <strong className="rwb-res-mono">{compareIds.length}/5</strong> 篇
+                </span>
+                <span className="rwb-res-basket-hint">支持跨研报 / 纪要 / 公告 / 公众号 / 论文混选</span>
+              </div>
               <div className="rwb-res-batch-actions">
-                <Button variant="primary" size="sm" onClick={handleBatchCompare}>
-                  对比与分歧提炼
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-res-basket-handoff="true"
+                  onClick={handleBatchCompare}
+                >
+                  带入 FinGPT 联合深研
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setCompareIds([])}>
+                <Button variant="ghost" size="sm" onClick={clearCompareBasket}>
                   清空
                 </Button>
               </div>
@@ -2270,7 +2619,6 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
               <div className="rwb-res-featured">
                 <div className="rwb-res-featured-head">
                   <div className="rwb-res-featured-head-left">
-                    <span className="rwb-res-eyebrow">RESEARCH BRIEFING</span>
                     <div className="rwb-res-featured-title-row">
                       <h2>重点精选</h2>
                       <span className="rwb-res-mono rwb-res-featured-count">{featuredDocs.length} 篇</span>
@@ -2312,6 +2660,15 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         </span>
                         <div className="rwb-res-featured-body">
                           <div className="rwb-res-featured-tags">
+                            {doc.is_holding ? (
+                              <span
+                                className="rwb-res-holding-badge"
+                                data-res-holding-badge="true"
+                                data-tooltip="命中当前策略持仓股"
+                              >
+                                持仓
+                              </span>
+                            ) : null}
                             <span className={`rwb-res-type-badge is-${doc.tab_key}`}>
                               {doc.doc_type}
                             </span>
@@ -2351,7 +2708,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
             </div>
           ) : (
             <div className="rwb-res-reader-shell">
-              <div className="rwb-res-reader-toolbar">
+              <div className="rwb-res-reader-toolbar rwb-res-reader-toolbar-slim">
                 <div className="rwb-res-reader-nav-left">
                   <button
                     type="button"
@@ -2396,9 +2753,30 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                 </div>
 
                 <div className="rwb-res-reader-actions">
+                  {(() => {
+                    const toolbarAtt = activeDetail?.attachments?.[0] || null;
+                    const toolbarPdfHref = sanitizeHref(
+                      toolbarAtt?.download_url ||
+                        toolbarAtt?.url ||
+                        activeDetail?.pdf_url ||
+                        undefined,
+                    );
+                    const hasPdfAction = Boolean(selectedDoc.has_pdf && toolbarPdfHref);
+                    return hasPdfAction && toolbarPdfHref ? (
+                      <a
+                        href={toolbarPdfHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rwb-res-ext-link"
+                        data-tooltip="打开原版 PDF"
+                      >
+                        <span>PDF</span>
+                      </a>
+                    ) : null;
+                  })()}
                   {selectedDoc.detail_kind === 'zhiqiu_report' && activeDetail?.attach_obj_id ? (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       className="rwb-res-cta-btn rwb-res-docqa-toggle"
                       pressed={docqaOpen}
@@ -2406,54 +2784,15 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                       data-tooltip="直接针对当前 PDF 原件向知丘 DocQA 提问"
                       onClick={() => setDocqaOpen((v) => !v)}
                     >
-                      <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M2.5 3.75A1.75 1.75 0 0 1 4.25 2h7.5a1.75 1.75 0 0 1 1.75 1.75v6a1.75 1.75 0 0 1-1.75 1.75H6.5L3 14v-2.5h-.5" />
-                        <path d="M5.75 6h4.5M5.75 8.5h3" />
-                      </svg>
-                      <span>问 PDF</span>
+                      <span>DocQA</span>
                     </Button>
                   ) : null}
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    className="rwb-res-cta-btn"
-                    onClick={() =>
-                      dispatchResearchHarness(
-                        buildResearchDocHarnessPrompt(selectedDoc, activeDetail, 'extract'),
-                        `已带入「${selectedDoc.title}」到 Harness 提炼要点与分歧（未自动发送）`,
-                        selectedDoc.title,
-                      )
-                    }
-                  >
-                    <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M8 2.2l1.25 3.55L12.8 7l-3.55 1.25L8 11.8 6.75 8.25 3.2 7l3.55-1.25L8 2.2z" />
-                      <path d="M12.6 10.6l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55.55-1.45z" />
-                    </svg>
-                    <span>AI 提炼要点</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="rwb-res-cta-btn"
-                    onClick={() =>
-                      dispatchResearchHarness(
-                        buildResearchDocHarnessPrompt(selectedDoc, activeDetail, 'deep'),
-                        `已带入「${selectedDoc.title}」到 Harness 深度研读（未自动发送）`,
-                        selectedDoc.title,
-                      )
-                    }
-                  >
-                    <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M2.5 3.5h4.25A2.25 2.25 0 0 1 9 5.75v7.75a1.5 1.5 0 0 0-1.5-1.5H2.5V3.5z" />
-                      <path d="M13.5 3.5H9.25A2.25 2.25 0 0 0 7 5.75v7.75a1.5 1.5 0 0 1 1.5-1.5h5V3.5z" />
-                    </svg>
-                    <span>深度研读</span>
-                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
                     className="rwb-res-cta-btn"
                     data-logic-intake-handoff={selectedDoc.id}
+                    data-tooltip="送入逻辑拆解（Logic OS）"
                     onClick={() => {
                       const detailSections = (activeDetail?.sections || [])
                         .slice(0, 6)
@@ -2482,34 +2821,48 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     }}
                   >
                     <ShellIcon name="layers" />
-                    <span>送入逻辑拆解</span>
+                    <span>入逻辑库</span>
                   </Button>
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
                     className="rwb-res-cta-btn"
-                    pressed={compareIds.includes(selectedDoc.id)}
-                    onClick={() => toggleCompare(selectedDoc.id)}
-                    disabled={!compareIds.includes(selectedDoc.id) && compareIds.length >= 5}
-                    data-tooltip={compareIds.includes(selectedDoc.id) ? '移出多文档对比' : '加入多文档横向对比'}
+                    data-res-reader-ai="true"
+                    data-tooltip="带入 FinGPT 深度解读（不自动发送）"
+                    onClick={() =>
+                      handoffToFinGPT({
+                        prompt: buildResearchDocHarnessPrompt(selectedDoc, activeDetail),
+                        title: selectedDoc.title,
+                        toastPrefix: '已带入 FinGPT 解读',
+                      })
+                    }
                   >
-                    {compareIds.includes(selectedDoc.id) ? (
-                      <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M3.5 8.2L6.5 11.2L12.5 4.8" />
-                      </svg>
-                    ) : (
-                      <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M8 3.5v9M3.5 8h9" />
-                      </svg>
-                    )}
-                    <span>{compareIds.includes(selectedDoc.id) ? '对比中' : '对比'}</span>
+                    <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M8 2.2l1.25 3.55L12.8 7l-3.55 1.25L8 11.8 6.75 8.25 3.2 7l3.55-1.25L8 2.2z" />
+                    </svg>
+                    <span>AI 解读</span>
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="rwb-res-cta-btn"
-                    pressed={copiedDocId === selectedDoc.id}
-                    data-tooltip="复制标题与核心摘要"
+                  {(() => {
+                    const href = sanitizeHref(
+                      activeDetail?.pdf_url || activeDetail?.url || selectedDoc.url || undefined,
+                    );
+                    return href ? (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rwb-res-ext-link"
+                        data-tooltip="在新标签页打开原始文档"
+                      >
+                        <span>原文 ↗</span>
+                      </a>
+                    ) : null;
+                  })()}
+                  <button
+                    type="button"
+                    className="rwb-res-copy-icon-btn"
+                    aria-label={copiedDocId === selectedDoc.id ? '已复制摘要' : '复制标题与摘要'}
+                    data-tooltip={copiedDocId === selectedDoc.id ? '已复制摘要' : '复制标题与核心摘要'}
                     onClick={() => handleCopyDocSummary(selectedDoc)}
                   >
                     {copiedDocId === selectedDoc.id ? (
@@ -2522,27 +2875,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                         <path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5H4.25A1.25 1.25 0 0 0 3 3.75v6.5A1.25 1.25 0 0 0 4.25 11.5H5.5" />
                       </svg>
                     )}
-                    <span>{copiedDocId === selectedDoc.id ? '已复制' : '复制'}</span>
-                  </Button>
-                  {(() => {
-                    const href = sanitizeHref(activeDetail?.pdf_url || selectedDoc.url || undefined);
-                    return href ? (
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rwb-res-ext-link"
-                        data-tooltip="在新标签页打开原始文档"
-                      >
-                        <span>原文</span>
-                        <svg className="rwb-res-btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M6.25 3.25H3.75A1.5 1.5 0 0 0 2.25 4.75v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5v-2.5" />
-                          <path d="M9.5 2.5h4v4" />
-                          <path d="M13.5 2.5L7.75 8.25" />
-                        </svg>
-                      </a>
-                    ) : null;
-                  })()}
+                  </button>
                 </div>
               </div>
 
@@ -2562,7 +2895,7 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                   );
                   const analystsText = activeDetail?.analysts?.length
                     ? activeDetail.analysts.join('、')
-                    : '';
+                    : activeDetail?.author || '';
                   return (
                     <article
                       className={`rwb-res-reader${isInlinePdf ? ' is-pdf-mode' : ''}`}
@@ -2570,6 +2903,15 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
                     >
                       <header className="rwb-res-reader-header">
                         <div className="rwb-res-reader-eyebrow">
+                          {selectedDoc.is_holding ? (
+                            <span
+                              className="rwb-res-holding-badge"
+                              data-res-holding-badge="true"
+                              data-tooltip="命中当前策略持仓股"
+                            >
+                              持仓
+                            </span>
+                          ) : null}
                           <span className={`rwb-res-type-badge is-${selectedDoc.tab_key}`}>
                             {selectedDoc.doc_type}
                           </span>
@@ -2873,6 +3215,8 @@ function SearchWorkspaceView({ props }: { props: IntelWorkspaceProps }) {
         </aside>
       </div>
       )}
+        </div>
+      </div>
 
       <GlassModal
         open={Boolean(chartLightboxOpen && selectedChart)}
