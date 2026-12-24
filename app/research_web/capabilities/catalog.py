@@ -28,6 +28,7 @@ from pydantic import ValidationError
 
 from core.observability import get_logger
 
+from .discovery import package_failures
 from .institute import INSTITUTE_GROUPS, resolve_institute_metadata
 from .methods import ReasoningMethodSpec
 from .models import CapabilityError, Metadata, Step, data_preflight, issue
@@ -1532,7 +1533,7 @@ class CapabilityCatalog:
                 "omitted_sections": [],
             }
         record = row["versions"][str(row["version"])]
-        scopes = [data_preflight(record["metadata"], data_catalog)]
+        members = {cid: record}
         for binding in record["bindings"]:
             child = self.row(binding["id"])
             if child["version"] != binding["version"] or child["status"] != "enabled":
@@ -1542,8 +1543,17 @@ class CapabilityCatalog:
                     "missing": [{"code": "linked_version_conflict"}],
                     "omitted_sections": [],
                 }
-            linked = child["versions"][str(binding["version"])]
-            scopes.append(data_preflight(linked["metadata"], data_catalog))
+            members[binding["id"]] = child["versions"][str(binding["version"])]
+        scopes = []
+        for member in members.values():
+            metadata = member["metadata"]
+            scope = data_preflight(metadata, data_catalog)
+            failures = package_failures(metadata)
+            if failures:
+                log.debug("capability_package_unavailable", capability_id=cid, count=len(failures))
+                scope.update(status="unavailable", admitted=False)
+                scope["missing"].extend(failures)
+            scopes.append(scope)
         blocked = [scope for scope in scopes if not scope["admitted"]]
         status = (
             "unavailable"
