@@ -1,5 +1,7 @@
 # Mac mini Docker 开发与独立部署
 
+迁移预检只可核对当前进程可见且已获准读取的副本。对宿主路径使用宿主 CLI，保留容器和卷的现有挂载范围。
+
 Mac mini Native 的 `resident_gateway_owner_unverified` 与跨重启 `rwb resident recover` 的 APFS `st_dev` 刷新只涉及本机常驻控制器，不改变 Docker 服务、镜像、卷或容器恢复流程。排查时保留现有 Docker 服务与数据卷，容器重建无法解除原生网关的归属校验。
 
 > **2026-12-17 兼容说明**：`scripts/setup_web.py` 新增的 `--pip-index-url` 仅限 Native 安装使用，Docker 模式显式返回 `docker_pip_index_url_unsupported`，不改变 Docker 镜像、卷或构建链。

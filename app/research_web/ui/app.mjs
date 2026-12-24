@@ -3,6 +3,7 @@ import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './c
 import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
 import { terminalModel } from './fingpt-terminal.mjs';
+import { applyHarnessesCatalog, bindHarnessesCatalogSync, createOptimisticModelSwitcher, emptyHarnessesCatalog, fetchCatalogEntry, handleHarnessesCatalogError } from './fingpt-harness-client.mjs';
 import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
@@ -232,7 +233,7 @@ function updateGlobalSearchResults() {
 const defaultCatalogNames = ['runtime', 'models', 'workspaces', 'sessions', 'capabilities', 'tools', 'reportWorkflows'];
 const reportWorkflowsAllowed = canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__);
 if (!reportWorkflowsAllowed) defaultCatalogNames.splice(defaultCatalogNames.indexOf('reportWorkflows'), 1);
-const catalog = { runtime: null, tabbit: null, integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
+const catalog = { runtime: null, tabbit: null, harnesses: emptyHarnessesCatalog(), harnessSessions: [], integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
 const catalogPendingCounts = new Map();
 const catalogRequestGenerations = new Map();
 
@@ -512,7 +513,6 @@ const marketHub = createMarketHubAdapter({
     assetBridge.requestOpenF9(sym, 'overview');
     location.hash = assetHref(sym, 'stock', 'overview');
   },
-  dispatchHarnessOpen,
 });
 const strategyHub = createStrategyHubAdapter({
   api,
@@ -1359,7 +1359,7 @@ function buildSettingsModel() {
   return {
     section,
     sections: settingsSections,
-    account: globalThis.__RWB_ACCOUNT__ || null,
+    account: globalThis.__RWB_ACCOUNT__ ? { ...globalThis.__RWB_ACCOUNT__, id: globalThis.__RWB_USER_ID__ } : null,
     busy,
     appearanceFields,
     appearanceSync: appearanceSyncState,
@@ -1938,7 +1938,7 @@ function render() {
               },
             })
           : null,
-        market: isReactMarketPage ? marketHub.buildModel(state.route) : null,
+        market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
         assets: isReactAssetPage
           ? assetWorkspaceModel({
               section: state.route.section || 'assets',
@@ -2360,9 +2360,11 @@ async function loadCatalog(names = defaultCatalogNames) {
   render();
   await Promise.all(requests.map(async ({ name, generation }) => {
     try {
-      const data = name === 'deletedSessions' ? await api.sessions('deleted') : name === 'tabbit' ? await api.tabbitStatus() : name === 'integrations' ? await api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all') : await api[name]();
+      const data = await fetchCatalogEntry(name, api, state, currentSettingsSection);
       if (!isLatestCatalogRequest(name, generation)) return;
       if (name === 'runtime') catalog.runtime = data;
+      else if (name === 'harnesses') applyHarnessesCatalog({ catalog, state, data, loadCatalog });
+      else if (name === 'harnessSessions') catalog.harnessSessions = Array.isArray(data?.items) ? data.items : [];
       else if (name === 'tabbit') catalog.tabbit = data;
       else if (name === 'models') { catalog.models = data.groups || []; catalog.modelFailures = data.failures || []; }
       else if (name === 'dataCatalog') catalog.dataCatalog = {
@@ -2412,6 +2414,7 @@ async function loadCatalog(names = defaultCatalogNames) {
       catalog.errors[name] = error.message;
       catalog.errorDetails[name] = { message: error.message || '', code: error.code || '', status: error.status ?? null };
       if (name === 'runtime' || name === 'tabbit') catalog[name] = null;
+      handleHarnessesCatalogError({ name, catalog, error, safeLog });
       if (name === 'modelProfiles') { catalog.modelProfiles = []; safeLog('composer_profiles_unavailable'); }
       if (name === 'localIntegrations') { catalog.localIntegrations = invalidateLocalIntegrationSnapshot(catalog.localIntegrations); scheduleLocalStatusRefresh(); }
     }
@@ -2942,7 +2945,9 @@ async function showRoute() {
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;
   settingsOverlay.markInitialized();
-  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) void loadCatalog(['modelProfiles']);
+  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) {
+    void loadCatalog(state.route.page === 'fingpt' ? ['modelProfiles', 'harnesses', 'harnessSessions'] : ['modelProfiles']);
+  }
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
     history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
@@ -3021,12 +3026,11 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (page === 'intel') {
-    if (route.intelTab === 'timeline') { /* Event lab owns this tab. */ }
-    else if (route.intelTab === 'discovery') await discoveryController.activate();
-    else if (route.intelTab === 'hot') await hotController.activate(route);
-    else if (route.intelTab === 'signals') await dossierController.activate(route);
-
-    else if (route.intelTab !== 'search') await intelController.activate(route.intelTab);
+    const t = route.intelTab;
+    if (t === 'discovery') await discoveryController.activateWatchlists();
+    else if (t === 'hot') await hotController.activate(route);
+    else if (t === 'signals') await dossierController.activate(route);
+    else if (!['timeline', 'search', 'chain'].includes(t)) await intelController.activate(t);
   }
   if (ticket === pageGeneration && pendingMCPMarketTabFocus) {
     const expected = pendingMCPMarketTabFocus;
@@ -3397,22 +3401,12 @@ root.addEventListener('keydown', (event) => {
   }
 });
 
-async function configureComposerModel(value) {
-  if (state.busy || state.stopping) return;
-  try {
-    const selection = JSON.parse(value);
-    if (selection.provider === 'openai-compatible') {
-      const connection = catalog.runtime?.connection;
-      if (!connection) { safeLog('compatible_connection_missing'); return; }
-      for (const name of ['base_url', 'protocol', 'credential_mode']) selection[name] = connection[name];
-    }
-    const result = await controller.action(() => selection.profileId
-      ? api.activateModelProfile(selection.profileId)
-      : api.configure(selection), { refreshAfter: false });
-    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime', 'models', 'modelProfiles']); }
-    return Boolean(result?.configured);
-  } catch { safeLog('composer_model_selection_failed'); state.error = '模型选择失败，请刷新模型目录后重试。'; render(); }
-}
+const configureComposerModel = createOptimisticModelSwitcher({
+  state, catalog, api, render, safeLog,
+  notify: (message, options) => globalThis.__RWB_TOAST__?.show?.(message, options),
+  onBuiltinEngineChange: (engine) => { if (!state.route.sessionId) { try { controller.setTerminalOptions(engine); } catch {} } },
+});
+bindHarnessesCatalogSync({ loadCatalog, catalog, state, render });
 
 root.addEventListener('change', async (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;

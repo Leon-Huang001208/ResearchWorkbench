@@ -10,6 +10,7 @@ import logging
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -340,7 +341,7 @@ def _batch_result(path: Path, proof_root: Path, record: dict, files: dict, *, fa
     return {**identity, "batchId": value["batchId"], "nodeIds": value["nodeIds"]}
 
 
-def _has_open_files(root: Path) -> bool:
+def _has_open_files(root: Path, *other: Path) -> bool:
     try:
         result = subprocess.run(
             ["/usr/sbin/lsof", "-nP", "-Fn"],
@@ -353,9 +354,10 @@ def _has_open_files(root: Path) -> bool:
         raise RetentionError("open_file_inventory") from error
     if result.returncode != 0:
         raise RetentionError("open_file_inventory")
+    names = {str(path) for path in (root, *other)}
     prefix = str(root) + "/"
     return any(
-        line.startswith("n") and (line[1:] == str(root) or line[1:].startswith(prefix))
+        line.startswith("n") and (line[1:] in names or line[1:].startswith(prefix))
         for line in result.stdout.splitlines()
     )
 
@@ -382,11 +384,11 @@ def _scan(root: Path, device: int) -> dict:
                 if (
                     info.st_uid != os.getuid()
                     or info.st_dev != device
-                    or getattr(info, "st_flags", 0)
+                    or getattr(info, "st_flags", 0) != 0
                 ):
                     raise RetentionError("nested_identity")
                 relative = "." if name == root else name.relative_to(root).as_posix()
-                entry = {"device": info.st_dev, "inode": info.st_ino}
+                entry: dict[str, int | str] = {"device": info.st_dev, "inode": info.st_ino}
                 if stat.S_ISDIR(info.st_mode):
                     folders += 1
                     entry["kind"] = "directory"
@@ -427,6 +429,587 @@ def _assert_contents(root: Path, record: dict, *, allow_removed: bool) -> None:
         "." not in current or any(expected.get(path) != value for path, value in current.items())
     ):
         raise RetentionError("root_contents_changed")
+
+
+def _require_absent_result(result: Path) -> None:
+    with os.scandir(result.parent) as entries:
+        if any(
+            entry.name == result.name or entry.name.startswith(result.name + ".")
+            for entry in entries
+        ):
+            raise RetentionError("interrupted_result_present")
+
+
+def _require_stopped(root: Path, batch_id: str, outputs: tuple[Path, ...]) -> None:
+    # Older controllers did not hold the task lock after starting a worker.
+    batch = re.escape(batch_id)
+    base = re.escape(str(root / "active"))
+    pattern = rf"test_artifact_retention[.]py (run .*--batch-id[ =]{batch}( |$)|--pytest-worker .*--basetemp={base}( |$))"
+    probe = subprocess.run(
+        ["/usr/bin/pgrep", "-f", pattern], capture_output=True, timeout=30, check=False
+    )
+    if probe.returncode != 1 or probe.stderr or _has_open_files(root, *outputs):
+        raise RetentionError("interrupted_execution_unconfirmed")
+
+
+def _web_controller(record: dict, proof: Path) -> dict:
+    batch, candidate = record["batchId"], record["candidate"]
+    offset = batch.split("-")[1]
+    summary = proof / f"interrupted-{offset}-summary.txt"
+    controller = Path.cwd() / "logs" / "verification" / candidate / "business-python.log"
+    summary_id = _evidence(summary, proof)
+    controller_id = _evidence(controller, controller.parent)
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    entries = [
+        line
+        for line in controller.read_text(encoding="utf-8").splitlines()
+        if batch in line.split()
+    ]
+    if (
+        len(entries) != 1
+        or not re.fullmatch(
+            rf"{int(offset)} +{batch} +1 +[0-9]+(?:[.][0-9]+)? +test_temp_retention status=blocked code=retention_io_error *",
+            entries[0],
+        )
+        or len(lines) < 4
+        or lines[0]
+        != f"Task {record['taskId']} candidate {candidate} batch {batch} root {record['root']}"
+        or not lines[1].startswith(
+            "run exit 1 retention_io_error. Worker exit unknown. Original result absent."
+        )
+        or not lines[2].startswith("admit blocked active_root_budget.")
+        or lines[3:] != record["nodeIds"]
+    ):
+        raise RetentionError("interruption_unproven")
+    return {"controller": controller_id, "summary": summary_id}
+
+
+def _controller_lines(record: dict, controller: Path, digest: str) -> tuple[dict, list[str]]:
+    if (
+        record.get("exactCheckout") is not True
+        or Path.cwd().name != record["taskId"]
+        or not controller.is_absolute()
+        or controller.parent.parts[-2:] != (".system_generated", "tasks")
+        or not re.fullmatch(r"task-[0-9]+[.]log", controller.name)
+        or controller.is_relative_to(Path(record["parent"]))
+        or controller.is_relative_to(Path.cwd())
+    ):
+        raise RetentionError("interrupted_identity")
+    controller_id = _evidence(controller, controller.parent)
+    if controller_id["sha256"] != digest:
+        raise RetentionError("interrupted_controller_changed")
+    lines = [line for line in controller.read_text(encoding="utf-8").splitlines() if line]
+    return controller_id, lines
+
+
+def _research_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    """Only accept the original exact WeKnora runner and its independently pinned log."""
+    task, batch = record["taskId"], record["batchId"]
+    if (
+        not re.fullmatch(r"rwb-research-batch-[0-9]{8}", task)
+        or _checkout_identity(record["candidate"], mode="exact") != Path.cwd()
+    ):
+        raise RetentionError("interrupted_identity")
+    controller_id, lines = _controller_lines(record, controller, digest)
+    blocked = 'test_temp_retention status=blocked code=retention_io_error\n{"status": "blocked", "code": "retention_io_error"}\n'
+    if (
+        len(lines) < 4
+        or sum(batch in line for line in lines) != 1
+        or not re.fullmatch(rf"{batch} 1 [0-9]+(?:[.][0-9]+)? [0-9]+(?:[.][0-9]+)?", lines[-4])
+        or lines[-3] != "Traceback (most recent call last):"
+        or not re.fullmatch(r'  File "<stdin>", line [0-9]+, in <module>', lines[-2])
+        or lines[-1] != f"AssertionError: {(blocked, '')!r}"
+    ):
+        raise RetentionError("interruption_unproven")
+    summary = proof / "interrupted.json"
+    nodes = proof / "research-web-weknora-formal-scope.nodes.json"
+    summary_id, nodes_id = _evidence(summary, proof), _evidence(nodes, proof)
+    data, scope = json.loads(summary.read_text()), json.loads(nodes.read_text())
+    offset = int(batch.split("-")[2])
+    if (
+        not isinstance(scope, list)
+        or len(scope) != 141  # Original runner checked the full list before taking 18-node slices.
+        or not all(isinstance(node, str) for node in scope)
+        or len(scope) != len(set(scope))
+        or offset % 18
+        or scope[offset : offset + 18] != record["nodeIds"]
+    ):
+        raise RetentionError("interrupted_selection")
+    observed = (
+        record["contents"]["logicalBytes"]
+        if "contents" in record
+        else _scan(Path(record["root"]), record["device"])["logicalBytes"]
+    )
+    expected = {
+        "task": task,
+        "candidate": record["candidate"],
+        "batch": batch,
+        "lease": (proof / f"{batch}-lease.json").relative_to(Path.cwd()).as_posix(),
+        "root": record["root"],
+        "status": "active",
+        "controllerExitCode": 1,
+        "error": "retention_io_error",
+        "pytestExitCode": None,
+        "resultMissing": True,
+        "observedLogicalFileBytes": observed,
+    }
+    if (
+        not isinstance(data, dict)
+        or observed <= MAX_ACTIVE_ROOT_BYTES
+        or any(
+            key not in data or type(data[key]) is not type(value) or data[key] != value
+            for key, value in expected.items()
+        )
+    ):
+        raise RetentionError("interruption_unproven")
+    return {
+        "controller": controller_id,
+        "summary": summary_id,
+        "scope": nodes_id,
+        "observedLogicalFileBytes": observed,
+        "junit": data.get("junit"),
+    }
+
+
+def _backrefs_controller(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    """An exact0 controller return code never supplies a missing worker wait."""
+    task, candidate, nodes = record["taskId"], record["candidate"], record["nodeIds"]
+    controller_id, lines = _controller_lines(record, controller, digest)
+    head = _checkout_git("rev-parse", "HEAD")
+    common = Path(_checkout_git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    gitdir = Path(_checkout_git("rev-parse", "--absolute-git-dir"))
+    if (
+        not re.fullmatch(r"rwb-knowledge-backrefs-[0-9]{8}", task)
+        or not SHA.fullmatch(head)
+        or _checkout_identity(head) != Path.cwd()
+        or _checkout_git("branch", "--show-current") != f"codex/{task}-knowledge-backrefs"
+        or gitdir != common / "worktrees" / task
+        or (gitdir / "gitdir").read_text().strip() != str(Path.cwd() / ".git")
+    ):
+        raise RetentionError("interrupted_identity")
+    _checkout_git("merge-base", "--is-ancestor", candidate, head)
+    commands = proof / "commands.json"
+    command_id = _evidence(commands, proof)
+    data = json.loads(commands.read_text())
+    match data:
+        case [[code, [str(python), *args]]] if (
+            type(code) is int and code == 1 and Path(python).is_absolute()
+        ):
+            pass
+        case _:
+            raise RetentionError("interruption_unproven")
+    expected = [
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--parent",
+        record["parent"],
+        "--receipt",
+        str((proof / "exact0-lease.json").relative_to(Path.cwd())),
+        "--task-id",
+        task,
+        "--candidate",
+        candidate,
+        "--batch-id",
+        "exact0",
+    ]
+    for node in nodes:
+        expected.extend(["--node-id", node])
+    if (
+        len(nodes) != 20
+        or len(set(nodes)) != 20
+        or args != expected
+        or len(lines) < 5
+        or lines.count("test_temp_retention status=blocked code=retention_io_error") != 1
+        or sum(line.startswith("subprocess.CalledProcessError:") for line in lines) != 1
+        or lines[-1]
+        != f"subprocess.CalledProcessError: Command '{data[0][1]!r}' returned non-zero exit status 1."
+    ):
+        raise RetentionError("interruption_unproven")
+    index = lines.index("test_temp_retention status=blocked code=retention_io_error")
+    if lines[index + 1 : index + 3] != [
+        '{"status": "blocked", "code": "retention_io_error"}',
+        "Traceback (most recent call last):",
+    ] or not re.fullmatch(r'  File "/.+/module[.]py", line [0-9]+, in <module>', lines[index + 3]):
+        raise RetentionError("interruption_unproven")
+    return {"controller": controller_id, "commands": command_id, "checkoutHead": head}
+
+
+# One audited controller cancellation. No caller-supplied replacement digests.
+_CANCEL_SESSION = "83a4e9f9-6fec-48a0-b6d6-c2b1acff0396"
+_CANCEL_BASE = Path.home() / ".t3/userdata/providers/antigravity"
+_CANCEL_LINES = (1739, 1748, 1749, 1752)
+_CANCEL_EVENTS = "0a00d488ab5fbcfb11a18b1fefcacea368fc87a6ca80c8026c2cfe973d107e11"
+_CANCEL_LOG = "cf21edfdb41009b8b41fe6c510ad6ee28968957ae20bd761da844833ab0068d6"
+_CANCEL_FILES = {
+    "commands.txt": "cca5189b86759791da070936a7954db61fb39329236411d4275cdf6293ead2b3",
+    "exits.jsonl": "7b3780696bd15ab1a5e227e9c128aa0b666039942817e3c727269c3521ecd373",
+    "risk-002.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "risk-002.stdout": "010e1bf149bf34edd39e5e4c080b9046e21f319b96ef309b62d2650fd40f60e9",
+    "risk-002.stderr": "f3889f1a4b86c8a4c6e5ce915326cad1cec4c2c4b3d5785c06bb536c1e58ad7d",
+}
+_CANCEL_LEASE = "24a86ee3588a9bacba56a4033072b030ac7d56ff2d89d3e87ee61c42b378b6c2"
+
+
+def _cancel_events(controller: Path) -> str:
+    directory = controller.parent.parent
+    if (
+        controller != directory / "tasks/task-17031.log"
+        or directory.parts[-4:]
+        != ("antigravity-acp", "brain", _CANCEL_SESSION, ".system_generated")
+        or directory.parents[4] != _CANCEL_BASE
+        or _evidence(controller, directory)["sha256"] != _CANCEL_LOG
+    ):
+        raise RetentionError("cancel_controller_identity")
+    transcript = directory / "logs/transcript_full.jsonl"
+    _evidence(transcript, directory)
+    # The full launch script, kill request, completed acknowledgement and SYSTEM
+    # cancellation event are byte-pinned in order. Later turns can append freely.
+    digest = hashlib.sha256()
+    with transcript.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
+            if number in _CANCEL_LINES:
+                digest.update(line)
+            if number == _CANCEL_LINES[-1]:
+                break
+        else:
+            raise RetentionError("cancel_events_missing")
+    if digest.hexdigest() != _CANCEL_EVENTS:
+        raise RetentionError("cancel_events_changed")
+    return digest.hexdigest()
+
+
+def _cancel_proof(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    task = record["taskId"]
+    head = _checkout_git("rev-parse", "HEAD")
+    common = Path(_checkout_git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    gitdir = Path(_checkout_git("rev-parse", "--absolute-git-dir"))
+    if (
+        task != "risk-merge-1224"
+        or record["candidate"] != "9116e734a77d001cd2501ad40dfb5f291e9fa5ee"
+        or record["batchId"] != "risk-002"
+        or record["exactCheckout"] is not True
+        or digest != _CANCEL_LOG
+        or not SHA.fullmatch(head)
+        or _checkout_identity(head) != Path.cwd()
+        or Path.cwd().name != task
+        or _checkout_git("branch", "--show-current") != f"codex/{task}"
+        or gitdir != common / "worktrees" / task
+        or (gitdir / "gitdir").read_text().strip() != str(Path.cwd() / ".git")
+    ):
+        raise RetentionError("cancel_checkout_identity")
+    _checkout_git("merge-base", "--is-ancestor", record["candidate"], head)
+    initial = {
+        key: record[key]
+        for key in (
+            "schemaVersion",
+            "taskId",
+            "candidate",
+            "root",
+            "parent",
+            "parentDevice",
+            "parentInode",
+            "uid",
+            "device",
+            "inode",
+            "nonce",
+            "batchId",
+            "nodeIds",
+            "exactCheckout",
+        )
+    }
+    initial.update(history=record["history"][:1], status="active")
+    if hashlib.sha256(
+        json.dumps(initial, sort_keys=True).encode()
+    ).hexdigest() != _CANCEL_LEASE or (record["status"] == "active" and record != initial):
+        raise RetentionError("cancel_lease_changed")
+    events = _cancel_events(controller)
+    _require_absent_result(proof / "risk-002.xml")
+    _require_absent_result(proof / "risk-002.result.json")
+    for name, expected in _CANCEL_FILES.items():
+        if _evidence(proof / name, proof)["sha256"] != expected:
+            raise RetentionError("cancel_files_changed")
+    # commands.txt binds the full argv including Python, mode, receipt and ordered selectors.
+    argv = shlex.split((proof / "commands.txt").read_text().splitlines()[-1])
+    expected_args = [
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--mode",
+        "exact",
+        "--task-id",
+        task,
+        "--parent",
+        record["parent"],
+        "--candidate",
+        record["candidate"],
+        "--batch-id",
+        "risk-002",
+        "--receipt",
+        "logs/risk/accept/risk-002-lease.json",
+        "--python",
+        argv[0],
+    ]
+    for node in record["nodeIds"]:
+        expected_args.extend(["--node-id", node])
+    if (
+        argv[1:] != expected_args
+        or _collected_node_ids(proof / "risk-002.stdout") != record["nodeIds"]
+    ):
+        raise RetentionError("interrupted_selection")
+    return {
+        "controller": {"path": str(controller), "sha256": digest},
+        "controllerTask": f"{_CANCEL_SESSION}/task-17031",
+        "controllerStatus": "cancelled",
+        "controllerExitCode": None,
+        "checkoutHead": head,
+        "commands": dict(_CANCEL_FILES),
+        "eventsSha256": events,
+        "initialLeaseSha256": _CANCEL_LEASE,
+        "outputHashes": {
+            "stdout": _CANCEL_FILES["risk-002.stdout"],
+            "stderr": _CANCEL_FILES["risk-002.stderr"],
+            "junit": None,
+        },
+    }
+
+
+def _legacy_proof(
+    record: dict,
+    proof: Path,
+    outputs: dict[str, Path],
+    controller_log: Path | None = None,
+    controller_sha256: str | None = None,
+) -> dict:
+    if record["batchId"] == "risk-002":
+        if controller_log is None or controller_sha256 is None:
+            raise RetentionError("interrupted_controller_required")
+        return _cancel_proof(record, proof, controller_log, controller_sha256)
+    if record["batchId"] == "exact0" or record["batchId"].startswith("research-weknora-"):
+        if controller_log is None or controller_sha256 is None:
+            raise RetentionError("interrupted_controller_required")
+        validate = _backrefs_controller if record["batchId"] == "exact0" else _research_controller
+        evidence = validate(record, proof, controller_log, controller_sha256)
+    else:
+        if controller_log is not None or controller_sha256 is not None:
+            raise RetentionError("interrupted_identity")
+        evidence = _web_controller(record, proof)
+    hashes = {key: _evidence(path, proof)["sha256"] for key, path in outputs.items()}
+    if _collected_node_ids(outputs["stdout"]) != record["nodeIds"]:
+        raise RetentionError("interrupted_selection")
+    _junit_passed(outputs["junit"], outputs["stdout"], record["nodeIds"])
+    if "scope" in evidence:
+        suites = list(ElementTree.parse(outputs["junit"]).iter("testsuite"))
+        if len(suites) != 1 or suites[0].attrib != evidence.pop("junit"):
+            raise RetentionError("interrupted_junit_changed")
+    return {
+        **evidence,
+        "controllerExitCode": 1,
+        "outputHashes": hashes,
+    }
+
+
+def _verify_legacy_checkpoint(
+    receipt: Path, record: dict, path: Path, *, allow_removed: bool = False
+) -> None:
+    """Recheck the frozen legacy inventory and independent evidence before destructive steps."""
+    batch = record["batchId"]
+    if batch == "risk-002" and allow_removed:
+        try:
+            (path / "owner.json").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            _owner(record, path)
+    _assert_contents(path, record, allow_removed=allow_removed)
+    proof = receipt.parent
+    outputs = {
+        key: proof / f"{batch}.{ext}"
+        for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
+    }
+    frozen = record["legacyFailure"]
+    controller = frozen["controller"] if "scope" in frozen or "commands" in frozen else None
+    checked = _legacy_proof(
+        record,
+        proof,
+        outputs,
+        Path(controller["path"]) if controller else None,
+        controller["sha256"] if controller else None,
+    )
+    if checked != frozen or _load(receipt) != record:
+        raise RetentionError("interrupted_evidence_changed")
+    _require_absent_result(proof / f"{batch}.result.json")
+
+
+def retire_interrupted(
+    receipt: Path,
+    *,
+    parent: Path,
+    task_id: str,
+    candidate: str,
+    batch_id: str,
+    controller_log: Path | None = None,
+    controller_sha256: str | None = None,
+) -> dict:
+    """Retire only legacy batches with an independently logged controller failure."""
+    if not callable(globals().get("recover_interrupted")):
+        raise RetentionError("managed_recovery_unavailable")
+    receipt, parent = receipt.absolute(), parent.absolute()
+    cancelled = batch_id == "risk-002"
+    proof = Path.cwd() / "logs" / task_id / ("exact" if batch_id == "exact0" else candidate)
+    if cancelled:
+        proof = Path.cwd() / "logs/risk/accept"
+    if (
+        not TASK_ID.fullmatch(task_id)
+        or not SHA.fullmatch(candidate)
+        or not re.fullmatch(
+            r"(?:risk-002|exact0|web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
+            batch_id,
+        )
+        or receipt != proof / f"{batch_id}-lease.json"
+        or receipt.resolve(strict=True) != receipt
+        or parent.resolve(strict=True) != parent
+        or receipt.is_relative_to(parent)
+    ):
+        raise RetentionError("interrupted_identity")
+    with _task_lock(parent, task_id):
+        record = _load(receipt)
+        root = Path(record["root"])
+        info = parent.stat()
+        if (
+            record["taskId"] != task_id
+            or record["candidate"] != candidate
+            or record["batchId"] != batch_id
+            or record["parent"] != str(parent)
+            or root.parent != parent
+            or record["uid"] != os.getuid()
+            or (record["parentDevice"], record["parentInode"]) != (info.st_dev, info.st_ino)
+            or any(
+                k in record
+                for k in (
+                    "keepFailedReason",
+                    "waitedWorker",
+                    "resultWriteError",
+                    "sourceDrifted",
+                    "junitCounts",
+                )
+            )
+        ):
+            raise RetentionError("interrupted_identity")
+        outputs = {
+            key: proof / f"{batch_id}.{ext}"
+            for key, ext in (("junit", "xml"), ("stdout", "stdout"), ("stderr", "stderr"))
+        }
+        result = proof / f"{batch_id}.result.json"
+        _require_absent_result(result)
+        if record["status"] == "active":
+            _owner(record, root)
+            if any(
+                k in record
+                for k in (
+                    "outcome",
+                    "actualExitCode",
+                    "batchResult",
+                    "failure",
+                    "failureReason",
+                    "quarantine",
+                    "evidence",
+                    "legacyFailure",
+                    "contents",
+                    "outputHashes",
+                    "junitMissing",
+                )
+            ):
+                raise RetentionError("interrupted_state")
+        _require_stopped(root, batch_id, tuple(outputs.values()))
+        evidence = _legacy_proof(record, proof, outputs, controller_log, controller_sha256)
+        reason = "controller_cancelled" if cancelled else "interrupted_missing_result"
+        failure = {
+            "outcome": "failed",
+            "actualExitCode": None,
+            "failureReason": reason,
+            "junitMissing": cancelled,
+            "outputHashes": evidence["outputHashes"],
+            "legacyFailure": evidence,
+        }
+        if (
+            cancelled
+            and record["status"] != "active"
+            and set(record["contents"]["entries"]) != {".", "owner.json"}
+        ):
+            raise RetentionError("cancel_owner_only")
+        if record["status"] == "active":
+            if (not cancelled and _usage_bytes(root) <= MAX_ACTIVE_ROOT_BYTES) or _load(
+                receipt
+            ) != record:
+                raise RetentionError("interruption_unproven")
+            _owner(record, root)
+            _require_absent_result(result)
+            record_before_scan = record.copy()
+            if cancelled and set(root.iterdir()) != {root / "owner.json"}:
+                raise RetentionError("cancel_owner_only")
+            record["contents"] = _scan(root, record["device"])
+            if (
+                "scope" in evidence
+                and record["contents"]["logicalBytes"] != evidence["observedLogicalFileBytes"]
+            ):
+                raise RetentionError("root_contents_changed")
+            if cancelled and set(record["contents"]["entries"]) != {".", "owner.json"}:
+                raise RetentionError("cancel_owner_only")
+            if cancelled:
+                _require_stopped(
+                    root,
+                    batch_id,
+                    (*outputs.values(), receipt, result, *(proof / name for name in _CANCEL_FILES)),
+                )
+                if (
+                    evidence
+                    != _legacy_proof(
+                        record_before_scan, proof, outputs, controller_log, controller_sha256
+                    )
+                    or _load(receipt) != record_before_scan
+                ):
+                    raise RetentionError("interrupted_evidence_changed")
+            record.update(failure)
+            _phase(receipt, record, "failed")
+        elif (
+            record["status"]
+            not in {"failed", "sealed", "intent", "quarantined", "delete_intent", "retired"}
+            or any(
+                key not in record or record[key] != expected for key, expected in failure.items()
+            )
+            or not isinstance(record.get("contents"), dict)
+            or not isinstance(record["contents"].get("entries"), dict)
+            or record.get("batchResult") is not None
+            or (
+                record["status"] != "failed"
+                and record.get("failure")
+                != {"reason": reason, "exitCode": None, "junitPresent": not cancelled}
+            )
+        ):
+            raise RetentionError("interrupted_state")
+        if record["status"] == "retired":
+            if root.exists() or root.is_symlink():
+                raise RetentionError("root_reappeared")
+            return record
+
+        def busy(path: Path) -> bool:
+            _require_absent_result(result)
+            if cancelled:
+                _require_stopped(
+                    root,
+                    batch_id,
+                    (*outputs.values(), receipt, result, *(proof / name for name in _CANCEL_FILES)),
+                )
+            return _has_open_files(path, *outputs.values())
+
+        return _retire_root_under_lock(
+            receipt,
+            outputs["junit"],
+            outputs["stdout"],
+            outputs["stderr"],
+            result,
+            interrupted=record,
+            open_files=busy,
+        )
 
 
 def _make_writable(root: Path, device: int) -> int:
@@ -604,6 +1187,10 @@ def _usage_bytes(root: Path) -> int:
             if stat.S_ISREG(info.st_mode) and identity not in seen:
                 seen.add(identity)
                 total += info.st_size
+                if total > MAX_ACTIVE_ROOT_BYTES:
+                    break
+        if total > MAX_ACTIVE_ROOT_BYTES:
+            break
     after = root.lstat()
     if not stat.S_ISDIR(after.st_mode) or (before.st_dev, before.st_ino) != (
         after.st_dev,
@@ -613,9 +1200,14 @@ def _usage_bytes(root: Path) -> int:
     return total
 
 
-def _bounded_hash(path: Path) -> str | None:
+def _bounded_hash(path: Path, *, missing: str | None = None) -> str | None:
     try:
         info = path.lstat()
+    except FileNotFoundError:
+        return missing
+    except OSError:
+        return None
+    try:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EVIDENCE_BYTES:
             return None
         digest = hashlib.sha256()
@@ -654,38 +1246,39 @@ def _capacity_reason(root: Path, files: dict[str, Path]) -> str | None:
     return None
 
 
+def _checkout_git(*args: str) -> str:
+    try:
+        completed = subprocess.run(
+            [
+                "/usr/bin/git",
+                "--no-optional-locks",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=false",
+                *args,
+            ],
+            cwd=Path.cwd(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RetentionError("checkout_identity_unknown") from error
+    if completed.returncode != 0:
+        raise RetentionError("checkout_identity_unknown")
+    return completed.stdout.strip()
+
+
 def _checkout_identity(candidate: str, *, mode: str = "exact") -> Path:
     if mode not in {"exact", "wip"}:
         raise RetentionError("checkout_mode_invalid")
 
-    def git(*args: str) -> str:
-        try:
-            completed = subprocess.run(
-                [
-                    "/usr/bin/git",
-                    "--no-optional-locks",
-                    "-c",
-                    "gc.auto=0",
-                    "-c",
-                    "maintenance.auto=false",
-                    *args,
-                ],
-                cwd=Path.cwd(),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise RetentionError("checkout_identity_unknown") from error
-        if completed.returncode != 0:
-            raise RetentionError("checkout_identity_unknown")
-        return completed.stdout.strip()
-
-    root = Path(git("rev-parse", "--show-toplevel"))
-    if root.resolve() != root or git("rev-parse", "HEAD") != candidate:
+    root = Path(_checkout_git("rev-parse", "--show-toplevel"))
+    if root.resolve() != root or _checkout_git("rev-parse", "HEAD") != candidate:
         raise RetentionError("candidate_head_mismatch")
-    if mode == "exact" and git("status", "--porcelain=v1", "--untracked-files=all"):
+    if mode == "exact" and _checkout_git("status", "--porcelain=v1", "--untracked-files=all"):
         raise RetentionError("candidate_worktree_dirty")
     return root
 
@@ -755,6 +1348,8 @@ def run_batch(
         node_ids=node_ids,
         _exact_checkout=mode == "exact",
     )
+    initial = _load(receipt)
+    _owner(initial, root)
     command = [
         str(python),
         str(Path(__file__).resolve()),
@@ -809,6 +1404,7 @@ def run_batch(
         except RetentionError:
             stop_reason = "source_changed_during_test"
     owner = _load(receipt)
+    junit_digest = _bounded_hash(files["junit"], missing="absent")
     result = {
         "schemaVersion": 1,
         "taskId": task_id,
@@ -817,23 +1413,51 @@ def run_batch(
         "batchId": batch_id,
         "nodeIds": node_ids,
         "exitCode": exit_code,
-        "junitSha256": _bounded_hash(files["junit"]),
+        "junitSha256": None if junit_digest == "absent" else junit_digest,
         "stdoutSha256": _bounded_hash(files["stdout"]),
         "stderrSha256": _bounded_hash(files["stderr"]),
     }
-    _save(files["result"], result)
-    if stop_reason is not None or exit_code != 0:
-        reason = stop_reason or "pytest_failed"
-        owner["outcome"] = "failed"
-        owner["failureReason"] = reason
-        owner["actualExitCode"] = exit_code
-        if stop_reason == "source_changed_during_test":
-            owner["sourceDrifted"] = True
-        if keep_failed:
-            owner["keepFailedReason"] = keep_failed.strip()
-            _phase(receipt, owner, "retained")
-        else:
-            _phase(receipt, owner, "failed")
+    with _task_lock(root.parent, task_id):
+        if owner != initial or _load(receipt) != initial or initial["root"] != str(root):
+            raise RetentionError("runner_identity_changed")
+        _owner(owner, root)
+        # A zero exit does not override a capacity stop. Commit the failure before
+        # a result can become visible, even if its directory fsync later fails.
+        reason = stop_reason or ("pytest_failed" if exit_code != 0 else None)
+        if reason is not None:
+            owner.update(outcome="failed", failureReason=reason, actualExitCode=exit_code)
+            if stop_reason == "source_changed_during_test":
+                owner["sourceDrifted"] = True
+            if keep_failed:
+                owner["keepFailedReason"] = keep_failed.strip()
+            _phase(receipt, owner, "retained" if keep_failed else "failed")
+        try:
+            _save(files["result"], result)
+        except OSError as error:
+            # Only the launcher can attest to wait(). Never reconstruct a result.
+            owner.update(
+                junitMissing=junit_digest == "absent",
+                outcome="failed",
+                actualExitCode=exit_code,
+                failureReason=reason or "result_write_failed",
+                resultWriteError=error.errno,
+                waitedWorker={
+                    "pid": process.pid,
+                    "nonce": owner["nonce"],
+                    "receipt": str(receipt),
+                    "at": _now(),
+                },
+                outputHashes={
+                    name: result[name + "Sha256"] for name in ("junit", "stdout", "stderr")
+                },
+            )
+            if keep_failed:
+                owner["keepFailedReason"] = keep_failed.strip()
+            # A directory fsync can fail after replace. Preserve that result for retire.
+            _phase(receipt, owner, "retained" if keep_failed else "failed")
+            raise RetentionError("result_write_failed") from error
+    if reason is not None:
+        if not keep_failed:
             retire_root(receipt, files["junit"], files["stdout"], files["stderr"], files["result"])
         raise RetentionError(reason)
     return retire_root(
@@ -845,6 +1469,17 @@ def run_batch(
     )
 
 
+def _require_missing_junit(evidence: dict) -> None:
+    missing_path = evidence.get("path")
+    if not isinstance(missing_path, str) or not missing_path:
+        raise RetentionError("interrupted_evidence_changed")
+    try:
+        Path(missing_path).lstat()
+    except FileNotFoundError:
+        return
+    raise RetentionError("interrupted_evidence_changed")
+
+
 def _retire_root_under_lock(
     receipt: Path,
     junit: Path | None,
@@ -853,9 +1488,12 @@ def _retire_root_under_lock(
     result: Path,
     *,
     open_files=None,
+    interrupted: dict | None = None,
 ) -> dict:
     receipt = Path(receipt).absolute()
     record = _load(receipt)
+    if interrupted is not None and record != interrupted:
+        raise RetentionError("runner_identity_changed")
     if not shutil.rmtree.avoids_symlink_attacks:
         raise RetentionError("safe_rmtree_unavailable")
     root = Path(record["root"])
@@ -887,8 +1525,11 @@ def _retire_root_under_lock(
     }:
         raise RetentionError("receipt_status")
     proof_root = receipt.parent
-    result_identity = _evidence(result, proof_root, failed=True)
-    actual = json.loads(Path(result_identity["path"]).read_text())
+    if interrupted is None:
+        result_identity = _evidence(result, proof_root, failed=True)
+        actual = json.loads(Path(result_identity["path"]).read_text())
+    else:
+        actual = {"exitCode": record["actualExitCode"]}
     failed = (
         actual.get("exitCode") != 0
         or record.get("outcome") == "failed"
@@ -910,12 +1551,25 @@ def _retire_root_under_lock(
             raise RetentionError("junit_required")
         else:
             files[name] = _evidence(Path(filename), proof_root, failed=failed)
-    batch = _batch_result(result, proof_root, record, files, failed=failed)
+    if interrupted is None:
+        batch = _batch_result(result, proof_root, record, files, failed=failed)
+    else:
+        for name, evidence in files.items():
+            if name == "junit" and record.get("junitMissing") is True:
+                _require_missing_junit(evidence)
+                continue
+            if evidence["sha256"] is None or (
+                name == "junit" and record.get("junitMissing") is not False
+            ):
+                raise RetentionError("interrupted_evidence_changed")
+        if record["outputHashes"] != {k: v["sha256"] for k, v in files.items()}:
+            raise RetentionError("interrupted_evidence_changed")
+        batch = None
     counts = None
     if not failed:
-        counts = _junit_passed(
-            Path(files["junit"]["path"]), Path(files["stdout"]["path"]), record["nodeIds"]
-        )
+        if junit is None:
+            raise RetentionError("junit_required")
+        counts = _junit_passed(junit.absolute(), stdout.absolute(), record["nodeIds"])
     if record["status"] in {"active", "failed", "retained", "source_changed"}:
         _owner(record, root)
         record["evidence"] = files
@@ -937,12 +1591,16 @@ def _retire_root_under_lock(
     ):
         raise RetentionError("sealed_evidence_changed")
 
+    legacy = "legacyFailure" in record
+    cancelled = legacy and record["batchId"] == "risk-002"
     checker = open_files or _has_open_files
     if record["status"] == "sealed":
         _owner(record, root)
         if checker(root):
             raise RetentionError("root_in_use")
-        if not failed:
+        if legacy:
+            _verify_legacy_checkpoint(receipt, record, root)
+        elif not failed:
             record["contents"] = _scan(root, record["device"])
         quarantine = Path(tempfile.mkdtemp(prefix=".rwb-test-retire-", dir=parent))
         record["quarantine"] = str(quarantine)
@@ -960,12 +1618,16 @@ def _retire_root_under_lock(
     ):
         raise RetentionError("quarantine_identity")
     target = quarantine / root.name
+    if cancelled and (root.is_symlink() or target.is_symlink()):
+        raise RetentionError("quarantine_transition")
     if record["status"] == "intent":
         if root.exists() and not target.exists():
             _owner(record, root)
             if checker(root):
                 raise RetentionError("root_in_use")
-            if not failed:
+            if legacy:
+                _verify_legacy_checkpoint(receipt, record, root)
+            elif not failed:
                 _assert_contents(root, record, allow_removed=False)
             parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -983,7 +1645,7 @@ def _retire_root_under_lock(
             _assert_contents(target, record, allow_removed=False)
         _phase(receipt, record, "quarantined")
 
-    if root.exists():
+    if root.exists() or (cancelled and root.is_symlink()):
         raise RetentionError("root_reappeared")
     if target.exists():
         if record["status"] == "delete_intent":
@@ -999,8 +1661,11 @@ def _retire_root_under_lock(
             _owner(record, target)
         if checker(target):
             raise RetentionError("root_in_use")
-        if not failed:
-            _assert_contents(target, record, allow_removed=record["status"] == "delete_intent")
+        resuming_delete = record["status"] == "delete_intent"
+        if legacy:
+            _verify_legacy_checkpoint(receipt, record, target, allow_removed=resuming_delete)
+        elif not failed:
+            _assert_contents(target, record, allow_removed=resuming_delete)
         record["permissionRepairs"] = _make_writable(target, record["device"])
         _phase(receipt, record, "delete_intent")
         quarantine_fd = os.open(quarantine, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -1008,14 +1673,49 @@ def _retire_root_under_lock(
             current = os.stat(root.name, dir_fd=quarantine_fd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (record["device"], record["inode"]):
                 raise RetentionError("quarantine_identity")
-            if not failed:
+            if legacy:
+                if checker(target):
+                    raise RetentionError("root_in_use")
+                _verify_legacy_checkpoint(receipt, record, target, allow_removed=resuming_delete)
+            elif not failed:
                 _assert_contents(target, record, allow_removed=True)
-            shutil.rmtree(root.name, dir_fd=quarantine_fd)
+            if cancelled:
+                if root.exists() or root.is_symlink():
+                    raise RetentionError("root_reappeared")
+                # Never recursively remove files that appeared after the final inventory.
+                fd = os.open(
+                    root.name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=quarantine_fd
+                )
+                try:
+                    info = os.fstat(fd)
+                    if (info.st_dev, info.st_ino) != (record["device"], record["inode"]):
+                        raise RetentionError("quarantine_identity")
+                    names = os.listdir(fd)
+                    if names == ["owner.json"]:
+                        _owner(record, target)
+                        marker = os.stat("owner.json", dir_fd=fd, follow_symlinks=False)
+                        entry = record["contents"]["entries"]["owner.json"]
+                        if (marker.st_dev, marker.st_ino, marker.st_nlink) != (
+                            entry["device"],
+                            entry["inode"],
+                            1,
+                        ):
+                            raise RetentionError("root_identity")
+                        os.unlink("owner.json", dir_fd=fd)
+                    elif names or not resuming_delete:
+                        raise RetentionError("cancel_owner_only")
+                finally:
+                    os.close(fd)
+                os.rmdir(root.name, dir_fd=quarantine_fd)
+            else:
+                shutil.rmtree(root.name, dir_fd=quarantine_fd)
             os.fsync(quarantine_fd)
         finally:
             os.close(quarantine_fd)
-    elif record["status"] != "delete_intent":
+    elif cancelled or record["status"] != "delete_intent":
         raise RetentionError("quarantine_missing")
+    if cancelled and (root.exists() or root.is_symlink()):
+        raise RetentionError("root_reappeared")
     quarantine.rmdir()
     record["freeAfter"] = _free(parent)
     record["physicalReclaimedBytes"] = record["freeAfter"] - record["freeBefore"]
@@ -1040,9 +1740,77 @@ def retire_root(
         )
 
 
+def recover_interrupted(
+    receipt: Path, *, parent: Path, task_id: str, candidate: str, batch_id: str
+) -> dict:
+    receipt, parent = receipt.absolute(), parent.absolute()
+    if (
+        not TASK_ID.fullmatch(task_id)
+        or not SHA.fullmatch(candidate)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", batch_id)
+        or parent.resolve(strict=True) != parent
+        or receipt.resolve(strict=True) != receipt
+        or receipt.is_relative_to(parent)
+    ):
+        raise RetentionError("recovery_identity")
+    with _task_lock(parent, task_id):
+        record = _load(receipt)
+        worker = record.get("waitedWorker")
+        if (
+            record["taskId"] != task_id
+            or record["candidate"] != candidate
+            or record["batchId"] != batch_id
+            or record["parent"] != str(parent)
+            or record["uid"] != os.getuid()
+            or record["status"]
+            not in {"failed", "sealed", "intent", "quarantined", "delete_intent"}
+            or record.get("keepFailedReason")
+            or record.get("outcome") != "failed"
+            or record.get("batchResult") is not None
+            or "resultWriteError" not in record
+            or type(record.get("actualExitCode")) is not int
+            or not isinstance(worker, dict)
+            or worker.get("nonce") != record["nonce"]
+            or worker.get("receipt") != str(receipt)
+            or type(worker.get("pid")) is not int
+            or not 1 < worker["pid"] < 2**31
+        ):
+            raise RetentionError("interruption_unproven")
+        try:
+            os.killpg(worker["pid"], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise RetentionError("worker_group_active")
+        proof = receipt.parent
+        result = proof / f"{batch_id}.result.json"
+        try:
+            result.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise RetentionError("native_result_present")
+        return _retire_root_under_lock(
+            receipt,
+            proof / f"{batch_id}.xml",
+            proof / f"{batch_id}.stdout",
+            proof / f"{batch_id}.stderr",
+            result,
+            interrupted=record,
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    interrupted = sub.add_parser("retire-interrupted")
+    interrupted.add_argument("--controller-log", type=Path)
+    interrupted.add_argument("--controller-sha256")
+    interrupted.add_argument("--parent", type=Path, required=True)
+    interrupted.add_argument("--receipt", type=Path, required=True)
+    interrupted.add_argument("--task-id", required=True)
+    interrupted.add_argument("--candidate", required=True)
+    interrupted.add_argument("--batch-id", required=True)
     create = sub.add_parser("create")
     create.add_argument("--parent", type=Path, required=True)
     create.add_argument("--receipt", type=Path, required=True)
@@ -1070,8 +1838,33 @@ def main() -> int:
     retire.add_argument("--stdout", type=Path, required=True)
     retire.add_argument("--stderr", type=Path, required=True)
     retire.add_argument("--result", type=Path, required=True)
+    recover = sub.add_parser("recover-interrupted")
+    recover.add_argument("--parent", type=Path, required=True)
+    recover.add_argument("--receipt", type=Path, required=True)
+    recover.add_argument("--task-id", required=True)
+    recover.add_argument("--candidate", required=True)
+    recover.add_argument("--batch-id", required=True)
     args = parser.parse_args()
     try:
+        if args.action == "recover-interrupted":
+            record = recover_interrupted(
+                args.receipt,
+                parent=args.parent,
+                task_id=args.task_id,
+                candidate=args.candidate,
+                batch_id=args.batch_id,
+            )
+            print(
+                json.dumps(
+                    {
+                        "status": record["status"],
+                        "outcome": "failed",
+                        "testExitCode": record["actualExitCode"],
+                        "resultPresent": False,
+                    }
+                )
+            )
+            return 1
         if args.action == "create":
             root = create_root(
                 args.parent,
@@ -1082,6 +1875,28 @@ def main() -> int:
                 node_ids=args.node_id,
             )
             print(json.dumps({"status": "active", "root": str(root)}))
+        elif args.action == "retire-interrupted":
+            record = retire_interrupted(
+                args.receipt,
+                controller_log=args.controller_log,
+                controller_sha256=args.controller_sha256,
+                parent=args.parent,
+                task_id=args.task_id,
+                candidate=args.candidate,
+                batch_id=args.batch_id,
+            )
+            print(
+                json.dumps(
+                    {
+                        "status": record["status"],
+                        "outcome": "failed",
+                        "testExitCode": None,
+                        "controllerExitCode": record["legacyFailure"]["controllerExitCode"],
+                        "physicalReclaimedBytes": record["physicalReclaimedBytes"],
+                    }
+                )
+            )
+            return 1
         elif args.action == "admit":
             print(json.dumps(admit_batch(args.receipt)))
         elif args.action == "run":

@@ -26,6 +26,32 @@ Purpose:
 - Registers all subcommands
 - Sets up logging and configuration
 
+#### 重试数据迁移
+
+普通迁移和不带 `--audit-manifest` 的 `--dry-run` 遇到已有目标时，会核对清单中的文件数量、总字节数、内容摘要、逐文件记录，并重新读取迁移范围内的目标文件。只有这些内容都与源目录一致，才返回 `already_migrated`。若文件丢失、被改写或新增了回执，保留两端数据，先核对差异。此时命令会中止，不会继续归档源目录。
+
+#### 旧材料与链接只读预检
+
+`./rwb migrate-research-data --source ./old --dry-run --audit-manifest ./audit.json` 只检查操作员已获准读取的本地副本。必须显式指定源目录，禁止同时传 `--archive-source`。Click 解析路径参数时可能对 `--target` 做 `stat`，预检不会枚举或读取目标内容，也不修改旧编号、原文或权限。该模式忽略 `--log-file`，仅向控制台记录事件。清单示例中没有原件，四种用途都会报告缺口。
+
+```json
+{
+  "cutoff": "2020-05-02T00:00:00Z",
+  "records": [{"author":"研究员", "written_on":"2020-05-01"}],
+  "mappings": [{
+    "key":{"account":"a","workspace":"w","object_type":"security","source":"old","legacy_id":"42"},
+    "target":{"account":"a","workspace":"w","object_type":"security","stable_id":"s-001"}
+  }],
+  "links": [{"key":{"account":"a","workspace":"w","object_type":"security","source":"old","legacy_id":"42"}}, {"original":"公司简称"}]
+}
+```
+
+每份 `records` 材料的 `original`、`read_basis`、`snapshot`、`time_evidence`、`report_approval` 分别指向原件、读取依据、数据快照、可得时间凭证和报告审批凭证。每项提供 `{"path":"sessions/s-1/file","sha256":"填入64位小写十六进制摘要"}`，按迁移白名单检查非空文件，路径使用 `/`。阅读需原件和读取依据，观点另需作者和日期，历史计算另需 `version`、快照、时间凭证和不晚于 `cutoff` 的 `available_at`，两个时刻使用 `YYYY-MM-DDTHH:MM:SS`、可选 1 至 6 位小数秒及 `Z` 或 `±HH:MM` 偏移。无效截止时间拒绝整批，无效可得时间计入该行缺口。只读取清单声明的白名单材料，缺失计入缺口。清单及证明路径逐级禁止符号链接，本次离线验证范围为 macOS。需要 `os.open` 支持 `dir_fd` 以及 `O_NOFOLLOW`、`O_DIRECTORY`、`O_NONBLOCK`，缺任一项时在打开清单前拒绝预检。Windows 原生验证留给对应设备。正式报告按上述全部证据和审批凭证预检。缺资料可补充副本清单后重查。输出 `basis` 和 `missing` 对应输入顺序，`evidence_complete` 只表示清单与文件齐备，无法证明凭证内容、审批效力或实际可用权限。
+
+即使清单仅含映射，源目录也须存在且逐级无符号链接。`summary.records` 是清单材料行数，`complete_by_use` 按用途分别统计证据完整行数，同一行可计入多个用途。`links_by_status` 按链接行分别统计唯一映射待授权、身份不全、未映射、范围不符和映射冲突，重复链接逐行计数。材料与链接分开核对。预检不判断目标冲突、实际授权或迁移成败，核对目标需另跑不带 `--audit-manifest` 的 `--dry-run`。
+
+映射仅接受同账号、空间、对象类型的唯一目标。身份不全时省略 `key` 或传 `null`，只交 `original` 保留原文，返回 `incomplete`。一旦提供 `key` 对象就必须填全五项，残缺键使整批清单校验失败。`review_rows` 给出从 1 开始的待核对链接行号。`requires_authorization` 不授予访问权。服务端调用 `LegacyIndex.resolve` 时只能加载已核实映射，并须通过 `authorize(key, target)` 按当前会话逐次检查原对象与目标权限。离线预检没有接管浏览器跳转。
+
 Update this section when:
 - New subcommands are added
 - Global configuration changes

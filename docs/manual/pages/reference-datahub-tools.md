@@ -172,12 +172,12 @@ get_stock_quote(
     board: Optional[Literal['all', 'main', 'chinext', 'star', 'bse']] = None,
     page: int | None = None,
     fields: list[Literal['price', 'change_pct', 'volume', 'turnover', 'pe_ttm', 'pb', 'total_shares']] = ['price'],
-    view: Literal['snapshot', 'sina_source', 'sina_market_page'] = 'snapshot',
+    view: Literal['snapshot', 'sina_source', 'sina_market_page', 'tencent_overseas'] = 'snapshot',
     refresh: bool = False,
 ) -> dict
 ```
 
-获取北交所普通股标准报价（显式 `920xxx.BJ`）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取北交所普通股标准报价（显式 `920xxx.BJ`）、港美股最近可得的收盘快照或腾讯港美股批量行情（`view="tencent_overseas"`，1–50 只同市场 `.HK`/`.US`）、沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 北交所股票请传完整代码，例如 `920185.BJ`。不从裸码推断市场，`899xxx.BJ` 指数不属于股票。
 
@@ -186,7 +186,7 @@ get_stock_quote(
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `assets` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | 最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。 |
+| `assets` | `array \| null` | 可选，默认 `None` | `list[str] \| None` | `snapshot` 最多 20 只同市场股票；`tencent_overseas` 支持 1–50 只同市场 `.HK`/`.US` 股票。 |
 | `windcode` | `string \| null` | 可选，默认 `None` | `str \| None` | `windcode` 查询参数。 |
 | `indexes` | `string \| array \| null` | 可选，默认 `None` | `str \| list[str] \| None` | 截面指标列表（与 fields 等效）。 |
 | `begin` | `string \| null` | 可选，默认 `None` | `str \| None` | 分时起始时间（传 begin/end 取分钟线）。 |
@@ -195,7 +195,7 @@ get_stock_quote(
 | `board` | `string \| null` | 可选，默认 `None` | `Optional[Literal['all', 'main', 'chinext', 'star', 'bse']]` | `board` 查询参数。 |
 | `page` | `integer \| null` | 可选，默认 `None` | `int \| None` | `page` 查询参数。 |
 | `fields` | `array` | 可选，默认 `['price']` | `list[Literal['price', 'change_pct', 'volume', 'turnover', 'pe_ttm', 'pb', 'total_shares']]` | 仅 snapshot 可传，默认仅 price。 |
-| `view` | `string` | 可选，默认 `'snapshot'` | `Literal['snapshot', 'sina_source', 'sina_market_page']` | snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。 |
+| `view` | `string` | 可选，默认 `'snapshot'` | `Literal['snapshot', 'sina_source', 'sina_market_page', 'tencent_overseas']` | snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照；tencent_overseas=腾讯港美股批量行情快照（1–50 只 `.HK`/`.US`）。 |
 | `refresh` | `boolean` | 可选，默认 `False` | `bool` | `refresh` 查询参数。 |
 
 #### 返回字段（get_stock_quote）
@@ -233,8 +233,9 @@ get_stock_quote(
 | 2 | `eastmoney_market` | 免凭据（`available`） | 沪深北 A 股全市场报价、行业/概念板块、成分股、板块资金流与交易日历公开适配器。 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
 | 3 | `ext_gjresearch` | 需配置凭据（`credential_required`，`api_key`） | 港美个股最近可得收盘，非实时行情 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 | 4 | `ext_sina` | 免凭据（`available`） | 股票期货现货行情、黄金K线、基金估值、热点新闻 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
-| 5 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
-| 6 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 5 | `ext_tencent` | 免凭据（`available`） | 股票、指数快照、港美股批量行情快照、分时、复权K线 | 见冻结快照 `manifest.fields` | 受上游公开源限频与口径约束。 |
+| 6 | `tinysoft` | 需配置凭据（`credential_required`，`terminal`） | 已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
+| 7 | `wind` | 需配置凭据（`credential_required`，`terminal`） | 专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。 | 见冻结快照 `manifest.fields` | 未配置凭据时保持 fail-closed。 |
 
 ---
 
@@ -575,24 +576,26 @@ get_stock_flow_margin(
 ```python
 get_stock_board(
     request_id: str,
-    dataset: Literal['limit_up_pool', 'billboard'],
+    dataset: Literal['limit_up_pool', 'broken_limit_pool', 'limit_down_pool', 'prev_limit_up_pool', 'daily_billboard', 'billboard'],
     date: str | None = None,
     asset: str | None = None,
     page: int = 1,
+    page_size: int | None = None,
 ) -> dict
 ```
 
-获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。 具体数据源与凭据约束见下方「底层已接入数据源」。
+获取东财沪深 A 股指定交易日情绪池（`limit_up_pool` 涨停池、`broken_limit_pool` 炸板池、`limit_down_pool` 跌停池、`prev_limit_up_pool` 昨日涨停池、`daily_billboard` 当日全市场龙虎榜；必传 `date`，不能传 `asset`）或个股龙虎榜（`billboard`）。 具体数据源与凭据约束见下方「底层已接入数据源」。
 
 #### 输入参数（get_stock_board）
 
 | 参数名 | 类型 | 必填 / 默认值 | 输入格式与约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `request_id` | `string` | 必填 | 正则 `^[A-Za-z0-9_.:-]{1,64}$` | 幂等请求标识；同键同参复用原查询，改参拒绝。 |
-| `dataset` | `string` | 必填 | `Literal['limit_up_pool', 'billboard']` | limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。 |
-| `date` | `string \| null` | 可选，默认 `None` | `str \| None` | limit_up_pool 必填，格式 YYYY-MM-DD。 |
-| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。 |
-| `page` | `integer` | 可选，默认 `1` | `int` | billboard 分页页码。 |
+| `dataset` | `string` | 必填 | `Literal['limit_up_pool', 'broken_limit_pool', 'limit_down_pool', 'prev_limit_up_pool', 'daily_billboard', 'billboard']` | 情绪池（涨停/炸板/跌停/昨涨停）、当日全市场龙虎榜（`daily_billboard`）或个股龙虎榜（`billboard`）。 |
+| `date` | `string \| null` | 可选，默认 `None` | `str \| None` | 情绪池与 `daily_billboard` 必填，格式 YYYY-MM-DD。 |
+| `asset` | `string \| null` | 可选，默认 `None` | `str \| None` | `billboard` 必填，如 600519.SH。其余情绪池与 `daily_billboard` 不接受 `asset`。 |
+| `page` | `integer` | 可选，默认 `1` | `int` | `billboard` 与 `daily_billboard` 分页页码。 |
+| `page_size` | `integer \| null` | 可选，默认 `None` | `int \| None` | `daily_billboard` 分页大小（1–200，默认 100）。 |
 
 #### 返回字段（get_stock_board）
 

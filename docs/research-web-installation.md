@@ -1,5 +1,9 @@
 # Research Web Native / Docker 安装与运行
 
+已安装的 CLI 可用 `rwb migrate-research-data --help` 查看只读预检参数。准备已获准读取的源副本和清单后，按 [CLI 示例](modules/app_cli.md) 显式传入 `--source`、`--dry-run` 和 `--audit-manifest`。安装时不会自动迁移。
+
+恢复与版本预览复用现有网关，无新增安装依赖。管理员收到 503 时应检查 Host 是否提供对应的授权快照。安装完成本身不能证明备份可恢复。
+
 外部研究委托复用个人 MCP 连接。未开启 MCP 时可保存待分配任务，无新增安装步骤或凭据。
 
 报告局部改稿复用既有 Harness 接口。私网模式沿用 Server Doctor 的 MCP 开关和个人连接，外部编排器调用[局部改稿工具](research-web-mcp-facade.md#报告局部改稿)。也可使用固定报告项目已配置的同步 Webhook。18088 的模拟账户仅提供 Webhook 方式。
@@ -1491,3 +1495,5 @@ FinGPT 显式切换时的旧聊天封存资源由既有 Store 清理只读目录
 固定报告的外部领取和幂等回执沿用现有入站 MCP 与运行目录，无需新增安装项或迁移。未连接执行方时，派单保持待领取。
 
 报告更正影响判定使用现有 Python 环境。安装完成后仍需 Host 接入可信取证服务，安装成功不代表已启用自动暂停。
+
+多用户网关在收到已校验的 `X-Forwarded-Prefix`（如 `/rwb`）并代理 `/frameworks-embed/` 的 HTML/JS/CSS 响应时，自动为内嵌产物中硬编码的 `/frameworks-embed/` 路径补齐子路径前缀；无前缀时保持原样流式透传，且不修改预编译静态资产与既有安装契约。

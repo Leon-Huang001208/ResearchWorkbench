@@ -255,7 +255,7 @@
     },
     "get_stock_quote": {
       "summary": "获取北交所普通股标准报价（显式 920xxx.BJ）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。",
-      "overview": "获取北交所普通股标准报价（显式 920xxx.BJ）、港美股最近可得的收盘快照或沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。 北交所股票请传完整代码，例如 920185.BJ。不从裸码推断市场，899xxx.BJ 指数不属于股票。",
+      "overview": "获取北交所普通股标准报价（显式 920xxx.BJ）、港美股最近可得的收盘快照或腾讯港美股批量行情（view=\"tencent_overseas\"，1–50 只同市场 .HK/.US）、沪深 A 股单只/批量截面快照与估值指标、按交易所/板块分页快照、分时分钟线（begin/end），或新浪原生报价与全市场分页快照。 具体数据源与凭据约束见下方「底层已接入数据源」。 北交所股票请传完整代码，例如 920185.BJ。不从裸码推断市场，899xxx.BJ 指数不属于股票。",
       "parameters": [
         {
           "name": "request_id",
@@ -269,7 +269,7 @@
           "type": "array | null",
           "required": "可选，默认 None",
           "constraint": "list[str] | None",
-          "description": "最多 20 只同市场股票。港美股限 snapshot，逐只核对 trade_date，realtime 为 false。"
+          "description": "snapshot 最多 20 只同市场股票；tencent_overseas 支持 1–50 只同市场 .HK/.US 股票。"
         },
         {
           "name": "windcode",
@@ -331,8 +331,8 @@
           "name": "view",
           "type": "string",
           "required": "可选，默认 'snapshot'",
-          "constraint": "Literal['snapshot', 'sina_source', 'sina_market_page']",
-          "description": "snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照。"
+          "constraint": "Literal['snapshot', 'sina_source', 'sina_market_page', 'tencent_overseas']",
+          "description": "snapshot=标准快照/交易所池；sina_source=单股新浪原生报价；sina_market_page=新浪沪深全市场分页快照；tencent_overseas=腾讯港美股批量行情快照（1–50 只 .HK/.US）。"
         },
         {
           "name": "refresh",
@@ -403,6 +403,14 @@
         },
         {
           "priority": "5",
+          "source_id": "ext_tencent",
+          "credential": "免凭据（available）",
+          "coverage": "股票、指数快照、港美股批量行情快照、分时、复权K线",
+          "fields": "见冻结快照 manifest.fields",
+          "limitations": "受上游公开源限频与口径约束。"
+        },
+        {
+          "priority": "6",
           "source_id": "tinysoft",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "已接入沪深北A股目录、行情快照、估值、财务摘要、股东、行业、两融及公告事件；复权仍限既有封闭定义。资金流构成、完整财报及其他登记能力不据此视为已实现。",
@@ -410,7 +418,7 @@
           "limitations": "未配置凭据时保持 fail-closed。"
         },
         {
-          "priority": "6",
+          "priority": "7",
           "source_id": "wind",
           "credential": "需配置凭据（credential_required，terminal）",
           "coverage": "专业终端；当前 DataHub 仅通过本机授权的 Wind Excel 会话读取 A 股数据。",
@@ -1101,7 +1109,7 @@
     },
     "get_stock_board": {
       "summary": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。",
-      "overview": "获取东财沪深 A 股指定交易日涨停池（limit_up_pool，必传 date，不能传 asset）或个股龙虎榜（billboard）。",
+      "overview": "获取东财沪深 A 股指定交易日情绪池（limit_up_pool 涨停池、broken_limit_pool 炸板池、limit_down_pool 跌停池、prev_limit_up_pool 昨日涨停池、daily_billboard 当日全市场龙虎榜；必传 date，不能传 asset）或个股龙虎榜（billboard）。",
       "parameters": [
         {
           "name": "request_id",
@@ -1114,29 +1122,36 @@
           "name": "dataset",
           "type": "string",
           "required": "必填",
-          "constraint": "Literal['limit_up_pool', 'billboard']",
-          "description": "limit_up_pool=东财指定交易日涨停池；billboard=东财个股龙虎榜。"
+          "constraint": "Literal['limit_up_pool', 'broken_limit_pool', 'limit_down_pool', 'prev_limit_up_pool', 'daily_billboard', 'billboard']",
+          "description": "情绪池（涨停/炸板/跌停/昨涨停）、当日全市场龙虎榜（daily_billboard）或个股龙虎榜（billboard）。"
         },
         {
           "name": "date",
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "limit_up_pool 必填，格式 YYYY-MM-DD。"
+          "description": "情绪池与 daily_billboard 必填，格式 YYYY-MM-DD。"
         },
         {
           "name": "asset",
           "type": "string | null",
           "required": "可选，默认 None",
           "constraint": "str | None",
-          "description": "billboard 必填，如 600519.SH。limit_up_pool 不接受 asset。"
+          "description": "billboard 必填，如 600519.SH。其余情绪池与 daily_billboard 不接受 asset。"
         },
         {
           "name": "page",
           "type": "integer",
           "required": "可选，默认 1",
           "constraint": "int",
-          "description": "billboard 分页页码。"
+          "description": "billboard 与 daily_billboard 分页页码。"
+        },
+        {
+          "name": "page_size",
+          "type": "integer | null",
+          "required": "可选，默认 None",
+          "constraint": "int | None",
+          "description": "daily_billboard 分页大小（1–200，默认 100）。"
         }
       ],
       "returns": [

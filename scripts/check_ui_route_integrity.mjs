@@ -152,6 +152,7 @@ function expectedGuideIdForHref(href) {
   if (p === 'intel/discovery') return 'intel-discovery';
   if (p === 'intel/hot') return 'intel-hot';
   if (p === 'intel/search') return 'intel-search';
+  if (p === 'intel/chain') return 'intel-chain';
   if (p === 'intel/timeline') return 'intel-timeline';
   if (p === 'frameworks') return 'frameworks';
   if (p === 'frameworks/themes') return 'frameworks-themes';

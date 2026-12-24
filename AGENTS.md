@@ -68,7 +68,7 @@
   `platform/macos/*` 短期分支/worktree，经验证和 PR 合回 `master` 后再清理。
 - Windows 默认只 fast-forward 最新 `master` 并做原生验证；只有发现 Windows-only 缺陷时才创建
   `platform/windows/*`。不要长期维护 `windows`、`macos` 或 `develop` 平行分支。2026-10-07 已启用 `master`
-  branch protection：必须 PR、最新基线、GitHub Actions 的 `check`、管理员受约束、禁止强推/删主线、解决讨论。平台条件门仍由任务回执校验，不能宣称全部被 GitHub 无条件强制。
+  branch protection：必须 PR、最新基线、GitHub Actions 的 `check` 和 `checks`、管理员受约束、禁止强推/删主线、解决讨论。平台条件门仍由任务回执校验，不能宣称全部被 GitHub 无条件强制。
 - 不覆盖或回退无关改动。
 - 任何 `git push`、PR merge、tag、`gh run rerun`、`workflow_dispatch` 或受管发布前，必须读取 `docs/actions-budget.md` 并核对当前仓库 visibility。private／billable 状态下，当 Actions included usage 达到 95% 或当前 run 返回 billing-blocked 时，仅允许本地编辑、测试和提交；只有当前 Billing/API 证明额度已重置，或 GitHub API 证明仓库已变为 public 且当前标准 runner run 能启动，才恢复远端操作。旧 billing-blocked 记录不能覆盖更新的公开仓库运行证据。
 - 并行或高风险的仓库改动必须使用独立 Git worktree；worktree 是本地修改隔离，不等同于后台/远程执行通道。
@@ -108,7 +108,7 @@
 
 1. macOS 使用 `/usr/bin/git`。先在主仓运行 `node scripts/git_safety.mjs check --project "$PWD"`，核对 origin 与默认分支、仓库维护配置和可用空间。检查失败、已有锁冲突或归属不明时保留现场。用 `git fetch --no-auto-maintenance --no-prune origin master` 更新基线。先确认任务名、远端分支、路径均无冲突。由 Harness 从最新 `origin/master` 建立一棵独立工作树，或使用 `git worktree add --no-track -b "codex/$TASK" "$TREE" origin/master`，二选一。核实 Git 登记与基线，在任务上下文保留仓库、分支、路径和目录身份。不要再运行受管 `--start`、`--ready` 或 `--prepare`。
 2. 在该树提交并对最新基线到 HEAD 的完整差异执行[最小验收规划](docs/AGENT_WORKFLOW.md#最小验收规划verification-planning)。只跑命中门和必要的相关回归，复用同一候选的有效证据。核对 Actions 预算与分支归属，按实际分支显式推送，如 `git push origin HEAD:refs/heads/codex/$TASK`，不设置 upstream。以原分支直接开目标 `master` 的 PR，绑定独立评审和 CI 到确切 HEAD。复用原生检查链接与一份验证记录，不增加父任务或重复登记。
-3. 返修在原树追加提交。主线前进时在原树合入最新 `origin/master`，冲突保留现场处理。重新规划完整差异，重验受影响部分与新候选要求的全部门。旧结果只作参考，不能当作新 SHA 通过。合并前复核预算、远端基线、PR 头、评审、讨论、所选 CI 及分支保护，使用绑定预期 HEAD 的普通合并，禁用强推和管理员绕过。
+3. 交付以合并为先。检查完成事件到达即复核该头独评、讨论、平台门与保护，通过后立即普通合并，不等同批其他 PR。多个已绿 PR 逐个刷新，优先解除后续依赖。落后主线按[分级复用](docs/delivery-preflight.md#主线更新与分级复用)核对，只有新头的 `checks` 可引用可追溯的旧合同结果。返修在原树追加提交。主线前进时在原树合入最新 `origin/master`，冲突保留现场处理。重新规划完整差异，重验受影响部分与新候选要求的全部门。旧结果只作参考，不能当作新 SHA 通过。合并前复核预算、远端基线、PR 头、评审、讨论、所选 CI 及分支保护，使用绑定预期 HEAD 的普通合并，禁用强推和管理员绕过。
 4. 合并后安全快进本地 `master`，UI 先切回主仓。核对 PR 已合并、实际树头是最新主线祖先、Git common 与原登记的路径、分支和目录身份一致。在任务树根用 `git status --porcelain --untracked-files=all` 和 `git ls-files --others --ignored --exclude-standard -z` 确认均成功且输出为空。确认无锁、进程、预览或其他任务占用，必要证据已保留。由创建方非强制回收，原生 Git 在主仓 master 上用 `git worktree remove "$TREE"` 和 `git branch -d "codex/$TASK"`。任何不确定或失败均保留并说明，不强删或直接删目录。
 
 ### RWB Git 完整性与安全交付

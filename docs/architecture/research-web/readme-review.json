@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Analytics 增加多来源比较、修订影响排序、评分回放和单期因子评价。",
-  "reason": "四项分析只接收调用方提供的输入，不改变快速安装、权限配置或用户启动入口。主线的定稿报告更正判定仍为内部函数，报告入口不变。"
+  "summary": "Analytics 增加多来源比较、修订影响排序、评分回放和单期因子评价，同时保留主线 FinGPT 外置 Harness、专题页前缀修复、情报与市场 Phase 1+2 及管理中心清理说明。",
+  "reason": "四项 Analytics 分析仅接收调用方提供的输入，不改变公开安装入口（./setup-web.sh、setup-web.cmd）、启动命令、权限配置、依赖清单或顶层目录结构；主线新增能力已记录在问答说明、UI 文档、接口清单与文档中心。"
 }

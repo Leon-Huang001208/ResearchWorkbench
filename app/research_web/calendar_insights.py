@@ -7,22 +7,29 @@ import calendar as py_calendar
 import copy
 import json
 import re
+import sqlite3
 import time
+import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from core.observability import get_logger
 
+from . import pit_lake
 from .calendar_sources import (
     CalendarUserStore,
     _cache_dir_from_research,
     _extract_watchlist_sets,
+    central_bank_and_china_macro_items,
     compute_surprise_direction,
     curated_major_event_items,
     fetch_baidu_calendar,
     fetch_cls_calendar,
     fetch_eastmoney_calendar,
     fetch_public_holidays_cn_us_hk,
+    fetch_treasury_auctions,
+    market_mechanics_event_items,
 )
 from .discovery.sources import safe_url, string
 
@@ -333,6 +340,11 @@ def _enrich_unified_fields(
 
     item["bookmarked"] = str(item.get("id") or "") in bookmarked_ids or bool(item.get("bookmarked"))
     item.setdefault("is_custom", False)
+    item.setdefault("is_holding", False)
+    item.setdefault("is_logic_node", False)
+    item.setdefault("logic_theme_slug", "")
+    item.setdefault("logic_theme_name", "")
+    item.setdefault("logic_entity_symbol", "")
     item.setdefault("holiday_badge", "")
     item.setdefault("sector_tag", "")
     return item
@@ -677,6 +689,734 @@ def _watchlist_cn_targets(store: Any) -> list[tuple[str, str]]:
     return out
 
 
+def _canonical_symbol(raw: Any) -> str:
+    code = string(raw, 32).strip().upper()
+    if not code:
+        return ""
+    if "." in code:
+        return code
+    if code.isdigit() and len(code) == 6:
+        suffix = (
+            "SH" if code.startswith(("6", "9")) else ("BJ" if code.startswith(("4", "8")) else "SZ")
+        )
+        return f"{code}.{suffix}"
+    if code.isdigit() and 4 <= len(code) <= 5:
+        return f"{code.zfill(5)}.HK"
+    return code
+
+
+def _sqlite_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _load_active_holding_sets(
+    *, db_path: Path | None = None
+) -> tuple[set[str], set[str], dict[str, str]]:
+    """Read active (OPEN) strategy holdings read-only from WorkDisk PIT lake."""
+    full_codes: set[str] = set()
+    bare_codes: set[str] = set()
+    names_by_code: dict[str, str] = {}
+    try:
+        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
+    except (pit_lake.LakeDenied, OSError):
+        return full_codes, bare_codes, names_by_code
+    if not resolved.is_file():
+        return full_codes, bare_codes, names_by_code
+    try:
+        conn = pit_lake.open_readonly(resolved)
+    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        return full_codes, bare_codes, names_by_code
+    try:
+        if not _sqlite_table_exists(conn, "trade_decision_journal"):
+            return full_codes, bare_codes, names_by_code
+        rows = conn.execute("""
+            SELECT symbol, action, snapshot_7d_json
+            FROM trade_decision_journal
+            ORDER BY trade_date DESC, created_at DESC
+            LIMIT 200
+            """).fetchall()
+        has_dim = _sqlite_table_exists(conn, "dim_assets")
+        dim_names: dict[str, str] = {}
+        if has_dim:
+            for drow in conn.execute(
+                "SELECT symbol, name FROM dim_assets WHERE name IS NOT NULL AND name != ''"
+            ).fetchall():
+                cs = _canonical_symbol(drow["symbol"])
+                if cs:
+                    dim_names[cs] = str(drow["name"]).strip()
+        seen: set[str] = set()
+        for row in rows:
+            sym = _canonical_symbol(row["symbol"])
+            if not sym or sym in seen:
+                continue
+            seen.add(sym)
+            action = str(row["action"] or "").strip().upper()
+            meta: dict[str, Any] = {}
+            raw_meta = row["snapshot_7d_json"]
+            if isinstance(raw_meta, str) and raw_meta.strip():
+                try:
+                    parsed = json.loads(raw_meta)
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except ValueError:
+                    pass
+            status = str(meta.get("status") or ("OPEN" if action == "BUY" else "CLOSED")).upper()
+            if status != "OPEN" or action in {"SELL", "REDUCE", "CLOSE"}:
+                continue
+            full_codes.add(sym)
+            bare_codes.add(sym.split(".")[0])
+            name = str(meta.get("name") or dim_names.get(sym) or "").strip()
+            if name:
+                names_by_code[sym] = name
+    except sqlite3.Error as exc:
+        log.warning("calendar_holdings_read_failed", error_type=type(exc).__name__)
+    finally:
+        conn.close()
+    return full_codes, bare_codes, names_by_code
+
+
+def _is_code_in_sets(code: str, full_codes: set[str], bare_codes: set[str]) -> bool:
+    if not code or (not full_codes and not bare_codes):
+        return False
+    upper = _canonical_symbol(code)
+    return upper in full_codes or upper.split(".")[0] in bare_codes
+
+
+def _store_root_from_research(research: Any) -> Path | None:
+    store = getattr(research, "store", None)
+    data_dir = getattr(store, "data_dir", None) or getattr(store, "root", None)
+    if isinstance(data_dir, (str, Path)) and str(data_dir):
+        return Path(data_dir)
+    return None
+
+
+def _load_logic_event_window_items(
+    research: Any,
+    *,
+    full_hold: set[str],
+    bare_hold: set[str],
+    full_wl: set[str],
+    bare_wl: set[str],
+    db_path: Path | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Read-only projection of Logic OS `logic_event_windows` into unified calendar items."""
+    resolved = db_path
+    if resolved is None:
+        root = _store_root_from_research(research)
+        if root is not None:
+            resolved = root / "logic" / "logic.sqlite3"
+    if resolved is None or not resolved.is_file():
+        return [], {
+            "id": "logic_event_windows",
+            "label": "Logic OS 逻辑验证节点",
+            "status": "empty",
+            "count": 0,
+        }
+    items: list[dict[str, Any]] = []
+    try:
+        conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+    except sqlite3.Error as exc:
+        log.warning("calendar_logic_db_open_failed", error_type=type(exc).__name__)
+        return [], {
+            "id": "logic_event_windows",
+            "label": "Logic OS 逻辑验证节点",
+            "status": "unavailable",
+            "count": 0,
+        }
+    try:
+        if not _sqlite_table_exists(conn, "logic_event_windows"):
+            return [], {
+                "id": "logic_event_windows",
+                "label": "Logic OS 逻辑验证节点",
+                "status": "empty",
+                "count": 0,
+            }
+        has_themes = _sqlite_table_exists(conn, "logic_themes")
+        sql = (
+            """
+            SELECT w.id, w.title, w.event_date, w.theme_slug, w.symbol, w.severity,
+                   w.category, w.summary, w.status, t.name AS theme_name
+            FROM logic_event_windows w
+            LEFT JOIN logic_themes t ON t.slug = w.theme_slug
+            WHERE w.status != 'archived' AND w.event_date IS NOT NULL AND w.event_date != ''
+            ORDER BY w.event_date ASC
+            LIMIT 120
+            """
+            if has_themes
+            else """
+            SELECT id, title, event_date, theme_slug, symbol, severity,
+                   category, summary, status, '' AS theme_name
+            FROM logic_event_windows
+            WHERE status != 'archived' AND event_date IS NOT NULL AND event_date != ''
+            ORDER BY event_date ASC
+            LIMIT 120
+            """
+        )
+        for row in conn.execute(sql).fetchall():
+            day_iso = string(row["event_date"], 20).strip()[:10]
+            title = string(row["title"], 220).strip()
+            if len(day_iso) != 10 or not title:
+                continue
+            try:
+                date.fromisoformat(day_iso)
+            except ValueError:
+                continue
+            slug = string(row["theme_slug"], 80).strip()
+            theme_name = string(row["theme_name"], 80).strip()
+            sym = _canonical_symbol(row["symbol"])
+            sev = string(row["severity"], 20).strip().lower()
+            imp = (
+                "high"
+                if sev in {"high", "critical", "urgent"}
+                else ("low" if sev == "low" else "medium")
+            )
+            is_hold = _is_code_in_sets(sym, full_hold, bare_hold)
+            is_wl = _is_code_in_sets(sym, full_wl, bare_wl)
+            if is_hold:
+                imp = "high"
+            summary = string(row["summary"], 360).strip() or (
+                f"Logic OS 逻辑验证窗口（主线：{theme_name or slug or '未绑定'}）。"
+            )
+            items.append(
+                {
+                    "id": f"logic_win:{string(row['id'], 80)}",
+                    "date": day_iso,
+                    "end_date": None,
+                    "time_label": "逻辑节点",
+                    "title": title,
+                    "original_title": None,
+                    "category": "events",
+                    "category_label": "活动",
+                    "sub_category": "逻辑验证",
+                    "kind_badge": "逻辑节点",
+                    "region": "CN",
+                    "region_label": "Logic OS",
+                    "currency": "",
+                    "importance": imp,
+                    "previous": None,
+                    "forecast": None,
+                    "actual": None,
+                    "surprise_direction": "flat",
+                    "metric_primary": sym or theme_name or "逻辑节点",
+                    "metric_secondary": string(row["category"], 24) or "逻辑验证",
+                    "is_watchlist": is_wl,
+                    "is_holding": is_hold,
+                    "is_logic_node": True,
+                    "logic_theme_slug": slug,
+                    "logic_theme_name": theme_name,
+                    "logic_entity_symbol": sym,
+                    "stock_code": sym,
+                    "stock_name": "",
+                    "sector_tag": theme_name or "Logic OS",
+                    "source": "Logic OS 逻辑验证节点",
+                    "source_url": None,
+                    "summary": summary,
+                    "event_study_hint": "到期时点跳转 Logic OS 核验主线/标的假设是否证伪或兑现。",
+                }
+            )
+    except sqlite3.Error as exc:
+        log.warning("calendar_logic_windows_read_failed", error_type=type(exc).__name__)
+    finally:
+        conn.close()
+    return items, {
+        "id": "logic_event_windows",
+        "label": "Logic OS 逻辑验证节点",
+        "status": "ready" if items else "empty",
+        "count": len(items),
+    }
+
+
+def _resolve_delivery_channel_store(research: Any) -> Any | None:
+    if research is None:
+        return None
+    store = getattr(research, "delivery_channels", None)
+    if store is not None:
+        return store
+    automations = getattr(research, "automations", None)
+    if automations is None:
+        return None
+    return getattr(automations, "channels", None) or getattr(automations, "channel_store", None)
+
+
+def list_delivery_channels_safe(research: Any) -> list[dict[str, Any]]:
+    """Return read-only delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets."""
+    channel_store = _resolve_delivery_channel_store(research)
+    if channel_store is None or not callable(getattr(channel_store, "list", None)):
+        return []
+    try:
+        raw = channel_store.list()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("calendar_delivery_channels_list_failed", error_type=type(exc).__name__)
+        return []
+    items = raw.get("items") if isinstance(raw, dict) else []
+    if not isinstance(items, list):
+        return []
+    safe_rows: list[dict[str, Any]] = []
+    for row in items:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        safe_rows.append(
+            {
+                "id": str(row["id"]),
+                "name": str(row.get("name") or row["id"]),
+                "kind": str(row.get("kind") or "unknown"),
+                "enabled": bool(row.get("enabled", False)),
+            }
+        )
+    return safe_rows
+
+
+# ---------------------------------------------------------------------------
+# Macro 6-Period Historical Trend (WorkDisk PIT lake `macro_series_pit`, mode=ro)
+# ---------------------------------------------------------------------------
+
+# (region_hint_or_empty, keywords_any, series_id, display_name, unit)
+_MACRO_SERIES_MAP: tuple[tuple[str, tuple[str, ...], str, str, str], ...] = (
+    ("CN", ("财新", "服务业"), "CN_CAIXIN_PMI_SRV", "财新中国服务业 PMI", "点"),
+    ("CN", ("财新", "pmi"), "CN_CAIXIN_PMI_MFG", "财新中国制造业 PMI", "点"),
+    ("CN", ("非制造业", "pmi"), "CN_PMI_NON_MFG", "中国官方非制造业 PMI", "点"),
+    ("CN", ("pmi", "制造业采购经理"), "CN_PMI_MFG", "中国官方制造业 PMI", "点"),
+    ("CN", ("5年期", "lpr"), "CN_LPR_5Y", "中国 5 年期以上 LPR", "%"),
+    ("CN", ("lpr", "贷款市场报价"), "CN_LPR_1Y", "中国 1 年期 LPR", "%"),
+    ("CN", ("社融", "社会融资"), "CN_TSF_INCREMENT", "中国社会融资规模增量", "亿元"),
+    ("CN", ("新增人民币贷款", "新增贷款"), "CN_TSF_RMB_LOAN", "中国新增人民币贷款", "亿元"),
+    ("CN", ("m1",), "CN_M1_YOY", "中国 M1 同比", "%"),
+    ("CN", ("m2",), "CN_M2_YOY", "中国 M2 同比", "%"),
+    ("CN", ("cpi", "居民消费价格"), "CN_CPI_YOY", "中国 CPI 同比", "%"),
+    ("CN", ("ppi", "工业生产者出厂"), "CN_PPI_YOY", "中国 PPI 同比", "%"),
+    ("CN", ("gdp", "国内生产总值"), "CN_GDP_YOY", "中国 GDP 同比", "%"),
+    (
+        "CN",
+        ("社零", "社会消费品零售", "零售总额"),
+        "CN_RETAIL_SALES_YOY",
+        "中国社会消费品零售同比",
+        "%",
+    ),
+    (
+        "CN",
+        ("工业增加值", "规模以上工业"),
+        "CN_INDUSTRIAL_VA_YOY",
+        "中国规模以上工业增加值同比",
+        "%",
+    ),
+    ("CN", ("固投", "固定资产投资"), "CN_FAI_YOY", "中国固定资产投资累计同比", "%"),
+    ("CN", ("出口",), "CN_EXPORTS_YOY", "中国出口同比", "%"),
+    ("CN", ("进口",), "CN_IMPORTS_YOY", "中国进口同比", "%"),
+    ("CN", ("外汇储备",), "CN_FX_RESERVES_USD_100M", "中国外汇储备", "亿美元"),
+    ("CN", ("失业率",), "CN_URBAN_UNEMPLOYMENT", "中国城镇调查失业率", "%"),
+    ("CN", ("10年", "国债"), "CN_BOND_10Y", "中国 10 年期国债收益率", "%"),
+    (
+        "US",
+        ("非农", "non-farm", "nonfarm", "payroll"),
+        "US_NONFARM_PAYROLLS",
+        "美国非农就业人数",
+        "千人",
+    ),
+    ("US", ("失业率", "unemployment rate"), "US_UNEMPLOYMENT_RATE", "美国失业率", "%"),
+    ("US", ("cpi", "通胀", "consumer price"), "US_CPI_INDEX", "美国 CPI 指数", "点"),
+    (
+        "US",
+        ("fomc", "美联储", "联邦基金", "fed funds", "利率决议"),
+        "US_FED_FUNDS_EFF",
+        "美国联邦基金有效利率",
+        "%",
+    ),
+    ("US", ("2年期", "2-year"), "US_BOND_2Y", "美国 2 年期国债收益率", "%"),
+    (
+        "US",
+        ("10年期", "10-year", "美债", "国债", "treasury"),
+        "US_BOND_10Y",
+        "美国 10 年期国债收益率",
+        "%",
+    ),
+    ("US", ("sofr",), "US_SOFR", "美国 SOFR 利率", "%"),
+    ("US", ("tga", "财政部现金"), "US_TREASURY_TGA_CASH", "美国财政部 TGA 现金", "百万美元"),
+)
+
+
+def _match_macro_series(title: str, region: str = "") -> tuple[str, str, str] | None:
+    text = string(title, 240).strip().lower()
+    if not text:
+        return None
+    reg = string(region, 16).strip().upper()
+    if not reg:
+        if any(k in text for k in ("中国", "lpr", "社融", "财新", "国家统计局", "固投", "社零")):
+            reg = "CN"
+        elif any(
+            k in text
+            for k in ("美国", "美联储", "fomc", "非农", "美债", "treasury", "us ", "non-farm")
+        ):
+            reg = "US"
+
+    # Multi-keyword specific entries require ALL keywords when tuple len == 2 and first is qualifier
+    for map_reg, keywords, series_id, display_name, unit in _MACRO_SERIES_MAP:
+        if reg and map_reg != reg:
+            continue
+        if len(keywords) == 2 and keywords[0] in {"财新", "非制造业", "5年期"}:
+            if all(k in text for k in keywords):
+                return series_id, display_name, unit
+        elif any(k in text for k in keywords):
+            return series_id, display_name, unit
+    return None
+
+
+def get_macro_historical_trend(
+    title: str,
+    region: str = "",
+    *,
+    db_path: Path | None = None,
+    limit: int = 6,
+) -> dict[str, Any]:
+    """Read-only lookup of the last N observations from WorkDisk PIT lake `macro_series_pit`."""
+    bounded = max(2, min(int(limit or 6), 12))
+    empty = {
+        "available": False,
+        "series_key": "",
+        "series_name": "",
+        "unit": "",
+        "frequency": "",
+        "latest_value": None,
+        "previous_value": None,
+        "delta": None,
+        "points": [],
+    }
+    matched = _match_macro_series(title, region)
+    if matched is None:
+        return empty
+    series_id, series_name, unit = matched
+
+    try:
+        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
+    except (pit_lake.LakeDenied, OSError):
+        return empty
+    if not resolved.is_file():
+        return empty
+
+    try:
+        conn = pit_lake.open_readonly(resolved)
+    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        return empty
+    try:
+        if not _sqlite_table_exists(conn, "macro_series_pit"):
+            return empty
+        rows = conn.execute(
+            """
+            SELECT business_date, value, frequency
+            FROM macro_series_pit
+            WHERE series_id = ? AND value IS NOT NULL
+            ORDER BY business_date DESC
+            LIMIT ?
+            """,
+            (series_id, bounded),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        log.warning(
+            "calendar_macro_trend_read_failed", series_id=series_id, error_type=type(exc).__name__
+        )
+        return empty
+    finally:
+        conn.close()
+
+    if len(rows) < 2:
+        return empty
+    ordered = list(reversed(rows))
+    points = [
+        {
+            "date": str(r["business_date"])[:10],
+            "value": round(float(r["value"]), 4),
+        }
+        for r in ordered
+    ]
+    latest_v = points[-1]["value"]
+    prev_v = points[-2]["value"]
+    return {
+        "available": True,
+        "series_key": series_id,
+        "series_name": series_name,
+        "unit": unit,
+        "frequency": str(ordered[-1]["frequency"] or ""),
+        "latest_value": latest_v,
+        "previous_value": prev_v,
+        "delta": round(latest_v - prev_v, 4),
+        "points": points,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Related Last-48h News (strictly local read of `news-center-cache.json`)
+# ---------------------------------------------------------------------------
+
+_NEWS_QUERY_STOPWORDS = frozenset(
+    {
+        "发布",
+        "公布",
+        "窗口",
+        "数据",
+        "同比",
+        "环比",
+        "月率",
+        "季率",
+        "年率",
+        "初值",
+        "终值",
+        "修正值",
+        "财报",
+        "预告",
+        "公告",
+        "会议",
+        "预期",
+        "今日",
+        "官方",
+        "日程",
+        "中国",
+        "美国",
+        "全球",
+        "市场",
+        "指数",
+        "行业",
+        "公司",
+    }
+)
+
+
+def _extract_related_news_tokens(q: str, stock_code: str) -> tuple[list[str], list[str]]:
+    code_tokens: list[str] = []
+    if stock_code:
+        canon = _canonical_symbol(stock_code)
+        if canon:
+            code_tokens.append(canon.lower())
+            bare = canon.split(".")[0].lower()
+            if bare and bare != canon.lower():
+                code_tokens.append(bare)
+    raw = string(q, 200).strip()
+    if not raw:
+        return code_tokens, []
+    # Split on punctuation / whitespace and extract meaningful CJK & ASCII phrases
+    raw_cleaned = re.sub(r"[（）()【】\[\]·:：,，。/\\|—–\-]+", " ", raw)
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for part in raw_cleaned.split():
+        p = part.strip()
+        if not p or p in _NEWS_QUERY_STOPWORDS:
+            continue
+        pl = p.lower()
+        if len(pl) < 2:
+            continue
+        if pl not in seen:
+            seen.add(pl)
+            tokens.append(pl)
+        # Also pull uppercase macro acronyms (CPI/PPI/PMI/LPR/FOMC/ECB/BOJ/GDP/ETF/MSCI)
+        for acr in re.findall(r"[A-Za-z]{2,8}", p):
+            al = acr.lower()
+            if al not in seen and al not in {"year", "week", "note", "bill", "month"}:
+                seen.add(al)
+                tokens.append(al)
+    return code_tokens, tokens[:8]
+
+
+def get_calendar_related_news(
+    research: Any,
+    *,
+    q: str = "",
+    stock_code: str = "",
+    limit: int = 3,
+    cache_path: Path | None = None,
+) -> dict[str, Any]:
+    """Read local `news-center-cache.json` (zero network I/O) and return up to `limit` matching flashes."""
+    bounded = max(1, min(int(limit or 3), 6))
+    clean_q = string(q, 200).strip()
+    clean_code = _canonical_symbol(stock_code) if stock_code else ""
+    empty = {"items": [], "query": clean_q, "stock_code": clean_code}
+
+    code_tokens, text_tokens = _extract_related_news_tokens(clean_q, clean_code)
+    if not code_tokens and not text_tokens:
+        return empty
+
+    resolved = cache_path
+    if resolved is None:
+        root = _store_root_from_research(research)
+        if root is not None:
+            preferred = root / "discovery" / "news-center-cache.json"
+            resolved = preferred if preferred.is_file() else (root / "news-center-cache.json")
+    if resolved is None or not resolved.is_file():
+        return empty
+
+    try:
+        payload = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.debug("calendar_related_news_cache_read_failed", error_type=type(exc).__name__)
+        return empty
+
+    raw_items = payload.get("items") if isinstance(payload, dict) else []
+    translations = payload.get("translations") if isinstance(payload, dict) else {}
+    if not isinstance(raw_items, list):
+        return empty
+    if not isinstance(translations, dict):
+        translations = {}
+
+    cutoff_ms = int((time.time() - 48 * 3600) * 1000)
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    seen_titles: set[str] = set()
+    for row in raw_items:
+        if not isinstance(row, dict):
+            continue
+        ts = int(row.get("ts") or 0)
+        if ts and ts < cutoff_ms:
+            continue
+        item_id = string(row.get("id"), 120).strip()
+        raw_title = string(row.get("title"), 300).strip()
+        zh_title = string(translations.get(item_id), 300).strip() if item_id else ""
+        title = zh_title or raw_title
+        text = string(row.get("text"), 600).strip()
+        if not title:
+            continue
+        hay_title = f"{title} {raw_title}".lower()
+        hay_text = text.lower()
+        score = 0
+        for ct in code_tokens:
+            if ct in hay_title:
+                score += 10
+            elif ct in hay_text:
+                score += 6
+        for tt in text_tokens:
+            if tt in hay_title:
+                score += 4
+            elif tt in hay_text:
+                score += 2
+        if score <= 0:
+            continue
+        norm_key = "".join(ch for ch in title.casefold() if ch.isalnum())[:36]
+        if norm_key in seen_titles:
+            continue
+        seen_titles.add(norm_key)
+        scored.append(
+            (
+                score,
+                ts,
+                {
+                    "id": item_id or norm_key,
+                    "title": title,
+                    "ts": ts,
+                    "src": string(row.get("src"), 40).strip() or "实时资讯",
+                    "url": safe_url(row.get("url")) or "",
+                    "text": text[:280],
+                },
+            )
+        )
+
+    scored.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
+    return {
+        "items": [entry for _, _, entry in scored[:bounded]],
+        "query": clean_q,
+        "stock_code": clean_code,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7-Day Schedule Markdown Brief & Controlled Delivery Push
+# ---------------------------------------------------------------------------
+
+
+def build_calendar_push_brief(
+    items: list[dict[str, Any]],
+    *,
+    today: date,
+    days: int = 7,
+) -> tuple[str, str, int]:
+    """Format next N days high-priority calendar items into a clean Markdown brief."""
+    span = max(1, min(int(days or 7), 14))
+    start_iso = today.isoformat()
+    end_iso = (today + timedelta(days=span - 1)).isoformat()
+
+    in_window = [it for it in items if start_iso <= str(it.get("date") or "") <= end_iso]
+
+    holding_items = [it for it in in_window if it.get("is_holding")]
+    watchlist_items = [
+        it for it in in_window if it.get("is_watchlist") and not it.get("is_holding")
+    ]
+    logic_items = [it for it in in_window if it.get("is_logic_node") and not it.get("is_holding")]
+    macro_mech_items = [
+        it
+        for it in in_window
+        if not it.get("is_holding")
+        and not it.get("is_watchlist")
+        and not it.get("is_logic_node")
+        and (
+            it.get("importance") == "high"
+            or it.get("category") == "holidays"
+            or it.get("sub_category") in {"交易机制", "央行与流动性", "南向休市", "指数调样"}
+        )
+    ]
+
+    seen_ids: set[str] = set()
+
+    def _dedup(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            rid = str(r.get("id") or f"{r.get('date')}:{r.get('title')}")
+            if rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            out.append(r)
+            if len(out) >= cap:
+                break
+        return out
+
+    holding_items = _dedup(holding_items, 12)
+    watchlist_items = _dedup(watchlist_items, 10)
+    logic_items = _dedup(logic_items, 10)
+    macro_mech_items = _dedup(macro_mech_items, 18)
+    total_count = (
+        len(holding_items) + len(watchlist_items) + len(logic_items) + len(macro_mech_items)
+    )
+
+    title = f"财经日历未来 {span} 天日程简报（{start_iso} ~ {end_iso}）"
+    lines: list[str] = [f"### {title}", ""]
+
+    def _fmt_row(it: dict[str, Any]) -> str:
+        d = str(it.get("date") or "")
+        t = str(it.get("time_label") or "全天")
+        badge = str(it.get("kind_badge") or it.get("category_label") or "")
+        head = f"- **{d} {t}** [{badge}] {it.get('title') or ''}"
+        extras: list[str] = []
+        if it.get("stock_code"):
+            extras.append(str(it["stock_code"]))
+        if it.get("logic_theme_name"):
+            extras.append(f"主线:{it['logic_theme_name']}")
+        if it.get("forecast"):
+            extras.append(f"预期 {it['forecast']}")
+        if it.get("previous"):
+            extras.append(f"前值 {it['previous']}")
+        return f"{head}（{' · '.join(extras)}）" if extras else head
+
+    if holding_items:
+        lines.append(f"**持仓防踩雷提醒（{len(holding_items)}）**")
+        lines.extend(_fmt_row(it) for it in holding_items)
+        lines.append("")
+    if logic_items:
+        lines.append(f"**Logic OS 逻辑验证节点（{len(logic_items)}）**")
+        lines.extend(_fmt_row(it) for it in logic_items)
+        lines.append("")
+    if watchlist_items:
+        lines.append(f"**自选公司日程（{len(watchlist_items)}）**")
+        lines.extend(_fmt_row(it) for it in watchlist_items)
+        lines.append("")
+    if macro_mech_items:
+        lines.append(f"**重磅宏观 / 央行流动性 / 交易机制与休市（{len(macro_mech_items)}）**")
+        lines.extend(_fmt_row(it) for it in macro_mech_items)
+        lines.append("")
+
+    if total_count == 0:
+        lines.append("未来窗口内暂无重磅宏观、持仓/自选或 Logic OS 验证日程。")
+
+    return title, "\n".join(lines).strip(), total_count
+
+
 def build_calendar_feed_response(
     *,
     all_items: list[dict[str, Any]],
@@ -686,6 +1426,7 @@ def build_calendar_feed_response(
     view: str = "week",
     bookmarked_ids: set[str] | None = None,
     retrieved_at: str | None = None,
+    delivery_channels: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     view_mode = "month" if str(view).lower() == "month" else "week"
     monday, sunday = week_bounds(anchor)
@@ -777,12 +1518,22 @@ def build_calendar_feed_response(
                 break
             if r.get("category") == "holidays":
                 continue
-            if r.get("importance") == "high" or r.get("is_watchlist") or r.get("is_custom"):
+            if (
+                r.get("is_holding")
+                or r.get("is_logic_node")
+                or r.get("importance") == "high"
+                or r.get("is_watchlist")
+                or r.get("is_custom")
+            ):
                 short = string(r.get("title"), 12)
                 tone = (
-                    "watchlist"
-                    if r.get("is_watchlist")
-                    else ("high" if r.get("importance") == "high" else "event")
+                    "holding"
+                    if r.get("is_holding")
+                    else (
+                        "watchlist"
+                        if r.get("is_watchlist")
+                        else ("high" if r.get("importance") == "high" else "event")
+                    )
                 )
                 highlights.append({"label": short, "tone": tone})
         days.append(
@@ -795,6 +1546,7 @@ def build_calendar_feed_response(
                 "is_today": d_iso == today_iso,
                 "total": len(day_rows),
                 "high_count": sum(1 for r in day_rows if r.get("importance") == "high"),
+                "holding_count": sum(1 for r in day_rows if r.get("is_holding")),
                 "watchlist_count": sum(
                     1 for r in day_rows if r.get("is_watchlist") or r.get("bookmarked")
                 ),
@@ -803,15 +1555,18 @@ def build_calendar_feed_response(
             }
         )
 
-    # Upcoming 60-day high-impact countdown (prioritize FOMC/CPI/Holidays/Major Conferences/Custom)
-    upcoming_highlights: list[dict[str, Any]] = []
+    # Upcoming 60-day high-impact countdown (prioritize Holdings & Logic OS nodes first)
+    upcoming_holdings: list[dict[str, Any]] = []
+    upcoming_others: list[dict[str, Any]] = []
     seen_cd: set[tuple[str, str]] = set()
     for item in deduped:
         d_iso = item.get("date") or ""
         if not (today_iso <= d_iso <= horizon_iso):
             continue
         is_cd_worthy = (
-            item.get("importance") == "high"
+            item.get("is_holding")
+            or item.get("is_logic_node")
+            or item.get("importance") == "high"
             or item.get("category") == "holidays"
             or item.get("is_watchlist")
             or item.get("is_custom")
@@ -819,17 +1574,19 @@ def build_calendar_feed_response(
         if not is_cd_worthy:
             continue
         cd_key = (d_iso, item.get("category") or "")
-        if item.get("category") == "macro" and cd_key in seen_cd:
-            # Keep at most 1 top macro highlight per day in countdown
+        if item.get("category") == "macro" and not item.get("is_holding") and cd_key in seen_cd:
             continue
         seen_cd.add(cd_key)
         try:
             delta = (date.fromisoformat(d_iso) - today).days
         except ValueError:
             delta = 0
-        upcoming_highlights.append({**item, "days_until": delta})
-        if len(upcoming_highlights) >= 6:
-            break
+        enriched_cd = {**item, "days_until": delta}
+        if item.get("is_holding"):
+            upcoming_holdings.append(enriched_cd)
+        else:
+            upcoming_others.append(enriched_cd)
+    upcoming_highlights = [*upcoming_holdings[:4], *upcoming_others][:8]
 
     return {
         "view": view_mode,
@@ -844,9 +1601,11 @@ def build_calendar_feed_response(
         "items": range_items,
         "upcoming_holidays": upcoming_holidays,
         "upcoming_highlights": upcoming_highlights,
+        "delivery_channels": list(delivery_channels or []),
         "summary": {
             "week_total": len(range_items),
             "week_high": sum(1 for x in range_items if x.get("importance") == "high"),
+            "week_holding": sum(1 for x in range_items if x.get("is_holding")),
             "week_watchlist": sum(
                 1 for x in range_items if x.get("is_watchlist") or x.get("bookmarked")
             ),
@@ -882,6 +1641,19 @@ class CalendarInsightsService:
         fetch_end = grid_end if view_mode == "month" else sunday
         cache_key = f"{view_mode}:{fetch_start.isoformat()}:{fetch_end.isoformat()}"
         bm_ids, custom_items = self.user_store.read_state(research)
+        delivery_channels = list_delivery_channels_safe(research)
+        full_hold, bare_hold, _hold_names = _load_active_holding_sets()
+        full_wl, bare_wl = _extract_watchlist_sets(getattr(research, "store", None))
+
+        def _tag_holdings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            for it in rows:
+                code = str(it.get("stock_code") or it.get("logic_entity_symbol") or "")
+                if code and _is_code_in_sets(code, full_hold, bare_hold):
+                    it["is_holding"] = True
+                    it["importance"] = "high"
+                else:
+                    it.setdefault("is_holding", False)
+            return rows
 
         async with self._lock:
             cached_entry = self._raw_cache.get(cache_key)
@@ -891,20 +1663,30 @@ class CalendarInsightsService:
                 and time.monotonic() - cached_entry[0] < CACHE_SECONDS
             ):
                 cached_items, cached_sources = cached_entry[1], cached_entry[2]
+                logic_items, _ = _load_logic_event_window_items(
+                    research,
+                    full_hold=full_hold,
+                    bare_hold=bare_hold,
+                    full_wl=full_wl,
+                    bare_wl=bare_wl,
+                )
+                combined = _tag_holdings(
+                    [*copy.deepcopy(cached_items), *logic_items, *copy.deepcopy(custom_items)]
+                )
                 return build_calendar_feed_response(
-                    all_items=[*copy.deepcopy(cached_items), *copy.deepcopy(custom_items)],
+                    all_items=combined,
                     anchor=anchor,
                     today=today,
                     view=view_mode,
                     bookmarked_ids=bm_ids,
                     sources_status=copy.deepcopy(cached_sources),
+                    delivery_channels=delivery_channels,
                 )
 
         datahub = getattr(research, "datahub", None)
         store = getattr(research, "store", None)
         event_tl = getattr(research, "event_timeline", None)
         cache_dir = _cache_dir_from_research(research)
-        full_wl, bare_wl = _extract_watchlist_sets(store)
 
         async def _fetch_forexfactory() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             if datahub is None or not hasattr(datahub, "query_system"):
@@ -1096,6 +1878,7 @@ class CalendarInsightsService:
             ),
             fetch_cls_calendar(cache_dir, anchor=anchor, refresh=refresh),
             fetch_public_holidays_cn_us_hk(cache_dir, years=holiday_years, refresh=refresh),
+            fetch_treasury_auctions(cache_dir, refresh=refresh),
             _fetch_forexfactory(),
             _fetch_official(),
             _fetch_watchlist_events(),
@@ -1110,6 +1893,46 @@ class CalendarInsightsService:
                 sources_status.append(res[1])
             elif isinstance(res, Exception):
                 log.warning("calendar_insights_source_exception", error_type=type(res).__name__)
+
+        # Extract CN/HK/US holiday sets for deterministic market-mechanics & Southbound rules
+        cn_hol: set[str] = set()
+        hk_hol: set[str] = set()
+        us_hol: set[str] = set()
+        for it in fetched_items:
+            if it.get("category") != "holidays":
+                continue
+            d_iso = str(it.get("date") or "")[:10]
+            if len(d_iso) != 10:
+                continue
+            reg = str(it.get("region") or "").upper()
+            if reg == "CN":
+                cn_hol.add(d_iso)
+            elif reg == "HK":
+                hk_hol.add(d_iso)
+            elif reg == "US":
+                us_hol.add(d_iso)
+
+        rule_end = max(fetch_end, today + timedelta(days=60))
+        mechanics_items = market_mechanics_event_items(
+            fetch_start.isoformat(),
+            rule_end.isoformat(),
+            cn_holidays=cn_hol,
+            hk_holidays=hk_hol,
+            us_holidays=us_hol,
+        )
+        cb_macro_items = central_bank_and_china_macro_items(
+            fetch_start.isoformat(),
+            rule_end.isoformat(),
+            cn_holidays=cn_hol,
+        )
+        sources_status.append(
+            {
+                "id": "market_mechanics",
+                "label": "交易机制与央行固定日程",
+                "status": "ready" if (mechanics_items or cb_macro_items) else "empty",
+                "count": len(mechanics_items) + len(cb_macro_items),
+            }
+        )
 
         tl_items: list[dict[str, Any]] = []
         if event_tl is not None and hasattr(event_tl, "timeline"):
@@ -1130,8 +1953,17 @@ class CalendarInsightsService:
             }
         )
 
+        logic_items, logic_status = _load_logic_event_window_items(
+            research,
+            full_hold=full_hold,
+            bare_hold=bare_hold,
+            full_wl=full_wl,
+            bare_wl=bare_wl,
+        )
+        sources_status.append(logic_status)
+
         curated = curated_major_event_items()
-        base_items = [*fetched_items, *tl_items, *curated]
+        base_items = [*fetched_items, *mechanics_items, *cb_macro_items, *tl_items, *curated]
         async with self._lock:
             self._raw_cache[cache_key] = (time.monotonic(), base_items, sources_status)
             # Bound cache entries to 12 windows
@@ -1139,7 +1971,9 @@ class CalendarInsightsService:
                 oldest_key = min(self._raw_cache, key=lambda k: self._raw_cache[k][0])
                 self._raw_cache.pop(oldest_key, None)
 
-        all_items = [*base_items, *custom_items]
+        all_items = _tag_holdings(
+            [*copy.deepcopy(base_items), *logic_items, *copy.deepcopy(custom_items)]
+        )
         log.info(
             "calendar_insights_loaded",
             total=len(all_items),
@@ -1147,10 +1981,172 @@ class CalendarInsightsService:
             view=view_mode,
         )
         return build_calendar_feed_response(
-            all_items=copy.deepcopy(all_items),
+            all_items=all_items,
             anchor=anchor,
             today=today,
             view=view_mode,
             bookmarked_ids=bm_ids,
             sources_status=copy.deepcopy(sources_status),
+            delivery_channels=delivery_channels,
         )
+
+    async def push_schedule(
+        self,
+        research: Any,
+        *,
+        channel_id: str | None = None,
+        dry_run: bool = True,
+        days: int = 7,
+    ) -> dict[str, Any]:
+        """Preview (dry_run=True) or push next N days calendar brief via configured delivery channel."""
+        today = beijing_today()
+        span = max(1, min(int(days or 7), 14))
+        feed = await self.get_feed(
+            research,
+            anchor_date=today.isoformat(),
+            view="month",
+            refresh=False,
+        )
+        items = list(feed.get("items") or [])
+        # Also include upcoming_highlights / upcoming_holidays in case today+span crosses month grid
+        extra_seen = {str(it.get("id") or "") for it in items}
+        for extra in [
+            *(feed.get("upcoming_highlights") or []),
+            *(feed.get("upcoming_holidays") or []),
+        ]:
+            eid = str(extra.get("id") or "")
+            if eid and eid not in extra_seen:
+                extra_seen.add(eid)
+                items.append(extra)
+
+        title, markdown, item_count = build_calendar_push_brief(items, today=today, days=span)
+        channels = list_delivery_channels_safe(research)
+        enabled_channels = [c for c in channels if c.get("enabled")]
+        selected_channel_id = channel_id or (
+            str(enabled_channels[0]["id"]) if enabled_channels else None
+        )
+
+        if dry_run:
+            return {
+                "pushed": False,
+                "dry_run": True,
+                "days": span,
+                "item_count": item_count,
+                "title": title,
+                "markdown": markdown,
+                "channel_id": selected_channel_id,
+                "channels": channels,
+            }
+
+        channel_store = _resolve_delivery_channel_store(research)
+        if channel_store is None:
+            return {
+                "pushed": False,
+                "dry_run": False,
+                "days": span,
+                "item_count": item_count,
+                "title": title,
+                "markdown": markdown,
+                "channel_id": selected_channel_id,
+                "channels": channels,
+                "reason": "channel_not_configured",
+                "message": "当前运行实例未启用交付渠道存储，请前往「设置 → 通知渠道」配置。",
+            }
+
+        target_channel: dict[str, Any] | None = None
+        if selected_channel_id:
+            try:
+                row = channel_store.get(selected_channel_id)
+                if isinstance(row, dict) and row.get("enabled"):
+                    target_channel = row
+            except Exception:  # noqa: BLE001
+                target_channel = None
+
+        if target_channel is None:
+            return {
+                "pushed": False,
+                "dry_run": False,
+                "days": span,
+                "item_count": item_count,
+                "title": title,
+                "markdown": markdown,
+                "channel_id": selected_channel_id,
+                "channels": channels,
+                "reason": "channel_not_configured",
+                "message": "未找到已启用的通知渠道，请先在「设置 → 通知渠道」完成配置并启用。",
+            }
+
+        from .automation.models import AutomationError
+        from .automation.transport import DeliveryTransport
+
+        transport = getattr(
+            getattr(getattr(research, "automations", None), "dispatcher", None),
+            "transport",
+            None,
+        )
+        active_transport = transport if transport is not None else DeliveryTransport(channel_store)
+        event = {
+            "event_id": f"cal-push-{uuid.uuid4().hex}",
+            "kind": "calendar_schedule_brief",
+            "status": title,
+            "summary": markdown,
+            "channel_name": str(target_channel.get("name") or target_channel["id"]),
+            "sent_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        }
+        try:
+            await active_transport(target_channel, event)
+        except AutomationError as exc:
+            log.warning(
+                "calendar_schedule_push_failed",
+                code=exc.code,
+                channel_kind=target_channel.get("kind"),
+            )
+            reason = (
+                "channel_not_configured"
+                if exc.code
+                in {
+                    "delivery_channel_unconfigured",
+                    "delivery_channel_not_found",
+                    "delivery_credential_store_unavailable",
+                }
+                else "delivery_failed"
+            )
+            return {
+                "pushed": False,
+                "dry_run": False,
+                "days": span,
+                "item_count": item_count,
+                "title": title,
+                "markdown": markdown,
+                "channel_id": str(target_channel["id"]),
+                "channels": channels,
+                "reason": reason,
+                "message": exc.message,
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.warning("calendar_schedule_push_unexpected_error", error_type=type(exc).__name__)
+            return {
+                "pushed": False,
+                "dry_run": False,
+                "days": span,
+                "item_count": item_count,
+                "title": title,
+                "markdown": markdown,
+                "channel_id": str(target_channel["id"]),
+                "channels": channels,
+                "reason": "delivery_failed",
+                "message": "通知渠道发送失败，请检查网络与渠道配置后重试。",
+            }
+
+        return {
+            "pushed": True,
+            "dry_run": False,
+            "days": span,
+            "item_count": item_count,
+            "title": title,
+            "markdown": markdown,
+            "channel_id": str(target_channel["id"]),
+            "channel_name": str(target_channel.get("name") or target_channel["id"]),
+            "channels": channels,
+            "message": f"已推送至「{target_channel.get('name') or target_channel['id']}」",
+        }
