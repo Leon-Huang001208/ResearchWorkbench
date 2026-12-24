@@ -184,14 +184,14 @@ export function FinGPTHistorySidebar({
     const rest = effectiveItems.filter((x) => !runningIds.has(x.id));
     const pinnedItems = rest.filter((x) => x.pinned);
     const pinnedIds = new Set(pinnedItems.map((x) => x.id));
-    const unpinned = rest.filter((x) => !pinnedIds.has(x.id));
+    const folderIds = new Set(folders.map((f) => f.id));
     const byFolder = new Map<string, ResearchStudyItem[]>();
     const unfoldered: ResearchStudyItem[] = [];
-    for (const item of unpinned) {
-      if (item.folderId && folders.some((f) => f.id === item.folderId)) {
+    for (const item of rest) {
+      if (item.folderId && folderIds.has(item.folderId)) {
         if (!byFolder.has(item.folderId)) byFolder.set(item.folderId, []);
         byFolder.get(item.folderId)!.push(item);
-      } else {
+      } else if (!pinnedIds.has(item.id)) {
         unfoldered.push(item);
       }
     }
