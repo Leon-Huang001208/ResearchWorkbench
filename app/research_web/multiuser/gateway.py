@@ -93,7 +93,9 @@ from .security import (
 )
 from .system_impact_routes import configure as configure_system_impact
 from .system_impact_routes import router as system_impact_router
+from .system_recovery_routes import router as recovery_router
 from .system_routes import router as system_router
+from .system_versions_routes import router as versions_router
 from .watchlist_runs import configure as configure_watchlist_runs
 from .watchlist_runs import router as watchlist_runs_router
 
@@ -717,6 +719,8 @@ def create_gateway(
     app.include_router(plugin_router)
     configure_watchlist_runs(app, accounts, watchlists_store)
     app.include_router(watchlist_runs_router)
+    app.include_router(recovery_router)
+    app.include_router(versions_router)
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
@@ -1069,7 +1073,11 @@ def create_gateway(
                         return error("administrator_required", 403)
                     if news_admin:
                         log.info("multiuser_ai_news_control_admitted", user_id=fresh.id)
-            system_read = request.url.path == "/api/server/system/diagnostics"
+            system_read = request.url.path in {
+                "/api/server/system/diagnostics",
+                "/api/server/system/recovery",
+                "/api/server/system/versions",
+            }
             if system_read and user is not None:
                 await asyncio.to_thread(check_system_session, _session_token(request), user)
             impact = request.url.path == "/api/server/system/impact" and user is not None

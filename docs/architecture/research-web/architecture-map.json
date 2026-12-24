@@ -290,7 +290,9 @@
         "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py",
-        "app/research_web/logic/"
+        "app/research_web/logic/",
+        "app/research_web/analytics_splits.py",
+        "app/research_web/strategy_experiment_access.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -337,7 +339,9 @@
         "tests/research_web/test_market_indices.py",
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_logic_os_backend.py",
-        "tests/research_web/test_logic_os_phase2.py"
+        "tests/research_web/test_logic_os_phase2.py",
+        "tests/research_web/test_strategy_validation_engine.py",
+        "tests/research_web/test_report_revision.py"
       ]
     },
     {
@@ -762,7 +766,8 @@
         "app/research_web/scenario_pack_reads.py",
         "app/research_web/scenario_pack_ui.py",
         "app/research_web/scenario_source_selection.py",
-        "app/research_web/asset_scope.py"
+        "app/research_web/asset_scope.py",
+        "app/research_web/asset_identity.py"
       ],
       "documents": [
         "docs/research-web-ui.md",
@@ -1142,6 +1147,9 @@
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
         "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_business.py",
+        "app/research_web/system_recovery.py",
+        "app/research_web/system_versions.py",
         "app/research_web/system_diagnostics.py",
         "app/research_web/system_impact.py"
       ],
@@ -1169,7 +1177,8 @@
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
         "tests/research_web/test_weknora_cli.py",
-        "tests/research_web/test_team_watchlists_and_groups.py"
+        "tests/research_web/test_team_watchlists_and_groups.py",
+        "tests/research_web/test_multiuser_users_console.py"
       ],
       "diagrams": [
         "01-deployment",
@@ -8610,6 +8619,55 @@
       "source": "app/research_web/logic/routes.py",
       "declaredPath": "/discovery-claims",
       "prefix": "/api/research/logic"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/citations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/citations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-runs/{run_id}/citations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/citations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/corrections/analyze",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/corrections/analyze",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/corrections/analyze",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/corrections/analyze",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/corrections/apply",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/corrections/apply",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/recovery",
+      "source": "app/research_web/multiuser/system_recovery_routes.py",
+      "declaredPath": "/recovery",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/versions",
+      "source": "app/research_web/multiuser/system_versions_routes.py",
+      "declaredPath": "/versions",
+      "prefix": "/api/server/system"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

@@ -640,6 +640,7 @@ def evaluate_run_access(
     resource_scope: str = "customer_pdf",
     section_ref: str = "",
     query: str = "",
+    require_whole_report: bool = False,
 ) -> dict[str, Any]:
     """Single authoritative permission check reused by 4A/4B/4C (report library, KB, delivery)."""
     workflow_id = str(row["workflow_id"])
@@ -707,6 +708,10 @@ def evaluate_run_access(
             scope_mismatch_grant = grant
             continue
         g_sec = str(grant.get("section_ref") or "").strip()
+        if require_whole_report and (g_sec or grant.get("filename")):
+            # A scoped excerpt cannot authorize reading or changing every citation.
+            scope_mismatch_grant = grant
+            continue
         if g_sec and section_ref.strip() and g_sec != section_ref.strip():
             scope_mismatch_grant = grant
             continue

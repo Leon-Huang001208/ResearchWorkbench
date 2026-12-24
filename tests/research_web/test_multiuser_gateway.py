@@ -23,6 +23,9 @@ from app.research_web.multiuser.system_routes import router
 from app.research_web.system_diagnostics import diagnose
 from app.research_web.system_impact import ImpactSource, management_impact
 from tests.research_web import test_event_api
+from tests.research_web.system_device_cases import SystemDeviceCases
+from tests.research_web.system_recovery_cases import SystemRecoveryCases
+from tests.research_web.system_versions_cases import SystemVersionsCases
 
 host_event_api = test_event_api.event_api
 
@@ -110,6 +113,41 @@ def login(browser, username="alice", password="a safe alice password"):
     if response.status_code == 200:
         browser.headers["X-RWB-Page-User"] = response.json()["user"]["id"]
     return response
+
+
+@pytest.mark.parametrize("name", ["recovery", "versions"])
+def test_system_preview_rechecks_session_before_response(server, name):
+    from app.research_web.system_recovery import RecoverySource, Target
+    from app.research_web.system_versions import VersionSource
+
+    browser, store, pool, (admin, alice, _), forwarded = server
+    path = f"/api/server/system/{name}"
+    assert browser.get(path).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(path).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(path, headers={"X-RWB-Page-User": alice.id}).status_code == 401
+    assert browser.get(path, params={"rwb_user": [admin.id, alice.id]}).status_code == 401
+    assert browser.get(path).status_code == 503
+    token = browser.cookies["rwb_session"]
+    revoke = False
+
+    async def source(user_id):
+        assert user_id == admin.id
+        if revoke:
+            store.logout(token)
+        if name == "versions":
+            return VersionSource(user_id, "research", [], lambda *_: True, lambda *_: None)
+        return RecoverySource(Target(user_id, "research", "module", "dossiers", "v1"))
+
+    setattr(browser.app.state, f"system_{name}_source", source)
+    response = browser.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert ("items" if name == "versions" else "needs_review") in response.json()
+    revoke = True
+    denied = browser.get(path)
+    assert denied.status_code == 401 and denied.json()["error"]["code"] == "account_changed"
+    assert not pool.users and not forwarded
 
 
 @pytest.fixture
@@ -1415,3 +1453,15 @@ def test_gateway_rechecks_scope_and_permissions():
         account = None
         assert client.get(url).status_code == 401
         assert calls == ["a"] * 4
+
+
+class TestSystemDevice(SystemDeviceCases):
+    """Recheck device grants when the connection changes."""
+
+
+class TestSystemRecovery(SystemRecoveryCases):
+    """Require current recovery evidence for each protected resource."""
+
+
+class TestSystemVersions(SystemVersionsCases):
+    """Bind scheduled work to the exact approved version."""

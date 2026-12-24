@@ -1,5 +1,9 @@
 # Research Web 接口清单
 
+能力列表与详情的 `readiness.admitted` 包含已发布工作流的步骤工具要求。模型工具能力未验证时，显式发送需要工具的工作流返回 HTTP 409 和 `model_tool_capability_unverified`。
+
+研究服务提供引用读取与绑定、全局和单期更正分析、应用更正五项操作。独立网关另提供 GET `/api/server/system/recovery` 和 `/api/server/system/versions`，不计入研究服务的 OpenAPI 操作数。
+
 `GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
 
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
@@ -1303,7 +1307,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 ### 自动化业务事件
 
-沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。
+沿用 Host 与同源检查，租户模式拒绝访问，Automation 关闭时返回 404。`GET /api/research/automations/events` 按 offset、limit 倒序分页，返回 `items` 和 `total`。事件含业务标识、修订号、父事件、规则链、拦截原因与各订阅状态。有前置条件时，`dependencies` 按订阅名列出依赖的事件和订阅，未指定事件编号表示当前事件。首次登记后依赖固定，旧记录可省略此字段。前置订阅全部成功后才能领取，等待期间不增加尝试次数。订阅成功不能替代真实业务就绪检查。
 
 `POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
 

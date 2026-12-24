@@ -2477,6 +2477,8 @@ function reviewedStatus(repository, receipt, reviewedCommit, options) {
     if (commit.sha !== merge || !(commit.parents ?? []).some(parent => parent.sha === receipt.integrationCommit)) fail('MERGE_IDENTITY_UNPROVEN');
     return {status: 'passed', runs, mergeCommit: merge};
   }
+  // A green but stale PR needs a baseline refresh, not a CI repair or rerun.
+  if (pr.state === 'OPEN' && pr.mergeStateStatus === 'BEHIND') fail('PR_BASE_REFRESH_REQUIRED');
   if (pr.state !== 'OPEN' || pr.mergeStateStatus !== 'CLEAN') fail('MERGE_GATES_NOT_PASSED');
   quota(repository, options);
   gh(['pr', 'merge', receipt.pullRequest.url, '--repo', repo, '--merge', '--match-head-commit', review.reviewedCommit], repository.repositoryRoot, options);

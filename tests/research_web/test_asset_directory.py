@@ -18,6 +18,7 @@ from app.research_web.asset_official_indices import OfficialIndices, parse_direc
 from app.research_web.asset_routes import router
 from app.research_web.datahub.contracts import BusinessQuery
 from app.research_web.datahub.providers import Result
+from tests.research_web.asset_identity_cases import AssetIdentityCases
 
 
 def test_polyphonic_combinations_keep_original_initial_alongside_alternatives():
@@ -1645,3 +1646,7 @@ def test_hsi_exact_alias_merge():
         altered["data"][-3].update(conflict)
         with pytest.raises(ValueError, match="hsi_price_identity_mismatch"):
             parse_directory("HK", json.dumps(altered).encode())
+
+
+class TestAssetIdentity(AssetIdentityCases):
+    """Resolve assets using authorized account and product evidence."""

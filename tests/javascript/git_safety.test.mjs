@@ -997,6 +997,10 @@ test('status requires exact reviewed SHA, checks, approval and protection before
   pr.reviewDecision = '';
   await assert.rejects(runDelivery({projectRoot, taskId: 'task', action: 'status', reviewedCommit: receipt.integrationCommit}, common), {code: 'REVIEW_NOT_APPROVED'});
   protection.required_pull_request_reviews.required_approving_review_count = 0;
+  pr.mergeStateStatus = 'BEHIND';
+  await assert.rejects(runDelivery({projectRoot, taskId: 'task', action: 'status', reviewedCommit: receipt.integrationCommit}, common), {code: 'PR_BASE_REFRESH_REQUIRED'});
+  assert.equal(calls.some(args => args[1] === 'merge'), false);
+  pr.mergeStateStatus = 'CLEAN';
   await runDelivery({projectRoot, taskId: 'task', action: 'status', reviewedCommit: receipt.integrationCommit}, common);
   const merge = calls.find(args => args[1] === 'merge');
   assert.ok(merge.includes('--match-head-commit'));
