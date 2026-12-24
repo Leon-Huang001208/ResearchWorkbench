@@ -672,6 +672,7 @@ class AutomationService:
         status: str,
         failure_code: str | None = None,
         run_id: str | None = None,
+        reference_revision: str | None = None,
     ) -> dict:
         run_id = run_id or f"automation-run-{uuid4().hex}"
         row: dict[str, Any] = {
@@ -696,6 +697,8 @@ class AutomationService:
         }
         automation = self._row(automation_id)
         guarded = "readiness_wait_minutes" in automation
+        if guarded and reference_revision is not None:
+            row["reference_revision"] = reference_revision
         channels = automation.get("delivery", {}).get("channel_ids", [])
         if guarded or channels:
             row["delivery_receipts"] = {}
@@ -786,7 +789,7 @@ class AutomationService:
             self._queue_run(row)
             return self._public(row)
 
-    def _readiness_key(self, plan: dict) -> tuple[str, str, str | None]:
+    def _readiness_key(self, plan: dict) -> tuple[str, str, str | None] | tuple[str, str, str, str]:
         """Resolve (BoundReadiness, target period) from Host, never from a request."""
         self._require_eligible(plan)
         if not automation_feature_enabled() or not plan["enabled"] or not plan["next_run_at"]:
@@ -835,6 +838,12 @@ class AutomationService:
                 reader=source,
                 query_readiness=query_readiness,
             )
+            revision = None
+            if check.status == "ready" and not isinstance(reader, ScheduledReader):
+                from ..datahub.daily_host import DailyReader
+
+                if isinstance(reader, DailyReader):
+                    revision = reader.reference_revision(check.evidence_refs[-1])
         except MarketStoreCancelled:
             plan["readiness"] = {"status": "blocked", "reason": "readiness_cancelled"}
             self._save_cancellation()
@@ -857,7 +866,14 @@ class AutomationService:
         if check.status != "ready":
             return check.status, check.reason, None
         key = _canonical_sha({"bot": plan["id"], "request": check.request_id(version)})
+        # Reference changes invalidate in-flight delivery but never fork primary work.
+        if revision is not None:
+            return "ready", check.reason, "automation-run-" + key, revision
         return "ready", check.reason, "automation-run-" + key
+
+    def _admission(self, plan):
+        decision = self._readiness_key(plan)
+        return (*decision, None) if len(decision) == 3 else decision
 
     def _save_cancellation(self) -> None:
         # A persistence failure must not replace the caller's OperationOutcome.
@@ -894,12 +910,12 @@ class AutomationService:
             ):
                 raise AutomationError("日程已改变", "inactive_definition", 409)
             bound = dict(plan, enabled=True, next_run_at=row["scheduled_for"], _in_flight=True)
-            status, reason, key = self._readiness_key(bound)
+            status, reason, key, revision = self._admission(bound)
             if plan["definition_version"] != row["definition_version"] or not (
                 plan["enabled"] or plan.get("readiness_exhausted") == row["scheduled_for"]
             ):
                 raise AutomationError("日程已改变", "inactive_definition", 409)
-            if key == row["id"]:
+            if key == row["id"] and revision == row.get("reference_revision"):
                 try:
                     self._validate_lock(plan)
                 except AutomationError as exc:
@@ -915,7 +931,7 @@ class AutomationService:
 
     def _run_ready(self, plan, trigger, retry_of):
         """Called under the same run and definition locks by tick and run."""
-        status, reason, key = self._readiness_key(plan)
+        status, reason, key, revision = self._admission(plan)
         existing = self.store.data["automation_runs"].get(key) if key else None
         if key and not existing and self._active_run(plan["id"]):
             status, reason, key = "pending", "run_active", None
@@ -931,6 +947,7 @@ class AutomationService:
             if (
                 not existing
                 or existing["id"] != retry_of
+                or existing.get("reference_revision") != revision
                 or not existing.get("denied_before_execution")
                 or existing["research_status"] != "failed"
                 or existing["scheduled_for"] != plan["next_run_at"]
@@ -972,6 +989,7 @@ class AutomationService:
                 retry_of=retry_of,
                 expected_version=plan["definition_version"],
                 run_id=key,
+                reference_revision=revision,
             )
         except Exception:
             if previous is None:
@@ -1000,6 +1018,7 @@ class AutomationService:
         expected_version=None,
         research_bot=False,
         run_id=None,
+        reference_revision=None,
     ):
         automation = self._row(automation_id)
         if trigger != "schedule":
@@ -1026,6 +1045,7 @@ class AutomationService:
             status=status,
             failure_code="blocked_version" if status == "blocked_version" else None,
             run_id=run_id,
+            reference_revision=reference_revision,
         )
 
     async def retry(self, run_id: str) -> dict:
