@@ -312,6 +312,46 @@ function emitHarnessesUpdated(payload?: { items?: ExternalHarnessSpec[]; prefere
   }
 }
 
+const SCOPE_ALL_QUERY = '?scope=all&include_disabled=true';
+
+function mergeHarnessItems(
+  prev: ExternalHarnessSpec[],
+  responseItems?: ExternalHarnessSpec[],
+  updatedItem?: ExternalHarnessSpec | null,
+  deletedId?: string,
+): ExternalHarnessSpec[] {
+  const base = deletedId ? prev.filter((it) => it.id !== deletedId) : prev;
+  if (Array.isArray(responseItems)) {
+    const respIds = new Set(responseItems.map((it) => it.id));
+    const missingFromResp = base.filter((it) => !respIds.has(it.id));
+    if (missingFromResp.length === 0) {
+      return responseItems;
+    }
+    const respMap = new Map(responseItems.map((it) => [it.id, it]));
+    const merged = base.map((it) => {
+      const fromResp = respMap.get(it.id);
+      if (fromResp) return { ...it, ...fromResp };
+      if (updatedItem && it.id === updatedItem.id) return { ...it, ...updatedItem };
+      return it;
+    });
+    const prevIds = new Set(base.map((it) => it.id));
+    for (const item of responseItems) {
+      if (!prevIds.has(item.id)) merged.push(item);
+    }
+    if (updatedItem && !prevIds.has(updatedItem.id) && !respMap.has(updatedItem.id)) {
+      merged.push(updatedItem);
+    }
+    return merged;
+  }
+  if (updatedItem) {
+    const exists = base.some((it) => it.id === updatedItem.id);
+    return exists
+      ? base.map((it) => (it.id === updatedItem.id ? { ...it, ...updatedItem } : it))
+      : [...base, updatedItem];
+  }
+  return base;
+}
+
 const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 export function ExternalHarnessesSettings({
@@ -374,7 +414,7 @@ export function ExternalHarnessesSettings({
       try {
         const { status, ok, data } = await requestJson<
           ExternalHarnessesResponse & { error?: { code?: string; message?: string } }
-        >('/harnesses?scope=all&include_disabled=true');
+        >(`/harnesses${SCOPE_ALL_QUERY}`);
         if (
           status === 403 ||
           data?.error?.code === 'external_harness_forbidden' ||
@@ -489,17 +529,13 @@ export function ExternalHarnessesSettings({
             harness?: ExternalHarnessSpec;
             error?: { message?: string };
           }
-        >(`/harnesses/${encodeURIComponent(target.id)}`, {
+        >(`/harnesses/${encodeURIComponent(target.id)}${SCOPE_ALL_QUERY}`, {
           method: 'PUT',
           body: JSON.stringify(patch),
         });
         if (!ok) throw new Error(data?.error?.message || `更新失败（HTTP ${status}）`);
         const updated = data.item || data.harness;
-        const nextItems = Array.isArray(data.items)
-          ? data.items
-          : updated
-            ? snapshot.map((it) => (it.id === updated.id ? { ...it, ...updated } : it))
-            : snapshot.map((it) => (it.id === target.id ? optimisticSpec : it));
+        const nextItems = mergeHarnessItems(snapshot, data.items, updated || optimisticSpec);
         setItems(nextItems);
         const nextPref = data.preference !== undefined ? data.preference : preference;
         if (data.preference !== undefined) setPreference(data.preference);
@@ -739,7 +775,9 @@ export function ExternalHarnessesSettings({
         enabled: editing.enabled,
         fingpt_supported: editing.fingpt_supported,
       };
-      const path = editing.isNew ? '/harnesses' : `/harnesses/${encodeURIComponent(editing.id)}`;
+      const path = editing.isNew
+        ? `/harnesses${SCOPE_ALL_QUERY}`
+        : `/harnesses/${encodeURIComponent(editing.id)}${SCOPE_ALL_QUERY}`;
       const method = editing.isNew ? 'POST' : 'PUT';
       const { ok, status, data } = await requestJson<
         ExternalHarnessesResponse & {
@@ -751,13 +789,8 @@ export function ExternalHarnessesSettings({
       if (!ok) throw new Error(data?.error?.message || `保存失败（HTTP ${status}）`);
       const savedItem = data.item || data.harness;
       let nextItems = items;
-      if (Array.isArray(data.items)) {
-        nextItems = data.items;
-        setItems(nextItems);
-      } else if (savedItem) {
-        nextItems = editing.isNew
-          ? [...items, savedItem]
-          : items.map((it) => (it.id === savedItem.id ? { ...it, ...savedItem } : it));
+      if (Array.isArray(data.items) || savedItem) {
+        nextItems = mergeHarnessItems(items, data.items, savedItem || null);
         setItems(nextItems);
       } else {
         await load(true);
@@ -781,9 +814,9 @@ export function ExternalHarnessesSettings({
     try {
       const { ok, status, data } = await requestJson<
         ExternalHarnessesResponse & { deleted?: string; error?: { message?: string } }
-      >(`/harnesses/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      >(`/harnesses/${encodeURIComponent(item.id)}${SCOPE_ALL_QUERY}`, { method: 'DELETE' });
       if (!ok) throw new Error(data?.error?.message || `删除失败（HTTP ${status}）`);
-      const nextItems = Array.isArray(data.items) ? data.items : items.filter((it) => it.id !== item.id);
+      const nextItems = mergeHarnessItems(items, data.items, null, item.id);
       setItems(nextItems);
       const nextPref = data.preference !== undefined ? data.preference : preference;
       if (data.preference !== undefined) setPreference(data.preference);
