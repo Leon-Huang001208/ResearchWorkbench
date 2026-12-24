@@ -6,6 +6,12 @@
 
 页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
 
+### FinGPT M1 外置 Harness 底座与共享注册表（2026-12-24）
+
+- 共享注册表：`app/research_web/harness_registry/{models,access,discovery,store,routes}.py` 上提原报告工作流外部 Agent 注册能力（`/api/research/harnesses*`），首批支持 `builtin-codex`、`builtin-claude`、`builtin-agy`、`builtin-external-dsh`（及可扩展 CLI），排除 WorkBuddy / T3 Code，并按非主租户 fail-closed 403 隔离；`report_workflows/agent_executors.py` 委托至共享注册表。
+- 外置运行与统一事件投影：`app/research_web/fingpt_harness/{events,workspace,mcp_bridge,orchestrator,routes}.py` 与 `adapters/{base,codex,claude_code,antigravity,external_dsh,generic_cli}.py`（`/api/research/fingpt-harness/*`）落地 5 类中间产物与真实 `turn_meta` 投影、会话隔离工作区、`/mcp/harness` 注入与 DataHub/网页来源分标、同 Harness 原生续接与跨 Harness Host 账本交接、外置/过渡内置 409 隔离及进程组停止清理。
+- 前端与设置：`ui/fingpt-harness-client.mjs`、`ui/{core,fingpt-terminal,shell-bridge,app}.mjs`、`ui_frontend/src/{FinGPTTerminal,ExternalHarnessesSettings,SettingsWorkbench}.tsx` 落地模式 + 分组秒切选择器、5 类产物与耗时/Token 展示、设置页外置 Harness 管理；回归登记为 `tests/research_web/test_harness_registry.py`、`tests/research_web/test_fingpt_harness_m1.py` 与 `tests/javascript/research_web_fingpt_harness_m1.test.mjs`。
+
 ## 本地验收选路与 Node 合批
 
 `.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。

@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -205,10 +205,20 @@ def create_router(
     @api.get("/sessions/{sid}/files/{rel_path:path}")
     async def get_file(
         sid: str,
-        rel_path: str,
+        rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
         request: Request,
-        download: int = Query(default=0, ge=0, le=1),
-        meta: int = Query(default=0, ge=0, le=1),
+        download: int = Query(
+            default=0,
+            ge=0,
+            le=1,
+            description="设为 1 时以附件形式下载文件，0 为在线预览",
+        ),
+        meta: int = Query(
+            default=0,
+            ge=0,
+            le=1,
+            description="设为 1 且 download=0 时返回文件预览元数据 JSON",
+        ),
     ):
         try:
             orch = _guard_and_orchestrator(request)

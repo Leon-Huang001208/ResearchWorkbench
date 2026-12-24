@@ -45,7 +45,9 @@ from .datahub.task_contracts import TASKS, _tool_implemented_sources
 from .delivery import FINAL, Delivery, expected_formats
 from .discovery.service import DiscoveryService
 from .discovery.tracking import DiscoveryTracking
+from .fingpt_harness import FinGPTHarnessOrchestrator
 from .frameworks import FrameworkService
+from .harness_registry import HarnessRegistryService
 from .integrations import IntegrationCoordinator
 from .local_integrations import LocalIntegrationManager
 from .logic import LogicService
@@ -446,6 +448,12 @@ class ResearchService(ModelProfilesMixin):
         self.frameworks.scheduler.gold.datahub = self.datahub
         self.frameworks.scheduler.dollar.datahub = self.datahub
         self.logic = LogicService(self, store.root / "logic")
+        self.harness_registry = HarnessRegistryService(store.root, service=self)
+        self.fingpt_harness = FinGPTHarnessOrchestrator(
+            store,
+            harness_registry=self.harness_registry,
+            service_only=self.service_only,
+        )
         self.report_studio = ReportStudio(self)
         self.report_workflows = ReportWorkflowManager(self)
         self.delivery_channels = DeliveryChannelStore(
@@ -748,6 +756,7 @@ class ResearchService(ModelProfilesMixin):
         await self.frameworks.close()
         await self.mcp_runtime.close()
         await self.mcp_registry.close()
+        await self.fingpt_harness.close()
         await self.qa.close()
         await self.datahub.close()
         if self.pump:

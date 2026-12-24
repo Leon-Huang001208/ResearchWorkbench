@@ -51,8 +51,10 @@ from .dossiers.routes import router as dossiers_router
 from .event_datahub_bridge import router as event_sources_router
 from .event_studies.routes import router as event_studies_router
 from .event_timeline.routes import router as events_router
+from .fingpt_harness import router as fingpt_harness_router
 from .frameworks.base import FrameworkError
 from .frameworks.routes import router as frameworks_router
+from .harness_registry import router as harness_registry_router
 from .hot_routes import private_router as hot_private_router
 from .hot_routes import router as hot_router
 from .hot_service import HotWebError, HotWebService
@@ -599,6 +601,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(operations_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)
+    app.include_router(harness_registry_router)
+    app.include_router(fingpt_harness_router)
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.

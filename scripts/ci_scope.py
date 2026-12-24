@@ -514,6 +514,23 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     ("app/research_web/knowledge_backend/", ("test_weknora_", "test_fingpt_identity.py")),
+    (
+        "app/research_web/harness_registry/",
+        (
+            "test_harness_registry.py",
+            "test_fingpt_harness_m1.py",
+            "test_report_external_agents_and_preview.py",
+            "test_report_workflow_external_harness.py",
+        ),
+    ),
+    (
+        "app/research_web/fingpt_harness/",
+        (
+            "test_fingpt_harness_m1.py",
+            "test_harness_registry.py",
+            "test_fingpt_terminal.py",
+        ),
+    ),
     ("deploy/weknora/", ("test_weknora_",)),
     (
         "app/research_web/report_workflows/",

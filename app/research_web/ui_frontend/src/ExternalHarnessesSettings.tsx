@@ -375,7 +375,7 @@ export function ExternalHarnessesSettings({
       const models = parseModelsInput(editing.modelsText, editing.default_model);
       const payload: Record<string, unknown> = {
         name: editing.name.trim(),
-        kind: editing.kind,
+        ...(editing.isNew ? { kind: editing.kind } : {}),
         command: editing.command.trim(),
         args,
         transport: editing.transport,

@@ -440,6 +440,8 @@ class FinGPTHarnessOrchestrator:
     def _coerce_spec(obj: Any) -> dict[str, Any]:
         if isinstance(obj, dict):
             d = copy.deepcopy(obj)
+        elif hasattr(obj, "model_dump") and callable(obj.model_dump):
+            d = copy.deepcopy(obj.model_dump())
         else:
             d = {
                 k: getattr(obj, k)
