@@ -1138,6 +1138,7 @@ function projectTurnMeta(raw, fallbackDetail) {
     harnessName: safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || ''),
     model: safeText(raw.model || fallbackDetail?.model || ''),
     reasoningEffort: safeText(raw.reasoning_effort || fallbackDetail?.reasoning_effort || ''),
+    transportUsed: safeText(raw.transport_used || raw.transportUsed || '').toLowerCase(),
     mode: safeText(raw.mode || fallbackDetail?.mode || ''),
     status: safeText(raw.status || ''),
     resumedNative: Boolean(raw.resumed_native),
