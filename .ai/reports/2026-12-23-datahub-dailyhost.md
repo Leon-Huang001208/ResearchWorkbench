@@ -9,4 +9,4 @@
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"账号内装配已有日频校验、证据授权与参考核版，沿用既有仓库，不新增外部数据源和公共路由。","diagrams":[]} -->
 <!-- architecture-review {"group":"automations","structure":"unchanged","reason":"通过既有 readiness_provider 注入账号读路径，现有 Store 同步保存参考事实摘要，不增加执行器或投递通道。","diagrams":[]} -->
 <!-- architecture-review {"group":"research-api","structure":"unchanged","reason":"ResearchService 仅新增可选 daily_readiness_resolver 参数装配既有 AutomationService.readiness_provider，不新增 HTTP 路由或会话状态。","diagrams":[]} -->
-<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"仅在既有 FULL_CI_SELECTORS 注册 test_datahub_daily_host.py 并更新分片计数断言，不改变 CI 路由或工作流拓扑。","diagrams":[]} -->
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"仅在既有 FULL_CI_SELECTORS 与 ci_scope.py（automation/ 前缀）注册 test_datahub_daily_host.py 并更新分片计数断言，不改变 CI 路由或工作流拓扑。","diagrams":[]} -->
