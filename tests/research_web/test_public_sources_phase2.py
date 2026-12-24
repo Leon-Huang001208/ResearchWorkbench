@@ -127,6 +127,21 @@ def test_mocked_public_source_parsing_json_csv_and_rss() -> None:
     assert fed.rows[0]["title"] == "FOMC Statement"
 
 
+def test_tech_series_most_recent_valid_observations_first():
+    def respond(request):
+        return httpx.Response(200, text=(
+            "observation_date,IPG3344S\n1972-01-01,0.02\n2024-02-01,102\n"
+            "2024-01-01,101\n2024-03-01,.\n"
+        ))
+
+    _, query = business_query("get_industry_chain_metrics", {
+        "request_id": "chain", "metric": "semi_ip", "limit": 2,
+    })
+    result = asyncio.run(fetch(query, transport=httpx.MockTransport(respond)))
+    assert [row["observation_date"] for row in result.rows] == ["2024-02-01", "2024-01-01"]
+    assert result.as_of == "2024-02-01" and not result.pagination_complete
+
+
 def test_ninth_domain_and_phase2_tool_contracts() -> None:
     assert len(DOMAINS) == 10
     alt = domain("industry_alt_data")

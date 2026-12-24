@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {CENTER_DOCUMENT_NAMES} from '../../scripts/build_documentation_center.mjs';
 import test from 'node:test';
 
@@ -283,8 +284,8 @@ test('tiered CI scope routes docs, js_only, scoped, and high-risk full changes a
     fs.mkdirSync(path.join(repo, 'scripts'), {recursive: true});
     fs.copyFileSync(new URL('../../scripts/ci_scope.py', import.meta.url), path.join(repo, 'scripts/ci_scope.py'));
     fs.copyFileSync(new URL('../../scripts/select_ci_pytest_shard.py', import.meta.url), path.join(repo, 'scripts/select_ci_pytest_shard.py'));
-    fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(repo, 'tests'));
-    fs.symlinkSync(new URL('../../app', import.meta.url).pathname, path.join(repo, 'app'));
+    fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(repo, 'tests'));
+    fs.symlinkSync(fileURLToPath(new URL('../../app', import.meta.url)), path.join(repo, 'app'));
     const output = path.join(repo, 'github_output.txt');
     const runner = [
       'import json, os, subprocess',
@@ -389,7 +390,7 @@ test('scoped Python and JavaScript runs execute selected tests once via ci_scope
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.copyFileSync(new URL('../../scripts/ci_scope.py', import.meta.url), path.join(root, 'scripts/ci_scope.py'));
   fs.copyFileSync(new URL('../../scripts/select_ci_pytest_shard.py', import.meta.url), path.join(root, 'scripts/select_ci_pytest_shard.py'));
-  fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(root, 'tests'));
+  fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(root, 'tests'));
   const calls = path.join(root, 'calls.jsonl');
   for (const [file, kind] of [['.venv/bin/python', 'python'], ['bin/git', 'git'], ['bin/node', 'node']]) {
     fs.writeFileSync(path.join(root, file), `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(process.env.CI_SCOPE_RECORD,JSON.stringify({kind:${JSON.stringify(kind)},args:process.argv.slice(2),plugins:process.env.PYTEST_PLUGINS??null,bytecode:process.env.PYTHONDONTWRITEBYTECODE??null})+'\\n');\n`, {mode: 0o700});
@@ -667,13 +668,75 @@ test('Research Web Checks selects empty, one focused runner, or four full runner
       ['success', 'skipped'], ['success', '']]) {
       const result = spawnSync('/bin/bash', ['-e', '-c', gate], {
         encoding: 'utf8', env: {...process.env, GITHUB_EVENT_NAME: event, CI_MODE: mode,
-          CI_LANES: lanes, CI_SCOPE_RESULT: scope, CI_CONTRACTS_RESULT: contracts},
+          CI_REUSE_RUN_ID: '', CI_LANES: lanes, CI_SCOPE_RESULT: scope, CI_CONTRACTS_RESULT: contracts},
       });
       assert.ifError(result.error);
       const contractsOk = allowedSkipped ? (contracts === 'skipped' || contracts === 'success') : contracts === 'success';
       const accepted = valid && scope === 'success' && contractsOk;
       assert.equal(result.status === 0, accepted, JSON.stringify({event, mode, lanes, scope, contracts}));
     }
+  }
+});
+
+test('contract reuse checks PR scope and validates the run ID before skipping the matrix', t => {
+  const [before, scope, contracts, checks] = workflows.checks.split(/^  (?:scope|contracts|checks):\n/m);
+  assert.match(scope, /^    permissions:\n      actions: read\n      contents: read\n    \S/m);
+  assert.doesNotMatch(before + contracts + checks, /^ +actions: /m);
+  assert.match(scope, /uses: actions\/checkout@v4\n        with:\n          fetch-depth: 64\n          persist-credentials: false/);
+  const [decision, reuse, validation] = scope.split(/      - name: /).slice(-3);
+  assert.match(decision, /id: contract-scope/);
+  assert.ok(decision.includes("RWB_SCOPE_LOCAL: '1'"));
+  assert.equal(workflows.checks.match(/RWB_SCOPE_LOCAL:/g)?.length, 1);
+  assert.match(reuse, /id: contract-reuse/);
+  assert.ok(reuse.includes("if: github.event_name == 'pull_request' && steps.contract-scope.outputs.mode != 'docs_only'"));
+  assert.ok(reuse.includes('GH_TOKEN: ${{ github.token }}'));
+  assert.equal(workflows.checks.match(/GH_TOKEN:/g)?.length, 1);
+  assert.ok(reuse.includes('CI_MODE: ${{ steps.contract-scope.outputs.mode }}'));
+  assert.ok(reuse.includes('BASE_SHA: ${{ github.event.pull_request.base.sha }}'));
+  assert.ok(reuse.includes('git show "$BASE_SHA:scripts/contract_reuse.mjs" > "$selector"'));
+  assert.ok(reuse.includes('cmp -s "$selector" scripts/contract_reuse.mjs; then'));
+  assert.ok(reuse.includes('node "$selector"'));
+  assert.ok(!reuse.includes('node scripts/contract_reuse.mjs'));
+  assert.ok(validation.startsWith('Validate contract run ID ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}'));
+  assert.ok(validation.includes('CI_REUSE_RUN_ID: ${{ steps.contract-reuse.outputs.run_id }}'));
+  assert.ok(scope.includes('reuse_run_id: ${{ steps.validate-reuse.outputs.run_id }}'));
+  assert.ok(contracts.includes("(github.event_name != 'pull_request' || needs.scope.outputs.reuse_run_id == '')"));
+  assert.ok(checks.includes('CI_REUSE_RUN_ID: ${{ needs.scope.outputs.reuse_run_id }}'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rwb-ci-reuse-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const output = path.join(root, 'output');
+  const script = validation.split('        run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');
+  for (const id of ['', '51473945981', '0', '01', '-1', '+1', '1.0', '1e2', ' 1', '1 ', 'x1', '1\n2']) {
+    fs.writeFileSync(output, '');
+    const result = spawnSync('/bin/bash', ['-e', '-c', script], {
+      encoding: 'utf8', env: {...process.env, CI_REUSE_RUN_ID: id, GITHUB_OUTPUT: output},
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, !id || id === '51473945981', id);
+    assert.equal(fs.readFileSync(output, 'utf8'), result.status === 0 ? `run_id=${id}\n` : '');
+  }
+});
+
+test('aggregate reports reuse only for valid PR lanes, successful scope and skipped contracts', () => {
+  const gate = workflows.checks.split('\n  checks:\n')[1].split('        run: |\n')[1]
+    .split('\n').map(line => line.slice(10)).join('\n');
+  const verify = (overrides, accepted = false) => {
+    const env = {...process.env, GITHUB_EVENT_NAME: 'pull_request', CI_REUSE_RUN_ID: '51473945981',
+      CI_MODE: 'full', CI_LANES: fullContractMatrix, CI_SCOPE_RESULT: 'success', CI_CONTRACTS_RESULT: 'skipped', ...overrides};
+    const result = spawnSync('/bin/bash', ['-e', '-c', gate], {encoding: 'utf8', env});
+    assert.ifError(result.error);
+    assert.equal(result.status === 0, accepted, JSON.stringify(overrides));
+    assert.equal(/Reused .*run 51473945981/.test(result.stdout), accepted);
+  };
+  verify({}, true);
+  for (const mode of ['js_only', 'scoped']) verify({CI_MODE: mode, CI_LANES: '["primary"]'}, true);
+  for (const event of ['push', 'workflow_dispatch', '']) verify({GITHUB_EVENT_NAME: event});
+  for (const id of ['', '0', '01', '-1', '+1', '1.0', '1e2', ' 1', '1 ', 'x1', '1\n2']) verify({CI_REUSE_RUN_ID: id});
+  for (const result of ['failure', 'cancelled', 'skipped', '']) verify({CI_SCOPE_RESULT: result});
+  for (const result of ['failure', 'cancelled', 'success', '']) verify({CI_CONTRACTS_RESULT: result});
+  for (const [mode, lanes] of [['docs_only', '[]'], ['scoped', fullContractMatrix], ['unknown', '[]'], ['', ''],
+    ['full', '["primary"]'], ['full', '["primary","secondary","tertiary","tertiary"]']]) {
+    verify({CI_MODE: mode, CI_LANES: lanes});
   }
 });
 
@@ -831,7 +894,7 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const name of ['scripts/ci_scope.py', 'scripts/select_ci_pytest_shard.py', 'scripts/ci_pytest_weights.json']) {
     fs.copyFileSync(new URL(`../../${name}`, import.meta.url), path.join(root, name));
   }
-  fs.symlinkSync(new URL('../../tests', import.meta.url).pathname, path.join(root, 'tests'));
+  fs.symlinkSync(fileURLToPath(new URL('../../tests', import.meta.url)), path.join(root, 'tests'));
   fs.symlinkSync(
     spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['-c', 'import sys; print(sys.executable)'], {encoding: 'utf8'}).stdout.trim(),
     path.join(root, 'bin/python'),
@@ -891,7 +954,8 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const nativeFile of ['test_execution_cancel_native.py', 'test_owned_news_native_sdk.py']) {
     assert.ok(workflows.bootstrap.includes(`tests/research_web/${nativeFile}`), `${nativeFile} must execute on macOS`);
   }
-  assert.equal(moduleOwner.size, 328);
+  assert.equal(moduleOwner.size, 341);
+  assert.ok(moduleOwner.has('tests/research_web/test_fingpt_terminal.py'));
   assert.ok(moduleOwner.has('tests/research_web/test_shell_assets.py'));
   assert.ok(moduleOwner.get('tests/research_web/test_api.py').size >= 2);
   const unknown = spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['scripts/select_ci_pytest_shard.py', '--lane', 'unknown'], {cwd: root, encoding: 'utf8'});

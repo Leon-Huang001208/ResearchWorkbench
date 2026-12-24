@@ -3,6 +3,912 @@
   "inventoryDate": "2026-10-08",
   "sources": [
     {
+      "id": "alphadesk",
+      "name": "AlphaDesk 本机研究库",
+      "category": "金融数据与研究资料",
+      "purpose": "本机只读研究源，包括 AlphaDesk、东方财富研报、公司与产业、新闻、宏观、股票、基金、债券、iFinD 与 TradingView。每项依赖独立核验。",
+      "status": "local_only",
+      "endpoints": [
+        {
+          "id": "desk_persona_catalog",
+          "url": "http://127.0.0.1:3010/api/knowledge/catalog",
+          "method": "GET",
+          "params": [
+            "q",
+            "limit"
+          ],
+          "purpose": "面对面人物目录，源自飞书多维表格的已同步快照"
+        },
+        {
+          "id": "desk_persona_stats",
+          "url": "http://127.0.0.1:3010/api/persona/kb",
+          "method": "GET",
+          "params": [],
+          "purpose": "面对面本机语料覆盖统计"
+        },
+        {
+          "id": "desk_wiki",
+          "url": "local://research-workbench/desk-wiki",
+          "method": "GET",
+          "params": [
+            "person",
+            "kind",
+            "q",
+            "limit"
+          ],
+          "purpose": "面对面飞书知识库原始资料的只读检索"
+        },
+        {
+          "id": "desk_collections",
+          "url": "http://127.0.0.1:3010/api/knowledge/catalog",
+          "method": "GET",
+          "params": [
+            "collection",
+            "q",
+            "limit"
+          ],
+          "purpose": "飞书同步集合、研究框架、知识条目、项目和方法"
+        },
+        {
+          "id": "rwb_directory",
+          "url": "local://research-workbench/rwb/tools",
+          "method": "POST",
+          "purpose": "个人 RWB Harness 只读工具目录"
+        },
+        {
+          "id": "rwb_sources",
+          "url": "local://research-workbench/rwb/sources",
+          "method": "POST",
+          "purpose": "个人 RWB Harness 账户可调用数据源"
+        },
+        {
+          "id": "backup_harness",
+          "url": "local://research-workbench/rwb/query",
+          "method": "POST",
+          "purpose": "个人 RWB Harness 同名 DataHub 工具补查"
+        },
+        {
+          "id": "backup_news_search",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "新闻与公告检索"
+        },
+        {
+          "id": "backup_report_excerpt",
+          "url": "https://pdf.dfcfw.com/pdf/H3_{report_id}_1.pdf",
+          "method": "GET",
+          "purpose": "东方财富已匹配研报首页正文摘录"
+        },
+        {
+          "id": "backup_flash",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "市场快讯"
+        },
+        {
+          "id": "backup_technical",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "技术指标"
+        },
+        {
+          "id": "backup_macro_edb",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "宏观与行业 EDB"
+        },
+        {
+          "id": "backup_index_sector",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "指数与板块行情"
+        },
+        {
+          "id": "backup_stock_indicators",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST",
+          "purpose": "股票财务、估值、事件、风险、持有人与 ESG"
+        },
+        {
+          "id": "desk_capabilities",
+          "url": "http://127.0.0.1:3010/api/capabilities",
+          "method": "GET",
+          "params": [],
+          "purpose": "问答工具清单"
+        },
+        {
+          "id": "desk_reports",
+          "url": "http://127.0.0.1:3010/api/reports",
+          "method": "GET",
+          "params": [
+            "q",
+            "from",
+            "to",
+            "sort",
+            "page",
+            "all",
+            "broker",
+            "industry"
+          ],
+          "purpose": "东方财富研报中心"
+        },
+        {
+          "id": "desk_local_reports",
+          "url": "http://127.0.0.1:3010/api/local-reports",
+          "method": "GET",
+          "params": [
+            "q",
+            "page",
+            "size",
+            "year",
+            "broker"
+          ],
+          "purpose": "本机研报书目"
+        },
+        {
+          "id": "desk_industry_catalog",
+          "url": "http://127.0.0.1:3010/api/industry/catalog",
+          "method": "GET",
+          "params": [
+            "q",
+            "limit"
+          ],
+          "purpose": "产业分类"
+        },
+        {
+          "id": "desk_industry_graph",
+          "url": "http://127.0.0.1:3010/api/industry/graph",
+          "method": "GET",
+          "params": [
+            "q",
+            "limit"
+          ],
+          "purpose": "产业链与上市公司映射"
+        },
+        {
+          "id": "desk_industry_quotes",
+          "url": "http://127.0.0.1:3010/api/industry/quotes",
+          "method": "GET",
+          "params": [
+            "symbols"
+          ],
+          "purpose": "产业链报价"
+        },
+        {
+          "id": "desk_company",
+          "url": "http://127.0.0.1:3010/api/company/overview",
+          "method": "GET",
+          "params": [
+            "symbol"
+          ],
+          "purpose": "公司财务、同行和资讯"
+        },
+        {
+          "id": "desk_daily_brief",
+          "url": "http://127.0.0.1:3010/api/rift/daily-brief",
+          "method": "GET",
+          "params": [],
+          "purpose": "投资日报"
+        },
+        {
+          "id": "desk_events",
+          "url": "http://127.0.0.1:3010/api/rift/feed",
+          "method": "GET",
+          "params": [
+            "horizon"
+          ],
+          "purpose": "事件发现"
+        },
+        {
+          "id": "desk_event_history",
+          "url": "http://127.0.0.1:3010/api/rift/history",
+          "method": "GET",
+          "params": [
+            "id",
+            "horizon"
+          ],
+          "purpose": "事件历史"
+        },
+        {
+          "id": "desk_news",
+          "url": "http://127.0.0.1:3010/api/news/feed",
+          "method": "GET",
+          "params": [
+            "q",
+            "limit"
+          ],
+          "purpose": "多来源新闻"
+        },
+        {
+          "id": "desk_rumors",
+          "url": "http://127.0.0.1:3010/api/news/xiaozuowen",
+          "method": "GET",
+          "params": [],
+          "purpose": "未核实市场传闻（仅线索）"
+        },
+        {
+          "id": "desk_knowledge",
+          "url": "http://127.0.0.1:3010/api/knowledge/catalog",
+          "method": "GET",
+          "params": [
+            "q",
+            "limit"
+          ],
+          "purpose": "研究方法与知识条目目录"
+        },
+        {
+          "id": "desk_terms",
+          "url": "http://127.0.0.1:3010/api/glossary",
+          "method": "GET",
+          "params": [
+            "q",
+            "page",
+            "limit",
+            "category"
+          ],
+          "purpose": "金融术语"
+        },
+        {
+          "id": "desk_rankings",
+          "url": "http://127.0.0.1:3010/api/fund/platform-ranks",
+          "method": "GET",
+          "params": [
+            "kind"
+          ],
+          "purpose": "平台榜单"
+        },
+        {
+          "id": "desk_fund_valuation",
+          "url": "http://127.0.0.1:3010/api/fund/valuation-groups",
+          "method": "GET",
+          "params": [],
+          "purpose": "基金估值分组"
+        },
+        {
+          "id": "desk_forecast",
+          "url": "http://127.0.0.1:3010/api/market/asset-forecast",
+          "method": "GET",
+          "params": [],
+          "purpose": "大类资产预期"
+        },
+        {
+          "id": "desk_valuation",
+          "url": "http://127.0.0.1:3010/api/market/index-valuation",
+          "method": "GET",
+          "params": [],
+          "purpose": "指数估值"
+        },
+        {
+          "id": "desk_global_assets",
+          "url": "http://127.0.0.1:3010/api/market/global-assets",
+          "method": "GET",
+          "params": [],
+          "purpose": "全球资产"
+        },
+        {
+          "id": "desk_industry_valuation",
+          "url": "http://127.0.0.1:3010/api/market/industry-valuations",
+          "method": "GET",
+          "params": [],
+          "purpose": "行业估值"
+        },
+        {
+          "id": "desk_national_team",
+          "url": "http://127.0.0.1:3010/api/market/national-team",
+          "method": "GET",
+          "params": [],
+          "purpose": "国家队持仓"
+        },
+        {
+          "id": "desk_national_reference",
+          "url": "http://127.0.0.1:3010/api/market/national-team/reference",
+          "method": "GET",
+          "params": [],
+          "purpose": "国家队历史参考"
+        },
+        {
+          "id": "desk_boards",
+          "url": "http://127.0.0.1:3010/api/market/boards",
+          "method": "GET",
+          "params": [
+            "type"
+          ],
+          "purpose": "板块列表"
+        },
+        {
+          "id": "desk_board",
+          "url": "http://127.0.0.1:3010/api/market/board/{board}",
+          "method": "GET",
+          "params": [
+            "board"
+          ],
+          "purpose": "板块成分股"
+        },
+        {
+          "id": "desk_kline",
+          "url": "http://127.0.0.1:3010/api/market/kline",
+          "method": "GET",
+          "params": [
+            "sym",
+            "klt"
+          ],
+          "purpose": "市场价格序列"
+        },
+        {
+          "id": "desk_indices",
+          "url": "http://127.0.0.1:3010/api/market/indices",
+          "method": "GET",
+          "params": [],
+          "purpose": "全球指数快照"
+        },
+        {
+          "id": "desk_global_board",
+          "url": "http://127.0.0.1:3010/api/market/global-board",
+          "method": "GET",
+          "params": [],
+          "purpose": "全球市场概览"
+        },
+        {
+          "id": "desk_crypto",
+          "url": "http://127.0.0.1:3010/api/market/crypto",
+          "method": "GET",
+          "params": [],
+          "purpose": "数字资产"
+        },
+        {
+          "id": "desk_quotes",
+          "url": "http://127.0.0.1:3010/api/market/quotes",
+          "method": "GET",
+          "params": [
+            "syms"
+          ],
+          "purpose": "证券行情"
+        },
+        {
+          "id": "desk_history",
+          "url": "http://127.0.0.1:3010/api/market/history",
+          "method": "GET",
+          "params": [
+            "sym"
+          ],
+          "purpose": "历史收盘价"
+        },
+        {
+          "id": "desk_exchange_funds",
+          "url": "http://127.0.0.1:3010/api/fund/exchange",
+          "method": "GET",
+          "params": [
+            "kind"
+          ],
+          "purpose": "场内基金"
+        },
+        {
+          "id": "desk_index_eva",
+          "url": "http://127.0.0.1:3010/api/fund/eva",
+          "method": "GET",
+          "params": [],
+          "purpose": "指数估值快照"
+        },
+        {
+          "id": "desk_earnings",
+          "url": "http://127.0.0.1:3010/api/market/earnings",
+          "method": "GET",
+          "params": [
+            "market",
+            "from",
+            "to"
+          ],
+          "purpose": "财报日历"
+        },
+        {
+          "id": "desk_fund_estimate",
+          "url": "http://127.0.0.1:3010/api/fund/estimate",
+          "method": "GET",
+          "params": [
+            "codes"
+          ],
+          "purpose": "基金估值"
+        },
+        {
+          "id": "desk_fund_managers",
+          "url": "http://127.0.0.1:3010/api/fund/managers",
+          "method": "GET",
+          "params": [
+            "sort"
+          ],
+          "purpose": "基金经理"
+        },
+        {
+          "id": "desk_etf_flow",
+          "url": "http://127.0.0.1:3010/api/fund/etfflow",
+          "method": "GET",
+          "params": [],
+          "purpose": "ETF资金流"
+        },
+        {
+          "id": "desk_fund_new",
+          "url": "http://127.0.0.1:3010/api/fund/new",
+          "method": "GET",
+          "params": [],
+          "purpose": "新发基金"
+        },
+        {
+          "id": "desk_fund_steady",
+          "url": "http://127.0.0.1:3010/api/fund/steady",
+          "method": "GET",
+          "params": [],
+          "purpose": "稳健基金"
+        },
+        {
+          "id": "desk_qdii",
+          "url": "http://127.0.0.1:3010/api/fund/qdii-quota",
+          "method": "GET",
+          "params": [],
+          "purpose": "QDII额度"
+        },
+        {
+          "id": "desk_stocks",
+          "url": "http://127.0.0.1:3010/api/market/stocks",
+          "method": "GET",
+          "params": [
+            "market",
+            "n"
+          ],
+          "purpose": "海外股票"
+        },
+        {
+          "id": "desk_china",
+          "url": "http://127.0.0.1:3010/api/macro/cn",
+          "method": "GET",
+          "params": [],
+          "purpose": "中国宏观及贸易"
+        },
+        {
+          "id": "desk_global_macro",
+          "url": "http://127.0.0.1:3010/api/macro/global",
+          "method": "GET",
+          "params": [
+            "c"
+          ],
+          "purpose": "海外宏观"
+        },
+        {
+          "id": "desk_calendar",
+          "url": "http://127.0.0.1:3010/api/macro/calendar",
+          "method": "GET",
+          "params": [],
+          "purpose": "经济日历"
+        },
+        {
+          "id": "desk_edb",
+          "url": "http://127.0.0.1:3010/api/macro/edb",
+          "method": "GET",
+          "params": [
+            "c"
+          ],
+          "purpose": "iFinD经济数据库"
+        },
+        {
+          "id": "desk_fed_calendar",
+          "url": "http://127.0.0.1:3010/api/macro/fed/calendar",
+          "method": "GET",
+          "params": [],
+          "purpose": "美联储日历"
+        },
+        {
+          "id": "desk_fed_dots",
+          "url": "http://127.0.0.1:3010/api/macro/fed/dots",
+          "method": "GET",
+          "params": [],
+          "purpose": "点阵图"
+        },
+        {
+          "id": "desk_fed_odds",
+          "url": "http://127.0.0.1:3010/api/macro/fed/odds",
+          "method": "GET",
+          "params": [],
+          "purpose": "利率概率"
+        },
+        {
+          "id": "desk_fed_speeches",
+          "url": "http://127.0.0.1:3010/api/macro/fed/speeches",
+          "method": "GET",
+          "params": [],
+          "purpose": "美联储讲话"
+        },
+        {
+          "id": "desk_ncd",
+          "url": "http://127.0.0.1:3010/api/bond/ncd-issue",
+          "method": "GET",
+          "params": [],
+          "purpose": "存单发行"
+        },
+        {
+          "id": "desk_bond_spot",
+          "url": "http://127.0.0.1:3010/api/bond/spot",
+          "method": "GET",
+          "params": [],
+          "purpose": "现券"
+        },
+        {
+          "id": "desk_bond_futures",
+          "url": "http://127.0.0.1:3010/api/bond/futures",
+          "method": "GET",
+          "params": [],
+          "purpose": "国债期货"
+        },
+        {
+          "id": "desk_bond_chart",
+          "url": "http://127.0.0.1:3010/api/bond/futures/chart",
+          "method": "GET",
+          "params": [
+            "code",
+            "mode"
+          ],
+          "purpose": "国债期货走势"
+        },
+        {
+          "id": "desk_yields",
+          "url": "http://127.0.0.1:3010/api/bond/yields",
+          "method": "GET",
+          "params": [],
+          "purpose": "中美收益率"
+        },
+        {
+          "id": "desk_fund_rank",
+          "url": "http://127.0.0.1:3010/api/fund/rank",
+          "method": "GET",
+          "params": [
+            "type",
+            "period",
+            "page",
+            "size"
+          ],
+          "purpose": "基金排名"
+        },
+        {
+          "id": "desk_fund_themes",
+          "url": "http://127.0.0.1:3010/api/fund/themes",
+          "method": "GET",
+          "params": [
+            "st"
+          ],
+          "purpose": "基金主题"
+        },
+        {
+          "id": "desk_fund_theme",
+          "url": "http://127.0.0.1:3010/api/fund/theme/{theme}",
+          "method": "GET",
+          "params": [
+            "theme",
+            "sort"
+          ],
+          "purpose": "主题基金列表"
+        },
+        {
+          "id": "desk_fund",
+          "url": "http://127.0.0.1:3010/api/fund/{fund}",
+          "method": "GET",
+          "params": [
+            "fund"
+          ],
+          "purpose": "基金详情"
+        },
+        {
+          "id": "desk_strategy",
+          "url": "http://127.0.0.1:3010/api/strategy/track",
+          "method": "GET",
+          "params": [
+            "id"
+          ],
+          "purpose": "策略跟踪"
+        },
+        {
+          "id": "desk_backtest",
+          "url": "http://127.0.0.1:3010/api/strategy/backtest",
+          "method": "GET",
+          "params": [
+            "id"
+          ],
+          "purpose": "策略回测"
+        },
+        {
+          "id": "desk_jznc_quotes",
+          "url": "http://127.0.0.1:3010/api/fw/jznc/quotes",
+          "method": "GET",
+          "params": [],
+          "purpose": "框架行情"
+        },
+        {
+          "id": "desk_jznc_kline",
+          "url": "http://127.0.0.1:3010/api/fw/jznc/kline",
+          "method": "GET",
+          "params": [
+            "secid",
+            "years"
+          ],
+          "purpose": "框架日线"
+        },
+        {
+          "id": "desk_jznc_series",
+          "url": "http://127.0.0.1:3010/api/fw/jznc/series",
+          "method": "GET",
+          "params": [
+            "id",
+            "years"
+          ],
+          "purpose": "框架宏观序列"
+        },
+        {
+          "id": "desk_jznc_curve",
+          "url": "http://127.0.0.1:3010/api/fw/jznc/curve",
+          "method": "GET",
+          "params": [],
+          "purpose": "收益率曲线"
+        },
+        {
+          "id": "ifind_stock",
+          "url": "local://research-workbench/ifind/stock",
+          "method": "POST",
+          "purpose": "ifind 本机只读 stock",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_fund",
+          "url": "local://research-workbench/ifind/fund",
+          "method": "POST",
+          "purpose": "ifind 本机只读 fund",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_edb",
+          "url": "local://research-workbench/ifind/edb",
+          "method": "POST",
+          "purpose": "ifind 本机只读 edb",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_news",
+          "url": "local://research-workbench/ifind/news",
+          "method": "POST",
+          "purpose": "ifind 本机只读 news",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_bond",
+          "url": "local://research-workbench/ifind/bond",
+          "method": "POST",
+          "purpose": "ifind 本机只读 bond",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_global_stock",
+          "url": "local://research-workbench/ifind/global_stock",
+          "method": "POST",
+          "purpose": "ifind 本机只读 global_stock",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_index",
+          "url": "local://research-workbench/ifind/index",
+          "method": "POST",
+          "purpose": "ifind 本机只读 index",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_future",
+          "url": "local://research-workbench/ifind/future",
+          "method": "POST",
+          "purpose": "ifind 本机只读 future",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_market",
+          "url": "local://research-workbench/ifind/market",
+          "method": "POST",
+          "purpose": "ifind 本机只读 market",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_enterprise",
+          "url": "local://research-workbench/ifind/enterprise",
+          "method": "POST",
+          "purpose": "ifind 本机只读 enterprise",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "ifind_law",
+          "url": "local://research-workbench/ifind/law",
+          "method": "POST",
+          "purpose": "ifind 本机只读 law",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "tradingview_market",
+          "url": "local://research-workbench/tradingview/market",
+          "method": "POST",
+          "purpose": "tradingview 本机只读 market",
+          "params": [
+            "tool",
+            "params"
+          ]
+        },
+        {
+          "id": "backup_cn_macro",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_quote",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_financials",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_stock_kline",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_announcements",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_news",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "backup_reports",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "search_glossary",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "search_research_frameworks",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "info_search_finance_db",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "ifind_stock_query",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_strategy_reference",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_strategy_signal",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "list_strategy_backtests",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_signal_score",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_quant_model",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_gold_options_snapshot",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_ai_bubble_pressure",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "compute_stock_signal_score",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_fund_rank",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_index_valuation",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "search_reports",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_bond_yields",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "get_macro_overview",
+          "url": "http://127.0.0.1:3010/api/capabilities/call",
+          "method": "POST"
+        },
+        {
+          "id": "skill_library",
+          "url": "local://research-workbench/alphadesk-recipes",
+          "method": "GET"
+        },
+        {
+          "id": "research_skills",
+          "url": "http://127.0.0.1:3010/api/capabilities",
+          "method": "GET"
+        },
+        {
+          "id": "featured_cases",
+          "url": "http://127.0.0.1:3010/cases/index.json",
+          "method": "GET"
+        },
+        {
+          "id": "recorded_case",
+          "url": "http://127.0.0.1:3010/cases/{rec}.json",
+          "method": "GET"
+        }
+      ]
+    },
+    {
       "id": "morningstar",
       "name": "Morningstar / Sustainalytics",
       "category": "金融数据",
@@ -229,6 +1135,36 @@
           }
         },
         {
+          "id": "stock-broken-limit-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicZBPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日炸板池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-limit-down-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fund%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日跌停池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-prev-limit-up-pool",
+          "url": "https://push2ex.eastmoney.com/getYesterdayZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=zs%3Adesc&date={date}",
+          "method": "GET",
+          "purpose": "昨日涨停股池今日表现一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
           "id": "stock-holder-count-history",
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_HOLDERNUM_DET&columns=SECURITY_CODE,END_DATE,HOLD_NOTICE_DATE,HOLDER_NUM,HOLDER_NUM_RATIO&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=END_DATE&sortTypes=-1",
           "method": "GET",
@@ -263,6 +1199,16 @@
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,TRADE_DATE,CHANGE_RATE,BILLBOARD_NET_AMT,EXPLANATION,FREE_MARKET_CAP&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=TRADE_DATE&sortTypes=-1",
           "method": "GET",
           "purpose": "单股龙虎榜明细原生分页",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://data.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-daily-billboard",
+          "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,SECUCODE,SECURITY_NAME_ABBR,TRADE_DATE,CLOSE_PRICE,CHANGE_RATE,TURNOVERRATE,FREE_MARKET_CAP,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,BILLBOARD_DEAL_AMT,DEAL_AMOUNT_RATIO,DEAL_NET_RATIO,ACCUM_AMOUNT,EXPLANATION,EXPLAIN,TRADE_MARKET&filter=(TRADE_DATE%3D%27{trade_date}%27)&pageSize={page_size}&pageNumber={page}&sortColumns=BILLBOARD_NET_AMT&sortTypes=-1",
+          "method": "GET",
+          "purpose": "指定交易日全市场龙虎榜明细原生分页",
           "businessDomain": "stock_data",
           "headers": {
             "Referer": "https://data.eastmoney.com/"
@@ -389,6 +1335,18 @@
           "id": "wealth-account",
           "url": "https://wealthaccount.eastmoney.com/api",
           "method": "GET"
+        },
+        {
+          "id": "global-quotes",
+          "url": "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields=f12,f14,f2,f3&secids={secids}",
+          "method": "GET",
+          "businessDomain": "stock_data"
+        },
+        {
+          "id": "global-kline",
+          "url": "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&fields1=f1,f2,f3&fields2=f51,f53&klt=101&fqt=1&beg={beg}&end=20990101",
+          "method": "GET",
+          "businessDomain": "stock_data"
         }
       ],
       "notes": [
@@ -417,6 +1375,13 @@
           "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,,,320,qfq",
           "method": "GET",
           "purpose": "沪深 A 股近端已标明前复权的日线",
+          "businessDomain": "stock_data"
+        },
+        {
+          "id": "overseas-stock-quote-batch",
+          "url": "https://qt.gtimg.cn/q={codes}",
+          "method": "GET",
+          "purpose": "港股/美股批量行情快照（单次最多 50 只同市场标的，GB18030 原生解析）",
           "businessDomain": "stock_data"
         },
         {
@@ -664,6 +1629,12 @@
           "id": "employment-calendar",
           "url": "https://www.bls.gov/schedule/news_release/empsit.htm",
           "method": "GET"
+        },
+        {
+          "id": "rss",
+          "url": "https://www.bls.gov/feed/bls_latest.rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -840,10 +1811,16 @@
           "id": "hot-list",
           "url": "https://api3.cls.cn/v1/hot_list",
           "method": "GET"
+        },
+        {
+          "id": "roll-list",
+          "url": "https://www.cls.cn/v1/roll/get_roll_list",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ],
       "notes": [
-        "hot-list 调用需要原采集代码的参数与 clsSign 签名。"
+        "hot-list 与 roll-list 调用需要原采集代码的参数与 clsSign 签名。"
       ]
     },
     {
@@ -872,6 +1849,12 @@
           "id": "popular",
           "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=most-read&accept=article&limit=20&action=upglide",
           "method": "GET"
+        },
+        {
+          "id": "global-articles",
+          "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -891,6 +1874,12 @@
           "id": "priority-flash",
           "url": "https://1b8d6028d99849668a6d8755c79e650f.z3c.jin10.com/top/flashsByTime?time_type=time&sort=priority",
           "method": "GET"
+        },
+        {
+          "id": "flash-list",
+          "url": "https://flash-api.jin10.com/get_flash_list?channel=-8200&vip=1",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -948,7 +1937,9 @@
           "method": "GET"
         }
       ],
-      "notes": ["按证券代码聚合，含市场报道；历史及逐条关联覆盖未知。"]
+      "notes": [
+        "按证券代码聚合，含市场报道；历史及逐条关联覆盖未知。"
+      ]
     },
     {
       "id": "golddata-intel",
@@ -1024,7 +2015,9 @@
           "businessDomain": "financial_docs"
         }
       ],
-      "notes": ["统一替换旧 /api/research/intel/* 代理路径，经 DataHub providers_intel 执行。"]
+      "notes": [
+        "统一替换旧 /api/research/intel/* 代理路径，经 DataHub providers_intel 执行。"
+      ]
     },
     {
       "id": "official-schedule",
@@ -1082,7 +2075,9 @@
           "businessDomain": "economic_data"
         }
       ],
-      "notes": ["公开日程仅表示发布排期，不代表实际发布正文或历史 PIT 资格。"]
+      "notes": [
+        "公开日程仅表示发布排期，不代表实际发布正文或历史 PIT 资格。"
+      ]
     },
     {
       "id": "csindex",
@@ -1593,6 +2588,360 @@
       ],
       "notes": [
         "仅允许 HTTPS 白名单公开 RSS 源，禁止内网地址与重定向。"
+      ]
+    },
+    {
+      "id": "cnbc",
+      "name": "CNBC 财经新闻",
+      "category": "新闻",
+      "purpose": "海外财经与美股市场公开 RSS 快讯。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "marketwatch",
+      "name": "MarketWatch",
+      "category": "新闻",
+      "purpose": "道琼斯 MarketWatch 国际市场头条公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "wsj",
+      "name": "WSJ 市场",
+      "category": "新闻",
+      "purpose": "华尔街日报市场频道公开 RSS 头条。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，仅抓取公开标题与摘要，不绕过付费墙。"
+      ]
+    },
+    {
+      "id": "ft",
+      "name": "FT 市场",
+      "category": "新闻",
+      "purpose": "英国金融时报市场频道公开 RSS 头条。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.ft.com/markets?format=rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，仅抓取公开标题与摘要，不绕过付费墙。"
+      ]
+    },
+    {
+      "id": "investing",
+      "name": "Investing.com",
+      "category": "新闻",
+      "purpose": "英为财情全球市场新闻公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.investing.com/rss/news.rss",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "bbc",
+      "name": "BBC 商业",
+      "category": "新闻",
+      "purpose": "BBC 国际商业与宏观经济公开 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "公开免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "ecb",
+      "name": "欧洲央行 ECB",
+      "category": "宏观数据/新闻",
+      "purpose": "欧洲央行官方新闻与政策发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.ecb.europa.eu/rss/press.html",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "bea",
+      "name": "美国经济分析局 BEA",
+      "category": "宏观数据/新闻",
+      "purpose": "美国 GDP、PCE 等官方宏观数据发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://apps.bea.gov/rss/rss.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "eia",
+      "name": "美国能源信息署 EIA",
+      "category": "宏观数据/新闻",
+      "purpose": "EIA Today in Energy 能源与原油官方动态 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.eia.gov/rss/todayinenergy.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "boj",
+      "name": "日本央行 BoJ",
+      "category": "宏观数据/新闻",
+      "purpose": "日本央行货币政策与最新公告官方 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA 官方新闻",
+      "category": "新闻",
+      "purpose": "NVIDIA 官方新闻稿与算力产品发布 RSS。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "rss",
+          "url": "https://nvidianews.nvidia.com/releases.xml",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "一手官方免密钥 RSS 媒体源，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "sogou-weixin",
+      "name": "搜狗微信公开检索",
+      "category": "新闻",
+      "purpose": "财经关键词公众号当日文章公开检索，遇反爬验证码自动熔断暂停 2 小时。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "search",
+          "url": "https://weixin.sogou.com/weixin?type=2&ie=utf8&query={query}",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "每轮按关键词检索并设间隔；遇验证码立即停止抓取并熔断 2 小时，不绕过反爬验证。"
+      ]
+    },
+    {
+      "id": "gold-api",
+      "name": "Gold-API 国际现货金价",
+      "category": "黄金数据",
+      "purpose": "黄金大周期研究框架（gold-cycle）使用的公开国际现货黄金（XAU/USD）实时报价接口。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "spot-xau",
+          "url": "https://api.gold-api.com/price/XAU",
+          "method": "GET",
+          "businessDomain": "stock_data"
+        }
+      ],
+      "notes": [
+        "免密钥公开只读报价接口，仅用于专题看板实时参考，失败时自动回退至本地快照。"
+      ]
+    },
+    {
+      "id": "noaa-enso",
+      "name": "NOAA CPC ENSO 气候指数",
+      "category": "宏观数据",
+      "purpose": "厄尔尼诺（elnino）研究框架使用的美国国家海洋和大气管理局官方 ONI 指数序列与 ENSO 诊断月报。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "oni-index",
+          "url": "https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt",
+          "method": "GET",
+          "businessDomain": "economic_data"
+        },
+        {
+          "id": "enso-advisory",
+          "url": "https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml",
+          "method": "GET",
+          "businessDomain": "economic_data"
+        }
+      ],
+      "notes": [
+        "官方免密钥公开气候监测序列，供厄尔尼诺/拉尼娜周期与农产品/能源传导分析引用。"
+      ]
+    },
+    {
+      "id": "sge",
+      "name": "上海黄金交易所公开行情",
+      "category": "黄金数据",
+      "purpose": "黄金研究框架（gold）引用的上海黄金交易所每日现货行情公开页面。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "daily-quotes",
+          "url": "https://www.sge.com.cn/sjzx/mrhqsj",
+          "method": "GET",
+          "businessDomain": "stock_data"
+        }
+      ],
+      "notes": [
+        "境内现货黄金（Au99.99 / Au(T+D)）官方公开行情入口；定量日线主源仍走 DataHub 国金/新浪规范通道。"
+      ]
+    },
+    {
+      "id": "naver-finance",
+      "name": "Naver Finance 韩国股市行情",
+      "category": "金融数据",
+      "purpose": "AInvest AI 产业链雷达（ainvest）对韩国半导体标的（如 SK 海力士、三星电子）的公开行情兜底入口。",
+      "status": "code_integrated_not_live_verified",
+      "endpoints": [
+        {
+          "id": "item-main",
+          "url": "https://finance.naver.com/item/main.naver?code={code}",
+          "method": "GET",
+          "businessDomain": "stock_data"
+        }
+      ],
+      "notes": [
+        "免密钥韩国股市公开页，仅作韩股半导体产业链映射参考与 Yahoo Finance 兜底。"
+      ]
+    },
+    {
+      "id": "gelonghui",
+      "name": "格隆汇",
+      "category": "新闻",
+      "purpose": "A 股与港美股 7x24 实时快讯",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "live-flash",
+          "url": "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 公开只读 JSON 快讯接口，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "gov-cn",
+      "name": "中国政府网",
+      "category": "宏观数据/新闻",
+      "purpose": "国务院最新政策文件与权威要闻公开 JSON 接口",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "latest-policy",
+          "url": "https://www.gov.cn/zhengce/zuixin/ZUIXINZHENGCE.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        },
+        {
+          "id": "news",
+          "url": "https://www.gov.cn/yaowen/liebiao/YAOWENLIEBIAO.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥、无 WAF 公开 JSON 政策接口，纳入实时资讯中心一手政策聚合。"
+      ]
+    },
+    {
+      "id": "hkex",
+      "name": "香港交易所",
+      "category": "宏观数据/新闻",
+      "purpose": "香港交易所官方新闻稿与市场规则更新 RSS",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "news-releases",
+          "url": "https://www.hkex.com.hk/Services/RSS-Feeds/News-Releases?sc_lang=zh-HK",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥港交所官方 RSS，补充港股市场一手官方动态。"
       ]
     }
   ],

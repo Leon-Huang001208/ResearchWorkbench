@@ -1,0 +1,1165 @@
+[
+  {
+    "id": "term-explain",
+    "name": "金融术语解释",
+    "category": "知识与研究",
+    "desc": "中英文术语、定义与来源联查，支持宏观和小众金融术语。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "术语或缩写",
+          "default": "YCC"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "search_glossary",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 5
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "matchTerms": [
+      "什么是",
+      "解释术语",
+      "收益率曲线控制"
+    ],
+    "stripPrefixes": [
+      "请",
+      "解释术语",
+      "解释",
+      "什么是"
+    ],
+    "autoQueryField": "query",
+    "available": true
+  },
+  {
+    "id": "company-snapshot",
+    "name": "公司投研速览",
+    "category": "公司与财务",
+    "desc": "先取真实行情与财务，再总结估值、经营表现和待核实事项。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "证券代码或名称",
+          "default": "300308"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_realtime_quote",
+        "arguments": {
+          "codes": [
+            "$params.code"
+          ]
+        }
+      },
+      {
+        "tool": "get_financial_data",
+        "arguments": {
+          "code": "$params.code",
+          "periods": 4
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "peer-comparison",
+    "name": "同业对比",
+    "category": "公司与财务",
+    "desc": "对同一报告口径的公司进行财务、估值和风险比较。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "公司"
+          },
+          "minItems": 2,
+          "maxItems": 4,
+          "default": [
+            "300308",
+            "301308"
+          ],
+          "description": "对比公司，逗号分隔"
+        }
+      },
+      "required": [
+        "codes"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_realtime_quote",
+        "arguments": {
+          "codes": "$params.codes"
+        }
+      },
+      {
+        "tool": "get_financial_data",
+        "arguments": {
+          "code": "$item",
+          "periods": 4
+        },
+        "forEach": "codes"
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "report-research",
+    "name": "研报专题研究",
+    "category": "知识与研究",
+    "desc": "检索真实研报及相关资讯，整理共识、分歧与原始链接。",
+    "mode": "agent",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "研究主题",
+          "default": "AI"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "search_reports",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 8
+        }
+      },
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 8
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "market-digest",
+    "name": "财经资讯摘要",
+    "category": "资讯",
+    "desc": "从网站资讯源提取当期要点，保留时间、来源与可查链接。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "关键词（可留空）",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 15
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "macro-brief",
+    "name": "宏观数据解读",
+    "category": "债券与宏观",
+    "desc": "读取网站宏观指标，说明数据日期、变化和政策观察点。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "country": {
+          "type": "string",
+          "enum": [
+            "cn",
+            "us",
+            "eu",
+            "de",
+            "uk",
+            "hk"
+          ],
+          "default": "cn",
+          "description": "国家地区"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_macro_overview",
+        "arguments": {
+          "country": "$params.country"
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "bond-curve",
+    "name": "国债曲线解读",
+    "category": "债券与宏观",
+    "desc": "用实际中美国债收益率序列分析期限结构，缺失点保持为空。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_bond_yields",
+        "arguments": {}
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "fund-ranking",
+    "name": "基金排行研究",
+    "category": "基金与组合",
+    "desc": "读取基金区间收益排行，区分历史表现和未来判断。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "all",
+            "gp",
+            "hh",
+            "zq",
+            "zs",
+            "qdii"
+          ],
+          "default": "all",
+          "description": "基金类型"
+        },
+        "period": {
+          "type": "string",
+          "enum": [
+            "1m",
+            "3m",
+            "6m",
+            "1y",
+            "3y"
+          ],
+          "default": "1y",
+          "description": "比较区间"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_fund_rank",
+        "arguments": {
+          "type": "$params.type",
+          "period": "$params.period",
+          "limit": 10
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "portfolio-check",
+    "name": "组合绩效体检",
+    "category": "基金与组合",
+    "desc": "根据你提供的收益率计算收益、波动、回撤和夏普。使用原生计算，不冒充外部库。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": -1,
+            "maximum": 100
+          },
+          "minItems": 2,
+          "maxItems": 10000,
+          "default": [
+            0.01,
+            -0.02,
+            0.005,
+            0.012,
+            -0.003
+          ],
+          "unit": "percent",
+          "description": "每日收益率（%，逗号分隔）"
+        },
+        "periods": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 366,
+          "default": 252,
+          "description": "每年观测期数"
+        }
+      },
+      "required": [
+        "returns"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "analyze_portfolio_returns",
+        "arguments": {
+          "returns": "$params.returns",
+          "periods": "$params.periods"
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "framework-research",
+    "name": "按框架开展研究",
+    "category": "知识与研究",
+    "desc": "先检索已有研究框架，再依照其步骤、指标和常见误区组织研究。",
+    "mode": "agent",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "框架或研究方向",
+          "default": "宏观"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "search_research_frameworks",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 3
+        }
+      }
+    ],
+    "instructions": "引用实际工具来源，区分事实、分析与缺失数据；不补造数据，说明样本日期和口径。",
+    "available": true
+  },
+  {
+    "id": "gold-signal",
+    "name": "黄金信号分研判",
+    "category": "债券与宏观",
+    "desc": "读取 Goldar 黄金信号分、多因子模型与 GLD 期权结构，给出短线与中期信号的解释、冲突和失效条件。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "focus": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "黄金信号"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_gold_signal_score",
+        "arguments": {}
+      },
+      {
+        "tool": "get_gold_quant_model",
+        "arguments": {}
+      },
+      {
+        "tool": "get_gold_options_snapshot",
+        "arguments": {}
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。依次报告0–10信号分、-1到+1多因子分、仓位强度、期权复合分，先解释一致处再解释冲突。",
+    "matchTerms": [
+      "黄金信号分",
+      "黄金评分",
+      "黄金现在",
+      "黄金仓位",
+      "黄金配置"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "看一下",
+      "分析"
+    ],
+    "autoQueryField": "focus",
+    "available": true
+  },
+  {
+    "id": "gold-quant",
+    "name": "黄金量化配置与回测",
+    "category": "债券与宏观",
+    "desc": "把黄金多因子、仓位规则、长期回测和当前黄金 ETF 行情放在同一套证据链里。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "focus": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "黄金量化"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_gold_quant_model",
+        "arguments": {}
+      },
+      {
+        "tool": "get_gold_signal_score",
+        "arguments": {}
+      },
+      {
+        "tool": "get_realtime_quote",
+        "arguments": {
+          "codes": [
+            "518880",
+            "159934"
+          ]
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。说明综合分与仓位强度的换算、规则A/B/C差异、回测区间与基准、最大回撤；明确历史回测不代表未来。",
+    "matchTerms": [
+      "黄金量化",
+      "黄金多因子",
+      "黄金回测",
+      "黄金策略",
+      "黄金仓位模型"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "研究",
+      "分析"
+    ],
+    "autoQueryField": "focus",
+    "available": true
+  },
+  {
+    "id": "gold-options",
+    "name": "黄金期权拥挤度",
+    "category": "债券与宏观",
+    "desc": "检查 GLD 期权 OI、Delta、相对IV、Skew 与 Put/Call Wall，识别拥挤和尾部风险。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "focus": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "黄金期权"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_gold_options_snapshot",
+        "arguments": {}
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。清楚区分存量 OI、价格敏感度和方向推断；没有价格与宏观交叉验证时不得把期权结构直接解释为净买卖。",
+    "matchTerms": [
+      "黄金期权",
+      "GLD期权",
+      "期权拥挤度",
+      "Put Wall",
+      "Call Wall"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析"
+    ],
+    "autoQueryField": "focus",
+    "available": true
+  },
+  {
+    "id": "ai-bubble-pressure",
+    "name": "AI 泡沫压力评估",
+    "category": "AI 投研",
+    "desc": "读取本项目 AI 泡沫压力指数，结合 A 股科技估值代理与公开资讯，分析需求、现金流、融资和外部约束。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "AI 泡沫"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_ai_bubble_pressure",
+        "arguments": {}
+      },
+      {
+        "tool": "get_index_valuation",
+        "arguments": {
+          "code": "399006"
+        }
+      },
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "AI 资本开支 泡沫 产业链",
+          "limit": 12
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。逐项报告需求、现金流、资金来源、外部约束四维；说明指数快照日期和权重，不自行修改历史分位。",
+    "matchTerms": [
+      "AI泡沫",
+      "AI 泡沫",
+      "泡沫分",
+      "泡沫压力",
+      "算力泡沫"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析",
+      "研究"
+    ],
+    "autoQueryField": "query",
+    "available": true
+  },
+  {
+    "id": "stock-signal",
+    "name": "股票信号分诊断",
+    "category": "公司与财务",
+    "desc": "基于真实行情、均线、MACD、RSI、PE与波动计算0–100透明粗筛分，并给出分项依据和反证条件。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 80,
+          "default": "300308",
+          "description": "证券代码或名称"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "compute_stock_signal_score",
+        "arguments": {
+          "code": "$params.code"
+        }
+      },
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "$params.code",
+          "limit": 8
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。列出每个分项得分与最大值；分数低于40/40–60/60–75/75以上分别解释。方向、估值与事件冲突时必须标注“信号冲突”。",
+    "matchTerms": [
+      "信号分",
+      "股票信号",
+      "技术信号",
+      "强弱评分"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析",
+      "诊断"
+    ],
+    "autoQueryField": "code",
+    "available": true
+  },
+  {
+    "id": "financial-red-flags",
+    "name": "财报排雷检查",
+    "category": "公司与财务",
+    "desc": "拉取财务、公告和 iFinD 风险指标，按现金流、应收存货、杠杆与治理信号做红旗检查。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 80,
+          "default": "300308",
+          "description": "证券代码或名称"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_financial_data",
+        "arguments": {
+          "code": "$params.code",
+          "periods": 6
+        }
+      },
+      {
+        "tool": "get_stock_announcements",
+        "arguments": {
+          "code": "$params.code",
+          "days": 90
+        }
+      },
+      {
+        "tool": "ifind_stock_query",
+        "arguments": {
+          "tool": "get_risk_indicators",
+          "query": "$params.code 财务风险 应收账款 存货 商誉 质押 现金流"
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。按严重程度列红旗；缺失项写“未取得”，不得把无公告解释为无风险。 若原 iFinD 指标不可用，只按项目财务或风险数据回答，说明原口径和覆盖差异。",
+    "matchTerms": [
+      "财报排雷",
+      "财务风险",
+      "红旗",
+      "应收存货",
+      "商誉风险"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "检查",
+      "分析"
+    ],
+    "autoQueryField": "code",
+    "available": false
+  },
+  {
+    "id": "macro-cycle",
+    "name": "宏观周期与资产映射",
+    "category": "债券与宏观",
+    "desc": "把增长、通胀、利率和期限结构放进美林时钟式框架，输出周期位置、资产映射和证伪条件。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "country": {
+          "type": "string",
+          "enum": [
+            "cn",
+            "us",
+            "eu",
+            "de",
+            "uk",
+            "hk"
+          ],
+          "default": "cn"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_macro_overview",
+        "arguments": {
+          "country": "$params.country"
+        }
+      },
+      {
+        "tool": "get_bond_yields",
+        "arguments": {}
+      },
+      {
+        "tool": "search_research_frameworks",
+        "arguments": {
+          "query": "美林投资时钟",
+          "limit": 3
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。先判断增长和通胀方向，再映射资产；不要把当期相关当领先关系，列出象限切换的触发与证伪信号。",
+    "matchTerms": [
+      "宏观周期",
+      "美林时钟",
+      "资产配置象限",
+      "通胀周期"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析"
+    ],
+    "autoQueryField": "country",
+    "available": true
+  },
+  {
+    "id": "industry-chain",
+    "name": "产业链瓶颈研究",
+    "category": "AI 投研",
+    "desc": "检索研报、真实资讯和项目内产业链框架，定位卡脖子环节、供需瓶颈与上市公司映射。",
+    "mode": "agent",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "AI 算力光模块",
+          "description": "行业、产品或产业链方向"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "search_reports",
+        "arguments": {
+          "query": "$params.query",
+          "sort": "hot",
+          "limit": 10
+        }
+      },
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 12
+        }
+      },
+      {
+        "tool": "search_research_frameworks",
+        "arguments": {
+          "query": "产业链分析",
+          "limit": 3
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。按上游资源/设备、中游制造、下游需求拆分；每条公司映射必须有实际来源，缺口单独列出。",
+    "matchTerms": [
+      "产业链",
+      "卡脖子",
+      "供需瓶颈",
+      "行业瓶颈"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "研究",
+      "分析"
+    ],
+    "autoQueryField": "query",
+    "available": true
+  },
+  {
+    "id": "bond-duration",
+    "name": "久期与信用研判",
+    "category": "债券与宏观",
+    "desc": "用中美国债曲线和宏观概览判断久期环境、曲线形态与信用观察点。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "focus": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "债券久期"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_bond_yields",
+        "arguments": {}
+      },
+      {
+        "tool": "get_macro_overview",
+        "arguments": {
+          "country": "cn"
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。报告2/5/10/30年期限利差、曲线方向与通胀/增长环境；信用利差缺失时不要推断信用风险改善。",
+    "matchTerms": [
+      "久期",
+      "信用研判",
+      "收益率曲线",
+      "期限利差"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析"
+    ],
+    "autoQueryField": "focus",
+    "available": true
+  },
+  {
+    "id": "catalyst-event",
+    "name": "催化剂事件沙盘",
+    "category": "公司与财务",
+    "desc": "把真实研报和资讯事件整理成时间表、定价程度、情景概率与失效条件。",
+    "mode": "quick",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 300,
+          "default": "AI 算力资本开支",
+          "description": "事件或研究主题"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "search_reports",
+        "arguments": {
+          "query": "$params.query",
+          "sort": "latest",
+          "limit": 10
+        }
+      },
+      {
+        "tool": "get_news_feed",
+        "arguments": {
+          "query": "$params.query",
+          "limit": 12
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。事件日期、一致预期和价格状态分开书写；情景权重必须来自明示假设，不得伪装成市场概率。",
+    "matchTerms": [
+      "催化剂",
+      "事件驱动",
+      "事件沙盘",
+      "预期差"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "研究",
+      "分析"
+    ],
+    "autoQueryField": "query",
+    "available": true
+  },
+  {
+    "id": "company-dupont",
+    "name": "杜邦拆解与估值交叉",
+    "category": "公司与财务",
+    "desc": "用真实财务与实时估值拆解ROE驱动，判断盈利质量、杠杆依赖和估值容错。",
+    "mode": "deep",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 80,
+          "default": "300308",
+          "description": "证券代码或名称"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_financial_data",
+        "arguments": {
+          "code": "$params.code",
+          "periods": 6
+        }
+      },
+      {
+        "tool": "get_realtime_quote",
+        "arguments": {
+          "codes": [
+            "$params.code"
+          ]
+        }
+      },
+      {
+        "tool": "ifind_stock_query",
+        "arguments": {
+          "tool": "get_stock_summary",
+          "query": "$params.code 最新估值 ROE 净利率 资产周转率 权益乘数"
+        }
+      }
+    ],
+    "instructions": "只引用工具实际返回的数据；写明数据日期、口径、分项权重和缺失值。区分事实、模型读数与判断，不把分数直接写成买卖建议。按ROE=净利率×资产周转率×权益乘数展开，分开写事实、推断与估值敏感项。 若原 iFinD 指标不可用，只按项目财务或风险数据回答，说明原口径和覆盖差异。",
+    "matchTerms": [
+      "杜邦",
+      "ROE拆解",
+      "盈利质量",
+      "估值交叉"
+    ],
+    "stripPrefixes": [
+      "请",
+      "帮我",
+      "分析",
+      "研究"
+    ],
+    "autoQueryField": "code",
+    "available": false
+  },
+  {
+    "id": "strategy-quant-overview",
+    "name": "总量策略回测总览",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对各自基准的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "list_strategy_backtests",
+        "arguments": {}
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  },
+  {
+    "id": "strategy-quant-remaining_liquidity",
+    "name": "策略跟踪 · 剩余流动性定大势",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对沪深300的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_strategy_signal",
+        "arguments": {
+          "id": "remaining_liquidity"
+        }
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  },
+  {
+    "id": "strategy-quant-zhongtai_clock",
+    "name": "策略跟踪 · 中泰时钟（四维打分子集）",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对沪深300的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_strategy_signal",
+        "arguments": {
+          "id": "zhongtai_clock"
+        }
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  },
+  {
+    "id": "strategy-quant-all_weather",
+    "name": "策略跟踪 · All Weather / 风险平价（无杠杆三资产）",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对股60债40的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_strategy_signal",
+        "arguments": {
+          "id": "all_weather"
+        }
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  },
+  {
+    "id": "strategy-quant-growth_rate_cycle",
+    "name": "策略跟踪 · 增长率周期（M1 加速度 + 850日线）",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对上证综指的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_strategy_signal",
+        "arguments": {
+          "id": "growth_rate_cycle"
+        }
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  },
+  {
+    "id": "strategy-quant-physical_dividend",
+    "name": "策略跟踪 · 红利股债性价比（E/P − 10Y 代理）",
+    "category": "总量策略",
+    "mode": "agent",
+    "available": true,
+    "desc": "核对策略当前信号、证伪条件和相对中证红利的回测结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "研究问题",
+          "maxLength": 500,
+          "default": "当前信号与证伪条件是否成立？"
+        }
+      },
+      "additionalProperties": false
+    },
+    "steps": [
+      {
+        "tool": "get_strategy_signal",
+        "arguments": {
+          "id": "physical_dividend"
+        }
+      }
+    ],
+    "instructions": "列出取数时点和当前信号，比较基准、样本区间与最大回撤，说明失效条件。明确标为 AlphaDesk 规则化近似，不宣称为原作者模型或实盘业绩。"
+  }
+]

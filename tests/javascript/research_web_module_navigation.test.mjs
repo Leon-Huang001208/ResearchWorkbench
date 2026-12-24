@@ -80,20 +80,34 @@ test('secondary focus wraps without making the persistent primary part of the tr
   pane.ownerDocument.activeElement=first;trapSecondaryFocus({key:'Tab',shiftKey:true,preventDefault(){}},{querySelector:()=>pane});assert.equal(focused,'last');
 });
 
-test('Research Bot is removed from primary rail while secondary intel hides unconfigured external services', async () => {
+test('Research Bot is removed from primary rail while Intel secondary nav exposes 4 canonical seats (incl. 产业图谱) and preserves archived direct routes', async () => {
   const { renderPrimaryRail } = await import('../../app/research_web/ui/shell.mjs');
   const route = parseRoute('#/research-bots');
   assert.doesNotMatch(renderPrimaryRail({ route }), /href="#\/research-bots"/);
+  const expectedIntel = [
+    ['discovery', '实时资讯', '#/intel/discovery'],
+    ['search', '研究洞察', '#/intel/search'],
+    ['chain', '产业图谱', '#/intel/chain'],
+    ['timeline', '财经日历', '#/intel/timeline'],
+  ];
   const intelDefault = secondaryEntries(parseRoute('#/intel/discovery'));
+  assert.deepEqual(intelDefault.map(x => [x.id, x.label, x.href]), expectedIntel);
   assert.equal(intelDefault.some(x => x.id === 'hot'), false);
   assert.equal(intelDefault.some(x => x.id === 'aihot'), false);
   assert.equal(intelDefault.some(x => x.id === 'events'), false);
   const intelEnabled = secondaryEntries(parseRoute('#/intel/discovery'), { hotReady: true, aihotReady: true });
-  assert.equal(intelEnabled.some(x => x.id === 'hot'), true);
-  assert.equal(intelEnabled.some(x => x.id === 'aihot'), true);
+  assert.deepEqual(intelEnabled.map(x => [x.id, x.label, x.href]), expectedIntel);
+
+  // Archived routes remain directly reachable and active in secondary nav when navigated directly.
+  const hotDirect = secondaryEntries(parseRoute('#/intel/hot'));
+  assert.equal(hotDirect.some(x => x.id === 'hot' && x.active), true);
+  const signalsDirect = secondaryEntries(parseRoute('#/intel/signals'));
+  assert.equal(signalsDirect.some(x => x.id === 'signals' && x.active), true);
+  const aihotDirect = secondaryEntries(parseRoute('#/aihot/daily'));
+  assert.equal(aihotDirect.some(x => x.id === 'aihot' && x.active), true);
 });
 
-test('strategy module exposes 4 canonical seats with macro default while preserving legacy archive routes', () => {
+test('strategy module exposes 5 canonical seats with macro default while preserving legacy archive routes', () => {
   const simNav = PRIMARY_NAVIGATION.find(item => item.page === 'simulation');
   assert.equal(simNav?.href, '#/simulation/macro');
   assert.equal(legacyRouteTarget('#/simulation'), '#/simulation/macro');
@@ -106,6 +120,7 @@ test('strategy module exposes 4 canonical seats with macro default while preserv
     ['cockpit', '框架与轮动', '#/simulation/cockpit'],
     ['journal', '持仓与风控', '#/simulation/journal'],
     ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+    ['methods', '方法论', '#/simulation/methods'],
   ];
   for (const [id, label, href] of expected) {
     const route = parseRoute(href);

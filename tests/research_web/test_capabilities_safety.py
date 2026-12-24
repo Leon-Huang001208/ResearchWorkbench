@@ -234,6 +234,65 @@ def test_declared_input_types_whitespace_and_invalid_base64_are_reported(api):
     )
 
 
+def test_custom_workflow_restart_preserves_stale_binding_and_draft(api, monkeypatch):
+    from test_capabilities_admission import discovery
+
+    client, native, service = api
+    discovery(native, service)
+
+    def send(key):
+        sid = client.post("/api/research/sessions", json={}).json()["id"]
+        native.calls.clear()
+        return client.post(
+            f"/api/research/sessions/{sid}/messages",
+            headers={"Idempotency-Key": key},
+            json={"text": "复用工作流", "capability_id": flow, "expected_formats": []},
+        )
+
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    catalog = service.capabilities
+    cid = create(client)["id"]
+    catalog.publish(cid)
+    value = candidate(name="组合复用", slug="reuse-flow")
+    step = {"title": "研究", "instruction": "已发布步骤", "skill_id": cid}
+    value.update(kind="workflow", instructions="", steps=[step])
+    flow = create(client, value)["id"]
+    catalog.publish(flow)
+    step["instruction"] = "待确认步骤"
+    catalog.edit(flow, value)
+    child = candidate()
+    child["instructions"] += "\n第二版"
+    catalog.edit(cid, child)
+    catalog.publish(cid)
+    root = "/api/research/capabilities"
+    for index in range(2):
+        catalog = CapabilityCatalog(service.store.root)
+        monkeypatch.setattr(service, "capabilities", catalog)
+        row = catalog.row(flow)
+        assert row["version"] == 1 and row["has_draft"]
+        assert row["draft"]["steps"][0]["instruction"] == "待确认步骤"
+        assert row["versions"]["1"]["bindings"][0]["version"] == 1
+        listed = {item["id"]: item for item in client.get(f"{root}?kind=workflow").json()["items"]}
+        scope = client.get(f"{root}/{flow}").json()["readiness"]
+        assert listed[flow]["readiness"] == scope
+        assert not scope["admitted"] and scope["missing"] == [{"code": "linked_version_conflict"}]
+        with pytest.raises(CapabilityError) as error:
+            catalog.selection(flow)
+        assert error.value.code == "linked_version_conflict"
+        response = send(f"restart-blocked-{index}")
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "linked_version_conflict"
+        assert not any(method == "session.prompt" for method, _ in native.calls)
+    catalog.publish(flow)
+    assert send("restart-republished").status_code == 202
+    assert sum(method == "session.prompt" for method, _ in native.calls) == 1
+    assert catalog.selection(flow, 2)["bindings"][0]["version"] == 2
+    assert client.get(f"{root}/{flow}").json()["readiness"]["admitted"] is True
+    with pytest.raises(CapabilityError) as error:
+        catalog.selection(flow, 1)
+    assert error.value.code == "version_conflict"
+
+
 def test_workflow_linked_version_must_still_be_current(api):
     client, _, service = api
     cid = create(client)["id"]
@@ -305,3 +364,40 @@ def test_workflow_rechecks_linked_dependencies(api, monkeypatch):
     installed = "1.5"
     catalog.transition(flow, "enable")
     assert catalog.selection(flow) == before
+
+
+def test_workflow_native_projection_tracks_bound_version(api, monkeypatch):
+    client, _, service = api
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    catalog = service.capabilities
+    cid = create(client)["id"]
+    catalog.publish(cid)
+    value = candidate(name="原生组合", slug="native-combo")
+    step = {"title": "研究", "instruction": "调用技能", "skill_id": cid}
+    value.update(kind="workflow", instructions="", steps=[step, step])
+    flow = create(client, value)["id"]
+    catalog.publish(flow)
+    original = catalog.selection(flow)
+    native = catalog.native_root / original["bindings"][0]["native_name"] / "SKILL.md"
+    saved = native.with_suffix(".saved")
+    root = "/api/research/capabilities"
+    native.rename(saved)
+    for state in ("missing", "changed"):
+        if state == "changed":
+            native.write_text("different version", encoding="utf-8")
+        with pytest.raises(CapabilityError) as error:
+            catalog.selection(flow)
+        assert error.value.code == "native_package_unavailable"
+        listed = {row["id"]: row["readiness"] for row in client.get(root).json()["items"]}
+        for key in (cid, flow):
+            scope = client.get(f"{root}/{key}").json()["readiness"]
+            assert scope == listed[key]
+            assert scope["admitted"] is False
+            assert scope["missing"] == [{"code": "native_package_unavailable"}]
+        external = client.get(f"{root}/{cid}?external=true").json()["readiness"]
+        assert external["admitted"] is False
+    saved.replace(native)
+    assert catalog.selection(flow) == original
+    assert client.get(f"{root}/{flow}").json()["readiness"]["admitted"] is True
+    monkeypatch.delitem(catalog.row(cid)["versions"]["1"], "compiled_sha256")
+    assert catalog.data_readiness(flow, {})["missing"] == [{"code": "native_package_unavailable"}]
