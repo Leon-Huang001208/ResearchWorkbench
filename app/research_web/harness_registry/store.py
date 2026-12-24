@@ -1118,6 +1118,7 @@ class HarnessRegistryService:
         *,
         enforce_access: bool = True,
         scope: HarnessScope = "fingpt",
+        include_disabled: bool = True,
     ) -> dict[str, Any]:
         if enforce_access:
             self.require_access()
@@ -1363,7 +1364,9 @@ class HarnessRegistryService:
             self.store.save_registry(reg)
             log.info("harness_registry_saved", harness_id=harness_id, kind=parsed.kind)
 
-        listing = self.list_harnesses(scope=scope, enforce_access=enforce_access)
+        listing = self.list_harnesses(
+            scope=scope, include_disabled=include_disabled, enforce_access=enforce_access
+        )
         saved = self.get_harness(harness_id, enforce_access=enforce_access)
         return {"item": saved, "harness": saved, **listing}
 
@@ -1374,6 +1377,7 @@ class HarnessRegistryService:
         *,
         enforce_access: bool = True,
         scope: HarnessScope = "fingpt",
+        include_disabled: bool = True,
     ) -> dict[str, Any]:
         """Partial update of an existing builtin override or custom harness."""
         if enforce_access:
@@ -1545,7 +1549,9 @@ class HarnessRegistryService:
             self.store.save_registry(reg)
             log.info("harness_registry_updated", harness_id=harness_id)
 
-        listing = self.list_harnesses(scope=scope, enforce_access=enforce_access)
+        listing = self.list_harnesses(
+            scope=scope, include_disabled=include_disabled, enforce_access=enforce_access
+        )
         saved = self.get_harness(harness_id, enforce_access=enforce_access)
         return {"item": saved, "harness": saved, **listing}
 
@@ -1555,6 +1561,7 @@ class HarnessRegistryService:
         *,
         enforce_access: bool = True,
         scope: HarnessScope = "fingpt",
+        include_disabled: bool = True,
     ) -> dict[str, Any]:
         if enforce_access:
             self.require_access()
@@ -1587,7 +1594,9 @@ class HarnessRegistryService:
             self.store.save_registry(reg)
             log.info("harness_registry_deleted", harness_id=harness_id)
 
-        listing = self.list_harnesses(scope=scope, enforce_access=enforce_access)
+        listing = self.list_harnesses(
+            scope=scope, include_disabled=include_disabled, enforce_access=enforce_access
+        )
         return {"deleted": harness_id, **listing}
 
     def probe_harness(

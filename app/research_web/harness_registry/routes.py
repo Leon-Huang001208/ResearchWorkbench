@@ -93,20 +93,66 @@ def create_router(
         return _svc(request).get_harness(harness_id, enforce_access=True)
 
     @router.post("", status_code=201)
-    def save_harness(body: SaveHarnessRequest, request: Request):
-        return _svc(request).save_harness(body, enforce_access=True)
+    def save_harness(
+        body: SaveHarnessRequest,
+        request: Request,
+        scope: Annotated[
+            HarnessScope,
+            Query(description="返回列表筛选范围：fingpt（默认）/ reports / all"),
+        ] = "fingpt",
+        include_disabled: Annotated[
+            bool,
+            Query(description="返回列表是否包含已停用的 Harness"),
+        ] = True,
+    ):
+        return _svc(request).save_harness(
+            body,
+            enforce_access=True,
+            scope=scope,
+            include_disabled=include_disabled,
+        )
 
     @router.put("/{harness_id}")
     def update_harness(
         harness_id: HarnessPathId,
         body: UpdateHarnessRequest,
         request: Request,
+        scope: Annotated[
+            HarnessScope,
+            Query(description="返回列表筛选范围：fingpt（默认）/ reports / all"),
+        ] = "fingpt",
+        include_disabled: Annotated[
+            bool,
+            Query(description="返回列表是否包含已停用的 Harness"),
+        ] = True,
     ):
-        return _svc(request).update_harness(harness_id, body, enforce_access=True)
+        return _svc(request).update_harness(
+            harness_id,
+            body,
+            enforce_access=True,
+            scope=scope,
+            include_disabled=include_disabled,
+        )
 
     @router.delete("/{harness_id}")
-    def delete_harness(harness_id: HarnessPathId, request: Request):
-        return _svc(request).delete_harness(harness_id, enforce_access=True)
+    def delete_harness(
+        harness_id: HarnessPathId,
+        request: Request,
+        scope: Annotated[
+            HarnessScope,
+            Query(description="返回列表筛选范围：fingpt（默认）/ reports / all"),
+        ] = "fingpt",
+        include_disabled: Annotated[
+            bool,
+            Query(description="返回列表是否包含已停用的 Harness"),
+        ] = True,
+    ):
+        return _svc(request).delete_harness(
+            harness_id,
+            enforce_access=True,
+            scope=scope,
+            include_disabled=include_disabled,
+        )
 
     @router.post("/{harness_id}/probe")
     def probe_harness(harness_id: HarnessPathId, request: Request):
