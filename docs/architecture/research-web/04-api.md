@@ -211,6 +211,8 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 
 ## WeKnora 资料 API（2026-11-06）
 
+`KnowledgeTeamItems.list_team_items` 是供 System 调用的异步内部方法。调用方传入 `actor_id`、`team_id` 和 `project_id`，并在构造时注入同步索引查询。每项仅返回 `team_id`、`project_id`、`kind`、`object_id`、`version`、`author_id` 和可为空的 `owner_id`。缺少索引、格式错误或查询失败报 503，身份或项目不符报 403，复查时有效快照变化报 409。未增加 HTTP 路由。
+
 同一入口的 `parse` 接收 `source_id`、`path`、`version`、`sha256` 及可选 `offset`、`limit`，返回原文、章节、位置和下一页偏移。
 
 `POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。查询或撤销登记时须提供明确动作头、`source_id` 和 `batch_id`，分别指定 `mode` 为 `batch` 或 `undo`。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
@@ -218,6 +220,8 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 原 `POST /api/research/sessions/{sid}/messages` 的 Prompt 可携带 `knowledge_scope_id`，该字段要求 `X-Research-User-Action: ?1`，仅用于新会话首轮。知识工具仍只有 query 与 hit_id 两种模型输入；内部 DataKey 回调从持久 grant 选择正式分支，并核对原生桥从执行元数据注入的 `X-Research-Native-Session` 与获准根会话一致。模型自选 scope、伪装 caller 或复用另一请求命中均拒绝；正式失败不重试普通 current。新字段和权限条件没有新增路由、数据库或执行器，详见[单轮合同](../../research-web-weknora.md#host-批准范围的单轮研究)。
 
 当前研究 `POST /freeze` 接受可选 `attributions`。用户主动 `POST /read` 使用 `mode="attribution"` 读取同一会话的标注并按原件摘要去重。可传 `relation_at` 按用户标注的有效区间和可得时间筛选待核关系。`mode="security_candidates"` 仅按用户操作提供当前账号天软 A 股离线目录候选，按截断前数量判断歧义。详见[证据合同](../../research-web-weknora.md#当前证据的提出者与转述路径)。
+
+在 `mode="attribution"` 下可用 `cited_hit_id` 限定所选证据中的原始或转述命中，并可同时传 `relation_at`。结果按冻结标注返回从 0 起的 `claim_index` 和 `citation_role`，转述另带从 1 起的 `relay_position`。省略命中 ID 时沿用原响应。
 
 认证域 `/api/research/knowledge` 提供状态、绑定、库列表、范围、检索、读取及证据冻结／下载；`POST /login` 以 `{email, password}` 登录已有WeKnora账号，再沿既有bind核验身份和保存JWT，原JWT高级绑定保留，不代用户注册。`GET /sync` 读取状态，`POST /sync/config` 以 `knowledge_base_id`／`enabled` 配置固定目录，`POST /sync/scan` 显式扫描。详见[完整接口表](../../research-web-weknora.md#接口与权限)。状态不探测上游；登录／绑定、同步配置／扫描、scope及freeze要求明确用户动作，不接受任意owner、root或上游地址，密码不保存或回显。当前检索／读取分别使用 `{session_id, query}`／`{session_id, hit_id}`，冻结使用 `{session_id, hit_ids}`；旧报告路径保留scope批准。内部 `/api/research/internal/data/knowledge-query` 与 `/knowledge-read` 沿原DataKey、可信会话与来源准入，仅接受会话 query/read 协议，正式 scope 由 Host grant 派生，不开放模型指定范围或写入口。现有四项只读MCP不变，不因新增HTTP扩大OAuth scope。[API Atlas](../../../outputs/research-web-architecture/api-atlas.html)从字面量路由清单生成。
 
@@ -1320,3 +1324,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 `POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
 
 > **2026-12-22（资讯中心多源聚合）：在 `app/research_web/discovery/routes.py` 新增只读端点 `GET /api/research/discovery/news-center`（查询参数 `refresh: bool = False`，零模型调用），统一按 `app/research_web/datahub/external_sources.json` 解析并抓取 25 路 DataHub 已登记外部媒体源，返回去重聚合时间线、24H 半衰期热度 Top 10、5 组 29 类分类计数、规则编排今日要闻、24H 热词、6H 分类热度及逐源在线/错误状态（保留既有 `/feed` 与 `/opinions*` 路由不变）；已登记至 `architecture-map.json` 与 `api-reference.json`。**
+
+## 团队项目交接
+
+团队交接提供内部 `inventory`、`decide` 和 `read_assignment` 方法，不新增 HTTP 路由。决定须携带当前修订号，竞争领取时旧修订返回 409。

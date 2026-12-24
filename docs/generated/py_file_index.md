@@ -3105,6 +3105,36 @@ Functions:
 - `group_reports`
 
 
+## `app/research_web/analytics_comparison.py`
+
+Module docstring:
+> Compare authorized, already selected observations without choosing a preferred source.
+
+Imports:
+- `analytics_history`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `decimal`
+- `typing`
+
+Classes:
+- `SourceKey`
+  - methods: scope, subject, metric, source_kind, source, formula_version
+- `SelectedValue`
+  - methods: key, period, definition, unit, value, evidence, historical_vintage
+- `Comparison`
+- `SeriesChange`
+
+Functions:
+- `_validate`
+- `_differences`
+- `compare_values`
+  - Compare right minus left for one common cutoff and normalized definition supplied upstream.
+- `series_changes`
+  - Report changes between observed periods in caller order, including across gaps.
+
+
 ## `app/research_web/analytics_drawdown.py`
 
 Module docstring:
@@ -3127,6 +3157,35 @@ Classes:
 
 Functions:
 - `_positive`
+
+
+## `app/research_web/analytics_factors.py`
+
+Module docstring:
+> Evaluate one authorized cross-section of preprocessed, versioned factor values.
+
+Imports:
+- `collections.abc`
+- `core.contracts.factors`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `pandas`
+- `statistics`
+- `typing`
+
+Classes:
+- `FactorPair`
+- `FactorReview`
+
+Functions:
+- `_utc`
+- `_reason`
+- `_scaled`
+- `_ranks`
+- `review_factor`
+  - Report raw signed associations. Caller supplies the full universe and aligned targets.
 
 
 ## `app/research_web/analytics_history.py`
@@ -3157,6 +3216,32 @@ Functions:
   - Review a system replay. Inputs must be supplied by the authorized caller.
 
 
+## `app/research_web/analytics_impact.py`
+
+Module docstring:
+> Plan recomputation over explicit, preauthorized metric dependencies without writing results.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `graphlib`
+
+Classes:
+- `CalculationContext`
+  - methods: __post_init__
+- `CalculationKey`
+  - methods: __post_init__
+- `Dependency`
+- `Affected`
+
+Functions:
+- `_valid`
+- `revision_impact`
+  - Return each changed input and affected consumer once, producers before consumers.
+
+
 ## `app/research_web/analytics_lineage.py`
 
 Module docstring:
@@ -3185,6 +3270,32 @@ Functions:
   - Require one preauthorized series, ordered and available at the query instant.
 
 
+## `app/research_web/analytics_navhistory.py`
+
+Module docstring:
+> Resolve authorized historical NAV revisions before freezing a drawdown trace.
+
+Imports:
+- `analytics_drawdown`
+- `analytics_lineage`
+- `analytics_revisions`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `itertools`
+- `json`
+
+Functions:
+- `_instant`
+- `nav_period`
+  - Canonical instant used as the period of a NAV vintage.
+- `_nav_value`
+  - Drop insignificant zeros without rounding to the active Decimal context.
+- `historical_drawdown`
+  - Resolve a complete caller-specified window on the system clock, including prior NAV.
+
+
 ## `app/research_web/analytics_revisions.py`
 
 Module docstring:
@@ -3211,6 +3322,30 @@ Functions:
 - `_valid`
 - `select_vintages`
   - Keep caller period order and gaps. Never silently fall back across definitions.
+
+
+## `app/research_web/analytics_score_replay.py`
+
+Module docstring:
+> Request-local replay of an authorized scoring method and its observations.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `json`
+- `pathlib`
+
+Classes:
+- `ScoreTrace`
+  - methods: replay
+
+Functions:
+- `_canonical`
+- `_implementation`
+- `_digest`
+- `trace_score`
+  - Freeze just the selected method, both periods and the optional weight scenario.
 
 
 ## `app/research_web/analytics_scores.py`
@@ -3265,6 +3400,29 @@ Functions:
 - `_reason`
 - `split_experiment`
   - Assign by signal time. Never move a late training label into a later partition.
+
+
+## `app/research_web/analytics_trials.py`
+
+Module docstring:
+> Reconcile authorized experiment attempts against a frozen family manifest.
+
+Imports:
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `typing`
+
+Classes:
+- `TrialRecord`
+- `TrialAudit`
+  - methods: reused, selected
+
+Functions:
+- `_label`
+- `audit_trials`
+  - Keep failures and off-plan attempts. Counts are lower bounds, never proof of independence.
 
 
 ## `app/research_web/api_parameter_docs.py`
@@ -11982,17 +12140,26 @@ Imports:
 - `current`
 - `datetime`
 - `functools`
+- `models`
 - `os`
+- `pydantic`
 - `research_workbench_entrypoint.resident.admission`
 - `storage`
 - `store`
 - `time`
+- `typing`
 - `uuid`
 - `zoneinfo`
 
 Classes:
 - `KnowledgeService`
   - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, reuse, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+- `TeamEvidenceSource`
+- `TeamEvidence`
+- `TeamEvidenceIndex`
+- `KnowledgeTeamItems`
+  - Read only server-published project references with the current actor's client.
+  - methods: __init__, _snapshot, _visible, list_team_items
 
 Functions:
 - `bounded`
@@ -16471,6 +16638,39 @@ Functions:
 - `impact`
 
 
+## `app/research_web/multiuser/system_inventory.py`
+
+Module docstring:
+> Read immutable server publications without opening tenant files or starting a backend.
+
+Imports:
+- `accounts`
+- `asyncio`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `math`
+- `pathlib`
+- `quota`
+- `sqlite3`
+- `time`
+
+Classes:
+- `Grant`
+  - methods: scope
+- `Sample`
+- `Publication`
+
+Functions:
+- `_identifier`
+- `_size`
+- `_scope`
+- `_project`
+- `inventory_reader`
+  - Bind the gateway's retention model and independent, synchronous server readers.
+
+
 ## `app/research_web/multiuser/system_recovery_routes.py`
 
 Module docstring:
@@ -16520,6 +16720,33 @@ Imports:
 
 Functions:
 - `versions`
+
+
+## `app/research_web/multiuser/team_handoff.py`
+
+Module docstring:
+> Host-only project handoff. A listing or a recorded decision never grants access.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `json`
+- `sqlite3`
+- `store`
+
+Classes:
+- `TeamHandoff`
+  - One trusted actor context per Host. All actors use the same private project journal.
+  - methods: __init__, _db, _project, _target, _index, index, _visible, authorized, _identity, _last, inventory, read_assignment, approval_current, decide
+
+Functions:
+- `_require`
+- `_id`
+- `_call`
+- `_key`
+- `_public`
 
 
 ## `app/research_web/multiuser/watchlist_runs.py`
