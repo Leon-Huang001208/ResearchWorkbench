@@ -1,7 +1,8 @@
 import type { FinGPTWorkspaceProps } from './workspace-types';
+import type { ResearchPanelTabId } from './fingpt-m2-types';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Badge } from './components';
-import { ShellIcon } from './icons';
+import { ProviderIcon, ShellIcon } from './icons';
 
 export type ContextTabId =
   | 'references'
@@ -26,6 +27,7 @@ export interface ContextPanelProps {
   spaceOpen?: boolean;
   showLauncher?: boolean;
   referenceHost?: (node: HTMLDivElement | null) => void;
+  onOpenResearchTab?: (tab: ResearchPanelTabId) => void;
   mobileOpen: boolean;
   badgeLabel: string;
   selectedTab: ContextTabId;
@@ -43,7 +45,7 @@ export const CONTEXT_TABS: ReadonlyArray<readonly [ContextTabId, string]> = [
 ];
 
 export function ContextPanel({
-  spaceOpen, referenceHost, showLauncher,
+  spaceOpen, referenceHost, onOpenResearchTab, showLauncher,
   study, terminalTabs,
   mobileOpen,
   badgeLabel,
@@ -253,22 +255,115 @@ export function ContextPanel({
       {terminal && <div className="fg-top-tools">
         <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
           popoverTarget={summaryId}><ShellIcon name="panelSummary"/></button>
-        <section popover="auto" ref={summary} id={summaryId} className="fg-overview" aria-label="会话概览">
-          <div>
-            <strong>{study?.sessionTitle || terminal.messages.find(m => m.role === 'user')?.text || '新研究'}</strong>
-            <span>研究状态<small>{status}</small></span>
-            <span>模型<small>{study?.sessionModel || terminal.model || '未选择'}</small></span>
-            {terminal.skillName && <span>技能<small>{terminal.skillName}</small></span>}
-          </div>
-          <div>
-            <small>研究空间</small>
-            {tabs.map(([id,label]) => <button key={id} type="button" data-context-tab={id}
-              onClick={() => summary.current?.hidePopover()}>
-              {label}{id === 'references' && <small>{terminal.sources.length}</small>}
-              {id === 'files' && <small>{terminal.files.length}</small>}
-            </button>)}
-          </div>
-        </section>
+        {m2FinGPT ? (() => {
+          const lastMeta = terminal.desk?.turnMeta || terminal.messages.filter(m => m.role === 'assistant').at(-1)?.turnMeta;
+          const pickerActive = study?.harnessPickerData?.active;
+          const activeHarnessId = lastMeta?.harnessId || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessId : '') || '';
+          const activeHarnessName = lastMeta?.harnessName || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessName : '') || (terminal.sessionFamily === 'builtin' ? '过渡内置' : '');
+          const activeModelLabel = lastMeta?.model || (pickerActive?.kind === 'external_harness' ? pickerActive.modelLabel : '') || study?.sessionModel || terminal.model || '未选择';
+          const activeEffort = lastMeta?.reasoningEffort || (pickerActive?.kind === 'external_harness' ? pickerActive.reasoningLabel : '') || '';
+          const activeTransport = lastMeta?.transportUsed ? lastMeta.transportUsed.toUpperCase() : '';
+          const durationLabel = typeof lastMeta?.durationMs === 'number' && Number.isFinite(lastMeta.durationMs)
+            ? (lastMeta.durationMs < 1000 ? `${Math.round(lastMeta.durationMs)}ms` : `${(lastMeta.durationMs / 1000).toFixed(1)}s`)
+            : '';
+          const usage = lastMeta?.tokenUsage;
+          const tokenLabel = usage && (typeof usage.inputTokens === 'number' || typeof usage.outputTokens === 'number')
+            ? `${typeof usage.inputTokens === 'number' ? usage.inputTokens.toLocaleString('en-US') : '--'} / ${typeof usage.outputTokens === 'number' ? usage.outputTokens.toLocaleString('en-US') : '--'}`
+            : usage && typeof usage.totalTokens === 'number'
+              ? usage.totalTokens.toLocaleString('en-US')
+              : '';
+          const statusTone = terminal.runError || terminal.errorReading ? 'danger'
+            : terminal.running ? 'info'
+              : terminal.status === 'completed' ? 'success'
+                : terminal.status === 'cancelled' ? 'warning'
+                  : 'neutral';
+          const inputCount = terminal.inputFiles?.length || 0;
+          const artifactCount = terminal.artifactFiles?.length || 0;
+          const fileTotal = (inputCount + artifactCount) || (terminal.workspaceFiles?.length || 0) || terminal.files.length;
+          const activityTotal = (terminal.plan?.length || 0) + terminal.steps.length;
+          const hasUserNote = Boolean(terminal.userNotes?.content?.trim());
+          const aiNoteTotal = terminal.aiNotes?.length || 0;
+          const noteBadge = hasUserNote && aiNoteTotal > 0 ? `已记 · ${aiNoteTotal}`
+            : hasUserNote ? '已记'
+              : aiNoteTotal > 0 ? String(aiNoteTotal) : '0';
+          const quickTabs: ReadonlyArray<{ id: ResearchPanelTabId; label: string; icon: string; count: string }> = [
+            { id: 'sources', label: '来源', icon: 'globe', count: String(terminal.sources.length) },
+            { id: 'activity', label: '活动', icon: 'activity', count: String(activityTotal) },
+            { id: 'files', label: '文件', icon: 'folder', count: String(fileTotal) },
+            { id: 'notes', label: '笔记', icon: 'pencil', count: noteBadge },
+          ];
+          const jumpToTab = (tabId: ResearchPanelTabId) => {
+            summary.current?.hidePopover?.();
+            onOpenResearchTab?.(tabId);
+            if (!spaceOpen) {
+              summary.current?.parentElement?.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
+            }
+          };
+          return (
+            <section popover="auto" ref={summary} id={summaryId} className="fg-overview fg-overview-m2" aria-label="会话概览">
+              <div className="fg-overview-head">
+                <strong>{study?.sessionTitle || terminal.messages.find(m => m.role === 'user')?.text || '新研究'}</strong>
+                <Badge size="sm" tone={statusTone}>{status}</Badge>
+              </div>
+              <div className="fg-overview-harness">
+                <div className="fg-overview-model-row">
+                  <ProviderIcon id={activeHarnessId || '__builtin__'} size={16} />
+                  <div className="fg-overview-model-copy">
+                    <span className="fg-overview-model-name">
+                      {[activeHarnessName, activeModelLabel].filter(Boolean).join(' · ')}
+                    </span>
+                    {(activeEffort || activeTransport) && (
+                      <small className="fg-overview-model-sub">
+                        {[activeEffort, activeTransport].filter(Boolean).join(' · ')}
+                      </small>
+                    )}
+                  </div>
+                </div>
+                {(durationLabel || tokenLabel) && (
+                  <div className="fg-overview-metrics">
+                    {durationLabel && <span>耗时 <strong className="is-num">{durationLabel}</strong></span>}
+                    {tokenLabel && <span>Token <strong className="is-num">{tokenLabel}</strong></span>}
+                  </div>
+                )}
+              </div>
+              <div className="fg-overview-tabs-block">
+                <small className="fg-overview-section-label">研究空间</small>
+                <div className="fg-overview-grid" role="group" aria-label="快速跳转研究空间">
+                  {quickTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="fg-overview-tab-btn"
+                      data-overview-tab={item.id}
+                      onClick={() => jumpToTab(item.id)}
+                    >
+                      <ShellIcon name={item.icon} />
+                      <span>{item.label}</span>
+                      <small className="is-num">{item.count}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          );
+        })() : (
+          <section popover="auto" ref={summary} id={summaryId} className="fg-overview" aria-label="会话概览">
+            <div>
+              <strong>{study?.sessionTitle || terminal.messages.find(m => m.role === 'user')?.text || '新研究'}</strong>
+              <span>研究状态<small>{status}</small></span>
+              <span>模型<small>{study?.sessionModel || terminal.model || '未选择'}</small></span>
+              {terminal.skillName && <span>技能<small>{terminal.skillName}</small></span>}
+            </div>
+            <div>
+              <small>研究空间</small>
+              {tabs.map(([id,label]) => <button key={id} type="button" data-context-tab={id}
+                onClick={() => summary.current?.hidePopover()}>
+                {label}{id === 'references' && <small>{terminal.sources.length}</small>}
+                {id === 'files' && <small>{terminal.files.length}</small>}
+              </button>)}
+            </div>
+          </section>
+        )}
         <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
           aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}><ShellIcon name="panelRight"/></button>
       </div>}

@@ -357,6 +357,7 @@ function Workbench({
     return () => screen.removeEventListener('change', update);
   }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
+  const [requestedResearchTab, setRequestedResearchTab] = useState<{ tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null>(null);
   const sharedDesk = Boolean(reactFinGPT && fingpt?.terminal?.openReferences);
 
   const researchHistory = sharedDesk;
@@ -367,7 +368,7 @@ function Workbench({
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -533,7 +534,8 @@ function Workbench({
         {effectiveSharedDesk && <ResearchSplitter open={!!effectiveTopbar.contextOpen} />}
         {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
           study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
-          referenceHost={effectiveSharedDesk ? setReferenceHost : undefined} /> : null}
+          referenceHost={effectiveSharedDesk ? setReferenceHost : undefined}
+          onOpenResearchTab={effectiveSharedDesk ? (tab) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1 })) : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button

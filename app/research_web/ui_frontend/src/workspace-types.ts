@@ -286,6 +286,7 @@ export interface FinGPTWorkspaceProps {
   historyDrawer?: [boolean, (open: boolean) => void];
   workNotesOpen?: boolean;
   referenceHost?: HTMLDivElement | null;
+  requestedResearchTab?: { tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;
   upgradeDisabled?: boolean;
