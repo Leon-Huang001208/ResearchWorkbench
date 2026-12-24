@@ -1170,13 +1170,16 @@ export function FinGPTTerminal(p:FormProps) {
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
       const turnMeta=m.turnMeta || m.turn?.turnMeta;
+      const showActions=!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled');
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
-        <TurnMetaBar meta={turnMeta}/>
-        {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
-          busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
-          onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
-          run={run}/>}
+        {(showActions || turnMeta) && <div className="fg-answer-footer">
+          {showActions && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+            busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
+            onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
+            run={run}/>}
+          <TurnMetaBar meta={turnMeta}/>
+        </div>}
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">

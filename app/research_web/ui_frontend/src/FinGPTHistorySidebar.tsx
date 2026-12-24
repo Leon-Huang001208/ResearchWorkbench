@@ -461,18 +461,32 @@ export function FinGPTHistorySidebar({
                           <span>{folder.name}</span>
                           <span className="is-num">{items.length}</span>
                         </button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`管理文件夹 ${folder.name}`}
-                          onClick={() => {
-                            setEditingFolder(folder);
-                            setFolderRenameText(folder.name);
-                            setFolderError('');
-                          }}
-                        >
-                          <ShellIcon name="more" />
-                        </Button>
+                        <div className="fg-folder-actions fg-hover-actions">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="fg-icon-action"
+                            aria-label={`重命名文件夹 ${folder.name}`}
+                            data-tooltip="重命名文件夹"
+                            onClick={() => {
+                              setEditingFolder(folder);
+                              setFolderRenameText(folder.name);
+                              setFolderError('');
+                            }}
+                          >
+                            <ShellIcon name="pencil" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="fg-icon-action"
+                            aria-label={`删除文件夹 ${folder.name}`}
+                            data-tooltip="删除文件夹"
+                            onClick={() => void handleDeleteFolder(folder)}
+                          >
+                            <ShellIcon name="trash" />
+                          </Button>
+                        </div>
                       </div>
                       {!collapsed && items.length > 0 && <div className="fg-folder-children">{items.map(renderStudyRow)}</div>}
                     </div>

@@ -755,11 +755,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush();
     assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
 
-    // Inline structured table preview for Excel/CSV artifact (calls m2.previewFile, renders <table>)
+    // Inline structured table preview via click-row-to-preview button (calls m2.previewFile, renders <table>)
     const artifactRow = filesView.querySelector('[data-workspace-file="artifacts/dcf_model.xlsx"]');
     assert.ok(artifactRow);
-    const inlineBtn = Array.from(artifactRow.querySelectorAll('button')).find((b) => b.textContent === '预览');
-    assert.ok(inlineBtn, 'Inline preview button must render for CSV/XLSX artifacts');
+    const inlineBtn = artifactRow.querySelector('[data-inline-preview="artifacts/dcf_model.xlsx"]');
+    assert.ok(inlineBtn, 'Click-row-to-preview button must render for CSV/XLSX artifacts');
     inlineBtn.click();
     await flush(100);
     assert.ok(artifactRow.querySelector('table.fg-mini-table'), 'Inline preview for CSV/XLSX must render structured HTML table');
@@ -854,6 +854,8 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     const folderRow = historyAside.querySelector('[data-folder-id="fld-1"]');
     assert.ok(folderRow, 'Topic folder row renders');
     assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
+    assert.ok(folderRow.querySelector('button[aria-label="重命名文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed rename icon button');
+    assert.ok(folderRow.querySelector('button[aria-label="删除文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed delete icon button');
     assert.match(historyAside.textContent, /外置/);
     const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
     searchInput._value = '600519';

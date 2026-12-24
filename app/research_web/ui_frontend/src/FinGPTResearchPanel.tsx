@@ -236,8 +236,8 @@ function PanelSourceItem({
   );
 
   return (
-    <li id={`fg-source-${n}`} tabIndex={-1} data-active={focused} data-source-kind={item.sourceKind || undefined}>
-      <span className="fg-source-id" aria-label={`S${n}`}>S{n}</span>
+    <li id={`fg-source-${n}`} className="fg-source-card" tabIndex={-1} data-active={focused} data-source-kind={item.sourceKind || undefined}>
+      <span className="fg-source-id is-num" aria-label={`S${n}`}>{String(n).padStart(2, '0')}</span>
       <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
         <div className="fg-source-head">
           <strong>
@@ -255,6 +255,46 @@ function PanelSourceItem({
             )}
           </strong>
           {kindBadge}
+          <div className="fg-source-actions fg-hover-actions">
+            {item.datasetId && queryRows && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action"
+                pending={loading}
+                aria-label={expanded ? '收起数据' : '查看数据'}
+                data-tooltip={expanded ? '收起数据' : '查看数据'}
+                onClick={() => void inspect()}
+              >
+                <ShellIcon name="table" />
+              </Button>
+            )}
+            {matchedFile && onPreviewFile && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action"
+                aria-label={`预览文档 ${item.title || item.id}`}
+                data-tooltip="预览文档"
+                onClick={() => onPreviewFile(matchedFile)}
+              >
+                <ShellIcon name="eye" />
+              </Button>
+            )}
+            {onExcerpt && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action"
+                pending={excerpting}
+                aria-label={`摘录 ${item.title || item.id} 到笔记`}
+                data-tooltip="摘录到笔记"
+                onClick={() => void handleExcerpt()}
+              >
+                <ShellIcon name="bookmark" />
+              </Button>
+            )}
+          </div>
         </div>
         {detail ? (
           <div className="fg-source-detail-inline">
@@ -266,32 +306,6 @@ function PanelSourceItem({
           <small className="fg-ref-meta">{metaParts.join(' · ')}</small>
         )}
         {item.excerpt && <p className="fg-source-excerpt">{item.excerpt}</p>}
-        <div className="fg-source-actions">
-          {item.datasetId && queryRows && (
-            <Button size="sm" variant="ghost" pending={loading} onClick={() => void inspect()}>
-              <ShellIcon name="table" />
-              {expanded ? '收起数据' : '查看数据'}
-            </Button>
-          )}
-          {matchedFile && onPreviewFile && (
-            <Button size="sm" variant="ghost" onClick={() => onPreviewFile(matchedFile)}>
-              <ShellIcon name="eye" />
-              预览文档
-            </Button>
-          )}
-          {onExcerpt && (
-            <Button
-              size="sm"
-              variant="ghost"
-              pending={excerpting}
-              aria-label={`摘录 ${item.title || item.id} 到笔记`}
-              onClick={() => void handleExcerpt()}
-            >
-              <ShellIcon name="bookmark" />
-              摘录到笔记
-            </Button>
-          )}
-        </div>
         {error && <small role="alert" className="fg-error">{error}</small>}
         {expanded && rows && (
           <div className="fg-source-rows">
@@ -435,7 +449,7 @@ function WorkspaceFileRowItem({
   }
 
   return (
-    <li className="fg-workspace-file-row" data-workspace-file={file.path} data-included={isInput ? String(file.includedInTurn !== false) : undefined}>
+    <li className="fg-workspace-file-row" data-workspace-file={file.path} data-included={isInput ? String(file.includedInTurn !== false) : undefined} data-open={inlineOpen || undefined}>
       <div className="fg-workspace-file-head">
         {isInput && onToggleInclude && (
           <input
@@ -448,23 +462,33 @@ function WorkspaceFileRowItem({
             onChange={(e) => onToggleInclude(file, e.target.checked)}
           />
         )}
-        <ShellIcon name={workspaceFileIcon(file.name, file.mimeType)} />
-        <span className="fg-workspace-file-name" data-tooltip={file.path}>
-          {file.title || file.name}
-        </span>
-        <Badge size="sm" tone="neutral">
-          {(isInput && file.sourceType ? SOURCE_TYPE_LABELS[file.sourceType] : null) || CATEGORY_LABELS[file.category] || file.category}
-        </Badge>
-        {formatFileSize(file.sizeBytes) && <small className="is-num">{formatFileSize(file.sizeBytes)}</small>}
-        <div className="fg-workspace-file-actions">
-          {canInline && (
-            <Button size="sm" variant="ghost" aria-expanded={inlineOpen} pending={loadingInline} onClick={() => void toggleInline()}>
-              {inlineOpen ? '收起' : '预览'}
-            </Button>
-          )}
+        <button
+          type="button"
+          className="fg-file-row-main"
+          data-inline-preview={file.path}
+          aria-expanded={canInline ? inlineOpen : undefined}
+          aria-label={canInline ? (inlineOpen ? `收起 ${file.name}` : `预览 ${file.name}`) : `全屏预览 ${file.name}`}
+          onClick={() => {
+            if (canInline) void toggleInline();
+            else onFullscreenPreview(file);
+          }}
+        >
+          <ShellIcon name={loadingInline ? 'spinner' : workspaceFileIcon(file.name, file.mimeType)} />
+          <span className="fg-file-row-copy">
+            <span className="fg-workspace-file-name" data-tooltip={file.path}>
+              {file.title || file.name}
+            </span>
+            <small className="fg-file-row-meta">
+              <span>{(isInput && file.sourceType ? SOURCE_TYPE_LABELS[file.sourceType] : null) || CATEGORY_LABELS[file.category] || file.category}</span>
+              {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
+            </small>
+          </span>
+        </button>
+        <div className="fg-workspace-file-actions fg-hover-actions">
           <Button
             size="sm"
             variant="ghost"
+            className="fg-icon-action"
             aria-label={`全屏预览 ${file.name}`}
             data-tooltip="全屏预览"
             onClick={() => onFullscreenPreview(file)}
@@ -473,7 +497,7 @@ function WorkspaceFileRowItem({
           </Button>
           {downloadHref && (
             <a
-              className="rwb-button"
+              className="rwb-button fg-icon-action"
               data-variant="ghost"
               data-size="sm"
               href={downloadHref}
@@ -488,6 +512,7 @@ function WorkspaceFileRowItem({
             <Button
               size="sm"
               variant="ghost"
+              className="fg-icon-action"
               disabled={isBusy}
               aria-label={`移除 ${file.name}`}
               data-tooltip="移除材料"
@@ -586,16 +611,19 @@ function AiNoteCard({
           {note.harnessName && <small>{note.harnessName}</small>}
         </button>
         {onExcerpt && (
-          <Button
-            size="sm"
-            variant="ghost"
-            pending={excerpting}
-            aria-label={`摘录 ${note.title} 到笔记`}
-            onClick={() => void handleExcerpt()}
-          >
-            <ShellIcon name="bookmark" />
-            摘录到笔记
-          </Button>
+          <div className="fg-hover-actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action"
+              pending={excerpting}
+              aria-label={`摘录 ${note.title} 到笔记`}
+              data-tooltip="摘录到笔记"
+              onClick={() => void handleExcerpt()}
+            >
+              <ShellIcon name="bookmark" />
+            </Button>
+          </div>
         )}
       </div>
       {open && (
