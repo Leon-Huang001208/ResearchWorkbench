@@ -2,6 +2,8 @@
 
 **Research Workbench（RWB）** 面向专业投研场景，提供**金融研究数据底座（DataHub）**、**多维度投研终端看板**与**标准化研究技能目录**，并通过开放桥接与 **Paperclip** 等外部编排器协同工作。
 
+登录多用户网关后，可在「设置 → [管理中心](docs/research-web-system-impact.md)」查看个人研究跟踪异常。研究员还可通过[情报待办转主张接口](app/research_web/logic/discovery-claims.md)保存判断与来源。日程采集时间见 [DataHub](docs/research-web-datahub.md)，测试中断恢复见[临时产物留存](docs/research-web-storage-retention.md)。
+
 工作台通过 DataHub 获取并记录业务数据。FinGPT 提供内置研究问答，Paperclip 等外部编排器仍可独立使用。Claw 保留既有兼容入口。
 
 ## 核心模块概览
