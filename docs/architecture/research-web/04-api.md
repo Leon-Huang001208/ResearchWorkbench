@@ -1320,3 +1320,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 `POST /api/research/automations/events/{event_id}/{subscriber}/retry` 要求 `X-Research-User-Action: ?1` 和正整数 `attempt`。仅重排匹配次数的失败订阅，202 返回更新后的事件，409 表示状态或次数已变化。请求不执行外发。详见[事件协议](../../research-web-automation-events.md)。
 
 > **2026-12-22（资讯中心多源聚合）：在 `app/research_web/discovery/routes.py` 新增只读端点 `GET /api/research/discovery/news-center`（查询参数 `refresh: bool = False`，零模型调用），统一按 `app/research_web/datahub/external_sources.json` 解析并抓取 25 路 DataHub 已登记外部媒体源，返回去重聚合时间线、24H 半衰期热度 Top 10、5 组 29 类分类计数、规则编排今日要闻、24H 热词、6H 分类热度及逐源在线/错误状态（保留既有 `/feed` 与 `/opinions*` 路由不变）；已登记至 `architecture-map.json` 与 `api-reference.json`。**
+
+## 团队项目交接
+
+团队交接提供内部 `inventory`、`decide` 和 `read_assignment` 方法，不新增 HTTP 路由。决定须携带当前修订号，竞争领取时旧修订返回 409。
