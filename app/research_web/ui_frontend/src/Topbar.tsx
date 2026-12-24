@@ -107,6 +107,7 @@ export interface TopbarProps {
   onToggleResearchHistory?: () => void;
   contextOpen?: boolean;
   settingsActive?: boolean;
+  showManagement?: boolean;
   runtimeStatus: { label: string; tone: 'warning' | 'danger'; title: string } | null;
   searchResults: SearchResultsModel;
 }
@@ -381,6 +382,7 @@ export function Topbar({
   runtimeStatus,
   searchResults,
   settingsActive,
+  showManagement,
 }: TopbarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [navState, setNavState] = useState(() => {
@@ -396,6 +398,7 @@ export function Topbar({
   const [currentHash, setCurrentHash] = useState(() =>
     typeof window !== 'undefined' ? window.location?.hash || '' : '',
   );
+  const managementActive = showManagement && currentHash.split('?')[0] === '#/settings/system';
   const [guideOpen, setGuideOpen] = useState(false);
 
   const pageGuide = useMemo(
@@ -987,12 +990,23 @@ export function Topbar({
           </a>
         ) : null}
         <div className="navigation-footer rwb-topbar-footer">
+          {showManagement && (
+            <a
+              href="#/settings/system"
+              className="rwb-topbar-nav-btn rwb-topbar-settings-btn rail-link"
+              title="管理中心"
+              aria-label="管理中心"
+              aria-current={managementActive ? 'page' : undefined}
+            >
+              <ShellIcon name="activity" />
+            </a>
+          )}
           <a
             href="#/settings/general"
-            className={`rwb-topbar-nav-btn rwb-topbar-settings-btn rail-link rail-settings${settingsActive ? ' is-active active' : ''}`}
+            className={`rwb-topbar-nav-btn rwb-topbar-settings-btn rail-link rail-settings${settingsActive && !managementActive ? ' is-active active' : ''}`}
             title="设置"
             aria-label="设置"
-            aria-current={settingsActive ? 'page' : undefined}
+            aria-current={settingsActive && !managementActive ? 'page' : undefined}
           >
             <ShellIcon name="settings" />
           </a>

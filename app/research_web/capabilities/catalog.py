@@ -28,6 +28,7 @@ from pydantic import ValidationError
 
 from core.observability import get_logger
 
+from .discovery import package_failures
 from .institute import INSTITUTE_GROUPS, resolve_institute_metadata
 from .methods import ReasoningMethodSpec
 from .models import CapabilityError, Metadata, Step, data_preflight, issue
@@ -815,6 +816,10 @@ class CapabilityCatalog:
             active = row["versions"].get(str(row["version"])) if row["version"] else None
             has_legacy_tool = self._contains_legacy_tool(active or row["draft"])
             has_stale_binding = self._workflow_bindings_stale(row)
+            # Only reviewed built-ins may follow a changed binding during startup.
+            if has_stale_binding and (row["source"] != "builtin" or row["id"] not in builtins):
+                log.info("workflow_republish_required", capability_id=row["id"])
+                continue
             if not has_legacy_tool and not has_stale_binding:
                 continue
             original = copy.deepcopy(row)
@@ -1528,7 +1533,7 @@ class CapabilityCatalog:
                 "omitted_sections": [],
             }
         record = row["versions"][str(row["version"])]
-        scopes = [data_preflight(record["metadata"], data_catalog)]
+        members = {cid: record}
         for binding in record["bindings"]:
             child = self.row(binding["id"])
             if child["version"] != binding["version"] or child["status"] != "enabled":
@@ -1538,8 +1543,17 @@ class CapabilityCatalog:
                     "missing": [{"code": "linked_version_conflict"}],
                     "omitted_sections": [],
                 }
-            linked = child["versions"][str(binding["version"])]
-            scopes.append(data_preflight(linked["metadata"], data_catalog))
+            members[binding["id"]] = child["versions"][str(binding["version"])]
+        scopes = []
+        for member in members.values():
+            metadata = member["metadata"]
+            scope = data_preflight(metadata, data_catalog)
+            failures = package_failures(metadata)
+            if failures:
+                log.debug("capability_package_unavailable", capability_id=cid, count=len(failures))
+                scope.update(status="unavailable", admitted=False)
+                scope["missing"].extend(failures)
+            scopes.append(scope)
         blocked = [scope for scope in scopes if not scope["admitted"]]
         status = (
             "unavailable"
@@ -1554,10 +1568,14 @@ class CapabilityCatalog:
                 )
             )
         )
+        missing = [item for scope in scopes for item in scope["missing"]]
+        native_ready = self._native_projection_ready(record)
+        if not native_ready:
+            missing.append({"code": "native_package_unavailable"})
         return {
-            "status": status,
-            "admitted": not blocked,
-            "missing": [item for scope in scopes for item in scope["missing"]],
+            "status": status if native_ready else "unavailable",
+            "admitted": not blocked and native_ready,
+            "missing": missing,
             "omitted_sections": list(
                 dict.fromkeys(section for scope in scopes for section in scope["omitted_sections"])
             ),
@@ -2317,6 +2335,34 @@ class CapabilityCatalog:
         self._activate(cid, target, "disabled" if action == "disable" else "enabled")
         return self.detail(cid)
 
+    def _native_projection_ready(self, record):
+        """Check only the selected release and its distinct, already validated bindings."""
+        members = [record]
+        seen = set()
+        for binding in record["bindings"]:
+            key = (binding["id"], binding["version"])
+            if key not in seen:
+                row = self.row(binding["id"])
+                members.append(row["versions"][str(binding["version"])])
+                seen.add(key)
+        for member in members:
+            expected = member.get("compiled_sha256")
+            if not expected:
+                return False
+            native = self.native_root / member["native_name"] / "SKILL.md"
+            try:
+                if (
+                    native.parent.is_symlink()
+                    or native.is_symlink()
+                    or not native.is_file()
+                    or hashlib.sha256(native.read_bytes()).hexdigest() != expected
+                ):
+                    return False
+            except OSError as exc:
+                log.warning("native_projection_read_failed", error_type=type(exc).__name__)
+                return False
+        return True
+
     def selection(self, cid, version=None):
         self.assert_consistent()
         row = self.row(cid)
@@ -2329,12 +2375,7 @@ class CapabilityCatalog:
         self._require_comparison_receipt(cid, row["version"])
         record = row["versions"][str(row["version"])]
         self._validate_published(row["kind"], record)
-        native = self.native_root / record["native_name"] / "SKILL.md"
-        if (
-            not native.is_file()
-            or native.is_symlink()
-            or hashlib.sha256(native.read_bytes()).hexdigest() != record["compiled_sha256"]
-        ):
+        if not self._native_projection_ready(record):
             raise CapabilityError("原生能力目录未就绪或校验失败", "native_package_unavailable", 503)
         return {
             "id": cid,

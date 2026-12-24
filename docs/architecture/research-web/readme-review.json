@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "技能页新增投资大师面对面和独立对比，交互与费用说明见 Research Web UI 手册。",
-  "reason": "沿用 README 所述技能目录和现有站内会话，安装、启动、顶层导航和服务接口保持不变。"
+  "summary": "技能页新增投资大师面对面与跨组独立对比，交互与费用说明见 Research Web UI 手册；保留主线既有管理中心与模块说明。",
+  "reason": "沿用 README 所述技能目录与现有站内会话，安装、启动、顶层导航和服务接口保持不变，未新增依赖、凭据或外发通道。"
 }

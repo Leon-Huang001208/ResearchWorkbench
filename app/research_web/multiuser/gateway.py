@@ -91,7 +91,11 @@ from .security import (
     ShieldDecision,
     _valid_ip_text,
 )
+from .system_impact_routes import configure as configure_system_impact
+from .system_impact_routes import router as system_impact_router
+from .system_recovery_routes import router as recovery_router
 from .system_routes import router as system_router
+from .system_versions_routes import router as versions_router
 from .watchlist_runs import configure as configure_watchlist_runs
 from .watchlist_runs import router as watchlist_runs_router
 
@@ -709,10 +713,14 @@ def create_gateway(
                     return denied
             return await facade.harness.handle(request)
 
+    configure_system_impact(app, pool, client)
+    app.include_router(system_impact_router)
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
     configure_watchlist_runs(app, accounts, watchlists_store)
     app.include_router(watchlist_runs_router)
+    app.include_router(recovery_router)
+    app.include_router(versions_router)
     data_bridge = LocalDataBridgeBroker()
     bridge_tokens = facade.harness.tokens if facade is not None else None
     app.state.data_bridge = data_bridge
@@ -1065,9 +1073,18 @@ def create_gateway(
                         return error("administrator_required", 403)
                     if news_admin:
                         log.info("multiuser_ai_news_control_admitted", user_id=fresh.id)
-            system_read = request.url.path == "/api/server/system/diagnostics"
+            system_read = request.url.path in {
+                "/api/server/system/diagnostics",
+                "/api/server/system/recovery",
+                "/api/server/system/versions",
+            }
             if system_read and user is not None:
                 await asyncio.to_thread(check_system_session, _session_token(request), user)
+            impact = request.url.path == "/api/server/system/impact" and user is not None
+            if impact:
+                governance = await asyncio.to_thread(accounts.get_user_governance, user.id)
+                if governance.get("must_change_password"):
+                    return error("password_change_required", 403)
             # Preserve the attached owner's original UI/API version pair. Shared
             # news rollout remains independent from this authentication cutover.
             response = (
@@ -1077,6 +1094,18 @@ def create_gateway(
             )
             if system_read and user is not None:
                 await asyncio.to_thread(check_system_session, _session_token(request), user)
+            if impact:
+                fresh = await asyncio.to_thread(accounts.authenticate, _session_token(request))
+                if (
+                    fresh is None
+                    or fresh.id != user.id
+                    or fresh.role != user.role
+                    or not fresh.enabled
+                ):
+                    return error("account_changed", 401)
+                governance = await asyncio.to_thread(accounts.get_user_governance, fresh.id)
+                if governance.get("must_change_password"):
+                    return error("password_change_required", 403)
             if news:
                 # AI responses are bounded complete JSON/XML/image reads, not tenant SSE.
                 fresh = await asyncio.to_thread(accounts.authenticate, _session_token(request))

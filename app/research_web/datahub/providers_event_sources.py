@@ -115,11 +115,12 @@ async def fetch(
         if not source_id:
             raise ProviderError("event_source_invalid")
         url, raw = await fetch_raw(source_id, year=year, page=page, transport=transport)
+        captured_at = datetime.now(UTC)
         result.source_url = url
         result.raw = [raw]
         result.raw_bytes = len(raw)
         result.pages_fetched = 1
-        parsed = parse(source_id, raw, offset=offset)
+        parsed = parse(source_id, raw, offset=offset, page=page)
         events = parsed.get("events", [])
         start_date = args.get("start_date")
         end_date = args.get("end_date")
@@ -133,11 +134,19 @@ async def fetch(
         limit = query.parameters.get("limit", MAX_ROWS)
         if type(limit) is not int or not 1 <= limit <= MAX_ROWS:
             limit = MAX_ROWS
+        parsed_at = datetime.now(UTC)
+        if parsed_at < captured_at:
+            raise ProviderError("schedule_clock_regressed")
         result.rows = events[:limit]
         result.provider_total = len(events)
-        result.pagination_complete = parsed.get("next_offset") is None and len(events) <= limit
+        result.pagination_complete = (
+            parsed.get("next_offset") is None
+            and parsed.get("next_page") is None
+            and not parsed["bounded"]
+            and len(events) <= limit
+        )
         result.status = "snapshot" if result.rows else "empty"
-        observed_at = datetime.now(UTC).isoformat()
+        observed_at = parsed_at.isoformat()
         result.as_of = observed_at
         result.fields = {
             key: {"unit": None, "currency": None} for row in result.rows for key in row
@@ -147,6 +156,11 @@ async def fetch(
             "schema_version": "official-schedule-v1",
             "source_id": source_id,
             "observed_at": observed_at,
+            "captured_at": captured_at.isoformat(),
+            "parsed_at": observed_at,
+            "historical_pit": False,
+            "coverage": parsed["coverage"],
+            "next_page": parsed["next_page"],
             "raw_sha256": hashlib.sha256(raw).hexdigest(),
             "next_offset": parsed.get("next_offset"),
             "quality_accepted": True,
