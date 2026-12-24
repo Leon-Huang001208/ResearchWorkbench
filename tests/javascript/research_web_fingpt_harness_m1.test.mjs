@@ -900,8 +900,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
         : it,
     );
     const mockFetcher = async (url, init = {}) => {
-      requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
-      if (url.includes('/probe')) {
+      const pathOnly = String(url).split('?')[0];
+      requests.push({ url: String(url), path: pathOnly, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (pathOnly.includes('/probe')) {
         return {
           ok: true,
           status: 200,
@@ -911,21 +912,21 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
           }),
         };
       }
-      if ((init.method || 'GET') === 'PUT' && url.includes('/harnesses/')) {
-        const id = url.split('/').pop();
+      if ((init.method || 'GET') === 'PUT' && pathOnly.includes('/harnesses/')) {
+        const id = pathOnly.split('/').pop();
         const body = init.body ? JSON.parse(init.body) : {};
         currentItems = currentItems.map((i) => (i.id === id ? { ...i, ...body } : i));
         const updated = currentItems.find((i) => i.id === id);
         return { ok: true, status: 200, json: async () => ({ item: updated, items: currentItems }) };
       }
-      if ((init.method || 'GET') === 'POST' && url.endsWith('/harnesses')) {
+      if ((init.method || 'GET') === 'POST' && pathOnly.endsWith('/harnesses')) {
         const body = init.body ? JSON.parse(init.body) : {};
         const created = { id: 'custom-new-cli', builtin: false, available: true, status: 'ready', fingpt_supported: true, ...body };
         currentItems = [...currentItems, created];
         return { ok: true, status: 201, json: async () => ({ item: created, items: currentItems }) };
       }
       if ((init.method || 'GET') === 'DELETE') {
-        const id = url.split('/').pop();
+        const id = pathOnly.split('/').pop();
         currentItems = currentItems.filter((i) => i.id !== id);
         return { ok: true, status: 200, json: async () => ({ deleted: id, items: currentItems }) };
       }
@@ -975,7 +976,8 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(moveUpBtn);
     moveUpBtn.click();
     await flush();
-    const reorderReq = requests.findLast((r) => r.url.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
+    const reorderReq = requests.findLast((r) => r.path.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
+    assert.ok(reorderReq && reorderReq.url.includes('scope=all&include_disabled=true'));
     assert.deepEqual(reorderReq.body.model_order, ['o3-pro', 'gpt-5.4']);
 
     // Star / favorite toggle persists favorite_models
@@ -983,7 +985,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(starBtn);
     starBtn.click();
     await flush();
-    const starReq = requests.findLast((r) => r.url.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
+    const starReq = requests.findLast((r) => r.path.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
     assert.equal(starReq.body.favorite_models.includes('o3-pro'), true);
     assert.equal(settingsHost.querySelector('[data-harness-detail]'), detailNodeBefore, 'Settings detail DOM must NOT remount on reorder/star');
     assert.equal(requests.filter((r) => r.method === 'GET').length, getCountBefore, 'Reorder/star must NOT trigger redundant GET refetches');
@@ -1032,7 +1034,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(saveAgyBtn);
     saveAgyBtn.click();
     await flush();
-    const putAgy = requests.find((r) => r.url.endsWith('/harnesses/builtin-agy') && r.method === 'PUT');
+    const putAgy = requests.find((r) => r.path.endsWith('/harnesses/builtin-agy') && r.method === 'PUT');
     assert.ok(putAgy);
     assert.equal(putAgy.body.preferred_transport, 'auto');
     assert.equal(putAgy.body.acp_command, 'agy');
@@ -1054,7 +1056,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(saveDshBtn);
     saveDshBtn.click();
     await flush();
-    const putDsh = requests.find((r) => r.url.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT');
+    const putDsh = requests.find((r) => r.path.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT');
     assert.ok(putDsh);
     assert.equal(putDsh.body.preferred_transport, 'auto');
     assert.equal(Object.hasOwn(putDsh.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
@@ -1066,7 +1068,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(delBtn);
     delBtn.click();
     await flush();
-    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/custom-my-cli') && r.method === 'DELETE'), true);
+    assert.equal(requests.some((r) => r.path.endsWith('/harnesses/custom-my-cli') && r.method === 'DELETE' && r.url.includes('scope=all&include_disabled=true')), true);
     assert.equal(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'), null);
     shell.dispose();
 
@@ -1126,11 +1128,12 @@ test('Settings ExternalHarnessesSettings: default globalThis.fetch + inline call
   globalThis.fetch = async (url, init = {}) => {
     const method = (init.method || 'GET').toUpperCase();
     const u = String(url);
-    if (method === 'GET' && u.includes('/harnesses')) {
+    const pathOnly = u.split('?')[0];
+    if (method === 'GET' && pathOnly.includes('/harnesses')) {
       getCount += 1;
       return { ok: true, status: 200, json: async () => ({ allowed: true, items, preference: { harness_id: 'builtin-codex', model: 'gpt-5.4' } }) };
     }
-    if (method === 'PUT' && u.endsWith('/harnesses/builtin-codex')) {
+    if (method === 'PUT' && pathOnly.endsWith('/harnesses/builtin-codex')) {
       putCount += 1;
       const body = JSON.parse(String(init.body || '{}'));
       const hidden = new Set(body.hidden_models || []);
@@ -1181,6 +1184,65 @@ test('Settings ExternalHarnessesSettings: default globalThis.fetch + inline call
     shell.dispose();
   } finally {
     globalThis.fetch = prevFetch;
+    env.cleanup();
+  }
+});
+
+test('Settings ExternalHarnessesSettings: toggling Hermes Agent OFF preserves all 3 Reports-only providers even when PUT returns scope=fingpt items', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    t.skip('unbuilt checkout');
+    return;
+  }
+  const { mountResearchShell, ExternalHarnessesSettings } = await import(pathToFileURL(shellDistEntry).href);
+  const el = (type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, key: null, props: props || {} });
+  const env = installMinimalDom();
+  let putUrl = '';
+  const allItems = [
+    { id: 'builtin-hermes', name: 'Hermes Agent', kind: 'local_cli', builtin: true, enabled: true, fingpt_supported: true, available: true, status: 'ready', models: [] },
+    { id: 'builtin-workbuddy', name: 'WorkBuddy', kind: 'desktop_app', builtin: true, enabled: true, fingpt_supported: false, available: true, status: 'ready', models: [] },
+    { id: 'builtin-claude-desktop', name: 'Claude Desktop', kind: 'desktop_app', builtin: true, enabled: true, fingpt_supported: false, available: true, status: 'ready', models: [] },
+    { id: 'builtin-ollama', name: 'Ollama', kind: 'openai_compatible', builtin: true, enabled: true, fingpt_supported: false, available: true, status: 'ready', models: [] },
+  ];
+  const mockFetcher = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ allowed: true, items: allItems, preference: { harness_id: 'builtin-hermes' } }) };
+    }
+    if (method === 'PUT') {
+      putUrl = String(url);
+      const body = JSON.parse(String(init.body || '{}'));
+      const updatedHermes = { ...allItems[0], ...body, status: body.enabled === false ? 'disabled' : 'ready' };
+      // Simulate narrower scope='fingpt' response (omitting all 3 Reports-only items)
+      return { ok: true, status: 200, json: async () => ({ allowed: true, item: updatedHermes, items: [updatedHermes] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const host = env.doc.createElement('div');
+    env.doc.body.appendChild(host);
+    const shell = mountResearchShell(host, {
+      children: el(ExternalHarnessesSettings, { api: '/api/research', fetcher: mockFetcher }),
+    });
+    await flush();
+    assert.ok(host.querySelector('[data-harness-row="builtin-workbuddy"]'));
+    assert.ok(host.querySelector('[data-harness-row="builtin-claude-desktop"]'));
+    assert.ok(host.querySelector('[data-harness-row="builtin-ollama"]'));
+
+    // Toggle Hermes Agent OFF
+    const hermesSwitch = host.querySelector('[data-harness-row="builtin-hermes"] [role="switch"]');
+    assert.ok(hermesSwitch);
+    hermesSwitch.click();
+    await flush();
+
+    assert.match(putUrl, /\/harnesses\/builtin-hermes\?scope=all&include_disabled=true$/, 'PUT must request scope=all&include_disabled=true');
+    assert.ok(host.querySelector('[data-harness-row="builtin-hermes"]'), 'Hermes row stays visible');
+    assert.ok(host.querySelector('[data-harness-row="builtin-workbuddy"]'), 'WorkBuddy must NOT disappear on Hermes toggle');
+    assert.ok(host.querySelector('[data-harness-row="builtin-claude-desktop"]'), 'Claude Desktop must NOT disappear on Hermes toggle');
+    assert.ok(host.querySelector('[data-harness-row="builtin-ollama"]'), 'Ollama must NOT disappear on Hermes toggle');
+    assert.ok(host.querySelector('[data-harness-row="builtin-ollama"] [data-provider-icon="ollama"]'));
+    shell.dispose();
+  } finally {
     env.cleanup();
   }
 });
