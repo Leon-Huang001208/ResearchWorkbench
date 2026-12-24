@@ -262,7 +262,7 @@ def test_service_host_binding(pair, tmp_path):
         return (p.host, p.period) if (uid, version, scheduled) == (p.uid, 1, due) else None
 
     service = ResearchService(
-        SimpleNamespace(),
+        SimpleNamespace(supports_embedded_execution=False),
         Store(tmp_path / "host"),
         owned=False,
         local_sync=SimpleNamespace(),
