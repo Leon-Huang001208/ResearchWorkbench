@@ -89,11 +89,17 @@ const TOOL_LABEL: Record<string, string> = {
 
 const CUSTOM_KEY_PREFIX = 'rwb.topics.custom_frameworks.v1.';
 
+function safeBasePath(): string {
+  const raw = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+  return /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(raw) ? raw : '';
+}
+
 function embedSrc(slug: string): string {
+  const base = safeBasePath();
   if (slug === 'gold' || slug === 'dollar') {
-    return `/frameworks-embed/${encodeURIComponent(slug)}/app.html`;
+    return `${base}/frameworks-embed/${encodeURIComponent(slug)}/app.html`;
   }
-  return `/frameworks-embed/${encodeURIComponent(slug)}/`;
+  return `${base}/frameworks-embed/${encodeURIComponent(slug)}/`;
 }
 
 function safeExternalHref(raw?: string): string | null {

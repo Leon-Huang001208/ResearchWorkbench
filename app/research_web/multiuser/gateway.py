@@ -3324,6 +3324,38 @@ def create_gateway(
                     await pool.request_finished(user.id, ticket)
                 return error("runtime_redirect_denied", 502)
 
+            embed_prefix = (
+                _forwarded_prefix(request) if path.startswith("frameworks-embed/") else ""
+            )
+            if (
+                embed_prefix
+                and response.status_code == 200
+                and request.method == "GET"
+                and response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                in {"text/html", "application/javascript", "text/javascript", "text/css"}
+            ):
+                try:
+                    raw_body = await response.aread()
+                except httpx.HTTPError as exc:
+                    log.warning("multiuser_embed_read_failed", error_type=type(exc).__name__)
+                    return error("runtime_unavailable", 503)
+                finally:
+                    await response.aclose()
+                    if ticket is not None:
+                        await pool.request_finished(user.id, ticket)
+                rewritten = raw_body.replace(
+                    b'"/frameworks-embed/', f'"{embed_prefix}/frameworks-embed/'.encode("ascii")
+                ).replace(
+                    b"'/frameworks-embed/", f"'{embed_prefix}/frameworks-embed/".encode("ascii")
+                )
+                resp_headers = {
+                    k: v
+                    for k, v in response.headers.items()
+                    if k.lower() in RESPONSE_HEADERS
+                    and k.lower() not in {"content-length", "content-encoding"}
+                }
+                return Response(content=rewritten, status_code=200, headers=resp_headers)
+
             if (
                 response.status_code < 400
                 and request.method == "POST"
