@@ -7,8 +7,11 @@ import os
 import time
 from datetime import datetime
 from functools import wraps
+from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from pydantic import Field, StringConstraints
 
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import MaintenanceBusy, admission
@@ -19,6 +22,7 @@ from ..store import StoreError
 from .client import WeKnoraClient
 from .configuration import checked_origin
 from .current import CurrentResearch
+from .models import StrictModel
 from .storage import KnowledgeStore, canonical, digest, fail
 
 log = get_logger(__name__)
@@ -653,3 +657,139 @@ class KnowledgeService(CurrentResearch):
                 },
                 files,
             )
+
+
+StableId = Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^\S+$")]
+
+
+class TeamEvidenceSource(StrictModel):
+    kb_id: StableId
+    document_id: StableId
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    chunks_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class TeamEvidence(StrictModel):
+    visibility: Literal["team"]
+    kind: Literal["knowledge_evidence"]
+    team_id: StableId
+    project_id: StableId
+    object_id: StableId
+    version: StableId
+    author_id: StableId
+    owner_id: StableId | None
+    sources: list[TeamEvidenceSource] = Field(min_length=1)
+
+
+class TeamEvidenceIndex(StrictModel):
+    actor_id: StableId
+    team_id: StableId
+    project_id: StableId
+    origin: StableId
+    workspace_id: StableId
+    user_id: StableId
+    items: list[TeamEvidence]
+
+
+class KnowledgeTeamItems:
+    """Read only server-published project references with the current actor's client."""
+
+    def __init__(self, service: KnowledgeService, index=None):
+        self.service = service
+        self.index = index
+
+    def _snapshot(self, request, binding):
+        if self.index is None:
+            fail("knowledge_team_index_unavailable", 503)
+        try:
+            raw = self.index(**request)
+            # Validate a fresh copy, never retain a live reference through network reads.
+            snapshot = TeamEvidenceIndex.model_validate(raw) if isinstance(raw, dict) else None
+        except Exception:  # noqa: BLE001 - redact provider errors.
+            snapshot = None
+        if snapshot is None:
+            fail("knowledge_team_index_unavailable", 503)
+        expected = {**request, **{k: binding[k] for k in ("origin", "user_id", "workspace_id")}}
+        if any(getattr(snapshot, k) != v for k, v in expected.items()):
+            fail("knowledge_team_identity_mismatch", 403)
+        if any(
+            (item.team_id, item.project_id) != (snapshot.team_id, snapshot.project_id)
+            for item in snapshot.items
+        ):
+            fail("knowledge_team_index_mismatch", 403)
+        return snapshot.model_copy(deep=True)
+
+    async def _visible(self, client, item, libraries, *, recheck):
+        for source in item.sources:
+            if source.kb_id not in libraries:
+                return False
+            try:
+                meta = await client.document(source.document_id)
+                if meta["kb_id"] != source.kb_id or meta["id"] != source.document_id:
+                    return False
+                self.service._ready(meta)
+                if recheck:
+                    chunks = await client.chunks(source.document_id)
+                    if chunk_fingerprint(chunks) != source.chunks_sha256:
+                        return False
+                    if digest(await client.original(source.document_id)) != source.sha256:
+                        return False
+                    meta = await client.document(source.document_id)
+                    if meta["kb_id"] != source.kb_id or meta["id"] != source.document_id:
+                        return False
+                    self.service._ready(meta)
+                else:
+                    await self.service._verify_document(client, source.model_dump())
+            except StoreError as exc:
+                if exc.status in (403, 404) or exc.code in {
+                    "knowledge_document_not_ready",
+                    "knowledge_original_changed",
+                    "knowledge_chunks_changed",
+                }:
+                    return False
+                raise
+        return True
+
+    @bounded
+    async def list_team_items(self, *, actor_id, team_id, project_id):
+        request = {"actor_id": actor_id, "team_id": team_id, "project_id": project_id}
+        if not all(isinstance(v, str) and v.strip() for v in request.values()):
+            fail("knowledge_team_identity_mismatch", 403)
+        async with self.service.lock:
+            client, binding = await self.service._authorized()
+            snapshot = self._snapshot(request, binding)
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            candidates = [
+                item
+                for item in snapshot.items
+                if await self._visible(client, item, libraries, recheck=False)
+            ]
+            # A later download can revoke an earlier document in the same list.
+            await self.service._still_authorized(binding)
+            if self._snapshot(request, binding) != snapshot:
+                fail("knowledge_team_index_changed", 409)
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            visible = [
+                item
+                for item in candidates
+                if await self._visible(client, item, libraries, recheck=True)
+            ]
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            await self.service._still_authorized(binding)
+            if self._snapshot(request, binding) != snapshot:
+                fail("knowledge_team_index_changed", 409)
+            return [
+                item.model_dump(
+                    include={
+                        "kind",
+                        "team_id",
+                        "project_id",
+                        "object_id",
+                        "version",
+                        "author_id",
+                        "owner_id",
+                    }
+                )
+                for item in visible
+                if all(source.kb_id in libraries for source in item.sources)
+            ]

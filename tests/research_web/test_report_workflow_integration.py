@@ -7,26 +7,38 @@ import json
 import sys
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from reportlab.pdfgen.canvas import Canvas
 
+from app.research_web import report_workflow_routes as routes
 from app.research_web.credential_backend import (
     CredentialBackendError,
     SystemKeyringBackend,
     default_credential_backend,
 )
 from app.research_web.main import create_app
+from app.research_web.report_workflows import ReportWorkflowService
+from app.research_web.report_workflows import collaboration_acl as acl
+from app.research_web.report_workflows import delivery_plans as plans
 from app.research_web.report_workflows import migration as migration_module
 from app.research_web.report_workflows import runtime as runtime_module
+from app.research_web.report_workflows.external_harness import ExternalHarnessCoordinator
 from app.research_web.report_workflows.models import (
     WorkbookRefreshResult,
     WorkflowError,
 )
+from app.research_web.report_workflows.owner import resolve_primary_owner
+from app.research_web.report_workflows.runtime import ReportWorkflowRuntime
 from app.research_web.service import ResearchService
-from app.research_web.store import Store
+from app.research_web.store import Store, StoreError
 
 
 @pytest.fixture(autouse=True)
@@ -3363,13 +3375,92 @@ def test_phase4b_unified_library_kb_ingest_viewpoint_verification_and_acl_trace(
     assert trace_after["timeline"] == []
 
 
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("none", "registered"),
+        ("approval", "changed"),
+        ("file", "changed"),
+        ("legacy", "reapproval"),
+        ("duplicate", "reapproval"),
+        ("unreadable", "reapproval"),
+        ("ambiguous_history", "reapproval"),
+        ("duplicate_retry", "changed"),
+    ],
+)
+def test_delivery_missing_pins_approval_and_existing_files(monkeypatch, change, expected):
+    from types import SimpleNamespace
+
+    from app.research_web.report_workflows import delivery_plans as plans
+
+    monkeypatch.setattr(plans, "_authorized", lambda *_: True)
+    monkeypatch.setattr(plans, "_verify_file", lambda *_: True)
+    manager = SimpleNamespace(runtime=SimpleNamespace(public_run=lambda row: row))
+    row = {
+        "id": "run",
+        "finalization_status": "finalized",
+        "finalization_binding": {"canonical_sha256": "a" * 64},
+        "artifacts": [{"name": "report.docx", "sha256": "b" * 64}],
+    }
+    target = {
+        "id": "target",
+        "channel": "personal_library",
+        "version_mode": "pinned_version",
+        "formats": ["pdf", "docx"],
+    }
+    ex = {
+        "targets_snapshot": [target],
+        "results": [],
+        "plan_id": None,
+        "plan_require_finalized": True,
+    }
+    if change == "duplicate":
+        row["artifacts"].append({"name": "second.docx", "sha256": "f" * 64})
+    if change == "unreadable":
+        row["artifacts"][0].pop("sha256")
+
+        def unavailable(*args):
+            raise OSError("unavailable")
+
+        monkeypatch.setattr(plans, "_verify_file", unavailable)
+    plans._evaluate(manager, row, "owner", ex, None, set(), 1)
+    first = ex["results"][0]
+    if change in ("duplicate", "unreadable"):
+        row["artifacts"] = [{"name": "report.docx", "sha256": "d" * 64}]
+        monkeypatch.setattr(plans, "_verify_file", lambda *_: True)
+    else:
+        assert first["status"] == "missing"
+    if change == "ambiguous_history":
+        first["manifest"].pop("missing_formats", None)
+        first["manifest"]["files"] = []
+    if change == "duplicate_retry":
+        row["artifacts"].append({"name": "second.docx", "sha256": "f" * 64})
+    if change == "approval":
+        row["finalization_binding"]["canonical_sha256"] = "c" * 64
+    if change == "file":
+        row["artifacts"][0]["sha256"] = "d" * 64
+    if change == "legacy":
+        ex["results"][0]["manifest"] = None
+    row["artifacts"].append({"name": "report.pdf", "sha256": "e" * 64})
+    plans._evaluate(manager, row, "owner", ex, None, set(), 2)
+    result = ex["results"][0]
+    assert result["status"] == expected
+    if change in ("duplicate", "unreadable"):
+        assert first["status"] == "reapproval"
+        assert result["attempt_count"] == 1
+    if change == "none":
+        assert len(result["manifest"]["files"]) == 2
+        assert result["attempts"][0]["manifest"]["files"] == [row["artifacts"][0]]
+
+
 def test_phase4c_reusable_delivery_plans_acl_check_and_selective_retry(api) -> None:
     """Phase 4C: reusable multi-target delivery plan, finalization & 4A ACL enforcement, and selective retry."""
     from io import BytesIO
 
     from docx import Document
 
-    client, _, _ = api
+    client, service, _ = api
+    service.report_owner_authorizer = lambda: {"id": "lead_huang", "role": "admin", "enabled": True}
     wf_id = "huaan-etf-weekly-p4c"
     created = client.post(
         "/api/research/report-workflows/quick-create",
@@ -3460,17 +3551,16 @@ def test_phase4c_reusable_delivery_plans_acl_check_and_selective_retry(api) -> N
     assert draft_exec.status_code == 201
     draft_by_id = {r["target_id"]: r for r in draft_exec.json()["execution"]["results"]}
     assert draft_by_id["tgt_client_pdf"]["status"] == "blocked_not_finalized"
-    assert draft_by_id["tgt_personal_full"]["status"] == "delivered"
+    assert draft_by_id["tgt_personal_full"]["status"] == "missing"
+    assert "XLSX" in draft_by_id["tgt_personal_full"]["message"]
 
     acl_exec = client.post(
         f"/api/research/report-runs/{run_id}/deliveries/execute",
         json={"plan_id": plan_id, "principal_id": "unshared_guest"},
     )
-    assert acl_exec.status_code == 201
-    acl_by_id = {r["target_id"]: r for r in acl_exec.json()["execution"]["results"]}
-    assert acl_by_id["tgt_exec_summary"]["status"] == "blocked_acl"
+    assert acl_exec.status_code == 403
 
-    # 4. Finalize run -> execute with simulated email failure on tgt_client_pdf -> partial delivery
+    # Only the actual Word file is eligible for registration.
     revs = {n: v[-1]["sha"] for n, v in up.json()["editor"]["versions"].items()}
     sub = client.post(f"/api/research/report-runs/{run_id}/editor/submit", json=revs)
     assert sub.status_code == 200
@@ -3484,44 +3574,282 @@ def test_phase4c_reusable_delivery_plans_acl_check_and_selective_retry(api) -> N
     )
     assert app.status_code == 200
 
-    partial_exec = client.post(
-        f"/api/research/report-runs/{run_id}/deliveries/execute",
+    url = f"/api/research/report-runs/{run_id}/deliveries"
+    results = client.post(url + "/execute", json={"plan_id": plan_id}).json()["execution"][
+        "results"
+    ]
+    assert [r["status"] for r in results] == ["missing"] * 3
+    assert "PDF" in results[-1]["message"]
+    assert all(not r["delivered_files"] for r in results)
+    target = {
+        "id": "internal",
+        "label": "正文",
+        "recipient": "lead_huang",
+        "channel": "personal_library",
+        "content_profile": "report_only",
+        "formats": ["docx"],
+    }
+    second = {**target, "id": "second", "label": "备阅"}
+    assert client.post(url + "/execute", json={"targets": [target, target]}).status_code == 422
+    assert (
+        client.post(
+            url + "/execute", json={"targets": [{**target, "formats": ["exe"]}]}
+        ).status_code
+        == 422
+    )
+    ex = client.post(
+        url + "/execute", json={"targets": [target, second], "fail_target_ids": ["second"]}
+    ).json()["execution"]
+    assert [r["status"] for r in ex["results"]] == ["registered", "failed"]
+    assert ex["results"][0]["manifest"]["files"][0]["sha256"] == next(iter(revs.values()))
+    assert ex["counts"]["delivered"] == 0
+    retry = url + "/" + ex["id"] + "/retry-failed"
+    rb = client.post(retry, json={}).json()
+    assert rb["retried_target_ids"] == ["second"]
+    assert [len(r["attempts"]) for r in rb["execution"]["results"]] == [1, 2]
+    assert client.post(retry, json={}).json()["retried_target_ids"] == []
+    grouped = client.post(
+        url + "/execute",
         json={
-            "plan_id": plan_id,
-            "principal_id": "lead_huang",
-            "fail_target_ids": ["tgt_client_pdf"],
+            "targets": [
+                {**target, "group_id": "g"},
+                {**second, "group_id": "g", "formats": ["pdf"]},
+            ]
         },
+    ).json()["execution"]
+    assert [r["status"] for r in grouped["results"]] == ["paused", "missing"]
+    assert (
+        client.post(url + "/execute", json={"targets": [{**target, "expires_at": 1}]}).json()[
+            "execution"
+        ]["results"][0]["status"]
+        == "expired"
     )
-    assert partial_exec.status_code == 201
-    pex = partial_exec.json()["execution"]
-    delivery_id = pex["id"]
-    assert pex["status"] == "partial"
-    assert pex["counts"] == {"total": 3, "delivered": 2, "failed": 1, "blocked": 0}
-    review_partial = client.get(f"/api/research/report-runs/{run_id}/review-pack").json()
-    assert review_partial["six_states"]["delivery"] == "partial"
-
-    # 5. Selective retry: ONLY tgt_client_pdf retried (attempt 2); succeeded targets untouched (attempt 1)
-    retry_resp = client.post(
-        f"/api/research/report-runs/{run_id}/deliveries/{delivery_id}/retry-failed",
-        json={"principal_id": "lead_huang"},
+    assert client.get(url).json()["latest_finalized_run_id"] == run_id
+    plans = f"/api/research/report-workflows/{wf_id}/delivery-plans"
+    definition = {"name": "收件范围测试", "targets": [target]}
+    saved = client.post(plans, json=definition).json()["plan"]["id"]
+    failed = client.post(
+        url + "/execute", json={"plan_id": saved, "fail_target_ids": ["internal"]}
+    ).json()["execution"]
+    assert failed["results"][0]["status"] == "failed"
+    assert (
+        client.post(
+            plans,
+            json={**definition, "plan_id": saved, "targets": [{**target, "recipient": "new"}]},
+        ).status_code
+        == 201
     )
-    assert retry_resp.status_code == 200, retry_resp.text
-    rb = retry_resp.json()
-    assert rb["retried_target_ids"] == ["tgt_client_pdf"]
-    assert set(rb["skipped_delivered_ids"]) == {"tgt_personal_full", "tgt_exec_summary"}
-    assert rb["execution"]["status"] == "complete"
-    by_id = {r["target_id"]: r for r in rb["execution"]["results"]}
-    assert by_id["tgt_personal_full"]["attempt_count"] == 1
-    assert by_id["tgt_exec_summary"]["attempt_count"] == 1
-    assert by_id["tgt_client_pdf"]["attempt_count"] == 2
-    assert by_id["tgt_client_pdf"]["status"] == "delivered"
+    recheck = client.post(url + "/" + failed["id"] + "/retry-failed", json={}).json()["execution"]
+    assert recheck["results"][0]["status"] == "reapproval"
+    assert recheck["results"][0]["recipient"] == "lead_huang"
+    assert (
+        client.post(
+            url + "/execute",
+            json={"targets": [{**target, "channel": "email", "version_mode": "latest_finalized"}]},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(url + "/execute", json={"targets": [{**target, "channel": "email"}]}).json()[
+            "execution"
+        ]["results"][0]["status"]
+        == "reapproval"
+    )
+    assert client.get(url).status_code == 200
+    service.report_owner_authorizer = lambda: {
+        "id": "unshared_guest",
+        "role": "admin",
+        "enabled": True,
+    }
+    assert client.get(url).status_code == 403
+    assert (
+        client.post(retry, json={"is_admin": True, "principal_id": "lead_huang"}).status_code == 403
+    )
+    service.report_owner_authorizer = lambda: {"id": "lead_huang", "role": "admin", "enabled": True}
+    manager = service.report_workflows
+    from app.research_web.report_workflows import delivery_plans
 
-    # 3C 6-state machine now shows delivery=delivered & 4A preserves immutable delivery audit records
-    review_done = client.get(f"/api/research/report-runs/{run_id}/review-pack").json()
-    assert review_done["six_states"]["delivery"] == "delivered"
-    collab = client.get(f"/api/research/report-runs/{run_id}/collaboration").json()
-    assert len(collab["delivery_audit_records"]) >= 3
+    store = delivery_plans._load_store(manager)
+    legacy = {
+        **ex,
+        "id": "legacy",
+        "results": [{**r, "status": "delivered"} for r in ex["results"]],
+    }
+    legacy.pop("principal")
+    for result in legacy["results"]:
+        result.pop("attempts")
+        result.pop("manifest")
+    store["executions"]["legacy"] = legacy
+    delivery_plans._save_store(manager, store)
+    old = next(e for e in client.get(url).json()["executions"] if e["id"] == "legacy")
+    assert old["counts"]["registered"] == 2 and old["counts"]["delivered"] == 0
+    assert client.post(url + "/legacy/retry-failed", json={}).status_code == 409
+    path, _ = manager.harness.artifact_file(run_id, next(iter(revs)))
+    path.write_bytes(b"replacement")
+    history = client.get(url).json()["executions"]
+    previous = next(e for e in history if e["id"] == ex["id"])
+    assert previous["results"][0]["status"] == "changed"
+    assert previous["results"][0]["manifest"] == ex["results"][0]["manifest"]
 
     # Delete plan works cleanly
     del_resp = client.delete(f"/api/research/report-workflows/{wf_id}/delivery-plans/{plan_id}")
     assert del_resp.status_code == 200
+
+
+@pytest.fixture
+def submitted(tmp_path):
+    service = NS(store=Store(tmp_path))
+    catalog = ReportWorkflowService(tmp_path)
+    runtime = ReportWorkflowRuntime(service, catalog, None)
+    manager = NS(
+        catalog=catalog,
+        service=service,
+        runtime=runtime,
+        harness=ExternalHarnessCoordinator(service, catalog, runtime),
+    )
+    service.report_workflows = manager
+    request = NS(app=NS(state=NS(research=service)))
+    principal = "bd0c7ff9-1017-4bd5-87dd-077415b66c75"
+    service.report_owner_authorizer = lambda: {"id": principal, "role": "admin", "enabled": True}
+    manager.require_weekly_owner = lambda: resolve_primary_owner(service)
+    cat = manager.catalog
+    rid = "f" * 32
+    name = "approved.pdf"
+    out = cat.root / "runs" / rid / "outputs"
+    out.mkdir(parents=True)
+    doc = Canvas(str(out / name))
+    doc.drawString(80, 700, "Synthetic R27")
+    doc.save()
+    body = (out / name).read_bytes()
+    with cat._exclusive():
+        cat.data["workflows"]["weekly"] = {"id": "weekly"}
+        cat.data["runs"][rid] = {
+            "id": rid,
+            "workflow_id": "weekly",
+            "execution_mode": "external_harness",
+            "status": "awaiting_review",
+            "artifacts": [{"name": name, "valid": True}],
+        }
+        cat._save()
+    run = manager.harness.review_run(rid, decision="approve")["run"]
+    assert manager.harness.verify_external_finalization(run)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.research = service
+
+    @app.exception_handler(StoreError)
+    async def denied(request, exc):
+        return JSONResponse({"code": exc.code}, status_code=exc.status)
+
+    client = TestClient(app)
+    url = "/api/research/report-runs/" + rid + "/deliveries"
+
+    def post(payload, key, action="execute", status=None):
+        res = client.post(
+            url + "/" + action, json=payload, headers={"Idempotency-Key": key} if key else {}
+        )
+        assert res.status_code == (status or (201 if action == "execute" else 200)), (
+            res.status_code,
+            res.text[:300],
+        )
+        return res.json()
+
+    local = {"id": "L", "recipient": "owner", "label": "local", "formats": ["pdf"]}
+    # A default personal policy does not grant its owner rights to an administrator.
+    post({"targets": [local], "is_admin": True}, "unbound", status=403)
+    acl.save_workflow_access_policy("weekly", acl.AccessPolicyUpdate(owner_id=principal), request)
+    return NS(
+        post=post, client=client, url=url, local=local, request=request, file=out / name, body=body
+    )
+
+
+def test_concurrent_registration_and_retry(submitted):
+    s = submitted
+    payload = {"targets": [s.local, dict(s.local, id="F")], "fail_target_ids": ["F"]}
+    with ThreadPoolExecutor(2) as pool:
+        pair = list(pool.map(lambda _: s.post(payload, "same"), range(2)))
+    ex = pair[0]["execution"]
+    assert pair[1]["execution"] == ex
+    assert len(s.client.get(s.url).json()["executions"]) == 1
+    retry = ex["id"] + "/retry-failed"
+    with ThreadPoolExecutor(2) as pool:
+        attempts = list(
+            pool.map(lambda _: s.post({"fail_target_ids": ["F"]}, "attempt", retry), range(2))
+        )
+    assert sorted(len(r["retried_target_ids"]) for r in attempts) == [0, 1]
+    assert all(r["execution"]["retry_count"] == 1 for r in attempts)
+    s.post({}, "attempt", retry, 409)
+    ok = s.post({}, "recover", retry)
+    assert ok["retried_target_ids"] == ["F"]
+    assert [r["attempt_count"] for r in ok["execution"]["results"]] == [1, 3]
+    assert s.post({}, "recover", retry)["retried_target_ids"] == []
+    noop = s.post({}, "noop", retry)
+    assert noop["execution"]["retry_count"] == 2 and not noop["retried_target_ids"]
+    assert s.post({}, "noop", retry)["replayed"]
+    s.post(dict(payload, note="changed"), "same", status=409)
+    assert s.post(payload, "new")["execution"]["id"] != ex["id"]
+    assert s.post(payload, None)["execution"]["id"] != s.post(payload, None)["execution"]["id"]
+    assert s.post(payload, "same")["replayed"]
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_saved_plan_after_recovery(submitted, delete):
+    s = submitted
+    path = "/api/research/report-workflows/weekly/delivery-plans"
+    plan = {"plan_id": "dplan_a", "name": "synthetic", "targets": [s.local]}
+    assert s.client.post(path, json=plan).status_code == 201
+    payload = {"plan_id": "dplan_a", "fail_target_ids": ["L"]}
+    ex = s.post(payload, "plan")["execution"]
+    retry = ex["id"] + "/retry-failed"
+    assert s.post({}, "restore", retry)["retried_target_ids"] == ["L"]
+    assert s.post({}, "restore", retry)["replayed"]
+    if delete:
+        assert s.client.delete(path + "/dplan_a").is_success
+        s.post(payload, "fresh", status=404)
+    else:
+        plan["targets"][0]["recipient"] = "second"
+        assert s.client.post(path, json=plan).status_code == 201
+    s.post(payload, "plan", status=409)
+    s.post({}, "restore", retry, 409)
+    history = s.client.get(s.url).json()["executions"]
+    assert len(history) == 1 and history[0]["retry_count"] == 1
+    assert history[0]["results"][0]["attempt_count"] == 2
+
+
+def test_recheck_source_and_owner(submitted):
+    s = submitted
+    payload = {"targets": [s.local], "fail_target_ids": ["L"]}
+    ex = s.post(payload, "same")["execution"]
+    retry = ex["id"] + "/retry-failed"
+    s.post({}, "restore", retry)
+    s.file.write_bytes(s.body + b"changed")
+    s.post(payload, "same", status=409)
+    s.post({}, "restore", retry, 409)
+    s.file.write_bytes(s.body)
+    acl.save_workflow_access_policy("weekly", acl.AccessPolicyUpdate(owner_id="other"), s.request)
+    s.post(payload, "same", status=403)
+    s.post({}, "restore", retry, 403)
+    s.post(dict(payload, principal_id="other", is_admin=True), "forged", status=403)
+
+
+def test_invalid_submission_key(submitted):
+    s = submitted
+    for values in [[" "], ["x" * 129], ["a", "b"]]:
+        response = s.client.post(
+            s.url + "/execute",
+            json={"targets": [s.local]},
+            headers=[("Idempotency-Key", v) for v in values],
+        )
+        assert response.status_code == 422
+    assert not s.client.get(s.url).json()["executions"]
+
+
+def test_corrupt_index_preserved(submitted):
+    s = submitted
+    payload = {"targets": [s.local]}
+    s.post(payload, "index")
+    path = plans._store_path(s.request.app.state.research.report_workflows)
+    damaged = b'{"plans":{},"executions":{},"submissions":[]}'
+    path.write_bytes(damaged)
+    s.post(payload, "index", status=503)
+    assert path.read_bytes() == damaged

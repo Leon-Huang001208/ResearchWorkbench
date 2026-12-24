@@ -26,6 +26,27 @@ def test_mcp_skill_tools_registered_under_configured_scope():
 
 
 @pytest.mark.asyncio
+async def test_skill_guide_version_contract():
+    from mcp.server import MCPServer
+
+    from app.research_web.mcp_facade.harness import HARNESS_TOOL_DEFINITIONS
+    from app.research_web.mcp_facade.tools import register_tools
+
+    server = MCPServer("skills")
+    register_tools(server, None, None, datahub=object())
+    sdk = {tool.name: tool for tool in await server.list_tools()}
+    personal = {tool["name"]: tool for tool in HARNESS_TOOL_DEFINITIONS}
+    assert "expected_version" in TOOL_ARGUMENTS["get_skill_guide"]
+    for name in ("list_skills", "get_skill_guide"):
+        assert sdk[name].description == personal[name]["description"]
+    for key in ("chain", "task", "tool", "package", "data", "dataset", "readiness"):
+        assert key + ":" in sdk["list_skills"].description
+    for schema in (sdk["get_skill_guide"].input_schema, personal["get_skill_guide"]["inputSchema"]):
+        assert "expected_version" in schema["properties"]
+        assert schema["required"] == ["skill_id"]
+
+
+@pytest.mark.asyncio
 async def test_mcp_list_skills_and_get_skill_guide_filter_enabled_public_only():
     fake_capabilities = {
         "items": [
@@ -332,6 +353,37 @@ async def test_published_catalog_external_discovery(tmp_path, monkeypatch):
             "tool_missing",
             "dependency_missing",
         }
+
+        async def read_version(version):
+            reply = await harness._dispatch_one(
+                account,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "get_skill_guide",
+                        "arguments": {
+                            "skill_id": cid,
+                            "expected_version": version,
+                            "include_references": True,
+                        },
+                    },
+                },
+            )
+            return reply["result"]
+
+        stale = await read_version(skill["version"] - 1)
+        assert stale["isError"] and "structuredContent" not in stale
+        assert json.loads(stale["content"][0]["text"])["error"]["code"] == "skill_version_conflict"
+        assert text not in str(stale)
+        assert active["instructions"] not in str(stale)
+        with pytest.raises(ReadError, match="access_denied"):
+            await backend.get_skill_guide(_make_record(configured=False), cid, expected_version=1)
+        current = await read_version(skill["version"])
+        assert current["structuredContent"]["reference_contents"]["references/check.md"] == text
+        for bad in (True, 0, -1, "2", 2.0):
+            assert (await read_version(bad))["isError"]
         guide = await backend.get_skill_guide(account, cid)
         assert guide["instructions"] == active["instructions"]
         assert guide["references"] == ["references/check.md"] and "reference_contents" not in guide
@@ -349,6 +401,8 @@ async def test_published_catalog_external_discovery(tmp_path, monkeypatch):
         assert (await backend.list_skills(account, query=cid))["total"] == 0
         with pytest.raises(ReadError, match="skill_not_found"):
             await backend.get_skill_guide(account, cid, include_references=True)
+        hidden = await read_version(1)
+        assert json.loads(hidden["content"][0]["text"])["error"]["code"] == "skill_not_found"
         binding["version"] = 2
         plugins.data["pending"] = {"action": "disable", "digest": digest}
         assert not plugins.discovery_authorized(cid, 2)

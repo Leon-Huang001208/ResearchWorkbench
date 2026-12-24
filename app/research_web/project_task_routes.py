@@ -39,14 +39,15 @@ def _web(row):
 async def history(request: Request, session_id: Identifier):
     service = request.app.state.research
     async with service.lock:
-        session = ProjectTasks(service).session(session_id)
+        tasks = ProjectTasks(service)
+        session = tasks.session(session_id)
         return {
             "project_id": session.get("project_id", "default"),
             "mode": session["mode"],
             "items": [
                 _web(row)
-                for row in ProjectTasks(service).rows.values()
-                if row["session_id"] == session_id
+                for row in tasks.rows.values()
+                if row["session_id"] == session_id and tasks.can_disclose(row)
             ],
         }
 

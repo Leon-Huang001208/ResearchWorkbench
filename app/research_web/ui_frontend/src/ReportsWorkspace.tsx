@@ -4389,13 +4389,14 @@ function parseDraftHandoffRaw(raw: string | null): LogicDraftHandoffPayload | nu
     if (!parsed || typeof parsed !== 'object') return null;
     const source = parsed.source ? String(parsed.source) : undefined;
     const isStrategy = source === 'strategy_workbench';
+    const isFinGPT = source === 'fingpt_harness';
     const title = String(parsed.title || '').trim();
     const markdown = String(parsed.markdown ?? parsed.content ?? '').trim();
     if (!title && !markdown) return null;
     return {
       draft_id: parsed.draft_id ? String(parsed.draft_id) : undefined,
       source,
-      title: title || (isStrategy ? '来自策略工作台的配置周报草稿' : '来自 Logic OS 的研报草稿'),
+      title: title || (isFinGPT ? '来自 FinGPT 的研究报告草稿' : isStrategy ? '来自策略工作台的配置周报草稿' : '来自 Logic OS 的研报草稿'),
       target_kind: parsed.target_kind ? String(parsed.target_kind) : undefined,
       target_id: parsed.target_id ? String(parsed.target_id) : undefined,
       symbol: parsed.symbol ? String(parsed.symbol) : undefined,
@@ -4448,6 +4449,9 @@ function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
   if (firstBodyLine) {
     parts.push(firstBodyLine.length > 90 ? `${firstBodyLine.slice(0, 90)}…` : firstBodyLine);
   }
+  if (draft.source === 'fingpt_harness') {
+    return parts.join(' · ') || '已从 FinGPT 带入研究报告草稿，可直接预览、复制或填入新建报告。';
+  }
   if (draft.source === 'strategy_workbench') {
     return parts.join(' · ') || '已从策略工作台带入配置周报草稿，可直接预览、复制或填入新建报告。';
   }
@@ -4498,7 +4502,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       if (
         window.location.hash.startsWith('#/reports') ||
         window.location.hash.includes('from=logic') ||
-        window.location.hash.includes('from=strategy')
+        window.location.hash.includes('from=strategy') ||
+        window.location.hash.includes('from=fingpt')
       ) {
         syncLogicDraft();
       }

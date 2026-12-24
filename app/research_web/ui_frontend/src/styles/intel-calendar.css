@@ -1,0 +1,517 @@
+/* Intel Calendar Phase 2 — strictly compliant with UI_STANDARDS.md.
+ * - 90% pure neutral + 10% --accent, color isolation for semantic status
+ * - Inherited font-family on all buttons, inputs, selects, and textareas
+ * - --font-num + tabular-nums on all dates, counts, metrics, and chart values
+ * - Zero bare px > 3, zero bare #hex, zero decorative dots, zero colored left bars */
+
+[data-rwb-react-intel="true"] .rwb-cal2-root,
+.rwb-cal2-push-modal {
+  font-family: inherit;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-root button,
+[data-rwb-react-intel="true"] .rwb-cal2-root input,
+[data-rwb-react-intel="true"] .rwb-cal2-root select,
+[data-rwb-react-intel="true"] .rwb-cal2-root textarea,
+.rwb-cal2-push-modal button,
+.rwb-cal2-push-modal input,
+.rwb-cal2-push-modal select,
+.rwb-cal2-push-modal textarea {
+  font-family: inherit;
+}
+
+/* Wider desktop right rail for macro 6-period trend, Logic OS jump & related 48h news */
+[data-rwb-react-intel="true"] .rwb-cal2-body {
+  grid-template-columns: minmax(0, 1fr) 1.75rem minmax(19.5rem, 23.5rem);
+}
+
+/* Numeric typography unification (--font-num + tabular-nums) */
+[data-rwb-react-intel="true"] .rwb-cal2-range-label,
+[data-rwb-react-intel="true"] .rwb-cal2-day-cnt,
+[data-rwb-react-intel="true"] .rwb-cal2-day-num,
+[data-rwb-react-intel="true"] .rwb-cal2-mcell-day,
+[data-rwb-react-intel="true"] .rwb-cal2-time,
+[data-rwb-react-intel="true"] .rwb-cal2-metric-main,
+[data-rwb-react-intel="true"] .rwb-cal2-metric-sub,
+[data-rwb-react-intel="true"] .rwb-cal2-ticker-link,
+[data-rwb-react-intel="true"] .rwb-cal2-cd-days,
+[data-rwb-react-intel="true"] .rwb-cal2-detail-kv dd,
+[data-rwb-react-intel="true"] .rwb-cal2-table th.is-num,
+[data-rwb-react-intel="true"] .rwb-cal2-table td.is-num,
+[data-rwb-react-intel="true"] tr.rwb-cal2-dgrp td {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Strategy Holding (持仓) & Logic OS Verification Node (逻辑节点) high-priority badges */
+[data-rwb-react-intel="true"] .rwb-cal2-day-labels .is-hold {
+  color: var(--color-danger);
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-mtag.is-holding {
+  color: var(--color-danger);
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-subline {
+  flex-wrap: wrap;
+  row-gap: var(--space-0-5);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag {
+  display: inline-flex;
+  align-items: baseline;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag.is-hold {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  color: var(--color-danger);
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag.is-logic {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-well);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag.is-wl {
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag.is-mech {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-tag.is-imp {
+  color: var(--color-warning);
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-theme-hint {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-inline-size: 10rem;
+}
+
+/* Countdown Sidebar Holding & Logic Badges */
+[data-rwb-react-intel="true"] .rwb-cal2-cd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-cd-item.is-holding .rwb-cal2-cd-name {
+  font-weight: var(--weight-semibold);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-cd-badge {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-cd-badge.is-hold {
+  color: var(--color-danger);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-cd-badge.is-logic {
+  color: var(--text);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-cd-badge.is-wl {
+  color: var(--accent);
+}
+
+/* Detail Drawer: Defense Badges Strip & Logic OS Jump Bar */
+[data-rwb-react-intel="true"] .rwb-cal2-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-block-end: var(--space-2);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-logic-jump {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2-5);
+  margin-block-end: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-logic-jump-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-logic-jump-meta .ui-icon {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-logic-jump-name {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-logic-jump-links {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  flex-shrink: 0;
+}
+
+/* Macro Event 6-Period Historical Trend Mini-Chart (Pure SVG, zero bare #hex) */
+[data-rwb-react-intel="true"] .rwb-cal2-trend-card {
+  padding: var(--space-3) 0;
+  margin-block-end: var(--space-3);
+  border-block: 1px solid var(--line);
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-stats {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-latest {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-delta {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-delta.is-up {
+  color: var(--color-up);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-delta.is-down {
+  color: var(--color-down);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 4.25rem;
+  overflow: visible;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-points {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(2.5rem, 1fr));
+  gap: var(--space-1);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-pt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-0-5);
+  min-width: 0;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-pt-val {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-pt.is-latest .rwb-cal2-trend-pt-val {
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-trend-pt-date {
+  font-size: var(--text-3xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Detail Drawer: Related Last-48h News & Research Insights Jump */
+[data-rwb-react-intel="true"] .rwb-cal2-related {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-list {
+  display: grid;
+  gap: var(--space-1);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-item {
+  border-radius: var(--radius-sm);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-item.is-open {
+  background: var(--color-well);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-btn {
+  width: 100%;
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-1-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-btn:hover {
+  background: var(--hover);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-time {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-headline {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-body {
+  padding: 0 var(--space-2) var(--space-2);
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-text {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+[data-rwb-react-intel="true"] .rwb-cal2-related-empty {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* 7-Day Push Preview GlassModal */
+.rwb-cal2-push-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-cal2-push-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-cal2-push-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+}
+
+.rwb-cal2-push-channel-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.rwb-cal2-push-channel-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-cal2-push-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  block-size: var(--space-8);
+  font-size: var(--text-sm);
+}
+
+.rwb-cal2-push-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-cal2-push-preview {
+  max-block-size: 22rem;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text);
+}
+
+.rwb-cal2-push-preview h2,
+.rwb-cal2-push-preview h3,
+.rwb-cal2-push-preview h4 {
+  margin-block: var(--space-2) var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-cal2-push-preview h2:first-child,
+.rwb-cal2-push-preview h3:first-child {
+  margin-block-start: 0;
+}
+
+.rwb-cal2-push-preview ul,
+.rwb-cal2-push-preview ol {
+  margin: var(--space-1) 0 var(--space-2);
+  padding-inline-start: var(--space-4);
+}
+
+.rwb-cal2-push-preview p {
+  margin: 0 0 var(--space-1-5);
+}
+
+.rwb-cal2-push-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  inline-size: 100%;
+}
+
+.rwb-cal2-push-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+/* Reduced motion & coarse pointer compliance */
+@media (prefers-reduced-motion: reduce) {
+  .rwb-cal2-push-modal *,
+  [data-rwb-react-intel="true"] .rwb-cal2-related-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-cal2-push-modal *,
+:root[data-motion='reduced'] [data-rwb-react-intel="true"] .rwb-cal2-related-btn {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (max-width: 65.625rem) {
+  [data-rwb-react-intel="true"] .rwb-cal2-body,
+  [data-rwb-react-intel="true"] .rwb-cal2-body.is-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

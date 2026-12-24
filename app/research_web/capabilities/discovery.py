@@ -49,13 +49,9 @@ def _visible(service, item):
     )
 
 
-def _dependencies(service, item, tools, data):
-    meta = item["metadata"]
-    scope = service.capabilities.data_readiness(item["id"], data)
-    missing = list(scope["missing"])
-    for tool in meta.get("required_tools", []):
-        if tool not in tools:
-            missing.append({"code": "tool_missing", "tool": tool})
+def package_failures(meta):
+    """Check the declared packages against the current interpreter without importing them."""
+    missing = []
     for spec in meta.get("dependencies", []):
         try:
             req = Requirement(spec)
@@ -68,6 +64,16 @@ def _dependencies(service, item, tools, data):
             missing.append({"code": "dependency_missing", "dependency": spec})
         except (InvalidRequirement, TypeError, ValueError):
             missing.append({"code": "dependency_invalid"})
+    return missing
+
+
+def _dependencies(service, item, tools, data):
+    meta = item["metadata"]
+    scope = service.capabilities.data_readiness(item["id"], data)
+    missing = list(scope["missing"])
+    for tool in meta.get("required_tools", []):
+        if tool not in tools:
+            missing.append({"code": "tool_missing", "tool": tool})
     binding = item.get("runtime_binding", {})
     if binding.get("status") == "blocked":
         missing.append({"code": binding["code"]})

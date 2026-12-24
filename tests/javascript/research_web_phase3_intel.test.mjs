@@ -18,6 +18,17 @@ import { parseRoute } from '../../app/research_web/ui/core.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (relPath) => fs.readFileSync(new URL(relPath, root), 'utf8');
+const INTEL_SPLIT_FILES = [
+  'app/research_web/ui_frontend/src/IntelWorkspace.tsx',
+  'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
+  'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
+  'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
+  'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
+  'app/research_web/ui_frontend/src/intel/IntelSearchBox.tsx',
+  'app/research_web/ui_frontend/src/intel/intel-handoffs.ts',
+  'app/research_web/ui_frontend/src/intel/intel-shared.tsx',
+];
+const readAllIntelTsx = () => INTEL_SPLIT_FILES.map((rel) => read(rel)).join('\n');
 
 test('resolveIntelView and intelNavTabs map all Domain 1 routes cleanly', () => {
   assert.equal(resolveIntelView(parseRoute('#/intel/overview')), 'discovery');
@@ -33,8 +44,21 @@ test('resolveIntelView and intelNavTabs map all Domain 1 routes cleanly', () => 
   assert.equal(resolveIntelView(parseRoute('#/aihot/hot')), 'aihot');
 
   const intelTabsOut = intelNavTabs('discovery', parseRoute('#/intel/discovery'));
+  assert.deepEqual(
+    intelTabsOut.map((t) => [t.id, t.label, t.href]),
+    [
+      ['discovery', '实时资讯', '#/intel/discovery'],
+      ['search', '研究洞察', '#/intel/search'],
+      ['chain', '产业图谱', '#/intel/chain'],
+      ['timeline', '财经日历', '#/intel/timeline'],
+    ],
+  );
   assert.equal(intelTabsOut.find((t) => t.id === 'discovery')?.active, true);
+  assert.equal(intelTabsOut.some((t) => t.id === 'hot'), false);
   assert.ok(intelTabsOut.some((t) => t.id === 'timeline' && t.href === '#/intel/timeline'));
+
+  const hotTabsOut = intelNavTabs('hot', parseRoute('#/intel/hot'));
+  assert.equal(hotTabsOut.find((t) => t.id === 'hot')?.active, true);
 
   const assetDossierTabs = intelNavTabs('dossiers', parseRoute('#/assets?view=dossiers'));
   assert.equal(assetDossierTabs.find((t) => t.id === 'assets')?.active, true);
@@ -550,7 +574,9 @@ test('callbacks invoke cleanly and controller fallback actions work', () => {
 });
 
 test('IntelWorkspace.tsx preserves all Domain 1 contracts, drawer inert management, and security invariants', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const routerTsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  assert.ok(routerTsx.split('\n').length < 100, 'IntelWorkspace.tsx must remain a thin router shell (< 100 lines)');
+  const tsx = readAllIntelTsx();
   assert.equal(tsx.includes('dangerouslySetInnerHTML'), false);
   assert.equal(tsx.includes('LegacyMarkup'), false);
   assert.match(tsx, /data-rwb-react-intel="true"/);
@@ -712,7 +738,7 @@ test('Gate 2 Shard 2 regressions: scheduleDraft/canContinueSource, archive month
   assert.equal(aihotArchive.aihot.months['2026-09'].loading, true);
   assert.equal(aihotArchive.aihot.months['2026-08'].error, '归档读取超时');
 
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const tsx = readAllIntelTsx();
   assert.match(tsx, /onDiscoveryActionRef\.current\s*=\s*props\.onDiscoveryAction/);
   assert.match(tsx, /onDiscoveryActionRef\.current\?\.\('close'\)/);
   assert.match(tsx, /\[\s*isDrawerOpen\s*\]/);
@@ -891,7 +917,7 @@ test('Gate 2 Shard 2 follow-up: aihot.management detail/preview/banners, hot.sou
   assert.equal(hotPlansModel.hot.plans[0].maxEvents, 12);
   assert.equal(hotPlansModel.hot.plans[0].sort, 'heat');
 
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const tsx = readAllIntelTsx();
   assert.match(tsx, /min="0"\s+max="86400"/);
   assert.match(tsx, /disabled=\{!catalogAllowed\}/);
   assert.match(tsx, /required=\{Boolean\(catalogAllowed && draft\.useCatalog\)\}/);
@@ -1069,7 +1095,7 @@ test('R1/R2 discovery overhaul: dark theme tokens, searchQuery route, discovery 
   assert.equal(projectedObjTracks.themes[0].trackSummary.enabled, false);
   assert.equal(projectedObjTracks.themes[0].trackSummary.scheduleLabel, '每天 08:45');
 
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const tsx = readAllIntelTsx();
   for (const marker of [
     'data-discovery-filter-reset',
     'data-discovery-freshness',
@@ -1086,31 +1112,18 @@ test('R1/R2 discovery overhaul: dark theme tokens, searchQuery route, discovery 
   }
 });
 
-test('Discovery opinions overhaul: Beijing clock, subtype filters, /opinions/detail reader, and CSS contracts', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+test('Intel News v4 simplification: 2-mode 实时快讯 | AI 资讯 topbar, Beijing clock, and legacy CSS contracts', () => {
+  const newsTsx = read('app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx');
+  const alphaTsx = read('app/research_web/ui_frontend/src/AlphaDeskNewsCenter.tsx');
   assert.equal(
-    tsx.includes("op.published_at.slice(0, 16).replace('T', ' ')"),
+    newsTsx.includes("op.published_at.slice(0, 16).replace('T', ' ')"),
     false,
-    'IntelWorkspace.tsx must not render raw UTC published_at slices',
+    'IntelNewsWorkspace.tsx must not render raw UTC published_at slices',
   );
-  for (const marker of [
-    'formatOpinionClock',
-    "timeZone: 'Asia/Shanghai'",
-    'opinionKindFilter',
-    'data-opinions-filter-bar="true"',
-    '投研公众号',
-    '路演与纪要',
-    '卖方晨会/研报',
-    '/api/research/discovery/opinions/detail',
-    'matchOpinionWatchlist',
-    'selectedOpinion',
-    'data-opinion-open',
-    'data-opinion-detail',
-    'rwb-opinion-reader-drawer',
-    'Boolean(selectedOpinion)',
-  ]) {
-    assert.ok(tsx.includes(marker), `IntelWorkspace.tsx must include ${marker}`);
-  }
+  assert.ok(newsTsx.includes('实时快讯'), 'IntelNewsWorkspace must expose 实时快讯 mode');
+  assert.ok(newsTsx.includes('AI 资讯'), 'IntelNewsWorkspace must expose AI 资讯 mode');
+  assert.equal(newsTsx.includes('机构观点'), false, 'IntelNewsWorkspace must retire 机构观点 tab from realtime news topbar');
+  assert.ok(alphaTsx.includes("timeZone: 'Asia/Shanghai'"), 'AlphaDeskNewsCenter must format timestamps in Asia/Shanghai');
 
   const rawCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
   for (const cls of [
@@ -1126,26 +1139,10 @@ test('Discovery opinions overhaul: Beijing clock, subtype filters, /opinions/det
   ]) {
     assert.ok(rawCss.includes(cls), `phase3-intel.css must define ${cls}`);
   }
-
-  // Regression: backend _normalize_report_detail returns `filename` and `size_bytes`
-  assert.ok(
-    tsx.includes('att.filename'),
-    'IntelWorkspace.tsx must read att.filename from _normalize_report_detail attachments',
-  );
-  assert.ok(
-    tsx.includes('att.size_bytes'),
-    'IntelWorkspace.tsx must format/read att.size_bytes from _normalize_report_detail attachments',
-  );
-  // Regression: stockChips dedup must cover .BJ / .HK / .US suffixes (not only .SH/.SZ)
-  assert.equal(
-    tsx.includes("!seenCodes.has(up) && !seenCodes.has(`${up}.SH`) && !seenCodes.has(`${up}.SZ`)"),
-    false,
-    'IntelWorkspace.tsx stockChips dedup must not ignore .BJ/.HK/.US suffixes',
-  );
 });
 
 test('Intel Hub UI_STANDARDS alignment: compositor-only motion, dual reduced-motion, StateView & SafeMarkdown', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const tsx = readAllIntelTsx();
   const rawCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
 
   // Zero dead private easing tokens or reflow-inducing left/top transitions on quadrant nodes
@@ -1189,13 +1186,12 @@ test('Intel Hub UI_STANDARDS alignment: compositor-only motion, dual reduced-mot
   assert.equal(tsx.includes('assetInput'), false, 'SearchWorkspaceView must not retain unused assetInput state');
   assert.ok(tsx.includes('<StateView'), 'IntelWorkspace must reuse global StateView for empty states');
   assert.ok(tsx.includes('className="rwb-res-reader-body"'), 'Research reader must apply 48rem reading measure');
-  assert.ok(tsx.includes('data-tooltip={formatOpinionClock('), 'Non-interactive clock must use data-tooltip');
+  const alphaTsx = read('app/research_web/ui_frontend/src/AlphaDeskNewsCenter.tsx');
+  assert.ok(alphaTsx.includes('data-tooltip={formatDateTime(event.ts)}'), 'Non-interactive clock in AlphaDeskNewsCenter must use data-tooltip');
 
   // Research Insights (SearchWorkspaceView) global components, keyboard nav, zero dead CSS & zero native title
-  const searchStart = tsx.indexOf('function SearchWorkspaceView(');
-  const searchEnd = tsx.indexOf('function AihotWorkspaceView(');
-  assert.ok(searchStart > 0 && searchEnd > searchStart, 'SearchWorkspaceView bounds must resolve');
-  const searchSrc = tsx.slice(searchStart, searchEnd);
+  const searchSrc = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  assert.ok(searchSrc.includes('function SearchWorkspaceView('), 'IntelResearchWorkspace.tsx must define SearchWorkspaceView');
   assert.ok(searchSrc.includes('<SegmentedControl'), 'SearchWorkspaceView must use global SegmentedControl for date range');
   assert.ok(searchSrc.includes('<ToggleSwitch'), 'SearchWorkspaceView must use global ToggleSwitch for deepOnly filter');
   assert.ok(searchSrc.includes('<GlassModal'), 'SearchWorkspaceView must render advanced DataHub snapshot inside global GlassModal drawer');

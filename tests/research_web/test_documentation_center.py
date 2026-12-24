@@ -512,13 +512,29 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 645
+    assert len(operations) == 717
     assert snapshot_ops == live_ops
     assert {
         "GET /api/research/projects/{project_id}/plan",
         "PUT /api/research/projects/{project_id}/plan",
+        "GET /api/research/analytics/metrics",
         "GET /api/research/discovery/news-center",
+        "POST /api/research/strategy-experiments/runs",
+        "POST /api/research/report-runs/handoffs/drafts",
     } <= snapshot_ops
+    sessions = next(d for d in snapshot["domains"] if d["slug"] == "sessions")
+    assert "### GET /api/research/delivery-center\n" in sessions["markdown"]
+    detail = sessions["markdown"].split("### GET /api/research/delivery-center/{task_id}\n", 1)[1]
+    assert "已撤权时统一返回 404" in detail.split("\n### ", 1)[0]
+    assert "POST /api/research/logic/discovery-claims" in live_ops
+    for route in (
+        "PUT /api/research/report-runs/{run_id}/citations",
+        "POST /api/research/report-runs/{run_id}/corrections/apply",
+    ):
+        heading = f"### {route}\n"
+        domain = next(d for d in snapshot["domains"] if heading in d["markdown"])
+        operation = domain["markdown"].split(heading, 1)[1].split("\n### ", 1)[0]
+        assert "X-Research-User-Action: ?1" in operation and "403" in operation
     for slug, route in (
         ("sessions", "discovery/candidates"),
         ("sessions", "discovery/candidates/{event_id}/actions"),
@@ -538,16 +554,19 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "attempt", "202", "409"):
         assert requirement in retry
     frameworks = next(d for d in snapshot["domains"] if d["slug"] == "frameworks")
+    claim = frameworks["markdown"].split("### POST /api/research/logic/discovery-claims\n", 1)[1]
+    for requirement in ("X-Research-User-Action: ?1", "discovery_claim_link_pending"):
+        assert requirement in claim.split("\n### ", 1)[0]
     section = frameworks["markdown"].split("### POST /api/research/analytics/scores/preview\n", 1)[
         1
     ]
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 645,
+        "operations": 717,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 636,
+        "untyped_response_operations": 708,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -559,7 +578,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 636 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 708 个操作的响应结构尚未登记"
         in api_manual
     )
 

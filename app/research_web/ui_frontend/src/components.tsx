@@ -861,7 +861,7 @@ export function GlassModal({
   onClose: () => void;
   children: ReactNode;
   drawer?: boolean;
-  size?: ControlSize;
+  size?: ControlSize | 'xl';
   footer?: ReactNode;
   closeLabel?: string;
   closeOnBackdrop?: boolean;
