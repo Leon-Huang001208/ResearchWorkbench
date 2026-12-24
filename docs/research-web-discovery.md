@@ -53,7 +53,8 @@ Host按当前owned selection feed再读事件详情，比较展示投影、revis
 | Method / 路径（统一前缀 `/api/research/discovery`） | 合同 |
 |---|---|
 | GET `/feed` | 有界真实预览；`horizon`、显式刷新；不调用模型 |
-| GET `/news-center` | 多源资讯中心聚合（25 路 DataHub 已登记外部媒体源、48 小时账号原子 SWR 缓存、多源事件聚合、24H 半衰期独立信源热度、29 分类与规则简报）；`refresh` 显式刷新；不调用模型 |
+| GET `/news-center` | 多源资讯中心聚合（27 路 macOS 实测在线的 DataHub 外部媒体源、48 小时账号原子 SWR 缓存、多源事件聚合、24H 半衰期热度、零 LLM 持仓/自选/Logic OS 活跃主线匹配与后台非阻塞英文标题轻量翻译）；`refresh` 显式刷新 |
+| POST `/news-center/translate` | 需 `X-Research-User-Action: ?1`，按需翻译单条海外英文快讯标题与正文，未配置模型或限流时优雅降级不阻断阅读 |
 | GET `/selection` | 校验owned feed/theme/horizon，只读所选event完整详情并生成独立scope feed；无会话、模型或Store写入 |
 | POST `/prepare` | 校验选择、冻结、准备同一原生会话 |
 | GET `/handoffs` | 当前用户收据列表 |
@@ -100,3 +101,4 @@ AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实�
 
 <!-- sync-note 2026-12-11: `discovery/reading.py` 在全部情报通道不可用且当前非主租户本机数据桥接离线时返回 `local_data_bridge_offline`（503），供前端展示未连接本机数据源引导。 -->
 <!-- sync-note 2026-12-22: 新增 `app/research_web/discovery/news_center.py` 与 `GET /api/research/discovery/news-center` 端点，直接按 `EXTERNAL_SOURCES` 清单并发抓取全部 25 路已登记 HTTPS 外部媒体源（零新增依赖、零 LLM 调用、非主租户 fail-closed 返回 `local_data_bridge_offline`、搜狗微信触发验证时 2 小时熔断绝不绕过），并在 `<store_root>/discovery/news-center-cache.json` 维护 48 小时按账号隔离的原子 SWR 缓存；新增单元测试 `tests/research_web/test_news_center.py`。 -->
+<!-- sync-note 2026-12-24: 情报模块 Phase 1/2：`news_center.py` 源表收口为 27 路 macOS 实测在线源（移出加密/搜狗微信及持续 403 的 BLS/EIA，增补格隆汇/中国政府网/港交所/见闻全球深度要闻/美联储声明与讲话），新增零 LLM 确定性持仓（WorkDisk `trade_decision_journal` 只读）/自选/Logic OS `logic_themes` 匹配、非阻塞后台轻量模型英文标题翻译（48h 缓存按条目 ID 去重）与 `POST /api/research/discovery/news-center/translate` 按需正文翻译；`opinions.py` 与 `research_insights.py` 修复知丘无关键词调用契约（经 `query_external_dataset("zhiqiu_wechat", ...)` 规避必填关键词校验错误），`research_insights.py` 并入 `kind="wechat"` 投研公众号、新增持仓置顶与港股代码归一化（`700.HK → 00700.HK`）及多样化 `重点精选`（单股/公告上限与时效分层）；新增离线回归 `tests/research_web/test_research_insights_phase2.py`。 -->

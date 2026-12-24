@@ -92,7 +92,7 @@ def test_catalog_contains_all_declared_sources_without_constructing_connectors(
     assert catalog["summary"] == {
         "capabilities": 23,
         "sources": 28 + len(EXTERNAL_SOURCES),
-        "callable_sources": 73,
+        "callable_sources": 76,
         "needs_configuration": 19,
         "unavailable": 0,
     }

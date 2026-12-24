@@ -1,6 +1,6 @@
 import { safeLog } from './core.mjs';
 import { assetHref } from './asset-navigation.mjs';
-import { assetTabs, intelTabs } from './navigation-catalog.mjs';
+import { assetTabs, intelPrimaryTabs, intelTabs } from './navigation-catalog.mjs';
 import {
   filterIntelEvents,
   filterIntelPosts,
@@ -153,16 +153,15 @@ export function intelNavTabs(view, route = {}) {
           ? 'signals'
           : view === 'search'
             ? 'search'
-            : view === 'timeline'
-              ? 'timeline'
-              : route?.intelTab || 'discovery';
+            : view === 'chain'
+              ? 'chain'
+              : view === 'timeline'
+                ? 'timeline'
+                : route?.intelTab || 'discovery';
   const tabs = [
-    ['discovery', '实时资讯', '#/intel/discovery'],
-    ['hot', '热点洞察', '#/intel/hot'],
-    ['search', '研究洞察', '#/intel/search'],
-    ['chain', '产业图谱', '#/intel/chain'],
-    ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
-    ...(activeId === 'signals' ? [['signals', '机会与风险', '#/intel/signals']] : []),
+    ...intelPrimaryTabs,
+    ...(activeId === 'hot' ? [['hot', '旧版热点洞察', '#/intel/hot']] : []),
+    ...(activeId === 'signals' ? [['signals', '旧版机会与风险', '#/intel/signals']] : []),
   ];
   return tabs.map(([id, label, href]) => ({
     id,

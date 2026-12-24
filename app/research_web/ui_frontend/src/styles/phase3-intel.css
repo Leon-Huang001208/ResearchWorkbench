@@ -1647,9 +1647,11 @@
 }
 
 [data-rwb-react-intel="true"] .rwb-news-card-title {
-  margin: 0 0 var(--space-1-5);
+  margin: 0 0 var(--space-1);
+  font-family: inherit;
   font-size: var(--text-base);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
   line-height: var(--leading-snug);
   color: var(--text);
 }
@@ -1975,8 +1977,9 @@
 
 [data-rwb-react-intel="true"] .rwb-news-side-title {
   margin: 0 0 var(--space-2-5);
+  font-family: inherit;
   font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   color: var(--text);
 }
 
@@ -2002,6 +2005,7 @@
   border-block-end: 1px dashed var(--line);
   background: transparent;
   color: var(--text);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
