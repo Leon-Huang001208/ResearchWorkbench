@@ -640,6 +640,7 @@ def evaluate_run_access(
     resource_scope: str = "customer_pdf",
     section_ref: str = "",
     query: str = "",
+    include_excerpts: bool = True,
     require_whole_report: bool = False,
 ) -> dict[str, Any]:
     """Single authoritative permission check reused by 4A/4B/4C (report library, KB, delivery)."""
@@ -652,8 +653,12 @@ def evaluate_run_access(
 
     # 1. Owner always has full access
     if pid and pid == str(policy.get("owner_id") or ""):
-        excerpts = _extract_scoped_excerpts(
-            manager, row, resource_scope=resource_scope, section_ref=section_ref, query=query
+        excerpts = (
+            _extract_scoped_excerpts(
+                manager, row, resource_scope=resource_scope, section_ref=section_ref, query=query
+            )
+            if include_excerpts
+            else []
         )
         return {
             "allowed": True,
@@ -669,8 +674,12 @@ def evaluate_run_access(
     if is_admin and (
         policy.get("space_type") != "personal" or policy.get("admin_personal_access") == "full"
     ):
-        excerpts = _extract_scoped_excerpts(
-            manager, row, resource_scope=resource_scope, section_ref=section_ref, query=query
+        excerpts = (
+            _extract_scoped_excerpts(
+                manager, row, resource_scope=resource_scope, section_ref=section_ref, query=query
+            )
+            if include_excerpts
+            else []
         )
         return {
             "allowed": True,
@@ -721,13 +730,17 @@ def evaluate_run_access(
         scope_mismatch_grant = grant
 
     if matched_active is not None:
-        excerpts = _extract_scoped_excerpts(
-            manager,
-            row,
-            resource_scope=resource_scope,
-            section_ref=section_ref or str(matched_active.get("section_ref") or ""),
-            query=query,
-            preferred_filename=str(matched_active.get("filename") or ""),
+        excerpts = (
+            _extract_scoped_excerpts(
+                manager,
+                row,
+                resource_scope=resource_scope,
+                section_ref=section_ref or str(matched_active.get("section_ref") or ""),
+                query=query,
+                preferred_filename=str(matched_active.get("filename") or ""),
+            )
+            if include_excerpts
+            else []
         )
         return {
             "allowed": True,
@@ -748,8 +761,16 @@ def evaluate_run_access(
         )
         default_actions = list(policy.get("default_member_actions") or ["read"])
         if is_member and clean_action in default_actions:
-            excerpts = _extract_scoped_excerpts(
-                manager, row, resource_scope=resource_scope, section_ref=section_ref, query=query
+            excerpts = (
+                _extract_scoped_excerpts(
+                    manager,
+                    row,
+                    resource_scope=resource_scope,
+                    section_ref=section_ref,
+                    query=query,
+                )
+                if include_excerpts
+                else []
             )
             return {
                 "allowed": True,

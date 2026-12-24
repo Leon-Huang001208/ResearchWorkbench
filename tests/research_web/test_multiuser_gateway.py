@@ -304,6 +304,7 @@ def test_report_workflows_require_attached_primary_admin_not_browser_role(server
         ).status_code
         == 403
     )
+    assert browser.get("/api/research/report-runs/handoffs/drafts").status_code == 403
     assert not forwarded
     assert not pool.users
     assert login(browser, "admin", "a safe admin password").status_code == 200
@@ -1114,6 +1115,484 @@ def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
     admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
     assert mini_item["session_id"] not in admin_ids
     assert iphone_item["session_id"] not in admin_ids
+
+
+def test_primary_admin_gateway_to_real_handoff_host(host_event_api, tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.research_web import report_handoff_bridge as bridge
+    from app.research_web.multiuser.gateway import COOKIE
+
+    host, _, _ = host_event_api
+    monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:19998")
+    monkeypatch.setenv("RWB_DATA_BRIDGE_HOST", "localhost")
+    accounts = AccountStore(tmp_path / "gateway")
+    admin = accounts.create_user("admin", "a safe admin password", role="admin")
+    pool = Pool()
+    pool.primary_user_id = admin.id
+    pool.service_only = True
+    pool.verify_tenant_key = lambda uid, k: uid == admin.id and k == admin.id
+    key = tmp_path.resolve() / "gateway-key"
+    key.write_text(admin.id, encoding="ascii")
+    key.chmod(0o600)
+
+    async def backend_for(user_id):
+        return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id, service_only=True)
+
+    pool.backend_for = backend_for
+    for name, value in {
+        "MODE": "1",
+        "USER": admin.id,
+        "PRIMARY": "1",
+        "SERVICE_ONLY": "1",
+        "GATEWAY_KEY_FILE": str(key),
+    }.items():
+        monkeypatch.setenv("RWB_TENANT_" + name, value)
+    host.app.state.report_source_access_checker = (
+        lambda **kw: kw["principal"].principal_id == admin.id
+    )
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=host.app))
+    gateway = create_gateway(accounts, pool, origin="http://localhost", upstream=upstream)
+    base = "/api/research/report-runs/handoffs"
+    seen = []
+
+    def send(url, headers, body):
+        assert url == "http://127.0.0.1:19998"
+
+        async def check():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=gateway), base_url=url
+            ) as internal:
+                res = await internal.post(bridge.CHECK_PATH, headers=headers, content=body)
+                return res.status_code == 200 and res.json() == {"allowed": True}
+
+        seen.append((url, headers, body))
+        return asyncio.run(check())
+
+    monkeypatch.setattr(bridge, "_post", send)
+    with TestClient(gateway, base_url="http://localhost") as browser:
+        assert login(browser, "admin", "a safe admin password").status_code == 200
+        browser.headers.update({"Origin": "http://localhost", "X-Research-User-Action": "?1"})
+        browser.headers.update(
+            {bridge.REQUEST_HEADER: "B" * 43, "X-RWB-Verified-Report-Actor": "invalid"}
+        )
+        body = {
+            "source_kind": "strategy_run",
+            "source_run_id": "r1",
+            "request_id": "r1",
+            "summary": "summary",
+        }
+        response = browser.post(base + "/preview", json=body)
+        assert response.status_code == 200, response.text
+        _assert_handoff_delivery(
+            browser, pool, accounts, upstream, base + "/preview", body, monkeypatch
+        )
+        saved = browser.post(base + "/drafts", json=body)
+        assert saved.status_code == 201, saved.text
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 200
+        assert (
+            browser.get(
+                "/api/research/report-runs/" + saved.json()["draft_id"] + "/handoff"
+            ).status_code
+            == 200
+        )
+        run_path = "/api/research/report-runs/" + saved.json()["draft_id"]
+        assert saved.json()["draft_id"] in saved.json()["editor_url"]
+        assert browser.get("/api/research/report-runs/editor/periods").status_code == 403
+        assert browser.post(run_path + "/editor/open").status_code == 403
+        assert browser.get(run_path + "/editor/report.docx").status_code == 403
+        assert browser.get(base + "/preview").status_code == 403
+        assert browser.get("/api/research/report-runs").status_code == 403
+        assert (
+            host.get(
+                base + "/drafts?request_id=r1", headers={"X-RWB-Tenant-Gateway-Key": admin.id}
+            ).status_code
+            == 403
+        )
+        assert seen and all(
+            h[bridge.REQUEST_HEADER] != "B" * 43 and browser.cookies[COOKIE] not in str((h, data))
+            for _, h, data in seen
+        )
+        assert not send(*seen[-1])
+        monkeypatch.delenv("RWB_DATA_BRIDGE_URL")
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 403
+        monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:19998")
+        _assert_experiment_handoff(browser, gateway, host, admin, tmp_path, base)
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 403
+
+
+def _assert_experiment_handoff(browser, gateway, host, admin, tmp_path, base):
+    from datetime import UTC, datetime
+
+    from app.research_web import strategy_experiments as strategy
+    from app.research_web.multiuser.gateway import COOKIE
+    from app.research_web.multiuser.watchlist_runs import RunKey
+    from tests.research_web.test_strategy_workspace_v2 import _base_r29_5_payload
+
+    pools = gateway.state.shared_watchlists
+    pools.clock = datetime(2026, 12, 23, 7, tzinfo=UTC).timestamp
+    pid = pools.create_watchlist(
+        name="test", symbols=["510500.SH", "510300.SH"], target_groups=["team"]
+    )["id"]
+    for key, purpose in [("two", "experiment"), ("three", "report"), ("one", "experiment")]:
+        row = gateway.state.watchlist_runs.run(
+            browser.cookies[COOKIE],
+            admin.id,
+            pid,
+            RunKey(purpose=purpose, execution_id=key),
+            freeze=True,
+        )
+    sample = strategy.freeze_watchlist_sample(
+        {"id": pid, "name": pid, "symbols": row["symbols"]},
+        pool_version=row["member_version"],
+        frozen_at=datetime.fromtimestamp(row["frozen_at"], UTC),
+    )
+    snap = {
+        "pool_id": pid,
+        "snapshot_id": sample.pool_version,
+        "as_of": sample.frozen_at,
+        "members": [m.symbol for m in sample.members],
+        "snapshot_sha256": sample.membership_sha256,
+        "source_contract": "watchlist_run_snapshot",
+        "execution_id": "one",
+    }
+    store = strategy.StrategyExperimentStore(tmp_path / "experiments")
+    host.app.state.strategy_experiments_store = store
+    payload = _base_r29_5_payload(sample.model_dump(mode="json"))
+    payload["parameters"]["watchlist_execution_id"] = "one"
+    exp = store.create_run(
+        strategy.AuthorizedPrincipal(subject=admin.id),
+        strategy.FormalExperimentCreateRequest(**payload),
+    )
+    body = {
+        "source_kind": "experiment",
+        "source_run_id": exp["run_id"],
+        "source_version": exp["frozen_version"],
+        "request_id": "exp1",
+        "summary": "sample",
+        "frozen_pool_snapshot": snap,
+    }
+    preview = browser.post(base + "/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    for delta in [
+        {"execution_id": "two"},
+        {"execution_id": "three"},
+        {"execution_id": "absent"},
+        {"members": ["OTHER"]},
+    ]:
+        assert (
+            browser.post(
+                base + "/preview", json=dict(body, frozen_pool_snapshot=dict(snap, **delta))
+            ).status_code
+            == 403
+        )
+    saved = browser.post(base + "/drafts", json=body)
+    assert saved.status_code == 201, saved.text
+    paths = [
+        base + "/drafts?request_id=exp1",
+        "/api/research/report-runs/" + saved.json()["draft_id"] + "/handoff",
+    ]
+    for path in paths:
+        assert browser.get(path).status_code == 200
+    pools.delete_watchlist(pid)
+    for path in paths:
+        assert browser.get(path).status_code == 403
+
+
+def test_handoff_lifecycle(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from app.research_web import report_handoff_bridge as bridge
+
+    async def exercise():
+        now = 0
+        monkeypatch.setattr(bridge, "time", NS(monotonic=lambda: now))
+        actor = NS(id="alice", role="admin")
+        governance = {"must_change_password": False}
+        sessions = {"original": actor}
+        accounts = NS(authenticate=sessions.get, get_user_governance=lambda _: governance)
+        backend = NS(service_only=True, key="first")
+        pool = NS(
+            primary_user_id=actor.id,
+            service_only=True,
+            verify_tenant_key=lambda uid, key: key == backend.key,
+        )
+        gateway = FastAPI()
+        callback, forward = bridge.handlers(accounts, pool, None)
+        gateway.post(bridge.CHECK_PATH)(callback)
+        assert not vars(gateway.state)["_state"]
+        transport = httpx.ASGITransport(app=gateway)
+        path = "/api/research/report-runs/handoffs/drafts"
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as internal:
+
+            async def check(ticket, nonce, *, claim=False, headers=None, binding=None):
+                h = {
+                    bridge.REQUEST_HEADER: ticket,
+                    bridge.GATEWAY_HEADER: backend.key,
+                    "X-RWB-Tenant-User": "alice",
+                }
+                h.update(headers or {})
+                response = await internal.post(
+                    bridge.CHECK_PATH,
+                    headers=h,
+                    json={
+                        "claim": claim,
+                        "challenge": nonce,
+                        "binding": binding or bridge._binding("GET", path, b"", b""),
+                        "snapshot": None,
+                    },
+                )
+                assert response.status_code in (200, 403)
+                return response.status_code == 200
+
+            async def begin(nonce):
+                ready = asyncio.Event()
+                disconnect = asyncio.Event()
+                release = asyncio.Event()
+                outbound = httpx.Request("GET", "http://localhost" + path)
+
+                async def send(req, **kwargs):
+                    assert "original" not in str(req.headers)
+                    ready.set()
+                    await release.wait()
+                    return httpx.Response(200, json={})
+
+                async def receive():
+                    await disconnect.wait()
+                    return {"type": "http.disconnect"}
+
+                task = asyncio.create_task(
+                    forward(
+                        NS(send=send), outbound, NS(receive=receive), "alice", "original", backend
+                    )
+                )
+                await asyncio.wait_for(ready.wait(), 2)
+                ticket = outbound.headers[bridge.REQUEST_HEADER]
+                assert not await check(ticket, nonce, claim=True, binding="different")
+                assert await check(ticket, nonce, claim=True)
+                assert not await check(ticket, nonce, claim=True)
+                return ticket, task, disconnect, release
+
+            a, b = "a" * 43, "b" * 43
+            first, t1, _, release = await begin(a)
+            second, t2, disconnect, _ = await begin(b)
+            assert first != second and await check(first, a) and await check(second, b)
+            assert not await check(first, b) and not await check(second, a)
+            for header in [
+                {"X-RWB-Tenant-User": "other"},
+                {bridge.GATEWAY_HEADER: "wrong"},
+                {"Cookie": "x=1"},
+                {"Origin": "http://localhost"},
+                {"X-Forwarded-For": "127.0.0.1"},
+            ]:
+                assert not await check(first, a, headers=header)
+            for obj, key, value in [
+                (actor, "role", "member"),
+                (actor, "id", "other"),
+                (pool, "primary_user_id", "other"),
+                (pool, "service_only", False),
+                (backend, "service_only", False),
+            ]:
+                old = getattr(obj, key)
+                setattr(obj, key, value)
+                assert not await check(first, a)
+                setattr(obj, key, old)
+            governance["must_change_password"] = True
+            assert not await check(first, a)
+            governance["must_change_password"] = False
+            disconnect.set()
+            with pytest.raises(httpx.RequestError):
+                await t2
+            assert not await check(second, b) and await check(first, a)
+            third, t3, _, _ = await begin(b)
+            t3.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await t3
+            assert not await check(third, b)
+            backend.key = "rotated"
+            assert not await check(first, a) and not await check(
+                first, a, headers={bridge.GATEWAY_HEADER: "first"}
+            )
+            release.set()
+            assert (await t1).status_code == 403
+            fourth, t4, _, finish = await begin(a)
+            sessions.clear()
+            assert not await check(fourth, a)
+            finish.set()
+            assert (await t4).status_code == 403
+            sessions["original"] = actor
+            assert not await check(fourth, a)
+            fifth, t5, _, finish = await begin(a)
+            now = 61
+            assert not await check(fifth, a)
+            finish.set()
+            assert (await t5).status_code == 403
+
+    asyncio.run(exercise())
+
+
+def _assert_handoff_delivery(browser, pool, accounts, client, path, body, monkeypatch):
+    import asyncio
+    from dataclasses import replace
+
+    original = client.send
+    primary = pool.primary_user_id
+    auth = accounts.authenticate
+    governance = accounts.get_user_governance
+    counts = {"started": 0, "finished": 0, "closed": 0}
+    revoked = set()
+    outcomes = {}
+
+    async def start(uid, backend):
+        assert uid == primary and backend.key == uid
+        counts["started"] += 1
+        return "test-ticket"
+
+    async def finish(uid, ticket):
+        assert uid == primary and ticket == "test-ticket"
+        counts["finished"] += 1
+        if mode == "finish":
+            pool.primary_user_id = "other"
+
+    class Late(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(0)
+            revoked.add(mode)
+            if mode == "primary":
+                pool.primary_user_id = "other"
+            yield b'{"private":"sensitive"}'
+
+        async def aclose(self):
+            counts["closed"] += 1
+
+    async def delayed(req, **kwargs):
+        if mode == "exception":
+            raise ValueError("synthetic send failure")
+        if mode in {"Idempotency-Key", "X-Research-User-Action"}:
+            req.headers[mode] = "changed"
+            return await original(req, **kwargs)
+        response = await original(req, **kwargs)
+        assert response.status_code == 200
+        await response.aclose()
+        return httpx.Response(200, stream=Late(), headers={"content-type": "application/json"})
+
+    with monkeypatch.context() as m:
+        m.setattr(pool, "request_started", start, raising=False)
+        m.setattr(pool, "request_finished", finish, raising=False)
+        m.setattr(client, "send", delayed)
+        m.setattr(
+            accounts,
+            "authenticate",
+            lambda token: replace(auth(token), role="member") if "role" in revoked else auth(token),
+        )
+        m.setattr(
+            accounts,
+            "get_user_governance",
+            lambda uid: (
+                {**governance(uid), "must_change_password": True}
+                if "password" in revoked
+                else governance(uid)
+            ),
+        )
+        m.setattr(
+            pool,
+            "verify_tenant_key",
+            lambda uid, k: uid == k == primary and "rotation" not in revoked,
+        )
+        for mode in (
+            "role",
+            "password",
+            "primary",
+            "rotation",
+            "finish",
+            "ok",
+            "Idempotency-Key",
+            "X-Research-User-Action",
+        ):
+            revoked.clear()
+            try:
+                res = browser.post(path, json=body)
+                outcomes[mode] = (res.status_code, b"sensitive" in res.content)
+            finally:
+                pool.primary_user_id = primary
+        mode = "exception"
+        with pytest.raises(ValueError, match="synthetic send failure"):
+            browser.post(path, json=body)
+        for name in ("Idempotency-Key", "X-Research-User-Action"):
+            assert browser.post(
+                path, json=body, headers=[(name, "a"), (name, "b")]
+            ).status_code in {400, 403}
+        assert counts == {"started": 9, "finished": 9, "closed": 6}
+        assert outcomes.pop("ok") == (200, True)
+        assert all(v == (403, False) for v in outcomes.values()), outcomes
+
+
+def test_handoff_cancel_during_cleanup():
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from app.research_web import report_handoff_bridge as bridge
+
+    async def exercise(stage):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def pause(name):
+            if name == stage:
+                entered.set()
+                await release.wait()
+
+        async def start(actor, backend):
+            calls.append("start")
+            return "runtime"
+
+        async def finish(actor, ticket):
+            assert actor == "alice" and ticket == "runtime"
+            await pause("finish")
+            calls.append("finish")
+
+        async def receive():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await pause("gather")
+
+        class Delayed(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                await pause("body")
+                yield b"{}"
+
+            async def aclose(self):
+                await pause("close")
+                calls.append("close")
+
+        async def send(req, **kwargs):
+            return httpx.Response(200, stream=Delayed())
+
+        pool = NS(request_started=start, request_finished=finish)
+        _, forward = bridge.handlers(None, pool, None)
+        outbound = httpx.Request(
+            "POST", "http://localhost/api/research/report-runs/handoffs/preview"
+        )
+        task = asyncio.create_task(
+            forward(NS(send=send), outbound, NS(receive=receive), "alice", "session", NS(key="key"))
+        )
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert bridge.REQUEST_HEADER not in outbound.headers
+        assert calls == ["start", "close", "finish"]
+
+    for stage in ("body", "gather", "close", "finish"):
+        asyncio.run(exercise(stage))
 
 
 @pytest.mark.parametrize(

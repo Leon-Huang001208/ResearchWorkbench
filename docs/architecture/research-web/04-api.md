@@ -1,5 +1,9 @@
 # Research Web 接口清单
 
+`GET /api/research/analytics/metrics` 按 category、subject、scenario 交集筛选。评分试算对目录内指标核实版本和单位。`/api/research/strategy-experiments` 提供草稿、正式实验、重放、修订、核验和对比。`/api/research/report-runs/handoffs` 在可信身份下接收实验预览与幂等草稿。详见[来源核验](../../research-web-report-handoff.md)。
+
+主租户经内部 `POST /api/server/internal/report-handoff/check` 认领单次请求并复核原会话，仅允许携带当前实例密钥的本机回环请求。实验交接要求独立的观察池执行 ID 及服务端权威核验。缺少核验返回 403，另存新稿也必须提交稳定请求键。
+
 在[成果交付中心](../../delivery-center.md)，`GET /api/research/delivery-center` 按 `q`、`view=tasks|files` 和 `status=all|draft|final|missing` 筛选当前账号可读的成果。回跳前调用 `GET /api/research/delivery-center/{task_id}` 复核来源。失效、撤权或在受限租户中访问绑定报告均返回 404。两个接口只读，不提供下载地址。
 
 [报告交付登记](../../delivery-versions.md)沿用原方案、执行、历史与局部重试接口。逐目标复核授权、格式、版本和摘要后仅作内部登记。旧记录缺少版本清单时不能重试，原件失效时不替换为新版本。

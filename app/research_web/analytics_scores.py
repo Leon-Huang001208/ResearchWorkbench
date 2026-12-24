@@ -6,10 +6,12 @@ import math
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from core.observability import get_logger
+
+from .analytics_catalog import MetricDefinition, discover_metrics, resolve_metric
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/research/analytics", tags=["analytics"])
@@ -17,6 +19,15 @@ Key = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 Number = Annotated[float, Field(ge=-1e15, le=1e15)]
 Weight = Annotated[float, Field(ge=1e-6, le=1e6)]
+
+
+@router.get("/metrics")
+def list_metrics(
+    category: str | None = Query(None, max_length=96, description="指标主分类"),
+    subject: str | None = Query(None, max_length=96, description="适用对象"),
+    scenario: str | None = Query(None, max_length=96, description="使用场景"),
+) -> tuple[MetricDefinition, ...]:
+    return discover_metrics(category=category, subject=subject, scenario=scenario)
 
 
 class Contract(BaseModel):
@@ -36,6 +47,8 @@ class Component(Contract):
     def valid_range(self) -> Self:
         if self.lower >= self.upper:
             raise ValueError("score_range_invalid")
+        if any(m.metric_id == self.metric_id for m in discover_metrics()):
+            resolve_metric(self.metric_id, version=self.metric_version).require_binding(self)
         return self
 
 

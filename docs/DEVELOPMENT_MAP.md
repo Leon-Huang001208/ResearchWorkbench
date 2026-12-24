@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## 正式实验、报告交接与账号观测
+
+在 `app/research_web/` 下沿 `analytics_scores.py` → `analytics_catalog.py` 查评分约束，沿 `report_workflows/draft_handoff.py` → `strategy_experiments.py` 查冻结样本与实验回放。交接权限沿 `tenant_policy.py` → `report_handoff_bridge.py` → `multiuser/watchlist_runs.py` 检查请求绑定、账号与执行快照。`multiuser/gateway.py` 从 `system_observation.py` 注入快照读取器。见[报告交接](research-web-report-handoff.md)和[系统观测](research-web-system-observation.md)。
+
 ## 成果交付中心
 
 `app/research_web/delivery_center.py` 提供任务查询与来源复核，界面见 `ui_frontend/src/DeliveryCenter.tsx`。四路全量覆盖 `tests/research_web/test_delivery_center.py`，分片清单见 `scripts/select_ci_pytest_shard.py`。详见[成果交付中心](delivery-center.md)。

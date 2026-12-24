@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Automation 投递恢复、团队交接授权与未写入回执保全及 CI 分片登记更新，不涉及 README 导航、安装步骤或顶层结构变更。",
-  "reason": "本次改动仅位于 app/research_web/automation/{delivery,handoff,service,transport}.py、对应离线测试与 CI 分片清单，不新增依赖、入口命令或顶层目录，README.md 无需修改。"
+  "summary": "新增指标目录、策略正式实验、报告草稿交接、主管理员账号观测及 Dockerfile 镜像导入闭包补齐。",
+  "reason": "沿用现有账号存储、本地服务与租户回环地址，不增加安装依赖或启动步骤，公开安装入口（./setup-web.sh、setup-web.cmd）、导航目录、启动命令、依赖清单及顶层目录结构相对当前主线无变更。"
 }
