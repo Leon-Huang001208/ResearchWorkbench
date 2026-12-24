@@ -194,3 +194,107 @@ export interface FinGPTM2Api {
   updateOrganization: (sessionId: string, payload: { title?: string; pinned?: boolean; archived?: boolean; folderId?: string | null }) => Promise<{ sessionId: string; title: string; organization: SessionOrganization }>;
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
 }
+
+export interface ServerExportResult {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+  format: string;
+  chartsCount: number;
+  sourcesCount: number;
+}
+
+export interface DeliveryChannelTarget {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+}
+
+export interface ReportProjectTarget {
+  id: string;
+  title: string;
+  status: string;
+}
+
+export interface LinkageTargetsResponse {
+  knowledge: {
+    enabled: boolean;
+    configured: boolean;
+    kbId: string;
+    settingsRoute: string;
+  };
+  deliveryChannels: DeliveryChannelTarget[];
+  reportProjects: ReportProjectTarget[];
+  automationRoute: string;
+}
+
+export interface SendDeliveryResult {
+  ok: boolean;
+  results: Array<{
+    channelId: string;
+    channelName: string;
+    kind: string;
+    status: string;
+    errorCode: string;
+  }>;
+  sentAt: string;
+}
+
+export interface AutomationPrefillPayload {
+  read_only: boolean;
+  created: boolean;
+  source_session_id: string;
+  title: string;
+  prompt: string;
+  symbols?: string[];
+  schedule_hint?: {
+    schedule_kind?: 'daily' | 'weekly' | 'monthly' | 'once' | string;
+    timezone?: string;
+    time?: string;
+    weekday?: number;
+  };
+  storage_key?: string;
+  target_route?: string;
+}
+
+export interface FinGPTM3Api {
+  exportSession: (payload: {
+    format: 'docx' | 'pdf' | 'zip' | 'md';
+    scope?: 'report' | 'notes';
+    turnId?: string;
+    title?: string;
+    markdown?: string;
+    includeCharts?: boolean;
+    includeDatahubCsv?: boolean;
+    zipFormats?: Array<'md' | 'docx' | 'pdf'>;
+  }) => Promise<ServerExportResult>;
+  listLinkageTargets: () => Promise<LinkageTargetsResponse>;
+  saveToKnowledge: (payload?: {
+    scope?: 'report' | 'notes';
+    turnId?: string;
+    kbId?: string;
+    title?: string;
+    markdown?: string;
+  }) => Promise<Record<string, unknown>>;
+  sendToDelivery: (payload: {
+    channelIds: string[];
+    turnId?: string;
+    title?: string;
+    summary?: string;
+    attachmentFormat?: 'none' | 'md' | 'docx' | 'pdf' | 'zip';
+  }) => Promise<SendDeliveryResult>;
+  handoffToReportProject: (payload?: {
+    workflowId?: string;
+    turnId?: string;
+    title?: string;
+    markdown?: string;
+    attachWorkspaceCharts?: boolean;
+  }) => Promise<Record<string, unknown>>;
+  getAutomationPrefill: (payload?: {
+    turnId?: string;
+    title?: string;
+    prompt?: string;
+    scheduleKind?: 'daily' | 'weekly' | 'monthly' | 'once';
+  }) => Promise<AutomationPrefillPayload>;
+}

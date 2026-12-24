@@ -1,0 +1,666 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  createFingptM3Client,
+  linkifyTickersInMarkdown,
+  parseContentDispositionFilename,
+  parseInboundFinGPTParams,
+} from '../../app/research_web/ui/fingpt-harness-client.mjs';
+import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
+import { fingptWorkspaceModel, primaryRailModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
+
+function createDomEnv(initialHash = '#/fingpt?view=ask') {
+  const listenersSymbol = Symbol('listeners');
+
+  function matchSimpleSelector(el, selector) {
+    if (!el || el.nodeType !== 1) return false;
+    const sel = selector.trim();
+    if (!sel || sel === '*') return true;
+    const parts = sel.match(/(\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|:[a-zA-Z0-9_-]+(?:\([^)]*\))?|[a-zA-Z0-9_-]+)/g);
+    if (!parts) return false;
+    for (const part of parts) {
+      if (part.startsWith('#')) {
+        if (el.getAttribute('id') !== part.slice(1)) return false;
+      } else if (part.startsWith('.')) {
+        if (!(el.getAttribute('class') || '').split(/\s+/).includes(part.slice(1))) return false;
+      } else if (part.startsWith('[')) {
+        const inner = part.slice(1, -1);
+        const containsIdx = inner.indexOf('*=');
+        const eq = inner.indexOf('=');
+        if (containsIdx !== -1) {
+          const attrName = inner.slice(0, containsIdx).trim();
+          const expected = inner.slice(containsIdx + 2).trim().replace(/^['"]|['"]$/g, '');
+          if (!String(el.getAttribute(attrName) || '').includes(expected)) return false;
+        } else if (eq === -1) {
+          if (!el.hasAttribute(inner)) return false;
+        } else {
+          const attrName = inner.slice(0, eq).trim();
+          const expected = inner.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+          if (el.getAttribute(attrName) !== expected) return false;
+        }
+      } else if (el.tagName.toLowerCase() !== part.toLowerCase()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function splitSelectorTokens(sel) {
+    const tokens = [];
+    let current = '';
+    let bracketDepth = 0;
+    for (let i = 0; i < sel.length; i += 1) {
+      const ch = sel[i];
+      if (ch === '[') bracketDepth += 1;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      if (bracketDepth === 0 && ch === '>') {
+        if (current.trim()) tokens.push(current.trim());
+        tokens.push('>');
+        current = '';
+      } else if (bracketDepth === 0 && /\s/.test(ch)) {
+        if (current.trim()) tokens.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) tokens.push(current.trim());
+    return tokens;
+  }
+
+  function matchSelector(el, selectorGroup) {
+    return selectorGroup.split(',').map((s) => s.trim()).some((sel) => {
+      const tokens = splitSelectorTokens(sel);
+      if (tokens.length === 1) return matchSimpleSelector(el, tokens[0]);
+      if (!matchSimpleSelector(el, tokens.at(-1))) return false;
+      let cur = el;
+      for (let i = tokens.length - 2; i >= 0; i -= 1) {
+        if (tokens[i] === '>') {
+          i -= 1;
+          if (!cur.parentNode || !matchSimpleSelector(cur.parentNode, tokens[i])) return false;
+          cur = cur.parentNode;
+          continue;
+        }
+        let p = cur.parentNode;
+        while (p && !matchSimpleSelector(p, tokens[i])) p = p.parentNode;
+        if (!p) return false;
+        cur = p;
+      }
+      return true;
+    });
+  }
+
+  class DomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+    }
+    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this._stopped = true; }
+  }
+
+  class Node {
+    constructor(nodeType, doc) {
+      this.nodeType = nodeType;
+      this.ownerDocument = doc;
+      this.parentNode = null;
+      this.childNodes = [];
+      this[listenersSymbol] = new Map();
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    get lastChild() { return this.childNodes.at(-1) || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.childNodes.indexOf(this);
+      return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(ref);
+      child.parentNode = this;
+      this.childNodes.splice(idx < 0 ? this.childNodes.length : idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+      return false;
+    }
+    addEventListener(type, fn) {
+      if (!this[listenersSymbol].has(type)) this[listenersSymbol].set(type, new Set());
+      this[listenersSymbol].get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this[listenersSymbol].get(type)?.delete(fn); }
+    dispatchEvent(event) {
+      event.target = event.target || this;
+      let cur = this;
+      while (cur) {
+        event.currentTarget = cur;
+        for (const fn of [...(cur[listenersSymbol].get(event.type) || [])]) fn.call(cur, event);
+        if (!event.bubbles || event._stopped) break;
+        cur = cur.parentNode;
+      }
+      return !event.defaultPrevented;
+    }
+  }
+
+  class TextNode extends Node {
+    constructor(text, doc) { super(3, doc); this.nodeValue = String(text); }
+    get textContent() { return this.nodeValue; }
+    set textContent(v) { this.nodeValue = String(v); }
+  }
+
+  class CommentNode extends Node {
+    constructor(text, doc) { super(8, doc); this.nodeValue = String(text); }
+  }
+
+  class Element extends Node {
+    constructor(tagName, doc, ns = 'http://www.w3.org/1999/xhtml') {
+      super(1, doc);
+      this.tagName = ns === 'http://www.w3.org/1999/xhtml' ? tagName.toUpperCase() : tagName;
+      this.nodeName = this.tagName;
+      this.namespaceURI = ns;
+      this._attrs = new Map();
+      this.style = {
+        setProperty: (k, v) => { this.style[k] = v; },
+        removeProperty: (k) => { delete this.style[k]; },
+      };
+      this.dataset = {};
+      this._value = '';
+      this._checked = false;
+      this.disabled = false;
+      this.oninput = null;
+    }
+    get checked() { return this._checked; }
+    set checked(v) { this._checked = Boolean(v); }
+    get id() { return this.getAttribute('id') || ''; }
+    set id(v) { this.setAttribute('id', v); }
+    get type() { return this.getAttribute('type') || ''; }
+    set type(v) { this.setAttribute('type', v); }
+    get className() { return this.getAttribute('class') || ''; }
+    set className(v) { this.setAttribute('class', v); }
+    get value() { return this._value; }
+    set value(v) { this._value = v == null ? '' : String(v); }
+    get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+    get options() { return this.querySelectorAll('option'); }
+    setAttribute(name, val) {
+      const k = String(name);
+      const s = String(val);
+      this._attrs.set(k, s);
+      if (k === 'disabled') this.disabled = true;
+      if (k === 'value') this._value = s;
+      if (k.startsWith('data-')) {
+        const prop = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[prop] = s;
+      }
+    }
+    getAttribute(name) { return this._attrs.has(name) ? this._attrs.get(name) : null; }
+    hasAttribute(name) { return this._attrs.has(name); }
+    removeAttribute(name) {
+      this._attrs.delete(name);
+      if (name === 'disabled') this.disabled = false;
+    }
+    get textContent() {
+      return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.nodeType === 1 ? c.textContent : '')).join('');
+    }
+    set textContent(v) {
+      this.childNodes = [];
+      if (v !== '' && v != null) this.appendChild(new TextNode(v, this.ownerDocument));
+    }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = v; }
+    getBoundingClientRect() { return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; }
+    focus() { this.ownerDocument.activeElement = this; }
+    blur() {}
+    scrollIntoView() {}
+    showModal() { this.open = true; this.setAttribute('open', ''); }
+    close() { this.open = false; this.removeAttribute('open'); }
+    click() {
+      if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.getAttribute('type') === 'checkbox')) {
+        this._checked = !this._checked;
+        this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+        this.dispatchEvent(new DomEvent('change', { bubbles: true }));
+        return;
+      }
+      this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) { if (matchSelector(cur, sel)) return cur; cur = cur.parentNode; }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1) { if (matchSelector(c, sel)) out.push(c); walk(c); }
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+
+  class Document extends Node {
+    constructor() {
+      super(9, null);
+      this.ownerDocument = this;
+      this.documentElement = new Element('html', this);
+      this.head = new Element('head', this);
+      this.body = new Element('body', this);
+      this.documentElement.appendChild(this.head);
+      this.documentElement.appendChild(this.body);
+      this.activeElement = this.body;
+      this.defaultView = null;
+      this.oninput = null;
+    }
+    createElement(tag) { return new Element(tag, this); }
+    createElementNS(ns, tag) { return new Element(tag, this, ns); }
+    createTextNode(t) { return new TextNode(t, this); }
+    createComment(t) { return new CommentNode(t, this); }
+    getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+    querySelector(sel) { return this.documentElement.querySelector(sel); }
+    querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
+  }
+
+  const doc = new Document();
+  class HTMLIFrameElement extends Element {}
+  class HTMLInputElement extends Element {}
+  class HTMLTextAreaElement extends Element {}
+  class HTMLSelectElement extends Element {}
+  class HTMLDialogElement extends Element {}
+  class SVGElement extends Element {}
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  const timers = new Set();
+  const trackTimeout = (fn, ms) => {
+    const id = setTimeout(() => { timers.delete(id); fn(); }, ms);
+    timers.add(id);
+    return id;
+  };
+  const trackClearTimeout = (id) => { timers.delete(id); clearTimeout(id); };
+  const win = {
+    document: doc,
+    location: { hash: initialHash, search: '', origin: 'http://127.0.0.1:18088' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    requestAnimationFrame: (fn) => trackTimeout(fn, 0),
+    cancelAnimationFrame: (id) => trackClearTimeout(id),
+    setTimeout: trackTimeout,
+    clearTimeout: trackClearTimeout,
+    localStorage: storage,
+    sessionStorage: storage,
+    HTMLElement: Element,
+    Element,
+    Node,
+    HTMLIFrameElement,
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLDialogElement,
+    SVGElement,
+    Event: DomEvent,
+    CustomEvent: DomEvent,
+    navigator: { clipboard: { writeText: async () => {} } },
+  };
+  doc.defaultView = win;
+
+  const keys = [
+    'window', 'document', 'HTMLElement', 'Element', 'Node', 'HTMLIFrameElement',
+    'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement',
+    'SVGElement', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'CustomEvent', 'localStorage', 'sessionStorage',
+  ];
+  const originals = {};
+  for (const k of keys) originals[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+  const assign = (k, v) => Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  assign('window', win);
+  assign('document', doc);
+  assign('HTMLElement', Element);
+  assign('Element', Element);
+  assign('Node', Node);
+  assign('HTMLIFrameElement', HTMLIFrameElement);
+  assign('HTMLInputElement', HTMLInputElement);
+  assign('HTMLTextAreaElement', HTMLTextAreaElement);
+  assign('HTMLSelectElement', HTMLSelectElement);
+  assign('HTMLDialogElement', HTMLDialogElement);
+  assign('SVGElement', SVGElement);
+  assign('matchMedia', win.matchMedia);
+  assign('requestAnimationFrame', win.requestAnimationFrame);
+  assign('cancelAnimationFrame', win.cancelAnimationFrame);
+  assign('CustomEvent', DomEvent);
+  assign('localStorage', storage);
+  assign('sessionStorage', storage);
+
+  return {
+    doc,
+    win,
+    Event: DomEvent,
+    storageMap: store,
+    cleanup() {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      for (const k of keys) {
+        if (originals[k]) Object.defineProperty(globalThis, k, originals[k]);
+        else delete globalThis[k];
+      }
+    },
+  };
+}
+
+const flush = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+
+test('M3 client calls all locked #151 export & linkage endpoints with X-Research-User-Action and RFC 5987 filename parsing', async () => {
+  assert.equal(
+    parseContentDispositionFilename("attachment; filename=\"fallback.pdf\"; filename*=UTF-8''%E8%8C%85%E5%8F%B0%E6%B7%B1%E5%BA%A6.pdf"),
+    '茅台深度.pdf',
+  );
+
+  const calls = [];
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method || 'GET', headers: init.headers || {}, body: init.body });
+    if (url.endsWith('/export')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([
+          ['content-type', 'application/pdf'],
+          ['content-disposition', "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"],
+          ['x-fingpt-export-format', 'pdf'],
+          ['x-fingpt-export-charts', '2'],
+          ['x-fingpt-export-sources', '3'],
+        ]),
+        async blob() { return new Blob(['%PDF-1.4']); },
+      };
+    }
+    const okJson = (data) => ({ ok: true, status: 200, async json() { return data; } });
+    if (url.endsWith('/linkages/targets')) {
+      return okJson({
+        knowledge: { enabled: true, configured: true, kb_id: 'kb-main', settings_route: '#/settings/knowledge' },
+        delivery_channels: [{ id: 'ch-1', name: '投研飞书群', kind: 'feishu', enabled: true }],
+        report_projects: [{ id: 'wf-1', title: '白酒月报项目', status: 'active' }],
+        automation_route: '#/automations',
+      });
+    }
+    if (url.endsWith('/linkages/save-knowledge')) return okJson({ ok: true, document_id: 'doc-1' });
+    if (url.endsWith('/linkages/send-delivery')) {
+      return okJson({ ok: true, results: [{ channel_id: 'ch-1', channel_name: '投研飞书群', kind: 'feishu', status: 'sent', error_code: '' }], sent_at: '2026-12-24T10:00:00Z' });
+    }
+    if (url.endsWith('/linkages/handoff-report-project')) {
+      return okJson({ mode: 'draft', storage_key: 'rwb.reports.logic_draft_handoff.v1', target_route: '#/reports?from=fingpt', draft_handoff: { source: 'fingpt_harness', title: '茅台估值' } });
+    }
+    if (url.endsWith('/linkages/automation-prefill')) {
+      return okJson({
+        read_only: true, created: false, source_session_id: 'ext-1',
+        title: '贵州茅台周度跟踪', prompt: '每周复核 600519.SH',
+        symbols: ['600519.SH'], schedule_hint: { schedule_kind: 'weekly', timezone: 'Asia/Shanghai', time: '09:00', weekday: 0 },
+        storage_key: 'rwb.automation.fingpt_prefill.v1', target_route: '#/automations?from=fingpt',
+      });
+    }
+    return okJson({});
+  };
+
+  const client = createFingptM3Client('/api/research/fingpt-harness', fakeFetch);
+  const exp = await client.exportSession('ext-1', { format: 'pdf', scope: 'report', title: '报告' });
+  assert.equal(exp.filename, '报告.pdf');
+  assert.equal(exp.chartsCount, 2);
+  assert.equal(exp.sourcesCount, 3);
+
+  const targets = await client.listLinkageTargets();
+  assert.equal(targets.knowledge.kbId, 'kb-main');
+  assert.equal(targets.deliveryChannels[0].name, '投研飞书群');
+  assert.equal(targets.reportProjects[0].id, 'wf-1');
+
+  await client.saveToKnowledge('ext-1', { scope: 'notes', title: '研究笔记', markdown: '重点核对现金流' });
+  const kbCall = calls.find((c) => c.url.endsWith('/linkages/save-knowledge'));
+  assert.equal(kbCall.headers['X-Research-User-Action'], '?1');
+
+  const deliv = await client.sendToDelivery('ext-1', { channelIds: ['ch-1'], attachmentFormat: 'pdf' });
+  assert.equal(deliv.ok, true);
+  assert.equal(calls.find((c) => c.url.endsWith('/linkages/send-delivery')).headers['X-Research-User-Action'], '?1');
+
+  const handoff = await client.handoffToReportProject('ext-1', { title: '茅台估值', markdown: '# 茅台' });
+  assert.equal(handoff.mode, 'draft');
+  assert.equal(calls.find((c) => c.url.endsWith('/linkages/handoff-report-project')).headers['X-Research-User-Action'], '?1');
+
+  const prefill = await client.getAutomationPrefill('ext-1', { title: '茅台周度跟踪', prompt: '跟踪 600519.SH' });
+  assert.equal(prefill.read_only, true);
+  assert.equal(prefill.created, false);
+  assert.equal(prefill.storage_key, 'rwb.automation.fingpt_prefill.v1');
+});
+
+test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blocks, inline code, URLs, citations, and acronyms', () => {
+  const input = [
+    '关注 600519.SH、300750.SZ、00700.HK 与 AAPL，对比 API/PDF/GDP/ROE/USD 指标 [S1]。',
+    '已有链接 [宁德时代](#/assets?asset=300750.SZ&view=overview) 和 https://example.com/AAPL 不应重复嵌套。',
+    '行内代码 `600519.SH` 和 `NVDA` 不转换。',
+    '```python',
+    'ticker = "600519.SH" # AAPL inside fence',
+    '```',
+  ].join('\n');
+
+  const output = linkifyTickersInMarkdown(input);
+  assert.match(output, /\[600519\.SH\]\(#\/assets\?asset=600519\.SH&view=overview\)/);
+  assert.match(output, /\[300750\.SZ\]\(#\/assets\?asset=300750\.SZ&view=overview\)/);
+  assert.match(output, /\[00700\.HK\]\(#\/assets\?asset=00700\.HK&view=overview\)/);
+  assert.match(output, /\[AAPL\]\(#\/assets\?asset=AAPL&view=overview\)/);
+  // Acronyms untouched
+  assert.doesNotMatch(output, /\[API\]\(#\/assets/);
+  assert.doesNotMatch(output, /\[PDF\]\(#\/assets/);
+  assert.doesNotMatch(output, /\[GDP\]\(#\/assets/);
+  assert.doesNotMatch(output, /\[ROE\]\(#\/assets/);
+  assert.doesNotMatch(output, /\[USD\]\(#\/assets/);
+  // Inline code, URL, existing link, and fenced code untouched
+  assert.match(output, /`600519\.SH`/);
+  assert.match(output, /`NVDA`/);
+  assert.match(output, /https:\/\/example\.com\/AAPL /);
+  assert.match(output, /ticker = "600519\.SH" # AAPL inside fence/);
+
+  assert.deepEqual(parseInboundFinGPTParams('#/fingpt?symbol=600519.SH&view=ask'), { symbol: '600519.SH', prompt: '' });
+  assert.deepEqual(parseInboundFinGPTParams('#/fingpt?view=ask&prompt=%E5%88%86%E6%9E%90%E8%8C%85%E5%8F%B0'), { symbol: '', prompt: '分析茅台' });
+});
+
+test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ticker links, and inbound ?symbol prefill', async () => {
+  const env = createDomEnv('#/fingpt?symbol=600519.SH&view=ask');
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = () => 'blob:mock';
+  URL.revokeObjectURL = () => {};
+
+  try {
+    const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = shell.createWorkbench(container);
+
+    const m3Calls = [];
+    const mockM3 = {
+      exportSession: async (payload) => {
+        m3Calls.push(['exportSession', payload]);
+        return { blob: new Blob(['ok']), filename: `report.${payload.format}`, contentType: 'application/octet-stream', format: payload.format, chartsCount: 1, sourcesCount: 1 };
+      },
+      listLinkageTargets: async () => {
+        m3Calls.push(['listLinkageTargets']);
+        return {
+          knowledge: { enabled: true, configured: true, kbId: 'kb-1', settingsRoute: '#/settings/knowledge' },
+          deliveryChannels: [{ id: 'ch-1', name: '机构投研群', kind: 'feishu', enabled: true }],
+          reportProjects: [{ id: 'wf-1', title: '白酒月报', status: 'active' }],
+          automationRoute: '#/automations',
+        };
+      },
+      saveToKnowledge: async (payload) => {
+        m3Calls.push(['saveToKnowledge', payload]);
+        return { ok: true };
+      },
+      sendToDelivery: async (payload) => {
+        m3Calls.push(['sendToDelivery', payload]);
+        return { ok: true, results: [{ channelId: 'ch-1', channelName: '机构投研群', kind: 'feishu', status: 'sent', errorCode: '' }], sentAt: '2026-12-24' };
+      },
+      handoffToReportProject: async (payload) => {
+        m3Calls.push(['handoffToReportProject', payload]);
+        return { mode: 'draft', storage_key: 'rwb.reports.logic_draft_handoff.v1', target_route: '#/reports?from=fingpt', draft_handoff: { source: 'fingpt_harness', title: payload.title, markdown: payload.markdown } };
+      },
+      getAutomationPrefill: async (payload) => {
+        m3Calls.push(['getAutomationPrefill', payload]);
+        return {
+          read_only: true, created: false, source_session_id: 'ext-m3',
+          title: '茅台周度跟踪', prompt: '核对 600519.SH',
+          schedule_hint: { schedule_kind: 'weekly', timezone: 'Asia/Shanghai', time: '09:00', weekday: 0 },
+          storage_key: 'rwb.automation.fingpt_prefill.v1', target_route: '#/automations?from=fingpt',
+        };
+      },
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        items: [{ id: 'builtin-codex', name: 'Codex', available: true, status: 'ready', default_model: 'gpt-5.4', models: ['gpt-5.4'] }],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+      },
+      harnessSessions: [],
+      sessions: [],
+      capabilities: [],
+      tools: [],
+      runtime: { connected: true },
+    };
+
+    // 1. Inbound ?symbol=600519.SH prefill on home keeps external harness default
+    let prefDraft = '';
+    const homeRoute = { page: 'fingpt', terminal: true };
+    const homeState = { route: homeRoute, detail: null, draft: '', selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4', researchMode: 'deep', toolIds: [], methodIds: [], expectedFormats: null };
+    const homeTerminal = terminalModel({
+      api: {},
+      controller: {
+        state: homeState,
+        setDraft: (v) => { prefDraft = v; },
+        prefillTerminal: (v) => { prefDraft = v; return 'applied'; },
+        cancel: async () => {},
+      },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    homeTerminal.skills = async () => [];
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: homeRoute }),
+      rail: primaryRailModel({ route: homeRoute }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: homeState, route: homeRoute, detail: null, catalog, terminal: homeTerminal }),
+    });
+    await flush(80);
+    assert.match(prefDraft, /600519\.SH/, 'Inbound ?symbol=600519.SH must prefill composer prompt');
+
+    // 2. Active external session: ticker links, unified Export & Deliver modal, and Notes save-to-KB
+    const route = { page: 'fingpt', terminal: true, sessionId: 'ext-m3' };
+    const detail = {
+      id: 'ext-m3',
+      title: '茅台估值深度',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'gpt-5.4',
+      mode: 'deep',
+      status: 'completed',
+      sources: [{ id: 'S1', title: '茅台年报', source_kind: 'datahub', provider: 'wind', turn_id: 't1' }],
+      user_notes: { content: '重点追踪茅台批价与 ROE', inject_to_context: true, updated_at: 1700000000 },
+      ai_notes: [],
+      turns: [{ turn_id: 't1', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', transport_used: 'acp', duration_ms: 4200 }],
+      messages: [
+        { id: 'u1', role: 'user', text: '分析 600519.SH 与 AAPL', turn_id: 't1' },
+        { id: 'a1', role: 'assistant', text: '# 估值复盘\n\n核心标的 600519.SH 与 AAPL，参考 ROE 指标 [S1]。', turn_id: 't1' },
+      ],
+    };
+    const state = { route, detail, draft: '', selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4', researchMode: 'deep', toolIds: [], methodIds: [], expectedFormats: null };
+    const terminal = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {} },
+      catalog: { ...catalog, harnessSessions: [detail] },
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    terminal.m3 = mockM3;
+    terminal.skills = async () => [];
+
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog: { ...catalog, harnessSessions: [detail] }, terminal }),
+    });
+    await flush(100);
+
+    // Verify auto-linked tickers in assistant response
+    const assistant = container.querySelector('.fg-assistant');
+    assert.ok(assistant.querySelector('a[href="#/assets?asset=600519.SH&view=overview"]'), '600519.SH must auto-link to Asset detail');
+    assert.ok(assistant.querySelector('a[href="#/assets?asset=AAPL&view=overview"]'), 'AAPL must auto-link to Asset detail');
+    assert.equal(assistant.querySelector('a[href*="asset=ROE"]'), null, 'ROE acronym must NOT link to Asset detail');
+
+    // Open unified Export & Deliver modal from AnswerActions
+    container.querySelector('.fg-actions button[aria-label="导出"]').click();
+    await flush(100);
+    const modal = container.querySelector('.fg-export-modal');
+    assert.ok(modal, 'Unified Export & Deliver modal opens');
+    assert.ok(modal.querySelector('[data-export-format="docx"]'));
+    assert.ok(modal.querySelector('[data-export-format="pdf"]'));
+    assert.ok(modal.querySelector('[data-export-format="zip"]'));
+    assert.ok(modal.querySelector('[data-linkage-action="knowledge"]'));
+    assert.ok(modal.querySelector('[data-linkage-action="delivery"]'));
+    assert.ok(modal.querySelector('[data-linkage-action="report"]'));
+    assert.ok(modal.querySelector('[data-linkage-action="automation"]'));
+
+    // Click Server PDF export
+    modal.querySelector('[data-export-format="pdf"]').click();
+    await flush(80);
+    assert.ok(m3Calls.some(([fn, p]) => fn === 'exportSession' && p.format === 'pdf'));
+
+    // Reopen and test Automation read-only prefill -> writes sessionStorage & navigates
+    container.querySelector('.fg-actions button[aria-label="导出"]').click();
+    await flush(100);
+    container.querySelector('.fg-export-modal [data-linkage-action="automation"]').click();
+    await flush(80);
+    assert.ok(m3Calls.some(([fn]) => fn === 'getAutomationPrefill'));
+    assert.ok(env.storageMap.has('rwb.automation.fingpt_prefill.v1'), 'Automation prefill payload must be stored in sessionStorage');
+    assert.equal(env.win.location.hash, '#/automations?from=fingpt');
+
+    // Test Notes tab Save-to-Knowledge button
+    const desk = container.querySelector('.fg-desk');
+    desk.querySelector('[data-panel-tab="notes"]').click();
+    await flush(60);
+    const saveNotesKbBtn = desk.querySelector('[data-save-notes-kb="true"]');
+    assert.ok(saveNotesKbBtn, 'Notes tab must expose compact 保存到知识库 icon button');
+    saveNotesKbBtn.click();
+    await flush(80);
+    assert.ok(m3Calls.some(([fn, p]) => fn === 'saveToKnowledge' && p.scope === 'notes'));
+  } finally {
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+    env.cleanup();
+  }
+});

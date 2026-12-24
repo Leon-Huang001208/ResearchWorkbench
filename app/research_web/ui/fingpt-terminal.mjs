@@ -6,6 +6,7 @@ import {
   BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
   createFingptM2Client,
+  createFingptM3Client,
   harnessesAuthorized,
   projectHarnessSession,
   resolveSessionFamily,
@@ -332,6 +333,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   const harnessesAllowed = harnessesAuthorized(catalog);
   const isExternalSelected = isExternalSession || (!sid && Boolean(s.selectedHarnessId) && harnessesAllowed);
   const m2Api = harnessesAllowed || isExternalSession ? createFingptM2Client() : null;
+  const m3Api = harnessesAllowed || isExternalSession ? createFingptM3Client() : null;
   const externalHistory = list(catalog.harnessSessions).filter(t => !t.deleted_at).map(t => {
     const active = t.id === sid;
     const status = active ? d.status : t.status;
@@ -492,6 +494,14 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     },
     searchSessions: (opts) => m2Api.searchSessions(opts),
   } : undefined;
+  const m3 = m3Api ? {
+    exportSession: (payload) => m3Api.exportSession(session(), payload),
+    listLinkageTargets: () => m3Api.listLinkageTargets(),
+    saveToKnowledge: (payload) => m3Api.saveToKnowledge(session(), payload),
+    sendToDelivery: (payload) => m3Api.sendToDelivery(session(), payload),
+    handoffToReportProject: (payload) => m3Api.handoffToReportProject(session(), payload),
+    getAutomationPrefill: (payload) => m3Api.getAutomationPrefill(session(), payload),
+  } : undefined;
   return {
     openReferences,
     sessionFamily,
@@ -504,6 +514,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
     qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
     m2,
+    m3,
     engine: isExternalSession ? 'external_harness' : (d.execution_engine || s.terminalEngine || 'alphadesk'),
     model: isExternalSession ? [d.harness_name || d.harness_id, d.model].filter(Boolean).join(' · ') : (d.model || ''),
     recipe:s.deskSkill || undefined,

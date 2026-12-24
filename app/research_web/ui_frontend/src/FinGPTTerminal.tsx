@@ -6,6 +6,8 @@ import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTResearchPanel } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
+import { FinGPTExportModal } from './FinGPTExportModal';
+import { linkifyTickersInMarkdown, parseInboundFinGPTParams } from './fingpt-ticker-links';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -14,6 +16,7 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   AiNoteItem,
   FinGPTM2Api,
+  FinGPTM3Api,
   QualitySummary,
   ResearchPanelTabId,
   ResearchStudyItem,
@@ -68,6 +71,7 @@ export interface TerminalModel {
   organization?:SessionOrganization;
   qualitySummary?:QualitySummary;
   m2?:FinGPTM2Api;
+  m3?:FinGPTM3Api;
   engine:string;desk?:ResearchRound;recipe?:SkillChoice;
   options:(engine:string,skill?:SkillChoice)=>void;
   skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
@@ -417,10 +421,11 @@ function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:str
 }
 
 function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:number)=>void}) {
-  const content = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
+  const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });
+  const content = linkifyTickersInMarkdown(withCitations);
   return <div className="fg-body" onClick={event=>{
     const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
     if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
@@ -551,6 +556,7 @@ export function FinGPTTerminal(p:FormProps) {
   const notesScroll=useRef(true);
   const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
   const [downloadReport,setDownloadReport]=useState<ResearchExport>();
+  const [downloadTurnId,setDownloadTurnId]=useState<string|undefined>();
   const [saving,setSaving]=useState('');
   const [exportError,setExportError]=useState('');
   const readMode=record?.mode || mode.value;
@@ -620,7 +626,7 @@ export function FinGPTTerminal(p:FormProps) {
   const controls=researchModes.map(({value,label})=>({value,label}));
 
   const functions=[...t.tools,...t.capabilities];
-  const openExport=(report:ResearchExport)=>{setExportError('');setDownloadReport(report);};
+  const openExport=(report:ResearchExport,turnId?:string)=>{setExportError('');setDownloadTurnId(turnId);setDownloadReport(report);};
   async function saveReport(format:string){
     if(!downloadReport || saving)return;
     setSaving(format);setExportError('');
@@ -674,17 +680,33 @@ export function FinGPTTerminal(p:FormProps) {
     setDraft(prompt);
     requestAnimationFrame(()=>{input.current?.focus();});
   }
+  const lastInboundHashRef = useRef('');
   useEffect(()=>{
     if(p.sessionId){setPrefill('');return;}
     const consumePrefill=()=>{
-      const prompt=takePrompt(p.accountNamespace);
-      if(!prompt)return;
-      if(enabled)applyPrefill(prompt);
-      else setPrefill(prompt);
+      const queued=takePrompt(p.accountNamespace);
+      if(queued){
+        if(enabled)applyPrefill(queued);
+        else setPrefill(queued);
+        return;
+      }
+      const currentHash = typeof window !== 'undefined' ? window.location?.hash || '' : '';
+      if (!currentHash || currentHash === lastInboundHashRef.current) return;
+      const inbound = parseInboundFinGPTParams(currentHash);
+      const inboundText = inbound.prompt || (inbound.symbol ? `请分析 ${inbound.symbol} 的最新基本面、估值分位与核心催化/风险` : '');
+      if (inboundText) {
+        lastInboundHashRef.current = currentHash;
+        if (enabled) applyPrefill(inboundText);
+        else setPrefill(inboundText);
+      }
     };
     consumePrefill();
     window.addEventListener('rwb:fingpt-prefill',consumePrefill);
-    return ()=>window.removeEventListener('rwb:fingpt-prefill',consumePrefill);
+    window.addEventListener('hashchange',consumePrefill);
+    return ()=>{
+      window.removeEventListener('rwb:fingpt-prefill',consumePrefill);
+      window.removeEventListener('hashchange',consumePrefill);
+    };
   },[p.sessionId,p.accountNamespace,enabled]);
   useLayoutEffect(()=>{
     const container=terminal.current?.parentElement;
@@ -1066,6 +1088,7 @@ export function FinGPTTerminal(p:FormProps) {
       legacyQuality={!record ? t.quality : undefined}
       legacyIssues={!record ? t.issues : undefined}
       m2={t.m2}
+      m3={t.m3}
       onOpenMaterialModal={()=>setMaterialModalOpen(true)}
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
       onOpenSource={(n)=>source(n,pinned)}
@@ -1150,7 +1173,7 @@ export function FinGPTTerminal(p:FormProps) {
         <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report)}>导出</Button>
+        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report,round?.turnId)}>导出</Button>
       </header>
       {body}
     </section>;
@@ -1174,7 +1197,7 @@ export function FinGPTTerminal(p:FormProps) {
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
         {(showActions || turnMeta) && <div className="fg-answer-footer">
-          {showActions && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+          {showActions && <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
             run={run}/>}
@@ -1269,16 +1292,29 @@ export function FinGPTTerminal(p:FormProps) {
         <Markdown text={full.report.markdown} sources={full.report.sources} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
-    <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={()=>{if(!saving)setDownloadReport(undefined);}}>
-      {downloadReport && <div className="fg-dialog fg-export-options">
-        <strong>{reportTitle(downloadReport)}</strong>
-        {Object.entries({docx:'Word 文档',pdf:'打印 / PDF',png:'长图 PNG',md:'Markdown'}).map(([format,name])=>
-          <Button key={format} variant="ghost" disabled={!!saving} pending={saving===format} onClick={()=>void saveReport(format)}>
-            <ShellIcon name={saving===format?'spinner':'download'}/>{saving===format?'导出中…':name}
-          </Button>)}
-        {exportError && <p className="fg-error" role="alert">{exportError}</p>}
-      </div>}
-    </GlassModal>
+    {m2Enabled && t.m3 && p.sessionId ? (
+      <FinGPTExportModal
+        open={Boolean(downloadReport)}
+        report={downloadReport}
+        turnId={downloadTurnId}
+        sessionId={p.sessionId}
+        isExternalSession={t.sessionFamily==='external_harness'}
+        m3={t.m3}
+        onClose={()=>{setDownloadReport(undefined);setDownloadTurnId(undefined);}}
+        onLog={t.log}
+      />
+    ) : (
+      <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={()=>{if(!saving)setDownloadReport(undefined);}}>
+        {downloadReport && <div className="fg-dialog fg-export-options">
+          <strong>{reportTitle(downloadReport)}</strong>
+          {Object.entries({docx:'Word 文档',pdf:'打印 / PDF',png:'长图 PNG',md:'Markdown'}).map(([format,name])=>
+            <Button key={format} variant="ghost" disabled={!!saving} pending={saving===format} onClick={()=>void saveReport(format)}>
+              <ShellIcon name={saving===format?'spinner':'download'}/>{saving===format?'导出中…':name}
+            </Button>)}
+          {exportError && <p className="fg-error" role="alert">{exportError}</p>}
+        </div>}
+      </GlassModal>
+    )}
     <FinGPTMaterialModal
       open={materialModalOpen}
       onClose={()=>setMaterialModalOpen(false)}

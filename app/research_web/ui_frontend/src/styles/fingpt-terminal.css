@@ -2654,3 +2654,156 @@ a.fg-icon-action.rwb-button:hover {
 :root[data-theme='dark'] .fg-m2-history .fg-study[data-selected='true'] {
   background: color-mix(in srgb, var(--surface) 90%, var(--accent) 6%);
 }
+
+
+/* FinGPT M3: Unified Export & Cross-Module Deliver Modal (Light + Dark Dual-Theme) */
+.fg-export-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.fg-export-doc-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.fg-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.fg-export-section h4 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--muted);
+  letter-spacing: 0.03em;
+}
+.fg-export-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+@media (max-width: 34rem) {
+  .fg-export-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.fg-export-item.rwb-button {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-2-5);
+  width: 100%;
+  height: auto;
+  min-height: var(--space-12);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  text-align: left;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.fg-export-item.rwb-button:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+.fg-export-item.rwb-button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.fg-export-item .ui-icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-top: 2px;
+  color: var(--accent);
+}
+.fg-export-item > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fg-export-item strong {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.fg-export-item small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-snug);
+}
+
+.fg-linkage-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--hover);
+}
+.fg-linkage-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+.fg-linkage-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--text);
+  cursor: pointer;
+}
+.fg-linkage-check input {
+  accent-color: var(--accent);
+}
+.fg-linkage-check small {
+  color: var(--muted);
+}
+.fg-linkage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.fg-delivery-results {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+.fg-delivery-results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.fg-delivery-results small {
+  color: var(--muted);
+}
+
+:root[data-theme='dark'] .fg-export-item.rwb-button {
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+}
+:root[data-theme='dark'] .fg-export-item.rwb-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+:root[data-theme='dark'] .fg-linkage-subpanel {
+  background: color-mix(in srgb, var(--surface) 76%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+}

@@ -1731,3 +1731,300 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
     },
   };
 }
+
+/**
+ * Parse RFC 5987 `filename*=` or plain `filename=` from a Content-Disposition header.
+ */
+export function parseContentDispositionFilename(headerValue, fallback = 'FinGPT-export') {
+  const raw = safeText(headerValue);
+  const starMatch = raw.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/);
+  if (starMatch?.[1]) {
+    try {
+      return decodeURIComponent(starMatch[1].trim());
+    } catch {
+      return starMatch[1].trim();
+    }
+  }
+  const quotedMatch = raw.match(/filename\s*=\s*"([^"]+)"/);
+  if (quotedMatch?.[1]) return quotedMatch[1].trim();
+  const bareMatch = raw.match(/filename\s*=\s*([^;\r\n]+)/);
+  if (bareMatch?.[1]) return bareMatch[1].trim();
+  return fallback;
+}
+
+const KNOWN_US_TICKERS = new Set([
+  'AAPL', 'MSFT', 'NVDA', 'TSLA', 'GOOGL', 'GOOG', 'AMZN', 'META', 'TSM', 'BABA',
+  'PDD', 'JD', 'BIDU', 'NIO', 'XPEV', 'LI', 'BILI', 'AMD', 'INTC', 'AVGO', 'ASML',
+  'JPM', 'SPY', 'QQQ', 'TLT', 'GLD', 'VOO', 'ORCL', 'CRM', 'NFLX', 'DIS', 'KO',
+  'PEP', 'COST', 'WMT', 'JNJ', 'LLY', 'NVO', 'UNH', 'GS', 'BAC', 'XOM', 'CVX',
+  'BA', 'CAT', 'IBM', 'PLTR', 'ARM', 'MU', 'QCOM', 'TXN', 'ADBE', 'NOW', 'SNOW',
+  'UBER', 'SHOP', 'COIN', 'MSTR', 'SMCI', 'DELL', 'CRWD', 'PANW', 'TCEHY', 'NTES',
+]);
+
+function linkifyPlainMarkdownSegment(segment) {
+  // Split out existing markdown links and raw URLs so we never nest links or corrupt URLs.
+  const tokenRe = /(\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
+  const parts = segment.split(tokenRe);
+  const tickerRe =
+    /(?<![A-Za-z0-9_./#-])(\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]{1,5}\.US|\$[A-Z]{2,5}|(?:[A-Z]{2,5}))(?![A-Za-z0-9_./#])/g;
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part; // Existing link or raw URL
+      return part.replace(tickerRe, (full, rawSymbol) => {
+        const clean = rawSymbol.startsWith('$') ? rawSymbol.slice(1) : rawSymbol;
+        const isCnOrHkOrUsSuffix =
+          /^\d{6}\.(?:SH|SZ|BJ)$/.test(clean) ||
+          /^\d{4,5}\.HK$/.test(clean) ||
+          /^[A-Z]{1,5}\.US$/.test(clean);
+        const isKnownUs = rawSymbol.startsWith('$')
+          ? /^[A-Z]{2,5}$/.test(clean)
+          : KNOWN_US_TICKERS.has(clean);
+        if (!isCnOrHkOrUsSuffix && !isKnownUs) return full;
+        const assetHref = `#/assets?asset=${encodeURIComponent(clean)}&view=overview`;
+        return `[${full}](${assetHref})`;
+      });
+    })
+    .join('');
+}
+
+/**
+ * Auto-link recognized financial tickers (A-share .SH/.SZ/.BJ, .HK, .US, $TICKER, major US tickers)
+ * to `#/assets?asset=<symbol>&view=overview` while skipping fenced code blocks, inline code,
+ * existing markdown links, URLs, citations, and common English acronyms.
+ */
+export function linkifyTickersInMarkdown(markdown) {
+  const text = safeText(markdown);
+  if (!text) return '';
+  const lines = text.split('\n');
+  const out = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(```|~~~)/);
+    if (fenceMatch) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fenceMatch[1][0];
+      } else if (fenceMatch[1][0] === fenceChar) {
+        inFence = false;
+        fenceChar = '';
+      }
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    // Split by inline code spans (`...`) so code tokens stay untouched.
+    const inlineParts = line.split(/(`[^`]*`)/g);
+    const transformed = inlineParts
+      .map((chunk, idx) => (idx % 2 === 1 ? chunk : linkifyPlainMarkdownSegment(chunk)))
+      .join('');
+    out.push(transformed);
+  }
+  return out.join('\n');
+}
+
+/**
+ * Parse inbound `?symbol=` and `?prompt=` query params from FinGPT hash URLs
+ * (e.g. `#/fingpt?symbol=600519.SH` or `#/fingpt?view=ask&prompt=...`).
+ */
+export function parseInboundFinGPTParams(hash) {
+  const raw = safeText(hash);
+  const qIndex = raw.indexOf('?');
+  if (qIndex < 0) return { symbol: '', prompt: '' };
+  const params = new URLSearchParams(raw.slice(qIndex + 1));
+  const symbol = safeText(params.get('symbol') || params.get('asset')).trim();
+  const prompt = safeText(params.get('prompt') || params.get('q')).trim();
+  return { symbol, prompt };
+}
+
+/**
+ * M3 FinGPT Harness API client covering server-side professional exports (DOCX/PDF/ZIP/MD)
+ * and cross-module linkages (Knowledge Base, Delivery Center, Report Project handoff,
+ * and strictly read-only Automation prefill).
+ */
+export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', fetcher = globalThis.fetch) {
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const runFetch = (url, options = {}) => {
+    if (typeof fetcher !== 'function') {
+      return Promise.reject(new Error('网络请求客户端不可用。'));
+    }
+    return fetcher(url, { credentials: 'same-origin', ...options });
+  };
+
+  return {
+    async exportSession(
+      sessionId,
+      {
+        format,
+        scope = 'report',
+        turnId,
+        title,
+        markdown,
+        includeCharts = true,
+        includeDatahubCsv = true,
+        zipFormats,
+      },
+    ) {
+      const body = {
+        format,
+        scope,
+        include_charts: Boolean(includeCharts),
+        include_datahub_csv: Boolean(includeDatahubCsv),
+        ...(turnId ? { turn_id: turnId } : {}),
+        ...(title ? { title } : {}),
+        ...(markdown ? { markdown } : {}),
+        ...(Array.isArray(zipFormats) && zipFormats.length ? { zip_formats: zipFormats } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/export`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+        const detail = data?.detail || data?.message || data?.error || `导出失败（HTTP ${res.status}）`;
+        const err = new Error(typeof detail === 'string' ? detail : `导出失败（HTTP ${res.status}）`);
+        err.status = res.status;
+        err.payload = data;
+        throw err;
+      }
+      const blob = await res.blob();
+      const fallbackExt = format === 'zip' ? 'zip' : format === 'pdf' ? 'pdf' : format === 'docx' ? 'docx' : 'md';
+      const filename = parseContentDispositionFilename(
+        res.headers?.get?.('content-disposition'),
+        `FinGPT-${sessionId}.${fallbackExt}`,
+      );
+      return {
+        blob,
+        filename,
+        contentType: safeText(res.headers?.get?.('content-type') || ''),
+        format: safeText(res.headers?.get?.('x-fingpt-export-format') || format),
+        chartsCount: Number(res.headers?.get?.('x-fingpt-export-charts') || 0) || 0,
+        sourcesCount: Number(res.headers?.get?.('x-fingpt-export-sources') || 0) || 0,
+      };
+    },
+
+    async listLinkageTargets() {
+      const res = await runFetch(`${base}/linkages/targets`);
+      const data = await parseJsonResponse(res, '读取跨模块目标失败');
+      return {
+        knowledge: {
+          enabled: Boolean(data.knowledge?.enabled),
+          configured: Boolean(data.knowledge?.configured),
+          kbId: safeText(data.knowledge?.kb_id || ''),
+          settingsRoute: safeText(data.knowledge?.settings_route || '#/settings/knowledge'),
+        },
+        deliveryChannels: asArray(data.delivery_channels).map((ch) => ({
+          id: safeText(ch.id),
+          name: safeText(ch.name || ch.id),
+          kind: safeText(ch.kind || ''),
+          enabled: ch.enabled !== false,
+        })),
+        reportProjects: asArray(data.report_projects).map((p) => ({
+          id: safeText(p.id),
+          title: safeText(p.title || p.name || p.id),
+          status: safeText(p.status || ''),
+        })),
+        automationRoute: safeText(data.automation_route || '#/automations'),
+      };
+    },
+
+    async saveToKnowledge(sessionId, { scope = 'report', turnId, kbId, title, markdown } = {}) {
+      const body = {
+        scope,
+        ...(turnId ? { turn_id: turnId } : {}),
+        ...(kbId ? { kb_id: kbId } : {}),
+        ...(title ? { title } : {}),
+        ...(markdown ? { markdown } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/linkages/save-knowledge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify(body),
+      });
+      return parseJsonResponse(res, '保存到知识库失败');
+    },
+
+    async sendToDelivery(
+      sessionId,
+      { channelIds, turnId, title, summary, attachmentFormat = 'none' },
+    ) {
+      const body = {
+        channel_ids: asArray(channelIds).map(String),
+        attachment_format: attachmentFormat,
+        ...(turnId ? { turn_id: turnId } : {}),
+        ...(title ? { title } : {}),
+        ...(summary ? { summary } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/linkages/send-delivery`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify(body),
+      });
+      const data = await parseJsonResponse(res, '发送至交付中心失败');
+      return {
+        ok: Boolean(data.ok),
+        results: asArray(data.results).map((r) => ({
+          channelId: safeText(r.channel_id),
+          channelName: safeText(r.channel_name || r.channel_id),
+          kind: safeText(r.kind || ''),
+          status: safeText(r.status || ''),
+          errorCode: safeText(r.error_code || ''),
+        })),
+        sentAt: safeText(data.sent_at || ''),
+      };
+    },
+
+    async handoffToReportProject(
+      sessionId,
+      { workflowId, turnId, title, markdown, attachWorkspaceCharts = false } = {},
+    ) {
+      const body = {
+        attach_workspace_charts: Boolean(attachWorkspaceCharts),
+        ...(workflowId ? { workflow_id: workflowId } : {}),
+        ...(turnId ? { turn_id: turnId } : {}),
+        ...(title ? { title } : {}),
+        ...(markdown ? { markdown } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/linkages/handoff-report-project`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify(body),
+      });
+      return parseJsonResponse(res, '关联到报告项目失败');
+    },
+
+    async getAutomationPrefill(sessionId, { turnId, title, prompt, scheduleKind = 'weekly' } = {}) {
+      const body = {
+        schedule_kind: scheduleKind,
+        ...(turnId ? { turn_id: turnId } : {}),
+        ...(title ? { title } : {}),
+        ...(prompt ? { prompt } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/linkages/automation-prefill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return parseJsonResponse(res, '生成定期跟踪预填参数失败');
+    },
+  };
+}

@@ -2853,6 +2853,35 @@ function MCPServerModal({
   );
 }
 
+const FINGPT_AUTOMATION_PREFILL_KEY = 'rwb.automation.fingpt_prefill.v1';
+
+interface FinGPTAutomationPrefill {
+  title?: string;
+  prompt?: string;
+  symbols?: string[];
+  source_session_id?: string;
+  schedule_hint?: {
+    schedule_kind?: string;
+    timezone?: string;
+    time?: string;
+    weekday?: number;
+  };
+}
+
+function consumeFinGPTAutomationPrefill(): FinGPTAutomationPrefill | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage?.getItem(FINGPT_AUTOMATION_PREFILL_KEY);
+    if (!raw) return null;
+    window.sessionStorage?.removeItem(FINGPT_AUTOMATION_PREFILL_KEY);
+    const parsed = JSON.parse(raw) as FinGPTAutomationPrefill | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
   const plans = props.automations || [];
   const runs = props.automationRuns || [];
@@ -2860,6 +2889,27 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
   const channels = props.deliveryChannels || [];
   const targets = props.automationTargets || [];
   const [channelKind, setChannelKind] = useState('webhook');
+  const [fingptPrefill, setFingptPrefill] = useState<FinGPTAutomationPrefill | null>(() =>
+    consumeFinGPTAutomationPrefill(),
+  );
+  const openFormRef = useRef(props.onOpenAutomationForm);
+  openFormRef.current = props.onOpenAutomationForm;
+
+  useEffect(() => {
+    const apply = () => {
+      const next = consumeFinGPTAutomationPrefill();
+      if (next) {
+        setFingptPrefill(next);
+        openFormRef.current?.(true);
+      }
+    };
+    if (fingptPrefill) {
+      openFormRef.current?.(true);
+    }
+    if (typeof window === 'undefined') return;
+    window.addEventListener('hashchange', apply);
+    return () => window.removeEventListener('hashchange', apply);
+  }, [fingptPrefill]);
 
   return (
     <div className="rwb-plans-stack">
@@ -2897,6 +2947,20 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
 
       <AutomationEvents />
 
+      {fingptPrefill ? (
+        <StatusBanner
+          tone="info"
+          title="已从 FinGPT 带入定期跟踪预填参数"
+          actions={
+            <Button size="sm" variant="ghost" onClick={() => setFingptPrefill(null)}>
+              清除提示
+            </Button>
+          }
+        >
+          请核对下方的任务名称、日程与研究目标后手动点击保存；系统不会自动创建或启用任何定时任务。
+        </StatusBanner>
+      ) : null}
+
       {props.automationFormOpen ? (
         <GlassCard
           title="新建 Automation"
@@ -2913,6 +2977,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
           }
         >
           <form
+            key={fingptPrefill?.source_session_id || 'automation-form'}
             className="automation-form"
             data-automation-form=""
             onSubmit={(e) => {
@@ -2936,7 +3001,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
             <div className="rwb-editor-grid">
               <label className="rwb-field">
                 <span>任务名称</span>
-                <input name="name" required maxLength={160} />
+                <input name="name" required maxLength={160} defaultValue={fingptPrefill?.title || ''} />
               </label>
               <label className="rwb-field">
                 <span>锁定能力</span>
@@ -2950,7 +3015,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
               </label>
               <label className="rwb-field">
                 <span>日程</span>
-                <Select name="schedule_kind" defaultValue="daily">
+                <Select name="schedule_kind" defaultValue={fingptPrefill?.schedule_hint?.schedule_kind || 'daily'}>
                   <option value="daily">每日</option>
                   <option value="weekly">每周</option>
                   <option value="monthly">每月</option>
@@ -2959,15 +3024,15 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
               </label>
               <label className="rwb-field">
                 <span>IANA 时区</span>
-                <input name="timezone" defaultValue="Asia/Shanghai" required />
+                <input name="timezone" defaultValue={fingptPrefill?.schedule_hint?.timezone || 'Asia/Shanghai'} required />
               </label>
               <label className="rwb-field">
                 <span>时间</span>
-                <input name="time" type="time" defaultValue="09:00" required />
+                <input name="time" type="time" defaultValue={fingptPrefill?.schedule_hint?.time || '09:00'} required />
               </label>
               <label className="rwb-field">
                 <span>周几（0=周一）</span>
-                <input name="weekday" type="number" min={0} max={6} defaultValue={0} />
+                <input name="weekday" type="number" min={0} max={6} defaultValue={fingptPrefill?.schedule_hint?.weekday ?? 0} />
               </label>
               <label className="rwb-field">
                 <span>每月日期</span>
@@ -3001,6 +3066,7 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
                 required
                 maxLength={100000}
                 rows={3}
+                defaultValue={fingptPrefill?.prompt || ''}
                 placeholder="描述每次执行时固定使用的研究目标与边界"
               />
             </label>
