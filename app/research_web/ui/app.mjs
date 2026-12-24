@@ -2947,7 +2947,7 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   settingsOverlay.markInitialized();
   if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) {
-    void loadCatalog(state.route.page === 'fingpt' ? ['modelProfiles', 'harnesses'] : ['modelProfiles']);
+    void loadCatalog(state.route.page === 'fingpt' ? ['modelProfiles', 'harnesses', 'harnessSessions'] : ['modelProfiles']);
   }
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {

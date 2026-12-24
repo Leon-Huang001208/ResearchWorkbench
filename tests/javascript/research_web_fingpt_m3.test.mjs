@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import {
   createFingptM3Client,
+  fetchCatalogEntry,
   linkifyTickersInMarkdown,
   parseContentDispositionFilename,
   parseInboundFinGPTParams,
+  resolveFinGPTWorkspaceHref,
 } from '../../app/research_web/ui/fingpt-harness-client.mjs';
 import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
 import { fingptWorkspaceModel, primaryRailModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
@@ -454,7 +456,7 @@ test('M3 client calls all locked #151 export & linkage endpoints with X-Research
   assert.equal(prefill.storage_key, 'rwb.automation.fingpt_prefill.v1');
 });
 
-test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blocks, inline code, URLs, citations, and acronyms', () => {
+test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blocks, inline code, URLs, citations, and acronyms', async () => {
   const input = [
     '关注 600519.SH、300750.SZ、00700.HK 与 AAPL，对比 API/PDF/GDP/ROE/USD 指标 [S1]。',
     '已有链接 [宁德时代](#/assets?asset=300750.SZ&view=overview) 和 https://example.com/AAPL 不应重复嵌套。',
@@ -483,6 +485,29 @@ test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blo
 
   assert.deepEqual(parseInboundFinGPTParams('#/fingpt?symbol=600519.SH&view=ask'), { symbol: '600519.SH', prompt: '' });
   assert.deepEqual(parseInboundFinGPTParams('#/fingpt?view=ask&prompt=%E5%88%86%E6%9E%90%E8%8C%85%E5%8F%B0'), { symbol: '', prompt: '分析茅台' });
+
+  // Workspace relative path resolution & traversal protection (#170)
+  assert.equal(
+    resolveFinGPTWorkspaceHref('artifacts/valuation_comparison.png', 'ext-m3'),
+    '/api/research/fingpt-harness/sessions/ext-m3/files/artifacts/valuation_comparison.png',
+  );
+  assert.equal(
+    resolveFinGPTWorkspaceHref('./uploads/2026 Q4/brief.pdf', 'ext-m3'),
+    '/api/research/fingpt-harness/sessions/ext-m3/files/uploads/2026%20Q4/brief.pdf',
+  );
+  assert.equal(resolveFinGPTWorkspaceHref('../../etc/passwd', 'ext-m3'), undefined);
+  assert.equal(resolveFinGPTWorkspaceHref('artifacts/../secret.txt', 'ext-m3'), undefined);
+  assert.equal(resolveFinGPTWorkspaceHref('other/file.png', 'ext-m3'), undefined);
+  assert.equal(
+    linkifyTickersInMarkdown('![600519.SH 估值对比](artifacts/valuation_comparison.png)'),
+    '![600519.SH 估值对比](artifacts/valuation_comparison.png)',
+    'Markdown image alt/src must not be mangled by ticker linkifier',
+  );
+
+  // Cold-load harnesses catalog uses cached discovery (refresh=false) instead of blocking on slow CLI probes (#170)
+  let refreshFlag = null;
+  await fetchCatalogEntry('harnesses', { harnesses: async (r) => { refreshFlag = r; return {}; } }, { route: { page: 'fingpt' } }, () => '');
+  assert.equal(refreshFlag, false, 'Cold-load harnesses catalog must pass refresh=false');
 });
 
 test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ticker links, and inbound ?symbol prefill', async () => {
@@ -593,7 +618,20 @@ test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ti
       turns: [{ turn_id: 't1', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', transport_used: 'acp', duration_ms: 4200 }],
       messages: [
         { id: 'u1', role: 'user', text: '分析 600519.SH 与 AAPL', turn_id: 't1' },
-        { id: 'a1', role: 'assistant', text: '# 估值复盘\n\n核心标的 600519.SH 与 AAPL，参考 ROE 指标 [S1]。', turn_id: 't1' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: [
+            '# 估值复盘',
+            '',
+            '核心标的 600519.SH 与 AAPL，参考 ROE 指标 [S1]。',
+            '',
+            '![估值与财务对比](artifacts/valuation_comparison.png)',
+            '',
+            '查看 [高清双子图](artifacts/valuation_comparison.png) 与恶意 ![非法图](../../etc/passwd)。',
+          ].join('\n'),
+          turn_id: 't1',
+        },
       ],
     };
     const state = { route, detail, draft: '', selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4', researchMode: 'deep', toolIds: [], methodIds: [], expectedFormats: null };
@@ -616,11 +654,23 @@ test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ti
     });
     await flush(100);
 
-    // Verify auto-linked tickers in assistant response
+    // Verify auto-linked tickers & inline workspace chart/link resolution + traversal blocking (#170)
     const assistant = container.querySelector('.fg-assistant');
     assert.ok(assistant.querySelector('a[href="#/assets?asset=600519.SH&view=overview"]'), '600519.SH must auto-link to Asset detail');
     assert.ok(assistant.querySelector('a[href="#/assets?asset=AAPL&view=overview"]'), 'AAPL must auto-link to Asset detail');
     assert.equal(assistant.querySelector('a[href*="asset=ROE"]'), null, 'ROE acronym must NOT link to Asset detail');
+    const chartImg = assistant.querySelector('figure.rwb-md-figure img.rwb-md-img');
+    assert.ok(chartImg, 'Inline Markdown workspace chart ![alt](artifacts/...) must render as <img>');
+    assert.equal(
+      chartImg.getAttribute('src'),
+      '/api/research/fingpt-harness/sessions/ext-m3/files/artifacts/valuation_comparison.png',
+    );
+    assert.equal(chartImg.getAttribute('alt'), '估值与财务对比');
+    assert.ok(
+      assistant.querySelector('a[href="/api/research/fingpt-harness/sessions/ext-m3/files/artifacts/valuation_comparison.png"]'),
+      'Relative workspace markdown link must resolve to authenticated session files URL',
+    );
+    assert.equal(assistant.querySelector('img[src*="etc/passwd"]'), null, 'Traversal image must be blocked');
 
     // Open unified Export & Deliver modal from AnswerActions
     container.querySelector('.fg-actions button[aria-label="导出"]').click();

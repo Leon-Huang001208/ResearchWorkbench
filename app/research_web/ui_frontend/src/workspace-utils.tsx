@@ -44,13 +44,41 @@ export function sanitizeHref(href?: string | null): string | undefined {
   return trimmed;
 }
 
+/**
+ * Strict image URL allowlist: allows same-origin `/...` (excluding protocol-relative `//`)
+ * and `http://` / `https://`. Blocks `javascript:`, `data:`, `vbscript:`, `file:`, and `..` traversal.
+ */
+export function sanitizeImageSrc(src?: string | null): string | undefined {
+  if (typeof src !== 'string') return undefined;
+  const trimmed = src.trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return undefined;
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\\\') || trimmed.startsWith('/\\')) {
+    return undefined;
+  }
+  if (trimmed.startsWith('/')) {
+    const cleanPath = trimmed.split(/[?#]/)[0];
+    if (cleanPath.split('/').some((seg) => seg === '..')) return undefined;
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 function renderInlineMarkdown(
   text: string,
   keyPrefix: string,
   resolveHref?: (raw: string) => string | null | undefined,
+  resolveImageSrc?: (raw: string) => string | null | undefined,
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRe = /(\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
+  const tokenRe = /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let partIdx = 0;
@@ -61,7 +89,28 @@ function renderInlineMarkdown(
     }
     const key = `${keyPrefix}-${partIdx++}`;
     if (match[2] !== undefined && match[3] !== undefined) {
-      const resolved = resolveHref ? resolveHref(match[3]) : match[3];
+      const imgResolver = resolveImageSrc ?? resolveHref;
+      const resolved = imgResolver ? imgResolver(match[3]) : match[3];
+      const safeSrc = sanitizeImageSrc(resolved);
+      if (safeSrc) {
+        nodes.push(
+          <img
+            key={key}
+            className="rwb-md-img"
+            src={safeSrc}
+            alt={match[2]}
+            loading="lazy"
+          />,
+        );
+      } else {
+        nodes.push(
+          <span key={key} className="rwb-md-blocked-link">
+            {match[2] || '图片'}
+          </span>,
+        );
+      }
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const resolved = resolveHref ? resolveHref(match[5]) : match[5];
       const safeUrl = sanitizeHref(resolved);
       if (safeUrl) {
         const external = /^https?:/i.test(safeUrl);
@@ -73,26 +122,26 @@ function renderInlineMarkdown(
             target={external ? '_blank' : undefined}
             rel={external ? 'noopener noreferrer' : undefined}
           >
-            {match[2]}
+            {match[4]}
           </a>,
         );
       } else {
         nodes.push(
           <span key={key} className="rwb-md-blocked-link">
-            {match[2]}
+            {match[4]}
           </span>,
         );
       }
-    } else if (match[4] !== undefined) {
+    } else if (match[6] !== undefined) {
       nodes.push(
         <code key={key} className="rwb-md-inline-code">
-          {match[4]}
+          {match[6]}
         </code>,
       );
-    } else if (match[5] !== undefined) {
-      nodes.push(<strong key={key}>{match[5]}</strong>);
-    } else if (match[6] !== undefined) {
-      nodes.push(<em key={key}>{match[6]}</em>);
+    } else if (match[7] !== undefined) {
+      nodes.push(<strong key={key}>{match[7]}</strong>);
+    } else if (match[8] !== undefined) {
+      nodes.push(<em key={key}>{match[8]}</em>);
     }
     lastIndex = tokenRe.lastIndex;
   }
@@ -123,7 +172,8 @@ function isBlockStarter(line: string): boolean {
     trimmed.startsWith('>') ||
     /^\s*[-*+]\s+/.test(line) ||
     /^\s*\d+\.\s+/.test(line) ||
-    /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)
+    /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
+    /^!\[[^\]]*\]\([^)\s]+\)$/.test(trimmed)
   );
 }
 
@@ -132,6 +182,7 @@ export interface SafeMarkdownProps {
   markdown?: string | null;
   className?: string;
   resolveHref?: (raw: string) => string | null | undefined;
+  resolveImageSrc?: (raw: string) => string | null | undefined;
 }
 
 export function SafeMarkdown({
@@ -139,6 +190,7 @@ export function SafeMarkdown({
   markdown,
   className,
   resolveHref,
+  resolveImageSrc,
 }: SafeMarkdownProps) {
   const source = String(content ?? markdown ?? '');
   if (!source.trim()) return null;
@@ -170,6 +222,29 @@ export function SafeMarkdown({
       continue;
     }
 
+    const standaloneImage = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
+    if (standaloneImage) {
+      const imgResolver = resolveImageSrc ?? resolveHref;
+      const resolved = imgResolver ? imgResolver(standaloneImage[2]) : standaloneImage[2];
+      const safeSrc = sanitizeImageSrc(resolved);
+      if (safeSrc) {
+        blocks.push(
+          <figure key={bKey} className="rwb-md-figure">
+            <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
+            {standaloneImage[1] ? <figcaption>{standaloneImage[1]}</figcaption> : null}
+          </figure>,
+        );
+      } else {
+        blocks.push(
+          <p key={bKey} className="rwb-md-p">
+            <span className="rwb-md-blocked-link">{standaloneImage[1] || '图片'}</span>
+          </p>,
+        );
+      }
+      i += 1;
+      continue;
+    }
+
     if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={bKey} className="rwb-md-hr" />);
       i += 1;
@@ -179,7 +254,7 @@ export function SafeMarkdown({
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const inline = renderInlineMarkdown(headingMatch[2], bKey, resolveHref);
+      const inline = renderInlineMarkdown(headingMatch[2], bKey, resolveHref, resolveImageSrc);
       if (level === 1) {
         blocks.push(
           <h2 key={bKey} className="rwb-md-h2">
@@ -217,7 +292,7 @@ export function SafeMarkdown({
       }
       blocks.push(
         <blockquote key={bKey} className="rwb-md-quote">
-          {renderInlineMarkdown(quoteLines.join(' '), bKey, resolveHref)}
+          {renderInlineMarkdown(quoteLines.join(' '), bKey, resolveHref, resolveImageSrc)}
         </blockquote>,
       );
       continue;
@@ -248,7 +323,7 @@ export function SafeMarkdown({
               <tr>
                 {headers.map((header, hIdx) => (
                   <th key={`${bKey}-th-${hIdx}`} scope="col">
-                    {renderInlineMarkdown(header, `${bKey}-th-${hIdx}`, resolveHref)}
+                    {renderInlineMarkdown(header, `${bKey}-th-${hIdx}`, resolveHref, resolveImageSrc)}
                   </th>
                 ))}
               </tr>
@@ -258,7 +333,7 @@ export function SafeMarkdown({
                 <tr key={`${bKey}-tr-${rIdx}`}>
                   {headers.map((_, cIdx) => (
                     <td key={`${bKey}-td-${rIdx}-${cIdx}`}>
-                      {renderInlineMarkdown(row[cIdx] ?? '', `${bKey}-td-${rIdx}-${cIdx}`, resolveHref)}
+                      {renderInlineMarkdown(row[cIdx] ?? '', `${bKey}-td-${rIdx}-${cIdx}`, resolveHref, resolveImageSrc)}
                     </td>
                   ))}
                 </tr>
@@ -280,7 +355,7 @@ export function SafeMarkdown({
         <ul key={bKey} className="rwb-md-list">
           {items.map((item, idx) => (
             <li key={`${bKey}-li-${idx}`}>
-              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref)}
+              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc)}
             </li>
           ))}
         </ul>,
@@ -298,7 +373,7 @@ export function SafeMarkdown({
         <ol key={bKey} className="rwb-md-list rwb-md-olist">
           {items.map((item, idx) => (
             <li key={`${bKey}-li-${idx}`}>
-              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref)}
+              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc)}
             </li>
           ))}
         </ol>,
@@ -323,7 +398,7 @@ export function SafeMarkdown({
     }
     blocks.push(
       <p key={bKey} className="rwb-md-p">
-        {renderInlineMarkdown(paraLines.join(' '), bKey, resolveHref)}
+        {renderInlineMarkdown(paraLines.join(' '), bKey, resolveHref, resolveImageSrc)}
       </p>,
     );
   }
