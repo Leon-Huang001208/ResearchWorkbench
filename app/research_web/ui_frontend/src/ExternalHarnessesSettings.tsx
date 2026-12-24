@@ -371,6 +371,7 @@ export function ExternalHarnessesSettings({
   const [modalError, setModalError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [editing, setEditing] = useState<ProviderDraft | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [modelEditing, setModelEditing] = useState<CustomModelDraft | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -500,6 +501,7 @@ export function ExternalHarnessesSettings({
 
   const closeProviderEditor = useCallback(() => {
     setEditing(null);
+    setAdvancedOpen(false);
     setModalError('');
   }, []);
 
@@ -1305,78 +1307,88 @@ export function ExternalHarnessesSettings({
                   )}
                 </Field>
 
-                <details className="rwb-sp-advanced">
-                  <summary className="rwb-sp-advanced-summary">高级选项</summary>
-                  <div className="rwb-sp-advanced-body">
-                    <div className="rwb-report-form-grid">
-                      <Field label="传输通道">
-                        {(attrs) => (
-                          <TightSelect
-                            id={attrs.id}
-                            name="preferred_transport"
-                            label="传输通道"
-                            value={editing.preferred_transport}
-                            options={PREFERRED_TRANSPORT_OPTIONS}
-                            onChange={(val) => {
-                              const pref = val as 'auto' | 'acp' | 'cli' | 'http' | 'ws';
-                              setEditing({
-                                ...editing,
-                                preferred_transport: pref,
-                                transport: pref === 'auto' ? editing.transport : pref,
-                              });
-                            }}
-                          />
-                        )}
-                      </Field>
-                      <Field label="模型参数旗标">
+                <div className="rwb-hm-advanced" data-open={advancedOpen || undefined}>
+                  <button
+                    type="button"
+                    className="rwb-hm-advanced-trigger"
+                    aria-expanded={advancedOpen}
+                    onClick={() => setAdvancedOpen((prev) => !prev)}
+                  >
+                    <ShellIcon name="chevronRight" className="ui-icon rwb-hm-advanced-chevron" />
+                    <span>高级选项</span>
+                  </button>
+                  {advancedOpen && (
+                    <div className="rwb-hm-advanced-body" data-harness-advanced-body="">
+                      <div className="rwb-hm-advanced-pair">
+                        <Field label="传输通道">
+                          {(attrs) => (
+                            <TightSelect
+                              id={attrs.id}
+                              name="preferred_transport"
+                              label="传输通道"
+                              value={editing.preferred_transport}
+                              options={PREFERRED_TRANSPORT_OPTIONS}
+                              onChange={(val) => {
+                                const pref = val as 'auto' | 'acp' | 'cli' | 'http' | 'ws';
+                                setEditing({
+                                  ...editing,
+                                  preferred_transport: pref,
+                                  transport: pref === 'auto' ? editing.transport : pref,
+                                });
+                              }}
+                            />
+                          )}
+                        </Field>
+                        <Field label="模型参数旗标">
+                          {(attrs) => (
+                            <input
+                              {...attrs}
+                              className="rwb-harness-input"
+                              value={editing.model_flag}
+                              placeholder="--model 或 -m"
+                              onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
+                            />
+                          )}
+                        </Field>
+                      </div>
+                      <Field label="ACP 命令（可选）">
                         {(attrs) => (
                           <input
                             {...attrs}
                             className="rwb-harness-input"
-                            value={editing.model_flag}
-                            placeholder="--model 或 -m"
-                            onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
+                            value={editing.acp_command}
+                            placeholder="如 my-agent-acp"
+                            onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <Field label="ACP 参数（每行一项）">
+                        {(attrs) => (
+                          <textarea
+                            {...attrs}
+                            className="rwb-harness-textarea rwb-harness-textarea--mono"
+                            rows={2}
+                            value={editing.acpArgsText}
+                            placeholder="acp"
+                            onChange={(e) => setEditing({ ...editing, acpArgsText: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <Field label="命令参数模板（每行一项）">
+                        {(attrs) => (
+                          <textarea
+                            {...attrs}
+                            className="rwb-harness-textarea rwb-harness-textarea--mono"
+                            rows={2}
+                            value={editing.argsText}
+                            placeholder={'-p\n{prompt}'}
+                            onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
                           />
                         )}
                       </Field>
                     </div>
-                    <Field label="ACP 命令（可选）">
-                      {(attrs) => (
-                        <input
-                          {...attrs}
-                          className="rwb-harness-input"
-                          value={editing.acp_command}
-                          placeholder="如 my-agent-acp"
-                          onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
-                        />
-                      )}
-                    </Field>
-                    <Field label="ACP 参数（每行一项）">
-                      {(attrs) => (
-                        <textarea
-                          {...attrs}
-                          className="rwb-harness-textarea rwb-harness-textarea--mono"
-                          rows={2}
-                          value={editing.acpArgsText}
-                          placeholder="acp"
-                          onChange={(e) => setEditing({ ...editing, acpArgsText: e.target.value })}
-                        />
-                      )}
-                    </Field>
-                    <Field label="命令参数模板（每行一项）">
-                      {(attrs) => (
-                        <textarea
-                          {...attrs}
-                          className="rwb-harness-textarea rwb-harness-textarea--mono"
-                          rows={2}
-                          value={editing.argsText}
-                          placeholder={'-p\n{prompt}'}
-                          onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
-                        />
-                      )}
-                    </Field>
-                  </div>
-                </details>
+                  )}
+                </div>
               </>
             )}
           </div>

@@ -1060,7 +1060,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     cancelOllamaBtn.click();
     await flush();
 
-    // Select custom CLI -> DOES show edit button (with collapsed 高级选项) & delete button -> save omits kind
+    // Select custom CLI -> DOES show edit button (with collapsed button-driven 高级选项) & delete button -> save omits kind
     settingsHost.querySelector('[data-harness-row="custom-my-cli"] .rwb-hm-provider-select').click();
     await flush();
     const editCustomBtn = findBtn(settingsHost, '配置 My Custom CLI');
@@ -1069,7 +1069,14 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     await flush();
     const customEditor = settingsHost.querySelector('[data-harness-editor]');
     assert.ok(customEditor);
-    assert.match(customEditor.textContent, /高级选项/);
+    const advTrigger = customEditor.querySelector('.rwb-hm-advanced-trigger');
+    assert.ok(advTrigger, 'Must use dedicated .rwb-hm-advanced-trigger button (not native details box)');
+    assert.equal(advTrigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(customEditor.querySelector('[data-harness-advanced-body]'), null, 'Advanced fields collapsed by default');
+    advTrigger.click();
+    await flush();
+    assert.equal(advTrigger.getAttribute('aria-expanded'), 'true');
+    assert.ok(customEditor.querySelector('[data-harness-advanced-body]'), 'Advanced fields expand on click');
     assert.ok(customEditor.querySelectorAll('.rwb-harness-textarea').length >= 1, 'Advanced textarea uses styled .rwb-harness-textarea');
     const saveCustomBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
     assert.ok(saveCustomBtn);
