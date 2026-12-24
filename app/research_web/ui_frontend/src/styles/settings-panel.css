@@ -7819,6 +7819,76 @@ svg.rwb-sp-channel-quick-icon {
   cursor: not-allowed;
 }
 
+.rwb-hm-advanced {
+  margin-top: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-hm-advanced-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-hm-advanced-trigger:hover {
+  color: var(--text);
+}
+
+.rwb-hm-advanced-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-hm-advanced-chevron {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex: none;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.rwb-hm-advanced[data-open='true'] .rwb-hm-advanced-chevron {
+  transform: rotate(90deg);
+}
+
+.rwb-hm-advanced-body {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.rwb-hm-advanced-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.rwb-hm-advanced-body .rwb-sp-dropdown-trigger {
+  height: var(--space-8);
+  min-height: var(--space-8);
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well, color-mix(in srgb, var(--text) 4.8%, transparent));
+  box-shadow: none;
+}
+
+.rwb-hm-advanced-body .rwb-sp-dropdown-trigger:hover,
+.rwb-hm-advanced-body .rwb-sp-dropdown.is-open .rwb-sp-dropdown-trigger {
+  background: color-mix(in srgb, var(--text) 7.5%, transparent);
+}
+
 
 /* T3-style Master-Detail Provider & Per-Model Selector (UI_STANDARDS.md compliant) */
 .rwb-hm-shell {
