@@ -544,7 +544,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         return (await api.datasetRows(item.id,datasetId,...page)).items;
       }
       const id=session();
-      if(!list(d.datasets).some(ds=>ds.dataset_id===datasetId)) throw new Error('当前会话无此来源。');
+      if(!list(d.datasets).some(ds=>ds.dataset_id===datasetId) && !list(d.sources).some(src=>(src.dataset_id || src.datasetId)===datasetId)) throw new Error('当前会话无此来源。');
       const result = await api.datasetRows(id,datasetId,...page);
       return result.items;
     },

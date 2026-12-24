@@ -311,7 +311,7 @@ function PanelSourceItem({
   );
 
   return (
-    <li id={`fg-source-${n}`} className="fg-source-card" tabIndex={-1} data-active={focused} data-source-kind={item.sourceKind || undefined}>
+    <li id={`fg-source-${n}`} className="fg-source-card" tabIndex={-1} data-active={focused} data-source-index={n} data-source-kind={item.sourceKind || undefined}>
       <span className="fg-source-id is-num" aria-label={`S${n}`}>{String(n).padStart(2, '0')}</span>
       <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
         <div className="fg-source-head">
@@ -820,6 +820,217 @@ function AiNoteCard({
   );
 }
 
+export function FinGPTFilePreviewModal({
+  file,
+  sessionId,
+  m2,
+  onClose,
+}: {
+  file: WorkspaceFileItem | null;
+  sessionId?: string;
+  m2?: FinGPTM2Api;
+  onClose: () => void;
+}) {
+  const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const m2Ref = useRef(m2);
+  m2Ref.current = m2;
+  const reqIdRef = useRef(0);
+
+  async function loadPreview(target: WorkspaceFileItem, sheet = '') {
+    const reqId = ++reqIdRef.current;
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const api = m2Ref.current;
+      if (api && sessionId) {
+        const data = await api.previewFile(target.path, { sheet, maxRows: 200 });
+        if (reqId !== reqIdRef.current) return;
+        setPreviewData(data);
+        return;
+      }
+      const url = sanitizeHref(target.previewUrl) || '';
+      const dl = sanitizeHref(target.downloadUrl || target.previewUrl) || '';
+      if (isImageFile(target.name, target.mimeType)) {
+        setPreviewData({
+          path: target.path, name: target.name, kind: 'image', mimeType: target.mimeType || 'image/png',
+          sizeBytes: target.sizeBytes, previewUrl: url, downloadUrl: dl,
+        });
+      } else if (/\.pdf$/i.test(target.name)) {
+        setPreviewData({
+          path: target.path, name: target.name, kind: 'pdf', mimeType: 'application/pdf',
+          sizeBytes: target.sizeBytes, previewUrl: url, downloadUrl: dl,
+        });
+      } else if (isTableFile(target.name) && url) {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`读取预览失败（HTTP ${res.status}）`);
+        if (reqId !== reqIdRef.current) return;
+        setPreviewData(parseInlineCsvPreview(await res.text(), target, 200));
+      } else if (isTextFile(target.name) && url) {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`读取预览失败（HTTP ${res.status}）`);
+        if (reqId !== reqIdRef.current) return;
+        setPreviewData({
+          path: target.path, name: target.name, kind: 'text', mimeType: target.mimeType || 'text/plain',
+          sizeBytes: target.sizeBytes, previewUrl: url, downloadUrl: dl, text: await res.text(),
+        });
+      } else {
+        setPreviewData({
+          path: target.path, name: target.name, kind: 'binary', mimeType: target.mimeType || 'application/octet-stream',
+          sizeBytes: target.sizeBytes, previewUrl: url, downloadUrl: dl,
+        });
+      }
+    } catch (err) {
+      if (reqId !== reqIdRef.current) return;
+      setPreviewError(errorText(err));
+      setPreviewData(null);
+    } finally {
+      if (reqId === reqIdRef.current) setPreviewLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!file) {
+      reqIdRef.current += 1;
+      setPreviewData(null);
+      setPreviewError('');
+      setPreviewLoading(false);
+      return;
+    }
+    void loadPreview(file);
+  }, [file, sessionId]);
+
+  return (
+    <GlassModal
+      open={Boolean(file)}
+      size="xl"
+      className="fg-file-preview-modal"
+      title={file?.name || '文件预览'}
+      onClose={onClose}
+    >
+      {file && (
+        <div className="fg-file-preview-dialog">
+          <div className="fg-file-preview-bar">
+            <div className="fg-file-preview-meta">
+              <span>{file.path}</span>
+              {formatFileSize(previewData?.sizeBytes ?? file.sizeBytes) && (
+                <small className="is-num">{formatFileSize(previewData?.sizeBytes ?? file.sizeBytes)}</small>
+              )}
+              {previewData?.kind === 'table' && previewData.totalRows !== undefined && (
+                <small className="is-num">
+                  共 {previewData.totalRows} 行{previewData.truncated ? '（预览前 200 行）' : ''}
+                </small>
+              )}
+            </div>
+            <div className="fg-file-preview-actions">
+              {previewData?.kind === 'table' && previewData.sheetNames && previewData.sheetNames.length > 1 && (
+                <Select
+                  aria-label="选择工作表"
+                  value={previewData.activeSheet || previewData.sheetNames[0]}
+                  onChange={(e) => void loadPreview(file, e.target.value)}
+                >
+                  {previewData.sheetNames.map((sheet) => (
+                    <option key={sheet} value={sheet}>{sheet}</option>
+                  ))}
+                </Select>
+              )}
+              {previewData?.text && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(previewData.text || '').then(() => notifyToast('已复制文件内容'));
+                  }}
+                >
+                  <ShellIcon name="copy" />
+                  复制
+                </Button>
+              )}
+              {(previewData?.downloadUrl || file.downloadUrl || file.previewUrl) && (
+                <a
+                  className="rwb-button"
+                  data-variant="primary"
+                  data-size="sm"
+                  href={sanitizeHref(previewData?.downloadUrl || file.downloadUrl || file.previewUrl)}
+                  download={file.name}
+                >
+                  <ShellIcon name="download" />
+                  下载原文件
+                </a>
+              )}
+            </div>
+          </div>
+
+          {previewLoading && <p className="fg-empty" role="status">正在加载文件预览…</p>}
+          {previewError && <p role="alert" className="fg-error">{previewError}</p>}
+
+          {!previewLoading && previewData && (
+            <div className="fg-file-preview-stage" data-preview-kind={previewData.kind}>
+              {previewData.kind === 'image' && (
+                <img src={sanitizeHref(previewData.previewUrl)} alt={previewData.name} />
+              )}
+
+              {previewData.kind === 'table' && (
+                <div className="fg-preview-table-wrap">
+                  <table className="fg-preview-table">
+                    <thead>
+                      <tr>{(previewData.columns || []).map((col, i) => <th key={i}>{col}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {(previewData.rows || []).map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx}>{cell == null ? '' : String(cell)}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {previewData.kind === 'text' && (
+                <div className="fg-preview-text-stage">
+                  {previewData.truncated && (
+                    <div className="fg-preview-truncated" role="status">文件较大，已截断展示，可下载原文件查看完整内容。</div>
+                  )}
+                  {/\.md$/i.test(previewData.name) ? (
+                    <div className="fg-body">
+                      <SafeMarkdown
+                        content={previewData.text || ''}
+                        resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                        resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                      />
+                    </div>
+                  ) : (
+                    <pre className="fg-preview-code">{previewData.text || ''}</pre>
+                  )}
+                </div>
+              )}
+
+              {previewData.kind === 'pdf' && (
+                <iframe
+                  className="fg-preview-pdf"
+                  title={previewData.name}
+                  src={sanitizeHref(previewData.previewUrl)}
+                />
+              )}
+
+              {previewData.kind === 'binary' && (
+                <div className="fg-preview-binary">
+                  <ShellIcon name="document" />
+                  <p>当前文件类型暂不支持在线预览，请下载到本地打开。</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </GlassModal>
+  );
+}
+
 export function FinGPTResearchPanel({
   sessionId,
   sessionKey,
@@ -879,6 +1090,12 @@ export function FinGPTResearchPanel({
     setSelectedActivityTurn('all');
     setCollapsedRounds({});
   }, [sessionId]);
+
+  useEffect(() => {
+    if (focusedSource > 0) {
+      setSourceFilter('all');
+    }
+  }, [focusedSource]);
 
   useEffect(() => {
     setNoteDraft(userNotes.content);
