@@ -1916,3 +1916,233 @@ async def test_acp_quick_readonly_cancel_and_auto_fallback_to_cli(tmp_path: Path
     assert d_forced["turns"][0]["transport_used"] == "acp"
 
     await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_local_mcp_harness_auth_guards_datahub_execution_and_turn_revocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Controlled local /mcp/harness enforces short-lived turn tokens, records DataHub sources, and revokes on turn end."""
+    from app.research_web.fingpt_harness.mcp_bridge import (
+        LocalMCPTokenRegistry,
+        create_local_mcp_harness_router,
+        extract_sources_from_tool_result,
+        set_observed_local_origin,
+    )
+
+    store = Store(tmp_path / "store")
+    registry = _FakeHarnessRegistry(
+        {
+            "builtin-codex": {
+                "id": "builtin-codex",
+                "name": "Codex CLI",
+                "kind": "local_cli",
+                "adapter_type": "codex",
+                "command": "codex",
+                "default_model": "gpt-5.4",
+                "available": True,
+                "fingpt_supported": True,
+            }
+        }
+    )
+    token_reg = LocalMCPTokenRegistry(default_ttl_seconds=60.0)
+    bridge = HarnessMCPBridge(origin="http://127.0.0.1:18088", token_registry=token_reg)
+    orch = FinGPTHarnessOrchestrator(store, harness_registry=registry, mcp_bridge=bridge)
+    session = orch.create_session(
+        harness_id="builtin-codex", mode="quick", title="茅台 DataHub 验证"
+    )
+    sid = session["id"]
+
+    executed_calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    class _FakeDataHub:
+        def catalog(self) -> dict[str, Any]:
+            return {"sources": [{"id": "akshare", "name": "AkShare"}], "bindings": []}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, arguments: dict[str, Any]
+        ) -> dict[str, Any]:
+            executed_calls.append((session_id, tool_name, dict(arguments)))
+            return {
+                "dataset_id": "ds-600519-quote",
+                "provider": "wind",
+                "status": "complete",
+                "as_of": "2026-12-24",
+                "row_count": 1,
+                "columns": ["symbol", "name", "close", "pct_chg"],
+                "sample": [
+                    {"symbol": "600519.SH", "name": "贵州茅台", "close": 1528.5, "pct_chg": 1.42}
+                ],
+            }
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            return {
+                "items": [
+                    {"symbol": "600519.SH", "name": "贵州茅台", "close": 1528.5, "pct_chg": 1.42}
+                ],
+                "total": 1,
+            }
+
+    class _FakeResearch:
+        service_only = False
+
+        def __init__(self) -> None:
+            self.store = store
+            self.harness_registry = registry
+            self.fingpt_harness = orch
+            self.datahub = _FakeDataHub()
+
+    app = FastAPI()
+    app.state.research = _FakeResearch()
+    app.include_router(create_local_mcp_harness_router(token_registry=token_reg))
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:18088") as client:
+        # 1) Missing bearer token -> 401
+        r_missing = await client.post(
+            "/mcp/harness",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert r_missing.status_code == 401
+        assert r_missing.json()["error"]["code"] == "unauthorized"
+
+        # 2) Invalid bearer token -> 401
+        r_invalid = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": "Bearer rwb_turn_bogus_token"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert r_invalid.status_code == 401
+        assert r_invalid.json()["error"]["code"] == "invalid_mcp_token"
+
+        # 3) Expired bearer token -> 401
+        expired_tok, _ = token_reg.issue(
+            session_id=sid,
+            turn_id="turn-expired",
+            harness_id="builtin-codex",
+            ttl_seconds=0.05,
+        )
+        await asyncio.sleep(0.08)
+        r_expired = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {expired_tok}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert r_expired.status_code == 401
+        assert r_expired.json()["error"]["code"] == "expired_mcp_token"
+
+        # 4) Issue real per-turn config (auto-minted cryptographic bearer token)
+        turn_cfg = bridge.prepare_turn_config(
+            session_root=store.directory(sid),
+            session_id=sid,
+            turn_id="turn-live-01",
+            harness_id="builtin-codex",
+            as_of="2026-12-24",
+        )
+        live_tok = turn_cfg.env["RWB_MCP_HARNESS_TOKEN"]
+        assert live_tok.startswith("rwb_turn_")
+        assert turn_cfg.url == "http://127.0.0.1:18088/mcp/harness"
+
+        # 5) Non-primary multiuser tenant mode -> 403 fail-closed even with valid token!
+        monkeypatch.setenv("RWB_TENANT_MODE", "1")
+        r_tenant = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {live_tok}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert r_tenant.status_code == 403
+        assert r_tenant.json()["error"]["code"] == "external_harness_forbidden"
+        monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+
+        # 6) Valid turn token -> initialize + tools/list + DataHub tools/call
+        auth_headers = {"Authorization": f"Bearer {live_tok}"}
+        r_init = await client.post(
+            "/mcp/harness",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            },
+        )
+        assert r_init.status_code == 200
+        assert r_init.json()["result"]["serverInfo"]["name"] == "research-workbench-harness"
+
+        r_list = await client.post(
+            "/mcp/harness",
+            headers=auth_headers,
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        )
+        assert r_list.status_code == 200
+        tool_names = {t["name"] for t in r_list.json()["result"]["tools"]}
+        assert "get_stock_quote" in tool_names
+        assert "rwb_pit_diagnose_stock" in tool_names
+        assert "rwb_datahub_execute_tool" in tool_names
+
+        r_call = await client.post(
+            "/mcp/harness",
+            headers=auth_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "get_stock_quote", "arguments": {"asset": "600519.SH"}},
+            },
+        )
+        assert r_call.status_code == 200
+        rpc_res = r_call.json()["result"]
+        assert rpc_res["isError"] is False
+        structured = rpc_res["structuredContent"]
+        assert structured["dataset_id"] == "ds-600519-quote"
+        assert structured["columns"] == ["symbol", "name", "close", "pct_chg"]
+        assert structured["rows"][0]["symbol"] == "600519.SH"
+        assert executed_calls == [(sid, "get_stock_quote", {"asset": "600519.SH"})]
+
+        # Host-side interceptor recorded real source_kind="datahub" into session ledger!
+        detail = orch.detail(sid)
+        dh_sources = [s for s in detail["sources"] if s["source_kind"] == "datahub"]
+        assert len(dh_sources) == 1
+        assert dh_sources[0]["dataset_id"] == "ds-600519-quote"
+        assert dh_sources[0]["provider"] == "wind"
+        assert "字段: symbol, name, close, pct_chg" in (dh_sources[0].get("excerpt") or "")
+
+        # 7) Turn cleanup revokes token immediately -> 401 on subsequent call
+        turn_cfg.cleanup()
+        r_revoked = await client.post(
+            "/mcp/harness",
+            headers=auth_headers,
+            json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"},
+        )
+        assert r_revoked.status_code == 401
+        assert r_revoked.json()["error"]["code"] == "invalid_mcp_token"
+
+    # 8) MCP envelope unwrapping & local port auto-detection
+    from app.research_web.fingpt_harness.events import empty_ledger
+
+    ledger = empty_ledger()
+    extracted = extract_sources_from_tool_result(
+        ledger,
+        turn_id="t-env",
+        tool_name="mcp__rwb_datahub__get_stock_quote",
+        result={
+            "content": [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}],
+            "structured_content": structured,
+        },
+    )
+    assert len(extracted) == 1
+    assert extracted[0]["source_kind"] == "datahub"
+    assert extracted[0]["dataset_id"] == "ds-600519-quote"
+
+    from app.research_web.fingpt_harness import mcp_bridge as mcp_bridge_mod
+
+    monkeypatch.delenv("RESEARCH_WEB_MCP_HARNESS_ORIGIN", raising=False)
+    monkeypatch.delenv("RESEARCH_WEB_INTERNAL_URL", raising=False)
+    monkeypatch.setenv("RWB_DEV_PREVIEW_WEB_PORT", "18088")
+    assert HarnessMCPBridge().resolve_endpoint_url() == "http://127.0.0.1:18088/mcp/harness"
+    monkeypatch.delenv("RWB_DEV_PREVIEW_WEB_PORT", raising=False)
+    monkeypatch.setattr(mcp_bridge_mod, "_LOCAL_OBSERVED_ORIGIN", None)
+    set_observed_local_origin("http://127.0.0.1:18099")
+    assert HarnessMCPBridge().resolve_endpoint_url() == "http://127.0.0.1:18099/mcp/harness"
+
+    await orch.close()

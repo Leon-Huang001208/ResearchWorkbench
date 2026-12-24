@@ -54,6 +54,10 @@ from .event_timeline.routes import router as events_router
 from .fingpt_harness import export_router as fingpt_harness_export_router
 from .fingpt_harness import linkage_router as fingpt_harness_linkage_router
 from .fingpt_harness import router as fingpt_harness_router
+from .fingpt_harness.mcp_bridge import (
+    create_local_mcp_harness_router,
+    set_observed_local_origin,
+)
 from .frameworks.base import FrameworkError
 from .frameworks.routes import router as frameworks_router
 from .harness_registry import router as harness_registry_router
@@ -607,6 +611,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(fingpt_harness_router)
     app.include_router(fingpt_harness_export_router)
     app.include_router(fingpt_harness_linkage_router)
+    if not service_only:
+        app.include_router(create_local_mcp_harness_router())
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.
@@ -651,6 +657,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             log.warning("research_web_private_transport_denied")
             return JSONResponse({"error": {"code": "private_transport_denied"}}, status_code=400)
         own = private_origin if remote_host else f"{request.url.scheme}://{host}"
+        if (
+            not remote_host
+            and request.url.hostname in {"127.0.0.1", "localhost"}
+            and request.url.port
+        ):
+            set_observed_local_origin(f"http://127.0.0.1:{request.url.port}")
         # A user-activated top-level GET may load only the static app shell.
         # Fetch Metadata is browser-controlled; API/resource/iframe requests and
         # explicit foreign Origins never inherit this navigation exception.
@@ -781,10 +793,18 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             and request.client.host in {"127.0.0.1", "::1"}
             and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
             and request.url.scheme == "http"
-            and not any(k in request.headers for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"))
+            and not any(
+                k in request.headers
+                for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
+            )
             and (
-                request.url.path in {"/api/research/data/catalog", "/api/research/data/tools/query_external_dataset/execute"}
-                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path) is not None
+                request.url.path
+                in {
+                    "/api/research/data/catalog",
+                    "/api/research/data/tools/query_external_dataset/execute",
+                }
+                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path)
+                is not None
             )
         )
         request_token = dev_local_request.set(bool(direct_preview))
