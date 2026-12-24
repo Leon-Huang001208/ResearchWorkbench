@@ -2,5 +2,5 @@
   "schemaVersion": 1,
   "disposition": "unchanged",
   "summary": "Knowledge 按当前授权列出团队项目证据。冻结证据读取时明确标记其不具备历史计算资格。",
-  "reason": "主线 README 已说明研究终端和导航。本批由 System 在服务端注入团队索引，复用已有 WeKnora 绑定，安装步骤、启动命令和用户配置均不变。"
+  "reason": "主线 README 已说明研究终端和导航。本批由 System 在服务端注入团队索引，复用已有 WeKnora 绑定，安装步骤、启动命令和用户配置均不变。主线的定稿报告更正判定仍为内部函数，报告入口不变。"
 }

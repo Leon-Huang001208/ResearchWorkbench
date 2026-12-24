@@ -2380,12 +2380,14 @@ function batchOperation(repository, controller, common, action, params, options)
   const {projectRoot, taskId} = common;
   options = {...options,readOnlyGit:true}; // Never substitute local replace refs when checking ancestry.
   const file = path.join(state(repository), 'delivery-batches.json');
-  if (!fs.lstatSync(file, {throwIfNoEntry:false}) && !['ready', 'collect', 'queue'].includes(action)) return;
+  if (!fs.lstatSync(file, {throwIfNoEntry:false}) && !['ready', 'collect', 'queue', 'single'].includes(action)) return;
   const queue = fs.lstatSync(file,{throwIfNoEntry:false}) ? recoveryJson(file).value : {version:1, members:[], batches:[]};
   if (queue.version !== 1 || !Array.isArray(queue.members) || !Array.isArray(queue.batches)) fail('BATCH_QUEUE_INVALID');
+  const singles = queue.singles === undefined ? [] : queue.singles;
   const unique = rows => new Set(rows.map(row => row.id)).size === rows.length;
   const oid = value => /^[a-f0-9]{40}$/.test(value);
-  if (!unique(queue.members) || !unique(queue.batches) || queue.members.some(row =>
+  if (!Array.isArray(singles) || singles.some(row => !row || row.parent || !Number.isSafeInteger(row.migratedAt)) ||
+      !unique([...queue.members,...singles,...queue.batches]) || [...queue.members,...singles].some(row =>
       !ID.test(row.id) || !oid(row.head) || !oid(row.base) || !Number.isSafeInteger(row.readyAt)) ||
       queue.batches.some(b => !ID.test(b.id) || !Array.isArray(b.ids) || !b.ids.length ||
         new Set(b.ids).size !== b.ids.length || b.ids.some(id => !queue.members.some(m => m.id === id && m.parent === b.id)))) fail('BATCH_QUEUE_INVALID');
@@ -2398,7 +2400,7 @@ function batchOperation(repository, controller, common, action, params, options)
     const dueAt = pending.length ? Math.min(...pending.map(m => m.readyAt)) + 900000 : null;
     return {pending:pending.map(m => m.id),dueAt,due:pending.length >= 3 || dueAt !== null && Date.now() >= dueAt};
   }
-  if (action === 'queue') return {taskId,status:'queue',...snapshot(),members:queue.members.filter(m => !m.retired)};
+  if (action === 'queue') return {taskId,status:'queue',...snapshot(),singleIds:singles.map(row => row.id),members:queue.members.filter(m => !m.retired)};
   const read = id => controller.readDeliveryReceipt({projectRoot, taskId:id});
   const member = id => queue.members.find(row => row.id === id);
   const batch = queue.batches.find(row => row.id === taskId);
@@ -2435,6 +2437,26 @@ function batchOperation(repository, controller, common, action, params, options)
     if (run(dir,'status','--porcelain','--untracked-files=all') || operations.some(name => fs.existsSync(path.join(metadata,name)))) fail('WORKTREE_DIRTY');
     return entry.HEAD;
   }
+  const single = singles.find(row => row.id === taskId);
+  if (action === 'single') {
+    const row = single ?? self;
+    if (!row || batch || row.parent || row.retired || row.removing) fail('BATCH_SINGLE_INELIGIBLE');
+    const r = source(taskId);
+    if (row.head !== params.candidate || row.receiptSha256 !== sha256(JSON.stringify(r)) ||
+        row.branch !== r.featureBranch || row.dir !== r.featureWorktree || row.base !== r.baseCommit ||
+        inspect(r) !== row.head) fail('BATCH_MEMBER_CHANGED');
+    if (!single) {
+      const base = run(projectRoot,'rev-parse','--verify','refs/remotes/origin/master^{commit}');
+      if (!ancestor(row.base,base) || ancestor(row.head,base)) fail('BATCH_SINGLE_INELIGIBLE');
+      if ([...queue.members,...singles].some(m => m !== row && !m.retired && ancestor(m.head,row.head) &&
+          !ancestor(m.head,base))) fail('BATCH_DEPENDENCY_MISSING');
+      queue.members = queue.members.filter(m => m !== row);
+      queue.singles = [...singles,{...row,migratedAt:Date.now()}];
+      save();
+    }
+    return {taskId,status:'single',head:row.head,...snapshot()};
+  }
+  if (single) fail('BATCH_ALREADY_SINGLE');
   if (action === 'ready') {
     if (batch || self?.parent) fail('BATCH_ALREADY_BOUND');
     const r = source(taskId), head = inspect(r);
@@ -2462,7 +2484,7 @@ function batchOperation(repository, controller, common, action, params, options)
       if (row.parent && row.parent !== taskId || sha256(JSON.stringify(child)) !== row.receiptSha256 || child.featureBranch !== row.branch || child.featureWorktree !== row.dir ||
           inspect(child) !== row.head || !ancestor(row.base,parent.baseCommit) || ancestor(row.head,parent.baseCommit)) fail('BATCH_MEMBER_CHANGED');
     }
-    if (queue.members.some(m => !m.retired && !ids.includes(m.id) && !ancestor(m.head,parent.baseCommit) &&
+    if ([...queue.members,...singles].some(m => !m.retired && !ids.includes(m.id) && !ancestor(m.head,parent.baseCommit) &&
         rows.some(r => ancestor(m.head,r.head)))) fail('BATCH_DEPENDENCY_MISSING');
     if (removed.length) {
       for (const id of removed) delete member(id).parent;
@@ -2538,7 +2560,7 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
   if (Object.hasOwn(params, 'deferCleanup') && (params.deferCleanup !== true || action !== 'status')) fail('DELIVERY_ARGUMENT_INVALID');
   options = {...options, startedAt: Date.now()};
   selectGitPath({...options, mutate: true});
-  if (!ID.test(taskId ?? '') || !['start', 'prepare', 'publish', 'status', 'cleanup', 'ready', 'collect', 'queue'].includes(action)) fail('DELIVERY_ARGUMENT_INVALID');
+  if (!ID.test(taskId ?? '') || !['start', 'prepare', 'publish', 'status', 'cleanup', 'ready', 'collect', 'queue', 'single'].includes(action)) fail('DELIVERY_ARGUMENT_INVALID');
   let safetyCleanupDeferred = false;
   const result = await withRepositoryLock({projectRoot}, async repository => {
     fsck(repository, options);
@@ -2984,7 +3006,7 @@ export function parseCli(args) {
   values.set('--backup-root', 'backupRoot');
   for (let index = 0; index < rest.length; index++) {
     const item = rest[index];
-    if (['--start', '--prepare', '--publish', '--status', '--cleanup', '--ready', '--collect', '--queue'].includes(item)) { if (options.action) fail('CLI_ACTION_INVALID'); options.action = item.slice(2); }
+    if (['--start', '--prepare', '--publish', '--status', '--cleanup', '--ready', '--collect', '--queue', '--single'].includes(item)) { if (options.action) fail('CLI_ACTION_INVALID'); options.action = item.slice(2); }
     else if (item === '--apply') options.apply = true;
     else if (item === '--repair') options.repair = true;
     else if (item === '--replace-prepared') options.replacePrepared = true;
@@ -3020,9 +3042,9 @@ export function parseCli(args) {
   if (options.reviewedCommit && (options.action !== 'status' || !/^[a-f0-9]{40}$/.test(options.reviewedCommit))) fail('CLI_REVIEW_INVALID');
   if (options.replacePrepared && options.action !== 'prepare' || options.repair && options.action !== 'publish') fail('CLI_OPTION_INVALID');
   if (options.amendPrepared && (options.action !== 'prepare' || options.replacePrepared || options.worktreeRoot)) fail('CLI_OPTION_INVALID');
-  if ((options.action === 'ready') !== (options.candidate !== undefined) ||
+  if (['ready','single'].includes(options.action) !== (options.candidate !== undefined) ||
       (options.action === 'collect') !== (options.members !== undefined) ||
-      options.action === 'ready' && !/^[0-9a-f]{40}$/.test(options.candidate) ||
+      ['ready','single'].includes(options.action) && !/^[0-9a-f]{40}$/.test(options.candidate) ||
       options.action === 'collect' && !options.members.split(',').every(id => ID.test(id))) fail('CLI_OPTION_INVALID');
   if (['publish','ready'].includes(options.action)) {
     const durationSeconds = Number(options.verificationDuration);
@@ -3052,7 +3074,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const rendered = subcommand === 'delivery' ? Object.fromEntries([
       'taskId', 'status', 'mode', 'defaultBranch', 'baseCommit', 'featureBranch', 'featureWorktree', 'featureCommit',
       'integrationBranch', 'integrationWorktree', 'integrationCommit', 'remoteCommit', 'pullRequest', 'cleanup', 'cleanupScope',
-      'pending', 'dueAt', 'due', 'members', 'safetyAutoMergeDeferred', 'safetyCleanupDeferred', 'safetyBackup', 'safetyFsck', 'concurrentRefAdvances', 'preparedAmendment', 'gitStatus', 'lifecycleCloseout', 'worktreeRetirement'
+      'pending', 'dueAt', 'due', 'members', 'singleIds', 'head', 'safetyAutoMergeDeferred', 'safetyCleanupDeferred', 'safetyBackup', 'safetyFsck', 'concurrentRefAdvances', 'preparedAmendment', 'gitStatus', 'lifecycleCloseout', 'worktreeRetirement'
     ].filter(key => result[key] !== undefined).map(key => [key, result[key]])) : result;
     if (subcommand === 'delivery' && result.ci) rendered.ci = {status: result.ci.status, runCount: result.ci.runs?.length ?? 0};
     process.stdout.write(JSON.stringify(rendered, null, 2) + '\n');
