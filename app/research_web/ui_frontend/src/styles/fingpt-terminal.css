@@ -98,7 +98,7 @@
 .fg-home {
   width: min(100%, 48rem);
   margin: auto;
-  padding-block: var(--space-5);
+  padding-block: var(--space-4) clamp(var(--space-8), 18vh, 11rem);
 }
 .fg-welcome, .fg-welcome h1, .fg-search, .fg-tasks section header button {
   display: flex;
@@ -225,10 +225,11 @@
   .fg-main { padding: var(--space-3) var(--space-5); }
 }
 @media (max-height:48rem) {
-  .fg-home { padding-block: var(--space-1); }
+  .fg-home { padding-block: var(--space-2) clamp(var(--space-4), 10vh, 5rem); }
   .fg-welcome { gap: var(--space-2); margin-bottom: var(--space-3); }
 }
 @media (max-width:48rem) {
+  .fg-home { padding-block: var(--space-3) var(--space-6); }
   .fg-main { padding: var(--space-2) var(--space-3) var(--space-12); }
   #app .app-shell #main > .page-content:has(> .fg-terminal) {
     padding-inline-start: var(--fg-dock-inset, 0rem);
@@ -644,8 +645,19 @@
 
 /* The landing prompt and the composer share the same horizontal axis. */
 .fg-terminal[data-layout=dock] .fg-home {
-  display:flex; flex-direction:column; flex:none; margin:auto; padding-block:var(--space-4);
+  display:flex; flex-direction:column; flex:none; margin:auto;
+  padding-block:var(--space-4) clamp(var(--space-8), 18vh, 11rem);
   width:min(100%,46rem);
+}
+@media (max-height:48rem) {
+  .fg-terminal[data-layout=dock] .fg-home {
+    padding-block:var(--space-2) clamp(var(--space-4), 10vh, 5rem);
+  }
+}
+@media (max-width:48rem) {
+  .fg-terminal[data-layout=dock] .fg-home {
+    padding-block:var(--space-3) var(--space-6);
+  }
 }
 .fg-terminal[data-layout=dock] .fg-welcome {
   justify-content:center; margin:0 0 var(--space-6);
