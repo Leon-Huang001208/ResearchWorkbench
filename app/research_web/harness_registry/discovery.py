@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -47,6 +48,16 @@ _CLAUDE_MODEL_ENV_KEYS: tuple[str, ...] = (
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "ANTHROPIC_DEFAULT_FABLE_MODEL",
+)
+_YAML_JS_TAG_RE = re.compile(r"!!js(?:/[a-zA-Z0-9_-]+)?\s+")
+_SECRET_FILENAME_TOKENS: tuple[str, ...] = (
+    "cred",
+    "secret",
+    "token",
+    "key",
+    "password",
+    "auth",
+    "cookie",
 )
 
 
@@ -510,6 +521,126 @@ def _discover_hermes_models(home: Path) -> dict[str, Any]:
     }
 
 
+def _extract_dsh_cordis_models(
+    entries: Any,
+) -> tuple[str, list[str], dict[str, str]]:
+    """Extract default_model and model catalog from non-secret DSH Cordis YAML plugin entries."""
+    if not isinstance(entries, list):
+        return "", [], {}
+    default_model = ""
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        eid = str(entry.get("id") or "").strip().lower()
+        ename = str(entry.get("name") or "").strip().lower()
+        cfg = entry.get("config")
+        if not isinstance(cfg, dict):
+            continue
+        if eid == "agent-default-model" or "agent-default-model" in ename:
+            raw_default = cfg.get("model")
+            if isinstance(raw_default, str) and raw_default.strip():
+                default_model = raw_default.strip()
+        raw_models = cfg.get("models")
+        if isinstance(raw_models, list):
+            for item in raw_models:
+                if isinstance(item, str) and item.strip():
+                    models.append(item.strip())
+                elif isinstance(item, dict):
+                    mid = str(item.get("id") or item.get("slug") or "").strip()
+                    if not mid:
+                        continue
+                    models.append(mid)
+                    display = str(item.get("name") or item.get("displayName") or "").strip()
+                    if display:
+                        labels[mid] = display
+    return default_model, dedupe_models(models), labels
+
+
+def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
+    """Discover real non-secret models configured for DeepSeek Harness (dsh).
+
+    Reads non-secret YAML files under `$DSH_HOME/profiles/*/` (strictly skipping
+    dot-files and any credential/secret files like `.credentials.yaml`) and optionally
+    reads `dsh --profile headless --dump-config` (stripping `!!js` tags before safe YAML load).
+    """
+    env_dsh_home = os.environ.get("DSH_HOME", "").strip()
+    dsh_home = Path(env_dsh_home).expanduser() if env_dsh_home else (home / ".dsh")
+
+    default_model = ""
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    source = ""
+
+    profiles_dir = dsh_home / "profiles"
+    if profiles_dir.is_dir():
+        # Check headless first, then remaining profiles deterministically.
+        profile_dirs = sorted(
+            (p for p in profiles_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+            key=lambda p: (0 if p.name == "headless" else 1, p.name),
+        )
+        for pdir in profile_dirs:
+            for fname in ("cordis.patch.yml", "cordis.patch.yaml", "cordis.yml", "cordis.yaml"):
+                fpath = pdir / fname
+                low_name = fpath.name.lower()
+                if fpath.name.startswith(".") or any(
+                    tok in low_name for tok in _SECRET_FILENAME_TOKENS
+                ):
+                    continue
+                text = _read_bounded_text(fpath)
+                if not text:
+                    continue
+                sanitized = _YAML_JS_TAG_RE.sub("", text)
+                try:
+                    parsed = yaml.safe_load(sanitized)
+                except yaml.YAMLError:
+                    continue
+                p_default, p_models, p_labels = _extract_dsh_cordis_models(parsed)
+                if p_default and not default_model:
+                    default_model = p_default
+                    source = source or "dsh_profiles"
+                if p_models:
+                    models.extend(p_models)
+                    labels.update({k: v for k, v in p_labels.items() if k not in labels})
+                    source = source or "dsh_profiles"
+
+    # Also read composed headless defaults via `dsh --profile headless --dump-config` (~80ms)
+    # when `default_model` or `models` is still missing and binary is available.
+    if resolved_bin and (not default_model or not models):
+        try:
+            proc = subprocess.run(
+                [resolved_bin, "--profile", "headless", "--dump-config"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=4,
+                shell=False,
+                env={**os.environ, "PATH": search_path()},
+            )
+            if proc.returncode == 0 and (proc.stdout or "").strip():
+                sanitized = _YAML_JS_TAG_RE.sub("", proc.stdout)
+                parsed = yaml.safe_load(sanitized)
+                c_default, c_models, c_labels = _extract_dsh_cordis_models(parsed)
+                if c_default and not default_model:
+                    default_model = c_default
+                    source = source or "dsh_dump_config"
+                if c_models:
+                    models.extend(c_models)
+                    labels.update({k: v for k, v in c_labels.items() if k not in labels})
+                    source = source or "dsh_dump_config"
+        except (OSError, subprocess.SubprocessError, yaml.YAMLError) as exc:
+            log.debug("dsh_dump_config_discovery_skipped", error_type=type(exc).__name__)
+
+    deduped = dedupe_models([*([default_model] if default_model else []), *models])
+    return {
+        "default_model": default_model,
+        "models": deduped,
+        "model_labels": labels,
+        "source": source if deduped else "",
+    }
+
+
 def _identify_discovery_kind(profile: dict[str, Any]) -> str:
     hid = str(profile.get("id") or "").strip().lower()
     adapter = str(profile.get("adapter_type") or profile.get("adapter") or "").strip().lower()
@@ -524,6 +655,8 @@ def _identify_discovery_kind(profile: dict[str, Any]) -> str:
         return "claude"
     if adapter == "antigravity" or hid == "builtin-agy" or cmd == "agy":
         return "agy"
+    if adapter == "external_dsh" or hid == "builtin-external-dsh" or cmd == "dsh":
+        return "dsh"
     if hid == "builtin-opencode" or cmd == "opencode":
         return "opencode"
     if hid == "builtin-openclaw" or cmd == "openclaw":
@@ -548,12 +681,12 @@ def discover_harness_models(
 
     - Strictly read-only, never reads/logs secrets/keys/tokens.
     - Never returns hardcoded/fictional model lists.
-    - File-based discovery (codex, claude, opencode, openclaw, hermes) runs in <2ms.
+    - File-based discovery (codex, claude, dsh, opencode, openclaw, hermes) runs quickly.
     - Subprocess discovery (`agy models`) runs synchronously only when `force_cli=True`
       (e.g. during `POST /probe`), and uses TTL cache + non-blocking background refresh
       during normal `GET /api/research/harnesses`.
     """
-    if str(profile.get("kind") or "") != "local_cli":
+    if str(profile.get("kind") or "") not in {"local_cli", "external_dsh"}:
         return _empty_discovery()
     if not resolved_command:
         return _empty_discovery()
@@ -628,6 +761,8 @@ def discover_harness_models(
         result = _discover_codex_models(home)
     elif disc_kind == "claude":
         result = _discover_claude_models(home)
+    elif disc_kind == "dsh":
+        result = _discover_dsh_models(home, resolved_bin=resolved_command)
     elif disc_kind == "opencode":
         result = _discover_opencode_models(home)
     elif disc_kind == "openclaw":

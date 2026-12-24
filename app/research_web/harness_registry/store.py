@@ -379,7 +379,7 @@ def _public_profile(
             item["resolved_command"] = endpoint
             item["available"] = True
             item["status"] = "ready"
-            item["status_label"] = f"外部 DSH ({transport.upper()}) · {netloc}"
+            item["status_label"] = f"DeepSeek Harness ({transport.upper()}) · {netloc}"
         elif transport == "cli" and command:
             resolved = resolve_executable(command)
             item["executable_path"] = resolved or ""
@@ -387,17 +387,17 @@ def _public_profile(
             if resolved:
                 item["available"] = True
                 item["status"] = "ready"
-                item["status_label"] = f"外部 DSH CLI · {resolved}"
+                item["status_label"] = f"已就绪 · {resolved}"
             else:
                 item["available"] = False
                 item["status"] = "not_installed"
-                item["status_label"] = f"未检测到外部 DSH 命令：{command}"
+                item["status_label"] = f"未检测到命令：{command}"
         else:
             item["executable_path"] = ""
             item["resolved_command"] = ""
             item["available"] = False
             item["status"] = "unconfigured"
-            item["status_label"] = "待配置 · 请填写外部 DSH 命令或 HTTP/WS 地址"
+            item["status_label"] = "待配置 · 请填写 dsh 命令或 HTTP/WS 地址"
     elif kind == "desktop_app":
         raw_app = str(item.get("app_path") or "").strip()
         expanded = Path(raw_app).expanduser() if raw_app else None
@@ -479,7 +479,10 @@ class HarnessRegistryService:
         force_cli: bool = False,
         bypass_cache: bool = False,
     ) -> dict[str, Any] | None:
-        if str(entry.get("kind") or "") != "local_cli" or not entry.get("enabled", True):
+        kind = str(entry.get("kind") or "")
+        if kind not in {"local_cli", "external_dsh"} or not entry.get("enabled", True):
+            return None
+        if kind == "external_dsh" and infer_external_dsh_transport(entry) in {"http", "ws"}:
             return None
         resolved = resolve_executable(str(entry.get("command") or ""))
         if not resolved:
@@ -1124,10 +1127,14 @@ class HarnessRegistryService:
         if not profile:
             raise HarnessRegistryError("指定的外部 Harness 不存在", "harness_not_found", 404)
         probe = probe_profile(profile, secrets)
-        if profile.get("kind") == "local_cli" and probe.get("available"):
+        if (
+            profile.get("kind") in {"local_cli", "external_dsh"}
+            and probe.get("available")
+            and probe.get("executable_path")
+        ):
             discover_harness_models(
                 profile,
-                resolved_command=str(probe.get("resolved_command") or ""),
+                resolved_command=str(probe.get("executable_path") or ""),
                 force_cli=True,
                 bypass_cache=True,
                 disk_cache=self.store.load_discovered_cache(harness_id),

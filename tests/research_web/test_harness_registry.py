@@ -59,6 +59,7 @@ def _clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
     monkeypatch.delenv("RWB_EXTERNAL_HARNESS_DISABLED", raising=False)
     monkeypatch.delenv("RWB_EXTERNAL_HARNESS_ENABLED", raising=False)
+    monkeypatch.delenv("DSH_HOME", raising=False)
     empty_home = tmp_path / "empty-home"
     empty_home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(empty_home))
@@ -125,6 +126,9 @@ def test_builtin_catalog_first_class_and_workbuddy_exclusion(tmp_path: Path) -> 
     assert by_id["builtin-codex"]["adapter_type"] == "codex"
     assert by_id["builtin-claude"]["adapter_type"] == "claude_code"
     assert by_id["builtin-agy"]["adapter_type"] == "antigravity"
+    assert by_id["builtin-external-dsh"]["name"] == "DeepSeek Harness (dsh)"
+    assert by_id["builtin-external-dsh"]["command"] == "dsh"
+    assert by_id["builtin-external-dsh"]["args"] == ["--profile", "headless", "--json", "-"]
     assert by_id["builtin-external-dsh"]["adapter_type"] == "external_dsh"
     assert by_id["builtin-external-dsh"]["kind"] == "external_dsh"
     assert by_id["builtin-external-dsh"]["is_managed_builtin_dsh"] is False
@@ -149,7 +153,7 @@ def test_zero_hardcoded_fake_models_on_clean_home(
     # Even when CLIs are installed, an empty $HOME with no local config/cache
     # MUST return models == [] and default_model == "" (zero fabricated defaults).
     fake_bin = tmp_path / "clean-bin"
-    for name in ("codex", "claude", "opencode", "openclaw", "hermes-agent"):
+    for name in ("codex", "claude", "dsh", "opencode", "openclaw", "hermes-agent"):
         _make_executable(fake_bin / name, f"{name} 1.0.0")
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
@@ -307,6 +311,40 @@ def test_dynamic_local_model_discovery_and_zero_secret_leakage(
         encoding="utf-8",
     )
 
+    # 6) DeepSeek Harness (dsh): real binary + profiles/*/cordis.patch.yml + dump-config + decoy .credentials.yaml
+    dsh_bin = fake_bin / "dsh"
+    dsh_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if '--dump-config' in sys.argv:\n"
+        "    print('- id: agent-default-model\\n  disabled: !!js \"!ctx\"\\n  config:\\n    model: deepseek-flash\\n')\n"
+        "else:\n"
+        "    print('0.3.0-rc.4')\n",
+        encoding="utf-8",
+    )
+    dsh_bin.chmod(dsh_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    dsh_home = fake_home / ".dsh"
+    (dsh_home / "profiles" / "desktop").mkdir(parents=True, exist_ok=True)
+    (dsh_home / "profiles" / "desktop" / "cordis.patch.yml").write_text(
+        "- id: llm-deepseek\n"
+        "  name: '@deepseek-ai/dsh-llm-deepseek-api-key'\n"
+        "  config:\n"
+        "    apiKey: sk-do-not-leak-dsh-profile\n"
+        "    models:\n"
+        "      - id: deepseek-flash\n"
+        "        name: DeepSeek-V4.1-Flash\n"
+        "      - id: deepseek-v4-pro\n"
+        "        name: DeepSeek-V4-Pro\n",
+        encoding="utf-8",
+    )
+    # Decoy .credentials.yaml MUST NEVER be read or leaked
+    cred_file = dsh_home / ".credentials.yaml"
+    cred_file.write_text(
+        "deepseek:\n  apiKey: sk-do-not-leak-dsh-credentials\n  model: fake-secret-model\n",
+        encoding="utf-8",
+    )
+    cred_file.chmod(0o000)
+
     client, _svc = _make_harness_app(tmp_path)
 
     # Probe agy to populate real CLI models synchronously & persist disk cache
@@ -318,12 +356,22 @@ def test_dynamic_local_model_discovery_and_zero_secret_leakage(
     assert agy_item["model_discovery_source"] == "agy_cli"
 
     # Full listing returns real discovered models for every installed CLI with zero secret leakage
-    res = client.get("/api/research/harnesses?fingpt_only=true")
+    try:
+        res = client.get("/api/research/harnesses?fingpt_only=true")
+    finally:
+        cred_file.chmod(0o600)
     assert res.status_code == 200, res.text
     raw_text = res.text
     assert "do-not-leak" not in raw_text
+    assert "fake-secret-model" not in raw_text
 
     by_id = {it["id"]: it for it in res.json()["items"]}
+    assert by_id["builtin-external-dsh"]["available"] is True
+    assert by_id["builtin-external-dsh"]["status"] == "ready"
+    assert by_id["builtin-external-dsh"]["executable_path"] == str(dsh_bin)
+    assert by_id["builtin-external-dsh"]["default_model"] == "deepseek-flash"
+    assert by_id["builtin-external-dsh"]["models"] == ["deepseek-flash", "deepseek-v4-pro"]
+    assert by_id["builtin-external-dsh"]["model_labels"]["deepseek-v4-pro"] == "DeepSeek-V4-Pro"
     assert by_id["builtin-codex"]["default_model"] == "codex/gpt-6.3-astra"
     assert by_id["builtin-codex"]["models"] == [
         "codex/gpt-6.3-astra",
@@ -422,15 +470,35 @@ def test_discovery_extra_bin_dirs_and_missing_binary_graceful(
     assert exc.value.code == "harness_unavailable"
 
 
-def test_external_dsh_cli_http_and_ws_configuration_and_probe(tmp_path: Path) -> None:
+def test_external_dsh_cli_http_and_ws_configuration_and_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Isolate PATH so default `dsh` binary is absent at start
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", ())
     client, svc = _make_harness_app(tmp_path)
 
-    # Initially unconfigured
+    # Absent `dsh` binary with no endpoint_url -> status="not_installed"
     initial = client.get("/api/research/harnesses/builtin-external-dsh")
     assert initial.status_code == 200
-    assert initial.json()["status"] == "unconfigured"
+    assert initial.json()["name"] == "DeepSeek Harness (dsh)"
+    assert initial.json()["status"] == "not_installed"
     assert initial.json()["available"] is False
     assert initial.json()["is_managed_builtin_dsh"] is False
+
+    probe_missing = client.post("/api/research/harnesses/builtin-external-dsh/probe")
+    assert probe_missing.status_code == 200
+    assert probe_missing.json()["status"] == "not_installed"
+    assert probe_missing.json()["available"] is False
+
+    # Clearing both command & endpoint_url -> status="unconfigured"
+    cleared = client.put(
+        "/api/research/harnesses/builtin-external-dsh",
+        json={"command": "", "endpoint_url": "", "transport": ""},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["item"]["status"] == "unconfigured"
+    assert cleared.json()["item"]["available"] is False
 
     probe_unconf = client.post("/api/research/harnesses/builtin-external-dsh/probe")
     assert probe_unconf.status_code == 200
