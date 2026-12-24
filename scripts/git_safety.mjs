@@ -6,10 +6,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {withBackupLock, repositoryKey, fingerprint, findReusable, convertToV2, finishMigration, readManifest, materializeV2, hydrateV2, listPoints, sweepPayloads, fileHash} from './git_backup_store.mjs';
+import {withBackupLock, repositoryKey, fingerprint, findReusable, convertToV2, finishMigration, readManifest, materializeV2, hydrateV2, listPoints, sweepPayloads, fileHash, verifyV2Payloads, verifiedTrackedBlob, writeIncrementalDraft} from './git_backup_store.mjs';
 import {finalizeLifecycle} from './resource_lifecycle.mjs';
 import {clonePinnedFile, sourceFacts} from './backup_fd_clone.mjs';
 import {admitFileStream} from './backup_capacity.mjs';
+import {deliveryQueueStatus, withDeliveryQueue, withDetachedProgress} from './git_delivery_queue.mjs';
 import {loadProjectDeliveryRuntime} from './project_delivery_runtime.mjs';
 
 const FORBIDDEN = new Set(['gc', 'prune', 'repack', 'maintenance', 'prune-packed']);
@@ -19,6 +20,7 @@ const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 // reuses the existing CLI toolchain TCB; it does not certify Python's kernel
 // loaded image, standard library, ACLs, or all effective host writers.
 const deliveryToolchains = new WeakMap();
+const reuseTracked = Symbol('verified-tracked-payload');
 const snapshotToolchainKey = Symbol('delivery-selected-executable-reference');
 const EXECUTABLE_FACTS = ['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtimeNs', 'ctimeNs'];
 const lexicalFactKey = key => 'lexical' + key[0].toUpperCase() + key.slice(1);
@@ -226,6 +228,11 @@ function verifySnapshotJournal(originalPoint, manifest) {
   finally {for (const fd of descriptors.reverse()) {try {fs.closeSync(fd);} catch {failure ??= Object.assign(new Error('BACKUP_JOURNAL_INVALID'), {code: 'BACKUP_JOURNAL_INVALID'});}}}
   if (failure) throw failure;
 }
+function logGitMetadata(repository, options) {
+  const version = output(command(selectGitPath(options), ['--version']));
+  const head = output(git(repository.repositoryRoot, ['rev-parse', 'HEAD'], options, {allowFailure: true}));
+  return {gitPath: selectGitPath(options), version, head};
+}
 function log(repository, action, status, code, details = {}, options = {}, snapshotJournal) {
   if (options.logFailureCode) fail(options.logFailureCode);
   let descriptor;
@@ -239,8 +246,7 @@ function log(repository, action, status, code, details = {}, options = {}, snaps
   const before = fs.lstatSync(target, {throwIfNoEntry: false});
   if (before && (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1)) fail('LOG_FILE_INVALID');
   if (snapshotJournal && (before && ((before.mode & 0o7777) !== 0o600 || !snapshotJournal.fileIdentity || before.dev !== snapshotJournal.fileIdentity.dev || before.ino !== snapshotJournal.fileIdentity.ino))) fail('LOG_FILE_INVALID');
-  const version = output(command(selectGitPath(options), ['--version']));
-  const head = output(git(repository.repositoryRoot, ['rev-parse', 'HEAD'], options, {allowFailure: true}));
+  const {gitPath, version, head} = snapshotJournal?.gitMetadata ?? logGitMetadata(repository, options);
   const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW | (before ? 0 : fs.constants.O_CREAT | fs.constants.O_EXCL);
   try { descriptor = fs.openSync(target, flags, 0o600); } catch { fail('LOG_FILE_INVALID'); }
   const opened = fs.fstatSync(descriptor);
@@ -249,7 +255,7 @@ function log(repository, action, status, code, details = {}, options = {}, snaps
   const current = fs.lstatSync(target, {throwIfNoEntry: false});
   if (!opened.isFile() || opened.nlink !== 1 || (typeof process.getuid === 'function' && (opened.uid !== process.getuid() || parentAfter.uid !== process.getuid())) || !current || current.isSymbolicLink() || current.nlink !== 1 || current.ino !== opened.ino || current.dev !== opened.dev || before && (opened.ino !== before.ino || opened.dev !== before.dev) || parentBefore.ino !== parentAfter.ino || parentBefore.dev !== parentAfter.dev || parentAfter.isSymbolicLink()) fail('LOG_FILE_INVALID');
   if (snapshotJournal) {snapshotLogDirectory(snapshotJournal); if ((opened.mode & 0o7777) !== 0o600) fail('LOG_FILE_INVALID');}
-  fs.writeSync(descriptor, JSON.stringify({time: new Date().toISOString(), action, status, gitPath: selectGitPath(options), gitVersion: /^git version [\w .()+-]+$/.test(version) ? version : 'UNKNOWN', head: /^[a-f0-9]{40,64}$/.test(head) ? head : null, durationMs: Math.max(0, Date.now() - (options.startedAt ?? Date.now())), ...details, ...(code ? {code} : {})}) + '\n');
+  fs.writeSync(descriptor, JSON.stringify({time: new Date().toISOString(), action, status, gitPath, gitVersion: /^git version [\w .()+-]+$/.test(version) ? version : 'UNKNOWN', head: /^[a-f0-9]{40,64}$/.test(head) ? head : null, durationMs: Math.max(0, Date.now() - (options.startedAt ?? Date.now())), ...details, ...(code ? {code} : {})}) + '\n');
   if (snapshotJournal) {fs.fsyncSync(descriptor); snapshotJournal.fileIdentity = opened;}
   } catch (error) { options.logFailureCode = error.code ?? 'LOG_FILE_INVALID'; throw error; }
   finally { if (descriptor !== undefined) fs.closeSync(descriptor); }
@@ -505,7 +511,7 @@ function copyDescriptors(sourceFd, targetFd, maximumBytes) {
     count = fs.readSync(sourceFd, buffer, 0, length, null);
     if (!count) break;
     digest.update(buffer.subarray(0, count));
-    let written = 0;
+    let written = targetFd === null ? count : 0;
     while (written < count) {
       const size = fs.writeSync(targetFd, buffer, written, count - written, null);
       if (size <= 0) fail('BACKUP_WRITE_FAILED');
@@ -588,6 +594,26 @@ export function snapshotRegularFile(sourceRoot, item, directory, relative, manif
     if (fs.lstatSync(target, {throwIfNoEntry: false})) fail('BACKUP_TARGET_EXISTS');
     let runtimeProfile = 'generic-strict';
     const onEvent = event => (context.onEvent ?? (() => {}))({phase: 'snapshot-clone', ...(event.event === 'backup_fd_clone' ? {runtimeProfile, executableScope: 'selected-executable-reference'} : {}), ...event});
+    const reuse = context[reuseTracked];
+    if (reuse && /^worktrees\/\d+\/tracked\/\d+$/.test(relative)) {
+      if (reuse.verified.has(item.sha256)) {
+        admitFileStream({directory: targetDirectory, fileBytes: BigInt(expectedSource.size), onEvent});
+        checkDirectory(); checkSource();
+        const hash = copyDescriptors(sourceFd, null, BigInt(expectedSource.size));
+        if (hash !== item.sha256) fail('BACKUP_RACE');
+        const blob = verifiedTrackedBlob(reuse.root, hash);
+        checkDirectory(); checkSource();
+        if (fs.lstatSync(target, {throwIfNoEntry:false})) fail('BACKUP_TARGET_EXISTS');
+        onEvent({event: 'backup_payload_reuse', status: 'PASS', bytes: opened.size});
+        reuse.matches.set(relative, blob);
+        reuse.stats.matched++;
+        reuse.stats.bytes += opened.size;
+        manifest.files.push({path: relative, sha256: hash});
+        return;
+      }
+      reuse.stats.written++;
+      reuse.stats.writtenBytes += opened.size;
+    }
     const eligible = process.platform === 'darwin' && opened.dev === pinnedDirectory.dev && opened.nlink === 1 && opened.uid === process.getuid() && !(opened.mode & 0o7000) && BigInt(expectedSource.size) <= BigInt(Number.MAX_SAFE_INTEGER);
     let pythonPath = eligible ? (context.resolvePython ?? resolveSnapshotPython)(sourceRoot) : undefined;
     const inherited = eligible && !pythonPath ? context[snapshotToolchainKey]?.() : undefined;
@@ -681,7 +707,11 @@ function restoreFileMode(scratch, restored, item, rawArtifact) {
     if (after.nlink !== 1 || (after.mode & 0o777) !== item.mode || !afterPath || afterPath.isSymbolicLink() || afterPath.nlink !== 1 || afterPath.ino !== after.ino || afterPath.dev !== after.dev) fail('RESTORE_FILE_INVALID');
   } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
-function restoreBackup(directory, manifest, options, storedDirectory = directory) {
+function restoreV2(directory, manifest, options) {
+  return materializeV2(directory, manifest, (temporary, tracked) =>
+    restoreBackup(temporary, manifest, options, directory, tracked), {directTracked: true});
+}
+function restoreBackup(directory, manifest, options, storedDirectory = directory, tracked) {
   verifySnapshotJournal(storedDirectory, manifest);
   const scratch = fs.mkdtempSync(path.join(directory, '.restore-'));
   const bare = path.join(scratch, 'restored.git');
@@ -730,7 +760,13 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
         if (item.type === 'symlink') fs.symlinkSync(item.link, target);
         else { fs.copyFileSync(path.join(directory, `worktrees/${index}/untracked/${itemIndex}`), target); restoreFileMode(scratch, restored, item); }
       }
-      saved.tracked.forEach((item, itemIndex) => { if (item.type === 'file') restoreFileMode(scratch, restored, item, path.join(directory, `worktrees/${index}/tracked/${itemIndex}`)); });
+      saved.tracked.forEach((item, itemIndex) => {
+        if (item.type !== 'file') return;
+        const relative = `worktrees/${index}/tracked/${itemIndex}`;
+        const artifact = tracked?.get(relative) ?? (manifest.schemaVersion === 1 ? path.join(directory, relative) : undefined);
+        if (!artifact) fail('BACKUP_HASH_MISMATCH');
+        restoreFileMode(scratch, restored, item, artifact);
+      });
       const actualTracked = saved.tracked.map(item => fileRecord(restored, item.path));
       const actualUntracked = saved.untracked.map(item => fileRecord(restored, item.path));
       if (JSON.stringify(actualTracked) !== JSON.stringify(saved.tracked) || JSON.stringify(actualUntracked) !== JSON.stringify(saved.untracked)) fail('RESTORE_HASH_MISMATCH');
@@ -750,11 +786,15 @@ function restoreBackup(directory, manifest, options, storedDirectory = directory
       if (checked.status !== 0 || checked.stdout.toString('utf8') !== input) fail('RESTORE_REF_MISMATCH');
     }
     if (anchors.length && git(bare, ['fsck', '--connectivity-only', '--no-reflogs', ...anchors], options, {allowFailure: true}).status !== 0) fail('RESTORE_FSCK_FAILED');
-    for (const item of manifest.files) if (hashFile(path.join(directory, item.path)) !== item.sha256) fail('BACKUP_HASH_MISMATCH');
+    for (const item of manifest.files) {
+      const payload = tracked?.get(item.path);
+      const digest = payload ? fileHash(payload) : hashFile(path.join(directory, item.path));
+      if (digest !== item.sha256) fail('BACKUP_HASH_MISMATCH');
+    }
     verifySnapshotJournal(storedDirectory, manifest);
   } finally { fs.rmSync(scratch, {recursive: true, force: true}); }
 }
-function writeBackupSnapshot(repository, options, before) {
+function writeBackupSnapshot(repository, options, before, reuse) {
   const backupRoot = options.backupRoot ?? path.join(os.homedir(), '.codex/backups/rwb-git-safety');
   const root = path.resolve(backupRoot);
   assertNoSymlinkAncestors(root);
@@ -780,6 +820,9 @@ function writeBackupSnapshot(repository, options, before) {
       if (result.error || result.status !== 0) fail('PACK_EXPORT_FAILED');
     } finally { fs.closeSync(packFd); }
     manifest.files.push({path: 'objects.pack', sha256: hashFile(packFile)});
+    // Only this point's private journal shares a Git observation. Other logs
+    // continue to describe the repository at the instant they are written.
+    snapshotJournal.gitMetadata = logGitMetadata(repository, options);
     for (let index = 0; index < before.worktrees.length; index++) {
       const item = before.worktrees[index];
       for (const kind of ['staged', 'unstaged']) {
@@ -788,17 +831,23 @@ function writeBackupSnapshot(repository, options, before) {
         if (hash !== item[kind]) fail('BACKUP_RACE');
         manifest.files.push({path: relative, sha256: hash});
       }
-      const snapshotContext = {onEvent: event => log(repository, 'backup-snapshot', event.status, event.code, event, options, snapshotJournal), [snapshotToolchainKey]: () => inheritedSnapshotToolchain(repository)};
+      const snapshotContext = {[reuseTracked]: reuse, onEvent: event => log(repository, 'backup-snapshot', event.status, event.code, event, options, snapshotJournal), [snapshotToolchainKey]: () => inheritedSnapshotToolchain(repository)};
       item.tracked.forEach((file, itemIndex) => { if (file.type === 'file') snapshotRegularFile(item.path, file, directory, `worktrees/${index}/tracked/${itemIndex}`, manifest, snapshotContext); });
       item.untracked.forEach((file, itemIndex) => { if (file.type === 'file') snapshotRegularFile(item.path, file, directory, `worktrees/${index}/untracked/${itemIndex}`, manifest, snapshotContext); });
     }
+    if (JSON.stringify(snapshotJournal.gitMetadata) !== JSON.stringify(logGitMetadata(repository, options))) fail('BACKUP_RACE');
     sealSnapshotLog(snapshotJournal, manifest);
-    saveArtifact(directory, 'manifest-draft.json', JSON.stringify(manifest, null, 2) + '\n', {files: []});
+    const convertDraft = reuse?.matches.size ? writeIncrementalDraft(directory, reuse.key, manifest, reuse.matches) : null;
+    if (!convertDraft) saveArtifact(directory, 'manifest-draft.json', JSON.stringify(manifest, null, 2) + '\n', {files: []});
     if (JSON.stringify(targetFootprint(capture(repository, options))) !== JSON.stringify(targetFootprint(before))) fail('BACKUP_RACE');
-    restoreBackup(directory, manifest, options);
+    restoreBackup(directory, manifest, options, directory, reuse?.matches);
     if (JSON.stringify(targetFootprint(capture(repository, options))) !== JSON.stringify(targetFootprint(before))) fail('BACKUP_RACE');
-    manifest.restoreVerified = true;
-    saveArtifact(directory, 'manifest.json', JSON.stringify(manifest, null, 2) + '\n', {files: []});
+    if (convertDraft) {
+      reuse.result = convertDraft(reuse.conversion);
+    } else {
+      manifest.restoreVerified = true;
+      saveArtifact(directory, 'manifest.json', JSON.stringify(manifest, null, 2) + '\n', {files: []});
+    }
     log(repository, 'backup', 'PASS', undefined, {backup: directory}, options);
     const result = {directory, restoreVerified: true, fsck: 'PASS', snapshotRefs: Object.fromEntries(Object.entries(before.refs).filter(([ref]) => ref.startsWith('refs/codex/')))};
     Object.defineProperty(result, 'verifiedPreservationRefs', {value: preservationRefs});
@@ -811,14 +860,15 @@ function writeBackupSnapshot(repository, options, before) {
     throw error;
   }
 }
-export function verifyBackupDirectory(directory, options = {}) {
-  const {manifest}=readManifest(directory);
+export function verifyBackupDirectory(directory, options = {}, expectedHash) {
+  const {manifest,hash}=readManifest(directory);
+  if (expectedHash !== undefined && hash !== expectedHash) fail('BACKUP_MANIFEST_CHANGED');
   verifySnapshotJournal(directory, manifest);
   for(const row of manifest.files) {
     if(typeof row.path!=='string' || path.isAbsolute(row.path) || row.path.split('/').some(x=>!x || x==='.' || x==='..'))fail('BACKUP_PATH_INVALID');
     if(manifest.schemaVersion===1 && fileHash(path.join(directory,row.path))!==row.sha256)fail('BACKUP_HASH_MISMATCH');
   }
-  if(manifest.schemaVersion===2)materializeV2(directory,manifest,temporary=>restoreBackup(temporary,manifest,options,directory));
+  if(manifest.schemaVersion===2)restoreV2(directory,manifest,options);
   else restoreBackup(directory,manifest,options);
   return {restoreVerified:true,fsck:'PASS'};
 }
@@ -836,23 +886,33 @@ function backupUnlocked(repository,options,readRefs = refs) {
     const captured=snapshot(),preservationRefs={...(options.preservationRefs??{})};
     const key=repositoryKey(repository.commonDirectory),protection=options.backupProtection??'ordinary';
     const stateHash=fingerprint({...captured,preservationRefs},protection);
-    const existing=findReusable(root,key,stateHash);
+    const verified = new Set();
+    const existing=findReusable(root,key,stateHash,verified);
     if(existing) {
-      verifyBackupDirectory(existing.directory,options);
+      verifyBackupDirectory(existing.directory,options,existing.hash);
       if(JSON.stringify(targetFootprint(capture(repository,options)))!==JSON.stringify(targetFootprint(captured)))fail('BACKUP_RACE');
+      if (readManifest(existing.directory).hash !== existing.hash) fail('BACKUP_MANIFEST_CHANGED');
       log(repository,'backup-reuse','PASS',undefined,{backup:existing.directory},options);
       const reused={directory:existing.directory,reused:true,restoreVerified:true,fsck:'PASS',snapshotRefs:Object.fromEntries(Object.entries(captured.refs).filter(([ref])=>ref.startsWith('refs/codex/')))};
+      Object.defineProperty(reused,'verifiedManifestSha256',{value:existing.hash});
       Object.defineProperty(reused,'verifiedPreservationRefs',{value:{...existing.manifest.preservationRefs}});
       return reused;
     }
-    const legacy=writeBackupSnapshot(repository,{...options,stageV2:true},captured);
-    const saved=readManifest(legacy.directory).manifest;
-    const savedHash=fingerprint(saved,protection);
-    const checkTarget=()=>{if(JSON.stringify(targetFootprint(capture(repository,options)))!==JSON.stringify(targetFootprint(saved)))fail('BACKUP_RACE');};
-    checkTarget();
-    const result=convertToV2(legacy.directory,key,{gitPath:selectGitPath(options),now:options.now,protection,stateHash:savedHash,verify:(dir,m)=>{verifySnapshotJournal(dir,m);return materializeV2(dir,m,tmp=>restoreBackup(tmp,m,options,dir));},afterVerified:checkTarget});
-    log(repository,'backup-v2','PASS',undefined,{backup:result.directory},options);
-    const completed={...legacy,...result};
+    const stats = {matched: 0, written: 0, bytes: 0, writtenBytes: 0};
+    const checkTarget=()=>{if(JSON.stringify(targetFootprint(capture(repository,options)))!==JSON.stringify(targetFootprint(captured)))fail('BACKUP_RACE');};
+    const conversion = {gitPath: selectGitPath(options), now: options.now, protection, stateHash,
+      verify: (dir,m) => {verifySnapshotJournal(dir,m); return restoreV2(dir,m,options);}, afterVerified: checkTarget};
+    const reuse = {key, root: path.resolve(root), verified, matches: new Map(), stats, conversion};
+    const legacy=writeBackupSnapshot(repository,{...options,stageV2:true},captured,reuse);
+    if (!reuse.result) {
+      const saved=readManifest(legacy.directory).manifest;
+      if (fingerprint(saved,protection) !== stateHash) fail('BACKUP_MANIFEST_CHANGED');
+      checkTarget();
+    }
+    const result=reuse.result ?? convertToV2(legacy.directory,key,conversion);
+    log(repository,'backup-v2','PASS',undefined,{backup:result.directory,...stats},options);
+    const completed={...legacy,...result,...stats};
+    Object.defineProperty(completed,'verifiedManifestSha256',{value:result.verifiedManifestSha256});
     Object.defineProperty(completed,'verifiedPreservationRefs',{value:legacy.verifiedPreservationRefs});
     return completed;
   });
@@ -907,7 +967,7 @@ export function maintainBackups({projectRoot,action='backup-audit',apply=false},
         if(m.worktrees.some(saved=>saved.index===undefined)){item.reason='legacy_index_unrecorded';continue;}
         item.status=apply?'migrated':'would_migrate';
         if(apply) {
-          const converted=convertToV2(p.directory,key,{gitPath:selectGitPath(options),now,verify:(dir,manifest)=>{verifySnapshotJournal(dir,manifest);return materializeV2(dir,manifest,tmp=>restoreBackup(tmp,manifest,options,dir));},afterVerified:options.afterMigrationVerified,afterPendingWritten:options.afterMigrationPending});
+          const converted=convertToV2(p.directory,key,{gitPath:selectGitPath(options),now,verify:(dir,manifest)=>{verifySnapshotJournal(dir,manifest);return restoreV2(dir,manifest,options);},afterVerified:options.afterMigrationVerified,afterPendingWritten:options.afterMigrationPending});
           item.restoreVerified=converted.restoreVerified;
           log(repository,'backup-migrate','PASS',undefined,{backup:p.directory},options);
         }
@@ -1173,7 +1233,9 @@ function amendChainAnchors(chain) {
   return Object.fromEntries(chain.flatMap((step,index)=>[[`refs/rwb-amend/merge-chain/${index}/candidate`,step.commit],[`refs/rwb-amend/merge-chain/${index}/feature`,step.featureCommit]]));
 }
 /** Adopt only an already committed, never-published merge in the original worktree. */
-function amendPrepared(repository, receipt, taskId, options) {
+// The generator holds the original in-memory observations across one unlocked
+// interval. No witness or resume token is accepted from CLI, disk or callers.
+function* amendPrepared(repository, receipt, taskId, options) {
   options={...options,readOnlyGit:true};
   validateAmendReceipt(receipt);
   if (receipt.schemaVersion !== 1 || receipt.taskId !== taskId || receipt.repositoryRoot !== repository.repositoryRoot || receipt.remote !== 'origin' || receipt.defaultBranch !== 'master' ||
@@ -1195,12 +1257,22 @@ function amendPrepared(repository, receipt, taskId, options) {
   const destination = path.join(repository.commonDirectory,'leon-engineering/deliveries',taskId+'.json');
   const ledgerPath = path.join(repository.commonDirectory,'leon-engineering/resource-closeout',taskId,'resources.json');
   let temporary,temporaryIdentity;
-  try {
+  const acquireTaskLocks = () => {
     for (const name of ['integration',taskId]) {
       const filename=path.join(repository.commonDirectory,'leon-engineering/locks',name+'.lock');
       try { privateWrite(filename,String(process.pid)+'\n'); } catch(error) { if(error.code==='EEXIST') fail('TASK_LOCKED'); throw error; }
       locks.push({filename,...identity(filename)});
     }
+  };
+  const releaseTaskLocks = () => {
+    for (const lock of locks.splice(0).reverse()) {
+      const current = identity(lock.filename);
+      if (current.dev!==lock.dev || current.ino!==lock.ino || !current.bytes.equals(lock.bytes)) fail('LOCK_OWNERSHIP_CHANGED');
+      fs.unlinkSync(lock.filename);
+    }
+  };
+  try {
+    acquireTaskLocks();
     const original=identity(destination), ledger=identity(ledgerPath), ownership=JSON.parse(ledger.bytes);
     if (JSON.stringify(JSON.parse(original.bytes)) !== JSON.stringify(receipt)) fail('DELIVERY_RECORD_CHANGED');
     if (ownership.taskId !== taskId) fail('TASK_OWNERSHIP_MISMATCH');
@@ -1276,9 +1348,16 @@ function amendPrepared(repository, receipt, taskId, options) {
             JSON.stringify(previous.preparedAmendmentHistory??[])!==JSON.stringify(history.slice(0,index))) fail('PREPARED_AMEND_HISTORY_INVALID');
         const target=index+1<history.length?JSON.parse(identity(history[index+1].receiptSnapshot).bytes):receipt;
         validateEpochTail(proof,target,history.slice(0,index+1));
-        if(!historicalFiles[index]) historicalFiles[index]=[saved,storedProof];
-        else {unchanged(proof.receiptSnapshot,historicalFiles[index][0]);unchanged(path.join(directory,'proof.json'),historicalFiles[index][1]);}
-        if(restore) {assertBackupHeld();verifyBackupDirectory(proof.backupDirectory,options);assertBackupHeld();}
+        if(!historicalFiles[index]) {
+          const entries = [[proof.receiptSnapshot,saved],[path.join(directory,'proof.json'),storedProof]];
+          for(const name of manifest.manifest.schemaVersion===2?['manifest.json','seal.json']:['manifest.json']) {
+            const file=path.join(proof.backupDirectory,name);
+            entries.push([file,identity(file)]);
+          }
+          if(sha256(entries[2][1].bytes)!==manifest.hash) fail('PREPARED_AMEND_HISTORY_INVALID');
+          historicalFiles[index]=entries;
+        } else for(const [file,record] of historicalFiles[index]) unchanged(file,record);
+        if(restore) {assertBackupHeld();verifyBackupDirectory(proof.backupDirectory,options,proof.backupManifestSha256);assertBackupHeld();}
       }
     };
     validateHistory();
@@ -1412,62 +1491,120 @@ function amendPrepared(repository, receipt, taskId, options) {
       candidateState();
     };
     remoteState();
-    if(replay) {
-      if(receipt.verification!==null || receipt.review!==null) fail('PREPARED_AMEND_HISTORY_INVALID');
-      return withBackupLock(backupRoot,assertHeld=>{
-        assertBackupHeld=assertHeld; validateHistory(true); remoteState();
-        log(repository,'delivery-prepared-amend-replay','PASS',undefined,{candidate},options);
-        return receipt;
-      });
+    if(replay && (receipt.verification!==null || receipt.review!==null)) fail('PREPARED_AMEND_HISTORY_INVALID');
+    if(!replay) {
+      if(feature===receipt.featureCommit || candidate===receipt.integrationCommit) fail('PREPARED_AMEND_NOT_NEEDED');
+      const disk=fs.statfsSync(repository.repositoryRoot);
+      if(disk.bavail*disk.bsize<3*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
     }
-    if(feature===receipt.featureCommit || candidate===receipt.integrationCommit) fail('PREPARED_AMEND_NOT_NEEDED');
-    const disk=fs.statfsSync(repository.repositoryRoot);
-    if(disk.bavail*disk.bsize<3*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
     const preserved=observedRefs;
     const chainAnchors=amendChainAnchors(mergeChain);
-    const backup=backupUnlocked(repository,{...options,backupVersion:2,preservationRefs:{...preserved,'refs/rwb-amend/old-feature':receipt.featureCommit,'refs/rwb-amend/old-candidate':receipt.integrationCommit,...chainAnchors},worktreePaths:[receipt.featureWorktree,receipt.integrationWorktree]},readAmendRefs);
-    if(backup.restoreVerified!==true) fail('RESTORE_UNVERIFIED');
-    return withBackupLock(path.dirname(backup.directory),assertHeld=>{
-    assertBackupHeld=assertHeld;
-    const snapshotEvidence = readManifest(backup.directory);
-    observeRefs(snapshotEvidence.manifest.refs);
-    candidateState();
-    validateHistory(true);
-    verifyBackupDirectory(backup.directory,options);
-    const restored=readManifest(backup.directory), manifestFile=path.join(backup.directory,'manifest.json'), sealFile=path.join(backup.directory,'seal.json');
-    if (restored.hash !== snapshotEvidence.hash) fail('PREPARED_AMEND_HISTORY_INVALID');
-    const restoredManifest=identity(manifestFile), restoredSeal=identity(sealFile);
-    assertCurrentBackup=()=>{
-      unchanged(manifestFile,restoredManifest);unchanged(sealFile,restoredSeal);
-      const current=readManifest(backup.directory), value=current.manifest;
-      if(current.hash!==restored.hash || value.preservationRefs?.['refs/rwb-amend/old-feature']!==receipt.featureCommit || value.preservationRefs?.['refs/rwb-amend/old-candidate']!==receipt.integrationCommit ||
-          Object.entries(chainAnchors).some(([ref,oid])=>value.preservationRefs?.[ref]!==oid) ||
-          value.refs?.[`refs/heads/${receipt.featureBranch}`]!==feature || value.refs?.[`refs/heads/${receipt.integrationBranch}`]!==candidate || value.refs?.['refs/remotes/origin/master']!==receipt.baseCommit ||
-          value.worktrees.length!==2 || value.worktrees.find(row=>row.path===receipt.featureWorktree)?.head!==feature || value.worktrees.find(row=>row.path===receipt.integrationWorktree)?.head!==candidate) fail('PREPARED_AMEND_HISTORY_INVALID');
+    const captureOptions = {...options, backupVersion:2, worktreePaths:[receipt.featureWorktree,receipt.integrationWorktree],
+      preservationRefs:{...preserved,'refs/rwb-amend/old-feature':receipt.featureCommit,'refs/rwb-amend/old-candidate':receipt.integrationCommit,...chainAnchors}};
+    const freezeSource = () => {
+      const snapshot = capture(repository, captureOptions, readAmendRefs);
+      observeRefs(snapshot.refs);
+      return JSON.stringify(targetFootprint(snapshot));
     };
-    assertCurrentBackup();
-    options.afterPreparedAmendBackup?.(backup);
-    candidateState(); remoteState();
-    const epoch=crypto.randomUUID(), directory=path.join(state(repository),'prepared-amend',taskId,epoch);
-    const snapshot=path.join(directory,'receipt.json'); privateWrite(snapshot,original.bytes);
-    const proof={schemaVersion:2,epoch,previousCandidate:receipt.integrationCommit,previousFeature:receipt.featureCommit,candidateCommit:candidate,featureCommit:feature,baseCommit:receipt.baseCommit,receiptSnapshot:snapshot,receiptSha256:sha256(original.bytes),backupDirectory:backup.directory,backupManifestSha256:restored.hash,restoreVerified:true,mergeChain};
-    // The sealed external backup anchors both old commits without moving any ref.
-    privateWrite(path.join(directory,'proof.json'),JSON.stringify(proof,null,2)+'\n');
-    const updated={...receipt,featureCommit:feature,integrationCommit:candidate,...(Object.hasOwn(receipt,'mergeSourceCommit')?{mergeSourceCommit:feature}:{}),verification:null,ci:{status:'pending',runs:[]},review:null,preparedAmendment:proof,preparedAmendmentHistory:[...(receipt.preparedAmendmentHistory??[]),proof],updatedAt:new Date().toISOString()};
-    temporary=destination+'.'+epoch+'.tmp';privateWrite(temporary,JSON.stringify(updated,null,2)+'\n');
-    pendingEpoch=[[snapshot,original.bytes],[path.join(directory,'proof.json'),Buffer.from(JSON.stringify(proof,null,2)+'\n')],[temporary,Buffer.from(JSON.stringify(updated,null,2)+'\n')]].map(([filename,bytes])=>{
-      const saved=identity(filename);if(!saved.bytes.equals(bytes)) fail('DELIVERY_RECORD_CHANGED');return [filename,saved];
-    });
-    temporaryIdentity=pendingEpoch.at(-1)[1];
-    options.beforePreparedAmendAdopt?.();
-    remoteState(); candidateState();
-    const remaining=fs.statfsSync(repository.repositoryRoot);
-    if(remaining.bavail*remaining.bsize<2*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
-    repository.assertLockOwned(); assertBackupHeld();
-    assertAdoptionFiles();
-    fs.renameSync(temporary,destination);
-    log(repository,'delivery-prepared-amend','PASS',undefined,{candidate,previousCandidate:receipt.integrationCommit,receiptSnapshot:snapshot,backup:backup.directory},options);
-    return updated;
+    const frozen = freezeSource();
+    const commonIdentity = fs.lstatSync(repository.commonDirectory);
+    let backup, verified;
+    repository.assertLockOwned();
+    releaseTaskLocks();
+    // Neither repository nor task locks survive the yield. The backup store
+    // uses a synchronous, non-waiting lock, released before queue re-entry.
+    const next = yield async ({phase}) => {
+      if (!replay) {
+        phase('backup');
+        backup = backupUnlocked(repository, captureOptions, readAmendRefs);
+        if (backup.restoreVerified!==true) fail('RESTORE_UNVERIFIED');
+      }
+      phase('verify');
+      withBackupLock(backupRoot, assertHeld => {
+        assertBackupHeld = assertHeld;
+        assertHeld();
+        validateHistory(true);
+        if (replay) return;
+        const before = readManifest(backup.directory);
+        observeRefs(before.manifest.refs);
+        if (JSON.stringify(targetFootprint(before.manifest))!==frozen) fail('BACKUP_RACE');
+        const manifest = identity(path.join(backup.directory,'manifest.json'));
+        const seal = identity(path.join(backup.directory,'seal.json'));
+        // The restore used these exact manifest bytes during creation or reuse.
+        // Recheck the payloads under both locks before committing the receipt.
+        if (backup.verifiedManifestSha256!==before.hash) fail('BACKUP_MANIFEST_CHANGED');
+        unchanged(path.join(backup.directory,'manifest.json'),manifest);
+        unchanged(path.join(backup.directory,'seal.json'),seal);
+        if (sha256(manifest.bytes)!==before.hash) fail('PREPARED_AMEND_HISTORY_INVALID');
+        verified = {manifest,seal,hash:before.hash};
+        assertHeld();
+      });
+      assertBackupHeld = undefined;
+      await options.afterDetachedVerification?.(replay ? prior.backupDirectory : backup.directory);
+    };
+    const currentCommon = fs.lstatSync(next.commonDirectory);
+    if (next.repositoryRoot!==repository.repositoryRoot || next.commonDirectory!==repository.commonDirectory ||
+        currentCommon.dev!==commonIdentity.dev || currentCommon.ino!==commonIdentity.ino) fail('REPOSITORY_IDENTITY_MISMATCH');
+    repository = next;
+    acquireTaskLocks();
+    candidateState();
+    const recheckPayloads = points => {
+      const started=performance.now();
+      for (const point of points) {
+        const {manifest,hash} = readManifest(point.backupDirectory);
+        if (hash!==point.backupManifestSha256) fail('PREPARED_AMEND_HISTORY_INVALID');
+        verifySnapshotJournal(point.backupDirectory, manifest);
+        if (manifest.schemaVersion===2) verifyV2Payloads(point.backupDirectory, manifest);
+        else verifyBackupDirectory(point.backupDirectory, options, point.backupManifestSha256);
+      }
+      const payloadMs=Math.ceil(performance.now()-started);
+      if (freezeSource()!==frozen) fail('BACKUP_RACE');
+      log(repository,'delivery-prepared-amend-recheck','PASS',undefined,{payloadMs,sourceMs:Math.ceil(performance.now()-started)-payloadMs,points:points.length},options);
+    };
+    return withBackupLock(backupRoot,assertHeld=>{
+      assertBackupHeld=assertHeld;
+      if (replay) {
+        recheckPayloads(history);
+        remoteState();
+        repository.assertLockOwned(); assertHeld(); assertAdoptionFiles();
+        log(repository,'delivery-prepared-amend-replay','PASS',undefined,{candidate},options);
+        return receipt;
+      }
+      const restored=readManifest(backup.directory), manifestFile=path.join(backup.directory,'manifest.json'), sealFile=path.join(backup.directory,'seal.json');
+      if (restored.hash !== verified.hash) fail('PREPARED_AMEND_HISTORY_INVALID');
+      const {manifest:restoredManifest, seal:restoredSeal} = verified;
+      assertCurrentBackup=()=>{
+        unchanged(manifestFile,restoredManifest);unchanged(sealFile,restoredSeal);
+        const current=readManifest(backup.directory), value=current.manifest;
+        if(current.hash!==restored.hash || value.preservationRefs?.['refs/rwb-amend/old-feature']!==receipt.featureCommit || value.preservationRefs?.['refs/rwb-amend/old-candidate']!==receipt.integrationCommit ||
+            Object.entries(chainAnchors).some(([ref,oid])=>value.preservationRefs?.[ref]!==oid) ||
+            value.refs?.[`refs/heads/${receipt.featureBranch}`]!==feature || value.refs?.[`refs/heads/${receipt.integrationBranch}`]!==candidate || value.refs?.['refs/remotes/origin/master']!==receipt.baseCommit ||
+            value.worktrees.length!==2 || value.worktrees.find(row=>row.path===receipt.featureWorktree)?.head!==feature || value.worktrees.find(row=>row.path===receipt.integrationWorktree)?.head!==candidate) fail('PREPARED_AMEND_HISTORY_INVALID');
+      };
+      assertCurrentBackup();
+      options.afterPreparedAmendBackup?.(backup);
+      candidateState(); remoteState();
+      const epoch=crypto.randomUUID(), directory=path.join(state(repository),'prepared-amend',taskId,epoch);
+      const snapshot=path.join(directory,'receipt.json'); privateWrite(snapshot,original.bytes);
+      const proof={schemaVersion:2,epoch,previousCandidate:receipt.integrationCommit,previousFeature:receipt.featureCommit,candidateCommit:candidate,featureCommit:feature,baseCommit:receipt.baseCommit,receiptSnapshot:snapshot,receiptSha256:sha256(original.bytes),backupDirectory:backup.directory,backupManifestSha256:restored.hash,restoreVerified:true,mergeChain};
+      // The sealed external backup anchors both old commits without moving any ref.
+      privateWrite(path.join(directory,'proof.json'),JSON.stringify(proof,null,2)+'\n');
+      const updated={...receipt,featureCommit:feature,integrationCommit:candidate,...(Object.hasOwn(receipt,'mergeSourceCommit')?{mergeSourceCommit:feature}:{}),verification:null,ci:{status:'pending',runs:[]},review:null,preparedAmendment:proof,preparedAmendmentHistory:[...(receipt.preparedAmendmentHistory??[]),proof],updatedAt:new Date().toISOString()};
+      temporary=destination+'.'+epoch+'.tmp';privateWrite(temporary,JSON.stringify(updated,null,2)+'\n');
+      pendingEpoch=[[snapshot,original.bytes],[path.join(directory,'proof.json'),Buffer.from(JSON.stringify(proof,null,2)+'\n')],[temporary,Buffer.from(JSON.stringify(updated,null,2)+'\n')]].map(([filename,bytes])=>{
+        const saved=identity(filename);if(!saved.bytes.equals(bytes)) fail('DELIVERY_RECORD_CHANGED');return [filename,saved];
+      });
+      temporaryIdentity=pendingEpoch.at(-1)[1];
+      options.beforePreparedAmendAdopt?.();
+      const remaining=fs.statfsSync(repository.repositoryRoot);
+      if(remaining.bavail*remaining.bsize<2*1024**3) fail('PREPARED_AMEND_DISK_BUDGET');
+      recheckPayloads([...history, {backupDirectory:backup.directory, backupManifestSha256:verified.hash}]);
+      remoteState(); candidateState();
+      repository.assertLockOwned(); assertBackupHeld();
+      assertAdoptionFiles();
+      fs.renameSync(temporary,destination);
+      log(repository,'delivery-prepared-amend','PASS',undefined,{candidate,previousCandidate:receipt.integrationCommit,receiptSnapshot:snapshot,backup:backup.directory},options);
+      return updated;
     });
   } finally {
     if(temporary && temporaryIdentity && fs.lstatSync(temporary,{throwIfNoEntry:false})) {
@@ -1475,11 +1612,7 @@ function amendPrepared(repository, receipt, taskId, options) {
       if(current.isFile() && !current.isSymbolicLink() && current.nlink===1 && current.dev===temporaryIdentity.dev && current.ino===temporaryIdentity.ino && identity(temporary).bytes.equals(temporaryIdentity.bytes)) fs.unlinkSync(temporary);
       else log(repository,'delivery-prepared-amend-temporary','RETAINED','TEMPORARY_IDENTITY_CHANGED',{},options);
     }
-    for(const lock of locks.reverse()) {
-      const current=identity(lock.filename);
-      if(current.dev!==lock.dev || current.ino!==lock.ino || !current.bytes.equals(lock.bytes)) fail('LOCK_OWNERSHIP_CHANGED');
-      fs.unlinkSync(lock.filename);
-    }
+    releaseTaskLocks();
   }
 }
 function refreshPublishedBase(repository, receipt, taskId, options) {
@@ -2562,8 +2695,34 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
   selectGitPath({...options, mutate: true});
   if (!ID.test(taskId ?? '') || !['start', 'prepare', 'publish', 'status', 'cleanup', 'ready', 'collect', 'queue', 'single'].includes(action)) fail('DELIVERY_ARGUMENT_INVALID');
   let safetyCleanupDeferred = false;
-  const result = await withRepositoryLock({projectRoot}, async repository => {
-    fsck(repository, options);
+  const source = discover(projectRoot, options);
+  assertRepositoryIdentity(source, options);
+  const stateDirectory = state(source);
+  assertNoSymlinkAncestors(stateDirectory);
+  privateDirectory(stateDirectory);
+  const request = {stateDirectory, taskId, action, waitMs:options.lockWaitMs ?? 0};
+  let amendment, detached;
+  const precheck = action==='prepare' && params.amendPrepared;
+  const commonIdentity = fs.lstatSync(source.commonDirectory);
+  if (precheck && request.waitMs===0) {
+    const {holder,waiting}=deliveryQueueStatus(stateDirectory);
+    if (holder || waiting.length) fail('REPOSITORY_LOCKED');
+  }
+  if (precheck) await withDetachedProgress(request, ({phase}) => {
+    phase('fsck');
+    assertNativeUnlocked(source);
+    fsck(source, options);
+  });
+  const locked = () => withDeliveryQueue(request, ({phase}) => withRepositoryLock({projectRoot}, async repository => {
+    phase('acquired');
+    if (state(repository)!==stateDirectory) fail('REPOSITORY_IDENTITY_MISMATCH');
+    const current = fs.lstatSync(repository.commonDirectory);
+    if (source.repositoryRoot!==repository.repositoryRoot || commonIdentity.dev!==current.dev || commonIdentity.ino!==current.ino) fail('REPOSITORY_IDENTITY_MISMATCH');
+    if (!precheck || amendment) {
+      phase('fsck');
+      fsck(repository, options);
+    }
+    phase(amendment ? 'adopt' : action);
     const directory = installShim(repository, options);
     const previousPath = process.env.PATH;
     process.env.PATH = directory + path.delimiter + (previousPath ?? '');
@@ -2590,9 +2749,14 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
         const receipt = controller.readDeliveryReceipt(common);
         if (receipt.status === 'ci_passed') fail('PREPARE_REMOVAL_BLOCKED');
         const refreshBase = receipt.status === 'remote_moved' || receipt.mode === null && receipt.status === 'prepared' || receipt.mode === 'pr' && (['awaiting_ci', 'ci_failed'].includes(receipt.status) || receipt.status === 'prepared' && receipt.baseRefreshPublishedHead != null);
-        result = params.amendPrepared ? amendPrepared(repository, receipt, taskId, options) : refreshBase
-          ? refreshPublishedBase(repository, receipt, taskId, options)
+        if (params.amendPrepared) {
+          amendment ??= amendPrepared(repository, receipt, taskId, options);
+          const step = amendment.next(repository);
+          if (!step.done) { detached=step.value; return; }
+          result = step.value;
+        } else result = refreshBase ? refreshPublishedBase(repository, receipt, taskId, options)
           : controller.prepareDelivery({...common, integrationWorktreeRoot: params.worktreeRoot, replacePrepared: false});
+        phase('record');
         resourcePhase(repository, taskId, 'record', options);
       }
       if (action === 'publish') {
@@ -2679,7 +2843,17 @@ export async function runDelivery({projectRoot, taskId, action, reviewedCommit, 
       deliveryToolchains.delete(repository);
       if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
     }
-  }, options);
+  }, options));
+  let result = await locked();
+  if (detached) {
+    try {
+      await withDetachedProgress(request, detached);
+      result = await locked();
+    } catch (error) {
+      log(source,'delivery-prepare-detached','FAIL',error.code ?? 'DELIVERY_FAILED',{},options);
+      throw error;
+    } finally { amendment.return(); }
+  }
   // Finish resource/Git cleanup only after releasing the repository lock; recursive
   // cleanup must not deadlock or run while CI/merge is still pending.
   if (safetyCleanupDeferred) return result;
@@ -2996,12 +3170,13 @@ export async function retireDeployedWorktrees({projectRoot, residentRoot, taskId
 export function parseCli(args) {
   const [subcommand, ...rest] = args;
   const recovery = ['closeout-recover', 'backup-lock-recover', 'worktree-revalidate'];
-  if (!['check', 'configure', 'backup', 'delivery', 'backup-audit', 'backup-migrate', 'backup-prune', 'worktree-retirement', ...recovery].includes(subcommand)) fail('CLI_SUBCOMMAND_INVALID');
+  if (!['check', 'lock-status', 'configure', 'backup', 'delivery', 'backup-audit', 'backup-migrate', 'backup-prune', 'worktree-retirement', ...recovery].includes(subcommand)) fail('CLI_SUBCOMMAND_INVALID');
   const options = {};
   const values = new Map([['--project', 'projectRoot'], ['--task-id', 'taskId'], ['--recovery-backup', 'backupDirectory'], ['--preview-sha256', 'previewSha256'], ['--slug', 'slug'], ['--worktree-root', 'worktreeRoot'], ['--reviewed-commit', 'reviewedCommit'], ['--verification-command', 'verificationCommand'], ['--verification-status', 'verificationStatus'], ['--verification-duration-seconds', 'verificationDuration']]);
   values.set('--interruption-evidence', 'interruptionEvidence');
   values.set('--candidate','candidate');
   values.set('--members','members');
+  values.set('--wait-ms','lockWaitMs');
   values.set('--resident-root', 'residentRoot');
   values.set('--backup-root', 'backupRoot');
   for (let index = 0; index < rest.length; index++) {
@@ -3019,6 +3194,10 @@ export function parseCli(args) {
     else fail('CLI_OPTION_INVALID');
   }
   if (!options.projectRoot || (subcommand === 'delivery' && (!options.taskId || !options.action))) fail('CLI_ARGUMENT_REQUIRED');
+  if (options.lockWaitMs !== undefined) {
+    if (subcommand!=='delivery' || !/^(0|[1-9]\d{0,9})$/.test(options.lockWaitMs) || Number(options.lockWaitMs)>2147483647) fail('CLI_OPTION_INVALID');
+    options.lockWaitMs = Number(options.lockWaitMs);
+  }
   if (options.backupRoot !== undefined && (!path.isAbsolute(options.backupRoot) || path.resolve(options.backupRoot) === path.parse(options.backupRoot).root || path.resolve(options.backupRoot) === '/Volumes/WorkDisk')) fail('CLI_OPTION_INVALID');
   if (options.deferCleanup !== undefined && (subcommand !== 'delivery' || options.action !== 'status')) fail('CLI_OPTION_INVALID');
   if (subcommand === 'worktree-retirement') {
@@ -3058,12 +3237,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const {subcommand, options} = parseCli(process.argv.slice(2));
     const executionOptions = options.backupRoot === undefined ? {} : {backupRoot:path.resolve(options.backupRoot)};
+    executionOptions.lockWaitMs = options.lockWaitMs ?? 0;
     if (executionOptions.backupRoot?.startsWith('/Volumes/WorkDisk/')) {
       const disk = output(command('/usr/sbin/diskutil', ['info', '-plist', '/Volumes/WorkDisk']));
       const value = key => disk.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`))?.[1];
       if (value('VolumeUUID') !== '2BC466D2-FD62-4395-86AC-45CFF653BC51' || value('FilesystemType') !== 'apfs' || value('MountPoint') !== '/Volumes/WorkDisk') fail('WORKDISK_BACKUP_IDENTITY_INVALID');
     }
     const handlers = {
+      'lock-status': ({projectRoot}) => {
+        const repository=discover(projectRoot, executionOptions);
+        assertRepositoryIdentity(repository,executionOptions);
+        assertNoSymlinkAncestors(state(repository));
+        return deliveryQueueStatus(state(repository));
+      },
       check: checkRepository, configure: configureRepository, backup: backupRepository, delivery: runDelivery,
       'worktree-retirement': retireDeployedWorktrees,
       'backup-audit': maintainBackups, 'backup-migrate': maintainBackups, 'backup-prune': maintainBackups,

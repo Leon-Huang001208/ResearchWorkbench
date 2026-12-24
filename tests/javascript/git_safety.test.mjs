@@ -1,3 +1,4 @@
+import './git_delivery_queue.cases.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -191,7 +192,7 @@ test('CLI pending recovery respects native host gating without an unsettled entr
   const original=fs.readFileSync(path.join(f.state,'git-finalization.json'));
   assert.equal(JSON.parse(original).status,'pending');
   const scripts=path.join(f.projectRoot,'scripts');fs.mkdirSync(scripts);
-  for(const name of ['git_safety.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(scripts,name));
+  for(const name of ['git_safety.mjs','git_delivery_queue.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(scripts,name));
   fs.mkdirSync(path.join(f.projectRoot,'.agents'));
   fs.writeFileSync(path.join(f.projectRoot,'.agents/resource-lifecycle.json'),JSON.stringify({schemaVersion:1,enabled:true}));
   const home=path.join(f.root,'cli-home');fs.mkdirSync(home);
@@ -700,11 +701,45 @@ test('process-scoped native Git shim blocks maintenance and strips fetch pruning
   assert.deepEqual(fs.readFileSync(path.join(bin, 'git')), original);
 });
 
+test('lock-status CLI observes a delivery without writing repository state', async t => {
+  const {root, projectRoot, options} = fixture(t);
+  const remote=path.join(root,'remote.git');
+  git(projectRoot,['init','--bare','-b','master',remote]);
+  git(projectRoot,['remote','add','origin',remote]);
+  git(projectRoot,['push','origin','master']);
+  const scripts = path.join(projectRoot,'scripts');
+  fs.mkdirSync(scripts);
+  for (const name of ['git_safety.mjs','git_delivery_queue.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_capacity.mjs']) {
+    fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(scripts,name));
+  }
+  const status = () => {
+    const result=spawnSync(process.execPath,[path.join(scripts,'git_safety.mjs'),'lock-status','--project',projectRoot],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const state=path.join(projectRoot,'.git/leon-engineering/git-safety');
+  assert.deepEqual(status(),{holder:null,waiting:[]});
+  assert.ok(!fs.existsSync(state));
+  const taskId='a'.repeat(80);
+  const controller={startDelivery:()=>{
+    const before=fs.readdirSync(state);
+    const {holder,waiting}=status();
+    assert.equal(holder.taskId,taskId);
+    assert.equal(holder.phase,'start');
+    assert.equal(holder.pid,process.pid);
+    assert.deepEqual(waiting,[]);
+    assert.deepEqual(fs.readdirSync(state),before);
+    return {status:'started'};
+  }};
+  await runDelivery({projectRoot,taskId,action:'start'},{...options,controller});
+  assert.deepEqual(status(),{holder:null,waiting:[]});
+});
+
 test('resource record uses the base Python and preserves redacted subprocess failures', async t => {
   const {projectRoot, options} = cleanupFixture(t);
   const scripts = path.join(projectRoot, 'scripts');
   fs.mkdirSync(scripts);
-  for (const name of ['git_safety.mjs', 'git_backup_store.mjs', 'resource_lifecycle.mjs', 'project_delivery_runtime.mjs', 'backup_fd_clone.mjs', 'backup_capacity.mjs']) {
+  for (const name of ['git_safety.mjs','git_delivery_queue.mjs', 'git_backup_store.mjs', 'resource_lifecycle.mjs', 'project_delivery_runtime.mjs', 'backup_fd_clone.mjs', 'backup_capacity.mjs']) {
     fs.copyFileSync(new URL(`../../scripts/${name}`, import.meta.url), path.join(scripts, name));
   }
   fs.mkdirSync(path.join(projectRoot, '.agents'));
@@ -1125,7 +1160,7 @@ test('status cleanup deferral preserves CI guards and receipt while default stat
   receipt.cleanup={featureWorktreeRemoved:false,integrationWorktreeRemoved:false,localBranchDeleted:false,remoteBranchDeleted:false};
   git(projectRoot,['remote','set-url','origin',receipt.remoteUrl]);
   fs.mkdirSync(path.join(projectRoot,'scripts'));fs.mkdirSync(path.join(projectRoot,'.agents'));
-  for(const name of ['git_safety.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(projectRoot,'scripts',name));
+  for(const name of ['git_safety.mjs','git_delivery_queue.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(projectRoot,'scripts',name));
   fs.writeFileSync(path.join(projectRoot,'.agents/resource-closeout.json'),'{}');
   const delivery=path.join(projectRoot,'.git/leon-engineering/deliveries/task.json');fs.mkdirSync(path.dirname(delivery),{recursive:true});fs.writeFileSync(delivery,JSON.stringify(receipt),{mode:0o600});
   const before=fs.readFileSync(delivery),calls=[];let reads=0,cleanupCalls=0;
@@ -1750,7 +1785,7 @@ test('resource revalidation accepts only cleaned pending deliveries without repl
 test('enabled resource contract receives revalidate through the Python process boundary', async t => {
   const f=await pendingSnapshotCloseout(t), root=f.projectRoot;
   fs.mkdirSync(path.join(root,'scripts'));fs.mkdirSync(path.join(root,'.agents'));
-  for(const name of ['git_safety.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(root,'scripts',name));
+  for(const name of ['git_safety.mjs','git_delivery_queue.mjs','git_backup_store.mjs','resource_lifecycle.mjs','project_delivery_runtime.mjs','backup_fd_clone.mjs','backup_fd_clone.py','backup_capacity.mjs'])fs.copyFileSync(new URL(`../../scripts/${name}`,import.meta.url),path.join(root,'scripts',name));
   fs.writeFileSync(path.join(root,'.agents/resource-closeout.json'),'{}');
   const python=spawnSync('python3',['-c','import sys;print(sys.executable)'],{encoding:'utf8'});
   assert.equal(python.status,0,python.stderr);
@@ -2730,4 +2765,164 @@ exec /usr/bin/git "$@"
   const second = backupRepository({projectRoot}, options);
   assert.equal(second.reused, true);
   assert.equal(fs.readFileSync(scans, 'utf8'), 'scan\nscan\n');
+});
+
+test('point journal bounds Git queries while retaining per-file evidence', t => {
+  const {root, projectRoot, options} = v2Fixture(t);
+  const queries = path.join(root, 'queries');
+  options.gitPath = path.join(root, 'query-git');
+  fs.writeFileSync(options.gitPath, `#!/bin/sh
+case "$*" in
+  --version) echo version >> '${queries}' ;;
+  *' -C ${projectRoot} rev-parse HEAD') echo head >> '${queries}' ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  const inspect = () => {
+    fs.writeFileSync(queries, '');
+    const point = backupRepository({projectRoot}, options);
+    const rows = fs.readFileSync(path.join(point.directory, 'logs/git-safety.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    const head = git(projectRoot, ['rev-parse', 'HEAD']);
+    assert.ok(rows.every(row => row.head === head && row.gitPath === options.gitPath && row.gitVersion.startsWith('git version ')));
+    return {rows: rows.length, queries: fs.readFileSync(queries, 'utf8')};
+  };
+  const first = inspect();
+  for (let i = 0; i < 12; i++) fs.writeFileSync(path.join(projectRoot, `new-${i}.txt`), String(i));
+  const second = inspect();
+  assert.ok(second.rows >= first.rows + 12);
+  assert.match(first.queries, /version\nhead/);
+  assert.equal(second.queries, first.queries);
+});
+
+test('point journal rejects Git metadata drift before seal', t => {
+  const {root, projectRoot, options} = v2Fixture(t);
+  options.gitPath = path.join(root, 'drift-git');
+  fs.writeFileSync(options.gitPath, `#!/bin/sh
+if [ "$1" = --version ]; then
+  for journal in '${options.backupRoot}'/*/logs/git-safety.jsonl; do
+    if [ -s "$journal" ]; then echo 'git version 0.0.0'; exit 0; fi
+  done
+fi
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  assert.throws(() => backupRepository({projectRoot}, options), {code: 'BACKUP_RACE'});
+});
+
+test('v2 tracked restore reads private payloads without restaging or changing their modes', async t => {
+  const {readManifest, materializeV2, verifyV2Payloads} = await import('../../scripts/git_backup_store.mjs');
+  const {projectRoot, options} = v2Fixture(t);
+  fs.chmodSync(path.join(projectRoot, 'tracked.txt'), 0o755);
+  const {directory} = backupRepository({projectRoot}, options);
+  const {manifest} = readManifest(directory);
+  const relative = `worktrees/0/tracked/${manifest.worktrees[0].tracked.findIndex(row => row.path === 'tracked.txt')}`;
+  const file = materializeV2(directory, manifest, (staging, tracked) => {
+    assert.equal(fs.existsSync(path.join(staging, relative)), false);
+    assert.ok(fs.existsSync(path.join(staging, 'worktrees/0/staged.patch')));
+    return tracked.get(relative);
+  }, {directTracked: true});
+  const before = fs.statSync(file);
+  assert.equal(before.mode & 0o777, 0o600);
+  assert.equal(verifyBackupDirectory(directory, options).restoreVerified, true);
+  verifyV2Payloads(directory, manifest);
+  const after = fs.statSync(file);
+  assert.deepEqual([after.dev, after.ino, after.ctimeMs, after.mode], [before.dev, before.ino, before.ctimeMs, before.mode]);
+  const pool = path.join(options.backupRoot, '.v2-store/git', manifest.repositoryKey, manifest.gitPacks[0].id);
+  for (const name of [pool + '.pack', pool + '.idx', file]) {
+    const bytes = fs.readFileSync(name);
+    fs.appendFileSync(name, 'changed');
+    assert.throws(() => verifyV2Payloads(directory, manifest), {code: 'BACKUP_HASH_MISMATCH'});
+    fs.writeFileSync(name, bytes);
+  }
+  fs.linkSync(file, file + '.alias');
+  assert.throws(() => verifyV2Payloads(directory, manifest), {code: 'BACKUP_FILE_INVALID'});
+  assert.throws(() => verifyBackupDirectory(directory, options), {code: 'BACKUP_FILE_INVALID'});
+});
+
+test('delivery lock wait is explicit, bounded and unavailable on read-only lock status', () => {
+  const delivery = ['delivery','--project','/repo','--task-id','task','--prepare'];
+  const status = ['lock-status','--project','/repo'];
+  assert.equal(parseCli(status).subcommand,'lock-status');
+  assert.equal(parseCli([...delivery,'--wait-ms','120000']).options.lockWaitMs,120000);
+  for(const value of ['2147483648','1.1','-1','1000ms']) assert.throws(()=>parseCli([...delivery,'--wait-ms',value]));
+  assert.throws(()=>parseCli([...status,'--wait-ms','1']),{code:'CLI_OPTION_INVALID'});
+});
+
+test('incremental snapshot writes only one changed tracked file and restores equal bytes with distinct modes', async t => {
+  const {readManifest} = await import('../../scripts/git_backup_store.mjs');
+  const {projectRoot, options} = v2Fixture(t);
+  const twin = path.join(projectRoot, 'twin.txt');
+  fs.writeFileSync(twin, 'base\n');
+  git(projectRoot, ['add', 'twin.txt']);
+  const first = backupRepository({projectRoot}, options);
+  assert.equal(first.matched, 0);
+  assert.equal(first.written, 3);
+  fs.chmodSync(twin, 0o755);
+  fs.writeFileSync(path.join(projectRoot, 'package.json'), '{}\n');
+  const next = backupRepository({projectRoot}, options);
+  assert.deepEqual([next.matched, next.written, next.bytes, next.writtenBytes], [2, 1, 10, 3]);
+  const {manifest} = readManifest(next.directory);
+  const artifacts = manifest.migration.sourceArtifacts.filter(row => row.path.includes('/tracked/'));
+  assert.deepEqual(artifacts.map(row => row.path), ['worktrees/0/tracked/0']);
+  const [, left, right] = manifest.worktrees[0].tracked;
+  assert.equal(left.sha256, right.sha256);
+  assert.notEqual(left.mode, right.mode);
+  const rows = fs.readFileSync(path.join(next.directory, 'logs/git-safety.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(rows.filter(row => row.event === 'backup_payload_reuse' && row.status === 'PASS').length, 2);
+  assert.equal(backupRepository({projectRoot}, options).reused, true);
+  fs.renameSync(projectRoot, projectRoot + '-offline');
+  for (const point of [first, next]) assert.equal(verifyBackupDirectory(point.directory, options).restoreVerified, true);
+});
+
+test('incremental snapshot rejects damaged pool content before reuse', async t => {
+  const {readManifest} = await import('../../scripts/git_backup_store.mjs');
+  const {projectRoot, options} = v2Fixture(t);
+  const first = backupRepository({projectRoot}, options);
+  const {manifest} = readManifest(first.directory);
+  const hash = manifest.worktrees[0].tracked[0].sha256;
+  fs.appendFileSync(path.join(options.backupRoot, '.v2-store/files', hash.slice(0,2), hash.slice(2)), 'broken');
+  fs.writeFileSync(path.join(projectRoot, 'tracked.txt'), 'next\n');
+  assert.throws(() => backupRepository({projectRoot}, options), {code: 'BACKUP_HASH_MISMATCH'});
+});
+
+test('incremental snapshot rejects a replaced draft and never issues a partial v1 certificate', async t => {
+  const {listPoints, sweepPayloads, convertToV2} = await import('../../scripts/git_backup_store.mjs');
+  const {root, projectRoot, options} = v2Fixture(t);
+  const first = backupRepository({projectRoot}, options);
+  fs.writeFileSync(path.join(projectRoot, 'tracked.txt'), 'new bytes\n');
+  options.gitPath = path.join(root, 'draft-git');
+  fs.writeFileSync(options.gitPath, `#!/bin/sh
+case "$*" in
+  *' worktree add --detach '*)
+    for draft in '${options.backupRoot}'/*/manifest-draft.json; do
+      if [ -f "$draft" ] && [ ! -e "$(dirname "$draft")/manifest.json" ]; then
+        cp "$draft" "$draft.swap" && mv "$draft.swap" "$draft" || exit 72
+      fi
+    done ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode: 0o700});
+  assert.throws(() => backupRepository({projectRoot}, options), {code: 'BACKUP_MANIFEST_CHANGED'});
+  const points = listPoints(options.backupRoot);
+  const failed = points.find(row => row.directory !== first.directory);
+  assert.equal(failed.protectedLegacyFailure, false);
+  assert.equal(fs.existsSync(path.join(failed.directory, 'manifest.json')), false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(failed.directory, 'failure-status.json'))).restoreVerified, false);
+  assert.equal(sweepPayloads(options.backupRoot, points).status, 'blocked');
+  assert.throws(() => convertToV2(failed.directory, 'a'.repeat(64)), {code: 'ENOENT'});
+});
+
+test('new, incremental and reused v2 points bind the restored manifest without exposing it in JSON', t => {
+  const {projectRoot, options} = v2Fixture(t);
+  const first = backupRepository({projectRoot}, options);
+  fs.writeFileSync(path.join(projectRoot, 'tracked.txt'), 'changed\n');
+  const next = backupRepository({projectRoot}, options);
+  const reused = backupRepository({projectRoot}, options);
+  assert.equal(reused.reused, true);
+  assert.equal(next.matched, 1);
+  for (const point of [first, next, reused]) {
+    const bytes = fs.readFileSync(path.join(point.directory, 'manifest.json'));
+    assert.equal(point.verifiedManifestSha256, crypto.createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(point)), 'verifiedManifestSha256'), false);
+  }
+  assert.throws(() => verifyBackupDirectory(next.directory, options, first.verifiedManifestSha256), {code: 'BACKUP_MANIFEST_CHANGED'});
 });
