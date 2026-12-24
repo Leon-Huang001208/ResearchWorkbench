@@ -237,6 +237,21 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '点开多份卖方报告对比核心盈利预测与逻辑分歧，提炼关键跟踪指标。',
     ],
   },
+  'intel-chain': {
+    id: 'intel-chain',
+    module: '情报',
+    title: '产业图谱',
+    tagline: '沿产业链查看公司所在环节，比较同环节公司。示例仅说明业务归属，不代表公司之间存在供货关系。',
+    modules: [
+      { name: '产业链与环节', summary: '切换产业链，按上游、中游或下游筛选公司。选择「全部环节」可恢复全链视图。' },
+      { name: '跨链搜索', summary: '输入公司名称或证券代码，查看所有示例产业链中的匹配结果。' },
+      { name: '公司归属与来源', summary: '选择公司后，切换所属环节查看同环节公司，点击「公司来源」核对公开资料。' },
+    ],
+    steps: [
+      '先核对示例的整理日期和覆盖范围，再选择产业链或搜索公司。',
+      '选中公司后，可复制当前页面链接保存位置，或点击「资产概览 F9」查看资产资料。港美股代码需与证券目录精确匹配才能跳转。',
+    ],
+  },
   'intel-timeline': {
     id: 'intel-timeline',
     module: '情报',
@@ -670,6 +685,7 @@ export function resolvePageGuide(
   if (path === 'intel' || path.startsWith('intel/') || path.startsWith('aihot')) {
     if (path.includes('/hot') || path.startsWith('aihot')) return PAGE_GUIDE_CATALOG['intel-hot'];
     if (path.includes('/search') || path.includes('/research')) return PAGE_GUIDE_CATALOG['intel-search'];
+    if (path === 'intel/chain') return PAGE_GUIDE_CATALOG['intel-chain'];
     if (path.includes('/timeline') || path.includes('/calendar')) return PAGE_GUIDE_CATALOG['intel-timeline'];
     return PAGE_GUIDE_CATALOG['intel-discovery'];
   }

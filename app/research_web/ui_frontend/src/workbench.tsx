@@ -470,6 +470,7 @@ function Workbench({
           {...effectiveTopbar}
           hasContextControl={!sharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
+          showManagement={Boolean(rail.account)}
           secondaryOpen={researchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
           onToggleResearchHistory={researchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
