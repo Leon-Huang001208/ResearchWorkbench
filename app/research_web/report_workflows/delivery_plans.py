@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from core.observability import get_logger
 
 from . import collaboration_acl, quality_gates
+from .delivery_submission import Submission, digest, submission_key
 from .models import WorkflowError
 
 log = get_logger(__name__)
@@ -141,17 +142,20 @@ def _store_path(manager) -> Path:
 
 def _load_store(manager) -> dict[str, Any]:
     path = _store_path(manager)
-    if not path.is_file():
-        return {"plans": {}, "executions": {}}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            data.setdefault("plans", {})
-            data.setdefault("executions", {})
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("plans"), dict)
+            and isinstance(data.get("executions"), dict)
+            and isinstance(data.get("submissions", {}), dict)
+        ):
             return data
-    except (OSError, json.JSONDecodeError) as exc:
+    except FileNotFoundError:
+        return {"plans": {}, "executions": {}}
+    except (OSError, ValueError) as exc:
         log.warning("report_delivery_plans_read_failed", error_type=type(exc).__name__)
-    return {"plans": {}, "executions": {}}
+    raise WorkflowError("交付记录无法读取，已暂停写入", "delivery_store_invalid", 503)
 
 
 def _save_store(manager, payload: dict[str, Any]) -> None:
@@ -435,6 +439,50 @@ def list_run_deliveries(run_id: str, request: Request) -> dict[str, Any]:
     }
 
 
+def _submission(manager, row, request, body, plan, execution=None):
+    key = submission_key(request)
+    binding = execution.get("submission_binding") if execution else None
+    if not key and not binding:
+        return None, None
+    principal = manager.require_weekly_owner()["id"]
+    policy = collaboration_acl._policy_for_workflow(manager, row["workflow_id"])
+    if (
+        not principal
+        or policy["owner_id"] == "owner_default"
+        or policy["owner_id"] != principal
+        or row.get("status") == "cancelled"
+        or (body.principal_id and body.principal_id != principal)
+    ):
+        raise WorkflowError("请核实报告所有者绑定和当前账号权限", "delivery_access_denied", 403)
+    if (
+        row.get("execution_mode") == "external_harness"
+        and row.get("finalization_status") == "finalized"
+        and not manager.harness.verify_external_finalization(row)
+    ):
+        raise WorkflowError("批准版本已变化，请重新核验", "delivery_version_changed", 409)
+    source = [
+        row.get(k)
+        for k in (
+            "workflow_id",
+            "session_id",
+            "finalization_status",
+            "external_finalization_binding",
+            "artifacts",
+        )
+    ]
+    current = digest([principal, plan, source])
+    if execution and binding != current:
+        raise WorkflowError("原方案或版本无法确认，请重新登记", "delivery_binding_changed", 409)
+    submission = (
+        Submission.bind(
+            key, principal, row["id"], execution["id"] if execution else "", body, plan, source
+        )
+        if key
+        else None
+    )
+    return submission, current
+
+
 def execute_run_delivery(
     run_id: str, body: ExecuteDeliveryRequest, request: Request
 ) -> dict[str, Any]:
@@ -442,7 +490,7 @@ def execute_run_delivery(
     now = time.time()
     fail_ids = {fid.strip() for fid in body.fail_target_ids if fid and fid.strip()}
 
-    with manager.catalog._exclusive():
+    with manager.catalog._exclusive(), _STORE_LOCK:
         row = manager.catalog.data.get("runs", {}).get(run_id)
         if row is None:
             raise WorkflowError("报告运行不存在", "run_not_found", 404)
@@ -452,10 +500,15 @@ def execute_run_delivery(
         plan_name = "临时交付"
         plan_require_finalized = False
         resolved_targets: list[dict[str, Any]] = []
+        store = _load_store(manager)
+        plan = store["plans"].get(body.plan_id.strip())
+        submission, binding = _submission(manager, row, request, body, plan)
+        if submission:
+            previous = submission.lookup(store, run_id)
+            if previous:
+                log.info("report_delivery_replayed", run_id=run_id)
+                return {"run_id": run_id, "execution": previous, "replayed": True}
         if body.plan_id.strip():
-            with _STORE_LOCK:
-                store = _load_store(manager)
-                plan = store["plans"].get(body.plan_id.strip())
             if not isinstance(plan, dict) or plan.get("workflow_id") != workflow_id:
                 raise WorkflowError("指定的交付方案不存在", "delivery_plan_not_found", 404)
             plan_name = str(plan.get("name") or body.plan_id)
@@ -489,26 +542,27 @@ def execute_run_delivery(
         row["updated_at"] = now
         manager.catalog._save()
 
-    delivery_id = f"dlv_{uuid.uuid4().hex[:10]}"
-    execution = {
-        "id": delivery_id,
-        "run_id": run_id,
-        "workflow_id": workflow_id,
-        "period": period,
-        "plan_id": body.plan_id.strip(),
-        "plan_name": plan_name,
-        "plan_require_finalized": plan_require_finalized,
-        "status": overall,
-        "counts": counts,
-        "targets_snapshot": resolved_targets,
-        "results": results,
-        "retry_count": 0,
-        "note": body.note.strip(),
-        "created_at": now,
-        "updated_at": now,
-    }
-    with _STORE_LOCK:
-        store = _load_store(manager)
+        delivery_id = f"dlv_{uuid.uuid4().hex[:10]}"
+        execution = {
+            "id": delivery_id,
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "period": period,
+            "plan_id": body.plan_id.strip(),
+            "plan_name": plan_name,
+            "plan_require_finalized": plan_require_finalized,
+            "status": overall,
+            "counts": counts,
+            "targets_snapshot": resolved_targets,
+            "results": results,
+            "retry_count": 0,
+            "note": body.note.strip(),
+            "created_at": now,
+            "updated_at": now,
+        }
+        if submission:
+            execution["submission_binding"] = binding
+            submission.record(store, execution)
         store["executions"][delivery_id] = execution
         _save_store(manager, store)
 
@@ -531,21 +585,42 @@ def retry_failed_delivery_targets(
     now = time.time()
     fail_ids = {fid.strip() for fid in body.fail_target_ids if fid and fid.strip()}
 
-    with _STORE_LOCK:
+    with manager.catalog._exclusive(), _STORE_LOCK:
         store = _load_store(manager)
         existing = store["executions"].get(delivery_id)
         if not isinstance(existing, dict) or existing.get("run_id") != run_id:
             raise WorkflowError("交付执行记录不存在", "delivery_execution_not_found", 404)
         execution = copy.deepcopy(existing)
 
-    targets_by_id = {t["id"]: t for t in (execution.get("targets_snapshot") or [])}
-    retried_ids: list[str] = []
-    skipped_delivered_ids: list[str] = []
+        targets_by_id = {t["id"]: t for t in (execution.get("targets_snapshot") or [])}
+        retried_ids: list[str] = []
+        skipped_delivered_ids: list[str] = []
 
-    with manager.catalog._exclusive():
         row = manager.catalog.data.get("runs", {}).get(run_id)
         if row is None:
             raise WorkflowError("报告运行不存在", "run_not_found", 404)
+        plan = store["plans"].get(execution.get("plan_id"))
+        submission, _ = _submission(manager, row, request, body, plan, execution)
+        replay = bool(submission and submission.lookup(store, run_id, delivery_id))
+        if replay or (submission and all(r["status"] == "delivered" for r in execution["results"])):
+            if submission and not replay:
+                submission.record(store, execution)
+                _save_store(manager, store)
+            log.info(
+                "report_delivery_retry_skipped",
+                run_id=run_id,
+                delivery_id=delivery_id,
+                replayed=replay,
+            )
+            return {
+                "run_id": run_id,
+                "execution": execution,
+                "retried_target_ids": [],
+                "skipped_delivered_ids": [
+                    r["target_id"] for r in execution["results"] if r["status"] == "delivered"
+                ],
+                "replayed": replay,
+            }
         updated_results: list[dict[str, Any]] = []
         for prev in execution.get("results") or []:
             tid = str(prev.get("target_id") or "")
@@ -580,16 +655,16 @@ def retry_failed_delivery_targets(
         row["updated_at"] = now
         manager.catalog._save()
 
-    execution["results"] = updated_results
-    execution["status"] = overall
-    execution["counts"] = counts
-    execution["retry_count"] = int(execution.get("retry_count") or 0) + 1
-    execution["last_retried_target_ids"] = retried_ids
-    execution["last_skipped_delivered_ids"] = skipped_delivered_ids
-    execution["updated_at"] = now
+        execution["results"] = updated_results
+        execution["status"] = overall
+        execution["counts"] = counts
+        execution["retry_count"] = int(execution.get("retry_count") or 0) + 1
+        execution["last_retried_target_ids"] = retried_ids
+        execution["last_skipped_delivered_ids"] = skipped_delivered_ids
+        execution["updated_at"] = now
 
-    with _STORE_LOCK:
-        store = _load_store(manager)
+        if submission:
+            submission.record(store, execution)
         store["executions"][delivery_id] = execution
         _save_store(manager, store)
 

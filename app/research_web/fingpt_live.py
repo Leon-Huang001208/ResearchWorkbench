@@ -112,7 +112,12 @@ async def observe(service, sid, changed):
     live = LiveAnswer()
     task = None
     row = service.store.session(sid)
-    if row.get("fingpt_terminal") and row.get("execution_engine") != "alphadesk" and hasattr(service.client, "follow_answer"):
+    if (
+        row.get("fingpt_terminal")
+        and row.get("session_family") != "external_harness"
+        and row.get("execution_engine") not in {"alphadesk", "external_harness"}
+        and hasattr(service.client, "follow_answer")
+    ):
         task = asyncio.create_task(_watch(service, sid, live, changed))
     try:
         yield live

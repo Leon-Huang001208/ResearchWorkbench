@@ -75,8 +75,8 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'navIntel',
     items: [
       { id: 'discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'radar' },
-      { id: 'hot', label: '热点洞察', href: '#/intel/hot', icon: 'flame' },
       { id: 'search', label: '研究洞察', href: '#/intel/search', icon: 'search' },
+      { id: 'chain', label: '产业图谱', href: '#/intel/chain', icon: 'network' },
       { id: 'timeline', label: '财经日历', href: '#/intel/timeline', icon: 'calendarClock' },
     ],
   },

@@ -2,11 +2,28 @@
 
 import hashlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
+from app.research_web.report_workflows.correction_scope import (
+    Citation,
+    CorrectionEvidence,
+    CorrectionResolver,
+    Report,
+    Source,
+)
 from app.research_web.research_quality_service import quality_versions, report_delivery
 from app.research_web.resources.research_report import archive_report_version
 from app.research_web.store import Store
+from tests.research_web.delivery_access_cases import DeliveryAccessCases
+from tests.research_web.delivery_corrections_cases import (
+    DeliveryCorrectionsCases,
+)
+from tests.research_web.delivery_notifications_cases import (
+    DeliveryNotificationsCases,
+)
+from tests.research_web.delivery_presend_cases import DeliveryPresendCases
+from tests.research_web.delivery_tracking_cases import DeliveryTrackingCases
 
 
 def fixture(tmp_path):
@@ -114,3 +131,148 @@ def test_current_archive_is_not_limited_by_history_display_window(tmp_path, monk
     # The history API may legally omit the current version from its 20-row page.
     monkeypatch.setattr(research_quality_service, "list_report_versions", lambda *a: [])
     assert report_delivery(service, sid, receipt, digest)["status"] == "bound"
+
+
+# The subject of the approved report and the actor reading its evidence are distinct.
+REPORT = Report("account", "run", "a" * 64, "b" * 64)
+OLD = Source("datahub", "margin", "v1")
+OTHER = Source("datahub", "price", "v1")
+PROOF = CorrectionEvidence(
+    report=REPORT,
+    actor_id="reviewer",
+    correction_id="event",
+    corrected=OLD,
+    citations=(Citation("table", OTHER, ()),),
+    evidence_id="snapshot",
+    authorized=True,
+    complete=True,
+)
+
+
+def _resolve(proof):
+    def load(actor, report, correction):
+        assert (actor, report, correction) == ("reviewer", REPORT, "event")
+        return proof
+
+    return CorrectionResolver("reviewer", load).resolve(REPORT, "event")
+
+
+def test_direct_and_derived_corrections_identify_the_approved_citations():
+    direct = Citation("table", OLD, ())
+    derived = Citation("forecast", OTHER, (OLD,))
+    for citations, reason in [
+        ((direct,), "direct_reference"),
+        ((derived,), "derived_reference"),
+        ((derived, direct), "direct_and_derived"),
+    ]:
+        impact = _resolve(replace(PROOF, citations=citations))
+        assert (impact.result, impact.reason, impact.complete) == ("hit", reason, True)
+        assert impact.citation_ids == tuple(c.citation_id for c in citations)
+        assert (impact.report, impact.correction_id, impact.evidence_id) == (
+            REPORT,
+            "event",
+            "snapshot",
+        )
+        assert (impact.source_kind, impact.source_id, impact.old_version) == (
+            "datahub",
+            "margin",
+            "v1",
+        )
+
+
+def test_exclusion_needs_positive_coverage_and_preserves_dispute():
+    for source in (OTHER, replace(OLD, source_version="v2"), replace(OLD, source_kind="other")):
+        impact = _resolve(replace(PROOF, citations=(Citation("table", source, ()),), disputed=True))
+        assert impact.result == "excluded" and impact.complete and impact.disputed
+        assert impact.reason == "no_matching_reference" and impact.citation_ids == ("table",)
+
+
+def test_filtered_empty_or_incomplete_lineage_never_proves_exclusion():
+    for proof in (
+        None,
+        replace(PROOF, citations=()),
+        replace(PROOF, complete=False),
+        replace(PROOF, citations=PROOF.citations * 2),
+        replace(PROOF, citations=(Citation("private", OTHER, None),)),
+        replace(PROOF, evidence_id=""),
+        replace(PROOF, complete=1),
+        replace(PROOF, disputed=None),
+    ):
+        impact = _resolve(proof)
+        assert impact.result == "unknown" and not impact.complete and not impact.citation_ids
+
+
+def test_missing_source_version_never_excludes_the_same_origin():
+    missing = replace(OLD, source_version="")
+    for proof in (
+        replace(PROOF, corrected=missing),
+        replace(PROOF, citations=(Citation("table", missing, ()),)),
+        replace(PROOF, citations=(Citation("forecast", OTHER, (missing,)),)),
+    ):
+        impact = _resolve(proof)
+        assert impact.result == "unknown" and not impact.complete and not impact.citation_ids
+
+
+def test_wrong_actor_subject_version_or_approval_suppresses_evidence():
+    for proof in (
+        replace(PROOF, actor_id="account"),
+        replace(PROOF, report=replace(REPORT, principal_id="other")),
+        replace(PROOF, report=replace(REPORT, run_id="other")),
+        replace(PROOF, report=replace(REPORT, version_sha256="e" * 64)),
+        replace(PROOF, report=replace(REPORT, approval_digest="c" * 64)),
+        replace(PROOF, correction_id="other"),
+        replace(PROOF, authorized=1),
+    ):
+        impact = _resolve(proof)
+        assert impact == _resolve(None)
+        assert not impact.source_id and not impact.evidence_id and not impact.citation_ids
+
+
+def test_recheck_access_after_revocation_preserves_no_hidden_ids():
+    live = replace(PROOF, citations=(Citation("private", OLD, ()),))
+    resolver = CorrectionResolver("reviewer", lambda *_: live)
+    assert resolver.resolve(REPORT, "event").result == "hit"
+    live = replace(live, authorized=False)
+    assert resolver.resolve(REPORT, "event") == _resolve(None)
+
+
+def test_evidence_read_failure_has_no_exception_details_or_stale_decision():
+    def unavailable(*args):
+        raise PermissionError("private-source")
+
+    assert CorrectionResolver("reviewer", unavailable).resolve(REPORT, "event") == _resolve(None)
+
+
+def test_incomplete_lineage_does_not_erase_a_known_direct_hit():
+    impact = _resolve(replace(PROOF, citations=(Citation("table", OLD, None),)))
+    assert impact.result == "hit" and not impact.complete and impact.citation_ids == ("table",)
+
+
+def test_invalid_approval_never_reads_evidence():
+    def unexpected(*args):
+        raise AssertionError("missing approval")
+
+    resolver = CorrectionResolver("reviewer", unexpected)
+    for report in (replace(REPORT, approval_digest=""), replace(REPORT, version_sha256="invalid")):
+        impact = resolver.resolve(report, "event")
+        assert impact.result == "unknown" and impact.reason == "invalid_binding"
+
+
+class TestDeliveryAccess(DeliveryAccessCases):
+    """Recheck file grants before serving approved report bytes."""
+
+
+class TestDeliveryCorrections(DeliveryCorrectionsCases):
+    """Keep replacement approvals separate for each recipient."""
+
+
+class TestDeliveryNotifications(DeliveryNotificationsCases):
+    """Preserve matched rules and respect notification preferences."""
+
+
+class TestDeliveryPresend(DeliveryPresendCases):
+    """Validate authorization and retry evidence at delivery time."""
+
+
+class TestDeliveryTracking(DeliveryTrackingCases):
+    """Track each target without disclosing other recipients."""

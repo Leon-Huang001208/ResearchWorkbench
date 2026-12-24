@@ -1135,6 +1135,36 @@
           }
         },
         {
+          "id": "stock-broken-limit-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicZBPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日炸板池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-limit-down-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fund%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日跌停池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-prev-limit-up-pool",
+          "url": "https://push2ex.eastmoney.com/getYesterdayZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=zs%3Adesc&date={date}",
+          "method": "GET",
+          "purpose": "昨日涨停股池今日表现一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
           "id": "stock-holder-count-history",
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_HOLDERNUM_DET&columns=SECURITY_CODE,END_DATE,HOLD_NOTICE_DATE,HOLDER_NUM,HOLDER_NUM_RATIO&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=END_DATE&sortTypes=-1",
           "method": "GET",
@@ -1169,6 +1199,16 @@
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,TRADE_DATE,CHANGE_RATE,BILLBOARD_NET_AMT,EXPLANATION,FREE_MARKET_CAP&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=TRADE_DATE&sortTypes=-1",
           "method": "GET",
           "purpose": "单股龙虎榜明细原生分页",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://data.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-daily-billboard",
+          "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,SECUCODE,SECURITY_NAME_ABBR,TRADE_DATE,CLOSE_PRICE,CHANGE_RATE,TURNOVERRATE,FREE_MARKET_CAP,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,BILLBOARD_DEAL_AMT,DEAL_AMOUNT_RATIO,DEAL_NET_RATIO,ACCUM_AMOUNT,EXPLANATION,EXPLAIN,TRADE_MARKET&filter=(TRADE_DATE%3D%27{trade_date}%27)&pageSize={page_size}&pageNumber={page}&sortColumns=BILLBOARD_NET_AMT&sortTypes=-1",
+          "method": "GET",
+          "purpose": "指定交易日全市场龙虎榜明细原生分页",
           "businessDomain": "stock_data",
           "headers": {
             "Referer": "https://data.eastmoney.com/"
@@ -1335,6 +1375,13 @@
           "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,,,320,qfq",
           "method": "GET",
           "purpose": "沪深 A 股近端已标明前复权的日线",
+          "businessDomain": "stock_data"
+        },
+        {
+          "id": "overseas-stock-quote-batch",
+          "url": "https://qt.gtimg.cn/q={codes}",
+          "method": "GET",
+          "purpose": "港股/美股批量行情快照（单次最多 50 只同市场标的，GB18030 原生解析）",
           "businessDomain": "stock_data"
         },
         {
@@ -1802,6 +1849,12 @@
           "id": "popular",
           "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=most-read&accept=article&limit=20&action=upglide",
           "method": "GET"
+        },
+        {
+          "id": "global-articles",
+          "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -2829,6 +2882,66 @@
       ],
       "notes": [
         "免密钥韩国股市公开页，仅作韩股半导体产业链映射参考与 Yahoo Finance 兜底。"
+      ]
+    },
+    {
+      "id": "gelonghui",
+      "name": "格隆汇",
+      "category": "新闻",
+      "purpose": "A 股与港美股 7x24 实时快讯",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "live-flash",
+          "url": "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 公开只读 JSON 快讯接口，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "gov-cn",
+      "name": "中国政府网",
+      "category": "宏观数据/新闻",
+      "purpose": "国务院最新政策文件与权威要闻公开 JSON 接口",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "latest-policy",
+          "url": "https://www.gov.cn/zhengce/zuixin/ZUIXINZHENGCE.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        },
+        {
+          "id": "news",
+          "url": "https://www.gov.cn/yaowen/liebiao/YAOWENLIEBIAO.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥、无 WAF 公开 JSON 政策接口，纳入实时资讯中心一手政策聚合。"
+      ]
+    },
+    {
+      "id": "hkex",
+      "name": "香港交易所",
+      "category": "宏观数据/新闻",
+      "purpose": "香港交易所官方新闻稿与市场规则更新 RSS",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "news-releases",
+          "url": "https://www.hkex.com.hk/Services/RSS-Feeds/News-Releases?sc_lang=zh-HK",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥港交所官方 RSS，补充港股市场一手官方动态。"
       ]
     }
   ],

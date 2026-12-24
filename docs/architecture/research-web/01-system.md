@@ -1,5 +1,9 @@
 # 部署与模块职责
 
+研究服务统一判断工作流的模型工具要求。列表、详情与会话发送共用该判断，能力目录仍负责保存发布版本和草稿。
+
+网关在租户转发前处理恢复与版本预览。两项查询都依赖 Host 提供的当前空间快照，预览不会执行恢复、升级或调度变更。
+
 管理员诊断由多用户网关直接处理。设备桥只读当前账号的内存状态，不启动租户。缺少可信观测时，环境、存储及业务依赖显示未知。
 
 会话中的外部委托经过 Web Host 保存。个人 MCP 只访问令牌所属账户的现有后端，不启动推理或跨租户回退。
@@ -581,6 +585,7 @@ Docker 路径由 `Dockerfile` 构建固定资产，以 `docker/stage_dsh.py` 派
 | 服务管理 | `app/research_web/service_manager.py` | `rwb web` 的安装前置诊断、进程归属、健康检查、跨平台私有目录校验、项目私有 DSH 源码选择、持久后台启动、停止和失败回滚 |
 | 服务事实与生命周期锁 | `app/research_web/service_diagnostics.py`、`lifecycle_lock.py` | 无副作用的进程/监听/协议事实投影与受管服务操作排他；不授权未知 PID |
 | 后备诊断合同 | `research_workbench_entrypoint/web_contract.py`、`web_bootstrap.py` | 共享 Node/环境/安全读取合同，以及 `.venv` 不可用时的静态帮助与只读 status/Doctor |
+| 迁移预检 | `app/research_web/migration_audit.py` | 从本机 CLI 只读核对资料和旧链接，输出证据缺口 |
 | 数据迁移 | `app/research_web/data_migration.py` | 会话/附件/能力/数据集/产物的哈希复制；排除凭据并支持只读归档 |
 | 能力管理 | `app/research_web/capabilities/`、`app/research_web/skills/` | 草稿、声明式内置种子、受检资源、版本、原生目录投影、版本化证据协议与只读 Tool 声明 |
 | 报告 Workflow | `app/research_web/report_workflows/`、`report_workflow_routes.py` | 具体报告的模板/底稿资源、不可变版本、迁移、Claw 运行、Excel 刷新、日程与独立交付 |
