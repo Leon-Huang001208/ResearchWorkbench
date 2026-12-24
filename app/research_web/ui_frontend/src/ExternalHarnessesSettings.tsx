@@ -865,7 +865,7 @@ export function ExternalHarnessesSettings({
         >
           <span className="rwb-hm-provider-top">
             <ProviderIcon id={item.id} kind={item.kind} size={16} className="rwb-hm-provider-icon" />
-            <span className="rwb-hm-provider-name" data-tooltip={item.name}>
+            <span className="rwb-hm-provider-name">
               {item.name}
             </span>
           </span>

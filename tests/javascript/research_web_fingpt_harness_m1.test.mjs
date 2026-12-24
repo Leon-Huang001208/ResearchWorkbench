@@ -946,6 +946,11 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(settingsHost.querySelector('[data-harness-master-detail]'));
     assert.equal(requests.some((r) => r.url.includes('/harnesses?scope=all')), true);
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"]'));
+    assert.equal(
+      settingsHost.querySelector('[data-harness-row="builtin-codex"] .rwb-hm-provider-name').hasAttribute('data-tooltip'),
+      false,
+      'Non-truncated provider names must not show redundant hover tooltips',
+    );
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"] [data-provider-icon="codex"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"] [data-provider-icon="claude"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"] [data-provider-icon="antigravity"]'));

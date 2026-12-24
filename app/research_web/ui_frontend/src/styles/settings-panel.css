@@ -787,48 +787,49 @@
 }
 
 /* Settings panel SW-1 compact toggle switches (32x18px, accent track + on-accent thumb) */
-.rwb-settings-modal .rwb-toggle {
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle {
   gap: 0;
+  min-height: calc(var(--space-4) + var(--space-0-5));
 }
 
-.rwb-settings-modal .rwb-toggle-control {
-  inline-size: 2rem;
-  block-size: 1.125rem;
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle-control {
+  inline-size: var(--space-8);
+  block-size: calc(var(--space-4) + var(--space-0-5));
   flex-shrink: 0;
 }
 
-.rwb-settings-modal .rwb-toggle-copy {
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle-copy {
   display: none;
 }
 
-.rwb-settings-modal .rwb-toggle-track {
-  inline-size: 2rem;
-  block-size: 1.125rem;
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle-track {
+  inline-size: var(--space-8);
+  block-size: calc(var(--space-4) + var(--space-0-5));
   box-sizing: border-box;
   border: 0;
   background: color-mix(in srgb, var(--text) 18%, transparent);
   transition: background-color 160ms var(--glass-ease);
 }
 
-.rwb-settings-modal .rwb-toggle input:checked + .rwb-toggle-track {
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle input:checked + .rwb-toggle-track {
   background: var(--accent);
 }
 
-.rwb-settings-modal .rwb-toggle-thumb {
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle-thumb {
   position: absolute;
   inset-block-start: 50%;
-  inset-inline-start: 2px;
-  inline-size: 0.875rem;
-  block-size: 0.875rem;
+  inset-inline-start: var(--space-0-5);
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
   background: var(--surface);
   transform: translate(0, -50%);
   box-shadow: 0 1px 2px oklch(0 0 0 / 0.22);
   transition: transform 180ms var(--glass-spring), background-color 160ms ease;
 }
 
-.rwb-settings-modal .rwb-toggle input:checked + .rwb-toggle-track .rwb-toggle-thumb {
+:is(.rwb-settings-modal, .settings-page, [data-external-harnesses-settings], .rwb-harness-modal-form) .rwb-toggle input:checked + .rwb-toggle-track .rwb-toggle-thumb {
   background: var(--on-accent);
-  transform: translate(0.875rem, -50%);
+  transform: translate(var(--space-3-5), -50%);
 }
 
 .rwb-sp-theme-radios {
@@ -7977,7 +7978,7 @@ svg.rwb-sp-channel-quick-icon {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-1-5) var(--space-2);
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--line);
 }
@@ -7986,7 +7987,7 @@ svg.rwb-sp-channel-quick-icon {
   display: grid;
   gap: var(--space-1);
   min-width: 0;
-  flex: 1 1 12rem;
+  flex: 1 1 16rem;
 }
 
 .rwb-hm-detail-name {
