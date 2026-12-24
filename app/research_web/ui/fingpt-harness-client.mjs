@@ -192,7 +192,7 @@ export function harnessesAuthorized(catalog) {
 /**
  * Build grouped composer model/harness options.
  * - When external harnesses are authorized (primary/admin account), builds two clear groups:
- *   1) 外置 Harness (Codex / Claude Code / Antigravity / 外部 DSH / custom CLIs)
+ *   1) 外置 Harness (Codex / Claude Code / Antigravity / DeepSeek Harness (dsh) / custom CLIs)
  *   2) 过渡内置 · 即将下线 (内置 AlphaDesk / 内置 DSH)
  *   and enforces the external <-> built-in switching boundary via disabled + disabledReason.
  * - When external harnesses are NOT present/authorized (non-primary tenant or legacy views),

@@ -679,7 +679,7 @@ export function ExternalHarnessesSettings({
                     />
                   )}
                 </Field>
-                <Field label="外部 DSH 端点 URL">
+                <Field label="DeepSeek Harness (dsh) 端点 URL">
                   {(attrs) => (
                     <input
                       {...attrs}
@@ -701,7 +701,7 @@ export function ExternalHarnessesSettings({
                       {...attrs}
                       className="rwb-harness-input"
                       value={editing.command}
-                      placeholder="如 codex、claude、agy 或 /opt/homebrew/bin/dsh"
+                      placeholder="如 codex、claude、agy 或 dsh"
                       onChange={(e) => setEditing({ ...editing, command: e.target.value })}
                     />
                   )}
