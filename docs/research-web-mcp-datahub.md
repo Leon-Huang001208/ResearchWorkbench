@@ -1,5 +1,7 @@
 # WeKnora 的 DataHub 入站工具
 
+通过 `list_skills` 以 `dataset:` 和 `readiness:` 组合筛选时，匹配只表明目录条件成立。读取数据仍需核验当前账号及来源权限。
+
 个人连接的项目委托不授予额外 DataHub 数据集访问权限。项目文件读取沿用原会话授权。
 
 主管理员可在个人 Harness 连接上接收作者指定的[报告局部改稿任务](research-web-mcp-facade.md#报告局部改稿)。数据查询沿用下述授权。

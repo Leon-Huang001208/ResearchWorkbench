@@ -58,6 +58,27 @@ def test_css_changes_route_to_scoped_static_delivery() -> None:
         assert decision.fetch_fixtures is False
 
 
+def test_automation_readiness_covers_warehouse_and_market_cancellation() -> None:
+    for name in ("__init__", "operation"):
+        store = ci_scope.classify_scope(
+            [f"app/research_web/market_store/{name}.py"], "pull_request"
+        )
+        assert store.mode == "full"
+        assert store.lanes == ci_scope.FULL_LANES
+    assert (
+        "tests/research_web/test_automation_schedule.py"
+        in select_ci_pytest_shard.load_selectors(Path("."))
+    )
+    models = ci_scope.classify_scope(["app/research_web/market_store/models.py"], "pull_request")
+    assert models.mode == "scoped"
+    for name in ("__init__", "readiness"):
+        automation = ci_scope.classify_scope(
+            [f"app/research_web/automation/{name}.py"], "pull_request"
+        )
+        assert automation.mode == "scoped"
+        assert "tests/research_web/test_datahub_warehouse.py" in automation.targeted_tests
+
+
 def test_domain_and_leaf_changes_route_to_scoped() -> None:
     decision = ci_scope.classify_scope([LEAF, LEAF_TEST, DOC], "pull_request")
     assert decision.mode == "scoped"
@@ -143,6 +164,19 @@ def test_changed_paths_include_exact_paths_or_promote_to_full(
 
     monkeypatch.setattr(ci_scope.subprocess, "run", fake_run)
     assert ci_scope.changed_pr_files(BASE, HEAD) == expected
+
+
+def test_local_scope_preserves_history_and_fails_closed(monkeypatch) -> None:
+    monkeypatch.setenv("RWB_SCOPE_LOCAL", "1")
+
+    def local_diff(argv, **_kwargs):
+        assert argv == ["git", "diff", "--name-status", "--no-renames", "-z", BASE, HEAD]
+        return SimpleNamespace(returncode=0, stdout=b"M\0docs/README.md\0")
+
+    monkeypatch.setattr(ci_scope.subprocess, "run", local_diff)
+    assert ci_scope.changed_pr_files(BASE, HEAD) == ["docs/README.md"]
+    monkeypatch.setattr(ci_scope.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    assert ci_scope.changed_pr_files(BASE, HEAD) == []
 
 
 def test_invalid_or_failed_git_diff_keeps_the_full_scope(monkeypatch) -> None:

@@ -1,12 +1,13 @@
 import { defaultSpecialistBudget, specialistBudgetError, specialistCanResume } from './specialist-panel.mjs';
 import { researchSessionPage } from './qa-navigation.mjs';
+import { applyHarnessEvent } from './fingpt-harness-client.mjs';
 const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
 const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
-const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
+const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'system', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
 const capabilityViews = new Set(['library', 'mine', 'plans', 'connections', 'market']);
 const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data', 'plugin']);
 const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positioning', 'allocation', 'quantity', 'price', 'fiscal', 'plumbing', 'cross-border', 'evidence']);
@@ -21,6 +22,10 @@ export function parseRoute(hash = '') {
     sessionId: ['fingpt', 'qa', 'specialist', 'claw'].includes(page) ? params.get('session') : null,
   };
   if (page === 'fingpt' && params.get('view') === 'ask') route.terminal = true;
+  if (page === 'fingpt' && (params.get('harness') === '1' || params.get('family') === 'external_harness')) {
+    route.terminal = true;
+    route.sessionFamily = 'external_harness';
+  }
   if (page === 'fingpt' && !route.sessionId && params.has('symbol')) {
     const symbol = cleanAsset(params.get('symbol'));
     if (symbol) { route.terminal = true; route.symbol = symbol; }
@@ -71,9 +76,10 @@ export function parseRoute(hash = '') {
     route.aihotDate = datePattern.test(params.get('date') || '') ? params.get('date') : null;
   }
   if (page === 'intel') {
-    const tabs = new Set(['discovery', 'hot', 'search', 'signals', 'timeline']);
+    const tabs = new Set(['discovery', 'hot', 'search', 'signals', 'chain', 'timeline']);
 
     route.intelTab = !extraSegments.length && tabs.has(sectionSegment) ? sectionSegment : 'discovery';
+    if (route.intelTab === 'chain') route.hash = hash;
     if (route.intelTab === 'search') {
       route.searchKind = Object.hasOwn(searchSections, params.get('kind')) ? params.get('kind') : 'news';
       route.section = searchSections[route.searchKind];
@@ -263,8 +269,11 @@ export async function prepareClawExampleDraft(controller, prompt, { navigate, cu
 }
 
 export const sessionHash = (session) =>
-  '#/' + researchSessionPage(session) + '?session=' + segment(session.id) +
-  (session.fingpt_terminal ? '&view=ask' : '');
+  session?.session_family === 'external_harness'
+    ? '#/fingpt?session=' + segment(session.id) + '&view=ask&harness=1'
+    : '#/' + researchSessionPage(session) + '?session=' + segment(session.id) +
+      (session.fingpt_terminal ? '&view=ask' : '');
+
 export function createDeliverySourceOpener({ api, visibleSessions, current, reportsAllowed, navigate }) {
   const { accountId, generation } = current();
   function checkPage() {
@@ -288,7 +297,6 @@ export function createDeliverySourceOpener({ api, visibleSessions, current, repo
     throw new Error('成果来源不可用。');
   };
 }
-
 export const isRunning = (status) => ['running', 'queued', 'pending', 'waiting', 'waiting_approval', 'awaiting_approval', 'waiting_input', 'busy', 'cancelling'].includes(status);
 
 export function reconcileSessionSummary(sessions, detail) {
@@ -745,6 +753,35 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
     approve: (id, approval, decision) => request(`${sessionPath(id)}/approvals/${segment(approval)}`, { method: 'POST', body: { decision } }),
     answer: (id, question, answers) => request(`${sessionPath(id)}/questions/${segment(question)}`, { method: 'POST', body: { answers } }),
     configure: (body) => request('/runtime/model', { method: 'PUT', body }),
+    harnesses: (fingptOnly = false) => request(`/harnesses${fingptOnly ? '?fingpt_only=true' : ''}`),
+    createHarness: (body) => request('/harnesses', { method: 'POST', body, userAction: true }),
+    updateHarness: (id, body) => request(`/harnesses/${segment(id)}`, { method: 'PUT', body, userAction: true }),
+    deleteHarness: (id) => request(`/harnesses/${segment(id)}`, { method: 'DELETE', userAction: true }),
+    probeHarness: (id) => request(`/harnesses/${segment(id)}/probe`, { method: 'POST', body: {}, userAction: true }),
+    harnessPreference: () => request('/harnesses/preference'),
+    setHarnessPreference: (body) => request('/harnesses/preference', { method: 'PUT', body, userAction: true }),
+    fingptHarnessSessions: () => request('/fingpt-harness/sessions'),
+    createFingptHarnessSession: (body) => request('/fingpt-harness/sessions', { method: 'POST', body, userAction: true }),
+    fingptHarnessSession: (id) => request(`/fingpt-harness/sessions/${segment(id)}`),
+    switchFingptHarness: (id, body) => request(`/fingpt-harness/sessions/${segment(id)}/harness`, { method: 'PUT', body, userAction: true }),
+    sendFingptHarnessTurn: (id, body) => request(`/fingpt-harness/sessions/${segment(id)}/turns`, { method: 'POST', body, userAction: true }),
+    stopFingptHarness: (id) => request(`/fingpt-harness/sessions/${segment(id)}/stop`, { method: 'POST', body: {}, userAction: true }),
+    fingptHarnessFiles: (id) => request(`/fingpt-harness/sessions/${segment(id)}/files`),
+    fingptHarnessEvents: (id, handlers) => {
+      if (!EventSourceClass) { handlers.error('当前浏览器不支持实时连接，可手动刷新会话。'); return () => {}; }
+      const source = new EventSourceClass(`${API_ROOT}/fingpt-harness/sessions/${segment(id)}/events`);
+      source.addEventListener('snapshot', (event) => {
+        try { handlers.snapshot(JSON.parse(event.data)); } catch { handlers.error('外置 Harness 事件格式异常，请刷新会话。'); }
+      });
+      for (const kind of ['delta', 'plan', 'tool_call', 'source', 'thinking', 'workspace_file', 'turn_meta', 'turn_end', 'error']) {
+        source.addEventListener(kind, (event) => {
+          try { handlers.event?.(kind, JSON.parse(event.data)); } catch { /* ignore malformed granular frame */ }
+        });
+      }
+      source.onopen = () => { void handlers.open?.(); };
+      source.onerror = () => { logger('harness_stream_disconnected'); handlers.error('实时连接已断开，正在重新连接；不会自动重发消息。'); };
+      return () => source.close();
+    },
     modelProfiles: () => request('/model-profiles'),
     saveModelProfile: (id, body) => request(id ? `/model-profiles/${segment(id)}` : '/model-profiles', { method: id ? 'PUT' : 'POST', body }),
     activateModelProfile: id => request(`/model-profiles/${segment(id)}/activate`, { method: 'POST', body: {} }),
@@ -797,7 +834,7 @@ function validDeskSkill(skill) {
 }
 
 export function createController({ api, draftStorage, onExpiredTerminal, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
-  const state = { route: { page: 'fingpt', sessionId: null }, terminalEngine:'alphadesk', deskSkill:null, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
+  const state = { route: { page: 'fingpt', sessionId: null }, terminalEngine:'alphadesk', selectedHarnessId: undefined, selectedHarnessModel: undefined, selectedReasoningEffort: undefined, deskSkill:null, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
   const listeners = new Set(); const drafts = new Map(); const pending = new Map(); const createdDraftOrigins = new Map(); const sendingSessions = new Set();
   let generation = 0; let snapshotRevision = 0; let closeStream = () => {}; let hasOpened = false;
   const emit = () => listeners.forEach((listener) => listener(state));
@@ -946,6 +983,16 @@ export function createController({ api, draftStorage, onExpiredTerminal, logger 
   function snapshot(data) {
     if (!data || data.id !== state.route.sessionId || !Array.isArray(data.messages)) throw new Error('会话响应格式异常，请刷新重试。');
     state.detail = data; snapshotRevision++;
+    if (data.session_family === 'external_harness') {
+      state.terminalEngine = 'external_harness';
+      state.selectedHarnessId = data.harness_id || '';
+      state.selectedHarnessModel = data.model || '';
+      state.selectedReasoningEffort = data.reasoning_effort || '';
+      state.deskSkill = null;
+      if (Array.isArray(data.source_scope)) state.sourceScope = [...data.source_scope];
+      state.tabbitTabs = [];
+      return;
+    }
     if (data.fingpt_terminal) {
       state.terminalEngine = data.execution_engine || 'alphadesk';
       if(state.terminalEngine!=='alphadesk') state.deskSkill=null;
@@ -974,7 +1021,11 @@ export function createController({ api, draftStorage, onExpiredTerminal, logger 
   async function refresh() {
     const ticket = generation; const revision = snapshotRevision; const id = state.route.sessionId;
     if (!id) return;
-    try { const data = await api.detail(id); if (ticket === generation && revision === snapshotRevision) { snapshot(data); state.streamError = ''; emit(); } }
+    const isExternal = state.route.sessionFamily === 'external_harness' || state.detail?.session_family === 'external_harness';
+    try {
+      const data = isExternal && api.fingptHarnessSession ? await api.fingptHarnessSession(id) : await api.detail(id);
+      if (ticket === generation && revision === snapshotRevision) { snapshot(data); state.streamError = ''; emit(); }
+    }
     catch (error) { if (ticket === generation && !recoverExpiredTerminal(error)) { fail(error); emit(); } }
   }
   async function open(route) {
@@ -996,15 +1047,33 @@ export function createController({ api, draftStorage, onExpiredTerminal, logger 
     emit();
     if (!route.sessionId) return;
     try {
-      const data = await api.detail(route.sessionId);
+      const isExternal = route.sessionFamily === 'external_harness';
+      const data = isExternal && api.fingptHarnessSession ? await api.fingptHarnessSession(route.sessionId) : await api.detail(route.sessionId);
       if (ticket !== generation) return;
       snapshot(data);
       if (route.page !== 'specialist' && !savedDraft?.researchMode) {
-        state.researchMode = researchMode(data.research_mode, data.research_depth);
+        state.researchMode = researchMode(data.research_mode || data.mode, data.research_depth);
         state.researchDepth = state.researchMode === 'quick' ? 'instant' : 'deep';
       }
       if (data.mode === 'fingpt' && !Object.hasOwn(savedDraft || {}, 'researchAsOf') && data.research_quality?.as_of && validResearchAsOf(data.research_quality.as_of)) state.researchAsOf = data.research_quality.as_of;
-      if (api.events) closeStream = api.events(route.sessionId, {
+      if ((isExternal || data.session_family === 'external_harness') && api.fingptHarnessEvents) {
+        closeStream = api.fingptHarnessEvents(route.sessionId, {
+          snapshot: (next) => { if (ticket === generation) { try { snapshot(next); state.streamError = ''; emit(); } catch (error) { fail(error); emit(); } } },
+          event: (kind, payload) => {
+            if (ticket !== generation || !state.detail) return;
+            state.detail = applyHarnessEvent(state.detail, kind, payload);
+            snapshotRevision++;
+            state.streamError = '';
+            emit();
+          },
+          error: (message) => {
+            if (ticket !== generation) return;
+            state.streamError = message; emit();
+            if (route.terminal) void refresh();
+          },
+          open: async () => { if (ticket === generation) await refresh(); },
+        });
+      } else if (api.events) closeStream = api.events(route.sessionId, {
         snapshot: (next) => { if (ticket === generation) { try { snapshot(next); state.streamError = ''; emit(); } catch (error) { fail(error); emit(); } } },
         error: (message) => {
           if (ticket !== generation) return;
@@ -1112,9 +1181,15 @@ export function createController({ api, draftStorage, onExpiredTerminal, logger 
   async function cancel() {
     if (state.stopping || !state.detail) return null;
     const ticket = generation; const id = state.detail.id;
+    const isExternal = state.detail.session_family === 'external_harness';
     state.stopping = true; state.error = ''; emit();
     try {
-      const result = await api.cancel(id);
+      const result = isExternal && api.stopFingptHarness ? await api.stopFingptHarness(id) : await api.cancel(id);
+      if (isExternal) {
+        if (ticket === generation && result?.session?.id === id) { snapshot(result.session); emit(); }
+        else if (ticket === generation) await refresh();
+        return result;
+      }
       if (result?.accepted !== true) throw new Error('停止尚未确认，请重新核对会话状态。');
       if (ticket === generation) await refresh();
       return result;

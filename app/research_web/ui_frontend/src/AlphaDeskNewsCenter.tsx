@@ -1,16 +1,14 @@
-import { queuePrompt } from './terminal-handoff';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   GlassModal,
-  RefreshButton,
   StateView,
   StatusBanner,
-  ToggleSwitch,
-  notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
+import { handoffToFinGPT } from './intel/intel-handoffs';
+import { buildDiscoveryAssetHref, safeExternalProps } from './intel/intel-shared';
 import './styles/news-center.css';
 
 export interface NewsCenterReport {
@@ -18,6 +16,22 @@ export interface NewsCenterReport {
   ts: number;
   title: string;
   url: string;
+}
+
+export interface NewsCenterMatchedAsset {
+  symbol: string;
+  name: string;
+}
+
+export interface NewsCenterLogicTheme {
+  slug: string;
+  name: string;
+}
+
+export interface NewsCenterAssetStat {
+  symbol: string;
+  name: string;
+  hits: number;
 }
 
 export interface NewsCenterEvent {
@@ -42,6 +56,11 @@ export interface NewsCenterEvent {
   rising: boolean;
   isNew: boolean;
   reports: NewsCenterReport[];
+  matched_holdings?: NewsCenterMatchedAsset[];
+  matched_watchlist?: NewsCenterMatchedAsset[];
+  matched_assets?: string[];
+  matched_asset_names?: Record<string, string>;
+  matched_logic_themes?: NewsCenterLogicTheme[];
 }
 
 export interface NewsCenterDigestItem {
@@ -76,8 +95,9 @@ export interface NewsCenterFeed {
   trend: Array<{ cat: string; n: number; prev: number }>;
   words: Array<{ w: string; v: number }>;
   digest: Record<string, NewsCenterDigestItem[]>;
-  wx?: { blocked: boolean; status: string };
   sources: NewsCenterSourceStatus[];
+  holdings_stats?: NewsCenterAssetStat[];
+  watchlist_stats?: NewsCenterAssetStat[];
 }
 
 export interface LogicHandoffInput {
@@ -87,16 +107,97 @@ export interface LogicHandoffInput {
   evidence_tier?: 'L0' | 'L1' | 'L2';
   doc_date?: string;
   target_symbol?: string;
+  target_theme_slug?: string;
 }
 
+export interface TranslationResult {
+  translated_title: string;
+  translated_text: string;
+  status: 'ok' | 'unconfigured' | 'rate_limited' | 'unavailable';
+}
 
-const CATEGORY_GROUPS: ReadonlyArray<[string, ReadonlyArray<string>]> = [
-  ['宏观政策', ['央行与利率', '宏观·数据', '政策·监管', '地产', '地缘政治']],
-  ['市场', ['A股', '港股', '美股', '欧日及全球', '债券·信用', '汇率', '大宗商品', '加密', '基金·ETF', '资金流向']],
-  ['公司', ['公司·财报', '公司·公告', 'IPO·融资', '策略·观点']],
-  ['行业', ['科技·AI', '半导体', '新能源', '医药', '消费', '金融业', '周期·资源', '军工·航天']],
-  ['来源', ['海外', '公众号']],
+export const INSTITUTE_MACRO_BUCKETS = ['宏观', '地缘政策', '策略市场'] as const;
+export const INSTITUTE_INDUSTRY_BUCKETS = [
+  '大科技',
+  '制造新能源',
+  '医药',
+  '能源基建',
+  '大消费',
+  '金融地产',
+] as const;
+export const INSTITUTE_GLOBAL_BUCKETS = ['海外'] as const;
+
+export const INSTITUTE_BUCKET_GROUPS: ReadonlyArray<{
+  label: string;
+  items: ReadonlyArray<InstituteBucket>;
+}> = [
+  { label: '总量', items: INSTITUTE_MACRO_BUCKETS },
+  { label: '产业', items: INSTITUTE_INDUSTRY_BUCKETS },
+  { label: '全球', items: INSTITUTE_GLOBAL_BUCKETS },
 ];
+
+export const INSTITUTE_BUCKET_ORDER = [
+  ...INSTITUTE_MACRO_BUCKETS,
+  ...INSTITUTE_INDUSTRY_BUCKETS,
+  ...INSTITUTE_GLOBAL_BUCKETS,
+] as const;
+
+export type InstituteBucket = (typeof INSTITUTE_BUCKET_ORDER)[number];
+
+const FINE_CAT_TO_INSTITUTE_BUCKET: Record<string, InstituteBucket> = {
+  央行与利率: '宏观',
+  '宏观·数据': '宏观',
+  '政策·监管': '地缘政策',
+  地缘政治: '地缘政策',
+  A股: '策略市场',
+  港股: '策略市场',
+  美股: '策略市场',
+  欧日及全球: '策略市场',
+  '债券·信用': '策略市场',
+  汇率: '策略市场',
+  '基金·ETF': '策略市场',
+  资金流向: '策略市场',
+  '公司·财报': '策略市场',
+  '公司·公告': '策略市场',
+  'IPO·融资': '策略市场',
+  '策略·观点': '策略市场',
+  '科技·AI': '大科技',
+  半导体: '大科技',
+  新能源: '制造新能源',
+  '军工·航天': '制造新能源',
+  医药: '医药',
+  大宗商品: '能源基建',
+  '周期·资源': '能源基建',
+  消费: '大消费',
+  金融业: '金融地产',
+  地产: '金融地产',
+  海外: '海外',
+};
+
+export function mapNewsEventToBuckets(ev: Pick<NewsCenterEvent, 'cats' | 'cat'>): InstituteBucket[] {
+  const buckets: InstituteBucket[] = [];
+  const seen = new Set<InstituteBucket>();
+  const rawCats = ev.cats?.length ? ev.cats : ev.cat ? [ev.cat] : [];
+  for (const c of rawCats) {
+    const mapped = FINE_CAT_TO_INSTITUTE_BUCKET[c];
+    if (mapped && !seen.has(mapped)) {
+      seen.add(mapped);
+      buckets.push(mapped);
+    }
+  }
+  if (!buckets.length) buckets.push('策略市场');
+  return buckets;
+}
+
+export interface FlashFeedSummary {
+  total: number;
+  importantCount: number;
+  portfolioCount: number;
+  bucketCounts: Record<string, number>;
+  holdings: NewsCenterAssetStat[];
+  watchlist: NewsCenterAssetStat[];
+  asOf: string;
+}
 
 function formatHM(ts: number): string {
   if (!Number.isFinite(ts) || ts <= 0) return '--:--';
@@ -135,7 +236,54 @@ function dayKey(ts: number): string {
   return new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
 }
 
+function shortAssetCode(symbol: string): string {
+  const up = String(symbol || '').trim().toUpperCase();
+  if (!up) return '';
+  return up.split('.')[0] || up;
+}
+
+function isPortfolioHit(ev: NewsCenterEvent): boolean {
+  return (ev.matched_holdings?.length || 0) > 0 || (ev.matched_watchlist?.length || 0) > 0;
+}
+
+function primaryTargetSymbol(ev: NewsCenterEvent): string | undefined {
+  return (
+    ev.matched_holdings?.[0]?.symbol ||
+    ev.matched_watchlist?.[0]?.symbol ||
+    ev.matched_assets?.[0] ||
+    undefined
+  );
+}
+
+function isOverseasEnglishEvent(ev: NewsCenterEvent): boolean {
+  if (ev.titleEn && ev.titleEn.trim().length > 0) return true;
+  const sample = `${ev.title || ''} ${ev.text || ''}`;
+  const latin = (sample.match(/[A-Za-z]/g) || []).length;
+  const cjk = (sample.match(/[\u4e00-\u9fff]/g) || []).length;
+  return latin >= 16 && latin > cjk * 3;
+}
+
+function isRedundantExcerpt(title: string, text: string): boolean {
+  const cleanBody = (text || '').trim();
+  if (!cleanBody) return true;
+  const norm = (s: string) =>
+    s
+      .replace(/^【[^】]{1,80}】\s*/, '')
+      .replace(/[\s【】[\]「」『』""''，。！？、：；,.!?:;—\-·()（）]/g, '')
+      .toLowerCase();
+  const nt = norm(title || '');
+  const nb = norm(cleanBody);
+  if (!nb) return true;
+  if (nt && (nb === nt || (nt.length >= 12 && nb.startsWith(nt) && nb.length - nt.length <= 4))) {
+    return true;
+  }
+  return false;
+}
+
 function buildFinGPTNewsPrompt(ev: NewsCenterEvent): string {
+  const holdings = (ev.matched_holdings || []).map((h) => `${h.name}(${h.symbol})`);
+  const watchlist = (ev.matched_watchlist || []).map((w) => `${w.name}(${w.symbol})`);
+  const themes = (ev.matched_logic_themes || []).map((t) => t.name);
   const meta = [
     ev.sources.length ? `来源：${ev.sources.join('、')}` : ev.src ? `来源：${ev.src}` : '',
     ev.ts ? `时间：${formatDateTime(ev.ts)}` : '',
@@ -144,12 +292,21 @@ function buildFinGPTNewsPrompt(ev: NewsCenterEvent): string {
     .filter(Boolean)
     .join(' | ');
   const parts = [
-    `请基于最新市场与基本面证据，对以下实时资讯做买方投研解读（核心增量事实、影响传导链、受益与承压方向、证伪点与后续跟踪指标）：`,
+    '请基于最新市场与基本面证据，对以下实时资讯做买方投研解读（核心增量事实、影响传导链、受益与承压方向、证伪点与后续跟踪指标）：',
     `标题：${ev.title}`,
   ];
+  if (ev.titleEn && ev.titleEn !== ev.title) {
+    parts.push(`英文原题：${ev.titleEn}`);
+  }
   if (ev.text && ev.text !== ev.title) {
     parts.push(`正文摘要：${ev.text}`);
   }
+  if (holdings.length) parts.push(`命中当前持仓：${holdings.join('、')}`);
+  if (watchlist.length) parts.push(`命中自选股：${watchlist.join('、')}`);
+  if (!holdings.length && !watchlist.length && ev.matched_assets?.length) {
+    parts.push(`关联标的：${ev.matched_assets.join('、')}`);
+  }
+  if (themes.length) parts.push(`关联 Logic OS 主线：${themes.join('、')}`);
   if (meta) parts.push(meta);
   const url = sanitizeHref(ev.url);
   if (url) parts.push(`原文链接：${url}`);
@@ -157,262 +314,470 @@ function buildFinGPTNewsPrompt(ev: NewsCenterEvent): string {
 }
 
 export function handoffNewsToFinGPT(ev: NewsCenterEvent): void {
-  if (typeof window === 'undefined') return;
-  const prompt = buildFinGPTNewsPrompt(ev);
-  const account = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
-  queuePrompt(String(account || 'single-user'), prompt);
-  notifyToast(`准备带入 FinGPT：「${ev.title.slice(0, 22) || '实时资讯'}」（未自动发送）`, {
-    tone: 'info',
+  handoffToFinGPT({
+    prompt: buildFinGPTNewsPrompt(ev),
+    title: ev.title || '实时资讯',
+    toastPrefix: '准备带入 FinGPT',
   });
-  if (window.location.hash === '#/fingpt?view=ask') {
-    window.dispatchEvent(new CustomEvent('rwb:fingpt-prefill'));
-  } else {
-    window.location.hash = '#/fingpt?view=ask';
+}
+
+function buildLogicPayload(ev: NewsCenterEvent): LogicHandoffInput {
+  return {
+    title: ev.title,
+    text:
+      [
+        ev.text && ev.text !== ev.title ? ev.text : '',
+        ev.titleEn && ev.titleEn !== ev.title ? `英文原题：${ev.titleEn}` : '',
+        ev.sources.length ? `多源出处：${ev.sources.join(' · ')}` : '',
+        ev.url ? `原文：${ev.url}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n') || ev.title,
+    source_label: ev.sources.join(' · ') || ev.src || '实时资讯',
+    evidence_tier: 'L2',
+    doc_date: dayKey(ev.ts),
+    target_symbol: primaryTargetSymbol(ev),
+    target_theme_slug: ev.matched_logic_themes?.[0]?.slug || undefined,
+  };
+}
+
+function buildRelatedResearchHref(ev: NewsCenterEvent): string {
+  const symbol = primaryTargetSymbol(ev);
+  const keyword =
+    ev.matched_holdings?.[0]?.name ||
+    ev.matched_watchlist?.[0]?.name ||
+    symbol ||
+    ev.matched_logic_themes?.[0]?.name ||
+    ev.cat ||
+    '';
+  if (!keyword) return '#/intel/search?kind=research';
+  return `#/intel/search?kind=research&q=${encodeURIComponent(keyword)}`;
+}
+
+function translationStatusMessage(status: TranslationResult['status']): string {
+  if (status === 'unconfigured') {
+    return '尚未配置页面轻量辅助模型（可前往 设置 → 模型服务 配置），当前保留英文原文。';
   }
+  if (status === 'rate_limited') {
+    return '翻译模型暂遇限流，请稍后再试，当前保留英文原文。';
+  }
+  return '翻译服务暂不可用，当前保留英文原文。';
 }
 
-function EventBadges({ event }: { event: NewsCenterEvent }) {
+function resolveExplicitAssetName(
+  sym: string,
+  event: Pick<NewsCenterEvent, 'matched_asset_names' | 'title' | 'text'>,
+): string {
+  const up = sym.trim().toUpperCase();
+  const base = shortAssetCode(up);
+  const direct =
+    event.matched_asset_names?.[sym] ||
+    event.matched_asset_names?.[up] ||
+    event.matched_asset_names?.[base];
+  if (direct && direct.trim()) return direct.trim();
+  if (base.length >= 4 && /^\d+$/.test(base)) {
+    const hay = `${event.title || ''} ${event.text || ''}`;
+    const re = new RegExp(`([\\u4e00-\\u9fffA-Za-z]{2,8})\\s*[（(]\\s*${base}(?:\\.[A-Z]{2})?\\s*[）)]`);
+    const m = hay.match(re);
+    if (m?.[1]) {
+      const cleaned = m[1].replace(/^(?:公司|公告|证券|股份|集团|称|获|向|对|为|与|及|等)+/, '').trim();
+      if (cleaned.length >= 2) return cleaned;
+    }
+  }
+  return '';
+}
+
+function hasEventEntityChips(event: NewsCenterEvent): boolean {
   return (
-    <>
-      {event.important ? <span className="rwb-nc-tag is-important">重点</span> : null}
-      {event.isNew ? <span className="rwb-nc-tag is-new">新</span> : null}
-      {event.rising ? <span className="rwb-nc-tag is-rising">上升</span> : null}
-      {event.sources.length > 1 ? (
-        <span className="rwb-nc-tag is-src-count">{event.sources.length} 源</span>
-      ) : null}
-    </>
+    (event.matched_holdings?.length || 0) > 0 ||
+    (event.matched_watchlist?.length || 0) > 0 ||
+    (event.matched_assets?.length || 0) > 0 ||
+    (event.matched_logic_themes?.length || 0) > 0
   );
 }
 
-function NewsActionTriplet({
+function EventEntityChips({
   event,
-  onOpenReader,
-  onSendLogic,
+  compact = false,
 }: {
   event: NewsCenterEvent;
-  onOpenReader: (ev: NewsCenterEvent) => void;
-  onSendLogic: (payload: LogicHandoffInput) => void;
+  compact?: boolean;
 }) {
+  const holdings = event.matched_holdings || [];
+  const watchlist = event.matched_watchlist || [];
+  const themes = event.matched_logic_themes || [];
+  const seen = new Set<string>();
+  for (const h of holdings) {
+    seen.add(h.symbol.toUpperCase());
+    seen.add(shortAssetCode(h.symbol));
+  }
+  for (const w of watchlist) {
+    seen.add(w.symbol.toUpperCase());
+    seen.add(shortAssetCode(w.symbol));
+  }
+  const extraAssets = (event.matched_assets || []).filter((sym) => {
+    const up = sym.trim().toUpperCase();
+    const base = shortAssetCode(up);
+    if (!up || seen.has(up) || seen.has(base)) return false;
+    seen.add(up);
+    seen.add(base);
+    return true;
+  });
+
+  if (!holdings.length && !watchlist.length && !extraAssets.length && !themes.length) {
+    return null;
+  }
+
   return (
-    <>
-      <button
-        type="button"
-        className="rwb-nc-action-btn"
-        data-nc-action="fulltext"
-        onClick={() => onOpenReader(event)}
-      >
-        <ShellIcon name="document" />
-        <span>全文</span>
-      </button>
-      <button
-        type="button"
-        className="rwb-nc-action-btn"
-        data-nc-action="logic"
-        data-logic-intake-handoff={event.id}
-        onClick={() =>
-          onSendLogic({
-            title: event.title,
-            text:
-              [
-                event.text && event.text !== event.title ? event.text : '',
-                event.sources.length ? `多源出处：${event.sources.join(' · ')}` : '',
-                event.url ? `原文：${event.url}` : '',
-              ]
-                .filter(Boolean)
-                .join('\n\n') || event.title,
-            source_label: event.sources.join(' · ') || event.src || '实时资讯',
-            evidence_tier: 'L2',
-            doc_date: dayKey(event.ts),
-          })
-        }
-      >
-        <ShellIcon name="layers" />
-        <span>送入逻辑拆解</span>
-      </button>
-      <button
-        type="button"
-        className="rwb-nc-action-btn is-primary-text"
-        data-nc-action="fingpt"
-        onClick={() => handoffNewsToFinGPT(event)}
-      >
-        <ShellIcon name="spark" />
-        <span>AI 解读</span>
-      </button>
-    </>
+    <div
+      className="rwb-news-stock-row"
+      data-nc-entities={event.id}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {holdings.map((h) => (
+        <a
+          key={`hold-${h.symbol}`}
+          href={buildDiscoveryAssetHref(h.symbol, 'stock', 'overview')}
+          className="rwb-news-stock-chip is-holding"
+          data-nc-chip="holding"
+          data-tooltip={`当前持仓 · 点击进入 ${h.symbol} F9`}
+        >
+          <span>持仓 · {h.name}</span>
+          <span className="rwb-nc-entity-code">{shortAssetCode(h.symbol)}</span>
+        </a>
+      ))}
+      {watchlist.map((w) => (
+        <a
+          key={`wl-${w.symbol}`}
+          href={buildDiscoveryAssetHref(w.symbol, 'stock', 'overview')}
+          className="rwb-news-stock-chip is-watch"
+          data-nc-chip="watchlist"
+          data-tooltip={`自选股 · 点击进入 ${w.symbol} F9`}
+        >
+          <span>自选 · {w.name}</span>
+          <span className="rwb-nc-entity-code">{shortAssetCode(w.symbol)}</span>
+        </a>
+      ))}
+      {extraAssets.slice(0, compact ? 3 : 6).map((sym) => {
+        const assetName = resolveExplicitAssetName(sym, event);
+        const codeLabel = shortAssetCode(sym);
+        return (
+          <a
+            key={`asset-${sym}`}
+            href={buildDiscoveryAssetHref(sym, 'stock', 'overview')}
+            className="rwb-news-stock-chip is-asset"
+            data-nc-chip="asset"
+            data-tooltip={assetName ? `${assetName} (${sym}) · 点击进入 F9` : `点击进入 ${sym} 资产 F9`}
+          >
+            {assetName ? (
+              <>
+                <span>{assetName}</span>
+                <span className="rwb-nc-entity-code">{codeLabel}</span>
+              </>
+            ) : (
+              <span className="rwb-nc-entity-code">{sym}</span>
+            )}
+          </a>
+        );
+      })}
+      {themes.slice(0, compact ? 2 : 4).map((t) => (
+        <a
+          key={`theme-${t.slug}`}
+          href={`#/frameworks/themes?theme=${encodeURIComponent(t.slug)}`}
+          className="rwb-news-theme-chip"
+          data-nc-chip="logic-theme"
+          data-tooltip={`Logic OS 活跃主线：${t.name}`}
+        >
+          <span>主线 · {t.name}</span>
+        </a>
+      ))}
+    </div>
   );
 }
 
-function TimelineItem({
+function NewsFeedCard({
   event,
-  onSelectCategory,
+  selected,
+  onSelectBucket,
   onOpenReader,
   onSendLogic,
 }: {
   event: NewsCenterEvent;
-  onSelectCategory: (cat: string) => void;
+  selected: boolean;
+  onSelectBucket: (bucket: string) => void;
   onOpenReader: (ev: NewsCenterEvent) => void;
   onSendLogic: (payload: LogicHandoffInput) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const buckets = mapNewsEventToBuckets(event);
+  const primaryBucket = buckets[0];
+  const primarySource = event.sources[0] || event.src || '快讯';
+  const isCls = primarySource.includes('财联社');
+  const hasHolding = (event.matched_holdings?.length || 0) > 0;
+  const isTranslated = Boolean(event.titleEn && event.titleEn.trim() && event.titleEn !== event.title);
+  const showExcerpt = !isRedundantExcerpt(event.title, event.text);
+  const hasChips = hasEventEntityChips(event);
+
+  const actionsEl = (
+    <div
+      className="rwb-nc-card-actions rwb-opinion-actions rwb-hover-actions"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="d-text-button"
+        data-nc-action="logic"
+        data-logic-intake-handoff={event.id}
+        aria-label="送入逻辑拆解（Logic OS）"
+        data-tooltip="送入逻辑拆解（Logic OS）"
+        onClick={() => onSendLogic(buildLogicPayload(event))}
+      >
+        入逻辑库
+      </button>
+      <button
+        type="button"
+        className="d-text-button is-primary-text"
+        data-nc-action="fingpt"
+        onClick={() => handoffNewsToFinGPT(event)}
+      >
+        AI 解读
+      </button>
+    </div>
+  );
 
   return (
-    <article className="rwb-nc-item" data-nc-event-id={event.id}>
-      <div className={`rwb-nc-item-time${event.important ? ' is-important' : ''}`}>
-        {formatHM(event.ts)}
-      </div>
-      <div className="rwb-nc-item-main">
+    <article
+      className={`rwb-news-card${selected ? ' is-selected' : ''}${hasHolding ? ' is-holding-hit' : ''}${hasChips ? '' : ' is-chipless'}`}
+      data-nc-event-id={event.id}
+      onClick={() => onOpenReader(event)}
+    >
+      <div className="rwb-news-card-meta">
+        <time className="rwb-news-clock" data-tooltip={formatDateTime(event.ts)}>
+          {formatHM(event.ts)}
+        </time>
+        <span className={`rwb-news-source-tag${isCls ? ' is-cls' : ''}`}>
+          {primarySource}
+        </span>
         <button
           type="button"
-          className={`rwb-nc-item-title${event.important ? ' is-important' : ''}`}
-          data-tooltip={event.titleEn || undefined}
-          onClick={() => onOpenReader(event)}
+          className="rwb-news-sector-tag rwb-nc-bucket-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectBucket(primaryBucket);
+          }}
         >
-          {event.title}
+          {primaryBucket}
         </button>
-
-        {event.text && event.text !== event.title ? (
-          <p
-            className={`rwb-nc-item-text${expanded ? '' : ' is-clamped'}`}
-            onClick={() => setExpanded((v) => !v)}
+        {event.important ? <span className="rwb-news-priority-tag">重点</span> : null}
+        {event.rising ? <span className="rwb-nc-tag is-rising">上升</span> : null}
+        {event.sources.length > 1 ? (
+          <span
+            className="rwb-nc-tag is-src-count"
+            data-tooltip={event.sources.join(' · ')}
           >
-            {event.text}
-          </p>
+            {event.sources.length} 源
+          </span>
         ) : null}
-
-        <div className="rwb-nc-item-footer">
-          <div className="rwb-nc-item-meta">
-            <EventBadges event={event} />
-            {event.cats.slice(0, 3).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className="rwb-nc-cat-btn"
-                onClick={() => onSelectCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-            <span>{event.sources.join(' · ')}</span>
-            {event.notes.length > 0 ? (
-              <span className="rwb-nc-item-notes">{event.notes.slice(0, 2).join(' / ')}</span>
-            ) : null}
-            {event.reports.length > 0 ? (
-              <button
-                type="button"
-                className="rwb-nc-action-btn"
-                onClick={() => setExpanded((v) => !v)}
-              >
-                {expanded ? '收起报道' : `另有 ${event.reports.length} 条报道`}
-              </button>
-            ) : null}
-          </div>
-
-          <div className="rwb-nc-item-actions">
-            <NewsActionTriplet
-              event={event}
-              onOpenReader={onOpenReader}
-              onSendLogic={onSendLogic}
-            />
-          </div>
-        </div>
-
-        {expanded && event.reports.length > 0 ? (
-          <div className="rwb-nc-more-reports">
-            {event.reports.map((rep, idx) => {
-              const safe = sanitizeHref(rep.url);
-              return safe ? (
-                <a
-                  key={`${event.id}-rep-${idx}`}
-                  href={safe}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rwb-nc-more-report-link"
-                >
-                  <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                  <span className="rwb-nc-more-report-src">{rep.src}</span>
-                  <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                    {rep.title}
-                  </span>
-                </a>
-              ) : (
-                <div key={`${event.id}-rep-${idx}`} className="rwb-nc-more-report-link">
-                  <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
-                  <span className="rwb-nc-more-report-src">{rep.src}</span>
-                  <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
-                    {rep.title}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+        {isTranslated ? (
+          <span className="rwb-nc-tag is-translated" data-tooltip={`英文原题：${event.titleEn}`}>
+            译
+          </span>
         ) : null}
+        {event.reports.length > 0 ? (
+          <button
+            type="button"
+            className="d-text-button rwb-nc-cluster-toggle"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+          >
+            {expanded ? '收起报道' : `另有 ${event.reports.length} 条报道`}
+          </button>
+        ) : null}
+        {!hasChips ? actionsEl : null}
       </div>
+
+      <h3
+        className="rwb-news-card-title"
+        data-tooltip={event.titleEn || undefined}
+      >
+        {event.title}
+      </h3>
+
+      {showExcerpt ? <p className="rwb-news-card-excerpt">{event.text}</p> : null}
+
+      {hasChips ? (
+        <div className="rwb-news-card-foot">
+          <EventEntityChips event={event} compact />
+          {actionsEl}
+        </div>
+      ) : null}
+
+      {expanded && event.reports.length > 0 ? (
+        <div
+          className="rwb-nc-more-reports"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {event.reports.map((rep, idx) => {
+            const safe = sanitizeHref(rep.url);
+            return safe ? (
+              <a
+                key={`${event.id}-rep-${idx}`}
+                href={safe}
+                {...safeExternalProps(safe)}
+                className="rwb-nc-more-report-link"
+              >
+                <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
+                <span className="rwb-nc-more-report-src">{rep.src}</span>
+                <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
+                  {rep.title}
+                </span>
+              </a>
+            ) : (
+              <div key={`${event.id}-rep-${idx}`} className="rwb-nc-more-report-link">
+                <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
+                <span className="rwb-nc-more-report-src">{rep.src}</span>
+                <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
+                  {rep.title}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
     </article>
   );
+}
+
+export interface AlphaDeskNewsCenterProps {
+  onSendLogic: (payload: LogicHandoffInput) => void;
+  initialQuery?: string;
+  query?: string;
+  onQueryChange?: (next: string) => void;
+  selectedGroup?: string;
+  onSelectedGroupChange?: (next: string) => void;
+  refreshSignal?: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
+  onFeedSummary?: (summary: FlashFeedSummary) => void;
 }
 
 export function AlphaDeskNewsCenter({
   onSendLogic,
   initialQuery = '',
-}: {
-  onSendLogic: (payload: LogicHandoffInput) => void;
-  initialQuery?: string;
-}) {
+  query: controlledQuery,
+  onQueryChange,
+  selectedGroup: controlledGroup,
+  onSelectedGroupChange,
+  refreshSignal = 0,
+  onRefreshingChange,
+  onFeedSummary,
+}: AlphaDeskNewsCenterProps) {
   const [feed, setFeed] = useState<NewsCenterFeed | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [category, setCategory] = useState('全部');
-  const [onlyImportant, setOnlyImportant] = useState(false);
-  const [query, setQuery] = useState(initialQuery);
-  const [visibleLimit, setVisibleLimit] = useState(120);
+  const [uncontrolledGroup, setUncontrolledGroup] = useState('全部');
+  const [uncontrolledQuery, setUncontrolledQuery] = useState(initialQuery);
+  const [rightCardTab, setRightCardTab] = useState<'hot' | 'digest'>('hot');
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [readerEvent, setReaderEvent] = useState<NewsCenterEvent | null>(null);
   const [copied, setCopied] = useState(false);
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const [translations, setTranslations] = useState<Record<string, TranslationResult>>({});
   const abortRef = useRef<AbortController | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const lastRefreshSignalRef = useRef(refreshSignal);
 
-  const loadFeed = useCallback(async (forceRefresh = false, silent = false) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    if (forceRefresh) {
-      setRefreshing(true);
-    } else if (!silent) {
-      setLoading(true);
-    }
-    try {
-      const resp = await fetch(
-        `/api/research/discovery/news-center?refresh=${forceRefresh ? 'true' : 'false'}`,
-        {
-          credentials: 'same-origin',
-          signal: controller.signal,
-        },
-      );
-      if (!resp.ok) {
-        let msg = `HTTP ${resp.status}`;
-        try {
-          const errJson = await resp.json();
-          if (errJson?.detail?.message) msg = String(errJson.detail.message);
-          else if (typeof errJson?.detail === 'string') msg = errJson.detail;
-        } catch {
-          // keep HTTP status message
+  const selectedGroup = controlledGroup !== undefined ? controlledGroup : uncontrolledGroup;
+  const setSelectedGroup = useCallback(
+    (next: string) => {
+      if (controlledGroup === undefined) setUncontrolledGroup(next);
+      onSelectedGroupChange?.(next);
+      setVisibleLimit(60);
+    },
+    [controlledGroup, onSelectedGroupChange],
+  );
+
+  const query = controlledQuery !== undefined ? controlledQuery : uncontrolledQuery;
+  const setQuery = useCallback(
+    (next: string) => {
+      if (controlledQuery === undefined) setUncontrolledQuery(next);
+      onQueryChange?.(next);
+      setVisibleLimit(60);
+    },
+    [controlledQuery, onQueryChange],
+  );
+
+  useEffect(() => {
+    onRefreshingChange?.(refreshing);
+  }, [refreshing, onRefreshingChange]);
+
+  const loadFeed = useCallback(
+    async (forceRefresh = false, silent = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      if (forceRefresh) {
+        setRefreshing(true);
+      } else if (!silent) {
+        setLoading(true);
+      }
+      try {
+        const resp = await fetch(
+          `/api/research/discovery/news-center?refresh=${forceRefresh ? 'true' : 'false'}`,
+          {
+            credentials: 'same-origin',
+            signal: controller.signal,
+          },
+        );
+        if (!resp.ok) {
+          let msg = `HTTP ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson?.detail?.message) msg = String(errJson.detail.message);
+            else if (typeof errJson?.detail === 'string') msg = errJson.detail;
+          } catch {
+            // keep HTTP status message
+          }
+          throw new Error(msg);
         }
-        throw new Error(msg);
+        const data = (await resp.json()) as NewsCenterFeed;
+        if (controller.signal.aborted) return;
+        setFeed(data);
+        setError('');
+        const bucketCounts: Record<string, number> = {};
+        let importantCount = 0;
+        let portfolioCount = 0;
+        for (const ev of data.events || []) {
+          if (ev.important) importantCount += 1;
+          if (isPortfolioHit(ev)) portfolioCount += 1;
+          for (const b of mapNewsEventToBuckets(ev)) {
+            bucketCounts[b] = (bucketCounts[b] || 0) + 1;
+          }
+        }
+        onFeedSummary?.({
+          total: (data.events || []).length,
+          importantCount,
+          portfolioCount,
+          bucketCounts,
+          holdings: data.holdings_stats || [],
+          watchlist: data.watchlist_stats || [],
+          asOf: data.asOf || '',
+        });
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setError((err as Error)?.message || '实时资讯加载失败，请稍后重试');
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      const data = (await resp.json()) as NewsCenterFeed;
-      if (controller.signal.aborted) return;
-      setFeed(data);
-      setError('');
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
-      setError((err as Error)?.message || '资讯中心加载失败，请稍后重试');
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, []);
+    },
+    [onFeedSummary],
+  );
 
   useEffect(() => {
     void loadFeed(false, false);
@@ -422,15 +787,17 @@ export function AlphaDeskNewsCenter({
     return () => {
       window.clearInterval(timer);
       abortRef.current?.abort();
+      translateAbortRef.current?.abort();
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, [loadFeed]);
 
-  const catCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const row of feed?.cats || []) map[row.cat] = row.n;
-    return map;
-  }, [feed]);
+  useEffect(() => {
+    if (refreshSignal !== lastRefreshSignalRef.current) {
+      lastRefreshSignalRef.current = refreshSignal;
+      void loadFeed(true, true);
+    }
+  }, [refreshSignal, loadFeed]);
 
   const eventsById = useMemo(() => {
     const map = new Map<string, NewsCenterEvent>();
@@ -439,22 +806,46 @@ export function AlphaDeskNewsCenter({
     return map;
   }, [feed]);
 
+  const { bucketCounts, importantCount, portfolioCount } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    let imp = 0;
+    let port = 0;
+    for (const ev of feed?.events || []) {
+      if (ev.important) imp += 1;
+      if (isPortfolioHit(ev)) port += 1;
+      for (const b of mapNewsEventToBuckets(ev)) {
+        counts[b] = (counts[b] || 0) + 1;
+      }
+    }
+    return { bucketCounts: counts, importantCount: imp, portfolioCount: port };
+  }, [feed]);
+
   const filteredEvents = useMemo(() => {
     const kw = query.trim().toLowerCase();
     return (feed?.events || []).filter((ev) => {
-      if (category === '重点') {
+      if (selectedGroup === '__priority__') {
         if (!ev.important) return false;
-      } else if (category !== '全部' && !ev.cats.includes(category)) {
-        return false;
+      } else if (selectedGroup === '__portfolio__') {
+        if (!isPortfolioHit(ev)) return false;
+      } else if (selectedGroup !== '全部') {
+        const buckets = mapNewsEventToBuckets(ev);
+        if (!buckets.includes(selectedGroup as InstituteBucket) && !ev.cats.includes(selectedGroup)) {
+          return false;
+        }
       }
-      if (onlyImportant && !ev.important) return false;
       if (kw) {
-        const hay = `${ev.title} ${ev.titleEn || ''} ${ev.text} ${ev.sources.join(' ')}`.toLowerCase();
+        const assetHay = [
+          ...(ev.matched_holdings || []).map((h) => `${h.name} ${h.symbol}`),
+          ...(ev.matched_watchlist || []).map((w) => `${w.name} ${w.symbol}`),
+          ...(ev.matched_assets || []),
+          ...(ev.matched_logic_themes || []).map((t) => t.name),
+        ].join(' ');
+        const hay = `${ev.title} ${ev.titleEn || ''} ${ev.text} ${ev.sources.join(' ')} ${assetHay}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [feed, category, onlyImportant, query]);
+  }, [feed, selectedGroup, query]);
 
   const groupedByDay = useMemo(() => {
     const groups: Array<[string, NewsCenterEvent[]]> = [];
@@ -470,16 +861,57 @@ export function AlphaDeskNewsCenter({
     return groups;
   }, [filteredEvents, visibleLimit]);
 
-  const handleResetFilters = () => {
-    setCategory('全部');
-    setOnlyImportant(false);
-    setQuery('');
-    setVisibleLimit(120);
-  };
+  const readerIdx = useMemo(() => {
+    if (!readerEvent) return -1;
+    return filteredEvents.findIndex((e) => e.id === readerEvent.id);
+  }, [filteredEvents, readerEvent]);
 
-  const handleSelectCategory = (nextCat: string) => {
-    setCategory(nextCat);
-    setVisibleLimit(120);
+  const prevReaderEvent = readerIdx > 0 ? filteredEvents[readerIdx - 1] : null;
+  const nextReaderEvent =
+    readerIdx >= 0 && readerIdx + 1 < filteredEvents.length
+      ? filteredEvents[readerIdx + 1]
+      : null;
+
+  // Keyboard ArrowUp / ArrowDown prev/next navigation + Escape close in Reader Drawer
+  useEffect(() => {
+    if (!readerEvent) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setReaderEvent(null);
+        setCopied(false);
+        return;
+      }
+      if (inEditable) return;
+      if (event.key === 'ArrowUp' && prevReaderEvent) {
+        event.preventDefault();
+        setReaderEvent(prevReaderEvent);
+        setCopied(false);
+      } else if (event.key === 'ArrowDown' && nextReaderEvent) {
+        event.preventDefault();
+        if (readerIdx + 1 >= visibleLimit) {
+          setVisibleLimit((n) => n + 60);
+        }
+        setReaderEvent(nextReaderEvent);
+        setCopied(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [readerEvent, prevReaderEvent, nextReaderEvent, readerIdx, visibleLimit]);
+
+  const handleResetFilters = () => {
+    setSelectedGroup('全部');
+    setQuery('');
+    setVisibleLimit(60);
   };
 
   const handleOpenDigestItem = (item: NewsCenterDigestItem) => {
@@ -513,8 +945,19 @@ export function AlphaDeskNewsCenter({
 
   const handleCopyReader = () => {
     if (!readerEvent || typeof navigator === 'undefined' || !navigator.clipboard) return;
-    const parts = [readerEvent.title];
-    if (readerEvent.text && readerEvent.text !== readerEvent.title) parts.push(readerEvent.text);
+    const translated = translations[readerEvent.id];
+    const titleOut =
+      translated?.status === 'ok' && translated.translated_title
+        ? translated.translated_title
+        : readerEvent.title;
+    const bodyOut =
+      translated?.status === 'ok' && translated.translated_text
+        ? translated.translated_text
+        : readerEvent.text && readerEvent.text !== readerEvent.title
+          ? readerEvent.text
+          : '';
+    const parts = [titleOut];
+    if (bodyOut) parts.push(bodyOut);
     const meta = [readerEvent.sources.join(' · '), formatDateTime(readerEvent.ts)]
       .filter(Boolean)
       .join(' · ');
@@ -528,20 +971,92 @@ export function AlphaDeskNewsCenter({
     });
   };
 
+  const handleTranslateReader = async (ev: NewsCenterEvent) => {
+    if (translatingId === ev.id) return;
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    setTranslatingId(ev.id);
+    try {
+      const resp = await fetch('/api/research/discovery/news-center/translate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify({
+          title: (ev.titleEn || ev.title || '').slice(0, 500),
+          text: (ev.text || '').slice(0, 6000),
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as TranslationResult;
+      if (controller.signal.aborted) return;
+      setTranslations((prev) => ({ ...prev, [ev.id]: data }));
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setTranslations((prev) => ({
+        ...prev,
+        [ev.id]: {
+          translated_title: '',
+          translated_text: '',
+          status: 'unavailable',
+        },
+      }));
+    } finally {
+      if (!controller.signal.aborted) setTranslatingId(null);
+    }
+  };
+
   if (loading && !feed) {
     return (
-      <div className="rwb-nc" data-news-center="true">
-        <StateView variant="loading" layout="feed" title="正在聚合 25 路 DataHub 外部媒体源…" />
+      <div className="rwb-nc-shell" data-news-center="true" data-nc-layout="institute-rail">
+        <nav className="rwb-nc-rail" aria-label="实时资讯分类" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+            <span key={idx} className="rwb-skel rwb-skel-tab is-wide" />
+          ))}
+        </nav>
+        <section className="rwb-news-main" aria-label="实时资讯流">
+          <div className="rwb-news-skeleton-list" role="status" aria-label="正在加载实时资讯">
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div key={idx} className="rwb-news-skeleton-card" aria-hidden="true">
+                <div className="rwb-news-skeleton-meta">
+                  <span className="rwb-skel rwb-skel-clock" />
+                  <span className="rwb-skel rwb-skel-badge" />
+                  <span className="rwb-skel rwb-skel-badge is-short" />
+                </div>
+                <div className={`rwb-skel rwb-skel-title is-w${(idx % 3) + 1}`} />
+                <div className="rwb-skel rwb-skel-line" />
+              </div>
+            ))}
+          </div>
+        </section>
+        <aside className="rwb-news-sidebar" aria-label="重点排行与持仓自选">
+          <section className="rwb-news-side-card">
+            <h2 className="rwb-news-side-title">重点高热 Top 8</h2>
+            <div className="rwb-news-skeleton-side" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5].map((idx) => (
+                <div key={idx} className="rwb-news-skeleton-rank">
+                  <span className="rwb-skel rwb-skel-num" />
+                  <span className={`rwb-skel rwb-skel-rank-bar is-w${(idx % 3) + 1}`} />
+                </div>
+              ))}
+            </div>
+          </section>
+        </aside>
       </div>
     );
   }
 
   if (error && !feed) {
     return (
-      <div className="rwb-nc" data-news-center="true">
+      <div className="rwb-nc" data-news-center="true" data-nc-layout="institute-rail">
         <StateView
           variant="error"
-          title="资讯中心暂不可用"
+          title="实时资讯暂不可用"
           action={
             <Button variant="primary" onClick={() => void loadFeed(true, false)}>
               重试
@@ -556,249 +1071,136 @@ export function AlphaDeskNewsCenter({
 
   if (!feed) return null;
 
-  const okSources = feed.sources.filter((s) => s.ok === true).length;
-  const impCount = feed.events.filter((e) => e.important).length;
-  const maxTrend = Math.max(...feed.trend.map((t) => t.n), 1);
   const todayStr = dayKey(Date.now());
+  const allSourcesFailed =
+    feed.sources.length > 0 && feed.sources.every((s) => s.ok === false);
+  const holdingsStats = feed.holdings_stats || [];
+  const watchlistStats = feed.watchlist_stats || [];
+  const hasPortfolioStats = holdingsStats.length > 0 || watchlistStats.length > 0;
+  const digestFlat: Array<NewsCenterDigestItem & { catName: string }> = [];
+  for (const [catName, items] of Object.entries(feed.digest || {})) {
+    for (const item of items) {
+      if (digestFlat.length < 10) digestFlat.push({ ...item, catName });
+    }
+  }
+
   const readerUrl = readerEvent ? sanitizeHref(readerEvent.url) : undefined;
-  const readerIdx = readerEvent
-    ? filteredEvents.findIndex((e) => e.id === readerEvent.id)
-    : -1;
-  const prevReaderEvent = readerIdx > 0 ? filteredEvents[readerIdx - 1] : null;
-  const nextReaderEvent =
-    readerIdx >= 0 && readerIdx + 1 < filteredEvents.length
-      ? filteredEvents[readerIdx + 1]
-      : null;
+  const readerTranslation = readerEvent ? translations[readerEvent.id] : undefined;
+  const readerIsEnglish = readerEvent ? isOverseasEnglishEvent(readerEvent) : false;
 
   return (
-    <div className="rwb-nc" data-news-center="true">
+    <div className="rwb-nc" data-news-center="true" data-nc-layout="institute-rail">
       {error ? (
         <StatusBanner tone="warning">
           后台刷新失败（{error}），当前展示最近一次有效聚合快照。
         </StatusBanner>
+      ) : allSourcesFailed ? (
+        <StatusBanner tone="warning">
+          上游实时源本轮均未返回新数据，当前展示缓存快照；可点击右上角刷新重试。
+        </StatusBanner>
       ) : null}
 
-      {/* Top KPI & Controls Strip */}
-      <header className="rwb-nc-header">
-        <div className="rwb-nc-kpis">
-          <div className="rwb-nc-kpi">
-            <span className="rwb-nc-kpi-label">今日事件</span>
-            <span className="rwb-nc-kpi-value">{feed.today}</span>
-          </div>
-          <div className="rwb-nc-kpi">
-            <span className="rwb-nc-kpi-label">今日重点</span>
-            <span className="rwb-nc-kpi-value is-important">{feed.todayImportant}</span>
-          </div>
-          <div className="rwb-nc-kpi">
-            <span className="rwb-nc-kpi-label">48H 事件 / 原始条目</span>
-            <span className="rwb-nc-kpi-value">
-              {feed.total}
-              <span className="rwb-nc-kpi-sub">/ {feed.raw}</span>
-            </span>
-          </div>
-          <div className="rwb-nc-kpi">
-            <span className="rwb-nc-kpi-label">信源在线</span>
-            <span className="rwb-nc-kpi-value">
-              {okSources}
-              <span className="rwb-nc-kpi-sub">/ {feed.sources.length}</span>
-            </span>
-          </div>
-        </div>
+      <span className="sr-only" data-discovery-freshness="">
+        更新 {formatHM(Date.parse(feed.asOf))}
+      </span>
 
-        <div className="rwb-nc-controls">
-          <div className="rwb-nc-search">
-            <input
-              id="news-center-query"
-              type="search"
-              className="rwb-nc-search-input"
-              aria-label="搜索资讯标题或正文"
-              placeholder="搜索标题 / 正文 / 信源"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.currentTarget.value);
-                setVisibleLimit(120);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && query) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setQuery('');
-                }
-              }}
-            />
-            {query ? (
-              <button
-                type="button"
-                className="rwb-nc-search-clear"
-                aria-label="清空搜索"
-                onClick={() => setQuery('')}
-              >
-                <ShellIcon name="close" />
-              </button>
-            ) : null}
-          </div>
-
-          <div className={`rwb-nc-only-imp${onlyImportant ? ' is-active' : ''}`}>
-            <span>只看重点</span>
-            <ToggleSwitch
-              label=""
-              aria-label="只看重点"
-              checked={onlyImportant}
-              onChange={(e) => setOnlyImportant(e.currentTarget.checked)}
-            />
-          </div>
-
-          <span className="rwb-nc-clock" data-discovery-freshness="">
-            更新 {formatHM(Date.parse(feed.asOf))} · 60s 刷新
-          </span>
-
-          <RefreshButton
-            iconOnly
-            size="md"
-            loading={refreshing}
-            aria-label={refreshing ? '正在刷新实时资讯' : '刷新实时资讯'}
-            onClick={() => void loadFeed(true, true)}
-          />
-        </div>
-      </header>
-
-      {/* Top 10 Hot Events Grid */}
-      {feed.hot.length > 0 ? (
-        <section className="rwb-nc-section" aria-label="当前热点榜">
-          <div className="rwb-nc-section-head">
-            <h2 className="rwb-nc-section-title">
-              当前热点 · 按独立信源数计热度（48H，24H 半衰）
-            </h2>
-            <span className="rwb-nc-section-meta">Top {Math.min(10, feed.hot.length)}</span>
-          </div>
-          <div className="rwb-nc-hot-grid">
-            {feed.hot.slice(0, 10).map((ev, idx) => (
-              <article key={ev.id} className="rwb-nc-hot-card" data-nc-hot-rank={idx + 1}>
-                <div className="rwb-nc-hot-meta">
-                  <span className={`rwb-nc-rank${idx < 3 ? ' is-top3' : ''}`}>{idx + 1}</span>
-                  <span className="rwb-nc-heat">热度 {ev.heat.toFixed(1)}</span>
-                  <EventBadges event={ev} />
-                </div>
-
-                <button
-                  type="button"
-                  className={`rwb-nc-hot-title${ev.important ? ' is-important' : ''}`}
-                  data-tooltip={ev.title}
-                  onClick={() => setReaderEvent(ev)}
-                >
-                  {ev.title}
-                </button>
-
-                <p
-                  className="rwb-nc-hot-sources"
-                  data-tooltip={`${ev.cat} · ${ev.sources.join(' · ')}`}
-                >
-                  {ev.cat} · {ev.sources.join(' · ')}
-                </p>
-
-                <div className="rwb-nc-hot-actions">
-                  <NewsActionTriplet
-                    event={ev}
-                    onOpenReader={setReaderEvent}
-                    onSendLogic={onSendLogic}
-                  />
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* 3-Column Body */}
-      <div className="rwb-nc-body">
-        {/* Left: Category Navigation */}
-        <nav className="rwb-nc-catnav" aria-label="资讯分类">
+      {/* Lightweight Narrow 13-Category Institute Rail + Wide Main Feed + Sleek Right Sidebar */}
+      <div className="rwb-nc-shell">
+        <nav className="rwb-nc-rail" aria-label="实时资讯分类" data-nc-institute-rail="true">
           <button
             type="button"
-            aria-pressed={category === '全部'}
-            className={`rwb-nc-cat-item${category === '全部' ? ' is-active' : ''}`}
-            onClick={() => handleSelectCategory('全部')}
+            aria-pressed={selectedGroup === '全部'}
+            data-discovery-action="view"
+            data-id="news"
+            className={`rwb-nc-rail-item${selectedGroup === '全部' ? ' is-active' : ''}`}
+            onClick={() => setSelectedGroup('全部')}
           >
             <span>全部</span>
-            <span className="rwb-nc-cat-cnt">{feed.events.length}</span>
+            <span className="rwb-nc-rail-cnt">{feed.events.length}</span>
           </button>
           <button
             type="button"
-            aria-pressed={category === '重点'}
-            className={`rwb-nc-cat-item${category === '重点' ? ' is-active' : ' is-important'}`}
-            onClick={() => handleSelectCategory('重点')}
+            aria-pressed={selectedGroup === '__portfolio__'}
+            data-nc-cat="portfolio"
+            className={`rwb-nc-rail-item${selectedGroup === '__portfolio__' ? ' is-active' : ''}`}
+            onClick={() => setSelectedGroup('__portfolio__')}
+          >
+            <span>持仓与自选</span>
+            <span className="rwb-nc-rail-cnt">{portfolioCount}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={selectedGroup === '__priority__'}
+            data-nc-cat="priority"
+            className={`rwb-nc-rail-item${selectedGroup === '__priority__' ? ' is-active' : ''}`}
+            onClick={() => setSelectedGroup('__priority__')}
           >
             <span>重点</span>
-            <span className="rwb-nc-cat-cnt">{impCount}</span>
+            <span className="rwb-nc-rail-cnt is-important">{importantCount}</span>
           </button>
 
-          {CATEGORY_GROUPS.map(([groupName, cats]) => (
-            <React.Fragment key={groupName}>
-              <div className="rwb-nc-cat-group">{groupName}</div>
-              {cats.map((c) => (
+          {INSTITUTE_BUCKET_GROUPS.map((group) => (
+            <React.Fragment key={group.label}>
+              <div className="rwb-nc-rail-group">{group.label}</div>
+              {group.items.map((bucket) => (
                 <button
-                  key={c}
+                  key={bucket}
                   type="button"
-                  aria-pressed={category === c}
-                  className={`rwb-nc-cat-item${category === c ? ' is-active' : ''}`}
-                  onClick={() => handleSelectCategory(c)}
+                  aria-pressed={selectedGroup === bucket}
+                  data-sector={bucket}
+                  className={`rwb-nc-rail-item${selectedGroup === bucket ? ' is-active' : ''}`}
+                  onClick={() => setSelectedGroup(bucket)}
                 >
-                  <span>{c}</span>
-                  <span className="rwb-nc-cat-cnt">{catCounts[c] || 0}</span>
+                  <span>{bucket}</span>
+                  <span className="rwb-nc-rail-cnt">{bucketCounts[bucket] || 0}</span>
                 </button>
               ))}
             </React.Fragment>
           ))}
         </nav>
 
-        {/* Center: Multi-Source Clustered Timeline */}
-        <section className="rwb-nc-stream" aria-label="资讯时间流">
-          <div className="rwb-nc-section-head">
-            <h2 className="rwb-nc-section-title">
-              {category === '全部' ? '全部资讯' : category} · 时间流
-            </h2>
-            <span className="rwb-nc-section-meta">
-              {filteredEvents.length} 个事件（多源同一事件已合并）
-            </span>
-          </div>
-
+        <section className="rwb-news-main" aria-label="实时资讯流">
           {groupedByDay.length > 0 ? (
-            <>
-              {groupedByDay.map(([day, list]) => (
-                <div key={day}>
-                  <div className="rwb-nc-day-divider">
-                    {day === todayStr ? '今天' : formatMD(Date.parse(`${day}T12:00:00+08:00`))} ·{' '}
-                    {day}
-                  </div>
+            <div className="rwb-news-feed">
+              {groupedByDay.map(([day, list], gIdx) => (
+                <React.Fragment key={day}>
+                  {gIdx > 0 || day !== todayStr ? (
+                    <div className="rwb-nc-day-divider">
+                      {day === todayStr ? '今天' : formatMD(Date.parse(`${day}T12:00:00+08:00`))} ·{' '}
+                      {day}
+                    </div>
+                  ) : null}
                   {list.map((ev) => (
-                    <TimelineItem
+                    <NewsFeedCard
                       key={ev.id}
                       event={ev}
-                      onSelectCategory={handleSelectCategory}
+                      selected={readerEvent?.id === ev.id}
+                      onSelectBucket={setSelectedGroup}
                       onOpenReader={setReaderEvent}
                       onSendLogic={onSendLogic}
                     />
                   ))}
-                </div>
+                </React.Fragment>
               ))}
 
               {filteredEvents.length > visibleLimit ? (
                 <button
                   type="button"
                   className="rwb-nc-load-more"
-                  onClick={() => setVisibleLimit((n) => n + 120)}
+                  onClick={() => setVisibleLimit((n) => n + 60)}
                 >
                   加载更多（剩 {filteredEvents.length - visibleLimit} 条）
                 </button>
               ) : null}
-            </>
+            </div>
           ) : (
             <StateView
               variant="empty"
-              title="当前筛选下暂无资讯"
+              title="暂无匹配的资讯"
               action={
                 <Button
                   variant="secondary"
+                  size="sm"
                   data-discovery-filter-reset=""
                   onClick={handleResetFilters}
                 >
@@ -806,144 +1208,213 @@ export function AlphaDeskNewsCenter({
                 </Button>
               }
             >
-              <p>可切换分类、关闭「只看重点」或清空搜索词。</p>
+              <p>尝试更换关键词，或切换分类查看全部实时资讯。</p>
             </StateView>
           )}
         </section>
 
-        {/* Right: Daily Digest, Hot Words, 6h Trend, Source Health */}
-        <aside className="rwb-nc-aside" aria-label="今日要闻与信源监控">
-          <section className="rwb-nc-side-block">
-            <div className="rwb-nc-side-head">
-              <h3 className="rwb-nc-side-title">今日要闻 · 规则编排</h3>
-              <span className="rwb-nc-section-meta">一件事一条</span>
+        {/* Sleek Right Buy-Side Sidebar (strictly 3 clean cards, natural spacing) */}
+        <aside className="rwb-news-sidebar" aria-label="重点排行与持仓自选动态">
+          {/* Card 1: 重点高热 Top 8 / 今日要闻 (2-tab toggle, crisp single-line numbered list) */}
+          <section className="rwb-news-side-card" data-nc-card="hot-digest">
+            <div className="rwb-news-side-head">
+              <div className="rwb-nc-side-tabs" role="tablist" aria-label="重点高热与今日要闻">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightCardTab === 'hot'}
+                  className={`rwb-nc-side-tab${rightCardTab === 'hot' ? ' is-active' : ''}`}
+                  onClick={() => setRightCardTab('hot')}
+                >
+                  重点高热 Top 8
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightCardTab === 'digest'}
+                  className={`rwb-nc-side-tab${rightCardTab === 'digest' ? ' is-active' : ''}`}
+                  onClick={() => setRightCardTab('digest')}
+                >
+                  今日要闻
+                </button>
+              </div>
             </div>
-            <div className="rwb-nc-digest-list">
-              {Object.keys(feed.digest).length > 0 ? (
-                Object.entries(feed.digest).map(([catName, items]) => (
-                  <div key={catName} className="rwb-nc-digest-group">
+
+            {rightCardTab === 'hot' ? (
+              feed.hot.length > 0 ? (
+                <ol className="rwb-news-rank-list">
+                  {feed.hot.slice(0, 8).map((ev, idx) => (
+                    <li key={ev.id} data-nc-hot-rank={idx + 1}>
+                      <button
+                        type="button"
+                        className="rwb-news-rank-btn"
+                        onClick={() => setReaderEvent(ev)}
+                      >
+                        <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
+                          {idx + 1}
+                        </span>
+                        <span
+                          className="rwb-news-rank-text rwb-nc-rank-single"
+                          data-tooltip={ev.titleEn || ev.title}
+                        >
+                          {ev.title}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="d-inline-note">暂无高热资讯。</p>
+              )
+            ) : digestFlat.length > 0 ? (
+              <ol className="rwb-news-rank-list">
+                {digestFlat.map((item, idx) => (
+                  <li key={item.id}>
                     <button
                       type="button"
-                      className="rwb-nc-digest-cat"
-                      onClick={() => handleSelectCategory(catName)}
+                      className="rwb-news-rank-btn"
+                      onClick={() => handleOpenDigestItem(item)}
                     >
-                      {catName}
-                    </button>
-                    {items.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="rwb-nc-digest-item"
-                        onClick={() => handleOpenDigestItem(item)}
+                      <span className={`rwb-news-rank-num${idx < 3 ? ' is-top3' : ''}`}>
+                        {idx + 1}
+                      </span>
+                      <span
+                        className="rwb-news-rank-text rwb-nc-rank-single"
+                        data-tooltip={`${item.catName} · ${item.title}`}
                       >
-                        <span className="rwb-nc-digest-time">{formatHM(item.ts)}</span>
                         {item.title}
-                      </button>
-                    ))}
-                  </div>
-                ))
-              ) : (
-                <p className="rwb-nc-rule-note">今日暂无重点要闻。</p>
-              )}
-            </div>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="d-inline-note">今日暂无重点要闻。</p>
+            )}
           </section>
 
-          {feed.words.length > 0 ? (
-            <section className="rwb-nc-side-block">
-              <div className="rwb-nc-side-head">
-                <h3 className="rwb-nc-side-title">24H 热词</h3>
-                <span className="rwb-nc-section-meta">按报道信源数加权</span>
+          {/* Card 2: 持仓与自选动态 (Holdings pinned first, click company to filter, click code for F9) */}
+          <section className="rwb-news-side-card" data-nc-card="portfolio">
+            <div className="rwb-news-side-head">
+              <h2 className="rwb-news-side-title">持仓与自选动态</h2>
+              <a className="d-text-button" href="#/assets">
+                管理自选
+              </a>
+            </div>
+            {hasPortfolioStats ? (
+              <div className="rwb-news-watch-list">
+                {holdingsStats.map((h) => {
+                  const active = query.trim().toLowerCase() === h.name.toLowerCase();
+                  return (
+                    <div
+                      key={`hold-${h.symbol}`}
+                      className={`rwb-news-watch-row has-hits${active ? ' is-active' : ''}`}
+                      data-nc-filter-asset={h.symbol}
+                      onClick={() => {
+                        setQuery(active ? '' : h.name);
+                        setSelectedGroup('全部');
+                      }}
+                    >
+                      <div className="rwb-news-watch-link">
+                        <span className="rwb-nc-role-holding">持仓</span>
+                        <strong>{h.name}</strong>
+                        <a
+                          href={buildDiscoveryAssetHref(h.symbol, 'stock', 'overview')}
+                          className="rwb-nc-watch-code"
+                          data-tooltip={`跳转 ${h.symbol} 资产 F9`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {shortAssetCode(h.symbol)}
+                        </a>
+                      </div>
+                      <button
+                        type="button"
+                        className="rwb-news-watch-hit has-hits"
+                        data-tooltip={`按 ${h.name} 筛选资讯`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQuery(active ? '' : h.name);
+                          setSelectedGroup('全部');
+                        }}
+                      >
+                        {h.hits} 条
+                      </button>
+                    </div>
+                  );
+                })}
+                {watchlistStats.slice(0, 8).map((w) => {
+                  const active = query.trim().toLowerCase() === w.name.toLowerCase();
+                  return (
+                    <div
+                      key={`wl-${w.symbol}`}
+                      className={`rwb-news-watch-row${w.hits > 0 ? ' has-hits' : ''}${active ? ' is-active' : ''}`}
+                      data-nc-filter-asset={w.symbol}
+                      onClick={() => {
+                        setQuery(active ? '' : w.name);
+                        setSelectedGroup('全部');
+                      }}
+                    >
+                      <div className="rwb-news-watch-link">
+                        <span className="rwb-nc-role-watch">自选</span>
+                        <strong>{w.name}</strong>
+                        <a
+                          href={buildDiscoveryAssetHref(w.symbol, 'stock', 'overview')}
+                          className="rwb-nc-watch-code"
+                          data-tooltip={`跳转 ${w.symbol} 资产 F9`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {shortAssetCode(w.symbol)}
+                        </a>
+                      </div>
+                      <button
+                        type="button"
+                        className={`rwb-news-watch-hit${w.hits > 0 ? ' has-hits' : ''}`}
+                        data-tooltip={`按 ${w.name} 筛选资讯`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQuery(active ? '' : w.name);
+                          setSelectedGroup('全部');
+                        }}
+                      >
+                        {w.hits > 0 ? `${w.hits} 条` : '筛资讯'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="rwb-nc-words">
-                {feed.words.map((item, idx) => (
-                  <button
-                    key={item.w}
-                    type="button"
-                    className={`rwb-nc-word-chip${idx < 5 ? ' is-top' : ''}`}
-                    onClick={() => {
-                      setQuery(item.w);
-                      setCategory('全部');
-                      setVisibleLimit(120);
-                    }}
-                  >
-                    <span>{item.w}</span>
-                    <span className="rwb-nc-word-cnt">{item.v}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
+            ) : (
+              <p className="d-inline-note">近 48H 暂未命中当前持仓或自选股，前往资产页添加后自动联动。</p>
+            )}
+          </section>
 
-          {feed.trend.length > 0 ? (
-            <section className="rwb-nc-side-block">
-              <div className="rwb-nc-side-head">
-                <h3 className="rwb-nc-side-title">分类热度</h3>
-                <span className="rwb-nc-section-meta">近 6H vs 前 6H</span>
+          {/* Card 3: 24H 热词 (compact clickable chips matching rwb-opinion-topic-cloud) */}
+          {feed.words.length > 0 ? (
+            <section className="rwb-news-side-card" data-nc-card="words">
+              <div className="rwb-news-side-head">
+                <h2 className="rwb-news-side-title">24H 热词</h2>
+                <span className="rwb-nc-section-meta">点击筛选</span>
               </div>
-              <div className="rwb-nc-trend-list">
-                {feed.trend.map((row) => {
-                  const delta = row.n - row.prev;
-                  const deltaTone = delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : '';
+              <div className="rwb-opinion-topic-cloud">
+                {feed.words.slice(0, 12).map((item) => {
+                  const active = query.trim().toLowerCase() === item.w.toLowerCase();
                   return (
                     <button
-                      key={row.cat}
+                      key={item.w}
                       type="button"
-                      className="rwb-nc-trend-row"
-                      onClick={() => handleSelectCategory(row.cat)}
+                      className={`rwb-opinion-topic-chip${active ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setQuery(active ? '' : item.w);
+                        setSelectedGroup('全部');
+                      }}
                     >
-                      <span className="rwb-nc-trend-name" data-tooltip={row.cat}>
-                        {row.cat}
-                      </span>
-                      <span className="rwb-nc-trend-bar-track" aria-hidden="true">
-                        <span
-                          className="rwb-nc-trend-bar-fill"
-                          style={{ width: `${Math.max(4, Math.round((row.n / maxTrend) * 100))}%` }}
-                        />
-                      </span>
-                      <span className="rwb-nc-trend-num">{row.n}</span>
-                      <span className={`rwb-nc-trend-delta${deltaTone}`}>
-                        {delta > 0 ? `▲${delta}` : delta < 0 ? `▼${Math.abs(delta)}` : '—'}
-                      </span>
+                      <span>{item.w}</span>
+                      <b>{item.v}</b>
                     </button>
                   );
                 })}
               </div>
             </section>
           ) : null}
-
-          <section className="rwb-nc-side-block">
-            <div className="rwb-nc-side-head">
-              <h3 className="rwb-nc-side-title">信源状态</h3>
-              <span className="rwb-nc-section-meta">
-                DataHub 已注册 {feed.sources.length} 路
-              </span>
-            </div>
-            <div className="rwb-nc-sources-list">
-              {feed.sources.map((src) => {
-                const statusClass =
-                  src.ok === true ? ' is-ok' : src.ok === false ? ' is-err' : '';
-                const statusLabel =
-                  src.ok === true ? `${src.count} 条` : src.error || '等待';
-                return (
-                  <div
-                    key={src.id}
-                    className="rwb-nc-source-row"
-                    data-tooltip={
-                      src.datahubSource
-                        ? `DataHub: ${src.datahubSource}/${src.datahubDataset || ''}`
-                        : src.name
-                    }
-                  >
-                    <span className="rwb-nc-source-name">{src.name}</span>
-                    <span className={`rwb-nc-source-status${statusClass}`}>{statusLabel}</span>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="rwb-nc-rule-note">
-              重点规则：信源标红（见闻加红、财联社 A 级、金十重要）或命中核心政策/数据词并叠加多源与榜单得分 ≥ 8。全部信源均已登记至 DataHub 外部媒体源。
-            </p>
-          </section>
         </aside>
       </div>
 
@@ -956,32 +1427,52 @@ export function AlphaDeskNewsCenter({
         }}
         drawer
         size="lg"
-        title={readerEvent?.title || '资讯全文'}
+        title={
+          readerTranslation?.status === 'ok' && readerTranslation.translated_title
+            ? readerTranslation.translated_title
+            : readerEvent?.title || '资讯全文'
+        }
         footer={
           readerEvent ? (
             <div className="rwb-nc-reader-actions">
-              <div>
-                {prevReaderEvent ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setReaderEvent(prevReaderEvent)}
-                  >
-                    <ShellIcon name="chevronLeft" />
-                    上一条
-                  </Button>
-                ) : null}
-                {nextReaderEvent ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setReaderEvent(nextReaderEvent)}
-                  >
-                    下一条
-                    <ShellIcon name="chevronRight" />
-                  </Button>
+              <div className="rwb-nc-reader-pager">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!prevReaderEvent}
+                  data-tooltip="上一条 (↑)"
+                  onClick={() => {
+                    if (prevReaderEvent) {
+                      setReaderEvent(prevReaderEvent);
+                      setCopied(false);
+                    }
+                  }}
+                >
+                  <ShellIcon name="chevronLeft" />
+                  上一条
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!nextReaderEvent}
+                  data-tooltip="下一条 (↓)"
+                  onClick={() => {
+                    if (nextReaderEvent) {
+                      setReaderEvent(nextReaderEvent);
+                      setCopied(false);
+                    }
+                  }}
+                >
+                  下一条
+                  <ShellIcon name="chevronRight" />
+                </Button>
+                {readerIdx >= 0 ? (
+                  <span className="rwb-nc-reader-counter">
+                    {readerIdx + 1} / {filteredEvents.length}
+                  </span>
                 ) : null}
               </div>
+
               <div className="rwb-nc-reader-actions-right">
                 <Button variant="ghost" size="sm" onClick={handleCopyReader}>
                   <ShellIcon name={copied ? 'check' : 'copy'} />
@@ -990,42 +1481,55 @@ export function AlphaDeskNewsCenter({
                 {readerUrl ? (
                   <a
                     href={readerUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    {...safeExternalProps(readerUrl)}
                     className="rwb-nc-action-btn"
                   >
-                    <span>原文链接</span>
+                    <span>原文</span>
                     <ShellIcon name="externalLink" />
                   </a>
+                ) : null}
+                <a
+                  href={buildRelatedResearchHref(readerEvent)}
+                  className="rwb-nc-action-btn"
+                  onClick={() => setReaderEvent(null)}
+                >
+                  <span>查研报</span>
+                </a>
+                {readerIsEnglish ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    pending={translatingId === readerEvent.id}
+                    data-nc-action="translate"
+                    onClick={() => void handleTranslateReader(readerEvent)}
+                  >
+                    <ShellIcon name="globe" />
+                    {translatingId === readerEvent.id
+                      ? '翻译中'
+                      : readerTranslation?.status === 'ok'
+                        ? '已译中文'
+                        : '翻译正文'}
+                  </Button>
                 ) : null}
                 <Button
                   variant="secondary"
                   size="sm"
+                  data-logic-intake-handoff={readerEvent.id}
+                  aria-label="送入逻辑拆解（Logic OS）"
+                  data-tooltip="送入逻辑拆解（Logic OS）"
                   onClick={() => {
                     const target = readerEvent;
                     setReaderEvent(null);
-                    onSendLogic({
-                      title: target.title,
-                      text:
-                        [
-                          target.text && target.text !== target.title ? target.text : '',
-                          target.sources.length ? `多源出处：${target.sources.join(' · ')}` : '',
-                          target.url ? `原文：${target.url}` : '',
-                        ]
-                          .filter(Boolean)
-                          .join('\n\n') || target.title,
-                      source_label: target.sources.join(' · ') || target.src || '实时资讯',
-                      evidence_tier: 'L2',
-                      doc_date: dayKey(target.ts),
-                    });
+                    onSendLogic(buildLogicPayload(target));
                   }}
                 >
                   <ShellIcon name="layers" />
-                  送入逻辑拆解
+                  入逻辑库
                 </Button>
                 <Button
                   variant="primary"
                   size="sm"
+                  data-discovery-action="harness-analyze"
                   onClick={() => {
                     const target = readerEvent;
                     setReaderEvent(null);
@@ -1043,7 +1547,7 @@ export function AlphaDeskNewsCenter({
         {readerEvent ? (
           <div className="rwb-nc-reader">
             <div className="rwb-nc-reader-meta">
-              <EventBadges event={readerEvent} />
+              {readerEvent.important ? <span className="rwb-news-priority-tag">重点</span> : null}
               <span>{formatDateTime(readerEvent.ts)}</span>
               <span>{readerEvent.sources.join(' · ') || readerEvent.src}</span>
               {readerEvent.notes.length > 0 ? (
@@ -1051,15 +1555,37 @@ export function AlphaDeskNewsCenter({
               ) : null}
             </div>
 
+            <EventEntityChips event={readerEvent} />
+
             {readerEvent.titleEn ? (
-              <p className="rwb-nc-rule-note">{readerEvent.titleEn}</p>
+              <p className="rwb-nc-reader-en" data-nc-title-en="true">
+                英文原题：{readerEvent.titleEn}
+              </p>
             ) : null}
 
-            <p className="rwb-nc-reader-body">
-              {readerEvent.text && readerEvent.text !== readerEvent.title
-                ? readerEvent.text
-                : readerEvent.title}
-            </p>
+            {readerTranslation && readerTranslation.status !== 'ok' ? (
+              <StatusBanner tone="info">
+                {translationStatusMessage(readerTranslation.status)}
+              </StatusBanner>
+            ) : null}
+
+            {readerTranslation?.status === 'ok' && readerTranslation.translated_text ? (
+              <div className="rwb-nc-reader-translated" data-nc-translated-body="true">
+                <span className="rwb-nc-reader-label">中文译文</span>
+                <p className="rwb-nc-reader-body">{readerTranslation.translated_text}</p>
+              </div>
+            ) : null}
+
+            <div className="rwb-nc-reader-original">
+              {readerTranslation?.status === 'ok' && readerTranslation.translated_text ? (
+                <span className="rwb-nc-reader-label">原文对照</span>
+              ) : null}
+              <p className="rwb-nc-reader-body">
+                {readerEvent.text && readerEvent.text !== readerEvent.title
+                  ? readerEvent.text
+                  : readerEvent.title}
+              </p>
+            </div>
 
             {readerEvent.reports.length > 0 ? (
               <div className="rwb-nc-reader-reports">
@@ -1072,19 +1598,22 @@ export function AlphaDeskNewsCenter({
                     <a
                       key={`drawer-rep-${idx}`}
                       href={safe}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      {...safeExternalProps(safe)}
                       className="rwb-nc-more-report-link"
                     >
                       <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
                       <span className="rwb-nc-more-report-src">{rep.src}</span>
-                      <span className="rwb-nc-more-report-title">{rep.title}</span>
+                      <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
+                        {rep.title}
+                      </span>
                     </a>
                   ) : (
                     <div key={`drawer-rep-${idx}`} className="rwb-nc-more-report-link">
                       <span className="rwb-nc-more-report-time">{formatHM(rep.ts)}</span>
                       <span className="rwb-nc-more-report-src">{rep.src}</span>
-                      <span className="rwb-nc-more-report-title">{rep.title}</span>
+                      <span className="rwb-nc-more-report-title" data-tooltip={rep.title}>
+                        {rep.title}
+                      </span>
                     </div>
                   );
                 })}

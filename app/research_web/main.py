@@ -52,8 +52,14 @@ from .dossiers.routes import router as dossiers_router
 from .event_datahub_bridge import router as event_sources_router
 from .event_studies.routes import router as event_studies_router
 from .event_timeline.routes import router as events_router
+from .fingpt_harness.export_routes import router as fingpt_harness_export_router
+from .fingpt_harness.linkage_routes import router as fingpt_harness_linkage_router
+from .fingpt_harness.mcp_bridge import router as local_mcp_harness_router
+from .fingpt_harness.mcp_bridge import set_observed_local_origin
+from .fingpt_harness.routes import router as fingpt_harness_router
 from .frameworks.base import FrameworkError
 from .frameworks.routes import router as frameworks_router
+from .harness_registry.routes import router as harness_registry_router
 from .hot_routes import private_router as hot_private_router
 from .hot_routes import router as hot_router
 from .hot_service import HotWebError, HotWebService
@@ -601,6 +607,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(operations_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)
+    app.include_router(harness_registry_router)
+    app.include_router(fingpt_harness_router)
+    app.include_router(fingpt_harness_export_router)
+    app.include_router(fingpt_harness_linkage_router)
+    if not service_only:
+        app.include_router(local_mcp_harness_router)
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.
@@ -645,6 +657,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             log.warning("research_web_private_transport_denied")
             return JSONResponse({"error": {"code": "private_transport_denied"}}, status_code=400)
         own = private_origin if remote_host else f"{request.url.scheme}://{host}"
+        if (
+            not remote_host
+            and request.url.hostname in {"127.0.0.1", "localhost"}
+            and request.url.port
+        ):
+            set_observed_local_origin(f"http://127.0.0.1:{request.url.port}")
         # A user-activated top-level GET may load only the static app shell.
         # Fetch Metadata is browser-controlled; API/resource/iframe requests and
         # explicit foreign Origins never inherit this navigation exception.
@@ -775,10 +793,18 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             and request.client.host in {"127.0.0.1", "::1"}
             and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
             and request.url.scheme == "http"
-            and not any(k in request.headers for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"))
+            and not any(
+                k in request.headers
+                for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
+            )
             and (
-                request.url.path in {"/api/research/data/catalog", "/api/research/data/tools/query_external_dataset/execute"}
-                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path) is not None
+                request.url.path
+                in {
+                    "/api/research/data/catalog",
+                    "/api/research/data/tools/query_external_dataset/execute",
+                }
+                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path)
+                is not None
             )
         )
         request_token = dev_local_request.set(bool(direct_preview))
@@ -1408,7 +1434,10 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         service = svc(request)
         await service.ensure_owned()
         row = service.store.session(sid)
-        if row.get("execution_engine") != "alphadesk":
+        if (
+            row.get("execution_engine") not in {"alphadesk", "external_harness"}
+            and row.get("session_family") != "external_harness"
+        ):
             await service.client.rpc("session.rename", {"sessionId": sid, "title": body.title})
         row["title"] = body.title
         service.store.save()

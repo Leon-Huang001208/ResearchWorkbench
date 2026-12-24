@@ -318,7 +318,7 @@ Hot 安装变更沿既有 Mac Bootstrap 验收：公开安装器运行后，在 
 
 GitHub 是 Mac、Windows 和 Codex worktree 之间 Git-managed source code 的唯一真相源。不得使用云盘文件夹、Finder/Explorer 覆盖、U 盘、移动硬盘或同步工具复制源码；移动介质只可保存 data、database、model、cache 或 artifact。
 
-远端长期只保留 `master`。日常流程固定为：
+远端长期只保留 `master`。独立任务走[单工作树 PR](../AGENTS.md#单工作树-pr)。
 
 ```text
 master
@@ -328,16 +328,28 @@ master
   → routed CI
   → merge master
   → preserve evidence and reclaim task resources/cache within aggregate20GiB
-  → retire merged, unused task source worktrees through GitSafety
+  → retire merged, unused worktree via its owner
 ```
 
 短期分支使用 `feat/*`、`fix/*`、`refactor/*`、`codex/*`、`platform/windows/*` 或 `platform/macos/*`。Mac 是主要开发机，负责功能、架构、重构和 macOS 本地验证；Windows 默认运行 `git switch master` 与 `git pull --ff-only` 后验证最新集成版本，验证成功不创建分支。只有 Windows-only 缺陷才从最新 `master` 建立 `platform/windows/*`，并通过 PR 回到 `master`。需要 GitHub Windows CI 时，Windows 真机先 checkout 待验 ref、读取 `git rev-parse HEAD`，再从该机 dispatch workflow 并传入 `expected_sha`；Mac 不发送 Windows dispatch。禁止长期维护 `windows`、`macos`、`develop` 或设备专属代码线。
 
 一个并行任务对应一个明确 branch，原则上对应一个独立 worktree。合并后仅在确认提交已进入 `master`、worktree 没有未归并修改且没有进程占用时，才移除该 worktree 和失效短期分支。2026-10-07已启用master保护：PR、最新基线和Actions check（app15368）强制通过，管理员也受约束；平台条件门继续由任务回执校验。禁止强推/删除主线及未解决讨论由远端保护执行；各平台条件 CI 与真机证据仍是项目任务合同，不能宣称全部被远端无条件强制。
 
+## 本地交付快检
+
+[快检、分级复用与合并顺序](delivery-preflight.md)。先查失败和受影响用例，再正式验收。
+
+## 存量任务迁移
+
+按[单工作树 PR](../AGENTS.md#单工作树-pr)核对原登记、依赖和目录身份。未绑定的独立冻结成员在主仓执行，随后用 `--queue` 核对 `singleIds` 和 `pending`。
+
+```bash
+node scripts/git_safety.mjs delivery --project "$PWD" --backup-root /Volumes/WorkDisk/Data/RWB/git-safety --task-id "$TASK" --single --candidate "$FROZEN_SHA"
+```
+
 ## 多窗口批量集成
 
-同一 Mac mini 上的并行任务仍从最新主线分别 `--start`。分配一个集成窗口负责共享 README、索引、路由冲突及 18088 的构建和切换，沿用 UI 即时预览要求。已经发布的 PR 沿原任务交付。独立任务可以继续单独交付。
+仅明确共用一个 PR 的模块从最新主线分别 `--start`，指定集成窗口。以下冻结和计时只适用于显式 `--ready` 成员。独立窗口直接提 PR，无须排队。
 
 1. 每个窗口运行本模块验证，提交到自己的受管分支。向集成窗口交接任务 ID、路径、基线与完整 HEAD、变更范围、依赖顺序、共享文件需求、实际验证命令、耗时和证据位置。命令不含凭据。登记后冻结该提交，成员不再独立 prepare 或推送。未绑定的成员返修后重新验证并登记新 HEAD，重新计时。
 2. 集成窗口收到首份就绪通知即按 `dueAt`（Unix 毫秒）设置一次会话提醒，每条新通知复核队列。满 3 个就绪模块或最早的模块满 15 分钟立即组批，先到为准。命令只返回时间和状态，不启动后台服务。检查依赖及冲突，按依赖顺序选取成员，剩余成员沿用原计时。另起干净父任务，按完整 SHA 合入，保留各提交历史。
@@ -386,7 +398,7 @@ changed-set Router、独立评审及同候选 CI，再由受控操作员完成�
 `.agents/runtime/leon-engineering/` 的既有验证规划模块按原版本维护。更新交付固定版本须核验新来源、同步清单并复跑交付与资源回归。
 可用 `node scripts/project_delivery_runtime.mjs` 只读核验固定版本，详细来源见[固定运行时说明](../scripts/vendor/leon-engineering/README.md)。
 
-在已有 RWB checkout 中使用以下流程；`--project` 指向任务交付账本所属的主 checkout，不随意切换到其他仓库：
+以下为受管任务专用流程，`--project` 指向原账本所属主仓。
 
 Git安全单测的临时仓库命令显式传入 `gc.auto=0` 与 `maintenance.auto=false`，避免测试提交
 与分离的自动维护竞争原生锁；参数仅作用于该次夹具命令，不改变全局配置或生产拒绝锁的行为。
@@ -581,7 +593,7 @@ node scripts/git_safety.mjs backup-prune --project /absolute/RWB --apply
 
 #### 上线验收后的旧工作树退出
 
-普通源码交付在合并和评审完成后，已合并、可重建且无用途的本任务工作树可直接沿 `delivery --cleanup` 退出，不等部署、不制作完整恢复备份。原归属、合并、clean、ignored 数据和占用检查保持；成功回执以 `cleanupScope: source` 区分源码退出与业务资源。显式 `--status --defer-cleanup` 仍可推迟自动清理。
+独立任务由创建方按[单工作树 PR](../AGENTS.md#单工作树-pr)回收。受管任务合并评审通过、可重建且无用途后沿 `delivery --cleanup` 退出，不等部署、不制作完整恢复备份。原归属、合并、clean、ignored 数据和占用检查保持；成功回执以 `cleanupScope: source` 区分源码退出与业务资源。显式 `--status --defer-cleanup` 仍可推迟自动清理。
 
 以下 Native 上线验收入口仅用于实际由 resident 持有的源码，不是普通任务工作树退出的前置。macOS Native resident 在现有上线验收持久化、真实 Web 进程返回相同 revision、
 且没有未完成部署事务后，从已验证提交的生产 checkout 调用退役入口，目标仅为 resident 明确绑定的源代码 Git 仓库。每次最多完成一个
@@ -607,7 +619,7 @@ node scripts/git_safety.mjs worktree-retirement --project /absolute/control-chec
 
 项目规则固定`.agents/resource-closeout.json`的两个受管构建器合计20 GiB。Git入口在start/prepare/publish登记任务目录身份；publish修补只允许把已完整包含在候选中的干净feature tip更新到受管记录，保留CI计数和基线，不接受未提交或其他分支身份。资源登记/回执保存在Git common directory的`leon-engineering/resource-closeout/<task-id>/`，不放在将删除的worktree中。
 
-普通 `delivery --cleanup` 只退出本任务已合并且未被使用的源码工作树和分支，不触发完整备份、恢复重演、Docker/卷清理或日志逐文件归档。未知 ignored 数据、进程占用和未归并提交仍拒绝；先处理具体对象，再沿原任务继续。需要备份、业务迁移或资源归档时使用各自既有入口与当前授权，不把它们机械串在小修收尾前。普通错误保存短记录，可重建且已无用途的本任务临时产物正常清理。
+受管 `delivery --cleanup` 只退出本任务已合并且未被使用的源码工作树和分支，不触发完整备份、恢复重演、Docker/卷清理或日志逐文件归档。未知 ignored 数据、进程占用和未归并提交仍拒绝；先处理具体对象，再沿原任务继续。需要备份、业务迁移或资源归档时使用各自既有入口与当前授权，不把它们机械串在小修收尾前。普通错误保存短记录，可重建且已无用途的本任务临时产物正常清理。
 
 本机pytest优先用 `scripts/test_artifact_retention.py run`，同任务每次只运行一批：固定当前HEAD、批次和最多20个用例，执行前及期间核对512MiB根/64MiB输出/3GiB宿主空间，自身运行pytest并记录真实退出码。成功仍按同批JUnit、stdout/stderr及身份检查回收；普通失败或容量终止保留简短根外结果与必要日志，确认自己的执行结束、根身份匹配且无占用后默认清理可再生根，owner标记已回收且outcome为failed，命令仍返回非零。缺JUnit不伪造通过，不默认保留完整失败根或制作逐文件hash／恢复副本；确需复现时显式加 `--keep-failed REASON` 写明用途。错误修正后沿同一任务正常继续，无须为每次清理或继续另行确认；身份不明、在途或占用的根、业务原件及其他任务继续保护，历史失败和累计计数不改写。默认exact模式要求干净checkout与候选SHA一致，WIP显式用`--mode wip`且不签发最终验收；低级create/admit/retire供已审调用或中断恢复。临时Docker资源仍用`RWB_DELIVERY_TASK_ID`或`ResourceSession(delivery_task=...)`关联交付。缓存维护与`rwb-docker`共用操作锁，验证Buildx节点、context、容器/卷和本机内存门，仅对已停止构建器临时使用2GiB限额，完成后恢复原容器限额和停止状态。BuildKit自行保护in-use记录并LRU回收；总量仍超20GiB或恢复失败，回执为blocked。完整类别、示例与保留边界见[存储留存规则](research-web-storage-retention.md)。
 
@@ -622,7 +634,7 @@ node scripts/git_safety.mjs worktree-retirement --project /absolute/control-chec
 3. **再判断是否适合后台/远程。** 验收稳定且确定、但执行耗时的工作，使用后台/远程；例如只读仓库研究、CI 日志分析、审查或有界实现。后台/远程任务若编辑仓库且有并发或风险，必须在独立 worktree 或等效隔离的远端 workspace 中执行。
 4. **最后才使用本地快环。** 仅当变更单一、局部、可快速验证且无冲突时，才使用本地快环。
 
-多文件本身不是自动进入独立 worktree 的条件；只有存在冲突、风险、并行需求或需要干净比较时，才需要隔离 worktree。
+只读任务无需新树。已有合适的独立工作树直接复用，不为本地快环再建集成树。
 
 | 路由 | 适用条件 | 交付证据 | 不适用场景 |
 |---|---|---|---|
