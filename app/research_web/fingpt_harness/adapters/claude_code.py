@@ -50,6 +50,8 @@ class ClaudeCodeAdapter(HarnessAdapter):
         ]
         if ctx.model:
             argv.extend(["--model", ctx.model])
+        if ctx.reasoning_effort:
+            argv.extend(["--effort", ctx.reasoning_effort])
         if ctx.policy.claude_permission_mode:
             argv.extend(["--permission-mode", ctx.policy.claude_permission_mode])
         if ctx.mcp_config and ctx.mcp_config.config_path is not None:

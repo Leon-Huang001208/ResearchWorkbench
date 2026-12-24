@@ -26,6 +26,7 @@ class CreateHarnessSessionRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     harness_id: str = Field(..., min_length=1, max_length=120)
     model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] = "quick"
     as_of: date | None = None
 
@@ -35,6 +36,7 @@ class SwitchSessionHarnessRequest(BaseModel):
 
     harness_id: str = Field(..., min_length=1, max_length=120)
     model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] | None = None
 
 
@@ -44,6 +46,7 @@ class StartTurnRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=100000)
     harness_id: str | None = Field(default=None, max_length=120)
     model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] | None = None
     as_of: date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
@@ -99,6 +102,7 @@ def create_router(
             detail = orch.create_session(
                 harness_id=body.harness_id,
                 model=body.model,
+                reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
                 title=body.title,
                 as_of=body.as_of.isoformat() if body.as_of else None,
@@ -127,6 +131,7 @@ def create_router(
                 sid,
                 harness_id=body.harness_id,
                 model=body.model,
+                reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
             )
         except StoreError as exc:
@@ -141,6 +146,7 @@ def create_router(
                 prompt=body.prompt,
                 harness_id=body.harness_id,
                 model=body.model,
+                reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
                 as_of=body.as_of.isoformat() if body.as_of else None,
                 include_work_notes=body.include_work_notes,

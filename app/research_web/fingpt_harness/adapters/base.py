@@ -74,6 +74,7 @@ class AdapterContext:
     system_instructions: str
     workspace_dir: Path
     policy: ModePermissionPolicy
+    reasoning_effort: str = ""
     mcp_config: TurnMCPConfig | None = None
     resume_session_id: str | None = None
     command: str = ""
@@ -96,6 +97,8 @@ def build_child_env(ctx: AdapterContext) -> dict[str, str]:
     env["PYTHONUNBUFFERED"] = "1"
     env["RWB_FINGPT_MODE"] = ctx.mode
     env["RWB_FINGPT_WORKSPACE"] = str(ctx.workspace_dir)
+    if ctx.reasoning_effort:
+        env["RWB_FINGPT_REASONING_EFFORT"] = ctx.reasoning_effort
     if ctx.mcp_config is not None:
         env.update(ctx.mcp_config.env)
     env.update(ctx.extra_env)

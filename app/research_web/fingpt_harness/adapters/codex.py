@@ -52,6 +52,8 @@ class CodexAdapter(HarnessAdapter):
             ]
             if ctx.model:
                 argv.extend(["-m", ctx.model])
+            if ctx.reasoning_effort:
+                argv.extend(["-c", f'model_reasoning_effort="{ctx.reasoning_effort}"'])
             if ctx.mcp_config and ctx.mcp_config.codex_config_args:
                 argv.extend(ctx.mcp_config.codex_config_args)
             argv.extend([ctx.resume_session_id, "-"])
@@ -71,6 +73,8 @@ class CodexAdapter(HarnessAdapter):
         ]
         if ctx.model:
             argv.extend(["-m", ctx.model])
+        if ctx.reasoning_effort:
+            argv.extend(["-c", f'model_reasoning_effort="{ctx.reasoning_effort}"'])
         if ctx.mcp_config and ctx.mcp_config.codex_config_args:
             argv.extend(ctx.mcp_config.codex_config_args)
         argv.append("-")
