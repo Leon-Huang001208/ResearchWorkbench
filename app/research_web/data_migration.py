@@ -121,7 +121,10 @@ def migrate_data(source: Path, target: Path, *, dry_run: bool = False) -> dict[s
 
     existing = _existing_manifest(target) if target.exists() else None
     if existing is not None:
-        if existing.get("content_sha256") == source_summary["content_sha256"]:
+        if all(existing.get(key) == value for key, value in source_summary.items()):
+            if build_manifest(target) != source_records:
+                log.warning("research_data_migration_target_changed")
+                raise DataMigrationError("目标目录当前内容与迁移清单不一致")
             return {
                 "status": "already_migrated",
                 "source": str(source),

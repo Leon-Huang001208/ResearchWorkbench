@@ -1,5 +1,7 @@
 # Research Workbench Development Map
 
+治理见[管理中心](research-web-system-impact.md)、[情报转主张](../app/research_web/logic/discovery-claims.md)、[日程采集](research-web-datahub.md)与[中断恢复](research-web-storage-retention.md)；主线刷新由 `ci_scope.py` / `contract_reuse.mjs` 复用分片，见[交付预检](delivery-preflight.md)。
+
 ## FinGPT 新版问答
 
 页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。

@@ -1359,7 +1359,7 @@ function buildSettingsModel() {
   return {
     section,
     sections: settingsSections,
-    account: globalThis.__RWB_ACCOUNT__ || null,
+    account: globalThis.__RWB_ACCOUNT__ ? { ...globalThis.__RWB_ACCOUNT__, id: globalThis.__RWB_USER_ID__ } : null,
     busy,
     appearanceFields,
     appearanceSync: appearanceSyncState,

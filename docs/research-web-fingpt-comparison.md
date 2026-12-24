@@ -1,5 +1,7 @@
 # FinGPT 三组隔离比较（macOS）
 
+更新主线后的合同复用范围排除 FinGPT、模型和共享运行代码。历史分片不能代替三组比较、成本记录或实际模型验收。
+
 `tests/research_web/test_fingpt_terminal.py` 按完整路径登记为 L4，保留 Project Constraints 并选中 Research Web Checks。可选 Node 合批只提供本地 JavaScript 证据，Python 合同、实际模型、费用和三组隔离比较仍须分别取证。
 
 > **2026-12-16 授权项 1**：`.github/workflows/project-constraints.yml` 接入分层/文档/依赖门禁，`scripts/ci_pytest_weights.json` 回填 103 个缺权模块实测耗时；不改变 FinGPT 专项选路、模型质量门或三组真实比较结论。

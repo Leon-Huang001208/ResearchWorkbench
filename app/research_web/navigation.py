@@ -5,6 +5,7 @@ import copy
 from core.observability import get_logger
 
 from .claw_projects import ClawProjects
+from .project_tasks import ProjectTasks
 from .store import StoreError
 
 log = get_logger(__name__)
@@ -18,20 +19,36 @@ class Navigation:
         self.mode = mode
         self.store = research.store
 
-    def _live_ids(self):
+    def _live_ids(self, pinned):
         projects = {item["id"] for item in self.projects.list()["items"] if not item["archived"]}
-        sessions = {
-            row["id"]
-            for row in self.store.data["sessions"].values()
-            if row.get("mode") == self.mode
-            and row.get("deleted_at") is None
-            and row.get("project_id", "default") in projects
-        }
+        tasks = ProjectTasks(self.projects.research)
+        sessions = set()
+        for item in pinned:
+            if not isinstance(item, dict) or item.get("kind") != "session":
+                continue
+            sid = item.get("id")
+            if not isinstance(sid, str) or sid in sessions:
+                continue
+            row = self.store.data["sessions"].get(sid)
+            if (
+                not row
+                or row.get("mode") != self.mode
+                or row.get("project_id", "default") not in projects
+            ):
+                continue
+            try:
+                tasks.session(sid)
+            except StoreError as exc:
+                if exc.status >= 500:
+                    raise
+                log.debug("navigation_session_unavailable", code=exc.code)
+                continue
+            sessions.add(sid)
         return {"session": sessions, "project": projects}
 
     def get(self):
         state = self.store.data.get("session_navigation", {}).get(self.mode, {})
-        live = self._live_ids()
+        live = self._live_ids(state.get("pinned", []))
         return {
             "mode": self.mode,
             "revision": state.get("revision", 0),
@@ -44,14 +61,14 @@ class Navigation:
         }
 
     def update(self, *, revision, pinned, project_order):
-        current = self.get()
+        current = self.store.data.get("session_navigation", {}).get(self.mode, {})
         if type(revision) is not int or revision < 0:
             raise StoreError("导航版本无效", "invalid_navigation", 422)
-        if revision != current["revision"]:
+        if revision != current.get("revision", 0):
             raise StoreError("导航已变化，请刷新后重试", "navigation_changed", 409)
         if not isinstance(pinned, list) or not isinstance(project_order, list):
             raise StoreError("导航列表无效", "invalid_navigation", 422)
-        live = self._live_ids()
+        live = self._live_ids(pinned)
         seen = set()
         for item in pinned:
             if (

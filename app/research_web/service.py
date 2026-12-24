@@ -2891,11 +2891,23 @@ class ResearchService(ModelProfilesMixin):
         if cid in PACK_IDS and row.get("runtime_binding", {}).get("status") == "blocked":
             scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": row["runtime_binding"]["code"]})
-        record = row["versions"].get(str(row["version"]), row["draft"])
+        record = row["versions"].get(str(row["version"]))
         verified = self._model_tools_verified(sid)
         scope["model_tools"] = "verified" if verified else "unverified"
-        if (record["metadata"].get("required_tools") or record["bindings"]) and not verified:
-            scope.update(status="unverified", admitted=False)
+        if (
+            record is not None
+            and not verified
+            and (
+                record["metadata"].get("required_tools")
+                or record["bindings"]
+                or (
+                    row["kind"] == "workflow"
+                    and any(step.get("tools") for step in record.get("steps", []))
+                )
+            )
+        ):
+            if scope["status"] != "unavailable":
+                scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": "model_tool_capability_unverified"})
         if self.plugins.manages_capability(cid) and not self.plugins.capability_authorized(cid):
             scope.update(status="unavailable", admitted=False)
