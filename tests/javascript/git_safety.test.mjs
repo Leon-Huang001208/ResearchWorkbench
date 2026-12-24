@@ -2690,7 +2690,12 @@ case "$*" in
     echo call >> "$0.log"
     case "$*" in
       *' for-each-ref '*) if test -f "$0.badref"; then exit 0; fi ;;
-      *' cat-file --batch-check'*) if test -f "$0.missing"; then echo missing; exit 0; fi ;;
+      *' cat-file --batch-check'*) if test -f "$0.missing"; then
+        # Consume the batch before simulating a bad readback so the writer cannot hit EPIPE.
+        cat >/dev/null || exit 1
+        echo missing
+        exit 0
+      fi ;;
     esac ;;
 esac
 exec /usr/bin/git "$@"
