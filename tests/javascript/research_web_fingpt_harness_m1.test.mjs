@@ -1252,6 +1252,106 @@ test('Settings ExternalHarnessesSettings: toggling Hermes Agent OFF preserves al
   }
 });
 
+test('Workbench: opening and closing Settings over FinGPT keeps FinGPT DOM and .fg-top-tools mounted with zero remount or flow shift', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    t.skip('unbuilt checkout');
+    return;
+  }
+  const { createWorkbench } = await import(pathToFileURL(shellDistEntry).href);
+  const env = installMinimalDom();
+  try {
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = createWorkbench(container);
+    const route = parseRoute('#/fingpt?view=ask');
+    const catalog = sampleCatalog();
+    const state = {
+      route,
+      detail: null,
+      draft: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      terminalEngine: 'external_harness',
+      researchMode: 'agent',
+      sourceScope: ['datahub'],
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+    };
+    const terminal = terminalModel({
+      api: {},
+      controller: { state, cancel: async () => {} },
+      catalog,
+      safeLog: () => {},
+      answerFeedback: new Map(),
+    });
+    terminal.skills = async () => [];
+    terminal.openReferences = () => {};
+    const fgProps = fingptWorkspaceModel({ state, route, detail: null, catalog, terminal, onModelChange: () => {} });
+    const basePaint = {
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      sidebar: null,
+      page: '',
+      context: null,
+      overlays: '',
+      preserveFinGPT: false,
+      appearance: null,
+      fingpt: fgProps,
+    };
+
+    wb.paint(basePaint);
+    await flush();
+    const terminalBefore = container.querySelector('.fg-terminal');
+    const topToolsBefore = container.querySelector('.fg-top-tools');
+    assert.ok(terminalBefore, 'FinGPT terminal must mount before opening Settings');
+    assert.ok(topToolsBefore, '.fg-top-tools must mount before opening Settings');
+
+    // Open Settings modal overlay over FinGPT
+    const settingsRoute = parseRoute('#/settings/agents');
+    wb.paint({
+      ...basePaint,
+      className: 'app-shell wide-page',
+      topbar: topbarModel({ route: settingsRoute }),
+      rail: primaryRailModel({ route: settingsRoute }),
+      fingpt: null,
+      settings: {
+        section: 'general',
+        sections: [{ id: 'general', label: '通用', description: '', href: '#/settings/general', icon: 'settings' }],
+        appearanceFields: [],
+      },
+    });
+    await flush();
+    assert.equal(
+      container.querySelector('.fg-terminal'),
+      terminalBefore,
+      'FinGPT terminal DOM node must NOT unmount/remount when Settings opens',
+    );
+    assert.ok(
+      container.querySelector('.fg-top-tools'),
+      '.fg-top-tools must stay mounted behind Settings so .fg-main padding-top never jumps',
+    );
+    assert.ok(
+      container.querySelector('.rwb-settings-modal-host'),
+      'Settings modal must mount inside zero-flow .rwb-settings-modal-host',
+    );
+
+    // Close Settings modal overlay back to FinGPT
+    wb.paint(basePaint);
+    await flush();
+    assert.equal(
+      container.querySelector('.fg-terminal'),
+      terminalBefore,
+      'FinGPT terminal DOM node must NOT unmount/remount when Settings closes',
+    );
+    assert.equal(container.querySelector('.rwb-settings-modal-host'), null);
+  } finally {
+    env.cleanup();
+  }
+});
+
 async function flush() {
   await new Promise((r) => setTimeout(r, 80));
 }
