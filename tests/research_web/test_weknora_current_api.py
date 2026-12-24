@@ -607,6 +607,30 @@ def _attributed(api):
     )
 
 
+def test_backrefs_preserve_frozen_positions_and_bound_scope(api):
+    client = api[0]
+    payload, read, headers = _attributed(api)
+    claim = payload["attributions"][0]
+    payload["attributions"].append({**claim, "stance": "challenges"})
+    frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+    read.update(evidence_ids=[frozen.json()["id"]], cited_hit_id=claim["hit_id"])
+    url = "/api/research/knowledge/read"
+    assert client.post(url, json=read).status_code == 403
+    result = client.post(url, json=read, headers=headers).json()
+    assert [(i["claim_index"], i["citation_role"]) for i in result["items"]] == [
+        (0, "original"),
+        (1, "original"),
+    ]
+    assert result["distinct_documents"] == result["distinct_originals"] == 1
+    for extra in ({"relation_at": "2026-01-01T00:00:00Z"}, {"cited_hit_id": "b" * 64}):
+        empty = client.post(url, json={**read, **extra}, headers=headers).json()
+        assert (
+            empty["items"] == [] and empty["distinct_documents"] == empty["distinct_originals"] == 0
+        )
+    read["cited_hit_id"] = "invalid"
+    assert client.post(url, json=read, headers=headers).status_code == 422
+
+
 def test_attribution_common_origin_and_type(api):
     client, host, _, _ = api
     payload, read, headers = _attributed(api)
@@ -989,6 +1013,14 @@ def test_attribution_distinct_relay_files_share_original(api):
     result = response.json()
     assert result["distinct_originals"] == 1 and result["distinct_documents"] == 3
     assert [r["hit_id"] for r in result["items"][1]["relays"]] == hits
+    url = "/api/research/knowledge/read"
+    read["cited_hit_id"] = hits[1]
+    cited = client.post(url, json=read, headers=headers).json()
+    assert cited["distinct_documents"] == 3
+    (item,) = cited["items"]
+    assert item["evidence_id"] == read["evidence_ids"][-1]
+    assert item["citation_role"] == "relay" and item["relay_position"] == 2
+    read["cited_hit_id"] = "a" * 64
     sync.rows.pop()
     assert (
         client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 409
