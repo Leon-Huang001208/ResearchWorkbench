@@ -493,6 +493,9 @@ class FinGPTHarnessOrchestrator:
         self._publish(sid, "snapshot", snap)
         return snap
 
+    def has_active_turn(self, sid: str) -> bool:
+        return sid in self._active_turns
+
     def list_sessions(self) -> list[dict[str, Any]]:
         self._check_access()
         items: list[dict[str, Any]] = []

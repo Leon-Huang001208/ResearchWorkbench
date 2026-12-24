@@ -1103,3 +1103,95 @@ def test_adapter_factory_and_class_contract() -> None:
     assert isinstance(AntigravityAdapter(), AntigravityAdapter)
     assert isinstance(ExternalDSHAdapter(), ExternalDSHAdapter)
     assert isinstance(GenericCLIAdapter(), GenericCLIAdapter)
+
+
+@pytest.mark.asyncio
+async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
+    tmp_path: Path,
+) -> None:
+    """Verify list/rename/delete/permanent-delete and require_model_profiles_idle skip DSH RPCs for external harness sessions."""
+    from app.research_web.main import create_app
+    from app.research_web.service import ResearchService
+
+    rpc_calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeDSHClient:
+        supports_embedded_execution = True
+
+        async def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+            rpc_calls.append((method, dict(params)))
+            if method == "session.list":
+                return {"items": []}
+            if method in {"session.rename", "subagent.list", "session.delete", "session.search"}:
+                raise AssertionError(
+                    f"DSH RPC {method} must not be invoked for external_harness sessions: {params}"
+                )
+            return {}
+
+        async def close(self) -> None:
+            return None
+
+    store = Store(tmp_path / "data-iso")
+    service = ResearchService(_FakeDSHClient(), store, owned=True)
+    service.connected = {"mux", "host"}
+    app = create_app(service)
+    app.state.research = service
+
+    try:
+        created = service.fingpt_harness.create_session(
+            harness_id="builtin-codex",
+            model="gpt-5.4",
+            mode="quick",
+            title="原始外置会话",
+        )
+        sid = created["id"]
+
+        # 1. Active list_sessions excludes external_harness sessions and avoids DSH subagent.list
+        active = await service.list_sessions("active")
+        assert all(item["id"] != sid for item in active)
+        assert not any(m == "subagent.list" for m, _ in rpc_calls)
+
+        # 2. require_model_profiles_idle skips external_harness sessions (even if status is running)
+        store.data["sessions"][sid]["status"] = "running"
+        await service.require_model_profiles_idle()
+        store.data["sessions"][sid]["status"] = "idle"
+
+        # 3. PATCH rename + DELETE soft-delete + DELETE permanent via HTTP routes skip DSH RPCs
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r_rename = await client.patch(
+                f"/api/research/sessions/{sid}",
+                json={"title": "重命名后的外置会话"},
+            )
+            assert r_rename.status_code == 200
+            renamed = r_rename.json()
+            assert renamed["title"] == "重命名后的外置会话"
+            assert renamed["session_family"] == "external_harness"
+            assert renamed["execution_engine"] == "external_harness"
+
+            # Simulate an active external turn -> soft-delete returns 409 session_busy
+            service.fingpt_harness._active_turns[sid] = object()  # type: ignore[assignment]
+            r_busy = await client.delete(f"/api/research/sessions/{sid}")
+            assert r_busy.status_code == 409
+            assert r_busy.json()["error"]["code"] == "session_busy"
+            service.fingpt_harness._active_turns.pop(sid, None)
+
+            # Idle soft-delete succeeds without DSH RPCs
+            r_del = await client.delete(f"/api/research/sessions/{sid}")
+            assert r_del.status_code == 200
+            assert r_del.json()["session_family"] == "external_harness"
+            assert r_del.json()["execution_engine"] == "external_harness"
+
+            # Deleted view preserves external_harness metadata cleanly
+            deleted = await service.list_sessions("deleted")
+            matched = [item for item in deleted if item["id"] == sid]
+            assert len(matched) == 1
+            assert matched[0]["session_family"] == "external_harness"
+            assert matched[0]["execution_engine"] == "external_harness"
+
+            # Permanent delete completes cleanly without DSH session.delete RPC
+            r_perm = await client.delete(f"/api/research/sessions/{sid}/permanent")
+            assert r_perm.status_code == 200
+            assert sid not in store.data["sessions"]
+    finally:
+        await service.close()

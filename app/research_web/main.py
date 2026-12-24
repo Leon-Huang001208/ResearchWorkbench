@@ -1410,7 +1410,10 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         service = svc(request)
         await service.ensure_owned()
         row = service.store.session(sid)
-        if row.get("execution_engine") != "alphadesk":
+        if (
+            row.get("execution_engine") not in {"alphadesk", "external_harness"}
+            and row.get("session_family") != "external_harness"
+        ):
             await service.client.rpc("session.rename", {"sessionId": sid, "title": body.title})
         row["title"] = body.title
         service.store.save()
