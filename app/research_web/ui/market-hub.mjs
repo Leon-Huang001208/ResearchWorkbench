@@ -1438,13 +1438,12 @@ export function createMarketHubController({
   async function loadDashboard({ refresh = false } = {}) {
     const ticket = ++generation;
     state.loading = true;
+    state.secondaryLoading = true;
     syncWatchedSet();
     onChange();
 
-    // Stage 2 (async non-blocking secondary) starts concurrently so fast local/macro anchors hydrate without waiting behind all-A quotes.
-    void kickOffDashboardSecondary(refresh, ticket);
-
     // Stage 1 (immediate core): global indices (+ extended), all quotes, today's sector flows, active holdings.
+    // Keep Stage 1 isolated from Stage 2 so HTTP/1.1 connection slots (6/host) are not saturated by secondary klines.
     await Promise.allSettled([
       loadGlobalIndices(refresh, ticket),
       loadAllQuotes(refresh, ticket).then(() => { if (ticket === generation) onChange(); }),
@@ -1457,6 +1456,9 @@ export function createMarketHubController({
     state.lastUpdatedAt = stampNow();
     syncWatchedSet();
     onChange();
+
+    // Stage 2 (async non-blocking secondary): true cross-asset tape, lake anchors, scale klines, limit-up, PIT overview/vetoes, Logic themes.
+    void kickOffDashboardSecondary(refresh, ticket);
   }
 
   async function loadRanking({ refresh = false } = {}) {
