@@ -17,6 +17,7 @@ import {
   notifyToast,
   type Tone,
 } from './components';
+import { InvestorDialog } from './InvestorDialog';
 import { ShellIcon } from './icons';
 import { AutomationEvents } from './AutomationEvents';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
@@ -678,7 +679,17 @@ function summarizeSkillCardDesc(raw: string | undefined): string {
   return text;
 }
 
+function investorActions(item: CapabilityWorkspaceEntry, busy: boolean | undefined,
+  open: (item: CapabilityWorkspaceEntry, compare: boolean) => void) {
+  if (item.kind !== 'skill' || item.instituteGroup !== 'investors') return null;
+  return <div className="rwb-investor-actions" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    <Button size="sm" disabled={busy || !item.available} onClick={() => open(item, false)}>面对面</Button>
+    <Button size="sm" disabled={busy || !item.available} onClick={() => open(item, true)}>加入对比</Button>
+  </div>;
+}
+
 function CapabilityCard({
+  onInvestor,
   item,
   busy,
   pinned,
@@ -686,6 +697,7 @@ function CapabilityCard({
   onPreview,
 }: {
   item: CapabilityWorkspaceEntry;
+  onInvestor: (item: CapabilityWorkspaceEntry, compare: boolean) => void;
   busy?: boolean;
   pinned?: boolean;
   onTogglePin?: (id: string) => void;
@@ -813,6 +825,7 @@ function CapabilityCard({
           ))}
         </div>
       ) : null}
+      {investorActions(item, busy, onInvestor)}
     </article>
   );
 }
@@ -3339,6 +3352,11 @@ function PlansSection({ props }: { props: SkillsWorkspaceComponentProps }) {
 }
 
 export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
+  const [investor, setInvestor] = useState<{ entry: CapabilityWorkspaceEntry; compare: boolean }>();
+  const openInvestor = (entry: CapabilityWorkspaceEntry, compare: boolean) => {
+    if (props.previewDialog) props.onClosePreview?.();
+    setInvestor({ entry, compare });
+  };
   const baseKind = primaryKind(props.kind);
   const subviews = SUBVIEWS[baseKind] || [];
   const kindTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -4490,6 +4508,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       data-rwb-react-skills="true"
       aria-label={props.title}
     >
+      {investor && <InvestorDialog renderGuide={renderSkillGuideContent} {...investor} onClose={() => setInvestor(undefined)} />}
       {(props.notices || []).map((notice, idx) => (
         <StatusBanner key={notice.id || `sk-notice-${idx}`} tone={toTone(notice.tone)}>
           {notice.text}
@@ -5503,7 +5522,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                                 </header>
                                 <div className="rwb-skills-grid rwb-skills-card-grid">
                                   {items.map((entry) => (
-                                    <CapabilityCard
+                                    <CapabilityCard onInvestor={openInvestor}
                                       key={`${entry.kind}:${entry.id}`}
                                       item={entry}
                                       busy={props.busy}
@@ -5521,7 +5540,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
                       ) : (
                         <div className="rwb-skills-grid rwb-skills-card-grid">
                           {visibleEntries.map((entry) => (
-                            <CapabilityCard
+                            <CapabilityCard onInvestor={openInvestor}
                               key={`${entry.kind}:${entry.id}`}
                               item={entry}
                               busy={props.busy}
@@ -5741,6 +5760,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
             footer={
               <div className="rwb-tool-doc-footer">
                 <div className="rwb-action-row">
+                  {investorActions(dlg, props.busy, openInvestor)}
                   {canEditSkill ? (
                     <Button
                       size="sm"

@@ -22,6 +22,7 @@ import {
   type BridgeStatusData,
 } from './AccountHistoryWorkspace';
 import { LocalBridgeReportsDirCard, LocalBridgeStatusBar } from './LocalBridgeStatusBar';
+import { SystemWorkspace } from './SystemWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
@@ -51,6 +52,7 @@ export type SettingsSectionId =
   | 'channels'
   | 'hot'
   | 'docs'
+  | 'system'
   | 'operations'
   | 'plugins'
   | 'progress'
@@ -63,6 +65,7 @@ export interface SettingsSectionMeta {
   icon?: string;
   eyebrow: string;
   description: string;
+  accountOnly?: boolean;
   adminOnly?: boolean;
   refreshable?: boolean;
 }
@@ -203,6 +206,7 @@ export interface SettingsWorkbenchProps {
   section: SettingsSectionId;
   sections: SettingsSectionMeta[];
   account: {
+    id?: string;
     username?: string;
     role?: string;
     primary?: boolean;
@@ -8881,7 +8885,7 @@ export function SettingsWorkbench({
   progressProps,
 }: SettingsWorkbenchProps) {
   const visibleSections = sections.filter(
-    (item) => item.id !== 'docs' && (!item.adminOnly || account?.role === 'admin'),
+    (item) => item.id !== 'docs' && (!item.accountOnly || account?.id) && (!item.adminOnly || account?.role === 'admin'),
   );
   const normalizedSection = section === 'docs' ? 'general' : section;
   const isAccountSection = normalizedSection === 'account' && Boolean(account);
@@ -9028,6 +9032,7 @@ export function SettingsWorkbench({
     general: '默认首页 应用内通知 删除前确认 工作台 偏好 授权 home notice',
     appearance: '主题 浅色 深色 暗黑 跟随系统 预设 玫瑰 鸢尾 森林 海洋 暖橙 磨砂 玻璃 透明度 对比度 字体 等宽数字 涨跌配色 红涨绿跌 theme dark light font contrast',
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
+    system: '业务影响 受影响任务 故障 责任人 跟踪 交付 system',
     users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
     security: '安全 审计 封禁 ip 解封 锁定 登录 失败 限流 扫描 调用 排行 audit security',
     data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 中国证券网 上海证券报 cnstock 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
@@ -9293,6 +9298,10 @@ export function SettingsWorkbench({
 
               {activeId === 'account' && account ? (
                 <AccountSettingsTab account={account} />
+              ) : null}
+
+              {activeId === 'system' && account?.id ? (
+                <SystemWorkspace userId={account.id} admin={account.role === 'admin'} />
               ) : null}
 
               {activeId === 'users' ? (
