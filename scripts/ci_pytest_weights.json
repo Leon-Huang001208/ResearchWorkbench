@@ -207,6 +207,7 @@
     "tests/research_web/test_execution_cancel_policy.py": 0.5,
     "tests/research_web/test_external_sources.py": 0.345,
     "tests/research_web/test_finance_market_contract.py": 0.5,
+    "tests/research_web/test_fingpt_100_resilience_and_audit.py": 4.0,
     "tests/research_web/test_fingpt_comparison.py": 2.884,
     "tests/research_web/test_fingpt_dsh_fusion.py": 444.374,
     "tests/research_web/test_fingpt_evidence_contract.py": 0.081,
