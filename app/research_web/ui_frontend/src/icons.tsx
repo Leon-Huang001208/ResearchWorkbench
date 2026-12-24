@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 const ICON_ELEMENTS: Record<string, ReactNode> = {
   /* Upgraded primary dock module icons (crisp geometry + subtle duotone fill) */
@@ -592,92 +592,256 @@ export type ProviderBrandKey =
   | 'opencode'
   | 'openclaw'
   | 'hermes'
+  | 'ollama'
+  | 'workbuddy'
   | 'builtin'
   | 'local'
   | 'custom';
 
 export function resolveProviderBrand(id?: string | null, kind?: string | null): ProviderBrandKey {
-  const raw = `${id || ''} ${kind || ''}`.toLowerCase();
-  if (raw.includes('__local__')) return 'local';
-  if (raw.includes('__builtin__') || raw.includes('alphadesk') || raw.includes('builtin-dsh')) return 'builtin';
-  if (raw.includes('codex') || raw.includes('openai')) return 'codex';
-  if (raw.includes('claude') || raw.includes('anthropic')) return 'claude';
-  if (raw.includes('antigravity') || raw.includes('builtin-agy') || /(^|[\s_-])agy($|[\s_-])/.test(raw)) return 'antigravity';
-  if (raw.includes('external-dsh') || raw.includes('external_dsh') || raw.includes('deepseek') || /(^|[\s_-])dsh($|[\s_-])/.test(raw)) return 'deepseek';
-  if (raw.includes('opencode')) return 'opencode';
-  if (raw.includes('openclaw')) return 'openclaw';
-  if (raw.includes('hermes')) return 'hermes';
+  const idRaw = String(id || '').toLowerCase();
+  const kindRaw = String(kind || '').toLowerCase();
+
+  // Match specific provider IDs/names FIRST (before generic kind like openai_compatible/desktop_app)
+  if (idRaw.includes('__local__')) return 'local';
+  if (idRaw.includes('__builtin__') || idRaw.includes('alphadesk') || idRaw.includes('builtin-dsh')) return 'builtin';
+  if (idRaw.includes('ollama')) return 'ollama';
+  if (idRaw.includes('workbuddy')) return 'workbuddy';
+  if (idRaw.includes('claude') || idRaw.includes('anthropic')) return 'claude';
+  if (idRaw.includes('antigravity') || idRaw.includes('builtin-agy') || /(^|[\s_-])agy($|[\s_-])/.test(idRaw)) {
+    return 'antigravity';
+  }
+  if (
+    idRaw.includes('external-dsh') ||
+    idRaw.includes('external_dsh') ||
+    idRaw.includes('deepseek') ||
+    /(^|[\s_-])dsh($|[\s_-])/.test(idRaw)
+  ) {
+    return 'deepseek';
+  }
+  if (idRaw.includes('opencode')) return 'opencode';
+  if (idRaw.includes('openclaw')) return 'openclaw';
+  if (idRaw.includes('hermes')) return 'hermes';
+  if (idRaw.includes('codex') || idRaw.includes('openai')) return 'codex';
+
+  // Fallback to specific adapter/kind only when id does not identify a known brand
+  if (kindRaw.includes('ollama')) return 'ollama';
+  if (kindRaw.includes('workbuddy')) return 'workbuddy';
+  if (kindRaw.includes('claude')) return 'claude';
+  if (kindRaw.includes('antigravity')) return 'antigravity';
+  if (kindRaw.includes('external_dsh') || kindRaw.includes('deepseek')) return 'deepseek';
+  if (kindRaw.includes('opencode')) return 'opencode';
+  if (kindRaw.includes('openclaw')) return 'openclaw';
+  if (kindRaw.includes('hermes')) return 'hermes';
+  if (kindRaw.includes('codex')) return 'codex';
   return 'custom';
 }
 
-const PROVIDER_BRAND_MARKS: Partial<Record<ProviderBrandKey, ReactNode>> = {
-  // OpenAI official hexagonal knot mark
-  codex: (
-    <path
-      fill="currentColor"
-      d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z"
-    />
-  ),
-  // Anthropic / Claude official sunburst spark mark
-  claude: (
-    <path
-      fill="currentColor"
-      d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 0 1-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"
-    />
-  ),
-  // Google Antigravity sculpted A-arch ribbon mark
-  antigravity: (
-    <path
-      fill="currentColor"
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M12 2.8c-1.62 0-2.78 1.12-3.6 2.9L3.32 17.52c-.68 1.56-.02 3.04 1.42 3.24 1.18.17 2.2-.64 3.18-1.98 1.24-1.7 2.54-2.78 4.08-2.78s2.84 1.08 4.08 2.78c.98 1.34 2 2.15 3.18 1.98 1.44-.2 2.1-1.68 1.42-3.24L15.6 5.7C14.78 3.92 13.62 2.8 12 2.8Zm0 5.55 2.78 6.18c-.86-.56-1.8-.88-2.78-.88s-1.92.32-2.78.88L12 8.35Z"
-    />
-  ),
-  // DeepSeek whale silhouette mark
-  deepseek: (
-    <path
-      fill="currentColor"
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M9.6 5.4c3.3 0 5.95 1.85 7.05 4.75.42 1.1 1.08 1.35 1.88.78.86-.62 1.82-2.08 2.58-3.43.28-.5.98-.32 1.02.25.09 1.32-.16 2.8-.95 3.95.92.38 1.65 1.12 2.02 2.05.22.54-.28 1.08-.84.9-1.2-.38-2.38-.98-3.22-1.7-.98 3.58-4.24 6.15-8.46 6.15-4.78 0-8.4-2.85-8.4-6.95C2.3 8.15 5.42 5.4 9.6 5.4Zm-2.1 5.25a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3Zm3.65 3.85c-.62.88-1.65 1.38-2.82 1.38-.75 0-1.42-.2-1.98-.56-.32-.2-.16-.7.22-.68.92.04 2.15-.12 3.15-.74.55-.34 1.12-.12 1.43.6Z"
-    />
-  ),
-  // OpenCode geometric nested square monogram mark
-  opencode: (
-    <>
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M3.5 3.5h17v17h-17v-17Zm3.25 3.25v10.5h10.5v-10.5h-10.5Z"
-      />
-      <rect x="9.5" y="10.25" width="5" height="4.25" rx="0.5" fill="currentColor" fillOpacity="0.45" />
-    </>
-  ),
-  // OpenClaw symmetric pincer claw mark
-  openclaw: (
-    <>
-      <path
-        fill="currentColor"
-        d="M6.4 3.5C3.7 5.2 2.5 8.5 3.8 11.4c.65 1.45 1.95 2.4 3.45 2.75-.65-1.15-.85-2.55-.35-3.8.42-1.08 1.3-1.85 2.35-2.2-.85-.75-1.2-2.05-.65-3.2.28-.6.68-1.08 1.15-1.42-1.18-.28-2.32-.12-3.35.47Zm11.2 0c-1.03-.59-2.17-.75-3.35-.47.47.34.87.82 1.15 1.42.55 1.15.2 2.45-.65 3.2 1.05.35 1.93 1.12 2.35 2.2.5 1.25.3 2.65-.35 3.8 1.5-.35 2.8-1.3 3.45-2.75 1.3-2.9.1-6.2-2.6-7.9Z"
-      />
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M12 12.2c-3.45 0-6.25 2.15-6.25 4.85 0 1.95 1.45 3.45 3.65 3.95.8.18 1.68.25 2.6.25s1.8-.07 2.6-.25c2.2-.5 3.65-2 3.65-3.95 0-2.7-2.8-4.85-6.25-4.85Zm-2.15 3.6a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4.3 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"
-      />
-    </>
-  ),
-  // Hermes winged feather mark
-  hermes: (
-    <path
-      fill="currentColor"
-      d="M20.9 5.2c-4.7.25-9.55 2.25-13.25 5.45C5.25 12.7 3.7 15.1 3.1 17.5c-.12.48.35.88.82.7 2.25-.85 4.45-2.3 6.25-3.95l-2.35 3.2c-.3.42.08.98.58.85 3.35-.85 6.85-2.95 9.15-5.75.32-.4-.02-.98-.52-.9l-3.05.5c2.95-1.55 5.45-3.8 7.3-6.12.28-.35.02-.86-.38-.83Zm-4.5 9.85c-2.25 1.55-4.85 2.75-7.45 3.35-.42.1-.46.68-.06.84 1.32.54 2.85.76 4.45.54 2.25-.3 4.2-1.45 5.38-3.08.3-.42-.05-.98-.55-.88l-1.77-.77Z"
-    />
-  ),
-};
+function renderProviderMark(brand: ProviderBrandKey, uid: string): ReactNode {
+  switch (brand) {
+    // OpenAI official 6-petal hexagonal knot (adapts cleanly to light/dark via currentColor)
+    case 'codex':
+      return (
+        <path
+          fill="currentColor"
+          d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z"
+        />
+      );
+    // Anthropic / Claude official sunburst in terracotta orange (#D97757)
+    case 'claude':
+      return (
+        <path
+          fill="#D97757"
+          d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 0 1-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"
+        />
+      );
+    // Google Antigravity official 4-color gradient swooping A-arch ribbon
+    case 'antigravity': {
+      const clipId = `${uid}-agy-clip`;
+      const baseId = `${uid}-agy-base`;
+      const greenId = `${uid}-agy-green`;
+      const redId = `${uid}-agy-red`;
+      const blueId = `${uid}-agy-blue`;
+      const archPath =
+        'M12 3.1c2.45 0 3.72 2.48 5.05 7.02 1.04 3.55 2.16 6.82 3.82 8.95.62.8.14 1.88-.88 1.88-2.06 0-3.95-1.88-5.34-4.46-1-1.86-1.82-2.92-2.65-2.92s-1.65 1.06-2.65 2.92C7.96 19.07 6.07 20.95 4.01 20.95c-1.02 0-1.5-1.08-.88-1.88 1.66-2.13 2.78-5.4 3.82-8.95C8.28 5.58 9.55 3.1 12 3.1Z';
+      return (
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <path d={archPath} />
+            </clipPath>
+            <linearGradient id={baseId} x1="12" y1="3" x2="12" y2="21" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FBBC05" />
+              <stop offset="48%" stopColor="#4285F4" />
+              <stop offset="100%" stopColor="#4285F4" />
+            </linearGradient>
+            <radialGradient id={greenId} cx="7.5" cy="9.2" r="7.5" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#34A853" />
+              <stop offset="65%" stopColor="#34A853" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="#34A853" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id={redId} cx="15.8" cy="7.2" r="7.2" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#EA4335" />
+              <stop offset="68%" stopColor="#EA4335" stopOpacity="0.72" />
+              <stop offset="100%" stopColor="#EA4335" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id={blueId} cx="12" cy="15.5" r="8.8" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#4285F4" />
+              <stop offset="60%" stopColor="#4285F4" stopOpacity="0.78" />
+              <stop offset="100%" stopColor="#4285F4" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <g clipPath={`url(#${clipId})`}>
+            <rect x="0" y="0" width="24" height="24" fill={`url(#${baseId})`} />
+            <rect x="0" y="0" width="24" height="24" fill={`url(#${greenId})`} />
+            <rect x="0" y="0" width="24" height="24" fill={`url(#${redId})`} />
+            <rect x="0" y="0" width="24" height="24" fill={`url(#${blueId})`} />
+          </g>
+        </>
+      );
+    }
+    // DeepSeek official whale silhouette in DeepSeek Blue (#4D6BFE)
+    case 'deepseek':
+      return (
+        <path
+          fill="#4D6BFE"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M9.6 5.4c3.3 0 5.95 1.85 7.05 4.75.42 1.1 1.08 1.35 1.88.78.86-.62 1.82-2.08 2.58-3.43.28-.5.98-.32 1.02.25.09 1.32-.16 2.8-.95 3.95.92.38 1.65 1.12 2.02 2.05.22.54-.28 1.08-.84.9-1.2-.38-2.38-.98-3.22-1.7-.98 3.58-4.24 6.15-8.46 6.15-4.78 0-8.4-2.85-8.4-6.95C2.3 8.15 5.42 5.4 9.6 5.4Zm-2.1 5.25a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3Zm3.65 3.85c-.62.88-1.65 1.38-2.82 1.38-.75 0-1.42-.2-1.98-.56-.32-.2-.16-.7.22-.68.92.04 2.15-.12 3.15-.74.55-.34 1.12-.12 1.43.6Z"
+        />
+      );
+    // OpenCode layered geometric square monogram (crisp two-tone dark/slate)
+    case 'opencode':
+      return (
+        <>
+          <path
+            fill="currentColor"
+            fillRule="evenodd"
+            clipRule="evenodd"
+            d="M3.5 3.5h17v17h-17v-17Zm3.25 3.25v10.5h10.5v-10.5h-10.5Z"
+          />
+          <rect x="9.5" y="10.25" width="5" height="4.25" rx="0.5" fill="#64748B" />
+        </>
+      );
+    // OpenClaw lobster/pincer claw mark in coral red (#EF4444)
+    case 'openclaw': {
+      const clawId = `${uid}-claw`;
+      return (
+        <>
+          <defs>
+            <linearGradient id={clawId} x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#F87171" />
+              <stop offset="50%" stopColor="#EF4444" />
+              <stop offset="100%" stopColor="#DC2626" />
+            </linearGradient>
+          </defs>
+          <path
+            fill={`url(#${clawId})`}
+            d="M6.4 3.5C3.7 5.2 2.5 8.5 3.8 11.4c.65 1.45 1.95 2.4 3.45 2.75-.65-1.15-.85-2.55-.35-3.8.42-1.08 1.3-1.85 2.35-2.2-.85-.75-1.2-2.05-.65-3.2.28-.6.68-1.08 1.15-1.42-1.18-.28-2.32-.12-3.35.47Zm11.2 0c-1.03-.59-2.17-.75-3.35-.47.47.34.87.82 1.15 1.42.55 1.15.2 2.45-.65 3.2 1.05.35 1.93 1.12 2.35 2.2.5 1.25.3 2.65-.35 3.8 1.5-.35 2.8-1.3 3.45-2.75 1.3-2.9.1-6.2-2.6-7.9Z"
+          />
+          <path
+            fill={`url(#${clawId})`}
+            fillRule="evenodd"
+            clipRule="evenodd"
+            d="M12 12.2c-3.45 0-6.25 2.15-6.25 4.85 0 1.95 1.45 3.45 3.65 3.95.8.18 1.68.25 2.6.25s1.8-.07 2.6-.25c2.2-.5 3.65-2 3.65-3.95 0-2.7-2.8-4.85-6.25-4.85Zm-2.15 3.6a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4.3 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"
+          />
+        </>
+      );
+    }
+    // Hermes official winged feather mark in warm amber/gold (#F59E0B -> #D97706)
+    case 'hermes': {
+      const hermesId = `${uid}-hermes`;
+      return (
+        <>
+          <defs>
+            <linearGradient id={hermesId} x1="21" y1="5" x2="3" y2="20" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#D97706" />
+            </linearGradient>
+          </defs>
+          <path
+            fill={`url(#${hermesId})`}
+            d="M20.9 5.2c-4.7.25-9.55 2.25-13.25 5.45C5.25 12.7 3.7 15.1 3.1 17.5c-.12.48.35.88.82.7 2.25-.85 4.45-2.3 6.25-3.95l-2.35 3.2c-.3.42.08.98.58.85 3.35-.85 6.85-2.95 9.15-5.75.32-.4-.02-.98-.52-.9l-3.05.5c2.95-1.55 5.45-3.8 7.3-6.12.28-.35.02-.86-.38-.83Zm-4.5 9.85c-2.25 1.55-4.85 2.75-7.45 3.35-.42.1-.46.68-.06.84 1.32.54 2.85.76 4.45.54 2.25-.3 4.2-1.45 5.38-3.08.3-.42-.05-.98-.55-.88l-1.77-.77Z"
+          />
+        </>
+      );
+    }
+    // Ollama iconic minimalist llama silhouette (currentColor, crisp in both light & dark)
+    case 'ollama':
+      return (
+        <>
+          <path
+            fill="currentColor"
+            fillOpacity="0.1"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M8.4 9.1C7.4 6.6 7.5 3.6 8.8 3.2c1.1-.35 2.15 1.35 2.45 3.45.45-.1.95-.1 1.5 0 .3-2.1 1.35-3.8 2.45-3.45 1.3.4 1.4 3.4.4 5.9 1.65.95 2.65 2.65 2.65 4.75 0 3.25-2.35 5.85-6.25 5.85s-6.25-2.6-6.25-5.85c0-2.1 1-3.8 2.65-4.75Z"
+          />
+          <circle cx="9.65" cy="12.6" r="0.95" fill="currentColor" />
+          <circle cx="14.35" cy="12.6" r="0.95" fill="currentColor" />
+          <path
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M11 14.95c.45.55 1.55.55 2 0M12 15.35v1.1"
+          />
+        </>
+      );
+    // WorkBuddy official emerald-teal cat-eared buddy emblem (matches WorkBuddy.app icon.icns)
+    case 'workbuddy': {
+      const wbBgId = `${uid}-wb-bg`;
+      return (
+        <>
+          <defs>
+            <linearGradient id={wbBgId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#00C896" />
+              <stop offset="55%" stopColor="#10B981" />
+              <stop offset="100%" stopColor="#22C55E" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="20" height="20" rx="5.5" fill={`url(#${wbBgId})`} />
+          <path
+            fill="#FFFFFF"
+            fillOpacity="0.96"
+            d="M16.4 5.3c.32-.12.68.08.76.42l.78 3.2c1.12.74 1.86 1.88 2.06 3.24V16.5c0 2.75-2.25 5-5 5H8.2c-.95-1.15-1.6-2.48-1.92-3.95l-.8-1.45c-.36-.66-.1-1.48.55-1.84l-1.9-2.85c-.22-.33-.04-.78.36-.85l3.52-.55c1.12-.75 2.52-1.46 4.02-2.06l1.72-2.8c.2-.32.6-.44.92-.25l1.73 2.4Z"
+          />
+          <rect
+            x="7.6"
+            y="10.2"
+            width="12.2"
+            height="9.2"
+            rx="4.2"
+            transform="rotate(-26 13.7 14.8)"
+            fill={`url(#${wbBgId})`}
+          />
+          <rect
+            x="10.4"
+            y="14.1"
+            width="2.05"
+            height="3.5"
+            rx="1.02"
+            transform="rotate(-26 11.4 15.85)"
+            fill="#FFFFFF"
+          />
+          <rect
+            x="14.7"
+            y="12"
+            width="2.05"
+            height="3.5"
+            rx="1.02"
+            transform="rotate(-26 15.7 13.75)"
+            fill="#FFFFFF"
+          />
+        </>
+      );
+    }
+    default:
+      return null;
+  }
+}
 
 export function ProviderIcon({
   id,
@@ -690,6 +854,7 @@ export function ProviderIcon({
   size?: number;
   className?: string;
 }) {
+  const uid = useId();
   const brand = resolveProviderBrand(id, kind);
   if (brand === 'builtin') {
     return (
@@ -722,7 +887,7 @@ export function ProviderIcon({
       aria-hidden="true"
       data-provider-icon={brand}
     >
-      {PROVIDER_BRAND_MARKS[brand]}
+      {renderProviderMark(brand, uid)}
     </svg>
   );
 }

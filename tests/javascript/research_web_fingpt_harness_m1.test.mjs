@@ -684,11 +684,14 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   const { createWorkbench, ExternalHarnessesSettings, mountResearchShell, resolveProviderBrand } = await import(pathToFileURL(shellDistEntry).href);
   assert.equal(resolveProviderBrand('builtin-codex'), 'codex');
   assert.equal(resolveProviderBrand('builtin-claude'), 'claude');
+  assert.equal(resolveProviderBrand('builtin-claude-desktop', 'desktop_app'), 'claude');
   assert.equal(resolveProviderBrand('builtin-agy'), 'antigravity');
   assert.equal(resolveProviderBrand('builtin-external-dsh'), 'deepseek');
   assert.equal(resolveProviderBrand('builtin-opencode'), 'opencode');
   assert.equal(resolveProviderBrand('builtin-openclaw'), 'openclaw');
   assert.equal(resolveProviderBrand('builtin-hermes'), 'hermes');
+  assert.equal(resolveProviderBrand('builtin-ollama', 'openai_compatible'), 'ollama');
+  assert.equal(resolveProviderBrand('builtin-workbuddy', 'desktop_app'), 'workbuddy');
   assert.equal(resolveProviderBrand('__builtin__'), 'builtin');
   assert.equal(resolveProviderBrand('custom-my-cli'), 'custom');
   const { default: React } = await import('../../app/research_web/ui_frontend/node_modules/react/index.js').catch(() => ({ default: null }));
@@ -948,6 +951,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"] [data-provider-icon="deepseek"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"] [data-provider-icon="custom"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"] [data-provider-icon="workbuddy"]'));
 
     // Default selected provider (Codex) renders enabled & hidden model lists + CLI transport badge in right detail pane
     assert.equal(settingsHost.querySelector('[data-harness-detail]').getAttribute('data-harness-detail'), 'builtin-codex');
