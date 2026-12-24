@@ -449,12 +449,21 @@ class UpdateHarnessRequest(BaseModel):
     set_default: bool = False
 
 
+class ReasoningLevelSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(..., min_length=1, max_length=40)
+    label: str = Field(..., min_length=1, max_length=80)
+    model_id: str = Field(default="", max_length=160)
+
+
 class UpdatePreferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     harness_id: str | None = Field(default=None, max_length=120)
     model: str | None = Field(default=None, max_length=120)
     mode: HarnessMode | None = None
+    reasoning_effort: str | None = Field(default=None, max_length=40)
 
 
 class HarnessProbeResult(BaseModel):
@@ -474,8 +483,10 @@ class HarnessPreference(BaseModel):
     harness_id: str = ""
     model: str = ""
     mode: HarnessMode = "quick"
+    reasoning_effort: str = ""
     effective_harness_id: str = ""
     effective_model: str = ""
+    effective_reasoning_effort: str = ""
     updated_at: float = 0.0
 
 
@@ -495,6 +506,8 @@ class ResolvedHarnessSpec(BaseModel):
     endpoint_url: str = ""
     transport: Literal["cli", "http", "ws"] = "cli"
     model: str = ""
+    base_model: str = ""
+    reasoning_effort: str = ""
     model_flag: str = "--model"
     timeout_seconds: int = 150
     headers: dict[str, str] = Field(default_factory=dict)

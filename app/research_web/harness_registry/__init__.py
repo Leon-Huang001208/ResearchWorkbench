@@ -37,6 +37,7 @@ from .models import (
     HarnessStatus,
     HarnessTier,
     HarnessTransport,
+    ReasoningLevelSpec,
     ResolvedHarnessSpec,
     SaveHarnessRequest,
     UpdateHarnessRequest,
@@ -78,12 +79,14 @@ def resolve_harness_for_fingpt(
     harness_id: str | None = None,
     model: str | None = None,
     *,
+    reasoning_effort: str | None = None,
     require_ready: bool = True,
 ) -> ResolvedHarnessSpec:
     """Resolve an authorized, FinGPT-eligible external harness spec for execution."""
     return get_registry_service(service_or_root).resolve_for_fingpt(
         harness_id=harness_id,
         model=model,
+        reasoning_effort=reasoning_effort,
         require_ready=require_ready,
     )
 
@@ -106,6 +109,7 @@ __all__ = [
     "HarnessStatus",
     "HarnessTier",
     "HarnessTransport",
+    "ReasoningLevelSpec",
     "ResolvedHarnessSpec",
     "SaveHarnessRequest",
     "UpdateHarnessRequest",
