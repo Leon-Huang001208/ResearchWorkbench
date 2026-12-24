@@ -7806,7 +7806,7 @@ svg.rwb-sp-channel-quick-icon {
 /* T3-style Master-Detail Provider & Per-Model Selector (UI_STANDARDS.md compliant) */
 .rwb-hm-shell {
   display: grid;
-  grid-template-columns: 14.5rem minmax(0, 1fr);
+  grid-template-columns: 15.5rem minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
   min-width: 0;
@@ -7889,6 +7889,13 @@ svg.rwb-sp-channel-quick-icon {
 
 .rwb-hm-provider-item[data-active='true'] .rwb-hm-provider-name {
   font-weight: var(--weight-semibold);
+}
+
+.rwb-hm-provider-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .rwb-hm-provider-ver {

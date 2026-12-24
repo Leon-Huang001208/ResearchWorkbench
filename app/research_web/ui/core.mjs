@@ -809,7 +809,7 @@ function validDeskSkill(skill) {
 }
 
 export function createController({ api, draftStorage, onExpiredTerminal, logger = safeLog, makeID = () => globalThis.crypto.randomUUID(), onNavigate = () => {}, getAccount = () => globalThis.__RWB_USER_ID__ || 'local', confirmTabbit = async () => globalThis.confirm?.('所选标签页将临时移入代理任务，标签分组可能改变。继续发送？') !== false }) {
-  const state = { route: { page: 'fingpt', sessionId: null }, terminalEngine:'alphadesk', selectedHarnessId: undefined, selectedHarnessModel: undefined, deskSkill:null, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
+  const state = { route: { page: 'fingpt', sessionId: null }, terminalEngine:'alphadesk', selectedHarnessId: undefined, selectedHarnessModel: undefined, selectedReasoningEffort: undefined, deskSkill:null, detail: null, draft: '', dossierHandoff: null, attachments: [], tabbitTabs: [], skillId: '', capability: null, toolIds: [], methodIds: [], sourceScope: ['datahub', 'web', 'uploads'], researchDepth: 'instant', researchMode: 'quick', researchAsOf: '', specialistBudget: defaultSpecialistBudget(), expectedFormats: null, error: '', streamError: '', loading: false, busy: false, stopping: false };
   const listeners = new Set(); const drafts = new Map(); const pending = new Map(); const createdDraftOrigins = new Map(); const sendingSessions = new Set();
   let generation = 0; let snapshotRevision = 0; let closeStream = () => {}; let hasOpened = false;
   const emit = () => listeners.forEach((listener) => listener(state));
@@ -962,6 +962,7 @@ export function createController({ api, draftStorage, onExpiredTerminal, logger 
       state.terminalEngine = 'external_harness';
       state.selectedHarnessId = data.harness_id || '';
       state.selectedHarnessModel = data.model || '';
+      state.selectedReasoningEffort = data.reasoning_effort || '';
       state.deskSkill = null;
       if (Array.isArray(data.source_scope)) state.sourceScope = [...data.source_scope];
       state.tabbitTabs = [];

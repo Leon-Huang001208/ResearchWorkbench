@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
+import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -22,7 +23,7 @@ type TurnTokenUsage = {
   inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
 };
 type TurnMeta = {
-  turnId?:string; harnessId?:string; harnessName?:string; model?:string; mode?:string; status?:string;
+  turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; mode?:string; status?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; tokenUsage?:TurnTokenUsage|null;
 };
 type WorkspaceFile = {
@@ -190,7 +191,7 @@ function TurnMetaBar({meta}:{meta?:TurnMeta}) {
   return <div className="fg-turn-meta" data-turn-meta="">
     <span>{harness}</span>
     <span aria-hidden="true">·</span>
-    <span>{model}</span>
+    <span>{meta.reasoningEffort ? `${model} (${meta.reasoningEffort})` : model}</span>
     <span aria-hidden="true">·</span>
     <span>耗时 <span className="is-num">{formatMetaDuration(meta.durationMs)}</span></span>
     <span aria-hidden="true">·</span>
@@ -880,20 +881,35 @@ export function FinGPTTerminal(p:FormProps) {
       <div className="fg-row fg-bar">
         {add}
         {(!home || layout!=='focus' || headerMode) && modeToggle}
-        <Select className="fg-model" aria-label="选择模型" value={modelValue}
-          data-session-family={t.sessionFamily || p.sessionFamily || 'new'}
-          data-tooltip={t.boundaryHint || undefined}
-          disabled={t.running || p.loading || Boolean(pending)} onChange={e=>{
-          const value=e.target.value;
-          setLocal(value==='local');
-          if(value!=='local' && value!==p.model)p.onModelChange?.(value);
-        }}>
-          {Array.from(modelGroups,([group,items])=>{
-            const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled} title={m.disabledReason || undefined}>{m.label}</option>);
-            return group?<optgroup key={group} label={group}>{choices}</optgroup>:choices;
-          })}
-          <option value="local">本地检索</option>
-        </Select>
+        {p.harnessesAllowed && p.harnessPickerData ? (
+          <FinGPTModelPicker
+            data={p.harnessPickerData}
+            local={local}
+            currentValue={modelValue}
+            disabled={t.running || p.loading || Boolean(pending)}
+            home={home}
+            boundaryHint={t.boundaryHint}
+            onSelect={(value) => {
+              setLocal(value === 'local');
+              if (value !== 'local' && value !== p.model) p.onModelChange?.(value);
+            }}
+          />
+        ) : (
+          <Select className="fg-model" aria-label="选择模型" value={modelValue}
+            data-session-family={t.sessionFamily || p.sessionFamily || 'new'}
+            data-tooltip={t.boundaryHint || undefined}
+            disabled={t.running || p.loading || Boolean(pending)} onChange={e=>{
+            const value=e.target.value;
+            setLocal(value==='local');
+            if(value!=='local' && value!==p.model)p.onModelChange?.(value);
+          }}>
+            {Array.from(modelGroups,([group,items])=>{
+              const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled} title={m.disabledReason || undefined}>{m.label}</option>);
+              return group?<optgroup key={group} label={group}>{choices}</optgroup>:choices;
+            })}
+            <option value="local">本地检索</option>
+          </Select>
+        )}
         <input hidden type="file" ref={attach} multiple onChange={e=>{
           const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
         }}/>

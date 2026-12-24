@@ -6,7 +6,7 @@ import {
   recentNavigationSessions,
 } from './conversation-navigation.mjs';
 import { isRunning, sessionHash } from './core.mjs';
-import { buildGroupedComposerModelOptions } from './fingpt-harness-client.mjs';
+import { buildGroupedComposerModelOptions, buildHarnessPickerData } from './fingpt-harness-client.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { moduleKey, moduleTitle, secondaryEntries } from './module-navigation.mjs';
 import { researchSessionPage } from './qa-navigation.mjs';
@@ -627,6 +627,7 @@ export function fingptWorkspaceModel({
   const groupedModels = buildGroupedComposerModelOptions({ catalog, state, detail, page });
   const modelOptions = groupedModels.modelOptions;
   const resolvedModelValue = groupedModels.model;
+  const harnessPickerData = buildHarnessPickerData({ catalog, state, detail, page, modelOptions });
 
   const resolvedQuickSkills = asArray(quickSkills).length
     ? asArray(quickSkills)
@@ -795,6 +796,7 @@ export function fingptWorkspaceModel({
     modelOptions,
     sessionFamily: groupedModels.sessionFamily,
     harnessesAllowed: groupedModels.harnessesAllowed,
+    harnessPickerData,
     researchDepth: resolvedResearchMode,
     researchDepthOptions,
     researchAsOf: safeText(state.researchAsOf || ''),

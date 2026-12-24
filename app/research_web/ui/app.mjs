@@ -3408,7 +3408,7 @@ const configureComposerModel = createOptimisticModelSwitcher({
   notify: (message, options) => globalThis.__RWB_TOAST__?.show?.(message, options),
   onBuiltinEngineChange: (engine) => { if (!state.route.sessionId) { try { controller.setTerminalOptions(engine); } catch {} } },
 });
-bindHarnessesCatalogSync(loadCatalog);
+bindHarnessesCatalogSync({ loadCatalog, catalog, state, render });
 
 root.addEventListener('change', async (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;

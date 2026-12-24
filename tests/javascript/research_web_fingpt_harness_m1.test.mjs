@@ -10,7 +10,9 @@ import {
   EXTERNAL_HARNESS_GROUP_LABEL,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
   applyHarnessEvent,
+  bindHarnessesCatalogSync,
   buildGroupedComposerModelOptions,
+  buildHarnessPickerData,
   createOptimisticModelSwitcher,
   encodeBuiltinModelValue,
   encodeExternalHarnessValue,
@@ -456,9 +458,9 @@ test('optimistic instant switch updates UI synchronously (<100ms) with zero stat
     safeLog: () => {},
   });
 
-  // 1. Instant optimistic switch from Codex -> Claude Code while another session runs in background
+  // 1. Instant optimistic switch from Codex -> Claude Code with reasoningEffort while another session runs in background
   const startedAt = performance.now();
-  const pendingPromise = switcher(encodeExternalHarnessValue('builtin-claude', 'claude-sonnet-4-6'));
+  const pendingPromise = switcher(encodeExternalHarnessValue('builtin-claude', 'claude-sonnet-4-6', 'high'));
   const syncDurationMs = performance.now() - startedAt;
 
   assert.ok(syncDurationMs < 100, `expected <100ms sync optimistic update, got ${syncDurationMs}ms`);
@@ -466,15 +468,51 @@ test('optimistic instant switch updates UI synchronously (<100ms) with zero stat
   assert.equal(loadCatalogCalled, 0, 'must NEVER trigger blocking loadCatalog');
   assert.equal(state.selectedHarnessId, 'builtin-claude');
   assert.equal(state.selectedHarnessModel, 'claude-sonnet-4-6');
+  assert.equal(state.selectedReasoningEffort, 'high');
   assert.equal(state.detail.harness_id, 'builtin-claude');
   assert.equal(state.detail.model, 'claude-sonnet-4-6');
+  assert.equal(state.detail.reasoning_effort, 'high');
   assert.equal(renderCount, 1, 'UI must re-render synchronously before network settles');
 
   resolveSwitch();
   const ok = await pendingPromise;
   assert.equal(ok, true);
   assert.equal(apiCalls.filter((c) => c.op === 'switchSession').length, 1);
+  assert.equal(apiCalls.find((c) => c.op === 'switchSession').body.reasoning_effort, 'high');
   assert.equal(apiCalls.filter((c) => c.op === 'setPreference').length, 1);
+  assert.equal(apiCalls.find((c) => c.op === 'setPreference').body.reasoning_effort, 'high');
+
+  // Silent in-memory sync on #/settings/* causes ZERO render() and ZERO loadCatalog() refetches (#46)
+  const listeners = new Map();
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+  };
+  let syncRenders = 0;
+  let syncLoads = 0;
+  const syncCatalog = { harnesses: { allowed: true, items: [], preference: null } };
+  const syncState = { route: { page: 'settings' } };
+  try {
+    bindHarnessesCatalogSync({
+      loadCatalog: () => { syncLoads += 1; },
+      catalog: syncCatalog,
+      state: syncState,
+      render: () => { syncRenders += 1; },
+    });
+    const handler = listeners.get('rwb:harnesses-updated');
+    assert.ok(handler);
+    handler({ detail: { payload: { items: [{ id: 'builtin-codex' }], preference: { harness_id: 'builtin-codex' } } } });
+    assert.equal(syncCatalog.harnesses.items.length, 1);
+    assert.equal(syncRenders, 0, 'Settings page must NOT re-render/flash on silent catalog sync');
+    assert.equal(syncLoads, 0, 'Silent payload sync must NOT trigger redundant GET /harnesses');
+    syncState.route.page = 'fingpt';
+    handler({ detail: { payload: { items: [{ id: 'builtin-claude' }] } } });
+    assert.equal(syncRenders, 1, 'FinGPT page refreshes composer picker in-memory');
+    assert.equal(syncLoads, 0);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
 
   // 2. Boundary guard rejects switching external session to built-in without calling API
   const beforeCalls = apiCalls.length;
@@ -639,13 +677,40 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     const wb = createWorkbench(container);
     const detail = sampleExternalDetail();
     const route = parseRoute(sessionHash(detail));
-    const catalog = sampleCatalog({ harnessSessions: [detail] });
+    const harnessesWithLevels = sampleHarnesses();
+    harnessesWithLevels.items = harnessesWithLevels.items.map((it) =>
+      it.id === 'builtin-codex'
+        ? {
+            ...it,
+            model_entries: [
+              {
+                id: 'gpt-5.4',
+                label: 'GPT 5.4',
+                enabled: true,
+                favorite: true,
+                custom: false,
+                order: 0,
+                default_reasoning_effort: 'high',
+                reasoning_levels: [
+                  { id: 'low', label: 'Low' },
+                  { id: 'medium', label: 'Medium' },
+                  { id: 'high', label: 'High' },
+                  { id: 'xhigh', label: 'Extra' },
+                ],
+              },
+              { id: 'o3-pro', label: 'O3 Pro', enabled: true, favorite: false, custom: false, order: 1, reasoning_levels: [] },
+            ],
+          }
+        : it,
+    );
+    const catalog = sampleCatalog({ harnesses: harnessesWithLevels, harnessSessions: [detail] });
     const state = {
       route,
       detail,
       draft: '',
       selectedHarnessId: 'builtin-codex',
       selectedHarnessModel: 'gpt-5.4',
+      selectedReasoningEffort: 'high',
       terminalEngine: 'external_harness',
       researchMode: 'agent',
       sourceScope: ['datahub', 'uploads'],
@@ -654,6 +719,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
       expectedFormats: null,
     };
     const sent = [];
+    const modelSelections = [];
     const terminal = terminalModel({
       api: {},
       controller: { state, cancel: async () => {} },
@@ -669,19 +735,40 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
       topbar: topbarModel({ route }),
       rail: primaryRailModel({ route }),
       page: '',
-      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal }),
+      fingpt: fingptWorkspaceModel({
+        state,
+        route,
+        detail,
+        catalog,
+        terminal,
+        onModelChange: (val) => modelSelections.push(JSON.parse(val)),
+      }),
     });
     await flush();
 
-    // 1. Grouped Harness / Model selector with switching boundary
-    const select = container.querySelector('.fg-model');
-    assert.ok(select, 'Grouped Harness/Model select must render');
-    const groups = Array.from(select.querySelectorAll('optgroup'), (g) => g.getAttribute('label'));
-    assert.deepEqual(groups, [EXTERNAL_HARNESS_GROUP_LABEL, BUILTIN_LEGACY_GROUP_LABEL]);
-    const builtinOptgroup = select.querySelectorAll('optgroup')[1];
-    const builtinOpts = Array.from(builtinOptgroup.querySelectorAll('option'));
-    assert.ok(builtinOpts.length >= 2);
-    assert.equal(builtinOpts.every((o) => o.hasAttribute('disabled') && o.getAttribute('title') === EXTERNAL_TO_BUILTIN_TOOLTIP), true);
+    // 1. 3-Pane Liquid-Glass Model + Thinking Level Picker with switching boundary
+    const trigger = container.querySelector('.fg-picker-trigger');
+    assert.ok(trigger, '3-pane FinGPTModelPicker trigger must render when harnessesAllowed');
+    assert.match(trigger.textContent, /GPT 5\.4 · High/);
+    trigger.click();
+    await flush();
+    const popover = container.querySelector('.fg-picker-popover');
+    assert.ok(popover, '3-pane popover must open on trigger click');
+    // Built-in rail tab is disabled with exact tooltip inside external session
+    const builtinTab = popover.querySelector('[data-rail-tab="builtin"]');
+    assert.ok(builtinTab && builtinTab.hasAttribute('disabled'));
+    assert.equal(builtinTab.getAttribute('title'), EXTERNAL_TO_BUILTIN_TOOLTIP);
+    // Favorites rail tab & Settings '+' link exist
+    assert.ok(popover.querySelector('[data-rail-tab="favorites"]'));
+    assert.equal(popover.querySelector('.fg-picker-rail-settings').getAttribute('href'), '#/settings/agents');
+    // Right pane shows Thinking Levels for active model and clicking 'Extra' emits reasoningEffort: 'xhigh'
+    const levelsPane = popover.querySelector('[data-picker-levels]');
+    assert.ok(levelsPane, 'Thinking Level right pane must appear for models with reasoning_levels');
+    assert.match(levelsPane.textContent, /Thinking Level.*Low.*Medium.*High.*Extra/s);
+    popover.querySelector('[data-picker-level="xhigh"]').click();
+    await flush();
+    assert.deepEqual(modelSelections, [{ kind: 'external_harness', harnessId: 'builtin-codex', model: 'gpt-5.4', reasoningEffort: 'xhigh' }]);
+    assert.equal(container.querySelector('.fg-picker-popover'), null, 'Popover closes after selecting level');
 
     // 2. Plan / Todo with status icons, collapsible thinking & tool steps
     const taskRows = container.querySelectorAll('.fg-task-q');
@@ -751,7 +838,21 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
             ...it,
             version: '0.180.0',
             model_entries: [
-              { id: 'gpt-5.4', label: 'GPT 5.4 Display', enabled: true, favorite: true, custom: false, order: 0 },
+              {
+                id: 'gpt-5.4',
+                label: 'GPT 5.4 Display',
+                enabled: true,
+                favorite: true,
+                custom: false,
+                order: 0,
+                reasoning_levels: [
+                  { id: 'low', label: 'Low' },
+                  { id: 'medium', label: 'Medium' },
+                  { id: 'high', label: 'High' },
+                  { id: 'xhigh', label: 'Extra' },
+                ],
+                default_reasoning_effort: 'high',
+              },
               { id: 'o3-pro', label: 'O3 Pro', enabled: true, favorite: false, custom: true, order: 1 },
               { id: 'legacy-hidden', label: 'Hidden Legacy', enabled: false, favorite: false, custom: false, order: 2 },
             ],
@@ -814,8 +915,15 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(settingsHost.querySelector('[data-harness-detail]').getAttribute('data-harness-detail'), 'builtin-codex');
     assert.equal(settingsHost.querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
     assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"]'));
+    assert.equal(
+      settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"] [data-reasoning-count="4"]').textContent,
+      '4 档思考',
+    );
     assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="o3-pro"]'));
     assert.ok(settingsHost.querySelector('[data-hidden-models] [data-model-row="legacy-hidden"]'));
+    // Verify DOM container identity stays stable (no remount) and zero redundant GET /harnesses on clicks
+    const detailNodeBefore = settingsHost.querySelector('[data-harness-detail]');
+    const getCountBefore = requests.filter((r) => r.method === 'GET').length;
 
     const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
 
@@ -834,6 +942,8 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     await flush();
     const starReq = requests.findLast((r) => r.url.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
     assert.equal(starReq.body.favorite_models.includes('o3-pro'), true);
+    assert.equal(settingsHost.querySelector('[data-harness-detail]'), detailNodeBefore, 'Settings detail DOM must NOT remount on reorder/star');
+    assert.equal(requests.filter((r) => r.method === 'GET').length, getCountBefore, 'Reorder/star must NOT trigger redundant GET refetches');
 
     // Open Add Custom Model modal
     const addModelBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.includes('添加自定义模型'));
