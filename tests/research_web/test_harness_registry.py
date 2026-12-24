@@ -1,0 +1,551 @@
+"""Offline unit & contract tests for the shared External Harness Registry."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import socket
+import stat
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+
+from app.research_web.harness_registry import (
+    BUILTIN_HARNESSES,
+    FIRST_CLASS_FINGPT_IDS,
+    HarnessAccessDenied,
+    HarnessRegistryError,
+    HarnessRegistryService,
+    create_router,
+    discovery,
+    is_external_harness_allowed,
+    require_external_harness_access,
+    resolve_harness_for_fingpt,
+)
+from app.research_web.main import create_app
+from app.research_web.service import ResearchService
+from app.research_web.store import Store, StoreError
+
+
+class _NativeStub:
+    async def rpc(self, method, _payload):
+        if method == "host.describe":
+            return {"version": "fixture", "provider": "fixture", "cwd": None}
+        if method == "credentials.describe":
+            return {"credentials": {}}
+        return {"items": [], "entries": [], "skills": [], "accepted": True}
+
+    async def history(self, _sid):
+        return []
+
+    async def close(self):
+        return None
+
+    async def frames(self, _channel):
+        yield {"type": "connected", "channel": _channel}
+        await asyncio.Event().wait()
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.delenv("RWB_EXTERNAL_HARNESS_DISABLED", raising=False)
+    monkeypatch.delenv("RWB_EXTERNAL_HARNESS_ENABLED", raising=False)
+
+
+def _make_harness_app(tmp_path: Path) -> tuple[TestClient, HarnessRegistryService]:
+    svc = HarnessRegistryService(tmp_path / "state")
+    app = FastAPI()
+
+    @app.exception_handler(StoreError)
+    async def _handle_store_error(_request, exc: StoreError):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status,
+        )
+
+    app.include_router(create_router(service_override=svc))
+    return TestClient(app), svc
+
+
+def _make_executable(path: Path, version_text: str = "mock-cli 1.2.3") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"#!{sys.executable}\n" "import sys\n" f"print({version_text!r})\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def test_builtin_catalog_first_class_and_workbuddy_exclusion(tmp_path: Path) -> None:
+    client, _svc = _make_harness_app(tmp_path)
+
+    # Default GET /api/research/harnesses returns FinGPT-supported harnesses only
+    res = client.get("/api/research/harnesses")
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["allowed"] is True
+    assert data["access_allowed"] is True
+    assert data["scope"] == "fingpt"
+    ids = {item["id"] for item in data["items"]}
+
+    # All 4 first-class FinGPT harnesses + extensible CLIs present
+    assert set(FIRST_CLASS_FINGPT_IDS).issubset(ids)
+    assert {"builtin-opencode", "builtin-openclaw", "builtin-hermes"}.issubset(ids)
+
+    # WorkBuddy, Claude Desktop, Ollama, and T3 Code MUST NEVER appear in FinGPT scope
+    assert "builtin-workbuddy" not in ids
+    assert "builtin-claude-desktop" not in ids
+    assert "builtin-ollama" not in ids
+    assert all("workbuddy" not in item["id"].lower() for item in data["items"])
+    assert all("t3" not in item["id"].lower() for item in data["items"])
+
+    # ?fingpt_only=true alias matches default scope=fingpt
+    alias_res = client.get("/api/research/harnesses?fingpt_only=true")
+    assert alias_res.status_code == 200
+    assert {it["id"] for it in alias_res.json()["items"]} == ids
+
+    # Check adapter_type & tier metadata for the 4 first-class harnesses
+    by_id = {item["id"]: item for item in data["items"]}
+    assert by_id["builtin-codex"]["adapter_type"] == "codex"
+    assert by_id["builtin-claude"]["adapter_type"] == "claude_code"
+    assert by_id["builtin-agy"]["adapter_type"] == "antigravity"
+    assert by_id["builtin-external-dsh"]["adapter_type"] == "external_dsh"
+    assert by_id["builtin-external-dsh"]["kind"] == "external_dsh"
+    assert by_id["builtin-external-dsh"]["is_managed_builtin_dsh"] is False
+    for hid in FIRST_CLASS_FINGPT_IDS:
+        assert by_id[hid]["tier"] == "first_class"
+        assert by_id[hid]["fingpt_supported"] is True
+
+    # scope=all exposes WorkBuddy & Claude Desktop explicitly marked fingpt_supported=False
+    all_res = client.get("/api/research/harnesses?scope=all")
+    assert all_res.status_code == 200
+    all_by_id = {item["id"]: item for item in all_res.json()["items"]}
+    assert all_by_id["builtin-workbuddy"]["fingpt_supported"] is False
+    assert all_by_id["builtin-workbuddy"]["reports_supported"] is True
+    assert all_by_id["builtin-claude-desktop"]["fingpt_supported"] is False
+    assert all_by_id["builtin-ollama"]["fingpt_supported"] is False
+    assert len(BUILTIN_HARNESSES) == len(all_by_id)
+
+
+def test_discovery_extra_bin_dirs_and_missing_binary_graceful(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = tmp_path / "fake-local-bin"
+    codex_bin = _make_executable(fake_bin / "codex", "codex-cli 0.99.0")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    client, svc = _make_harness_app(tmp_path)
+    res = client.get("/api/research/harnesses?fingpt_only=true")
+    assert res.status_code == 200
+    by_id = {it["id"]: it for it in res.json()["items"]}
+
+    assert by_id["builtin-codex"]["available"] is True
+    assert by_id["builtin-codex"]["status"] == "ready"
+    assert by_id["builtin-codex"]["executable_path"] == str(codex_bin)
+    assert by_id["builtin-codex"]["resolved_command"] == str(codex_bin)
+
+    # Missing binaries fail gracefully with status="not_installed"
+    assert by_id["builtin-claude"]["available"] is False
+    assert by_id["builtin-claude"]["status"] == "not_installed"
+    assert by_id["builtin-agy"]["available"] is False
+    assert by_id["builtin-agy"]["status"] == "not_installed"
+
+    # Live probe succeeds for installed fake codex & caches last_probe
+    probe_ok = client.post("/api/research/harnesses/builtin-codex/probe")
+    assert probe_ok.status_code == 200, probe_ok.text
+    probe_payload = probe_ok.json()
+    assert probe_payload["available"] is True
+    assert probe_payload["probe"]["available"] is True
+    assert probe_payload["probe"]["version"] == "codex-cli 0.99.0"
+    assert probe_payload["item"]["last_probe"]["version"] == "codex-cli 0.99.0"
+
+    # Live probe for missing binary returns not_installed cleanly
+    probe_miss = client.post("/api/research/harnesses/builtin-claude/probe")
+    assert probe_miss.status_code == 200
+    assert probe_miss.json()["available"] is False
+    assert probe_miss.json()["status"] == "not_installed"
+
+    # Resolve ready harness succeeds; resolving missing harness raises 409 when require_ready=True
+    spec = svc.resolve_for_fingpt("builtin-codex", model="gpt-5.4")
+    assert spec.harness_id == "builtin-codex"
+    assert spec.adapter == "codex"
+    assert spec.executable_path == str(codex_bin)
+    assert spec.model == "gpt-5.4"
+
+    with pytest.raises(HarnessRegistryError) as exc:
+        svc.resolve_for_fingpt("builtin-claude", require_ready=True)
+    assert exc.value.status == 409
+    assert exc.value.code == "harness_unavailable"
+
+
+def test_external_dsh_cli_http_and_ws_configuration_and_probe(tmp_path: Path) -> None:
+    client, svc = _make_harness_app(tmp_path)
+
+    # Initially unconfigured
+    initial = client.get("/api/research/harnesses/builtin-external-dsh")
+    assert initial.status_code == 200
+    assert initial.json()["status"] == "unconfigured"
+    assert initial.json()["available"] is False
+    assert initial.json()["is_managed_builtin_dsh"] is False
+
+    probe_unconf = client.post("/api/research/harnesses/builtin-external-dsh/probe")
+    assert probe_unconf.status_code == 200
+    assert probe_unconf.json()["status"] == "unconfigured"
+    assert probe_unconf.json()["available"] is False
+
+    # Reject invalid endpoint scheme
+    bad = client.put(
+        "/api/research/harnesses/builtin-external-dsh",
+        json={"endpoint_url": "ftp://127.0.0.1:9999/dsh"},
+    )
+    assert bad.status_code == 422
+
+    # 1) Configure External DSH via real local HTTP endpoint + secret token
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, format, *args):
+            return None
+
+    server = HTTPServer(("127.0.0.1", 0), _HealthHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        upd_http = client.put(
+            "/api/research/harnesses/builtin-external-dsh",
+            json={
+                "endpoint_url": f"http://127.0.0.1:{port}/health",
+                "auth_token": "ext-dsh-secret-token",
+                "default_model": "dsh-pro-v1",
+                "custom_models": ["dsh-pro-v1", "dsh-fast-v1"],
+            },
+        )
+        assert upd_http.status_code == 200, upd_http.text
+        item = upd_http.json()["item"]
+        assert item["available"] is True
+        assert item["status"] == "ready"
+        assert item["transport"] == "http"
+        assert item["has_secret"] is True
+        assert "ext-dsh-secret-token" not in upd_http.text
+        assert item["default_model"] == "dsh-pro-v1"
+        assert "dsh-fast-v1" in item["models"]
+
+        probe_http = client.post("/api/research/harnesses/builtin-external-dsh/probe")
+        assert probe_http.status_code == 200
+        assert probe_http.json()["available"] is True
+        assert probe_http.json()["version"] == "HTTP 200"
+
+        spec = resolve_harness_for_fingpt(svc, "builtin-external-dsh")
+        assert spec.transport == "http"
+        assert spec.endpoint_url == f"http://127.0.0.1:{port}/health"
+        assert spec.auth_token == "ext-dsh-secret-token"
+        assert spec.model == "dsh-pro-v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # 2) Configure External DSH via WS endpoint (offline loopback TCP probe)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    ws_port = sock.getsockname()[1]
+    try:
+        upd_ws = client.put(
+            "/api/research/harnesses/builtin-external-dsh",
+            json={"endpoint_url": f"ws://127.0.0.1:{ws_port}/stream", "transport": "ws"},
+        )
+        assert upd_ws.status_code == 200, upd_ws.text
+        assert upd_ws.json()["item"]["transport"] == "ws"
+
+        probe_ws = client.post("/api/research/harnesses/builtin-external-dsh/probe")
+        assert probe_ws.status_code == 200
+        assert probe_ws.json()["available"] is True
+    finally:
+        sock.close()
+
+    # 3) Configure External DSH via CLI command
+    dsh_bin = _make_executable(tmp_path / "bin" / "external-dsh", "external-dsh 2.0.1")
+    upd_cli = client.put(
+        "/api/research/harnesses/builtin-external-dsh",
+        json={"endpoint_url": "", "command": str(dsh_bin), "args": ["--json"], "transport": "cli"},
+    )
+    assert upd_cli.status_code == 200, upd_cli.text
+    assert upd_cli.json()["item"]["transport"] == "cli"
+    assert upd_cli.json()["item"]["executable_path"] == str(dsh_bin)
+
+    probe_cli = client.post("/api/research/harnesses/builtin-external-dsh/probe")
+    assert probe_cli.status_code == 200
+    assert probe_cli.json()["available"] is True
+    assert probe_cli.json()["version"] == "external-dsh 2.0.1"
+
+
+def test_custom_cli_crud_model_catalog_and_t3_workbuddy_guard(tmp_path: Path) -> None:
+    client, svc = _make_harness_app(tmp_path)
+    custom_bin = _make_executable(tmp_path / "bin" / "my-harness", "my-harness 3.0")
+
+    # Create custom local_cli harness
+    create_res = client.post(
+        "/api/research/harnesses",
+        json={
+            "name": "My Research CLI",
+            "kind": "local_cli",
+            "command": str(custom_bin),
+            "args": ["--stream", "{prompt}"],
+            "default_model": "my-model-v1",
+            "models": ["my-model-v1", "my-model-v2"],
+            "custom_models": ["my-model-v3"],
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()["item"]
+    cid = created["id"]
+    assert created["fingpt_supported"] is True
+    assert created["available"] is True
+    assert created["models"] == ["my-model-v1", "my-model-v2", "my-model-v3"]
+
+    # Custom WorkBuddy or T3 Code entries are ALWAYS blocked from FinGPT
+    t3_res = client.post(
+        "/api/research/harnesses",
+        json={
+            "name": "T3 Code",
+            "kind": "local_cli",
+            "command": str(custom_bin),
+            "fingpt_supported": True,
+        },
+    )
+    assert t3_res.status_code == 201
+    t3_id = t3_res.json()["item"]["id"]
+    assert t3_res.json()["item"]["fingpt_supported"] is False
+
+    # Not listed under FinGPT scope
+    fingpt_ids = {
+        it["id"] for it in client.get("/api/research/harnesses?fingpt_only=true").json()["items"]
+    }
+    assert cid in fingpt_ids
+    assert t3_id not in fingpt_ids
+
+    # Cannot select T3 Code or WorkBuddy in preference or resolve_for_fingpt
+    for blocked_id in (t3_id, "builtin-workbuddy", "builtin-claude-desktop"):
+        pref_bad = client.put(
+            "/api/research/harnesses/preference",
+            json={"harness_id": blocked_id},
+        )
+        assert pref_bad.status_code == 422
+        assert pref_bad.json()["error"]["code"] == "harness_not_fingpt_supported"
+        with pytest.raises(HarnessRegistryError) as exc:
+            svc.resolve_for_fingpt(blocked_id, require_ready=False)
+        assert exc.value.status == 422
+        assert exc.value.code == "harness_not_fingpt_supported"
+
+    # Builtin cannot be deleted (409)
+    del_builtin = client.delete("/api/research/harnesses/builtin-codex")
+    assert del_builtin.status_code == 409
+    assert del_builtin.json()["error"]["code"] == "builtin_harness_protected"
+
+    # Set custom as preference, then delete custom -> preference cleared cleanly
+    assert (
+        client.put(
+            "/api/research/harnesses/preference", json={"harness_id": cid, "model": "my-model-v2"}
+        ).status_code
+        == 200
+    )
+    del_custom = client.delete(f"/api/research/harnesses/{cid}")
+    assert del_custom.status_code == 200
+    assert del_custom.json()["deleted"] == cid
+    assert client.get("/api/research/harnesses/preference").json()["harness_id"] == ""
+
+
+def test_fast_preference_persistence_across_service_restarts(tmp_path: Path) -> None:
+    custom_bin = _make_executable(tmp_path / "bin" / "codex-fake", "codex 1.0")
+    client, _svc = _make_harness_app(tmp_path)
+
+    # Override builtin-codex to point at our fake binary
+    upd = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={"command": str(custom_bin), "default_model": "gpt-5.4"},
+    )
+    assert upd.status_code == 200
+
+    put_pref = client.put(
+        "/api/research/harnesses/preference",
+        json={"harness_id": "builtin-codex", "model": "gpt-5.3-codex", "mode": "agent"},
+    )
+    assert put_pref.status_code == 200, put_pref.text
+    pref = put_pref.json()
+    assert pref["harness_id"] == "builtin-codex"
+    assert pref["model"] == "gpt-5.3-codex"
+    assert pref["mode"] == "agent"
+    assert pref["effective_harness_id"] == "builtin-codex"
+    assert pref["effective_model"] == "gpt-5.3-codex"
+    assert pref["updated_at"] > 0
+
+    # Reload a brand-new HarnessRegistryService against the same directory
+    svc2 = HarnessRegistryService(tmp_path / "state")
+    reloaded_pref = svc2.get_preference()
+    assert reloaded_pref["harness_id"] == "builtin-codex"
+    assert reloaded_pref["model"] == "gpt-5.3-codex"
+    assert reloaded_pref["mode"] == "agent"
+
+    # resolve_for_fingpt(None, None) honors saved preference
+    resolved = svc2.resolve_for_fingpt()
+    assert resolved.harness_id == "builtin-codex"
+    assert resolved.model == "gpt-5.3-codex"
+
+
+def test_multiuser_tenant_isolation_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, svc = _make_harness_app(tmp_path)
+
+    # 1. Local single-user: allowed
+    assert is_external_harness_allowed() is True
+    assert client.get("/api/research/harnesses").status_code == 200
+
+    # 2. Multi-user PRIMARY admin: allowed
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+    assert is_external_harness_allowed() is True
+    require_external_harness_access()
+    assert client.get("/api/research/harnesses").status_code == 200
+    assert client.get("/api/research/harnesses/preference").status_code == 200
+
+    # 3. Multi-user NON-PRIMARY tenant: FAIL-CLOSED 403 on ALL endpoints & helpers
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    assert is_external_harness_allowed() is False
+    with pytest.raises(HarnessAccessDenied) as exc:
+        require_external_harness_access()
+    assert exc.value.status == 403
+    assert exc.value.code == "external_harness_forbidden"
+
+    with pytest.raises(HarnessAccessDenied):
+        svc.resolve_for_fingpt("builtin-codex", require_ready=False)
+
+    for method, path, payload in (
+        ("GET", "/api/research/harnesses", None),
+        ("GET", "/api/research/harnesses?scope=all", None),
+        ("GET", "/api/research/harnesses/preference", None),
+        ("PUT", "/api/research/harnesses/preference", {"harness_id": "builtin-codex"}),
+        ("GET", "/api/research/harnesses/builtin-codex", None),
+        ("POST", "/api/research/harnesses", {"name": "Leak", "kind": "local_cli", "command": "sh"}),
+        ("PUT", "/api/research/harnesses/builtin-codex", {"default_model": "gpt-5.4"}),
+        ("DELETE", "/api/research/harnesses/builtin-codex", None),
+        ("POST", "/api/research/harnesses/builtin-codex/probe", None),
+    ):
+        resp = client.request(method, path, json=payload)
+        assert resp.status_code == 403, f"{method} {path} returned {resp.status_code}: {resp.text}"
+        assert resp.json()["error"]["code"] == "external_harness_forbidden"
+
+    # 4. Explicit RWB_TENANT_PRIMARY=0 also denied
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+    assert client.get("/api/research/harnesses").status_code == 403
+
+    # 5. Explicit policy kill-switch denies even local single-user
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    monkeypatch.setenv("RWB_EXTERNAL_HARNESS_DISABLED", "1")
+    assert is_external_harness_allowed() is False
+    assert client.get("/api/research/harnesses").status_code == 403
+
+
+def test_legacy_report_agents_migration_and_shared_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import keyring
+
+    values: dict[tuple[str, str], str] = {}
+    monkeypatch.setitem(sys.modules, "xlwings", None)
+    monkeypatch.delenv("RESEARCH_CREDENTIAL_HOME", raising=False)
+    monkeypatch.setattr(keyring, "get_password", lambda s, a: values.get((s, a)))
+    monkeypatch.setattr(keyring, "set_password", lambda s, a, v: values.__setitem__((s, a), v))
+    monkeypatch.setattr(keyring, "delete_password", lambda s, a: values.pop((s, a), None))
+
+    # Seed legacy report-agents storage BEFORE booting ResearchService
+    state_root = tmp_path / "state"
+    legacy_dir = state_root / "report-agents"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_bin = _make_executable(tmp_path / "bin" / "legacy-cli", "legacy-cli 0.5")
+    (legacy_dir / "registry.json").write_text(
+        json.dumps(
+            {
+                "custom_agents": [
+                    {
+                        "id": "custom-legacy-cli",
+                        "name": "Legacy Migrated CLI",
+                        "kind": "local_cli",
+                        "builtin": False,
+                        "command": str(legacy_bin),
+                        "args": ["{prompt}"],
+                        "input_mode": "arg",
+                        "timeout_seconds": 60,
+                        "enabled": True,
+                    }
+                ],
+                "overrides": {},
+                "default_agent_id": "custom-legacy-cli",
+                "workflow_defaults": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (legacy_dir / ".secrets.json").write_text(
+        json.dumps({"custom-legacy-cli:auth_token": "migrated-secret"}),
+        encoding="utf-8",
+    )
+
+    # Boot full ResearchService app and verify Reports + Shared Harness Registry share storage
+    service = ResearchService(_NativeStub(), Store(state_root))
+    app = create_app(service)
+    app.include_router(create_router())
+
+    with TestClient(app) as client:
+        # Migrated legacy custom CLI is visible in BOTH FinGPT registry AND Reports API
+        h_res = client.get("/api/research/harnesses?fingpt_only=true")
+        assert h_res.status_code == 200, h_res.text
+        h_ids = {it["id"] for it in h_res.json()["items"]}
+        assert "custom-legacy-cli" in h_ids
+
+        r_res = client.get("/api/research/report-agents")
+        assert r_res.status_code == 200, r_res.text
+        r_data = r_res.json()
+        r_ids = {it["id"] for it in r_data["items"]}
+        assert "custom-legacy-cli" in r_ids
+        assert "builtin-workbuddy" in r_ids
+        assert "builtin-claude-desktop" in r_ids
+        assert r_data["default_agent_id"] == "custom-legacy-cli"
+
+        # New custom CLI saved through /api/research/harnesses appears immediately in Reports
+        shared_bin = _make_executable(tmp_path / "bin" / "shared-cli", "shared-cli 1.0")
+        post_h = client.post(
+            "/api/research/harnesses",
+            json={
+                "name": "Shared CLI",
+                "kind": "local_cli",
+                "command": str(shared_bin),
+                "args": ["{prompt}"],
+            },
+        )
+        assert post_h.status_code == 201, post_h.text
+        shared_id = post_h.json()["item"]["id"]
+
+        r_after = client.get("/api/research/report-agents").json()
+        assert any(it["id"] == shared_id for it in r_after["items"])
+
+        # Secret file migrated with 0600 permissions
+        secrets_file = state_root / "harness-registry" / ".secrets.json"
+        assert secrets_file.is_file()
+        assert stat.S_IMODE(os.stat(secrets_file).st_mode) == 0o600
