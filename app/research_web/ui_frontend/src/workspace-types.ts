@@ -551,6 +551,62 @@ export interface MarketTableRow {
   symbol?: string;
 }
 
+export interface MarketCrossAssetItem {
+  id: string;
+  code: string;
+  label: string;
+  category: 'equity_fx' | 'commodity' | 'rate' | 'etf' | string;
+  price: number | null;
+  change_pct?: number | null;
+  change_bp?: number | null;
+  unit?: string;
+  digits?: number;
+  as_of?: string;
+  provider?: string;
+  href?: string;
+  asset_type?: 'index' | 'commodity' | 'rate' | 'etf' | 'fx' | string;
+}
+
+export interface MarketHoldingRecord {
+  symbol: string;
+  name: string;
+  action?: string;
+  status?: string;
+  trade_date?: string;
+  framework_id?: string | null;
+  entry_id?: string;
+  veto_triggered_at_entry?: boolean;
+  veto_reasons?: string[];
+  logic_alert?: PitCockpitJournalLogicAlert | null;
+  logic_link?: PitCockpitJournalLogicLink | null;
+}
+
+export interface MarketVetoRecord {
+  symbol: string;
+  name: string;
+  trade_date?: string;
+  reasons: string[];
+  sector_sw1?: string | null;
+}
+
+export interface MarketBriefPushChannel {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+}
+
+export interface MarketBriefPushPreview {
+  pushed: boolean;
+  dry_run: boolean;
+  title: string;
+  markdown: string;
+  channel_id?: string | null;
+  channels: MarketBriefPushChannel[];
+  reason?: string;
+  message?: string;
+}
+
 export interface MarketHubProps {
   activeView: MarketHubView;
   legacyQuotesBanner?: boolean;
@@ -558,11 +614,15 @@ export interface MarketHubProps {
   macroLoading?: boolean;
   livePollingActive?: boolean;
   lastUpdatedAt?: string;
+  accountNamespace?: string;
   globalIndices?: Array<Record<string, any>>;
   allQuotes?: Array<Record<string, any>>;
   quotesTradeDate?: string;
   quotesPreviousSession?: boolean;
   crossAssetByCode?: Record<string, Record<string, any>>;
+  crossAssetItems?: MarketCrossAssetItem[];
+  prevDayTotalAmount?: number | null;
+  prevDayTurnoverDate?: string;
   scaleSeriesByCode?: Record<string, Array<Record<string, any>>>;
   industryFlows?: Array<Record<string, any>>;
   flowsTradeDate?: string;
@@ -586,6 +646,15 @@ export interface MarketHubProps {
   macroForeignSentiment?: Array<Record<string, any>>;
   macroGoldDaily?: Array<Record<string, any>>;
   macroGoldKline?: Array<Record<string, any>>;
+  pitOverview?: PitCockpitOverviewData | null;
+  holdingsBySymbol?: Record<string, MarketHoldingRecord>;
+  vetoesBySymbol?: Record<string, MarketVetoRecord>;
+  logicThemes?: Array<Record<string, any>>;
+  briefPushOpen?: boolean;
+  briefPushLoading?: boolean;
+  briefPushSending?: boolean;
+  briefPushPreview?: MarketBriefPushPreview | null;
+  briefPushError?: string;
   previewSymbol?: string;
   previewName?: string;
   previewTab?: 'timeshare' | 'kline';
@@ -621,6 +690,28 @@ export interface MarketHubProps {
   onCockpitUpdateJournal?: (entryId: string, payload: PitCockpitUpdateJournalPayload) => Promise<any> | void;
   onCockpitDeleteJournal?: (entryId: string) => Promise<any> | void;
   onOpenRecap?: () => void;
+  onOpenBriefPush?: () => void;
+  onCloseBriefPush?: () => void;
+  onSendBriefPush?: (channelId?: string | null) => Promise<void> | void;
+  onAskStockAnomaly?: (
+    quoteOrItem: Record<string, any> | string,
+    extra?: {
+      veto?: Record<string, any> | null;
+      themes?: Array<Record<string, any>>;
+      isHolding?: boolean;
+      limitUpRow?: Record<string, any> | null;
+    },
+  ) => void;
+  onSendToLogicIntake?: (payload: {
+    title: string;
+    text: string;
+    target_symbol?: string;
+    source_label?: string;
+    origin_href?: string;
+    evidence_tier?: 'L0' | 'L1' | 'L2';
+    doc_date?: string;
+    target_theme_slug?: string;
+  }) => void;
   onToggleWatchlist?: (symbol: string, name: string) => void;
   onOpenDetail?: (symbol: string) => void;
   onOpenPreview?: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
