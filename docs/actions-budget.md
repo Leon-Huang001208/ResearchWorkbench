@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+主线刷新时按[合同复用条件](delivery-preflight.md#主线更新与分级复用)减少重复分片。scope 只读查询 Actions，保留当前 PR 两项必需检查和所有主线、手动、平台任务。
+
 本地 Node 合批只减少同一候选的重复文件执行。新增路径继续保留 `project-constraints`，涉及代码与测试的新增规则还会选中 `research-web-checks`。本地计时不抵扣 Actions 用量，PR 和主线工作流的触发、分片及配额核对方式保持不变。
 
 > **2026-12-21 策略模块 Phase 1A 分片登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py` 登记 `tests/research_web/test_strategy_workspace_v2.py`（全量模块 `327 → 328`），并同步 `tests/javascript/actions_quota_governance.test.mjs`，不改变工作流拓扑、runner 或作业时限。

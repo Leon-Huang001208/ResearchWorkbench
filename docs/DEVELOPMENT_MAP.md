@@ -1,5 +1,7 @@
 # Research Workbench Development Map
 
+主线刷新时，`ci_scope.py` 选择 Web 分片，`contract_reuse.mjs` 查同一 PR 的原始成功任务，`checks` 汇总。证据不足执行原分片，见[交付预检](delivery-preflight.md)。
+
 ## FinGPT 新版问答
 
 页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。

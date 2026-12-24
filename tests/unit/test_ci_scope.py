@@ -145,6 +145,19 @@ def test_changed_paths_include_exact_paths_or_promote_to_full(
     assert ci_scope.changed_pr_files(BASE, HEAD) == expected
 
 
+def test_local_scope_preserves_history_and_fails_closed(monkeypatch) -> None:
+    monkeypatch.setenv("RWB_SCOPE_LOCAL", "1")
+
+    def local_diff(argv, **_kwargs):
+        assert argv == ["git", "diff", "--name-status", "--no-renames", "-z", BASE, HEAD]
+        return SimpleNamespace(returncode=0, stdout=b"M\0docs/README.md\0")
+
+    monkeypatch.setattr(ci_scope.subprocess, "run", local_diff)
+    assert ci_scope.changed_pr_files(BASE, HEAD) == ["docs/README.md"]
+    monkeypatch.setattr(ci_scope.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    assert ci_scope.changed_pr_files(BASE, HEAD) == []
+
+
 def test_invalid_or_failed_git_diff_keeps_the_full_scope(monkeypatch) -> None:
     def fake_run(*_args, **_kwargs):
         return SimpleNamespace(returncode=1)
