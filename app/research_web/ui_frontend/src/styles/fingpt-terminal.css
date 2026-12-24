@@ -2691,7 +2691,7 @@ a.fg-icon-action.rwb-button:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.fg-export-item.rwb-button {
+dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant] {
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
@@ -2702,38 +2702,45 @@ a.fg-icon-action.rwb-button:hover {
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
   text-align: left;
+  white-space: normal;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
-.fg-export-item.rwb-button:hover:not(:disabled) {
+dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant]:hover:not(:disabled) {
   background: var(--hover);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  box-shadow: var(--shadow-xs, var(--shadow-sm));
 }
-.fg-export-item.rwb-button[aria-pressed='true'] {
+dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant][aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
-.fg-export-item .ui-icon {
+dialog.rwb-dialog.fg-export-modal .fg-export-item .ui-icon {
   flex: none;
   width: var(--space-4);
   height: var(--space-4);
   margin-top: 2px;
   color: var(--accent);
 }
-.fg-export-item > span {
+dialog.rwb-dialog.fg-export-modal .fg-export-item > span {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
-.fg-export-item strong {
+dialog.rwb-dialog.fg-export-modal .fg-export-item strong {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   color: var(--text);
+  line-height: var(--leading-snug);
 }
-.fg-export-item small {
+dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-xs);
   color: var(--muted);
   font-weight: var(--weight-normal);
@@ -2795,11 +2802,11 @@ a.fg-icon-action.rwb-button:hover {
   color: var(--muted);
 }
 
-:root[data-theme='dark'] .fg-export-item.rwb-button {
+:root[data-theme='dark'] dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant] {
   border-color: color-mix(in srgb, var(--text) 10%, transparent);
   background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
 }
-:root[data-theme='dark'] .fg-export-item.rwb-button:hover:not(:disabled) {
+:root[data-theme='dark'] dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
