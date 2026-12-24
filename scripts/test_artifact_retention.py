@@ -538,7 +538,7 @@ def _research_controller(record: dict, proof: Path, controller: Path, digest: st
     observed = (
         record["contents"]["logicalBytes"]
         if "contents" in record
-        else _usage_bytes(Path(record["root"]))
+        else _scan(Path(record["root"]), record["device"])["logicalBytes"]
     )
     expected = {
         "task": task,
