@@ -794,7 +794,7 @@ def test_hit_rechecks_document_on_missing_content(api, endpoint, status):
         assert response.json()["content"] == "A cited paragraph"
 
 
-def test_attribution_distinct_relay_files_share_original(api):
+def _relay_evidence(api):
     import hashlib
 
     client, host, upstream, _ = api
@@ -850,7 +850,7 @@ def test_attribution_distinct_relay_files_share_original(api):
     )
     hits = [item["hit_id"] for item in response.json()["items"]]
     assert len(hits) == 2
-    payload["attributions"][0]["relay_hit_ids"] = hits
+    payload["attributions"][0].update(category="conclusion", relay_hit_ids=hits)
     assert (
         client.post("/api/research/knowledge/freeze", json=payload, headers=headers).status_code
         == 422
@@ -859,6 +859,74 @@ def test_attribution_distinct_relay_files_share_original(api):
     frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
     assert frozen.status_code == 200, frozen.text
     read["evidence_ids"].append(frozen.json()["id"])
+    return read, headers, hits
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ("download", 403),
+        ("original", 409),
+        ("chunks", 409),
+        ("disabled", 409),
+        ("version", 409),
+        ("offline", 503),
+    ],
+)
+def test_reuse_rechecks_sources_after_relay_read(api, change, expected):
+    from app.research_web.store import StoreError
+
+    client, host, upstream, _ = api
+    read, headers, hits = _relay_evidence(api)
+    read["mode"] = "reuse"
+    url = "/api/research/knowledge/read"
+    response = client.post(url, json=read, headers=headers)
+    assert response.status_code == 200, response.text
+    items = response.json()["groups"][0]["items"]
+    assert [item["evidence_id"] for item in items] == read["evidence_ids"]
+    assert [row["hit_id"] for row in items[1]["relays"]] == hits
+    assert all(row["document_version"] == 1 for row in [*items, *items[1]["relays"]])
+    original, chunks, document = upstream.original, upstream.chunks, upstream.document
+    changed = False
+
+    async def read_chunks(identifier):
+        nonlocal changed
+        rows = await chunks(identifier)
+        if identifier == "d3" and not changed:
+            changed = True
+            if change == "version":
+                host.knowledge.sync.rows[0]["version"] += 1
+        if changed and identifier == "d2" and change == "chunks":
+            rows[0]["content"] = "revised relay"
+        return rows
+
+    async def download(identifier):
+        if changed and identifier == "d1":
+            if change == "download":
+                raise StoreError("denied", "weknora_scope_denied", 403)
+            if change == "original":
+                return b"revised original"
+        return await original(identifier)
+
+    async def metadata(identifier):
+        if changed and identifier == "d2" and change == "offline":
+            raise StoreError("offline", "weknora_unavailable", 503)
+        row = await document(identifier)
+        if changed and identifier == "d2" and change == "disabled":
+            row["enable_status"] = "disabled"
+        return row
+
+    upstream.original, upstream.chunks, upstream.document = download, read_chunks, metadata
+    rejected = client.post(url, json=read, headers=headers)
+    assert changed and rejected.status_code == expected, rejected.text
+    for private in ("Source", "A cited paragraph", "明年收入预计增长", "示例企业", *hits):
+        assert private not in rejected.text
+
+
+def test_attribution_distinct_relay_files_share_original(api):
+    client, host, _, _ = api
+    read, headers, hits = _relay_evidence(api)
+    sync = host.knowledge.sync
     response = client.post("/api/research/knowledge/read", json=read, headers=headers)
     assert response.status_code == 200, response.text
     result = response.json()
