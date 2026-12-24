@@ -608,6 +608,28 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
     ],
     shortcuts: COMMON_SHORTCUTS,
   },
+  'delivery': {
+    id: 'delivery',
+    module: '成果',
+    title: '成果交付中心',
+    tagline: '按当前账号权限集中检索研究任务与单件成果文件，回跳前重新核验来源与状态。',
+    modules: [
+      {
+        name: '任务与单件检索',
+        summary: '按关键词、视图（任务/文件）与定稿状态筛选当前账号可读的研究会话与报告运行成果。',
+      },
+      {
+        name: '来源复核回跳',
+        summary: '打开来源前重新校验活动会话或报告工作流访问权，撤权或失效记录统一拒绝并提示。',
+      },
+    ],
+    steps: [
+      '在顶部搜索框按名称或关键词筛选研究任务或单件成果文件。',
+      '切换「全部 / 草稿 / 已定稿 / 缺件」快速定位待补件或已定稿条目。',
+      '点击「查看来源」复核权限后跳回原研究会话或报告生产页指定运行。',
+    ],
+    shortcuts: COMMON_SHORTCUTS,
+  },
   'settings': {
     id: 'settings',
     module: '系统',
@@ -719,6 +741,10 @@ export function resolvePageGuide(
     return path.startsWith('reports/')
       ? PAGE_GUIDE_CATALOG['reports-detail']
       : PAGE_GUIDE_CATALOG['reports'];
+  }
+
+  if (path === 'delivery' || path.startsWith('delivery/')) {
+    return PAGE_GUIDE_CATALOG['delivery'];
   }
 
   if (path === 'skills' || path.startsWith('skills/')) {

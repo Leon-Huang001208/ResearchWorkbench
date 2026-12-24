@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+成果交付中心将离线用例 `tests/research_web/test_delivery_center.py` 纳入 `FULL_CI_SELECTORS`，全量模块由 341 增至 342。沿用四路加权分片和默认缺权估算，保持现有工作流、执行器、作业时限与配额门槛。
+
 主线刷新时按[合同复用条件](delivery-preflight.md#主线更新与分级复用)减少重复分片。scope 只读查询 Actions，保留当前 PR 两项必需检查和所有主线、手动、平台任务。
 
 2026-12-24 自动化调度新增取消结果与仓库就绪检查。`market_` 定向测试已达 45 个模块，`app/research_web/market_store/` 下的 `__init__.py` 和 `operation.py` 变更升至四路全量，覆盖调度测试。仅改这两处时，合同作业的合计时限由 25 增至 100 个 runner 分钟。其余行情存储路径保持原范围。`automation/` 定向测试补入 `test_datahub_warehouse.py`，从 13 增至 14 个模块，仍走单路。每个作业的 25 分钟时限及工作流配置保持不变。

@@ -43,6 +43,7 @@ from .client import DSHClient, ExternalExecutionClient, RuntimeFailure
 from .credential_backend import default_credential_backend
 from .datahub.external_sources import dev_local_request
 from .datahub.routes import router as datahub_router
+from .delivery_center import router as delivery_center_router
 from .discovery.routes import router as discovery_router
 from .documentation import DOCUMENT_NAMES
 from .documentation import router as documentation_router
@@ -569,6 +570,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(aihot_router)
     app.include_router(ai_news_router)
     app.include_router(datahub_router)
+    app.include_router(delivery_center_router)
     app.include_router(local_store_router)
     app.include_router(knowledge_router)
     app.include_router(dossier_signal_router)

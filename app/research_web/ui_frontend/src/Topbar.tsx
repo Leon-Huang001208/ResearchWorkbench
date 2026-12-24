@@ -364,6 +364,7 @@ const QUICK_COMMANDS: Array<{
   { id: 'reports-workflows', label: '固定报告', group: '报告', href: '#/reports?view=workflows', icon: 'clock', keywords: '工作流 周报 日报 月报 MCP 定时 Harness' },
   { id: 'reports-library', label: '报告库', group: '报告', href: '#/reports?view=library', icon: 'folder', keywords: '项目稿件 本机研报 团队研报 历史报告' },
   { id: 'reports-templates', label: '模板库', group: '报告', href: '#/reports?view=templates', icon: 'layers', keywords: '报告模板 团队模板' },
+  { id: 'delivery', label: '成果交付中心', group: '成果', href: '#/delivery', icon: 'archive', keywords: '研究任务 单件成果 交付 定稿 缺件' },
   { id: 'topics-embeds', label: '研究看板', group: '专题', href: '#/topics', icon: 'navTopics', keywords: '专题 研究看板 黄金 美元流动性 AInvest AI供给侧 债市 厄尔尼诺 见证逆潮 推理芯片 存储芯片' },
   { id: 'skills', label: '技能', group: '能力', href: '#/skills?kind=skill', icon: 'spark', keywords: '能力 能力中心 技能 工作流 大师视角' },
   { id: 'skills-connector', label: '连接器', group: '能力', href: '#/skills?kind=connector', icon: 'plug', keywords: '能力 连接器 DataHub 工具 MCP 在线调试 数据接口' },

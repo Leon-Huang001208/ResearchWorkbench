@@ -512,8 +512,12 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 697
+    assert len(operations) == 699
     assert snapshot_ops == live_ops
+    sessions = next(d for d in snapshot["domains"] if d["slug"] == "sessions")
+    assert "### GET /api/research/delivery-center\n" in sessions["markdown"]
+    detail = sessions["markdown"].split("### GET /api/research/delivery-center/{task_id}\n", 1)[1]
+    assert "已撤权时统一返回 404" in detail.split("\n### ", 1)[0]
     assert "POST /api/research/logic/discovery-claims" in live_ops
     for route in (
         "PUT /api/research/report-runs/{run_id}/citations",
@@ -551,10 +555,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 697,
+        "operations": 699,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 688,
+        "untyped_response_operations": 690,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -566,7 +570,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 688 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 690 个操作的响应结构尚未登记"
         in api_manual
     )
 

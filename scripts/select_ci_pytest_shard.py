@@ -97,6 +97,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_datahub_wind_api.py",
     "tests/research_web/test_datahub_wind_excel_weekly.py",
     "tests/research_web/test_delivery_cache.py",
+    "tests/research_web/test_delivery_center.py",
     "tests/research_web/test_delivery_transfer.py",
     "tests/research_web/test_discovery.py",
     "tests/research_web/test_discovery_routes.py",

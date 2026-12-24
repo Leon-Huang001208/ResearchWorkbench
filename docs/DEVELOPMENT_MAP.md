@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## 成果交付中心
+
+`app/research_web/delivery_center.py` 提供任务查询与来源复核，界面见 `ui_frontend/src/DeliveryCenter.tsx`。四路全量覆盖 `tests/research_web/test_delivery_center.py`，分片清单见 `scripts/select_ci_pytest_shard.py`。详见[成果交付中心](delivery-center.md)。
+
 治理见[管理中心](research-web-system-impact.md)、[情报转主张](../app/research_web/logic/discovery-claims.md)、[日程采集](research-web-datahub.md)与[中断恢复](research-web-storage-retention.md)；主线刷新由 `ci_scope.py` / `contract_reuse.mjs` 复用分片，见[交付预检](delivery-preflight.md)。
 
 ## FinGPT 新版问答

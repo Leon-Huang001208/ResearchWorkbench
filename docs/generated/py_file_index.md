@@ -4326,7 +4326,7 @@ Classes:
   - Authenticated Host inputs for DataHub's single-period reader, never JSON.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver_completed, _deliver, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _resume, _resume_delivery, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver_completed, _deliver, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
 
 Functions:
 - `_definition_transaction`
@@ -8220,6 +8220,33 @@ Functions:
 - `accepted_task_cancel`
   - Pure server task identity; pending/foreign cancellations grant nothing.
 - `expected_formats`
+
+
+## `app/research_web/delivery_center.py`
+
+Module docstring:
+> Live, tenant-local delivery index. No persisted search results or file URLs.
+
+Imports:
+- `copy`
+- `core.observability`
+- `delivery`
+- `fastapi`
+- `hashlib`
+- `pathlib`
+- `report_workflows.collaboration_acl`
+- `scenario_handoffs`
+- `store`
+- `typing`
+
+Functions:
+- `_report`
+- `_files`
+- `_rows`
+- `search`
+  - 按当前账号的来源权限检索任务或单件成果，不提供下载地址。
+- `resolve`
+  - 回跳前重新核验来源。任务不存在或已撤权时统一返回 404。
 
 
 ## `app/research_web/delivery_validation.py`
@@ -13628,6 +13655,7 @@ Imports:
 - `datahub.external_sources`
 - `datahub.routes`
 - `datetime`
+- `delivery_center`
 - `discovery.routes`
 - `documentation`
 - `dossier_signal_routes`
@@ -13637,8 +13665,7 @@ Imports:
 - `event_timeline.routes`
 - `fastapi`
 - `fastapi.exceptions`
-- `fastapi.responses`
-- ... 61 more
+- ... 62 more
 
 Classes:
 - `NewSession`
@@ -18461,11 +18488,14 @@ Imports:
 - `core.observability`
 - `delivery_submission`
 - `fastapi`
+- `hashlib`
 - `json`
 - `models`
 - `os`
 - `pathlib`
 - `pydantic`
+- `scenario_handoffs`
+- `store`
 - `tempfile`
 - `threading`
 - `time`
@@ -18485,17 +18515,26 @@ Functions:
 - `_save_store`
 - `_normalize_target`
 - `_catalog_payload`
+- `_plan_owner`
 - `list_workflow_delivery_plans`
 - `save_workflow_delivery_plan`
 - `delete_workflow_delivery_plan`
-- `_match_run_artifacts`
-- `_dispatch_single_target`
-- `_summarize_execution`
+- `_validate_ids`
+- `_digest`
+- `_authorized`
+- `_source`
+- `_verify_file`
+- `_approved_at`
+- `_latest`
+- `_check`
+- `_summary`
+- `_evaluate`
+- `_visible`
 - `list_run_deliveries`
 - `_submission`
+- `_recheck_registered_manifests`
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
-  - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
 
 
 ## `app/research_web/report_workflows/delivery_presend.py`

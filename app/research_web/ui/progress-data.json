@@ -3,6 +3,36 @@
   "asOf": "2026-12-22",
   "features": [
     {
+      "id": "delivery-center-and-report-schedules",
+      "module": "成果",
+      "title": "成果检索、交付版本登记与旧日程模拟",
+      "summary": "按任务或单件查找成果，返回原会话或报告运行。逐目标核验授权和版本后登记。在运行计划中手动模拟旧日程，对比三项下一次触发时间。",
+      "scope": "成果交付中心、报告生产与运行计划",
+      "next": "核对跨账号访问、来源回跳、缺件重试及日程移交，完成 macOS 与 CI 验收。",
+      "owner": "RWB 项目维护者",
+      "source": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/delivery-center.md",
+      "updated": "2026-12-22",
+      "status": "validating",
+      "platforms": [
+        "macos"
+      ],
+      "included": true,
+      "activation": "unknown",
+      "limitations": "受限租户排除绑定报告。登记不发送文件。模拟不迁移日程，也不生成报告。",
+      "evidence": [
+        {
+          "kind": "reference",
+          "label": "版本登记规则",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/delivery-versions.md"
+        },
+        {
+          "kind": "reference",
+          "label": "旧日程移交规则",
+          "url": "https://github.com/Leon-Huang001208/ResearchWorkbench/blob/master/docs/research-web-capabilities.md"
+        }
+      ]
+    },
+    {
       "id": "automation-business-events",
       "module": "自动化",
       "title": "查看业务事件与重试失败订阅",

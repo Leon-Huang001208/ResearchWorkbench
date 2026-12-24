@@ -117,6 +117,13 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     ],
   },
   {
+    page: 'delivery',
+    title: '成果',
+    href: '#/delivery',
+    icon: 'archive',
+    items: [{ id: 'delivery', label: '成果交付中心', href: '#/delivery', icon: 'archive' }],
+  },
+  {
     page: 'topics',
     title: '专题',
     href: '#/topics',

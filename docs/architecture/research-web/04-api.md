@@ -1,5 +1,9 @@
 # Research Web 接口清单
 
+在[成果交付中心](../../delivery-center.md)，`GET /api/research/delivery-center` 按 `q`、`view=tasks|files` 和 `status=all|draft|final|missing` 筛选当前账号可读的成果。回跳前调用 `GET /api/research/delivery-center/{task_id}` 复核来源。失效、撤权或在受限租户中访问绑定报告均返回 404。两个接口只读，不提供下载地址。
+
+[报告交付登记](../../delivery-versions.md)沿用原方案、执行、历史与局部重试接口。逐目标复核授权、格式、版本和摘要后仅作内部登记。旧记录缺少版本清单时不能重试，原件失效时不替换为新版本。
+
 市场模块新增只读 `GET /api/research/market/lake-anchors`（按 SQLite `mode=ro` 返回本地湖十年国债、汇率、南向净流与两融锚点）与 `POST /api/research/market/brief/push`（要求 `X-Research-User-Action: ?1`，支持 `dry_run` 预览并复用既有 `DeliveryChannelStore` / `DeliveryTransport` 推送盘后速报）。
 
 能力列表与详情的 `readiness.admitted` 包含已发布工作流的步骤工具要求。模型工具能力未验证时，显式发送需要工具的工作流返回 HTTP 409 和 `model_tool_capability_unverified`。
