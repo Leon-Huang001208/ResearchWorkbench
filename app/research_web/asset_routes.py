@@ -205,13 +205,26 @@ class WatchlistImportConfirm(BaseModel):
         return value
 
 
+NoteScope = Literal["issuer", "security", "fund"]
+
+
 class NoteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: NoteScope | None = None
     asset: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
     text: str = Field(min_length=1, max_length=10000)
 
 
 class NotePatch(BaseModel):
-    text: str = Field(min_length=1, max_length=10000)
+    model_config = ConfigDict(extra="forbid")
+    text: str | None = Field(default=None, min_length=1, max_length=10000)
+    scope: NoteScope | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.text is None and self.scope is None:
+            raise ValueError("missing_note_change")
+        return self
 
 
 class AlertCreate(BaseModel):
@@ -507,12 +520,16 @@ async def notes(request: Request):
 
 @router.post("/asset-notes", status_code=201)
 async def create_note(body: NoteCreate, request: Request):
-    return request.app.state.research.asset_workspace.create_note(body.asset, body.text)
+    return request.app.state.research.asset_workspace.create_note(
+        body.asset, body.text, scope=body.scope
+    )
 
 
 @router.patch("/asset-notes/{note_id}")
 async def patch_note(note_id: str, body: NotePatch, request: Request):
-    return request.app.state.research.asset_workspace.patch_note(note_id, body.text)
+    return request.app.state.research.asset_workspace.patch_note(
+        note_id, body.text, scope=body.scope
+    )
 
 
 @router.get("/asset-alerts")

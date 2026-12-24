@@ -1,5 +1,7 @@
 # Research Web 能力与平台证据
 
+资料预检依赖 `dir_fd`、`O_NOFOLLOW`、`O_DIRECTORY` 和 `O_NONBLOCK`。缺失能力时拒绝预检。macOS 合成测试只覆盖本机行为。
+
 Mac mini Native 的常驻停服预检与跨重启 `recover` `st_dev` 刷新已用隔离夹具验证。该结果仅覆盖本机控制器行为，正式网关恢复、Docker 与 Windows、Linux 原生验收各自单独记录。
 
 > **2026-12-17 Windows 实测与 `fcntl` 兼容修复**：
