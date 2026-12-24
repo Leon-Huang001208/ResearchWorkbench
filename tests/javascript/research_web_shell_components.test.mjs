@@ -1686,9 +1686,12 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
           limitUpRows: [
             { symbol: '600519.SH', name: '贵州茅台', industry: '白酒', price: 1520, change_pct: 10.0, limit_up_days: 1 },
           ],
-          upcomingEvents: [
-            { occurrence_start: '2099-01-01', title: '央行报告', markets: ['CN'], source_url: 'https://example.com/event' },
+          crossAssetItems: [
+            { id: 'FTSE_A50', code: 'FTSE_A50', label: '富时A50', category: 'equity_fx', price: 13200, change_pct: 0.45, href: 'https://example.com/a50' },
           ],
+          holdingsBySymbol: {
+            '600519.SH': { symbol: '600519.SH', name: '贵州茅台', trade_date: '2026-12-20' },
+          },
         },
       });
       await flush();
@@ -1696,10 +1699,12 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
       assert.ok(hubNode, `MarketWorkspace must mount for ${view}`);
       assert.equal(hubNode.getAttribute('data-market-hub'), view);
       if (view === 'dashboard') {
-        const evLink = container.querySelector('.rwb-mkt-ev-link');
-        assert.ok(evLink);
-        assert.equal(evLink.getAttribute('target'), '_blank');
-        assert.equal(evLink.getAttribute('rel'), 'noopener noreferrer');
+        const tapeLink = container.querySelector('.rwb-mkt-tape-item');
+        assert.ok(tapeLink);
+        assert.equal(tapeLink.tagName, 'A');
+        assert.equal(tapeLink.getAttribute('target'), '_blank');
+        assert.equal(tapeLink.getAttribute('rel'), 'noopener noreferrer');
+        assert.ok(container.querySelector('[data-mkt-slot="dash-holdings-watchlist"]'));
       }
       if (view === 'sectors') {
         const tableWrap = container.querySelector('.rwb-mkt-table-wrap');

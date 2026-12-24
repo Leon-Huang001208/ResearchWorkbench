@@ -493,7 +493,7 @@ test('shared .rwb-sticky-page-head contract is defined in shell.css, resets nest
     'app/research_web/ui_frontend/src/ReportsWorkspace.tsx',
     'app/research_web/ui_frontend/src/MarketWorkspace.tsx',
     'app/research_web/ui_frontend/src/AssetWorkspace.tsx',
-    'app/research_web/ui_frontend/src/IntelWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
     'app/research_web/ui_frontend/src/SimulationWorkspace.tsx',
     'app/research_web/ui_frontend/src/EventLabSection.tsx',
     'app/research_web/ui_frontend/src/OperationsWorkspace.tsx',
@@ -506,11 +506,11 @@ test('shared .rwb-sticky-page-head contract is defined in shell.css, resets nest
   }
 
   // Preserve .discovery-page > .intel-page-header / .intel-page > .intel-page-header direct-child selector contract.
-  const intelSrc = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const intelSrc = read('app/research_web/ui_frontend/src/IntelLegacyViews.tsx');
   assert.match(
     intelSrc,
     /<div className="intel-page hot-reader">\s*<header className="intel-page-header\b[^"]*">/,
-    'IntelWorkspace.tsx must keep <header className="intel-page-header ..."> as a direct child of .intel-page',
+    'IntelLegacyViews.tsx must keep <header className="intel-page-header ..."> as a direct child of .intel-page',
   );
 });
 
@@ -586,7 +586,7 @@ test('Gate 2 regressions: edge-to-edge sticky head max-width, narrow Watchlist s
   const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css');
   const batch4Css = read('app/research_web/ui_frontend/src/styles/batch4-research-depth.css');
   const intelCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
-  const intelSrc = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const intelSrc = read('app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx');
 
   // 1. .rwb-sticky-page-head explicitly sets max-width: none so workspace > * { max-width: 100% } never clips edge-to-edge sticky header.
   const stickyRules = findCssRules(shellCss, /^#app\s+\.app-shell\s+#main\s+\.rwb-sticky-page-head$/);
@@ -708,7 +708,15 @@ test('skills source and institute group filters round-trip cleanly via URL hash 
 });
 
 test('IntelWorkspace search bars share persistent IntelSearchBox history across discovery, hot, research, and calendar', () => {
-  const intelSrc = read('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
+  const intelSrc = [
+    'app/research_web/ui_frontend/src/intel/IntelSearchBox.tsx',
+    'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
+  ]
+    .map((rel) => read(rel))
+    .join('\n');
   const intelCss = read('app/research_web/ui_frontend/src/styles/phase3-intel.css');
 
   assert.match(intelSrc, /INTEL_SEARCH_HISTORY_STORAGE_KEY\s*=\s*'rwb\.intel\.searchHistory\.v1'/);

@@ -561,8 +561,16 @@ test('navigation realignment sets market=3, logic=3, simulation=5 (default macro
   assert.equal(marketTsx.includes('#/market?view=macro'), false, 'MarketWorkspace macro links must point to #/simulation/macro');
   assert.ok(marketTsx.includes('#/simulation/macro'));
 
-  const intelTsx = readText('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
-  assert.equal(intelTsx.includes('#/assets?view=dossiers'), false, 'IntelWorkspace dossier links must point to #/frameworks/entities');
+  const intelTsx = [
+    'app/research_web/ui_frontend/src/IntelWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
+  ]
+    .map((rel) => readText(rel))
+    .join('\n');
+  assert.equal(intelTsx.includes('#/assets?view=dossiers'), false, 'Intel workspaces dossier links must point to #/frameworks/entities');
   assert.ok(intelTsx.includes('#/frameworks/entities'));
 });
 

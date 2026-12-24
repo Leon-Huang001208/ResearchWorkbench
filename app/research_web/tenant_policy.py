@@ -145,6 +145,7 @@ async def check_request(request) -> JSONResponse | None:
             path
             in {
                 "/api/research/internal/pit/read",
+                "/api/research/internal/system-impact",
                 "/api/research/internal/plugin-runtime/freeze",
                 "/api/research/internal/plugin-runtime/unfreeze",
                 "/api/research/internal/plugin-runtime/commit",

@@ -1433,6 +1433,59 @@ def test_draft_check_publish_copy_versions_disable_rollback_export(api):
     assert copied.json()["status"] == "draft"
 
 
+def test_published_dependency_readiness_tracks_skill_and_workflow(api, monkeypatch):
+    import importlib.metadata
+
+    client, _, service = api
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    real_version = importlib.metadata.version
+    installed = "1.0"
+
+    def version(name):
+        if name != "fixture-linked":
+            return real_version(name)
+        if installed is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return installed
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    dependency = "fixture-linked>=1,<2"
+    skill = candidate()
+    skill["metadata"]["dependencies"] = [dependency]
+    cid = create(client, skill)["id"]
+    catalog = service.capabilities
+    catalog.publish(cid)
+    flow = candidate(name="组合准入", slug="check-workflow")
+    step = {"title": "研究", "instruction": "复核", "skill_id": cid, "tools": []}
+    flow.update(kind="workflow", instructions="", steps=[step, step])
+    wid = create(client, flow)["id"]
+    catalog.publish(wid)
+    root = "/api/research/capabilities"
+    assert client.patch(f"{root}/{cid}/draft", json=candidate()).status_code == 200
+    for installed, code in [
+        ("1.0", None),
+        ("2.0", "dependency_version"),
+        (None, "dependency_missing"),
+        ("1.5", None),
+    ]:
+        listed = {item["id"]: item["readiness"] for item in client.get(root).json()["items"]}
+        external = client.get(f"{root}/{cid}?external=true").json()["readiness"]
+        expected = [{"code": code, "dependency": dependency}] if code else []
+        assert external["missing"] == expected
+        for key in (cid, wid):
+            scope = client.get(f"{root}/{key}").json()["readiness"]
+            assert scope == listed[key]
+            assert scope["admitted"] is (code is None)
+            assert scope["status"] == ("unavailable" if code else "available")
+            assert scope["missing"] == expected
+        if code:
+            with pytest.raises(CapabilityError) as error:
+                catalog.selection(cid)
+            assert error.value.code == "blocked_dependencies"
+        else:
+            assert catalog.selection(wid)["bindings"][0]["id"] == cid
+
+
 def test_metadata_dependencies_tools_invalid_preserved(api):
     client, _, _ = api
     value = candidate()

@@ -88,6 +88,11 @@ class ModelProfilesMixin:
         for row in self.store.data["sessions"].values():
             if row.get("created") is False:
                 continue
+            if (
+                row.get("session_family") == "external_harness"
+                or row.get("execution_engine") == "external_harness"
+            ):
+                continue
             status = row.get("status")
             retired = qa_execution.retired(self, row)
             if not retired and row.get("created") is True and status in {"running", "interrupted"}:

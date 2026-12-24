@@ -607,6 +607,30 @@ def _attributed(api):
     )
 
 
+def test_backrefs_preserve_frozen_positions_and_bound_scope(api):
+    client = api[0]
+    payload, read, headers = _attributed(api)
+    claim = payload["attributions"][0]
+    payload["attributions"].append({**claim, "stance": "challenges"})
+    frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+    read.update(evidence_ids=[frozen.json()["id"]], cited_hit_id=claim["hit_id"])
+    url = "/api/research/knowledge/read"
+    assert client.post(url, json=read).status_code == 403
+    result = client.post(url, json=read, headers=headers).json()
+    assert [(i["claim_index"], i["citation_role"]) for i in result["items"]] == [
+        (0, "original"),
+        (1, "original"),
+    ]
+    assert result["distinct_documents"] == result["distinct_originals"] == 1
+    for extra in ({"relation_at": "2026-01-01T00:00:00Z"}, {"cited_hit_id": "b" * 64}):
+        empty = client.post(url, json={**read, **extra}, headers=headers).json()
+        assert (
+            empty["items"] == [] and empty["distinct_documents"] == empty["distinct_originals"] == 0
+        )
+    read["cited_hit_id"] = "invalid"
+    assert client.post(url, json=read, headers=headers).status_code == 422
+
+
 def test_attribution_common_origin_and_type(api):
     client, host, _, _ = api
     payload, read, headers = _attributed(api)
@@ -653,6 +677,63 @@ def test_attribution_rejects_unbound_claim_and_upgrade(api):
             headers=headers,
         )
         assert response.status_code == 422, response.text
+
+
+def test_report_freeze_does_not_grant_history(api):
+    from tests.research_web.test_weknora_service import approved
+
+    client, host, upstream, _ = api
+    session(client, host, upstream)
+    base = "/api/research/knowledge/"
+    headers = {"X-Research-User-Action": "?1"}
+    scope = client.post(base + "scopes", headers=headers, json=approved().model_dump()).json()
+    body = {"scope_id": scope["id"], "chunks": {"d1": ["c1"]}}
+    rejected = client.post(
+        base + "freeze", headers=headers, json={**body, "historical_eligible": True}
+    )
+    assert rejected.status_code == 422
+    frozen = client.post(base + "freeze", headers=headers, json=body).json()
+    restored = client.get(base + "evidence/" + frozen["id"]).json()
+    assert restored == frozen
+    assert restored["historical_eligible"] is False
+    assert restored["formal_report_status"] == "NOT_ACCEPTED"
+
+
+def test_readable_versions_do_not_grant_historical_eligibility(api):
+    client, host, _, _ = api
+    payload, read, headers = _attributed(api)
+    base = "/api/research/knowledge/"
+    sid = payload["session_id"]
+
+    def post(route, body, status=200):
+        response = client.post(base + route, json=body, headers=headers)
+        assert response.status_code == status
+        return response.json()
+
+    payload["attributions"][0]["category"] = "conclusion"
+    frozen = post("freeze", payload)
+    read["evidence_ids"] = [frozen["id"]]
+    reuse = {**read, "mode": "reuse"}
+    reviewed = post("read", reuse)
+    assert reviewed["groups"][0]["items"][0]["status"] == "pending_review"
+    for result in (frozen, post("read", read), reviewed):
+        assert result["historical_eligible"] is False
+        assert result["formal_report_status"] == "NOT_ACCEPTED"
+    post("read", {**reuse, "historical_eligible": True}, 422)
+
+    host.knowledge.sync.rows[0]["version"] = 2
+    current = post("search", {"session_id": sid, "query": "q"})["items"][0]
+    for hit, version, status in (
+        (payload["hit_ids"][0], 1, "superseded"),
+        (current["hit_id"], 2, "current"),
+    ):
+        item = post("read", {"session_id": sid, "hit_id": hit})
+        assert item["document_version"] == version and item["source_status"] == status
+        assert item["content"] == "A cited paragraph" and item["sha256"] == current["sha256"]
+        assert item["historical_eligible"] is False and "source_time_unknown" in item["limitations"]
+    for body in (read, reuse):
+        assert post("read", body, 409)["error"]["code"] == "knowledge_current_version_changed"
+    assert host.knowledge.store.read("evidence", frozen["id"])["historical_eligible"] is False
 
 
 def test_attribution_rechecks_source_and_session(api):
@@ -710,7 +791,91 @@ def test_attribution_disabled_during_read(api):
     )
 
 
-def test_attribution_distinct_relay_files_share_original(api):
+@pytest.mark.parametrize("lane", ["search", "hit", "attribution", "reuse"])
+def test_document_disabled_during_content_read(api, lane):
+    client, host, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    base = "/api/research/knowledge/"
+    payload["attributions"][0]["category"] = "conclusion"
+    frozen = client.post(base + "freeze", json=payload, headers=headers)
+    assert frozen.status_code == 200
+    identifier = frozen.json()["id"]
+    read["evidence_ids"].append(identifier)
+    store = host.knowledge.store
+    record = store.read("evidence", identifier)
+    receipts = list(store.records("receipts"))
+    document, chunks = upstream.document, upstream.chunks
+    disabled = False
+
+    async def metadata(key):
+        meta = await document(key)
+        return {**meta, "enable_status": "disabled"} if disabled else meta
+
+    async def disable(key):
+        nonlocal disabled
+        data = await chunks(key)
+        disabled = True
+        return data
+
+    upstream.document = metadata
+    upstream.chunks = disable
+    body = {"session_id": payload["session_id"]}
+    if lane == "search":
+        body["query"] = "q"
+    elif lane == "hit":
+        body["hit_id"] = payload["hit_ids"][0]
+    else:
+        body = {**read, "mode": lane}
+    endpoint = "search" if lane == "search" else "read"
+    response = client.post(base + endpoint, json=body, headers=headers)
+    assert disabled and response.status_code == 409
+    assert "knowledge_document_not_ready" in response.text
+    assert "A cited paragraph" not in response.text
+    assert payload["attributions"][0]["statement"] not in response.text
+    assert store.read("evidence", identifier) == record
+    assert list(store.records("receipts")) == receipts
+
+
+@pytest.mark.parametrize("endpoint", ["original", "chunks"])
+@pytest.mark.parametrize("status", ["disabled", "reparsing", "deleted"])
+def test_hit_rechecks_document_on_missing_content(api, endpoint, status):
+    from app.research_web.store import StoreError
+
+    client, _, upstream, _ = api
+    payload, _, headers = _attributed(api)
+    document = upstream.document
+    missing = False
+
+    async def metadata(key):
+        meta = await document(key)
+        if not missing:
+            return meta
+        if status == "deleted":
+            raise StoreError("missing", "weknora_not_found", 404)
+        if status == "disabled":
+            return {**meta, "enable_status": "disabled"}
+        return {**meta, "parse_status": "processing"}
+
+    async def unavailable(key):
+        nonlocal missing
+        missing = True
+        raise StoreError("missing", "weknora_not_found", 404)
+
+    upstream.document = metadata
+    setattr(upstream, endpoint, unavailable)
+    body = {"session_id": payload["session_id"], "hit_id": payload["hit_ids"][0]}
+    response = client.post("/api/research/knowledge/read", json=body, headers=headers)
+    assert missing
+    if status == "disabled":
+        assert response.status_code == 409 and "knowledge_document_not_ready" in response.text
+        assert "A cited paragraph" not in response.text
+    else:
+        assert response.status_code == 200
+        assert response.json()["source_status"] == ("deleted" if status == "deleted" else "changed")
+        assert response.json()["content"] == "A cited paragraph"
+
+
+def _relay_evidence(api):
     import hashlib
 
     client, host, upstream, _ = api
@@ -766,7 +931,7 @@ def test_attribution_distinct_relay_files_share_original(api):
     )
     hits = [item["hit_id"] for item in response.json()["items"]]
     assert len(hits) == 2
-    payload["attributions"][0]["relay_hit_ids"] = hits
+    payload["attributions"][0].update(category="conclusion", relay_hit_ids=hits)
     assert (
         client.post("/api/research/knowledge/freeze", json=payload, headers=headers).status_code
         == 422
@@ -775,11 +940,87 @@ def test_attribution_distinct_relay_files_share_original(api):
     frozen = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
     assert frozen.status_code == 200, frozen.text
     read["evidence_ids"].append(frozen.json()["id"])
+    return read, headers, hits
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ("download", 403),
+        ("original", 409),
+        ("chunks", 409),
+        ("disabled", 409),
+        ("version", 409),
+        ("offline", 503),
+    ],
+)
+def test_reuse_rechecks_sources_after_relay_read(api, change, expected):
+    from app.research_web.store import StoreError
+
+    client, host, upstream, _ = api
+    read, headers, hits = _relay_evidence(api)
+    read["mode"] = "reuse"
+    url = "/api/research/knowledge/read"
+    response = client.post(url, json=read, headers=headers)
+    assert response.status_code == 200, response.text
+    items = response.json()["groups"][0]["items"]
+    assert [item["evidence_id"] for item in items] == read["evidence_ids"]
+    assert [row["hit_id"] for row in items[1]["relays"]] == hits
+    assert all(row["document_version"] == 1 for row in [*items, *items[1]["relays"]])
+    original, chunks, document = upstream.original, upstream.chunks, upstream.document
+    changed = False
+
+    async def read_chunks(identifier):
+        nonlocal changed
+        rows = await chunks(identifier)
+        if identifier == "d3" and not changed:
+            changed = True
+            if change == "version":
+                host.knowledge.sync.rows[0]["version"] += 1
+        if changed and identifier == "d2" and change == "chunks":
+            rows[0]["content"] = "revised relay"
+        return rows
+
+    async def download(identifier):
+        if changed and identifier == "d1":
+            if change == "download":
+                raise StoreError("denied", "weknora_scope_denied", 403)
+            if change == "original":
+                return b"revised original"
+        return await original(identifier)
+
+    async def metadata(identifier):
+        if changed and identifier == "d2" and change == "offline":
+            raise StoreError("offline", "weknora_unavailable", 503)
+        row = await document(identifier)
+        if changed and identifier == "d2" and change == "disabled":
+            row["enable_status"] = "disabled"
+        return row
+
+    upstream.original, upstream.chunks, upstream.document = download, read_chunks, metadata
+    rejected = client.post(url, json=read, headers=headers)
+    assert changed and rejected.status_code == expected, rejected.text
+    for private in ("Source", "A cited paragraph", "明年收入预计增长", "示例企业", *hits):
+        assert private not in rejected.text
+
+
+def test_attribution_distinct_relay_files_share_original(api):
+    client, host, _, _ = api
+    read, headers, hits = _relay_evidence(api)
+    sync = host.knowledge.sync
     response = client.post("/api/research/knowledge/read", json=read, headers=headers)
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["distinct_originals"] == 1 and result["distinct_documents"] == 3
     assert [r["hit_id"] for r in result["items"][1]["relays"]] == hits
+    url = "/api/research/knowledge/read"
+    read["cited_hit_id"] = hits[1]
+    cited = client.post(url, json=read, headers=headers).json()
+    assert cited["distinct_documents"] == 3
+    (item,) = cited["items"]
+    assert item["evidence_id"] == read["evidence_ids"][-1]
+    assert item["citation_role"] == "relay" and item["relay_position"] == 2
+    read["cited_hit_id"] = "a" * 64
     sync.rows.pop()
     assert (
         client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 409
@@ -961,6 +1202,10 @@ def test_l0_batch_undo_only_new_references(intake_api):
     assert not sync.history("existing.txt")[0]["tombstone"]
     again = request(["added.txt"]).json()
     assert again["items"][0]["version"] == 2
+    assert again["items"][0]["sha256"] == ref["sha256"]
+    assert request.parse(ref).status_code == 409
+    current = request.parse({**ref, "version": 2})
+    assert current.status_code == 200 and current.json()["historical_eligible"] is False
     assert request.batch(batch, "undo").json() == result
     assert not sync.history("added.txt")[-1]["tombstone"]
     assert request.batch(again, "undo").json()["removed"] == ["added.txt"]

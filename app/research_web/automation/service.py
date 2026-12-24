@@ -10,7 +10,8 @@ import json
 import os
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from threading import RLock
@@ -25,8 +26,12 @@ from research_workbench_entrypoint.resident.admission import (
     research_admission,
 )
 
+from ..datahub.readiness import ReadinessReader, query_readiness
 from ..maintenance import task_admission
+from ..market_store import DatasetIdentity, MarketStoreCancelled, StoreScope
+from ..store import StoreError
 from .models import AutomationCreate, AutomationError, AutomationUpdate
+from .readiness import check_readiness
 from .schedule import next_occurrence
 
 log = get_logger(__name__)
@@ -72,6 +77,16 @@ def _id_digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:16]
 
 
+@dataclass(frozen=True)
+class ScheduledReader:
+    """Authenticated Host inputs for DataHub's single-period reader, never JSON."""
+
+    actor: str
+    scope: StoreScope
+    dataset: DatasetIdentity
+    reader: ReadinessReader
+
+
 class AutomationService:
     """Keep Automation/Run JSON as the fact source and schedule only next fires."""
 
@@ -87,6 +102,8 @@ class AutomationService:
         scheduler=None,
         eligibility=None,
         resume_executor=None,
+        readiness_provider=None,
+        delivery_lookup=None,
         now=None,
         sleep=asyncio.sleep,
     ) -> None:
@@ -100,6 +117,8 @@ class AutomationService:
         self.scheduler = scheduler
         self.eligibility = eligibility
         self.resume_executor = resume_executor
+        self.readiness_provider = readiness_provider
+        self.delivery_lookup = delivery_lookup
         self.collection_tick = None
         self.collection_enabled = None
         self.now = now or (lambda: datetime.now(UTC))
@@ -252,9 +271,19 @@ class AutomationService:
         creation_key: str | None = None,
         before_save=None,
         research_bot: bool = False,
+        readiness_wait_minutes: int | None = None,
     ) -> dict:
         self._require_definition_family(body, research_bot)
-        creation_sha = _canonical_sha(body.model_dump(mode="json"))
+        definition = body.model_dump(mode="json")
+        if readiness_wait_minutes is not None:
+            if (
+                research_bot
+                or type(readiness_wait_minutes) is not int
+                or not 1 <= readiness_wait_minutes <= 1440
+            ):
+                raise AutomationError("数据等待窗口无效", "invalid_readiness_window")
+            definition["readiness_wait_minutes"] = readiness_wait_minutes
+        creation_sha = _canonical_sha(definition)
         automation_id = (
             "automation-" + hashlib.sha256(creation_key.encode()).hexdigest()
             if creation_key is not None
@@ -305,6 +334,8 @@ class AutomationService:
             "updated_at": time.time(),
             "definition_version": 1,
         }
+        if readiness_wait_minutes is not None:
+            row["readiness_wait_minutes"] = readiness_wait_minutes
         if payload["research_task"] is not None:
             row["research_task"] = payload["research_task"]
             if hasattr(self.research, "model_profile_identity"):
@@ -350,6 +381,7 @@ class AutomationService:
                     "delivery",
                     "research_task",
                     "model_profile_id",
+                    "readiness_wait_minutes",
                     "definition_version",
                 )
                 if key in row
@@ -468,6 +500,7 @@ class AutomationService:
                 row["model_profile_id"] = self.research.model_profile_identity(
                     updates["research_task"]["model_provider"]
                 )
+        row.pop("readiness", None)
         row["definition_version"] = version + 1
         revision = self._definition_snapshot(row)
         if mutation_key is not None:
@@ -544,6 +577,8 @@ class AutomationService:
         self._validate_lock(row)
         self._validate_delivery(row.get("delivery", {}))
         previous = copy.deepcopy(row)
+        row.pop("readiness", None)
+        row.pop("readiness_exhausted", None)
         row["enabled"] = True
         row["next_run_at"] = self._next_iso(row["schedule"], self.now())
         row["updated_at"] = time.time()
@@ -568,6 +603,7 @@ class AutomationService:
     def disable(self, automation_id: str, *, research_bot: bool = False) -> dict:
         row = self._row(automation_id)
         _require_automation_family(row, research_bot)
+        row.pop("readiness_exhausted", None)
         row["enabled"] = False
         row["next_run_at"] = None
         row["updated_at"] = time.time()
@@ -656,6 +692,18 @@ class AutomationService:
             "definition_snapshot": self._definition_snapshot(self._row(automation_id)),
         }
         automation = self._row(automation_id)
+        if "readiness_wait_minutes" in automation:
+            row["delivery_targets"] = {
+                cid: _canonical_sha(self._delivery_channel(cid))
+                for cid in automation.get("delivery", {}).get("channel_ids", [])
+            }
+        if (
+            automation.get("delivery", {}).get("channel_ids")
+            or "readiness_wait_minutes" in automation
+        ):
+            row["delivery_receipts"] = {}
+        if status == "blocked_version" and "readiness_wait_minutes" in automation:
+            automation["readiness"] = {"status": "blocked", "reason": "blocked_version"}
         previous_run_id = automation.get("last_run_id")
         self.store.data["automation_runs"][run_id] = row
         automation["last_run_id"] = run_id
@@ -682,6 +730,24 @@ class AutomationService:
         request_id: str | None = None,
     ) -> dict:
         async with self.lock:
+            with self.definition_lock:
+                plan = self._row(automation_id)
+                if "readiness_wait_minutes" in plan:
+                    _require_automation_family(plan, research_bot)
+                    if (
+                        expected_version is not None
+                        and plan["definition_version"] != expected_version
+                    ):
+                        raise AutomationError(
+                            "日程定义版本已变化", "automation_version_conflict", 409
+                        )
+                    result = self._run_ready(plan, trigger, retry_of)
+                    if result is None:
+                        state = plan["readiness"]
+                        raise AutomationError(
+                            "数据尚未满足运行条件", "readiness_" + state["reason"], 409
+                        )
+                    return self._public(result)
             run_id = None
             if request_id is not None:
                 run_id = "automation-run-" + _canonical_sha(
@@ -705,6 +771,202 @@ class AutomationService:
             )
             self._queue_run(row)
             return self._public(row)
+
+    def _readiness_key(self, plan: dict) -> tuple[str, str, str | None]:
+        """Resolve (BoundReadiness, target period) from Host, never from a request."""
+        self._require_eligible(plan)
+        if not automation_feature_enabled() or not plan["enabled"] or not plan["next_run_at"]:
+            return "blocked", "inactive_definition", None
+        due = datetime.fromisoformat(plan["next_run_at"]).astimezone(UTC)
+        limit = (
+            datetime.max.replace(tzinfo=UTC)
+            if plan.get("_in_flight")
+            else due + timedelta(minutes=plan["readiness_wait_minutes"])
+        )
+        now = self.now()
+        if now < due:
+            return "pending", "not_due", None
+        if now > limit:
+            return "blocked", "deadline_exceeded", None
+        if self.readiness_provider is None:
+            return "blocked", "missing_authority", None
+        version = plan["definition_version"]
+        try:
+            supplied = self.readiness_provider(plan["id"], version, due)
+            if supplied is None:
+                return "blocked", "missing_authority", None
+            reader, period = supplied
+            if reader is None or reader.scope.source.lower() == "auto":
+                return "blocked", "missing_authority", None
+            if isinstance(reader, ScheduledReader):
+                if not isinstance(reader.reader, ReadinessReader):
+                    return "blocked", "missing_authority", None
+                source = reader.reader
+            else:
+                # The integrated receipt-history provider owns its policy checks.
+                from ..datahub.readiness_receipts import BoundReadiness
+
+                if not isinstance(reader, BoundReadiness):
+                    return "blocked", "missing_authority", None
+                source = reader
+
+            check = check_readiness(
+                actor=reader.actor,
+                scope=reader.scope,
+                source_id=reader.scope.source,
+                dataset=reader.dataset,
+                target_period=period,
+                as_of=now,
+                deadline=limit,
+                reader=source,
+                query_readiness=query_readiness,
+            )
+        except MarketStoreCancelled:
+            plan["readiness"] = {"status": "blocked", "reason": "readiness_cancelled"}
+            self._save_cancellation()
+            raise
+        except Exception as exc:  # noqa: BLE001 - authenticated Host failures cannot release work.
+            log.warning("automation_readiness_unavailable", error_type=type(exc).__name__)
+            return "blocked", "missing_authority", None
+        self._require_eligible(plan)
+        if (
+            not automation_feature_enabled()
+            or not plan["enabled"]
+            or plan["definition_version"] != version
+            or not plan.get("next_run_at")
+            or datetime.fromisoformat(plan["next_run_at"]) != due
+        ):
+            return "blocked", "inactive_definition", None
+        current = self.now()
+        if current < now or current > limit:
+            return "blocked", "clock_regressed" if current < now else "deadline_exceeded", None
+        if check.status != "ready":
+            return check.status, check.reason, None
+        key = _canonical_sha({"bot": plan["id"], "request": check.request_id(version)})
+        return "ready", check.reason, "automation-run-" + key
+
+    def _save_cancellation(self) -> None:
+        # A persistence failure must not replace the caller's OperationOutcome.
+        try:
+            self.store.save()
+        except Exception as exc:  # noqa: BLE001 - preserve the original cancellation.
+            log.error("automation_cancel_save_failed", error_type=type(exc).__name__)
+
+    def _cancel_readiness_run(self, row: dict) -> None:
+        if row["research_status"] == "completed":
+            row.update(delivery_status="failed", delivery_failure_code="readiness_cancelled")
+        else:
+            row.update(research_status="interrupted", failure_code="readiness_cancelled")
+        row["updated_at"] = time.time()
+        plan = self.store.data["automations"].get(row["automation_id"])
+        if (
+            plan
+            and "readiness_wait_minutes" in plan
+            and plan.get("next_run_at") == row["scheduled_for"]
+            and plan["definition_version"] == row["definition_version"]
+        ):
+            plan["readiness"] = {"status": "blocked", "reason": "readiness_cancelled"}
+        self._save_cancellation()
+
+    def _recheck_run(self, automation: dict, row: dict) -> None:
+        """A persisted admission never substitutes for a current Host decision."""
+        if "readiness_wait_minutes" not in automation:
+            return
+        with self.definition_lock:
+            plan = self._row(automation["id"])
+            # Once admitted, revalidate the original period, even after rollover.
+            if plan["definition_version"] != row["definition_version"] or not (
+                plan["enabled"] or plan.get("readiness_exhausted") == row["scheduled_for"]
+            ):
+                raise AutomationError("日程已改变", "inactive_definition", 409)
+            bound = dict(plan, enabled=True, next_run_at=row["scheduled_for"], _in_flight=True)
+            status, reason, key = self._readiness_key(bound)
+            if plan["definition_version"] != row["definition_version"] or not (
+                plan["enabled"] or plan.get("readiness_exhausted") == row["scheduled_for"]
+            ):
+                raise AutomationError("日程已改变", "inactive_definition", 409)
+            if key == row["id"]:
+                try:
+                    self._validate_lock(plan)
+                except AutomationError as exc:
+                    if plan.get("next_run_at") == row["scheduled_for"]:
+                        plan["readiness"] = {"status": "blocked", "reason": exc.code}
+                    raise
+            else:
+                if key:
+                    status, reason = "blocked", "revision_changed"
+                if plan.get("next_run_at") == row["scheduled_for"]:
+                    plan["readiness"] = {"status": status, "reason": reason}
+                raise AutomationError("数据准入已变化", "readiness_" + reason, 409)
+
+    def _run_ready(self, plan, trigger, retry_of):
+        """Called under the same run and definition locks by tick and run."""
+        status, reason, key = self._readiness_key(plan)
+        existing = self.store.data["automation_runs"].get(key) if key else None
+        if key and not existing and self._active_run(plan["id"]):
+            status, reason, key = "pending", "run_active", None
+        if existing:
+            failure = existing.get("failure_code") or existing.get("delivery_failure_code")
+            if (
+                existing["research_status"]
+                in {"failed", "interrupted", "blocked_version", "skipped_overlap"}
+                or existing["delivery_status"] == "failed"
+            ):
+                status, reason = "blocked", failure or "run_failed"
+        if trigger == "retry" and key:
+            if (
+                not existing
+                or existing["id"] != retry_of
+                or not existing.get("denied_before_execution")
+                or existing["research_status"] != "failed"
+                or existing["scheduled_for"] != plan["next_run_at"]
+                or self._active_run(plan["id"])
+            ):
+                raise AutomationError("原运行不可重试", "retry_not_admitted", 409)
+            self._validate_lock(plan)
+            previous_run = existing.copy()
+            previous_state = plan.get("readiness")
+            existing.update(
+                research_status="queued",
+                failure_code=None,
+                denied_before_execution=False,
+                updated_at=time.time(),
+                admission_retries=existing.get("admission_retries", 0) + 1,
+            )
+            plan["readiness"] = {"status": "ready", "reason": "retry_admitted"}
+            try:
+                self.store.save()
+            except Exception:
+                existing.clear()
+                existing.update(previous_run)
+                plan["readiness"] = previous_state
+                raise
+            self._queue_run(existing)
+            return existing
+        previous = plan.get("readiness")
+        state = {"status": status, "reason": reason}
+        plan["readiness"] = state
+        try:
+            if not key or existing:
+                if previous != state:
+                    self.store.save()
+                return existing
+            run = self._admit_run(
+                plan["id"],
+                trigger=trigger,
+                scheduled_for=plan["next_run_at"],
+                retry_of=retry_of,
+                expected_version=plan["definition_version"],
+                run_id=key,
+            )
+        except Exception:
+            if previous is None:
+                plan.pop("readiness", None)
+            else:
+                plan["readiness"] = previous
+            raise
+        self._queue_run(run)
+        return run
 
     def _queue_run(self, row: dict) -> None:
         if row["research_status"] == "queued":
@@ -764,12 +1026,18 @@ class AutomationService:
     async def _execute(self, run_id: str) -> None:
         row = self._run_row(run_id)
         automation = row.get("definition_snapshot") or self._row(row["automation_id"])
-        row["research_status"] = "running"
-        row["updated_at"] = time.time()
-        self.store.save()
-        self._notify_research()
         try:
+            row["research_status"] = "running"
+            row["updated_at"] = time.time()
+            self.store.save()
+            self._notify_research()
             self._require_eligible(automation)
+            try:
+                self._recheck_run(automation, row)
+            except AutomationError as exc:
+                if exc.code == "readiness_access_denied":
+                    row["denied_before_execution"] = True
+                raise
             result = self.executor(self._public(automation), self._public(row))
             if inspect.isawaitable(result):
                 result = await result
@@ -784,13 +1052,20 @@ class AutomationService:
                 failure_code=result.get("failure_code"),
                 updated_at=time.time(),
             )
+            # Persist the recovery obligation alongside completion, before any send.
+            if (
+                row["research_status"] == "completed"
+                and not result.get("suppress_delivery")
+                and automation.get("delivery", {}).get("channel_ids")
+            ):
+                row["delivery_status"] = "pending"
             self.store.save()
-            if row["research_status"] == "completed" and result.get("suppress_delivery"):
-                row["delivery_status"] = "not_requested"
-                self.store.save()
-            elif row["research_status"] == "completed":
+            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
                 try:
-                    await self._deliver(automation, row)
+                    self._recheck_run(automation, row)
+                    await self._deliver_completed(automation, row)
+                except MarketStoreCancelled:
+                    raise
                 except Exception as exc:  # noqa: BLE001 - delivery must not alter research.
                     row.update(
                         delivery_status="failed",
@@ -818,6 +1093,9 @@ class AutomationService:
                 )
             self.store.save()
             raise
+        except MarketStoreCancelled:
+            self._cancel_readiness_run(row)
+            raise
         except Exception as exc:  # noqa: BLE001 - persist every executor failure.
             row.update(
                 research_status=(
@@ -839,14 +1117,231 @@ class AutomationService:
             self.tasks.pop(run_id, None)
             self._notify_research()
 
-    async def _deliver(self, automation: dict, run: dict) -> None:
+    def _delivery_channel(self, channel_id):
+        channel = self.channel_store.get(channel_id)
+        if (
+            channel.get("id") != channel_id
+            or not channel.get("enabled")
+            or not channel.get("configured")
+        ):
+            raise AutomationError("交付渠道不可用", "delivery_channel_unavailable", 409)
+        return channel
+
+    def _confirm_delivery(self, run, channel_id, receipt):
+        # Only an authoritative server-side receipt for this exact attempt is useful.
+        result = None
+        if self.delivery_lookup is not None and receipt.get("attempt_id"):
+            try:
+                result = self.delivery_lookup(run["id"], channel_id, receipt["attempt_id"])
+            except MarketStoreCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 - never infer non-delivery.
+                log.warning("automation_receipt_unavailable", error_type=type(exc).__name__)
+        receipt["manual_required"] = result not in ("accepted", "delivered", "not_delivered")
+        if result in ("accepted", "delivered"):
+            receipt.update(status="delivered", failure_code=None)
+        elif result == "not_delivered":
+            receipt.update(status="not_delivered", failure_code="delivery_not_delivered")
+        else:
+            receipt.update(status="unknown", failure_code="delivery_unconfirmed")
+        self.store.save()
+
+    async def _deliver_target(self, automation, run, event, channel_id, *, retry=False):
+        receipts = run["delivery_receipts"]
+        receipt = receipts.get(channel_id)
+        if receipt:
+            if receipt["status"] in {"sending", "unknown"}:
+                self._confirm_delivery(run, channel_id, receipt)
+            if not retry or receipt["status"] != "not_delivered":
+                return receipt
+        elif retry:
+            raise AutomationError("目标没有原始回执", "delivery_unconfirmed", 409)
+        else:
+            receipt = {"status": "pending", "attempts": 0, "failure_code": None}
+            receipts[channel_id] = receipt
+        initial = receipt["attempts"]
+
+        rejected = None
+
+        def validate_target():
+            from ..market_store.operation import checkpoint
+
+            checkpoint()
+            self._recheck_run(automation, run)
+            channel = self._delivery_channel(channel_id)
+            if _canonical_sha(channel) != run["delivery_targets"][channel_id]:
+                raise AutomationError("交付目标版本已变更", "delivery_target_changed", 409)
+            return channel
+
+        def final_check():
+            nonlocal rejected
+            try:
+                return validate_target()
+            except (AutomationError, MarketStoreCancelled) as exc:
+                rejected = exc
+                raise
+
+        checkpoint_error = None
+
+        def before(attempt):
+            from ..market_store.operation import checkpoint
+
+            nonlocal checkpoint_error
+            channel = validate_target()
+            previous = copy.deepcopy(receipt)
+            previous_count = run["delivery_attempts"]
+            previous_intent = run.get("delivery_retry_target")
+            if receipt.get("attempt_id"):
+                receipt.setdefault("previous_attempts", []).append(
+                    {
+                        "attempt_id": receipt["attempt_id"],
+                        "status": "not_delivered" if attempt > 1 else receipt["status"],
+                    }
+                )
+            receipt.update(
+                status="sending",
+                attempts=initial + attempt,
+                attempt_id=uuid4().hex,
+                failure_code=None,
+            )
+            # Scope survives a crash until the round ends. Only the authorization
+            # for the prior attempt is consumed with this new sending receipt.
+            if retry:
+                run["delivery_retry_target"] = {"channel_id": channel_id}
+            run["delivery_attempts"] = max(run["delivery_attempts"], receipt["attempts"])
+            try:
+                self.store.save()
+            except (StoreError, OSError) as exc:
+                # Nothing was dispatched for this attempt. Keep any earlier one.
+                checkpoint_error = exc
+                if previous["attempts"]:
+                    receipts[channel_id] = previous
+                else:
+                    del receipts[channel_id]
+                run["delivery_attempts"] = previous_count
+                if retry:
+                    run["delivery_retry_target"] = previous_intent
+                raise
+            checkpoint()
+            return channel
+
+        try:
+            result = await self.dispatcher.deliver(
+                run, {"id": channel_id}, event, before_attempt=before, before_business=final_check
+            )
+        except MarketStoreCancelled:
+            receipt.update(
+                status=(
+                    "unknown" if receipt["status"] == "sending" and rejected is None else "failed"
+                ),
+                failure_code="readiness_cancelled",
+            )
+            raise
+        except Exception as exc:
+            if exc is checkpoint_error:
+                raise
+            receipt.update(status="failed", failure_code=getattr(exc, "code", "delivery_failed"))
+        else:
+            if rejected is not None:
+                receipt.update(status="failed", failure_code=rejected.code)
+            else:
+                receipt.update(status=result["status"], failure_code=result["failure_code"])
+            if receipt["status"] == "unknown":
+                self._confirm_delivery(run, channel_id, receipt)
+        self.store.save()
+        return receipt
+
+    @research_admission
+    @task_admission()
+    async def retry_delivery_target(self, run_id, channel_id):
+        """Explicit Host action. Never restart research or retry any other target."""
+        async with self.lock:
+            row = self._run_row(run_id)
+            automation = row["definition_snapshot"]
+            if (
+                "readiness_wait_minutes" not in automation
+                or row["research_status"] != "completed"
+                or row["delivery_status"] != "failed"
+                or channel_id not in row.get("delivery_receipts", {})
+            ):
+                raise AutomationError("交付不可重试", "delivery_retry_denied", 409)
+            try:
+                self._recheck_run(automation, row)
+            except MarketStoreCancelled:
+                self._cancel_readiness_run(row)
+                raise
+        # _deliver records pending before its first await. Do not hold the
+        # scheduler lock over I/O or a retry delay.
+        try:
+            await self._deliver(automation, row, retry_target=channel_id)
+        except MarketStoreCancelled:
+            self._cancel_readiness_run(row)
+            raise
+        except asyncio.CancelledError:
+            row.update(delivery_status="failed", delivery_failure_code="service_stopped")
+            self.store.save()
+            raise
+        return self._public(row)
+
+    async def _deliver_completed(self, automation: dict, run: dict) -> None:
+        # Completion and the pending obligation are durable before dispatch. Keep
+        # known receipts if possible, otherwise restart from the last saved attempt.
+        try:
+            await self._deliver(automation, run)
+        except (StoreError, OSError) as exc:
+            log.warning(
+                "automation_delivery_save_failed",
+                automation_id_digest=_id_digest(automation["id"]),
+                error_type=type(exc).__name__,
+            )
+            try:
+                self.store.save()
+            except (StoreError, OSError) as retry_error:
+                log.error(
+                    "automation_delivery_checkpoint_unavailable",
+                    automation_id_digest=_id_digest(automation["id"]),
+                    error_type=type(retry_error).__name__,
+                )
+
+    async def _deliver(self, automation: dict, run: dict, *, retry_target=None) -> None:
         channels = automation.get("delivery", {}).get("channel_ids", [])
         if not channels:
             run["delivery_status"] = "not_requested"
             self.store.save()
             return
+        guarded = "readiness_wait_minutes" in automation
+        if guarded and ("delivery_receipts" not in run or "delivery_targets" not in run):
+            raise AutomationError("缺少原始交付回执", "delivery_unconfirmed", 409)
+        retry_attempt = None
+        previous_status = run["delivery_status"]
+        previous_intent = run.get("delivery_retry_target")
+        if guarded:
+            if retry_target is not None:
+                retry_attempt = run["delivery_receipts"][retry_target].get("attempt_id")
+                if not retry_attempt:
+                    raise AutomationError("缺少原始交付回执", "delivery_unconfirmed", 409)
+                run["delivery_retry_target"] = {
+                    "channel_id": retry_target,
+                    "attempt_id": retry_attempt,
+                }
+            else:
+                intent = run.get("delivery_retry_target")
+                if isinstance(intent, dict):
+                    retry_target = intent.get("channel_id")
+                    retry_attempt = intent.get("attempt_id")
+                elif isinstance(intent, str):
+                    # Legacy target-only intents cannot authorize a new send.
+                    retry_target = intent
         run["delivery_status"] = "pending"
-        self.store.save()
+        try:
+            self.store.save()
+        except (StoreError, OSError):
+            run["delivery_status"] = previous_status
+            if previous_intent is None:
+                run.pop("delivery_retry_target", None)
+            else:
+                run["delivery_retry_target"] = previous_intent
+            raise
         results = []
         event_id = f"automation-event-{run['id']}"
         event = {
@@ -860,22 +1355,67 @@ class AutomationService:
         if automation.get("delivery", {}).get("include_attachments"):
             event["attachments"] = run.get("artifacts", [])
         for channel_id in channels:
-            try:
-                channel = self.channel_store.get(channel_id)
-                if not channel.get("enabled") or not channel.get("configured"):
-                    raise AutomationError(
-                        "交付渠道未启用或未配置", "delivery_channel_unavailable", 409
+            if guarded:
+                if retry_target and channel_id != retry_target:
+                    results.append(
+                        run["delivery_receipts"].get(
+                            channel_id,
+                            {
+                                "status": "unknown",
+                                "attempts": 0,
+                                "failure_code": "delivery_unconfirmed",
+                            },
+                        )
                     )
-                results.append(await self.dispatcher.deliver(run, channel, event))
+                else:
+                    results.append(
+                        await self._deliver_target(
+                            automation,
+                            run,
+                            event,
+                            channel_id,
+                            retry=bool(
+                                retry_target
+                                and retry_attempt
+                                and run["delivery_receipts"].get(channel_id, {}).get("attempt_id")
+                                == retry_attempt
+                            ),
+                        )
+                    )
+                continue
+            # Ordinary plans retain their dispatcher contract. A persisted send
+            # without a final receipt is ambiguous, even after a second restart.
+            receipts = run.setdefault("delivery_receipts", {})
+            receipt = receipts.get(channel_id)
+            if receipt is not None:
+                if receipt["status"] in {"sending", "unknown"}:
+                    self._confirm_delivery(run, channel_id, receipt)
+                results.append(receipt)
+                continue
+            receipt = {"status": "sending", "attempts": 1, "attempt_id": uuid4().hex}
+            receipts[channel_id] = receipt
+            try:
+                self.store.save()
+            except (StoreError, OSError):
+                # The dispatcher has not run. Do not checkpoint a phantom attempt.
+                del receipts[channel_id]
+                raise
+            try:
+                channel = self._delivery_channel(channel_id)
+                receipt.update(await self.dispatcher.deliver(run, channel, event))
+            except MarketStoreCancelled:
+                raise
             except Exception as exc:  # noqa: BLE001 - isolate each configured channel.
-                results.append(
-                    {
-                        "status": "failed",
-                        "attempts": 0,
-                        "failure_code": getattr(exc, "code", "delivery_failed"),
-                    }
+                receipt.update(
+                    status="failed", failure_code=getattr(exc, "code", "delivery_failed")
                 )
+            if receipt["status"] == "unknown":
+                self._confirm_delivery(run, channel_id, receipt)
+            else:
+                self.store.save()
+            results.append(receipt)
         failed = [item for item in results if item["status"] != "delivered"]
+        run.pop("delivery_retry_target", None)
         run["delivery_status"] = "failed" if failed else "delivered"
         run["delivery_failure_code"] = (
             (failed[0].get("failure_code") or "delivery_failed") if failed else None
@@ -888,13 +1428,67 @@ class AutomationService:
         if tasks:
             await asyncio.gather(*tasks)
 
+    def _window_due(self, schedule, due, now, minutes):
+        """Coalesce missed periods to the latest still-open slot on the original grid."""
+        if schedule["kind"] == "interval":
+            step = timedelta(minutes=schedule["interval_minutes"])
+            latest = due + ((now - due) // step) * step
+            return latest if now <= latest + timedelta(minutes=minutes) else latest + step
+        # The admission window is at most one day. Search only the open window,
+        # retaining local calendar/DST rules even after a long outage.
+        start = now - timedelta(minutes=minutes, microseconds=1)
+        value = self._next_iso(schedule, max(due, start))
+        latest = due if now <= due + timedelta(minutes=minutes) else None
+        while value:
+            candidate = datetime.fromisoformat(value)
+            if candidate > now:
+                return latest or candidate
+            latest = candidate
+            value = self._next_iso(schedule, candidate)
+        return latest
+
+    def _tick_ready(self, row):
+        now = self.now().astimezone(UTC)
+        due = datetime.fromisoformat(row["next_run_at"]).astimezone(UTC)
+        if now < due:
+            return
+        minutes = row["readiness_wait_minutes"]
+        following = self._window_due(row["schedule"], due, now, minutes)
+        if following != due:
+            previous = row.copy()
+            if following is None:
+                row["readiness_exhausted"] = row["next_run_at"]
+            if following and following <= now:
+                row.pop("readiness", None)
+            elif (row.get("readiness") or {}).get("status") != "ready":
+                row["readiness"] = {"status": "blocked", "reason": "deadline_exceeded"}
+            row.update(
+                next_run_at=following.isoformat() if following else None,
+                enabled=following is not None,
+                updated_at=time.time(),
+            )
+            try:
+                self.store.save()
+            except Exception:
+                row.clear()
+                row.update(previous)
+                raise
+        if following and following <= now:
+            self._run_ready(row, "schedule", None)
+
     @research_admission
     async def tick(self, now: datetime | None = None) -> None:
         if getattr(getattr(self.research, "maintenance", None), "transaction", None):
             return
         now = now or self.now()
+        cancelled = failure = None
         if self.collection_tick is not None:
-            await self.collection_tick(now)
+            try:
+                await self.collection_tick(now)
+            except MarketStoreCancelled as exc:
+                cancelled = exc
+            except Exception as exc:  # noqa: BLE001 - surface after independent schedules.
+                failure = exc
         async with self.lock:
             with self.definition_lock:
                 for row in self.store.data["automations"].values():
@@ -906,33 +1500,69 @@ class AutomationService:
                         or datetime.fromisoformat(scheduled_for) > now
                     ):
                         continue
-                    previous_update = row["updated_at"]
-                    next_run_at = self._next_iso(row["schedule"], now)
-                    row.update(
-                        next_run_at=next_run_at,
-                        enabled=next_run_at is not None,
-                        updated_at=time.time(),
-                    )
                     try:
-                        # Save the advanced schedule and its run snapshot together.
-                        run = self._admit_run(
-                            row["id"],
-                            trigger="schedule",
-                            scheduled_for=scheduled_for,
-                            retry_of=None,
+                        self._tick_plan(row, scheduled_for, now)
+                    except MarketStoreCancelled as exc:
+                        cancelled = cancelled or exc
+                    except (OSError, StoreError) as exc:
+                        failure = failure or exc
+                        log.warning(
+                            "automation_schedule_save_failed",
+                            automation_id_digest=_id_digest(row["id"]),
+                            error_type=type(exc).__name__,
                         )
-                    except Exception:
-                        row.update(
-                            next_run_at=scheduled_for, enabled=True, updated_at=previous_update
-                        )
-                        raise
-                    self._queue_run(run)
+                        # The new period may already be durable when its readiness write fails.
+                        if row.get("next_run_at") != scheduled_for:
+                            self._arm(row, retry=True)
+                        continue
                     self._arm(row)
+
+        if cancelled is not None:
+            raise cancelled
+
+        if failure is not None:
+            raise failure
+
+    def _tick_plan(self, row, scheduled_for, now):
+        if "readiness_wait_minutes" in row:
+            try:
+                self._tick_ready(row)
+            except AutomationError as exc:
+                if exc.code not in {
+                    "delivery_channel_unavailable",
+                    "delivery_channel_not_found",
+                    "delivery_channel_unconfigured",
+                }:
+                    raise
+                row["readiness"] = {"status": "blocked", "reason": exc.code}
+                log.warning("automation_delivery_blocked", code=exc.code)
+                self.store.save()
+            return
+        previous_update = row["updated_at"]
+        next_run_at = self._next_iso(row["schedule"], now)
+        row.update(
+            next_run_at=next_run_at,
+            enabled=next_run_at is not None,
+            updated_at=time.time(),
+        )
+        try:
+            # Save the advanced schedule and its run snapshot together.
+            run = self._admit_run(
+                row["id"],
+                trigger="schedule",
+                scheduled_for=scheduled_for,
+                retry_of=None,
+            )
+        except Exception:
+            row.update(next_run_at=scheduled_for, enabled=True, updated_at=previous_update)
+            raise
+        self._queue_run(run)
 
     async def start(self) -> None:
         for run in list(self.store.data["automation_runs"].values()):
             automation = self.store.data["automations"].get(run.get("automation_id"), {})
-            if not self._eligible(automation):
+            active = self.tasks.get(run["id"])
+            if (active is not None and not active.done()) or not self._eligible(automation):
                 continue
             if (
                 run.get("research_status") == "completed"
@@ -998,22 +1628,28 @@ class AutomationService:
             except (OSError, RuntimeError):
                 log.warning("automation_resident_admission_probe_failed", exc_info=True)
                 fence_active = True
+        startup_error = None
         if fence_active:
             # Candidate startup must become healthy before the updater releases
             # admission. Retain this task so close() cancels it on rollback.
             self.tasks["resident-startup-tick"] = asyncio.create_task(self.tick(self.now()))
         else:
-            await self.tick(self.now())
+            try:
+                await self.tick(self.now())
+            except Exception as exc:  # noqa: BLE001 - rethrow after restoring date jobs.
+                startup_error = exc
         if self.scheduler is None:
             from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
             self.scheduler = AsyncIOScheduler(timezone=UTC)
         if self.scheduler is not False:
             for row in self.store.data["automations"].values():
-                self._arm(row)
+                self._arm(row, retry=startup_error is not None)
             if not self.scheduler.running:
                 self.scheduler.start()
             self.arm_collection()
+        if startup_error is not None:
+            raise startup_error
 
     def arm_collection(self):
         """Use the existing APScheduler only after a source plan is explicitly enabled."""
@@ -1059,7 +1695,7 @@ class AutomationService:
         if self.tasks:
             await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
-    def _arm(self, row: dict) -> None:
+    def _arm(self, row: dict, *, retry: bool = False) -> None:
         if self.scheduler in (None, False):
             return
         self._remove_job(row["id"])
@@ -1067,16 +1703,32 @@ class AutomationService:
             return
         due = row.get("next_run_at")
         if row.get("enabled") and due:
+            fire = datetime.fromisoformat(due)
+            if "readiness_wait_minutes" in row:
+                now = self.now().astimezone(UTC)
+                if fire <= now:
+                    limit = fire.astimezone(UTC) + timedelta(minutes=row["readiness_wait_minutes"])
+                    fire = (
+                        min(now + timedelta(minutes=1), limit)
+                        if now < limit
+                        else now + timedelta(seconds=1)
+                    )
+            if retry and fire <= self.now():
+                fire = self.now() + timedelta(seconds=5)
             self.scheduler.add_job(
                 self._scheduled_fire,
                 "date",
                 id=f"automation:{row['id']}",
-                run_date=datetime.fromisoformat(due),
+                run_date=fire,
                 args=[row["id"], due],
                 replace_existing=True,
                 coalesce=True,
                 max_instances=1,
-                **({"misfire_grace_time": None} if _is_research_bot(row) else {}),
+                **(
+                    {"misfire_grace_time": None}
+                    if _is_research_bot(row) or "readiness_wait_minutes" in row
+                    else {}
+                ),
             )
 
     def _remove_job(self, automation_id: str) -> None:
@@ -1095,7 +1747,19 @@ class AutomationService:
     async def _scheduled_fire(self, automation_id: str, scheduled_for: str) -> None:
         row = self.store.data["automations"].get(automation_id)
         if row and row.get("next_run_at") == scheduled_for and self._eligible(row):
-            await self.tick()
+            try:
+                await self.tick()
+            finally:
+                # A date job has already left APScheduler, even on maintenance early return.
+                current = self.store.data["automations"].get(automation_id)
+                if (
+                    current is row
+                    and current.get("enabled")
+                    and current.get("next_run_at") == scheduled_for
+                    and self.scheduler not in (None, False)
+                    and self.scheduler.get_job(f"automation:{automation_id}") is None
+                ):
+                    self._arm(current, retry=True)
 
     @staticmethod
     def _next_iso(schedule: dict, after: datetime) -> str | None:
@@ -1147,13 +1811,49 @@ class AutomationService:
             }
         raise AutomationError("旧报告日程不受支持", "schedule_migration_unsupported", 409)
 
+    def _simulate_report_schedule(self, workflow_id: str, schedule: dict, payload: dict) -> dict:
+        from ..report_workflows.external_harness import compute_next_run
+
+        now = self.now()
+        candidate = self._next_iso(self._legacy_schedule(schedule), now)
+        legacy = compute_next_run(schedule, now)
+        saved = datetime.fromisoformat(schedule.get("next_run_at") or "")
+        if saved.tzinfo is None:
+            raise ValueError("missing_schedule_timezone")
+        saved_iso = saved.astimezone(UTC).isoformat()
+        reason = None
+        if schedule.get("owner_id") or payload.get("weekly_production") is not None:
+            reason = "schedule_owner_required"
+        elif schedule.get("dispatch_mode") not in (None, "local_claw"):
+            reason = "schedule_external_dispatch"
+        elif not candidate or saved_iso != legacy or candidate != legacy:
+            reason = "schedule_time_mismatch"
+        elif any(
+            row.get("enabled")
+            and row["target"]["kind"] == "report_workflow"
+            and row["target"]["id"] == workflow_id
+            for row in self.store.data["automations"].values()
+        ):
+            reason = "schedule_already_managed"
+        return {
+            "eligible": reason is None,
+            "reason": reason,
+            "saved_next_run_at": saved_iso,
+            "legacy_next_run_at": legacy,
+            "automation_next_run_at": candidate,
+        }
+
     @_definition_transaction
     def preview_report_schedule_migrations(self) -> dict:
         if self.research is None:
             raise AutomationError("研究服务不可用", "automation_unavailable", 503)
         catalog = self.research.report_workflows.catalog
+        from ..report_workflows.models import WorkflowError
+
+        with catalog._exclusive():
+            workflows = copy.deepcopy(catalog.data.get("workflows", {}))
         items = []
-        for workflow_id, row in catalog.data.get("workflows", {}).items():
+        for workflow_id, row in workflows.items():
             schedule = row.get("schedule") or {}
             version = row.get("current_version")
             if not schedule.get("enabled") or version is None:
@@ -1162,7 +1862,15 @@ class AutomationService:
                 manifest = catalog.manifest(workflow_id, version)
                 payload = manifest.model_dump(mode="json")
                 normalized = self._legacy_schedule(schedule)
-            except (AutomationError, OSError, ValueError, TypeError) as exc:
+                simulation = self._simulate_report_schedule(workflow_id, schedule, payload)
+            except (
+                AutomationError,
+                WorkflowError,
+                OSError,
+                ValueError,
+                TypeError,
+                OverflowError,
+            ) as exc:
                 items.append(
                     {
                         "workflow_id": workflow_id,
@@ -1177,7 +1885,7 @@ class AutomationService:
                     "name": payload.get("name") or workflow_id,
                     "version": version,
                     "schedule": normalized,
-                    "eligible": True,
+                    **simulation,
                 }
             )
         return {"items": items}
@@ -1187,6 +1895,10 @@ class AutomationService:
         if self.research is None:
             raise AutomationError("研究服务不可用", "automation_unavailable", 503)
         catalog = self.research.report_workflows.catalog
+        with catalog._exclusive():
+            return self._migrate_locked(catalog, workflow_ids)
+
+    def _migrate_locked(self, catalog, workflow_ids: Sequence[str]) -> dict:
         store_before = copy.deepcopy(self.store.data)
         catalog_before = copy.deepcopy(catalog.data)
         created_ids: list[str] = []
@@ -1218,24 +1930,44 @@ class AutomationService:
                         "delivery": {"channel_ids": [], "include_attachments": False},
                     }
                 )
+                simulation = self._simulate_report_schedule(workflow_id, row["schedule"], payload)
+                if not simulation["eligible"]:
+                    raise AutomationError("旧报告日程无法安全移交", simulation["reason"], 409)
                 automation = self.create(body)
                 created_ids.append(automation["id"])
-                automation = self.enable(automation["id"])
                 row["schedule"].update(
                     enabled=False,
                     next_run_at=None,
                     migrated_automation_id=automation["id"],
                 )
                 catalog._save()
+                automation = self.enable(automation["id"])
+                if automation["next_run_at"] != simulation["automation_next_run_at"]:
+                    raise AutomationError("移交时触发时间已变化", "schedule_time_mismatch", 409)
                 migrated.append({"workflow_id": workflow_id, "automation_id": automation["id"]})
         except Exception as exc:
             for automation_id in created_ids:
                 self._remove_job(automation_id)
             self.store.data = store_before
             catalog.data = catalog_before
-            self.store.save()
-            catalog._save()
+            failed = []
+            for index, save in (("automation", self.store.save), ("catalog", catalog._save)):
+                try:
+                    save()
+                except Exception as restore_error:  # noqa: BLE001 - always attempt both restores
+                    failed.append(index)
+                    log.error(
+                        "automation_schedule_restore_failed",
+                        index=index,
+                        error_type=type(restore_error).__name__,
+                    )
             log.warning("automation_schedule_migration_failed", error_type=type(exc).__name__)
+            if failed:
+                raise AutomationError(
+                    "日程移交失败，恢复不完整。请核对新旧日程后再重试。",
+                    "schedule_recovery_required",
+                    500,
+                ) from exc
             raise AutomationError(
                 "旧报告日程迁移失败；原日程保持不变",
                 "schedule_migration_failed",
@@ -1250,6 +1982,7 @@ class AutomationService:
         automation = row.get("definition_snapshot") or self._row(row["automation_id"])
         try:
             self._require_eligible(automation)
+            self._recheck_run(automation, row)
             if self.resume_executor is not None:
                 resumed = self.resume_executor(run_id)
                 if resumed is not None:
@@ -1313,9 +2046,25 @@ class AutomationService:
                 failure_code=result.get("failure_code"),
                 updated_at=time.time(),
             )
+            if (
+                row["research_status"] == "completed"
+                and automation.get("delivery", {}).get("channel_ids")
+                and not result.get("suppress_delivery")
+            ):
+                row["delivery_status"] = "pending"
             self.store.save()
-            if row["research_status"] == "completed":
-                await self._deliver(automation, row)
+            if row["research_status"] == "completed" and not result.get("suppress_delivery"):
+                try:
+                    self._recheck_run(automation, row)
+                except AutomationError as exc:
+                    row.update(
+                        delivery_status="failed",
+                        delivery_failure_code=exc.code,
+                        updated_at=time.time(),
+                    )
+                    self.store.save()
+                    return
+                await self._deliver_completed(automation, row)
         except asyncio.CancelledError:
             if row.get("research_status") == "completed":
                 row.update(
@@ -1324,6 +2073,9 @@ class AutomationService:
                     updated_at=time.time(),
                 )
                 self.store.save()
+            raise
+        except MarketStoreCancelled:
+            self._cancel_readiness_run(row)
             raise
         except Exception as exc:  # noqa: BLE001 - unresolved recovery becomes interrupted.
             code = getattr(exc, "code", "service_restarted")
@@ -1342,7 +2094,10 @@ class AutomationService:
         row = self._run_row(run_id)
         automation = row.get("definition_snapshot") or self._row(row["automation_id"])
         try:
-            await self._deliver(automation, row)
+            self._recheck_run(automation, row)
+            if "delivery_receipts" not in row and automation.get("delivery", {}).get("channel_ids"):
+                raise AutomationError("旧版投递缺少回执，需人工核实", "delivery_unconfirmed", 409)
+            await self._deliver_completed(automation, row)
         except asyncio.CancelledError:
             row.update(
                 delivery_status="failed",
@@ -1350,6 +2105,9 @@ class AutomationService:
                 updated_at=time.time(),
             )
             self.store.save()
+            raise
+        except MarketStoreCancelled:
+            self._cancel_readiness_run(row)
             raise
         except Exception as exc:  # noqa: BLE001 - persist delivery recovery failure.
             row.update(

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .delivery import signed_webhook
+from .delivery import BeforeSendError, signed_webhook
 from .models import AutomationError
 
 OUTBOUND_TIMEOUT_SECONDS = 10.0
@@ -227,6 +227,10 @@ class PinnedHTTPSTransport(httpx.AsyncBaseTransport):
         headers = {k: v for k, v in request.headers.items() if k.lower() != "host"}
         conn = _PinnedHTTPSConnection(self.ascii_host, self.pinned_ip, self.port, self.timeout)
         try:
+            try:
+                conn.connect()
+            except (OSError, http.client.HTTPException) as exc:
+                raise BeforeSendError("outbound_connect_failed") from exc
             conn.request(request.method, path, body=request.content, headers=headers)
             response = conn.getresponse()
             body = response.read(MAX_RESPONSE_BYTES + 1)[:MAX_RESPONSE_BYTES]
@@ -238,7 +242,7 @@ class PinnedHTTPSTransport(httpx.AsyncBaseTransport):
         except TimeoutError as exc:
             raise httpx.TimeoutException("outbound_transport_timeout", request=request) from exc
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            raise httpx.ConnectError("outbound_transport_failed", request=request) from exc
+            raise httpx.ReadError("outbound_transport_failed", request=request) from exc
         finally:
             conn.close()
 
@@ -275,12 +279,30 @@ class DeliveryTransport:
         _ensure_http_client_log_filter()
 
     async def __call__(self, channel: dict, event: dict) -> None:
-        configuration = self.channels.configuration(channel["id"])
+        await self.deliver_guarded(channel, event, None)
+
+    async def deliver_guarded(self, channel: dict, event: dict, before_business) -> None:
+        read = getattr(self.channels, "configuration_for", None)
+        configuration = read(channel) if read else self.channels.configuration(channel["id"])
         if channel["kind"] == "smtp":
-            await asyncio.to_thread(self._smtp, configuration, event)
+            loop = asyncio.get_running_loop()
+            owner = asyncio.current_task()
+
+            async def authorize_send():
+                # Keep Host state and scheduling decisions on the owning loop.
+                if owner is not None and (owner.done() or owner.cancelling()):
+                    raise asyncio.CancelledError
+                if before_business is not None:
+                    before_business()
+
+            def check_after_login():
+                future = asyncio.run_coroutine_threadsafe(authorize_send(), loop)
+                future.result(timeout=OUTBOUND_TIMEOUT_SECONDS)
+
+            await asyncio.to_thread(self._smtp, configuration, event, check_after_login)
             return
         if channel["kind"] == "feishu_app":
-            await self._feishu_app(configuration, event)
+            await self._feishu_app(configuration, event, before_business)
             return
         await self._webhook(channel["kind"], configuration, event)
 
@@ -349,7 +371,7 @@ class DeliveryTransport:
         if response.status_code >= 300:
             raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
 
-    async def _feishu_app(self, configuration: dict, event: dict) -> None:
+    async def _feishu_app(self, configuration: dict, event: dict, before_business=None) -> None:
         app_id = str(configuration.get("app_id") or "").strip()
         app_secret = str(configuration.get("secret") or "").strip()
         receive_id = str(configuration.get("receive_id") or "").strip()
@@ -405,6 +427,8 @@ class DeliveryTransport:
                         "投递渠道测试发送失败", "delivery_channel_test_failed", 502
                     )
 
+                if before_business is not None:
+                    before_business()
                 msg_resp = await client.post(
                     messages_url,
                     params={"receive_id_type": receive_id_type},
@@ -429,7 +453,7 @@ class DeliveryTransport:
         if int(msg_payload.get("code", -1)) != 0:
             raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
 
-    def _smtp(self, configuration: dict, event: dict) -> None:
+    def _smtp(self, configuration: dict, event: dict, check_after_login) -> None:
         smtp_host = configuration.get("smtp_host")
         smtp_port = configuration.get("smtp_port")
         if not smtp_host or smtp_port is None:
@@ -457,4 +481,5 @@ class DeliveryTransport:
             secret = configuration.get("secret")
             if username and secret:
                 smtp.login(username, secret)
+            check_after_login()
             smtp.send_message(message)

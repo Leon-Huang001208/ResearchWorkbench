@@ -165,9 +165,11 @@ function importPack(root,key,source,expected,gitPath,scratch) {
   return ids.map(id=>({id,indexHash:descriptors.get(id).indexHash}));
 }
 export function readManifest(directory) {
-  const bytes=readFileChecked(path.join(directory,'manifest.json'));
+  return parseManifest(directory, readFileChecked(path.join(directory,'manifest.json')));
+}
+function parseManifest(directory, bytes, draft = false) {
   const manifest=JSON.parse(bytes);
-  if(![1,2].includes(manifest.schemaVersion) || manifest.restoreVerified!==true || manifest.metadataSemantics && manifest.metadataSemantics!=='as-of-capture' || !manifest.refs || !Array.isArray(manifest.worktrees) || !Array.isArray(manifest.files))fail('BACKUP_MANIFEST_INVALID');
+  if(![1,2].includes(manifest.schemaVersion) || manifest.restoreVerified!==!draft || manifest.metadataSemantics && manifest.metadataSemantics!=='as-of-capture' || !manifest.refs || !Array.isArray(manifest.worktrees) || !Array.isArray(manifest.files))fail('BACKUP_MANIFEST_INVALID');
   if(manifest.schemaVersion===2 && (!HASH.test(manifest.repositoryKey) || !Array.isArray(manifest.gitPacks) || !manifest.gitPacks.length))fail('BACKUP_MANIFEST_INVALID');
   if(manifest.schemaVersion===2) {
     const seal=JSON.parse(readFileChecked(path.join(directory,'seal.json')));
@@ -183,15 +185,43 @@ export function readManifest(directory) {
   }
   return {manifest:{...manifest,preservationRefs:manifest.preservationRefs??{}},hash:digest(bytes)};
 }
-export function materializeV2(directory,manifest,callback) {
+function checkPayload(filename, expected) {
+  const stat = fs.lstatSync(filename);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o7777) !== 0o600) fail('BACKUP_FILE_INVALID');
+  if (fileHash(filename) !== expected) fail('BACKUP_HASH_MISMATCH');
+}
+// The caller binds the sealed manifest and journal separately. This check
+// re-reads payload bytes and never certifies a new restore by itself.
+export function verifyV2Payloads(directory, manifest) {
+  if (manifest.schemaVersion !== 2 || !manifest.gitPacks?.length || !Array.isArray(manifest.files)) fail('BACKUP_MANIFEST_INVALID');
+  const root = path.dirname(directory), pool = storage(root, manifest.repositoryKey);
+  for (const row of manifest.gitPacks) {
+    if (!HASH.test(row.id) || !HASH.test(row.indexHash)) fail('BACKUP_PACK_METADATA_INVALID');
+    checkPayload(path.join(pool, row.id + '.pack'), row.id);
+    checkPayload(path.join(pool, row.id + '.idx'), row.indexHash);
+  }
+  for (const row of manifest.files) {
+    relativeFile(directory, row.path);
+    checkPayload(blobPath(root, row.sha256), row.sha256);
+  }
+}
+export function materializeV2(directory,manifest,callback,{directTracked = false} = {}) {
   const root=path.dirname(directory),temporary=fs.mkdtempSync(path.join(directory,'.restore-input-'));
   try {
     safeDirectory(temporary);
+    const tracked = new Map();
     for(const row of manifest.files) {
       if(!HASH.test(row.sha256))fail('BACKUP_HASH_INVALID');
-      copyChecked(blobPath(root,row.sha256),relativeFile(temporary,row.path),row.sha256);
+      const source = blobPath(root, row.sha256), destination = relativeFile(temporary, row.path);
+      // Only tracked raw bytes are consumed via a read-only, no-follow FD
+      // by restoreFileMode. Modes apply exclusively to the restored checkout.
+      if (directTracked && /^worktrees\/\d+\/tracked\/\d+$/.test(row.path)) {
+        if (tracked.has(row.path)) fail('BACKUP_TARGET_EXISTS');
+        checkPayload(source, row.sha256);
+        tracked.set(row.path, source);
+      } else copyChecked(source, destination, row.sha256);
     }
-    return callback(temporary);
+    return directTracked ? callback(temporary, tracked) : callback(temporary);
   }finally{fs.rmSync(temporary,{recursive:true});}
 }
 export function hydrateV2(directory,manifest,bare) {
@@ -207,19 +237,58 @@ export function hydrateV2(directory,manifest,bare) {
 export function fingerprint(snapshot,protection='ordinary') {
   return digest(JSON.stringify({refs:snapshot.refs,registeredWorktrees:snapshot.registeredWorktrees,worktrees:snapshot.worktrees,preservationRefs:snapshot.preservationRefs??{},protection}));
 }
-export function findReusable(root,key,stateHash) {
+export function findReusable(root,key,stateHash,verifiedTracked) {
   if(!fs.existsSync(root))return null;
   safeDirectory(root);
   for(const name of fs.readdirSync(root).filter(x=>POINT.test(x)).sort()) {
     const directory=path.join(root,name);
     if(!fs.existsSync(path.join(directory,'manifest.json')))continue;
-    const {manifest}=readManifest(directory);
-    if(manifest.schemaVersion===2 && manifest.repositoryKey===key && manifest.stateHash===stateHash)return {directory,manifest};
+    const {manifest,hash}=readManifest(directory);
+    if (manifest.schemaVersion !== 2 || manifest.repositoryKey !== key) continue;
+    if (manifest.stateHash === stateHash) return Object.defineProperty({directory,manifest}, 'hash', {value:hash});
+    if (verifiedTracked) for (const row of manifest.files) {
+      if (/^worktrees\/\d+\/tracked\/\d+$/.test(row.path)) verifiedTracked.add(row.sha256);
+    }
   }
   return null;
 }
-export function convertToV2(directory,key,{gitPath,now=Date.now(),protection='ordinary',verify,stateHash,afterVerified,afterPendingWritten}={}) {
-  const root=path.dirname(directory),{manifest:legacy,hash:sourceHash}=readManifest(directory);
+export function verifiedTrackedBlob(root, hash) {
+  const filename = blobPath(root, hash);
+  checkPayload(filename, hash);
+  return filename;
+}
+// A mixed point cannot be a standalone v1 point. Only this fresh, exclusive
+// write returns a one-shot converter. No command can adopt an on-disk draft.
+export function writeIncrementalDraft(directory, key, manifest, matches) {
+  const filename = path.join(directory, 'manifest-draft.json');
+  const bytes = JSON.stringify({...manifest, repositoryKey: key}, null, 2) + '\n';
+  const source = parseManifest(directory, bytes, true);
+  if (source.manifest.schemaVersion !== 1 || !manifest.objectOnly || !matches.size) fail('BACKUP_MANIFEST_INVALID');
+  const reused = new Map(matches);
+  writePrivate(filename, bytes);
+  const original = fs.lstatSync(filename), parent = fs.lstatSync(directory);
+  const check = () => {
+    const current = fs.lstatSync(filename), point = fs.lstatSync(directory);
+    if (point.dev !== parent.dev || point.ino !== parent.ino || current.dev !== original.dev || current.ino !== original.ino ||
+        digest(readFileChecked(filename)) !== source.hash || fs.lstatSync(path.join(directory, 'manifest.json'), {throwIfNoEntry:false})) fail('BACKUP_MANIFEST_CHANGED');
+  };
+  let consumed = false;
+  return options => {
+    if (consumed) fail('BACKUP_MANIFEST_CHANGED');
+    consumed = true;
+    check();
+    return convertPoint(directory, key, options, {source, reused, check});
+  };
+}
+export function convertToV2(directory, key, options = {}) {
+  return convertPoint(directory, key, options);
+}
+function convertPoint(directory,key,{gitPath,now=Date.now(),protection='ordinary',verify,stateHash,afterVerified,afterPendingWritten},draft) {
+  const root=path.dirname(directory),{manifest:legacy,hash:sourceHash}=draft?.source ?? readManifest(directory);
+  const checkSource = () => {
+    if (draft) draft.check();
+    else if (readManifest(directory).hash !== sourceHash) fail('BACKUP_MANIFEST_CHANGED');
+  };
   if(legacy.schemaVersion===2){verify(directory,legacy);return {directory,reused:true,restoreVerified:true,fsck:'PASS'};}
   const temporary=fs.mkdtempSync(path.join(root,'.migrate-'));
   try {
@@ -242,7 +311,16 @@ export function convertToV2(directory,key,{gitPath,now=Date.now(),protection='or
       packs=[...new Map(packs.map(x=>[x.id,x])).values()].sort((a,b)=>a.id.localeCompare(b.id));
     }
     const files=legacy.files.filter(x=>!['objects.pack','commits.bundle'].includes(x.path));
+    const sourceArtifacts = [];
     for(const row of legacy.files) {
+      if (draft?.reused.has(row.path)) {
+        if (!/^worktrees\/\d+\/tracked\/\d+$/.test(row.path) || fs.lstatSync(relativeFile(directory,row.path), {throwIfNoEntry:false})) fail('BACKUP_TARGET_EXISTS');
+        const target = verifiedTrackedBlob(root, row.sha256);
+        if (draft.reused.get(row.path) !== target) fail('BACKUP_HASH_MISMATCH');
+        syncFile(target);
+        continue;
+      }
+      sourceArtifacts.push(row);
       if(fileHash(relativeFile(directory,row.path))!==row.sha256)fail('BACKUP_HASH_MISMATCH');
       if(['objects.pack','commits.bundle'].includes(row.path))continue;
       const target=blobPath(root,row.sha256);
@@ -250,8 +328,9 @@ export function convertToV2(directory,key,{gitPath,now=Date.now(),protection='or
       else copyChecked(relativeFile(directory,row.path),target,row.sha256);
     }
     const createdAt=legacy.createdAt??new Date(fs.statSync(path.join(directory,'manifest.json')).mtimeMs).toISOString();
-    let manifest={...legacy,schemaVersion:2,metadataSemantics:'as-of-capture',repositoryKey:key,gitPacks:packs,additionalBundleRefs,files,createdAt,verifiedAt:new Date(now).toISOString(),protection,stateHash:stateHash??fingerprint(legacy,protection),migration:{sourceManifestSha256:sourceHash,sourceArtifacts:legacy.files}};
+    let manifest={...legacy,schemaVersion:2,restoreVerified:true,metadataSemantics:'as-of-capture',repositoryKey:key,gitPacks:packs,additionalBundleRefs,files,createdAt,verifiedAt:new Date(now).toISOString(),protection,stateHash:stateHash??fingerprint(legacy,protection),migration:{sourceManifestSha256:sourceHash,sourceArtifacts}};
     const prepared=path.join(directory,'manifest-v2.pending.json');
+    if (draft && fs.lstatSync(prepared, {throwIfNoEntry:false})) fail('BACKUP_MIGRATION_PENDING_CHANGED');
     if(fs.existsSync(prepared)) {
       const pending=JSON.parse(readFileChecked(prepared));
       const stable=value=>{const {verifiedAt,...rest}=value;return JSON.stringify(rest);};
@@ -259,10 +338,11 @@ export function convertToV2(directory,key,{gitPath,now=Date.now(),protection='or
       manifest=pending;
     }
     // Verify from shared payloads alone before removing even one v1 artifact.
+    const encoded=JSON.stringify(manifest)+'\n';
     verify(directory,manifest);
     afterVerified?.();
-    if(readManifest(directory).hash!==sourceHash)fail('BACKUP_MANIFEST_CHANGED');
-    const encoded=JSON.stringify(manifest)+'\n';
+    checkSource();
+    if (JSON.stringify(manifest)+'\n' !== encoded) fail('BACKUP_MANIFEST_CHANGED');
     if(!fs.existsSync(prepared))writePrivate(prepared,encoded);
     afterPendingWritten?.();
     const seal=path.join(directory,'seal.json'),certificate={manifestSha256:digest(encoded)};
@@ -270,11 +350,14 @@ export function convertToV2(directory,key,{gitPath,now=Date.now(),protection='or
       if(JSON.parse(readFileChecked(seal)).manifestSha256!==certificate.manifestSha256)fail('BACKUP_METADATA_MISMATCH');
     }else writePrivate(seal,JSON.stringify(certificate)+'\n');
     // Atomic metadata switch retains existing receipt paths. v1 payloads are dispensable only afterwards.
-    if(readManifest(directory).hash!==sourceHash)fail('BACKUP_MANIFEST_CHANGED');
+    checkSource();
+    if (digest(readFileChecked(prepared)) !== certificate.manifestSha256) fail('BACKUP_MIGRATION_PENDING_CHANGED');
     fs.renameSync(prepared,path.join(directory,'manifest.json'));
     syncDirectory(directory);syncDirectory(root);
     finishMigration(directory,manifest);
-    return {directory,restoreVerified:true,fsck:'PASS',schemaVersion:2};
+    if (readManifest(directory).hash !== certificate.manifestSha256) fail('BACKUP_MANIFEST_CHANGED');
+    return Object.defineProperty({directory,restoreVerified:true,fsck:'PASS',schemaVersion:2},
+      'verifiedManifestSha256', {value: certificate.manifestSha256});
   }finally{fs.rmSync(temporary,{recursive:true});}
 }
 export function finishMigration(directory,manifest) {

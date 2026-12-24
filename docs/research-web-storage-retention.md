@@ -39,10 +39,42 @@ python scripts/test_artifact_retention.py run \
 实际非零退出码、结果、JUnit 缺失和必要日志保持原事实，不把清理当作测试通过，也不由后续 PASS 覆盖旧失败。
 这类清理与错误修正后的继续执行无需逐次确认，不要求整棵根的逐文件 hash 或恢复副本。
 
+超过根预算即停止继续累计，仍复查根身份并等待本批 pytest 终止。已知超限等失败先写入租约，写不出则停止发布结果并保留现场。若原生结果写入报错，执行器在任务锁内将真实 wait 退出码、进程组、租约路径、根 nonce、失败原因和输出摘要写入根外失败租约。若原生结果已落盘（例如目录同步失败），走原 `retire` 并保持失败。
+
+仅当原生结果缺失且有上述失败记录时，在原环境用 `python scripts/test_artifact_retention.py recover-interrupted --parent 原父目录 --receipt 原租约 --task-id 原任务 --candidate 原完整SHA --batch-id 原批次`。该命令要求进程组已消失、输出摘要一致、任务锁可取、目录身份一致且无占用，沿原隔离删除流程执行。stdout、stderr 及已生成的 JUnit 均须有可验证的摘要。只有明确记录 JUnit 缺失且复查仍缺失时才允许省略它。回收后仍返回 1，`outcome=failed`、`batchResult=null`，不生成结果文件。指定保留、旧 active、未取得 wait 或失败记录也写不出时保留现场。进程列表、JUnit 和终端摘要均不能代替 wait。
+
 确需保留复现现场时，运行时显式加 `--keep-failed REASON`，写明保留用途；用途结束后按原身份和无占用条件清理。
 身份不明、仍在执行或占用的目录、业务原件及其他任务资源不删除。若多个夹具累计超限，缩小批次或将重夹具逐项运行；
 源码修正后绑定新候选，沿同一任务继续，不重开任务、退款或清零历史累计。
 512MiB根、64MiB输出、3GiB宿主余量和最多20个用例保持，新增依赖、付费调用、服务和部署仍按各自授权处理。
+
+### 控制器中断且未写出结果
+
+旧版 Web 批次若有独立证据证明控制器因 `retention_io_error` 退出 1，worker 已结束但退出码未知，原批次仍为 active 且超出根预算，原始结果及暂存文件均缺失，才在原工作树根目录使用下列命令。`TASK`、`SHA` 和 `BATCH` 必须匹配原任务、40 位候选和批次。保留原始 `stdout`、`stderr` 和 JUnit，禁止搬移或重建回执。保持当前目录为原工作树根，示例中的工具路径替换为已核验的新工具绝对路径。
+
+```bash
+python /absolute/path/to/verified/scripts/test_artifact_retention.py retire-interrupted \
+  --parent /private/var/tmp --receipt logs/TASK/SHA/BATCH-lease.json \
+  --task-id TASK --candidate SHA --batch-id BATCH
+```
+
+Web 批次只接受上述目录布局及 `web-序号-时间戳` 批次。`logs/verification/SHA/business-python.log` 必须有唯一匹配的控制器失败记录，原回执同目录的 `interrupted-序号-summary.txt` 须能核对任务、候选、批次、根、失败情形和冻结用例。还须核对 JUnit、收集记录、任务锁、进程与文件占用、目录身份和 nonce。锁繁忙、进程状态不明、证据变更或已有结果时停止。已有结果继续走普通 `retire`。已取得真实退出码的批次沿用 `recover-interrupted`。隔离过程中再次中断时用原命令续跑。若隔离目录已删除但 `retired` 写入失败，`delete_intent` 续跑会因隔离目录缺失而停止。此时保留失败记录并人工核验，不能凭目录消失判定成功。
+
+Research 的 `research-weknora-偏移-纳秒时间戳` 批次沿用上述命令，另传 `--controller-log` 指向原执行窗口 `.system_generated/tasks/task-编号.log` 的绝对路径，并以 `--controller-sha256` 提供从原控制器执行记录独立核实的 SHA-256。不得重建日志或从事后摘要推断控制器退出。仅在原 `rwb-research-batch-YYYYMMDD` 工作树、干净的原候选与 exact 租约下执行。末批唯一失败行和错误输出、原 `interrupted.json`、原执行器核对过的 141 项正式 WeKnora 节点清单按偏移选取的 18 个用例（末批可不足）、实际收集、JUnit 及超额字节必须吻合。缺少任一证据时保留现场。
+
+知识引用 `rwb-knowledge-backrefs-YYYYMMDD` 的 `exact0` 同样须提供独立控制器日志和摘要。指定原候选及 `--receipt logs/TASK/exact/exact0-lease.json`，在登记的原工作树及原分支执行。允许干净的 HEAD 已推进，原候选须为其祖先。逐项核对原 `commands.json` 唯一命令、日志中的完整异常、原租约及 20 个用例。控制器返回 1 不能证明 worker 退出码。
+
+仅此旧中断入口在首次确认失败时冻结根内清单。移动前、隔离后和删除前复核条目身份、内容、根外租约、控制器日志、独立摘要和三份输出。新增、替换、改写或提前移除均停止，仅从 `delete_intent` 续跑可接受原清单中已有条目被删除。普通失败仍使用简短记录。
+
+根外原 lease 在隔离前保存 `outcome=failed`、`failure.reason=interrupted_missing_result`、`failure.exitCode=null`、控制器退出码 1 及输出摘要。即使 XML 全过，worker 退出码仍未知，不补造结果。命令退出码为 1，输出 `status=retired` 表示已回收，`status=blocked` 表示保留现场，均不能认证测试通过。
+
+### 已核实的控制器取消
+
+仅 `risk-merge-1224` 原候选 `9116e734a77d001cd2501ad40dfb5f291e9fa5ee` 的 `risk-002` 适用。依赖受管 `recover-interrupted` 实现，未集成时保持 `managed_recovery_unavailable`。从登记的干净原树调用已集成的 `retire-interrupted`，指定原任务、原候选、批次、`--parent /private/var/tmp`、`--receipt logs/risk/accept/risk-002-lease.json`，并传原会话 `--controller-log` 绝对路径及其 `--controller-sha256`。当前 HEAD 必须包含原候选。
+
+工具固定核对 task-17031 的原始日志和同会话完整转录中的启动、取消请求、控制器返回与系统通知，逐字节校验原命令清单、退出记录和输出，复核有序收集列表及初始租约。事后摘要无效。锁内检查进程、占用和所有权，要求仅有 `owner.json`，JUnit、原生结果和暂存件均缺失。隔离及删除前重复核验，禁止递归删除。仅在已有删除意图、隔离目标仍在且身份匹配时允许续接。标记仍在须重新核对原始归属，标记已移除时仅接受空目录。隔离目标丢失、原路径重现或出现悬空链接均停止，保留未确认状态。检查不通过保留现场。
+
+根外保留 `outcome=failed`、`failureReason=controller_cancelled`、`junitMissing=true` 和原始证据摘要。控制器与测试退出码均为 `null`，命令返回 1。不得凭取消记录验收，原任务需独立重测。
 
 ## 最终日志选择
 

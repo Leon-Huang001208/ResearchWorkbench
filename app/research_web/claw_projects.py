@@ -115,8 +115,10 @@ class ClawProjects:
         return row
 
     def move(self, sid, project_id):
+        from .project_tasks import ProjectTasks
+
+        row = ProjectTasks(self.research).session(sid)
         project = self.get(project_id)
-        row = self.store.session(sid)
         if project["archived"]:
             raise StoreError("归档项目不能接收新会话", "project_archived", 409)
         if row["mode"] != self.mode:
