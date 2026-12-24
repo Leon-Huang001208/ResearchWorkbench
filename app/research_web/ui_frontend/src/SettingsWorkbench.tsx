@@ -9441,13 +9441,14 @@ export function SettingsWorkbench({
 
               {activeId === 'agents' ? (
                 <div className="rwb-settings-stack" data-settings-agents-group="">
-                  <ExternalHarnessesSettings api="/api/research" />
-                  <div className="rwb-sp-group">
-                    <div className="rwb-sp-group-header">
-                      <h2 className="rwb-sp-group-title">报告工作流外部 Agent</h2>
-                    </div>
-                    <ExternalAgentsManager api="/api/research" />
-                  </div>
+                  <ExternalHarnessesSettings
+                    api="/api/research"
+                    fallback={
+                      <div className="rwb-sp-group">
+                        <ExternalAgentsManager api="/api/research" />
+                      </div>
+                    }
+                  />
                 </div>
               ) : null}
 
