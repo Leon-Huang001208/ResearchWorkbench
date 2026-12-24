@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "当前研究可按命中 ID 反查已选冻结证据的原始引用和转述位置。",
-  "reason": "README 已说明知识库入口。本次仅扩展既有标注读取接口的可选筛选条件，安装、导航与用户配置保持不变。"
+  "summary": "复核当前研究按命中 ID 反查已选冻结证据的原始引用与转述位置，并保留主线 Knowledge 团队项目证据清单、冻结证据历史资格标记（historical_eligible=false）、FinGPT 外置 Harness 架构迭代、专题页前缀修复、情报与市场 Phase 1+2 及管理中心清理说明：均复用既有单入口安装、Web 启动方式、WeKnora 绑定与依赖锁文件。",
+  "reason": "公开安装入口（./setup-web.sh、setup-web.cmd）、启动命令、用户配置、依赖清单及顶层目录结构均无变更；本次仅扩展既有标注读取接口的可选筛选条件，其余新增能力已记录在问答说明、UI 文档、接口清单与文档中心。"
 }

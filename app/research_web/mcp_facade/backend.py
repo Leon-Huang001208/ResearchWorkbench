@@ -434,6 +434,7 @@ class DataHubBackend(FrozenBackend):
         skill_id: str,
         *,
         include_references: bool = False,
+        expected_version: int | None = None,
     ) -> dict:
         """Read full SKILL.md guide, bound tools, and optional reference index for one enabled public skill."""
         if CONFIGURED_DATA_SCOPE not in record.scopes:
@@ -451,6 +452,11 @@ class DataHubBackend(FrozenBackend):
             raise
         if not public_skill(item) or item.get("id") != clean_id:
             raise ReadError("skill_not_found")
+        if expected_version is not None:
+            if type(expected_version) is not int or expected_version < 1:
+                raise ReadError("invalid_skill_version")
+            if item["version"] != expected_version:
+                raise ReadError("skill_version_conflict")
         current_ver = item.get("current_version")
         if not isinstance(current_ver, dict):
             raise ReadError("skill_not_found")

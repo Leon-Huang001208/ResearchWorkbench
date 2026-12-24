@@ -270,7 +270,11 @@ class KnowledgeStore:
         )
 
     def read(self, kind: str, identifier: str) -> dict:
-        return self._record(kind, identifier)[0]
+        record = self._record(kind, identifier)[0]
+        if kind == "evidence":
+            # Project after verification so legacy manifests and retry IDs stay identical.
+            record["historical_eligible"] = False
+        return record
 
     def original(self, identifier: str, sha: str) -> bytes:
         record = self.read("evidence", identifier)

@@ -556,12 +556,18 @@ export function LogicThemesView({
 
     const theme = detail.theme;
     const betaMeta = BETA_STAGE_META[theme.beta_stage] || { label: theme.beta_stage, tone: 'neutral' as const };
-    const embedUrl =
+    const rawBase = (globalThis as { __RWB_BASE_PATH__?: string }).__RWB_BASE_PATH__ || '';
+    const basePrefix = /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(rawBase) ? rawBase : '';
+    const rawEmbedUrl =
       theme.origin === 'builtin_embed'
         ? detail.embedded_framework?.embed_url ||
           detail.embedded_framework?.display?.url ||
           `/frameworks-embed/${encodeURIComponent(theme.slug)}/`
         : detail.embedded_framework?.embed_url || detail.embedded_framework?.display?.url || null;
+    const embedUrl =
+      rawEmbedUrl && rawEmbedUrl.startsWith('/frameworks-embed/')
+        ? `${basePrefix}${rawEmbedUrl}`
+        : rawEmbedUrl;
 
     const entityCols: DataTableColumn[] = [
       { key: 'name', label: '标的 / 代码', align: 'left' },

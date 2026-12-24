@@ -11,6 +11,11 @@ export interface WorkspaceOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  disabledReason?: string;
+  group?: string;
+  family?: 'external_harness' | 'builtin';
+  harnessId?: string;
+  statusLabel?: string;
   meta?: string;
 }
 
@@ -202,6 +207,70 @@ export interface FinGPTRecipeCard {
   tag?: string;
 }
 
+export interface HarnessPickerReasoningLevel {
+  id: string;
+  label: string;
+  modelId?: string;
+}
+
+export interface HarnessPickerModelItem {
+  id: string;
+  label: string;
+  favorite?: boolean;
+  custom?: boolean;
+  reasoningLevels: HarnessPickerReasoningLevel[];
+  defaultReasoningEffort: string;
+}
+
+export interface HarnessPickerProviderItem {
+  id: string;
+  name: string;
+  shortLabel: string;
+  status: string;
+  statusLabel: string;
+  available: boolean;
+  defaultModel: string;
+  disabled?: boolean;
+  disabledReason?: string;
+  models: HarnessPickerModelItem[];
+}
+
+export interface HarnessPickerFavoriteItem {
+  harnessId: string;
+  harnessName: string;
+  harnessShortLabel?: string;
+  modelId: string;
+  modelLabel: string;
+  reasoningLevels: HarnessPickerReasoningLevel[];
+  defaultReasoningEffort: string;
+  disabled?: boolean;
+  disabledReason?: string;
+}
+
+export interface HarnessPickerData {
+  sessionFamily: 'external_harness' | 'builtin' | null;
+  externalDisabled: boolean;
+  builtinDisabled: boolean;
+  providers: HarnessPickerProviderItem[];
+  favorites: HarnessPickerFavoriteItem[];
+  builtinOptions: Array<{
+    value: string;
+    label: string;
+    disabled?: boolean;
+    disabledReason?: string;
+  }>;
+  active: {
+    kind: 'external_harness' | 'builtin' | 'local';
+    harnessId: string;
+    harnessName: string;
+    modelId: string;
+    modelLabel: string;
+    reasoningEffort: string;
+    reasoningLabel: string;
+    triggerLabel: string;
+  };
+}
+
 export interface FinGPTWorkspaceProps {
   terminal?: import('./FinGPTTerminal').TerminalModel;
   page: 'fingpt' | 'qa' | 'specialist' | 'claw';
@@ -217,6 +286,7 @@ export interface FinGPTWorkspaceProps {
   historyDrawer?: [boolean, (open: boolean) => void];
   workNotesOpen?: boolean;
   referenceHost?: HTMLDivElement | null;
+  requestedResearchTab?: { tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;
   upgradeDisabled?: boolean;
@@ -231,6 +301,9 @@ export interface FinGPTWorkspaceProps {
   composerKey?: string;
   model: string;
   modelOptions: (WorkspaceOption & { group?: string })[];
+  sessionFamily?: 'external_harness' | 'builtin' | null;
+  harnessesAllowed?: boolean;
+  harnessPickerData?: HarnessPickerData | null;
   researchDepth: string;
   researchDepthOptions: WorkspaceOption[];
   researchAsOf: string;
@@ -408,6 +481,12 @@ export interface PitCockpitIndustryItem {
   ret_20d_pct?: number | null;
   ret_60d_pct?: number | null;
   max_dd_60d_pct?: number | null;
+  odds_score?: number | null;
+  trend_score?: number | null;
+  crowding_score?: number | null;
+  composite_score?: number | null;
+  rotation_trade_date?: string | null;
+  quadrant?: string | null;
 }
 
 export interface PitCockpitIndustriesData {
@@ -551,18 +630,183 @@ export interface MarketTableRow {
   symbol?: string;
 }
 
+export interface MarketCrossAssetItem {
+  id: string;
+  code: string;
+  label: string;
+  category: 'equity_fx' | 'commodity' | 'rate' | 'etf' | string;
+  price: number | null;
+  change_pct?: number | null;
+  change_bp?: number | null;
+  unit?: string;
+  digits?: number;
+  as_of?: string;
+  provider?: string;
+  href?: string;
+  asset_type?: 'index' | 'commodity' | 'rate' | 'etf' | 'fx' | string;
+}
+
+export interface MarketHoldingRecord {
+  symbol: string;
+  name: string;
+  action?: string;
+  status?: string;
+  trade_date?: string;
+  framework_id?: string | null;
+  entry_id?: string;
+  veto_triggered_at_entry?: boolean;
+  veto_reasons?: string[];
+  logic_alert?: PitCockpitJournalLogicAlert | null;
+  logic_link?: PitCockpitJournalLogicLink | null;
+}
+
+export interface MarketVetoRecord {
+  symbol: string;
+  name: string;
+  trade_date?: string;
+  reasons: string[];
+  sector_sw1?: string | null;
+}
+
+export interface MarketBriefPushChannel {
+  id: string;
+  name: string;
+  kind: string;
+  enabled: boolean;
+}
+
+export interface MarketBriefPushPreview {
+  pushed: boolean;
+  dry_run: boolean;
+  title: string;
+  markdown: string;
+  channel_id?: string | null;
+  channels: MarketBriefPushChannel[];
+  reason?: string;
+  message?: string;
+}
+
+export interface MarketBrokenLimitRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  highPct: number | null;
+  brokenCount: number;
+  firstSeal: string;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface MarketLimitDownRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  streak: number;
+  openCount: number;
+  sealFund: number | null;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface MarketPrevLimitUpRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  openPct: number | null;
+  prevStreak: number;
+  isPromoted: boolean;
+  industry: string;
+  amount: number | null;
+  turnoverPct: number | null;
+}
+
+export interface MarketDailyBillboardRow {
+  symbol: string;
+  code: string;
+  name: string;
+  tradeDate: string;
+  close: number | null;
+  changePct: number | null;
+  reason: string;
+  explain?: string;
+  netBuy: number | null;
+  buyAmount: number | null;
+  sellAmount: number | null;
+  turnoverPct: number | null;
+  instNetBuy: number | null;
+}
+
+export interface MarketSouthboundAnchor {
+  net_buy: number | null;
+  date: string | null;
+  unit: string | null;
+}
+
+export interface MarketMarginAnchor {
+  balance: number | null;
+  change: number | null;
+  date: string | null;
+  unit: string | null;
+}
+
+export interface MarketOverseasQuoteRow {
+  symbol: string;
+  code?: string;
+  name: string;
+  english_name?: string;
+  market: 'hk' | 'us';
+  sector: string;
+  price: number | null;
+  prev_close?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  change: number | null;
+  change_pct: number | null;
+  amount: number | null;
+  volume: number | null;
+  turnover_rate_pct: number | null;
+  turnover_pct?: number | null;
+  pe_ttm?: number | null;
+  total_market_cap: number | null;
+  float_market_cap?: number | null;
+  change_5m_pct?: number | null;
+  volume_ratio?: number | null;
+  amplitude_pct?: number | null;
+  as_of?: string;
+  quote_time?: string;
+  currency?: string;
+  source?: string;
+  trade_status?: string;
+}
+
 export interface MarketHubProps {
   activeView: MarketHubView;
   legacyQuotesBanner?: boolean;
   loading?: boolean;
+  secondaryLoading?: boolean;
   macroLoading?: boolean;
   livePollingActive?: boolean;
   lastUpdatedAt?: string;
+  accountNamespace?: string;
   globalIndices?: Array<Record<string, any>>;
   allQuotes?: Array<Record<string, any>>;
   quotesTradeDate?: string;
   quotesPreviousSession?: boolean;
   crossAssetByCode?: Record<string, Record<string, any>>;
+  crossAssetItems?: MarketCrossAssetItem[];
+  prevDayTotalAmount?: number | null;
+  prevDayTurnoverDate?: string;
   scaleSeriesByCode?: Record<string, Array<Record<string, any>>>;
   industryFlows?: Array<Record<string, any>>;
   flowsTradeDate?: string;
@@ -571,6 +815,24 @@ export interface MarketHubProps {
   sectorFlowsByKey?: Record<string, Array<Record<string, any>>>;
   limitUpRows?: Array<Record<string, any>>;
   limitUpDate?: string;
+  brokenLimitRows?: MarketBrokenLimitRow[];
+  limitDownRows?: MarketLimitDownRow[];
+  prevLimitUpRows?: MarketPrevLimitUpRow[];
+  dailyBillboardRows?: MarketDailyBillboardRow[];
+  sentimentDate?: string;
+  sentimentLoading?: boolean;
+  swIndustries?: PitCockpitIndustriesData | null;
+  swIndustriesLoading?: boolean;
+  southboundAnchor?: MarketSouthboundAnchor | null;
+  marginAnchor?: MarketMarginAnchor | null;
+  overseasQuotesByMarket?: {
+    hk?: MarketOverseasQuoteRow[];
+    us?: MarketOverseasQuoteRow[];
+  };
+  overseasLoadingByMarket?: {
+    hk?: boolean;
+    us?: boolean;
+  };
   sectorKind?: 'industry' | 'concept';
   sectorPeriod?: 'today' | '5d' | '10d';
   selectedBoardId?: string;
@@ -586,6 +848,15 @@ export interface MarketHubProps {
   macroForeignSentiment?: Array<Record<string, any>>;
   macroGoldDaily?: Array<Record<string, any>>;
   macroGoldKline?: Array<Record<string, any>>;
+  pitOverview?: PitCockpitOverviewData | null;
+  holdingsBySymbol?: Record<string, MarketHoldingRecord>;
+  vetoesBySymbol?: Record<string, MarketVetoRecord>;
+  logicThemes?: Array<Record<string, any>>;
+  briefPushOpen?: boolean;
+  briefPushLoading?: boolean;
+  briefPushSending?: boolean;
+  briefPushPreview?: MarketBriefPushPreview | null;
+  briefPushError?: string;
   previewSymbol?: string;
   previewName?: string;
   previewTab?: 'timeshare' | 'kline';
@@ -621,6 +892,28 @@ export interface MarketHubProps {
   onCockpitUpdateJournal?: (entryId: string, payload: PitCockpitUpdateJournalPayload) => Promise<any> | void;
   onCockpitDeleteJournal?: (entryId: string) => Promise<any> | void;
   onOpenRecap?: () => void;
+  onOpenBriefPush?: () => void;
+  onCloseBriefPush?: () => void;
+  onSendBriefPush?: (channelId?: string | null) => Promise<void> | void;
+  onAskStockAnomaly?: (
+    quoteOrItem: Record<string, any> | string,
+    extra?: {
+      veto?: Record<string, any> | null;
+      themes?: Array<Record<string, any>>;
+      isHolding?: boolean;
+      limitUpRow?: Record<string, any> | null;
+    },
+  ) => void;
+  onSendToLogicIntake?: (payload: {
+    title: string;
+    text: string;
+    target_symbol?: string;
+    source_label?: string;
+    origin_href?: string;
+    evidence_tier?: 'L0' | 'L1' | 'L2';
+    doc_date?: string;
+    target_theme_slug?: string;
+  }) => void;
   onToggleWatchlist?: (symbol: string, name: string) => void;
   onOpenDetail?: (symbol: string) => void;
   onOpenPreview?: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
@@ -631,6 +924,8 @@ export interface MarketHubProps {
   onSelectSectorPeriod?: (period: 'today' | '5d' | '10d') => void;
   onSelectBoard?: (boardId: string, boardName: string) => void;
   onCloseBoard?: () => void;
+  onLoadOverseasFeatured?: (market: 'hk' | 'us', refresh?: boolean) => Promise<void> | void;
+  onAskBoardFinGPT?: (board: Record<string, any>, members?: Array<Record<string, any>>) => void;
 }
 
 export interface MarketWorkspaceProps extends Partial<MarketHubProps> {
@@ -1498,6 +1793,7 @@ export interface EventLabSectionProps {
 
 export type IntelWorkspaceView =
   | 'intel'
+  | 'chain'
   | 'discovery'
   | 'hot'
   | 'dossiers'
@@ -1948,6 +2244,8 @@ export interface DossierDetailModel extends DossierSummaryItem {
 
 export interface IntelWorkspaceProps {
   view: IntelWorkspaceView;
+  onChainError?: (event: string) => void;
+  chainAssetHref?: (code: string) => string;
   routeHash?: string;
   title: string;
   subtitle?: string;

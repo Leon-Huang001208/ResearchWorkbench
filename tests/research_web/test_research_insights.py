@@ -95,12 +95,15 @@ def test_build_research_docs_response_tags_watchlists_and_ranks_featured():
     )
     assert out["counts"] == {
         "all": 3,
+        "holding": 0,
         "watchlist": 2,
+        "portfolio": 2,
         "report": 2,
         "announcement": 1,
         "transcript": 0,
         "local": 0,
         "brief": 0,
+        "wechat": 0,
         "overseas": 0,
         "quant": 0,
     }

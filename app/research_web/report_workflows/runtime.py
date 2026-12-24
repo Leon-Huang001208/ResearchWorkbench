@@ -323,6 +323,7 @@ class ReportWorkflowRuntime:
 
     def public_run(self, row: dict) -> dict:
         row = copy.deepcopy(row)
+        row.pop("source_citations", None)
         if row.get("execution_mode") == "external_harness":
             row.pop("claim_grant", None)
             row.pop("submission_receipts", None)
