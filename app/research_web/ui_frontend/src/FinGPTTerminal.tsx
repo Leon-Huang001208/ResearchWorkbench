@@ -20,6 +20,7 @@ import type {
   QualitySummary,
   ResearchPanelTabId,
   ResearchStudyItem,
+  ResearchTurnActivity,
   SessionOrganization,
   UserNotesState,
   WorkspaceFileItem,
@@ -28,7 +29,7 @@ import type {
 type Source = {
   id:string; title:string; url?:string; provider?:string; asof?:string;
   accessedAt?:string; sourceKind?:'datahub'|'web'|'document'; turnId?:string;
-  excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number;
+  excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number; visitCount?:number;
 };
 type Step = {
   title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
@@ -48,7 +49,7 @@ type Note = {title:string;body:string;at?:number;subId?:string};
 type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
-type ResearchRound={id:number;turnId?:string;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
+type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
 type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
@@ -547,9 +548,38 @@ export function FinGPTTerminal(p:FormProps) {
   const home=!record && !pending && !t.messages.length && !t.running && !t.steps.length
     && !t.runError && !t.errorReading && t.status!=='cancelled' && !(p.sessionId && p.loading);
   const currentRound=t.messages.find(m=>m.turn && m.turn.id===pinned)?.turn || t.desk;
-  const refs=record?.sources || (pinned ? currentRound?.sources : (currentRound?.sources?.length ? currentRound.sources : t.sources)) || t.sources;
+  const refs=record?.sources || (pinned ? currentRound?.sources : (m2Enabled && t.sources.length ? t.sources : (currentRound?.sources?.length ? currentRound.sources : t.sources))) || t.sources;
   const agent=(record?.mode || currentRound?.mode || t.lastMode || mode.value)==='agent';
   const deskSteps=record?.steps || (pinned ? currentRound?.steps : (currentRound?.steps?.length ? currentRound.steps : t.steps)) || t.steps;
+  const activityTurns: ResearchTurnActivity[] = (() => {
+    if (record) return [];
+    const seen = new Map<string, ResearchTurnActivity>();
+    let idx = 0;
+    for (const msg of t.messages) {
+      const round = msg.turn;
+      if (!round) continue;
+      const key = String(round.turnId || round.id);
+      const existing = seen.get(key);
+      if (existing) {
+        if (!existing.question && msg.role === 'user' && msg.text) existing.question = msg.text;
+        if (!existing.turnMeta && (msg.turnMeta || round.turnMeta)) existing.turnMeta = msg.turnMeta || round.turnMeta;
+        continue;
+      }
+      idx += 1;
+      seen.set(key, {
+        id: round.id,
+        turnId: round.turnId,
+        roundNumber: round.roundNumber || idx,
+        question: round.question || (msg.role === 'user' ? msg.text : ''),
+        mode: round.mode,
+        status: round.status,
+        plan: round.plan || [],
+        steps: round.steps || [],
+        turnMeta: round.turnMeta || msg.turnMeta,
+      });
+    }
+    return [...seen.values()];
+  })();
   const grouped=agent || (record?.mode || currentRound?.mode || mode.value)==='deep';
   const [away,setAway]=useState(false);
   const [deskAway,setDeskAway]=useState(false);
@@ -1077,6 +1107,7 @@ export function FinGPTTerminal(p:FormProps) {
       queryRows={t.queryRows}
       plan={tasks}
       steps={deskSteps}
+      turns={activityTurns}
       turnMeta={currentRound?.turnMeta}
       inputFiles={inputFiles}
       artifactFiles={artifactFiles}
@@ -1240,7 +1271,7 @@ export function FinGPTTerminal(p:FormProps) {
   </>;
   return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
     <aside className="fg-history" aria-label="研究任务">{history}</aside>
-    <div className="fg-main">
+    <div className="fg-main" data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}>
       {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find(m=>m.role==='user')?.text || '新研究'}/>}
       <div className="fg-mobile"><Button variant="ghost" onClick={()=>setSide(true)}><ShellIcon name="sidebar"/>研究记录</Button><Button variant="ghost" onClick={startNew}><ShellIcon name="edit"/>新建研究</Button></div>
       {p.notices?.filter((n,i,a)=>a.findIndex(x=>x.text===n.text)===i).map((n,i)=><div className="fg-notice" key={i} role="status">{n.text}</div>)}

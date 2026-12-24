@@ -15,6 +15,7 @@ export interface ResearchSource {
   row_offset?: number;
   cached?: boolean;
   count?: number;
+  visitCount?: number;
 }
 
 export interface ResearchStep {
@@ -57,6 +58,18 @@ export interface ResearchTurnMeta {
   handoffApplied?: boolean;
   durationMs?: number | null;
   tokenUsage?: ResearchTurnTokenUsage | null;
+}
+
+export interface ResearchTurnActivity {
+  id: number | string;
+  turnId?: string;
+  roundNumber: number;
+  question?: string;
+  mode?: string;
+  status?: string;
+  plan: ResearchStep[];
+  steps: ResearchStep[];
+  turnMeta?: ResearchTurnMeta;
 }
 
 export interface WorkspaceFileItem {
@@ -182,7 +195,7 @@ export interface FinGPTM2Api {
   searchKnowledge: (query?: string, limit?: number) => Promise<LibraryKnowledgeItem[]>;
   searchReports: (query?: string, limit?: number) => Promise<LibraryReportItem[]>;
   addReference: (payload: { sourceType: 'knowledge' | 'report'; sourceId: string; version?: string; title?: string }) => Promise<{ item: WorkspaceFileItem | null; inputFiles: WorkspaceFileItem[] }>;
-  previewFile: (relPath: string, opts?: { sheet?: string; maxRows?: number }) => Promise<FilePreviewResponse>;
+  previewFile: (relPath: string, opts?: { sheet?: string; maxRows?: number; signal?: AbortSignal }) => Promise<FilePreviewResponse>;
   getNotes: () => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
   saveNotes: (payload: { content?: string; injectToContext?: boolean }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
   excerptToNotes: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;

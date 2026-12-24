@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   createFingptM2Client,
+  deduplicateWebSources,
   encodeRelPath,
   projectHarnessSession,
 } from '../../app/research_web/ui/fingpt-harness-client.mjs';
@@ -927,6 +928,297 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     });
     await flush(80);
     assert.equal(container.querySelector('.fg-desk'), null, 'Right panel auto-hides on empty FinGPT home');
+
+    wb.unmount?.();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline preview clearing spinner, source visitCount dedup & tucked turn-rail', async () => {
+  // 1. Defensive web source deduplication (preserves datahub/document, merges web URLs & mirror domains)
+  const deduped = deduplicateWebSources([
+    { id: 'S1', sourceKind: 'datahub', title: '茅台财报', datasetId: 'ds-1' },
+    { id: 'S2', sourceKind: 'datahub', title: '茅台财报', datasetId: 'ds-2' },
+    { id: 'S3', sourceKind: 'web', title: '贵州茅台行情 - 中财网', url: 'https://quote.cfi.cn/quote_600519.html?utm_source=a#top', provider: 'quote.cfi.cn', excerpt: '短摘要', accessedAt: '2026-12-24T10:00:00Z' },
+    { id: 'S4', sourceKind: 'web', title: '贵州茅台行情 - 中财网', url: 'https://quote.cfi.cn/quote_600519.html/', provider: 'quote.cfi.cn', excerpt: '更完整的估值与行情摘要信息', accessedAt: '2026-12-24T11:00:00Z' },
+    { id: 'S5', sourceKind: 'web', title: '贵州茅台行情 - 中财网', url: 'https://gg.cfi.cn/quote_600519_mirror.html', provider: 'gg.cfi.cn', excerpt: '镜像', accessedAt: '2026-12-24T10:30:00Z' },
+    { id: 'S6', sourceKind: 'document', title: 'notes.md' },
+  ]);
+  assert.equal(deduped.length, 4, '2 distinct datahub + 1 deduped web + 1 document');
+  assert.equal(deduped[2].id, 'S3');
+  assert.equal(deduped[2].visitCount, 3);
+  assert.equal(deduped[2].excerpt, '更完整的估值与行情摘要信息');
+  assert.equal(deduped[2].accessedAt, '2026-12-24T11:00:00Z');
+
+  // 2. Live DOM test with real createFingptM2Client + 2-turn Codex -> Claude session
+  const env = await createDomEnv();
+  try {
+    const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = shell.createWorkbench(container);
+
+    const previewCalls = [];
+    const realClient = createFingptM2Client('/api/research/fingpt-harness', async (url) => {
+      previewCalls.push(url);
+      if (url.includes('/files/artifacts/valuation_metrics.csv/preview')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              path: 'artifacts/valuation_metrics.csv',
+              name: 'valuation_metrics.csv',
+              kind: 'table',
+              mime_type: 'text/csv; charset=utf-8',
+              size_bytes: 789,
+              preview_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_metrics.csv',
+              download_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_metrics.csv?download=1',
+              columns: ['ticker', 'name', 'pe_ttm', 'roe_pct'],
+              rows: [
+                ['600519.SH', 'Moutai', '23.23', '24.47'],
+                ['300750.SZ', 'CATL', '10.89', '17.64'],
+              ],
+              total_rows: 2,
+              truncated: false,
+              sheet_names: [],
+              active_sheet: null,
+            };
+          },
+        };
+      }
+      return { ok: true, status: 200, async json() { return { items: [] }; } };
+    });
+
+    const sid = 'sess-2turn';
+    const detail = {
+      id: sid,
+      title: '贵州茅台与宁德时代核心财务对比',
+      session_family: 'external_harness',
+      harness_id: 'builtin-claude',
+      harness_name: 'Claude Code',
+      model: 'codex/gpt-6.3-astra',
+      mode: 'agent',
+      status: 'completed',
+      plan: [
+        { id: 'p1', title: '拉取两家公司三季报与估值', status: 'completed', turn_id: 'turn-1' },
+      ],
+      steps: [
+        { id: 'st-1', kind: 'tool_call', tool_name: 'web_search', title: '检索贵州茅台财报', status: 'completed', duration_ms: 820, turn_id: 'turn-1' },
+        { id: 'st-2', kind: 'tool_call', tool_name: 'exec', title: '运行 matplotlib 绘图脚本', status: 'completed', duration_ms: 1940, turn_id: 'turn-1' },
+        { id: 'st-3', kind: 'tool_call', tool_name: 'exec', title: '导出 valuation_metrics.csv', status: 'completed', duration_ms: 310, turn_id: 'turn-1' },
+        { id: 'st-4', kind: 'tool_call', tool_name: 'Read', title: 'Read valuation_metrics.csv', status: 'completed', duration_ms: 95, turn_id: 'turn-2' },
+      ],
+      sources: [
+        {
+          id: 'S1',
+          title: '贵州茅台行情_中财网',
+          source_kind: 'web',
+          provider: 'quote.cfi.cn',
+          url: 'https://quote.cfi.cn/quote_600519.html',
+          accessed_at: '2026-12-24T11:09:07+00:00',
+          visit_count: 11,
+          turn_id: 'turn-1',
+        },
+        {
+          id: 'S2',
+          title: '茅台估值快照',
+          source_kind: 'datahub',
+          provider: 'wind',
+          dataset_id: 'ds-600519',
+          turn_id: 'turn-2',
+        },
+      ],
+      input_files: [],
+      artifact_files: [
+        {
+          path: 'artifacts/valuation_metrics.csv',
+          name: 'valuation_metrics.csv',
+          category: 'artifacts',
+          size_bytes: 789,
+          mime_type: 'text/csv; charset=utf-8',
+          preview_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_metrics.csv',
+          download_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_metrics.csv?download=1',
+        },
+        {
+          path: 'artifacts/valuation_comparison.png',
+          name: 'valuation_comparison.png',
+          category: 'artifacts',
+          size_bytes: 159233,
+          mime_type: 'image/png',
+          preview_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_comparison.png',
+          download_url: '/api/research/fingpt-harness/sessions/sess-2turn/files/artifacts/valuation_comparison.png?download=1',
+        },
+      ],
+      workspace_files: [],
+      user_notes: { content: '', inject_to_context: true, updated_at: 0 },
+      ai_notes: [],
+      turns: [
+        {
+          turn_id: 'turn-1',
+          harness_id: 'builtin-codex',
+          harness_name: 'Codex CLI',
+          model: 'codex/gpt-6.3-astra',
+          transport_used: 'cli',
+          mode: 'agent',
+          status: 'completed',
+          duration_ms: 305599,
+          token_usage: { input_tokens: 949117, output_tokens: 10214, total_tokens: 959331 },
+        },
+        {
+          turn_id: 'turn-2',
+          harness_id: 'builtin-claude',
+          harness_name: 'Claude Code',
+          model: 'codex/gpt-6.3-astra',
+          transport_used: 'cli',
+          mode: 'agent',
+          status: 'completed',
+          handoff_applied: true,
+          duration_ms: 37455,
+          token_usage: { input_tokens: 64488, output_tokens: 1422, total_tokens: 65910 },
+        },
+      ],
+      messages: [
+        { id: 'u1', role: 'user', text: '对比贵州茅台和宁德时代财务与估值', turn_id: 'turn-1' },
+        { id: 'a1', role: 'assistant', text: '第一轮完成报告 [S1]。', turn_id: 'turn-1' },
+        { id: 'u2', role: 'user', text: '切换 Claude 给出配置建议', turn_id: 'turn-2' },
+        { id: 'a2', role: 'assistant', text: '第二轮基于表格给出建议 [S2]。', turn_id: 'turn-2' },
+      ],
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: sid };
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        items: [
+          { id: 'builtin-codex', name: 'Codex CLI', available: true, status: 'ready', default_model: 'codex/gpt-6.3-astra', models: ['codex/gpt-6.3-astra'] },
+          { id: 'builtin-claude', name: 'Claude Code', available: true, status: 'ready', default_model: 'codex/gpt-6.3-astra', models: ['codex/gpt-6.3-astra'] },
+        ],
+        preference: { effective_harness_id: 'builtin-claude', effective_model: 'codex/gpt-6.3-astra' },
+      },
+      harnessSessions: [detail],
+      sessions: [],
+      capabilities: [],
+      tools: [],
+      runtime: { connected: true },
+    };
+    const state = {
+      route,
+      detail,
+      draft: '',
+      selectedHarnessId: 'builtin-claude',
+      selectedHarnessModel: 'codex/gpt-6.3-astra',
+      researchMode: 'agent',
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+    };
+
+    const terminal = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    terminal.m2 = {
+      ...terminal.m2,
+      previewFile: (relPath, opts) => realClient.previewFile(sid, relPath, opts),
+      listFolders: async () => [],
+      searchSessions: async () => ({ total: 0, items: [] }),
+    };
+    terminal.skills = async () => [];
+
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal }),
+    });
+    await flush(100);
+
+    // A. Center main carries data-both-sidebars="true" when right panel is open
+    const fgMain = container.querySelector('.fg-main');
+    assert.ok(fgMain);
+    assert.equal(fgMain.getAttribute('data-both-sidebars'), 'true');
+
+    // B. Sources tab renders deduped visit_count badge ("引用 11 次") & keeps both Turn 1 + Turn 2 sources
+    const desk = container.querySelector('.fg-desk');
+    assert.ok(desk);
+    assert.equal(desk.querySelectorAll('.fg-sources > li').length, 2);
+    const visitBadge = desk.querySelector('[data-visit-count="11"]');
+    assert.ok(visitBadge, 'Source with visit_count=11 must display subtle visit badge');
+    assert.match(visitBadge.textContent, /引用 11 次/);
+
+    // C. Activity tab badge shows TOTAL session activity (1 plan + 4 steps = 5), not just Turn 2 (1)
+    const activityTabBtn = desk.querySelector('[data-panel-tab="activity"]');
+    assert.equal(activityTabBtn.querySelector('.fg-m2-tab-count')?.textContent, '5');
+    activityTabBtn.click();
+    await flush();
+
+    const actView = desk.querySelector('[data-panel-view="activity"]');
+    const roundPills = Array.from(actView.querySelectorAll('[data-activity-turn]'), (b) => ({
+      key: b.getAttribute('data-activity-turn'),
+      text: b.textContent,
+    }));
+    assert.equal(roundPills.length, 3, 'Multi-turn switcher renders 全部 + Turn 2 + Turn 1');
+    assert.equal(roundPills[0].key, 'all');
+    assert.match(roundPills[0].text, /全部\(5\)/);
+    assert.equal(roundPills[1].key, 'turn-2');
+    assert.match(roundPills[1].text, /第 2 轮 · Claude/);
+    assert.equal(roundPills[2].key, 'turn-1');
+    assert.match(roundPills[2].text, /第 1 轮 · Codex/);
+
+    // Newest round first, Turn 1's 3 steps & plan directly visible in default 'all' view
+    const roundSections = Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id'));
+    assert.deepEqual(roundSections, ['turn-2', 'turn-1']);
+    assert.match(actView.textContent, /Read valuation_metrics\.csv/);
+    assert.match(actView.textContent, /运行 matplotlib 绘图脚本/);
+    assert.match(actView.textContent, /305\.6s/);
+    assert.match(actView.textContent, /949,117 \/ 10,214/);
+
+    // Switching to Turn 1 focuses solely on Turn 1
+    actView.querySelector('[data-activity-turn="turn-1"]').click();
+    await flush();
+    assert.deepEqual(
+      Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id')),
+      ['turn-1'],
+    );
+    assert.match(actView.textContent, /导出 valuation_metrics\.csv/);
+
+    // D. Files tab: clicking valuation_metrics.csv calls real /preview endpoint, clears spinner, renders table.fg-mini-table
+    desk.querySelector('[data-panel-tab="files"]').click();
+    await flush();
+    const filesView = desk.querySelector('[data-panel-view="files"]');
+    const csvRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_metrics.csv"]');
+    assert.ok(csvRow);
+    const csvBtn = csvRow.querySelector('[data-inline-preview="artifacts/valuation_metrics.csv"]');
+    csvBtn.click();
+    await flush(80);
+    assert.ok(previewCalls.some((u) => u.includes('/files/artifacts/valuation_metrics.csv/preview?max_rows=50')));
+    assert.equal(csvBtn.getAttribute('data-loading'), null, 'Loading spinner attribute must clear after preview resolves');
+    assert.equal(csvRow.querySelector('.fg-inline-loading'), null, 'Loading status banner must clear after preview resolves');
+    const csvTable = csvRow.querySelector('table.fg-mini-table');
+    assert.ok(csvTable, 'Real CSV preview must render inline table.fg-mini-table immediately');
+    assert.match(csvTable.textContent, /600519\.SH/);
+    assert.match(csvTable.textContent, /300750\.SZ/);
+
+    // Clicking CSV row again collapses cleanly
+    csvBtn.click();
+    await flush();
+    assert.equal(csvRow.querySelector('table.fg-mini-table'), null, 'Second click must collapse inline CSV preview');
+
+    // Clicking PNG row expands framed inline image immediately without spinner
+    const pngRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_comparison.png"]');
+    const pngBtn = pngRow.querySelector('[data-inline-preview="artifacts/valuation_comparison.png"]');
+    pngBtn.click();
+    await flush();
+    assert.equal(pngBtn.getAttribute('data-loading'), null);
+    const inlineImg = pngRow.querySelector('.fg-inline-image-frame img');
+    assert.ok(inlineImg, 'PNG row click must expand framed inline thumbnail immediately');
+    assert.match(inlineImg.getAttribute('src'), /valuation_comparison\.png$/);
 
     wb.unmount?.();
   } finally {

@@ -1091,6 +1091,8 @@ export function applyHarnessEvent(detail, eventType, payload) {
 function projectSingleSource(raw, index) {
   const sourceKind = normalizeSourceKind(raw);
   const id = safeText(raw.id || `S${index + 1}`);
+  const rawVisits = Number(raw.visit_count ?? raw.visitCount ?? 1);
+  const visitCount = Number.isFinite(rawVisits) && rawVisits >= 1 ? Math.round(rawVisits) : 1;
   return {
     id,
     datasetId: raw.dataset_id || raw.datasetId || undefined,
@@ -1103,7 +1105,118 @@ function projectSingleSource(raw, index) {
     sourceKind,
     channel: sourceKindLabel(sourceKind),
     turnId: raw.turn_id || undefined,
+    visitCount,
   };
+}
+
+const TRACKING_QUERY_PARAMS = new Set([
+  'spm', 'from', 'ref', 'ref_src', 'fbclid', 'gclid', 'msclkid', 'yclid', 'mc_cid', 'mc_eid',
+  '_hsenc', '_hsmi', 'igshid', 'share_source', 'vd_source',
+]);
+
+function normalizeWebSourceUrl(rawUrl) {
+  const text = safeText(rawUrl).trim();
+  if (!text) return '';
+  try {
+    const parsed = new URL(text);
+    const scheme = parsed.protocol.toLowerCase();
+    if (scheme !== 'http:' && scheme !== 'https:') return text.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    const port =
+      (scheme === 'http:' && parsed.port === '80') || (scheme === 'https:' && parsed.port === '443')
+        ? ''
+        : parsed.port
+          ? `:${parsed.port}`
+          : '';
+    const keptParams = [];
+    for (const [k, v] of parsed.searchParams.entries()) {
+      const lower = k.toLowerCase();
+      if (lower.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lower)) continue;
+      keptParams.push([k, v]);
+    }
+    keptParams.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+    const qs = keptParams.length ? `?${new URLSearchParams(keptParams).toString()}` : '';
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '';
+    return `${scheme}//${host}${port}${pathname}${qs}`;
+  } catch {
+    return text.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function registrableDomain(rawHostOrUrl) {
+  const text = safeText(rawHostOrUrl).trim().toLowerCase();
+  if (!text) return '';
+  let host = text;
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname.toLowerCase();
+    } catch {
+      host = host.replace(/^https?:\/\//, '').split('/')[0];
+    }
+  } else {
+    host = host.split('/')[0];
+  }
+  const parts = host.split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const lastTwo = parts.slice(-2).join('.');
+  if (['com.cn', 'net.cn', 'org.cn', 'gov.cn', 'co.uk', 'co.jp', 'com.hk'].includes(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
+/**
+ * Defensive frontend deduplication for web sources:
+ * - Never collapses `datahub` snapshots or `document` references.
+ * - Deduplicates `web` sources by canonical URL or identical `(normalized_title, registrable_domain)`.
+ * - Preserves order of first appearance, keeps richest snippet & latest accessedAt, sums visitCount.
+ */
+export function deduplicateWebSources(sources) {
+  const out = [];
+  const byUrl = new Map();
+  const byTitleDomain = new Map();
+
+  for (const item of asArray(sources)) {
+    if (!item || typeof item !== 'object') continue;
+    const count = Math.max(1, Number(item.visitCount ?? item.visit_count ?? 1) || 1);
+    if (item.sourceKind !== 'web') {
+      out.push({ ...item, visitCount: count });
+      continue;
+    }
+    const normUrl = normalizeWebSourceUrl(item.url);
+    const normTitle = safeText(item.title).trim().replace(/\s+/g, ' ').toLowerCase();
+    const domain = registrableDomain(item.url || item.provider);
+    const titleDomainKey = normTitle && domain ? `${normTitle}||${domain}` : '';
+
+    const existing =
+      (normUrl && byUrl.get(normUrl)) ||
+      (titleDomainKey && byTitleDomain.get(titleDomainKey)) ||
+      null;
+
+    if (!existing) {
+      const copy = { ...item, visitCount: count };
+      out.push(copy);
+      if (normUrl) byUrl.set(normUrl, copy);
+      if (titleDomainKey) byTitleDomain.set(titleDomainKey, copy);
+      continue;
+    }
+
+    existing.visitCount = (existing.visitCount || 1) + count;
+    const curExcerpt = safeText(existing.excerpt).trim();
+    const nextExcerpt = safeText(item.excerpt).trim();
+    if (nextExcerpt.length > curExcerpt.length) {
+      existing.excerpt = item.excerpt;
+    }
+    const curAt = safeText(existing.accessedAt).trim();
+    const nextAt = safeText(item.accessedAt).trim();
+    if (nextAt && (!curAt || nextAt > curAt)) {
+      existing.accessedAt = item.accessedAt;
+    }
+    if (!existing.url && item.url) existing.url = item.url;
+    if (normUrl && !byUrl.has(normUrl)) byUrl.set(normUrl, existing);
+    if (titleDomainKey && !byTitleDomain.has(titleDomainKey)) byTitleDomain.set(titleDomainKey, existing);
+  }
+  return out;
 }
 
 function projectSingleStep(raw, index) {
@@ -1260,7 +1373,8 @@ export function projectHarnessSession(detail, answerFeedback) {
     turnId: item.turn_id || undefined,
   }));
   const allSteps = asArray(detail.steps).map(projectSingleStep);
-  const allSources = asArray(detail.sources).map(projectSingleSource);
+  const rawProjectedSources = asArray(detail.sources).map(projectSingleSource);
+  const allSources = deduplicateWebSources(rawProjectedSources);
   const workspaceFiles = asArray(detail.workspace_files).map(projectWorkspaceFileItem);
   const inputFiles = Array.isArray(detail.input_files)
     ? detail.input_files.map(projectWorkspaceFileItem)
@@ -1271,7 +1385,21 @@ export function projectHarnessSession(detail, answerFeedback) {
   const userNotes = projectUserNotes(detail.user_notes);
   const aiNotes = projectAiNotes(detail.ai_notes);
   const organization = projectOrganization(detail.organization);
-  const qualitySummary = projectQualitySummary(detail.quality_summary, allSources);
+  const dedupChanged = allSources.length !== rawProjectedSources.length;
+  const qualitySummary = dedupChanged
+    ? projectQualitySummary(
+        detail.quality_summary && typeof detail.quality_summary === 'object'
+          ? {
+              source_count: allSources.length,
+              datahub_count: allSources.filter((s) => s.sourceKind === 'datahub').length,
+              web_count: allSources.filter((s) => s.sourceKind === 'web').length,
+              document_count: allSources.filter((s) => s.sourceKind === 'document').length,
+              gaps: detail.quality_summary.gaps,
+            }
+          : null,
+        allSources,
+      )
+    : projectQualitySummary(detail.quality_summary, allSources);
 
   const turnMetaById = new Map();
   for (const t of asArray(detail.turns)) {
@@ -1293,7 +1421,9 @@ export function projectHarnessSession(detail, answerFeedback) {
     const hasTurnScopedSources = allSources.some((s) => s.turnId === key);
     const round = {
       id: roundCounter,
+      roundNumber: roundCounter,
       turnId: key,
+      question: '',
       mode: meta?.mode || safeText(detail.mode || 'quick'),
       status: meta?.status || safeText(detail.status || 'completed'),
       plan: hasTurnScopedPlan ? allPlan.filter((p) => p.turnId === key) : [],
@@ -1321,6 +1451,9 @@ export function projectHarnessSession(detail, answerFeedback) {
     const msgTurnId = safeText(msg.turn_id || (role === 'user' ? `t-${i + 1}` : activeTurnId));
     if (role === 'user') activeTurnId = msgTurnId;
     const round = getOrCreateRound(msgTurnId, msg.turn_meta);
+    if (role === 'user' && !round.question) {
+      round.question = text;
+    }
     if (role === 'assistant') {
       round.answer = text;
       if (msg.turn_meta) {
@@ -1341,6 +1474,14 @@ export function projectHarnessSession(detail, answerFeedback) {
     });
   }
 
+  // Ensure any turn metadata present in detail.turns without a message row is still preserved
+  for (const t of asArray(detail.turns)) {
+    const id = safeText(t?.turn_id || t?.id);
+    if (id && !roundMap.has(id)) {
+      getOrCreateRound(id, t);
+    }
+  }
+
   const rounds = [...roundMap.values()];
   const latestRound = rounds.at(-1);
   if (latestRound) {
@@ -1357,9 +1498,9 @@ export function projectHarnessSession(detail, answerFeedback) {
 
   return {
     messages,
-    plan: latestRound?.plan?.length ? latestRound.plan : allPlan,
-    steps: latestRound?.steps?.length ? latestRound.steps : allSteps,
-    sources: latestRound?.sources?.length ? latestRound.sources : allSources,
+    plan: allPlan,
+    steps: allSteps,
+    sources: allSources,
     workspaceFiles,
     inputFiles,
     artifactFiles,
@@ -1407,10 +1548,13 @@ async function parseJsonResponse(res, fallbackMessage) {
 export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', fetcher = globalThis.fetch) {
   const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
   const runFetch = (url, options = {}) => {
-    if (typeof fetcher !== 'function') {
+    const fn = fetcher || globalThis.fetch;
+    if (typeof fn !== 'function') {
       return Promise.reject(new Error('网络请求客户端不可用。'));
     }
-    return fetcher(url, { credentials: 'same-origin', ...options });
+    return fn === globalThis.fetch
+      ? globalThis.fetch(url, { credentials: 'same-origin', ...options })
+      : fn(url, { credentials: 'same-origin', ...options });
   };
 
   return {
@@ -1515,27 +1659,44 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       };
     },
 
-    async previewFile(sessionId, relPath, { sheet = '', maxRows = 200 } = {}) {
+    async previewFile(sessionId, relPath, { sheet = '', maxRows = 200, signal } = {}) {
       const params = new URLSearchParams();
       if (sheet) params.set('sheet', sheet);
       if (maxRows) params.set('max_rows', String(maxRows));
       const qs = params.toString();
       const res = await runFetch(
         `${base}/sessions/${encodeURIComponent(sessionId)}/files/${encodeRelPath(relPath)}/preview${qs ? `?${qs}` : ''}`,
+        signal ? { signal } : {},
       );
       const data = await parseJsonResponse(res, '读取文件预览失败');
+      const rawRows = asArray(data.rows);
+      let columns = asArray(data.columns).map(String);
+      if (!columns.length && rawRows.length && rawRows[0] && !Array.isArray(rawRows[0]) && typeof rawRows[0] === 'object') {
+        columns = Object.keys(rawRows[0]);
+      }
+      const rows = rawRows.map((row) =>
+        Array.isArray(row)
+          ? row
+          : row && typeof row === 'object'
+            ? columns.map((col) => row[col])
+            : [row],
+      );
+      const rawKind = safeText(data.kind || data.preview_kind).trim().toLowerCase();
+      const inferredKind =
+        rawKind ||
+        (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
       return {
         path: safeText(data.path || relPath),
         name: safeText(data.name || relPath),
-        kind: safeText(data.kind || 'binary'),
+        kind: inferredKind,
         mimeType: safeText(data.mime_type || ''),
         sizeBytes: typeof data.size_bytes === 'number' ? data.size_bytes : null,
         previewUrl: safeText(data.preview_url || ''),
         downloadUrl: safeText(data.download_url || ''),
         text: typeof data.text === 'string' ? data.text : undefined,
         truncated: Boolean(data.truncated),
-        columns: asArray(data.columns).map(String),
-        rows: asArray(data.rows),
+        columns,
+        rows,
         totalRows: typeof data.total_rows === 'number' ? data.total_rows : undefined,
         sheetNames: asArray(data.sheet_names).map(String),
         activeSheet: safeText(data.active_sheet || ''),
@@ -1875,10 +2036,13 @@ export function resolveFinGPTWorkspaceHref(rawHref, sessionId) {
 export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', fetcher = globalThis.fetch) {
   const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
   const runFetch = (url, options = {}) => {
-    if (typeof fetcher !== 'function') {
+    const fn = fetcher || globalThis.fetch;
+    if (typeof fn !== 'function') {
       return Promise.reject(new Error('网络请求客户端不可用。'));
     }
-    return fetcher(url, { credentials: 'same-origin', ...options });
+    return fn === globalThis.fetch
+      ? globalThis.fetch(url, { credentials: 'same-origin', ...options })
+      : fn(url, { credentials: 'same-origin', ...options });
   };
 
   return {

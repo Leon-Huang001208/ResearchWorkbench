@@ -12,6 +12,7 @@ import type {
   ResearchPanelTabId,
   ResearchSource,
   ResearchStep,
+  ResearchTurnActivity,
   ResearchTurnMeta,
   UserNotesState,
   WorkspaceFileItem,
@@ -110,6 +111,75 @@ function rowsToCsv(rows: Record<string, unknown>[]): string {
   return [keys.map(escape).join(','), ...rows.map((row) => keys.map((k) => escape(row?.[k])).join(','))].join('\n');
 }
 
+function shortHarnessLabel(meta?: ResearchTurnMeta): string {
+  const raw = String(meta?.harnessName || meta?.harnessId || '').trim();
+  if (!raw) return '外置';
+  if (/claude/i.test(raw)) return 'Claude';
+  if (/codex/i.test(raw)) return 'Codex';
+  if (/antigravity|\bagy\b/i.test(raw)) return 'Antigravity';
+  if (/\bdsh\b|deepseek/i.test(raw)) return 'DSH';
+  if (/opencode/i.test(raw)) return 'OpenCode';
+  if (/openclaw/i.test(raw)) return 'OpenClaw';
+  if (/hermes/i.test(raw)) return 'Hermes';
+  return raw.slice(0, 12);
+}
+
+function parseInlineCsvPreview(text: string, file: WorkspaceFileItem, maxRows = 50): FilePreviewResponse {
+  const delimiter = /\.tsv$/i.test(file.name) ? '\t' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"' && src[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i += 1;
+      row.push(cell);
+      if (row.some((c) => c.trim().length > 0)) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    if (row.some((c) => c.trim().length > 0)) rows.push(row);
+  }
+  const columns = rows.length ? rows[0].map((c, idx) => c.trim() || `col_${idx + 1}`) : [];
+  const dataRows = rows.slice(1);
+  return {
+    path: file.path,
+    name: file.name,
+    kind: 'table',
+    mimeType: file.mimeType || 'text/csv',
+    sizeBytes: file.sizeBytes,
+    previewUrl: file.previewUrl || '',
+    downloadUrl: file.downloadUrl || file.previewUrl || '',
+    columns,
+    rows: dataRows.slice(0, maxRows),
+    totalRows: dataRows.length,
+    truncated: dataRows.length > maxRows,
+    sheetNames: [],
+    activeSheet: '',
+  };
+}
+
 function isImageFile(name: string, mime?: string): boolean {
   return Boolean((mime && mime.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/i.test(name));
 }
@@ -137,6 +207,7 @@ export interface FinGPTResearchPanelProps {
   queryRows?: (datasetId: string, historyId?: string, offset?: number) => Promise<Record<string, unknown>[]>;
   plan: ResearchStep[];
   steps: ResearchStep[];
+  turns?: ResearchTurnActivity[];
   turnMeta?: ResearchTurnMeta;
   inputFiles: WorkspaceFileItem[];
   artifactFiles: WorkspaceFileItem[];
@@ -232,6 +303,7 @@ function PanelSourceItem({
     item.asof,
     item.accessedAt ? `访问时间 ${item.accessedAt}` : '',
   ].filter((v) => v && v !== item.title);
+  const visitCount = Number(item.visitCount ?? 1) || 1;
 
   const columns = useMemo(
     () => (rows && rows.length ? Array.from(new Set(rows.flatMap((r) => Object.keys(r || {})))).slice(0, 8) : []),
@@ -301,12 +373,26 @@ function PanelSourceItem({
         </div>
         {detail ? (
           <div className="fg-source-detail-inline">
-            <small className="fg-ref-meta">{metaParts.join(' · ')}</small>
+            <small className="fg-ref-meta">
+              {metaParts.join(' · ')}
+              {visitCount > 1 && (
+                <span className="fg-source-visits is-num" data-visit-count={visitCount}>
+                  {metaParts.length ? ' · ' : ''}引用 {visitCount} 次
+                </span>
+              )}
+            </small>
             <p>{detail}</p>
             {item.asof && <small>来源时间 {item.asof}</small>}
           </div>
         ) : (
-          <small className="fg-ref-meta">{metaParts.join(' · ')}</small>
+          <small className="fg-ref-meta">
+            {metaParts.join(' · ')}
+            {visitCount > 1 && (
+              <span className="fg-source-visits is-num" data-visit-count={visitCount}>
+                {metaParts.length ? ' · ' : ''}引用 {visitCount} 次
+              </span>
+            )}
+          </small>
         )}
         {item.excerpt && <p className="fg-source-excerpt">{item.excerpt}</p>}
         {error && <small role="alert" className="fg-error">{error}</small>}
@@ -412,6 +498,9 @@ function WorkspaceFileRowItem({
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
   const [loadingInline, setLoadingInline] = useState(false);
+  const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
   const previewHref = sanitizeHref(file.previewUrl);
   const downloadHref = sanitizeHref(file.downloadUrl || file.previewUrl);
   const isImage = isImageFile(file.name, file.mimeType);
@@ -420,33 +509,91 @@ function WorkspaceFileRowItem({
   const canInline = Boolean((isImage && previewHref) || ((isTable || isText) && (previewHref || (m2 && sessionId))));
   const isBusy = busyPath === file.path;
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    reqIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setInlineOpen(false);
+    setInlinePreview(null);
+    setPreviewText(null);
+    setPreviewError('');
+    setLoadingInline(false);
+  }, [sessionId, file.path]);
+
   async function loadInlinePreview(sheet = '') {
+    const reqId = ++reqIdRef.current;
+    abortRef.current?.abort();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    abortRef.current = controller;
     setLoadingInline(true);
     setPreviewError('');
     try {
       if (m2 && sessionId) {
-        const structured = await m2.previewFile(file.path, { sheet, maxRows: 50 });
-        setInlinePreview(structured);
-        return;
+        try {
+          const structured = await m2.previewFile(file.path, {
+            sheet,
+            maxRows: 50,
+            ...(controller ? { signal: controller.signal } : {}),
+          });
+          if (!mountedRef.current || reqId !== reqIdRef.current) return;
+          setInlinePreview(structured);
+          return;
+        } catch (primaryErr) {
+          if (controller?.signal.aborted || (primaryErr instanceof Error && primaryErr.name === 'AbortError')) {
+            return;
+          }
+          if (!previewHref || /\.(xlsx?)$/i.test(file.name)) {
+            throw primaryErr;
+          }
+        }
       }
       if (!previewHref) return;
-      const res = await fetch(previewHref, { credentials: 'same-origin' });
+      const res = await fetch(previewHref, {
+        credentials: 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
       if (!res.ok) throw new Error(`无法预览（HTTP ${res.status}）`);
-      setPreviewText((await res.text()).slice(0, 24000));
+      const text = (await res.text()).slice(0, 24000);
+      if (!mountedRef.current || reqId !== reqIdRef.current) return;
+      if (isTable && /\.(csv|tsv)$/i.test(file.name)) {
+        setInlinePreview(parseInlineCsvPreview(text, file, 50));
+      } else {
+        setPreviewText(text);
+      }
     } catch (err) {
-      setPreviewError(errorText(err));
+      if (controller?.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      if (mountedRef.current && reqId === reqIdRef.current) {
+        setPreviewError(errorText(err));
+      }
     } finally {
-      setLoadingInline(false);
+      if (mountedRef.current && reqId === reqIdRef.current) {
+        setLoadingInline(false);
+      }
     }
   }
 
   async function toggleInline() {
     if (inlineOpen) {
+      reqIdRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setLoadingInline(false);
       setInlineOpen(false);
       return;
     }
     setInlineOpen(true);
-    if (isImage) return;
+    if (isImage) {
+      setLoadingInline(false);
+      return;
+    }
     if (inlinePreview !== null || previewText !== null) return;
     await loadInlinePreview();
   }
@@ -469,6 +616,7 @@ function WorkspaceFileRowItem({
           type="button"
           className="fg-file-row-main"
           data-inline-preview={file.path}
+          data-loading={loadingInline ? 'true' : undefined}
           aria-expanded={canInline ? inlineOpen : undefined}
           aria-label={canInline ? (inlineOpen ? `收起 ${file.name}` : `预览 ${file.name}`) : `全屏预览 ${file.name}`}
           onClick={() => {
@@ -528,9 +676,19 @@ function WorkspaceFileRowItem({
       </div>
       {inlineOpen && (
         <div className="fg-workspace-preview" data-inline-kind={inlinePreview?.kind || (isImage ? 'image' : 'text')}>
-          {isImage && previewHref && <img src={previewHref} alt={file.name} />}
-          {previewError && <small role="alert" className="fg-error">{previewError}</small>}
-          {!isImage && inlinePreview?.kind === 'table' && (
+          {loadingInline && (
+            <div className="fg-inline-loading" role="status">
+              <ShellIcon name="spinner" />
+              <span>正在加载预览…</span>
+            </div>
+          )}
+          {!loadingInline && isImage && previewHref && (
+            <div className="fg-inline-image-frame">
+              <img src={previewHref} alt={file.name} loading="lazy" />
+            </div>
+          )}
+          {!loadingInline && previewError && <small role="alert" className="fg-error">{previewError}</small>}
+          {!loadingInline && !isImage && inlinePreview?.kind === 'table' && (
             <div className="fg-inline-table-preview">
               <div className="fg-inline-table-bar">
                 <small className="is-num">
@@ -550,23 +708,27 @@ function WorkspaceFileRowItem({
                   </Select>
                 )}
               </div>
-              <div className="fg-mini-table-wrap">
-                <table className="fg-mini-table">
-                  <thead>
-                    <tr>{(inlinePreview.columns || []).map((col, idx) => <th key={idx}>{col}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    {(inlinePreview.rows || []).map((row, rIdx) => (
-                      <tr key={rIdx}>
-                        {row.map((cell, cIdx) => <td key={cIdx}>{cell == null ? '' : String(cell)}</td>)}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {(inlinePreview.columns?.length || inlinePreview.rows?.length) ? (
+                <div className="fg-mini-table-wrap">
+                  <table className="fg-mini-table">
+                    <thead>
+                      <tr>{(inlinePreview.columns || []).map((col, idx) => <th key={idx}>{col}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {(inlinePreview.rows || []).map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((cell, cIdx) => <td key={cIdx}>{cell == null ? '' : String(cell)}</td>)}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="fg-empty-inline">表格暂无可展示数据</p>
+              )}
             </div>
           )}
-          {!isImage && inlinePreview?.kind === 'text' && (
+          {!loadingInline && !isImage && inlinePreview?.kind === 'text' && (
             /\.md$/i.test(file.name) ? (
               <div className="fg-body">
                 <SafeMarkdown
@@ -579,7 +741,21 @@ function WorkspaceFileRowItem({
               <pre>{inlinePreview.text || ''}</pre>
             )
           )}
-          {!isImage && !inlinePreview && previewText !== null && <pre>{previewText}</pre>}
+          {!loadingInline && !isImage && inlinePreview?.kind === 'image' && (
+            <div className="fg-inline-image-frame">
+              <img src={sanitizeHref(inlinePreview.previewUrl || file.previewUrl)} alt={file.name} loading="lazy" />
+            </div>
+          )}
+          {!loadingInline && !isImage && inlinePreview && !['table', 'text', 'image'].includes(inlinePreview.kind) && (
+            <div className="fg-inline-fallback">
+              <small>该文件建议使用全屏查看</small>
+              <Button size="sm" variant="ghost" onClick={() => onFullscreenPreview(file)}>
+                <ShellIcon name="maximize" />
+                全屏预览
+              </Button>
+            </div>
+          )}
+          {!loadingInline && !isImage && !inlinePreview && previewText !== null && <pre>{previewText}</pre>}
         </div>
       )}
     </li>
@@ -659,6 +835,7 @@ export function FinGPTResearchPanel({
   queryRows,
   plan,
   steps,
+  turns,
   turnMeta,
   inputFiles,
   artifactFiles,
@@ -677,6 +854,8 @@ export function FinGPTResearchPanel({
   onLog,
 }: FinGPTResearchPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'datahub' | 'web' | 'document'>('all');
+  const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
+  const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
   const [busyPath, setBusyPath] = useState('');
   const [fileError, setFileError] = useState('');
 
@@ -695,6 +874,11 @@ export function FinGPTResearchPanel({
   const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
+
+  useEffect(() => {
+    setSelectedActivityTurn('all');
+    setCollapsedRounds({});
+  }, [sessionId]);
 
   useEffect(() => {
     setNoteDraft(userNotes.content);
@@ -747,7 +931,20 @@ export function FinGPTResearchPanel({
     return Array.from(new Set(list.filter(Boolean)));
   }, [qualitySummary, legacyIssues]);
 
-  const activityCount = plan.length + steps.length;
+  const activityTurns = useMemo<ResearchTurnActivity[]>(() => {
+    if (turns && turns.length > 0) return turns;
+    if (plan.length || steps.length || turnMeta) {
+      return [{ id: 'current', turnId: turnMeta?.turnId, roundNumber: 1, plan, steps, turnMeta }];
+    }
+    return [];
+  }, [turns, plan, steps, turnMeta]);
+
+  const isMultiTurnActivity = activityTurns.length > 1;
+  const newestFirstTurns = useMemo(() => [...activityTurns].reverse(), [activityTurns]);
+  const activityCount = useMemo(
+    () => (turns && turns.length > 0 ? turns.reduce((acc, t) => acc + t.plan.length + t.steps.length, 0) : plan.length + steps.length),
+    [turns, plan.length, steps.length],
+  );
   const notesCount = mergedAiNotes.length + (noteDraft.trim() ? 1 : 0);
 
   async function persistNotes(nextContent: string, nextInject?: boolean) {
@@ -1045,63 +1242,198 @@ export function FinGPTResearchPanel({
           data-panel-view="activity"
           hidden={activeTab !== 'activity'}
         >
-          {turnMeta && (
-            <div className="fg-activity-summary">
-              <span>{turnMeta.harnessName || turnMeta.harnessId || '外置 Harness'}</span>
-              {turnMeta.model && <span>{turnMeta.model}</span>}
-              {turnMeta.transportUsed && <span>{turnMeta.transportUsed.toUpperCase()}</span>}
-              <span>耗时 <strong className="is-num">{formatDuration(turnMeta.durationMs)}</strong></span>
-              <span>Token <strong className="is-num">{formatTokens(turnMeta.tokenUsage)}</strong></span>
-            </div>
-          )}
-
-          {plan.length > 0 && (
-            <div className="fg-panel-block">
-              <div className="fg-panel-block-head">
-                <h4>执行计划</h4>
-                <span className="count is-num">
-                  {plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{plan.length}
-                </span>
+          {isMultiTurnActivity ? (
+            <>
+              <div className="fg-activity-round-pills" role="group" aria-label="按轮次筛选活动">
+                <button
+                  type="button"
+                  className="fg-filter-pill"
+                  data-activity-turn="all"
+                  aria-pressed={selectedActivityTurn === 'all'}
+                  onClick={() => setSelectedActivityTurn('all')}
+                >
+                  全部
+                  <span className="is-num">({activityCount})</span>
+                </button>
+                {newestFirstTurns.map((turn) => {
+                  const key = String(turn.turnId || turn.id);
+                  const count = turn.plan.length + turn.steps.length;
+                  const active = selectedActivityTurn === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="fg-filter-pill"
+                      data-activity-turn={key}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedActivityTurn(key);
+                        setCollapsedRounds((prev) => ({ ...prev, [key]: false }));
+                      }}
+                    >
+                      第 {turn.roundNumber} 轮 · {shortHarnessLabel(turn.turnMeta)}
+                      {count > 0 && <span className="is-num">{count}</span>}
+                    </button>
+                  );
+                })}
               </div>
-              <ul className="fg-plan-list">
-                {plan.map((item, idx) => (
-                  <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
-                    <ShellIcon
-                      name={
-                        item.status === 'completed' || item.status === 'done'
-                          ? 'check'
-                          : item.status === 'failed'
-                            ? 'errorCircle'
-                            : item.status === 'in_progress' || item.status === 'running'
-                              ? 'spinner'
-                              : item.status === 'cancelled' || item.status === 'interrupted'
-                                ? 'stop'
-                                : 'clock'
-                      }
-                    />
-                    <span>{item.title}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
 
-          {steps.length > 0 && (
-            <div className="fg-panel-block">
-              <div className="fg-panel-block-head">
-                <h4>思考与工具调用</h4>
-                <span className="count is-num">{steps.length}</span>
-              </div>
-              <div className="fg-panel-steps">
-                {steps.map((step, idx) => (
-                  <PanelStepRow key={step.callId || step.seq || idx} step={step} />
-                ))}
-              </div>
-            </div>
-          )}
+              <div className="fg-activity-rounds">
+                {newestFirstTurns
+                  .filter((turn) => selectedActivityTurn === 'all' || String(turn.turnId || turn.id) === selectedActivityTurn)
+                  .map((turn) => {
+                    const key = String(turn.turnId || turn.id);
+                    const count = turn.plan.length + turn.steps.length;
+                    const collapsed = selectedActivityTurn === 'all' && Boolean(collapsedRounds[key]);
+                    const meta = turn.turnMeta;
+                    return (
+                      <section
+                        key={key}
+                        className="fg-activity-round"
+                        data-activity-round={turn.roundNumber}
+                        data-turn-id={key}
+                      >
+                        <button
+                          type="button"
+                          className="fg-activity-round-head"
+                          aria-expanded={!collapsed}
+                          onClick={() => setCollapsedRounds((prev) => ({ ...prev, [key]: !collapsed }))}
+                        >
+                          <div className="fg-activity-round-title">
+                            <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
+                            <strong>第 {turn.roundNumber} 轮</strong>
+                            <span>{meta?.harnessName || meta?.harnessId || '外置 Harness'}</span>
+                            {meta?.handoffApplied && <Badge size="sm" tone="neutral">跨底座接续</Badge>}
+                            <span className="fg-activity-round-count is-num">{count} 步</span>
+                          </div>
+                          {meta && (
+                            <div className="fg-activity-round-meta">
+                              {meta.model && <span>{meta.model}</span>}
+                              {meta.transportUsed && <span>{meta.transportUsed.toUpperCase()}</span>}
+                              <span>耗时 <strong className="is-num">{formatDuration(meta.durationMs)}</strong></span>
+                              <span>Token <strong className="is-num">{formatTokens(meta.tokenUsage)}</strong></span>
+                            </div>
+                          )}
+                        </button>
 
-          {plan.length === 0 && steps.length === 0 && (
-            <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>
+                        {!collapsed && (
+                          <div className="fg-activity-round-body">
+                            {turn.plan.length > 0 && (
+                              <div className="fg-panel-block">
+                                <div className="fg-panel-block-head">
+                                  <h4>执行计划</h4>
+                                  <span className="count is-num">
+                                    {turn.plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{turn.plan.length}
+                                  </span>
+                                </div>
+                                <ul className="fg-plan-list">
+                                  {turn.plan.map((item, idx) => (
+                                    <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
+                                      <ShellIcon
+                                        name={
+                                          item.status === 'completed' || item.status === 'done'
+                                            ? 'check'
+                                            : item.status === 'failed'
+                                              ? 'errorCircle'
+                                              : item.status === 'in_progress' || item.status === 'running'
+                                                ? 'spinner'
+                                                : item.status === 'cancelled' || item.status === 'interrupted'
+                                                  ? 'stop'
+                                                  : 'clock'
+                                        }
+                                      />
+                                      <span>{item.title}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {turn.steps.length > 0 && (
+                              <div className="fg-panel-block">
+                                <div className="fg-panel-block-head">
+                                  <h4>思考与工具调用</h4>
+                                  <span className="count is-num">{turn.steps.length}</span>
+                                </div>
+                                <div className="fg-panel-steps">
+                                  {turn.steps.map((step, idx) => (
+                                    <PanelStepRow key={step.callId || step.seq || idx} step={step} />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {turn.plan.length === 0 && turn.steps.length === 0 && (
+                              <p className="fg-empty-inline">该轮暂无记录执行轨迹</p>
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+              </div>
+            </>
+          ) : (
+            <>
+              {turnMeta && (
+                <div className="fg-activity-summary">
+                  <span>{turnMeta.harnessName || turnMeta.harnessId || '外置 Harness'}</span>
+                  {turnMeta.model && <span>{turnMeta.model}</span>}
+                  {turnMeta.transportUsed && <span>{turnMeta.transportUsed.toUpperCase()}</span>}
+                  <span>耗时 <strong className="is-num">{formatDuration(turnMeta.durationMs)}</strong></span>
+                  <span>Token <strong className="is-num">{formatTokens(turnMeta.tokenUsage)}</strong></span>
+                </div>
+              )}
+
+              {plan.length > 0 && (
+                <div className="fg-panel-block">
+                  <div className="fg-panel-block-head">
+                    <h4>执行计划</h4>
+                    <span className="count is-num">
+                      {plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{plan.length}
+                    </span>
+                  </div>
+                  <ul className="fg-plan-list">
+                    {plan.map((item, idx) => (
+                      <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
+                        <ShellIcon
+                          name={
+                            item.status === 'completed' || item.status === 'done'
+                              ? 'check'
+                              : item.status === 'failed'
+                                ? 'errorCircle'
+                                : item.status === 'in_progress' || item.status === 'running'
+                                  ? 'spinner'
+                                  : item.status === 'cancelled' || item.status === 'interrupted'
+                                    ? 'stop'
+                                    : 'clock'
+                          }
+                        />
+                        <span>{item.title}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {steps.length > 0 && (
+                <div className="fg-panel-block">
+                  <div className="fg-panel-block-head">
+                    <h4>思考与工具调用</h4>
+                    <span className="count is-num">{steps.length}</span>
+                  </div>
+                  <div className="fg-panel-steps">
+                    {steps.map((step, idx) => (
+                      <PanelStepRow key={step.callId || step.seq || idx} step={step} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {plan.length === 0 && steps.length === 0 && (
+                <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>
+              )}
+            </>
           )}
         </section>
 
