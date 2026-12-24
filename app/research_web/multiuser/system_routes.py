@@ -50,6 +50,11 @@ async def system_diagnostics(request: Request):
         bridge = await _observe(request.app.state.data_bridge, user.id)
         reader = getattr(request.app.state, "system_snapshot", None)
         snapshot = await reader(user.id) if reader else {}
+    except PermissionError as exc:
+        if exc.errno is None:
+            return JSONResponse({"code": "access_denied"}, status_code=403, headers=headers)
+        log.warning("system_diagnostics_unavailable")
+        return JSONResponse({"code": "diagnostics_unavailable"}, status_code=503, headers=headers)
     except (OSError, RuntimeError, ValueError):
         log.warning("system_diagnostics_unavailable")
         return JSONResponse({"code": "diagnostics_unavailable"}, status_code=503, headers=headers)
