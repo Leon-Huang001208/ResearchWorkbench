@@ -23,6 +23,7 @@ from .access import (
     require_external_harness_access,
 )
 from .discovery import (
+    discover_harness_models,
     infer_external_dsh_transport,
     probe_profile,
     resolve_executable,
@@ -148,6 +149,31 @@ class HarnessRegistryStore:
     def secrets_path(self) -> Path:
         return self.root / ".secrets.json"
 
+    @property
+    def discovered_cache_path(self) -> Path:
+        return self.root / "discovered-models-cache.json"
+
+    def load_discovered_cache(self, harness_id: str) -> dict[str, Any] | None:
+        raw = _read_json(self.discovered_cache_path, {})
+        if not isinstance(raw, dict):
+            return None
+        entry = raw.get(harness_id)
+        return copy.deepcopy(entry) if isinstance(entry, dict) else None
+
+    def save_discovered_cache(self, harness_id: str, result: dict[str, Any]) -> None:
+        with _STORE_LOCK:
+            raw = _read_json(self.discovered_cache_path, {})
+            if not isinstance(raw, dict):
+                raw = {}
+            raw[harness_id] = {
+                "default_model": str(result.get("default_model") or ""),
+                "models": dedupe_models(result.get("models")),
+                "model_labels": dict(result.get("model_labels") or {}),
+                "source": str(result.get("source") or ""),
+                "discovered_at": time.time(),
+            }
+            _atomic_write_json(self.discovered_cache_path, raw)
+
     def _migrate_legacy_if_needed(self) -> None:
         if self.registry_path.is_file():
             return
@@ -258,6 +284,8 @@ def _public_profile(
     profile: dict[str, Any],
     secrets: dict[str, str],
     last_probe: dict[str, Any] | None = None,
+    *,
+    discovered: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     item = copy.deepcopy(profile)
     kind = str(item["kind"])
@@ -278,17 +306,28 @@ def _public_profile(
     item.setdefault("supports_mcp", kind in {"local_cli", "external_dsh", "desktop_app", "mcp"})
     item.setdefault("supports_web_search", kind in {"local_cli", "external_dsh"})
 
-    default_model = str(item.get("default_model") or item.get("model") or "").strip()
+    disc_default = str((discovered or {}).get("default_model") or "").strip()
+    disc_models = dedupe_models((discovered or {}).get("models"))
+    disc_labels = dict((discovered or {}).get("model_labels") or {})
+    disc_source = str((discovered or {}).get("source") or "").strip()
+
+    explicit_default = str(item.get("default_model") or item.get("model") or "").strip()
+    default_model = explicit_default or disc_default
     item["default_model"] = default_model
     item["model"] = default_model
-    base_models = dedupe_models(item.get("available_models"))
+
+    user_models = dedupe_models(item.get("available_models"))
     custom_models = dedupe_models(item.get("custom_models"))
+    base_models = user_models if user_models else disc_models
     combined_models = dedupe_models(
         [*base_models, *custom_models, *([default_model] if default_model else [])]
     )
     item["available_models"] = combined_models
     item["models"] = list(combined_models)
     item["custom_models"] = custom_models
+    item["discovered_models"] = disc_models
+    item["model_labels"] = disc_labels
+    item["model_discovery_source"] = disc_source
     item.setdefault("command", "")
     item.setdefault("args", [])
     item.setdefault("input_mode", "arg")
@@ -433,6 +472,28 @@ class HarnessRegistryService:
 
     # ---- Internal Profile Merging ----
 
+    def _discover_for_entry(
+        self,
+        entry: dict[str, Any],
+        *,
+        force_cli: bool = False,
+        bypass_cache: bool = False,
+    ) -> dict[str, Any] | None:
+        if str(entry.get("kind") or "") != "local_cli" or not entry.get("enabled", True):
+            return None
+        resolved = resolve_executable(str(entry.get("command") or ""))
+        if not resolved:
+            return None
+        hid = str(entry.get("id") or "")
+        return discover_harness_models(
+            entry,
+            resolved_command=resolved,
+            force_cli=force_cli,
+            bypass_cache=bypass_cache,
+            disk_cache=self.store.load_discovered_cache(hid),
+            on_async_result=lambda res, _hid=hid: self.store.save_discovered_cache(_hid, res),
+        )
+
     def _all_profiles(self) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str]]:
         reg = self.store.load_registry()
         secrets = self.store.load_secrets()
@@ -450,15 +511,29 @@ class HarnessRegistryService:
                 elif "model" in override and "default_model" not in override:
                     entry["default_model"] = override["model"]
             entry.setdefault("enabled", True)
-            merged.append(_public_profile(entry, secrets, self.store.get_last_probe(entry["id"])))
+            discovered = self._discover_for_entry(entry)
+            merged.append(
+                _public_profile(
+                    entry,
+                    secrets,
+                    self.store.get_last_probe(entry["id"]),
+                    discovered=discovered,
+                )
+            )
         for custom in reg.get("custom_agents") or []:
             if not isinstance(custom, dict) or not custom.get("id"):
                 continue
             entry = copy.deepcopy(custom)
             entry["builtin"] = False
             entry.setdefault("enabled", True)
+            discovered = self._discover_for_entry(entry)
             merged.append(
-                _public_profile(entry, secrets, self.store.get_last_probe(str(entry["id"])))
+                _public_profile(
+                    entry,
+                    secrets,
+                    self.store.get_last_probe(str(entry["id"])),
+                    discovered=discovered,
+                )
             )
         return merged, reg, secrets
 
@@ -958,8 +1033,6 @@ class HarnessRegistryService:
                         in {
                             "endpoint_url",
                             "transport",
-                            "model",
-                            "default_model",
                             "fingpt_supported",
                         }
                     ) and key in merged:
@@ -1051,6 +1124,17 @@ class HarnessRegistryService:
         if not profile:
             raise HarnessRegistryError("指定的外部 Harness 不存在", "harness_not_found", 404)
         probe = probe_profile(profile, secrets)
+        if profile.get("kind") == "local_cli" and probe.get("available"):
+            discover_harness_models(
+                profile,
+                resolved_command=str(probe.get("resolved_command") or ""),
+                force_cli=True,
+                bypass_cache=True,
+                disk_cache=self.store.load_discovered_cache(harness_id),
+                on_async_result=lambda res, _hid=harness_id: self.store.save_discovered_cache(
+                    _hid, res
+                ),
+            )
         with _STORE_LOCK:
             self.store.set_last_probe(harness_id, probe)
             updated_profile = self.get_harness(harness_id, enforce_access=False)

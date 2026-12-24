@@ -1,21 +1,26 @@
-"""Executable auto-discovery, URL validation, and live probing for External Harnesses."""
+"""Executable auto-discovery, local dynamic model discovery, URL validation, and live probing."""
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import shutil
 import socket
 import subprocess
+import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+import yaml
 
 from core.observability import get_logger
 
-from .models import HarnessRegistryError
+from .models import HarnessRegistryError, dedupe_models
 
 log = get_logger(__name__)
 
@@ -28,6 +33,28 @@ EXTRA_BIN_DIRS: tuple[Path, ...] = (
     Path("/usr/local/bin"),
     Path("/usr/bin"),
 )
+
+_MAX_CONFIG_BYTES = 2 * 1024 * 1024
+_DEFAULT_DISCOVERY_TTL_SECONDS = 300.0
+_DISCOVERY_CACHE_LOCK = threading.Lock()
+_DISCOVERY_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_BG_REFRESH_INFLIGHT: set[tuple[str, str, str]] = set()
+
+# Strictly allowlisted non-secret Claude model env variable names.
+_CLAUDE_MODEL_ENV_KEYS: tuple[str, ...] = (
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+)
+
+
+def clear_model_discovery_cache() -> None:
+    """Clear the in-memory TTL cache for local model discovery (used on refresh/tests)."""
+    with _DISCOVERY_CACHE_LOCK:
+        _DISCOVERY_CACHE.clear()
+        _BG_REFRESH_INFLIGHT.clear()
 
 
 def search_path() -> str:
@@ -118,6 +145,504 @@ def resolve_secret_token(profile: dict[str, Any], secrets: dict[str, str]) -> st
             if env_name and os.environ.get(env_name):
                 return os.environ.get(env_name, "")
     return ""
+
+
+# ---- Read-only, zero-secret local model discovery per CLI ----
+
+
+def _read_bounded_text(path: Path) -> str | None:
+    try:
+        if not path.is_file():
+            return None
+        info = path.stat()
+        if info.st_size > _MAX_CONFIG_BYTES:
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _read_bounded_json(path: Path) -> Any:
+    text = _read_bounded_text(path)
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None
+
+
+def _empty_discovery() -> dict[str, Any]:
+    return {
+        "default_model": "",
+        "models": [],
+        "model_labels": {},
+        "source": "",
+    }
+
+
+def _extract_codex_catalog_entries(raw: Any) -> tuple[list[str], dict[str, str]]:
+    models_raw = raw.get("models") if isinstance(raw, dict) else raw
+    if not isinstance(models_raw, list):
+        return [], {}
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    for entry in models_raw:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("visibility") or "").strip().lower() == "hide":
+            continue
+        slug = str(entry.get("slug") or entry.get("id") or "").strip()
+        if not slug:
+            continue
+        models.append(slug)
+        display = str(entry.get("display_name") or entry.get("displayName") or "").strip()
+        if display:
+            labels[slug] = display
+    return dedupe_models(models), labels
+
+
+def _discover_codex_models(home: Path) -> dict[str, Any]:
+    codex_dir = home / ".codex"
+    default_model = ""
+    catalog_path: Path | None = None
+    source = ""
+
+    config_text = _read_bounded_text(codex_dir / "config.toml")
+    if config_text:
+        try:
+            parsed = tomllib.loads(config_text)
+        except tomllib.TOMLDecodeError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            raw_model = parsed.get("model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                default_model = raw_model.strip()
+                source = "codex_config"
+            raw_catalog = parsed.get("model_catalog_json")
+            if isinstance(raw_catalog, str) and raw_catalog.strip():
+                candidate = Path(raw_catalog).expanduser()
+                if candidate.is_file():
+                    catalog_path = candidate
+
+    models: list[str] = []
+    labels: dict[str, str] = {}
+
+    if catalog_path is not None:
+        cat_models, cat_labels = _extract_codex_catalog_entries(_read_bounded_json(catalog_path))
+        if cat_models:
+            models = cat_models
+            labels = cat_labels
+            source = "codex_model_catalog"
+
+    if not models:
+        cache_models, cache_labels = _extract_codex_catalog_entries(
+            _read_bounded_json(codex_dir / "models_cache.json")
+        )
+        if cache_models:
+            models = cache_models
+            labels = cache_labels
+            source = source or "codex_models_cache"
+
+    if default_model:
+        models = dedupe_models([default_model, *models])
+
+    return {
+        "default_model": default_model,
+        "models": models,
+        "model_labels": labels,
+        "source": source,
+    }
+
+
+def _discover_claude_models(home: Path) -> dict[str, Any]:
+    claude_dir = home / ".claude"
+    default_model = ""
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    source = ""
+
+    for filename in ("settings.json", "config.json"):
+        data = _read_bounded_json(claude_dir / filename)
+        if not isinstance(data, dict):
+            continue
+        raw_model = data.get("model")
+        if isinstance(raw_model, str) and raw_model.strip():
+            if not default_model:
+                default_model = raw_model.strip()
+            models.append(raw_model.strip())
+            source = source or f"claude_{filename}"
+
+        env_raw = data.get("env")
+        if isinstance(env_raw, dict):
+            # Only inspect strictly allowlisted non-secret model variables.
+            for env_key in _CLAUDE_MODEL_ENV_KEYS:
+                val = env_raw.get(env_key)
+                if isinstance(val, str) and val.strip():
+                    cleaned = val.strip()
+                    if env_key == "ANTHROPIC_MODEL" and not default_model:
+                        default_model = cleaned
+                    models.append(cleaned)
+                    source = source or f"claude_{filename}"
+
+        model_settings = data.get("modelSettings")
+        if isinstance(model_settings, dict):
+            for key in model_settings:
+                cleaned = str(key or "").strip()
+                if cleaned:
+                    models.append(cleaned)
+                    source = source or f"claude_{filename}"
+
+    deduped = dedupe_models([*([default_model] if default_model else []), *models])
+    return {
+        "default_model": default_model,
+        "models": deduped,
+        "model_labels": labels,
+        "source": source,
+    }
+
+
+def _discover_agy_models_cli(resolved_bin: str) -> dict[str, Any]:
+    if not resolved_bin:
+        return _empty_discovery()
+    try:
+        proc = subprocess.run(
+            [resolved_bin, "models"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=8,
+            shell=False,
+            env={**os.environ, "PATH": search_path()},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("agy_models_discovery_skipped", error_type=type(exc).__name__)
+        return _empty_discovery()
+
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return _empty_discovery()
+
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "\t" in line:
+            model_id, display = line.split("\t", 1)
+        else:
+            parts = line.split(None, 1)
+            model_id = parts[0]
+            display = parts[1] if len(parts) > 1 else ""
+        model_id = model_id.strip()
+        display = display.strip()
+        # Filter out obvious header/usage lines if any
+        if not model_id or model_id.lower() in {"usage:", "models:", "id", "model"}:
+            continue
+        models.append(model_id)
+        if display:
+            labels[model_id] = display
+
+    deduped = dedupe_models(models)
+    return {
+        "default_model": "",
+        "models": deduped,
+        "model_labels": labels,
+        "source": "agy_cli" if deduped else "",
+    }
+
+
+def _discover_opencode_models(home: Path) -> dict[str, Any]:
+    cfg_dir = home / ".config" / "opencode"
+    data = None
+    source = ""
+    for filename in ("opencode.json", "config.json"):
+        loaded = _read_bounded_json(cfg_dir / filename)
+        if isinstance(loaded, dict):
+            data = loaded
+            source = f"opencode_{filename}"
+            break
+    if not isinstance(data, dict):
+        return _empty_discovery()
+
+    default_model = str(data.get("model") or "").strip()
+    models: list[str] = []
+    labels: dict[str, str] = {}
+    if default_model:
+        models.append(default_model)
+
+    providers = data.get("provider")
+    if isinstance(providers, dict):
+        for provider_id, pval in providers.items():
+            if not isinstance(pval, dict):
+                continue
+            p_models = pval.get("models")
+            if isinstance(p_models, dict):
+                for mid, mval in p_models.items():
+                    mid_clean = str(mid or "").strip()
+                    if not mid_clean:
+                        continue
+                    full_id = mid_clean if "/" in mid_clean else f"{provider_id}/{mid_clean}"
+                    models.append(full_id)
+                    if isinstance(mval, dict):
+                        display = str(mval.get("name") or "").strip()
+                        if display:
+                            labels[full_id] = display
+            elif isinstance(p_models, list):
+                for entry in p_models:
+                    mid_clean = (
+                        str(entry.get("id") or "").strip()
+                        if isinstance(entry, dict)
+                        else str(entry or "").strip()
+                    )
+                    if not mid_clean:
+                        continue
+                    full_id = mid_clean if "/" in mid_clean else f"{provider_id}/{mid_clean}"
+                    models.append(full_id)
+
+    deduped = dedupe_models(models)
+    return {
+        "default_model": default_model,
+        "models": deduped,
+        "model_labels": labels,
+        "source": source if deduped else "",
+    }
+
+
+def _discover_openclaw_models(home: Path) -> dict[str, Any]:
+    data = _read_bounded_json(home / ".openclaw" / "openclaw.json")
+    if not isinstance(data, dict):
+        return _empty_discovery()
+
+    default_model = ""
+    models: list[str] = []
+
+    agents = data.get("agents")
+    defaults = agents.get("defaults") if isinstance(agents, dict) else None
+    if isinstance(defaults, dict):
+        raw_default = defaults.get("model")
+        if isinstance(raw_default, str) and raw_default.strip():
+            default_model = raw_default.strip()
+        elif isinstance(raw_default, dict):
+            primary = raw_default.get("primary")
+            if isinstance(primary, str) and primary.strip():
+                default_model = primary.strip()
+        raw_models = defaults.get("models")
+        if isinstance(raw_models, dict):
+            models.extend(str(k).strip() for k in raw_models if str(k).strip())
+        elif isinstance(raw_models, list):
+            for entry in raw_models:
+                if isinstance(entry, str) and entry.strip():
+                    models.append(entry.strip())
+                elif isinstance(entry, dict) and entry.get("id"):
+                    models.append(str(entry["id"]).strip())
+
+    models_sec = data.get("models")
+    providers = models_sec.get("providers") if isinstance(models_sec, dict) else None
+    if isinstance(providers, dict):
+        for provider_id, pval in providers.items():
+            if not isinstance(pval, dict):
+                continue
+            p_models = pval.get("models")
+            if isinstance(p_models, list):
+                for entry in p_models:
+                    mid = (
+                        str(entry.get("id") or "").strip()
+                        if isinstance(entry, dict)
+                        else str(entry or "").strip()
+                    )
+                    if mid:
+                        models.append(mid if "/" in mid else f"{provider_id}/{mid}")
+            elif isinstance(p_models, dict):
+                for mid in p_models:
+                    mid_clean = str(mid or "").strip()
+                    if mid_clean:
+                        models.append(
+                            mid_clean if "/" in mid_clean else f"{provider_id}/{mid_clean}"
+                        )
+
+    deduped = dedupe_models([*([default_model] if default_model else []), *models])
+    return {
+        "default_model": default_model,
+        "models": deduped,
+        "model_labels": {},
+        "source": "openclaw_config" if deduped else "",
+    }
+
+
+def _discover_hermes_models(home: Path) -> dict[str, Any]:
+    text = _read_bounded_text(home / ".hermes" / "config.yaml")
+    if not text:
+        return _empty_discovery()
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return _empty_discovery()
+    if not isinstance(data, dict):
+        return _empty_discovery()
+
+    default_model = ""
+    models: list[str] = []
+    raw_model = data.get("model")
+    if isinstance(raw_model, str) and raw_model.strip():
+        default_model = raw_model.strip()
+        models.append(default_model)
+    elif isinstance(raw_model, dict):
+        raw_default = raw_model.get("default")
+        if isinstance(raw_default, str) and raw_default.strip():
+            default_model = raw_default.strip()
+            models.append(default_model)
+
+    fallbacks = data.get("fallback_models")
+    if isinstance(fallbacks, list):
+        for entry in fallbacks:
+            if isinstance(entry, str) and entry.strip():
+                models.append(entry.strip())
+            elif isinstance(entry, dict) and entry.get("model"):
+                models.append(str(entry["model"]).strip())
+
+    deduped = dedupe_models(models)
+    return {
+        "default_model": default_model,
+        "models": deduped,
+        "model_labels": {},
+        "source": "hermes_config" if deduped else "",
+    }
+
+
+def _identify_discovery_kind(profile: dict[str, Any]) -> str:
+    hid = str(profile.get("id") or "").strip().lower()
+    adapter = str(profile.get("adapter_type") or profile.get("adapter") or "").strip().lower()
+    cmd = (
+        Path(str(profile.get("command") or "").strip()).name.lower()
+        if profile.get("command")
+        else ""
+    )
+    if adapter == "codex" or hid == "builtin-codex" or cmd == "codex":
+        return "codex"
+    if adapter == "claude_code" or hid == "builtin-claude" or cmd == "claude":
+        return "claude"
+    if adapter == "antigravity" or hid == "builtin-agy" or cmd == "agy":
+        return "agy"
+    if hid == "builtin-opencode" or cmd == "opencode":
+        return "opencode"
+    if hid == "builtin-openclaw" or cmd == "openclaw":
+        return "openclaw"
+    if hid == "builtin-hermes" or cmd in {"hermes-agent", "hermes"}:
+        return "hermes"
+    return ""
+
+
+def discover_harness_models(
+    profile: dict[str, Any],
+    *,
+    resolved_command: str = "",
+    force_cli: bool = False,
+    bypass_cache: bool = False,
+    home_dir: Path | None = None,
+    ttl_seconds: float = _DEFAULT_DISCOVERY_TTL_SECONDS,
+    disk_cache: dict[str, Any] | None = None,
+    on_async_result: Any = None,
+) -> dict[str, Any]:
+    """Dynamically discover real locally configured/available models for a harness.
+
+    - Strictly read-only, never reads/logs secrets/keys/tokens.
+    - Never returns hardcoded/fictional model lists.
+    - File-based discovery (codex, claude, opencode, openclaw, hermes) runs in <2ms.
+    - Subprocess discovery (`agy models`) runs synchronously only when `force_cli=True`
+      (e.g. during `POST /probe`), and uses TTL cache + non-blocking background refresh
+      during normal `GET /api/research/harnesses`.
+    """
+    if str(profile.get("kind") or "") != "local_cli":
+        return _empty_discovery()
+    if not resolved_command:
+        return _empty_discovery()
+
+    disc_kind = _identify_discovery_kind(profile)
+    if not disc_kind:
+        return _empty_discovery()
+
+    home = (home_dir or Path.home()).expanduser()
+    cache_key = (disc_kind, resolved_command, str(home))
+    now = time.monotonic()
+
+    if not bypass_cache:
+        with _DISCOVERY_CACHE_LOCK:
+            cached = _DISCOVERY_CACHE.get(cache_key)
+            if cached is not None and (now - cached[0]) < ttl_seconds:
+                return copy.deepcopy(cached[1])
+
+    if disc_kind == "agy":
+        if force_cli:
+            result = _discover_agy_models_cli(resolved_command)
+            with _DISCOVERY_CACHE_LOCK:
+                _DISCOVERY_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(result))
+            if callable(on_async_result) and result["models"]:
+                on_async_result(result)
+            return result
+
+        # Non-blocking path for GET /api/research/harnesses:
+        # 1) Return fresh disk cache if available
+        cached_disk_result: dict[str, Any] | None = None
+        if isinstance(disk_cache, dict) and disk_cache.get("models"):
+            cached_disk_result = {
+                "default_model": str(disk_cache.get("default_model") or ""),
+                "models": dedupe_models(disk_cache.get("models")),
+                "model_labels": dict(disk_cache.get("model_labels") or {}),
+                "source": str(disk_cache.get("source") or "agy_cli"),
+            }
+            if (time.time() - float(disk_cache.get("discovered_at") or 0.0)) < ttl_seconds:
+                with _DISCOVERY_CACHE_LOCK:
+                    _DISCOVERY_CACHE[cache_key] = (now, copy.deepcopy(cached_disk_result))
+                return cached_disk_result
+
+        # 2) Trigger one deduplicated background refresh so future calls are instant
+        should_spawn = False
+        with _DISCOVERY_CACHE_LOCK:
+            if cache_key not in _BG_REFRESH_INFLIGHT:
+                _BG_REFRESH_INFLIGHT.add(cache_key)
+                should_spawn = True
+
+        if should_spawn:
+
+            def _bg_agy() -> None:
+                try:
+                    fresh = _discover_agy_models_cli(resolved_command)
+                    with _DISCOVERY_CACHE_LOCK:
+                        _DISCOVERY_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(fresh))
+                    if callable(on_async_result) and fresh["models"]:
+                        on_async_result(fresh)
+                finally:
+                    with _DISCOVERY_CACHE_LOCK:
+                        _BG_REFRESH_INFLIGHT.discard(cache_key)
+
+            threading.Thread(
+                target=_bg_agy,
+                name="rwb-agy-models-discovery",
+                daemon=True,
+            ).start()
+
+        return cached_disk_result or _empty_discovery()
+
+    if disc_kind == "codex":
+        result = _discover_codex_models(home)
+    elif disc_kind == "claude":
+        result = _discover_claude_models(home)
+    elif disc_kind == "opencode":
+        result = _discover_opencode_models(home)
+    elif disc_kind == "openclaw":
+        result = _discover_openclaw_models(home)
+    elif disc_kind == "hermes":
+        result = _discover_hermes_models(home)
+    else:
+        result = _empty_discovery()
+
+    with _DISCOVERY_CACHE_LOCK:
+        _DISCOVERY_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(result))
+    return result
+
+
+# ---- Live Health Probing ----
 
 
 def _probe_cli(harness_id: str, command: str, started: float) -> dict[str, Any]:
