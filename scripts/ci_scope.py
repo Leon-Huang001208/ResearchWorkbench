@@ -513,7 +513,10 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_local_data_bridge.py",
         ),
     ),
-    ("app/research_web/knowledge_backend/", ("test_weknora_", "test_fingpt_identity.py")),
+    (
+        "app/research_web/knowledge_backend/",
+        ("test_weknora_", "test_fingpt_identity.py", "test_fingpt_m2_history_and_library.py"),
+    ),
     (
         "app/research_web/harness_registry/",
         (
@@ -527,6 +530,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/fingpt_harness/",
         (
             "test_fingpt_harness_m1.py",
+            "test_fingpt_m2_history_and_library.py",
+            "test_fingpt_m2_workspace_and_notes.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
         ),
@@ -538,6 +543,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_report_",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
+            "test_fingpt_m2_history_and_library.py",
             "test_legacy_weekly_monitoring.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",

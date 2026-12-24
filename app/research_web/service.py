@@ -452,6 +452,7 @@ class ResearchService(ModelProfilesMixin):
         self.fingpt_harness = FinGPTHarnessOrchestrator(
             store,
             harness_registry=self.harness_registry,
+            research_service=self,
             service_only=self.service_only,
         )
         self.report_studio = ReportStudio(self)

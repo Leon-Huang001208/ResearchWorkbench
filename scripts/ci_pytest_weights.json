@@ -212,6 +212,8 @@
     "tests/research_web/test_fingpt_evidence_contract.py": 0.081,
     "tests/research_web/test_fingpt_harness_m1.py": 9.2,
     "tests/research_web/test_fingpt_identity.py": 1.37,
+    "tests/research_web/test_fingpt_m2_history_and_library.py": 5.0,
+    "tests/research_web/test_fingpt_m2_workspace_and_notes.py": 3.5,
     "tests/research_web/test_fingpt_proxy.py": 0.5,
     "tests/research_web/test_fingpt_retirement.py": 0.5,
     "tests/research_web/test_fingpt_terminal.py": 1.0,

@@ -12,6 +12,11 @@
 - 外置运行与统一事件投影：`app/research_web/fingpt_harness/{events,workspace,mcp_bridge,orchestrator,routes}.py` 与 `adapters/{base,codex,claude_code,antigravity,external_dsh,generic_cli}.py`（`/api/research/fingpt-harness/*`）落地 5 类中间产物与真实 `turn_meta` 投影、会话隔离工作区、`/mcp/harness` 注入与 DataHub/网页来源分标、同 Harness 原生续接与跨 Harness Host 账本交接、外置/过渡内置 409 隔离及进程组停止清理。
 - 前端与设置：`ui/fingpt-harness-client.mjs`、`ui/{core,fingpt-terminal,shell-bridge,app}.mjs`、`ui_frontend/src/{FinGPTTerminal,ExternalHarnessesSettings,SettingsWorkbench}.tsx` 落地模式 + 分组秒切选择器、5 类产物与耗时/Token 展示、设置页外置 Harness 管理；回归登记为 `tests/research_web/test_harness_registry.py`、`tests/research_web/test_fingpt_harness_m1.py` 与 `tests/javascript/research_web_fingpt_harness_m1.test.mjs`。
 
+### FinGPT M2 右侧 4 Tab、材料选材/预览、双层笔记与历史专题搜索（2026-12-24）
+
+- 后端域包扩展：`app/research_web/fingpt_harness/{history_store,library_picker,notes,file_preview}.py` 与 `workspace.py`/`events.py`/`orchestrator.py`/`routes.py` 落地专题文件夹 CRUD、置顶/归档与全文/标的/来源/附件检索、知识库与研报库只读选材及版本/sha256 冻结到 `workspace/references/`、多文件上传与轮次带入勾选、图片/CSV/Excel/文本/PDF 结构化预览、双层工作笔记（我的可编辑 Markdown + 上下文反哺开关 + `.md`/`.docx` 独立导出 + 一键摘录 + 只读 AI 过程笔记）。
+- 前端工作台重构：右侧研究面板收口为「来源与证据 / 活动 / 文件 / 笔记」4 Tab（拖拽调宽、全屏 `<GlassModal size="xl">` 预览、智能显隐），新增 3 Tab 材料选材弹窗与拖拽/`Cmd+V` 粘贴上传、全文检索与专题文件夹/归档侧边栏及一键摘录；回归登记为 `tests/research_web/test_fingpt_m2_history_and_library.py`、`tests/research_web/test_fingpt_m2_workspace_and_notes.py` 与 `tests/javascript/research_web_fingpt_m2.test.mjs`。
+
 ## 本地验收选路与 Node 合批
 
 `.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。
