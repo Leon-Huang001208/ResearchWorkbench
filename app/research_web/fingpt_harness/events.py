@@ -1,0 +1,576 @@
+"""Unified FinGPT external harness event, ledger, and 5-artifact projection schema."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import quote
+
+from core.observability import get_logger
+
+from ..projection import activity_value
+from ..store import StoreError
+
+log = get_logger(__name__)
+
+SESSION_FAMILY_EXTERNAL = "external_harness"
+SESSION_FAMILY_BUILTIN = "builtin"
+BUILTIN_ENGINE_IDS = frozenset({"alphadesk", "dsh", "builtin-alphadesk", "builtin-dsh"})
+VALID_MODES = ("quick", "deep", "agent")
+VALID_PLAN_STATUSES = ("pending", "in_progress", "completed", "failed")
+VALID_SOURCE_KINDS = ("datahub", "web", "document")
+LEDGER_FILENAME = "fingpt_harness_ledger.json"
+MAX_LEDGER_BYTES = 8 * 1024 * 1024
+
+SourceKind = Literal["datahub", "web", "document"]
+PlanStatus = Literal["pending", "in_progress", "completed", "failed"]
+
+
+class HarnessRuntimeError(StoreError):
+    """Typed FinGPT external harness runtime error compatible with Research Web HTTP handlers."""
+
+    def __init__(self, message: str, code: str = "harness_runtime_error", status: int = 400):
+        super().__init__(message, code, status)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _safe_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float) and value.is_integer():
+        return max(0, int(value))
+    if isinstance(value, str) and value.strip().isdigit():
+        return max(0, int(value.strip()))
+    return None
+
+
+def empty_token_usage() -> dict[str, int | None]:
+    """Empty real-only token usage object; UI renders null fields as '--'."""
+    return {
+        "input_tokens": None,
+        "output_tokens": None,
+        "cache_read_tokens": None,
+        "total_tokens": None,
+    }
+
+
+def normalize_token_usage(raw: Any) -> dict[str, int | None]:
+    """Extract strictly real numeric token counts reported by an adapter; never fabricate."""
+    out = empty_token_usage()
+    if not isinstance(raw, dict):
+        return out
+    inp = _safe_int(
+        raw.get("input_tokens")
+        if raw.get("input_tokens") is not None
+        else (
+            raw.get("inputTokens")
+            if raw.get("inputTokens") is not None
+            else raw.get("prompt_tokens")
+        )
+    )
+    out_tok = _safe_int(
+        raw.get("output_tokens")
+        if raw.get("output_tokens") is not None
+        else (
+            raw.get("outputTokens")
+            if raw.get("outputTokens") is not None
+            else raw.get("completion_tokens")
+        )
+    )
+    cache_read = _safe_int(
+        raw.get("cache_read_tokens")
+        if raw.get("cache_read_tokens") is not None
+        else (
+            raw.get("cache_read_input_tokens")
+            if raw.get("cache_read_input_tokens") is not None
+            else (
+                raw.get("cached_input_tokens")
+                if raw.get("cached_input_tokens") is not None
+                else raw.get("cacheReadTokens")
+            )
+        )
+    )
+    total = _safe_int(
+        raw.get("total_tokens") if raw.get("total_tokens") is not None else raw.get("totalTokens")
+    )
+    if total is None and inp is not None and out_tok is not None:
+        total = inp + out_tok
+    out["input_tokens"] = inp
+    out["output_tokens"] = out_tok
+    out["cache_read_tokens"] = cache_read
+    out["total_tokens"] = total
+    return out
+
+
+def merge_token_usage(
+    base: dict[str, int | None] | None, update: dict[str, int | None] | None
+) -> dict[str, int | None]:
+    """Merge a newer real usage report onto an existing one without fabricating values."""
+    left = normalize_token_usage(base)
+    right = normalize_token_usage(update)
+    merged = empty_token_usage()
+    for key in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens"):
+        merged[key] = right[key] if right[key] is not None else left[key]
+    if (
+        merged["total_tokens"] is None
+        and merged["input_tokens"] is not None
+        and merged["output_tokens"] is not None
+    ):
+        merged["total_tokens"] = merged["input_tokens"] + merged["output_tokens"]
+    return merged
+
+
+def normalize_plan_status(raw: Any) -> PlanStatus:
+    text = str(raw or "").strip().lower()
+    if text in {"completed", "done", "success", "finished"}:
+        return "completed"
+    if text in {"in_progress", "running", "active", "working"}:
+        return "in_progress"
+    if text in {"failed", "error", "blocked", "cancelled", "interrupted"}:
+        return "failed"
+    return "pending"
+
+
+def normalize_plan_items(raw_items: Any, *, turn_id: str) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, entry in enumerate(raw_items[:50], start=1):
+        if isinstance(entry, str):
+            title = entry.strip()
+            status: PlanStatus = "pending"
+            item_id = f"p{idx}"
+        elif isinstance(entry, dict):
+            title = str(
+                entry.get("title")
+                or entry.get("content")
+                or entry.get("step")
+                or entry.get("subject")
+                or entry.get("question")
+                or ""
+            ).strip()
+            status = normalize_plan_status(entry.get("status"))
+            item_id = str(entry.get("id") or f"p{idx}").strip()[:64] or f"p{idx}"
+        else:
+            continue
+        if not title:
+            continue
+        title = title[:500]
+        if item_id in seen:
+            item_id = f"{item_id}-{idx}"
+        seen.add(item_id)
+        result.append(
+            {
+                "id": item_id,
+                "title": title,
+                "status": status,
+                "turn_id": turn_id,
+            }
+        )
+    return result
+
+
+def normalize_source_kind(
+    raw: Any, *, url: str | None = None, dataset_id: str | None = None
+) -> SourceKind:
+    text = str(raw or "").strip().lower()
+    if text in {"datahub", "pit", "rwb_datahub", "institutional"}:
+        return "datahub"
+    if text in {"web", "internet", "url", "search", "web_search"}:
+        return "web"
+    if text in {"document", "doc", "file", "upload", "knowledge", "workspace"}:
+        return "document"
+    if dataset_id:
+        return "datahub"
+    if url:
+        return "web"
+    return "document"
+
+
+def sanitize_url(url: Any) -> str | None:
+    if not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
+        return None
+    return cleaned[:2000]
+
+
+@dataclass(frozen=True)
+class AdapterEvent:
+    """Normalized internal event yielded by any external HarnessAdapter."""
+
+    kind: str
+    data: dict[str, Any]
+    at: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not self.at:
+            object.__setattr__(self, "at", time.time())
+
+
+def build_turn_meta(
+    *,
+    turn_id: str,
+    harness_id: str,
+    harness_name: str,
+    model: str,
+    mode: str,
+    status: str,
+    resumed_native: bool = False,
+    handoff_applied: bool = False,
+    duration_ms: int | None = None,
+    token_usage: dict[str, int | None] | None = None,
+) -> dict[str, Any]:
+    return {
+        "turn_id": turn_id,
+        "harness_id": harness_id,
+        "harness_name": harness_name,
+        "model": model,
+        "mode": mode,
+        "status": status,
+        "resumed_native": bool(resumed_native),
+        "handoff_applied": bool(handoff_applied),
+        "duration_ms": _safe_int(duration_ms),
+        "token_usage": normalize_token_usage(token_usage),
+    }
+
+
+def workspace_file_payload(
+    sid: str,
+    *,
+    rel_path: str,
+    name: str,
+    category: str,
+    size_bytes: int,
+    mime_type: str,
+    modified_at: float,
+    op: str | None = None,
+) -> dict[str, Any]:
+    encoded_path = quote(rel_path, safe="/")
+    base_url = f"/api/research/fingpt-harness/sessions/{sid}/files/{encoded_path}"
+    payload: dict[str, Any] = {
+        "path": rel_path,
+        "name": name,
+        "category": category,
+        "size_bytes": max(0, int(size_bytes)),
+        "mime_type": mime_type,
+        "modified_at": float(modified_at),
+        "preview_url": base_url,
+        "download_url": f"{base_url}?download=1",
+    }
+    if op:
+        payload["op"] = op
+    return payload
+
+
+def empty_ledger() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "native_sessions": {},
+        "last_executed_harness_id": None,
+        "next_source_number": 1,
+        "messages": [],
+        "plan": [],
+        "sources": [],
+        "steps": [],
+        "turns": [],
+        "workspace_files": [],
+    }
+
+
+class SessionLedgerStore:
+    """Atomic, RLock-protected per-session ledger storage under <session_root>/.control/."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._cache: dict[str, dict[str, Any]] = {}
+
+    def _path(self, session_root: Path) -> Path:
+        return session_root / ".control" / LEDGER_FILENAME
+
+    def load(self, sid: str, session_root: Path) -> dict[str, Any]:
+        with self._lock:
+            cached = self._cache.get(sid)
+            if cached is not None:
+                return copy.deepcopy(cached)
+            path = self._path(session_root)
+            if not path.is_file():
+                fresh = empty_ledger()
+                self._cache[sid] = copy.deepcopy(fresh)
+                return fresh
+            try:
+                raw = path.read_bytes()
+                if len(raw) > MAX_LEDGER_BYTES:
+                    raise HarnessRuntimeError("会话账本超出容量限制", "harness_ledger_limit", 409)
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    raise TypeError("ledger_not_dict")
+            except HarnessRuntimeError:
+                raise
+            except (OSError, ValueError, TypeError) as exc:
+                log.warning(
+                    "fingpt_harness_ledger_unreadable",
+                    session_id=sid,
+                    error_type=type(exc).__name__,
+                )
+                raise HarnessRuntimeError(
+                    "外置 Harness 会话账本不可读", "harness_ledger_invalid", 409
+                ) from exc
+            merged = empty_ledger()
+            merged.update(parsed)
+            self._cache[sid] = copy.deepcopy(merged)
+            return merged
+
+    def save(self, sid: str, session_root: Path, ledger: dict[str, Any]) -> None:
+        with self._lock:
+            encoded = json.dumps(ledger, ensure_ascii=False).encode("utf-8")
+            if len(encoded) > MAX_LEDGER_BYTES:
+                raise HarnessRuntimeError(
+                    "会话账本容量已满，请新建外置研究会话", "harness_ledger_limit", 409
+                )
+            control_dir = session_root / ".control"
+            control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target = self._path(session_root)
+            fd, tmp_name = tempfile.mkstemp(prefix=".ledger-", dir=control_dir)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(tmp_name, 0o600)
+                os.replace(tmp_name, target)
+                self._cache[sid] = copy.deepcopy(ledger)
+            except OSError as exc:
+                log.error(
+                    "fingpt_harness_ledger_save_failed",
+                    session_id=sid,
+                    error_type=type(exc).__name__,
+                )
+                raise HarnessRuntimeError(
+                    "保存外置 Harness 会话账本失败", "harness_ledger_save_failed", 500
+                ) from exc
+            finally:
+                if os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+
+    def invalidate(self, sid: str) -> None:
+        with self._lock:
+            self._cache.pop(sid, None)
+
+
+def append_source(
+    ledger: dict[str, Any],
+    *,
+    turn_id: str,
+    source_kind: str,
+    title: str,
+    provider: str = "",
+    dataset_id: str | None = None,
+    as_of: str | None = None,
+    url: str | None = None,
+    accessed_at: str | None = None,
+    excerpt: str | None = None,
+) -> dict[str, Any]:
+    """Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation."""
+    clean_url = sanitize_url(url)
+    clean_dataset = str(dataset_id).strip() if dataset_id else None
+    kind = normalize_source_kind(source_kind, url=clean_url, dataset_id=clean_dataset)
+    clean_title = str(title or clean_dataset or clean_url or "参考来源").strip()[:240]
+    clean_provider = str(
+        provider or ("DataHub" if kind == "datahub" else "Web" if kind == "web" else "Workspace")
+    ).strip()[:120]
+    clean_asof = str(as_of).strip()[:64] if as_of else None
+    clean_accessed = (
+        str(accessed_at).strip()[:64] if accessed_at else (utc_now_iso() if kind == "web" else None)
+    )
+    clean_excerpt = str(excerpt).strip()[:600] if excerpt else None
+
+    for existing in ledger["sources"]:
+        if existing.get("source_kind") != kind:
+            continue
+        if kind == "datahub" and clean_dataset and existing.get("dataset_id") == clean_dataset:
+            return existing
+        if kind == "web" and clean_url and existing.get("url") == clean_url:
+            return existing
+        if (
+            kind == "document"
+            and clean_title
+            and existing.get("title") == clean_title
+            and existing.get("turn_id") == turn_id
+        ):
+            return existing
+
+    num = int(ledger.get("next_source_number") or (len(ledger["sources"]) + 1))
+    source_id = f"S{num}"
+    ledger["next_source_number"] = num + 1
+    item = {
+        "id": source_id,
+        "source_kind": kind,
+        "title": clean_title,
+        "provider": clean_provider,
+        "dataset_id": clean_dataset if kind == "datahub" else None,
+        "as_of": clean_asof,
+        "url": clean_url if kind == "web" else None,
+        "accessed_at": clean_accessed,
+        "excerpt": clean_excerpt,
+        "turn_id": turn_id,
+    }
+    ledger["sources"].append(item)
+    return item
+
+
+def upsert_step(
+    ledger: dict[str, Any],
+    *,
+    step_id: str,
+    turn_id: str,
+    kind: Literal["thinking", "tool_call", "step"],
+    title: str,
+    tool_name: str | None = None,
+    status: str = "completed",
+    summary: str = "",
+    arguments: Any = None,
+    result_summary: str | None = None,
+    source_ids: list[str] | None = None,
+    duration_ms: int | None = None,
+) -> dict[str, Any]:
+    """Create or update a collapsible step/thinking/tool_call entry in the ledger."""
+    safe_args = activity_value(arguments) if arguments is not None else None
+    safe_summary = str(summary or "")[:4000]
+    safe_result = str(result_summary)[:4000] if result_summary is not None else None
+    clean_sids = [str(s) for s in (source_ids or []) if isinstance(s, str) and s.strip()]
+
+    for existing in ledger["steps"]:
+        if existing.get("id") == step_id and existing.get("turn_id") == turn_id:
+            if title:
+                existing["title"] = str(title)[:240]
+            if tool_name is not None:
+                existing["tool_name"] = str(tool_name)[:120] or None
+            if status:
+                existing["status"] = str(status)[:40]
+            if safe_summary:
+                if kind == "thinking" and existing.get("summary") and status == "running":
+                    existing["summary"] = (existing["summary"] + safe_summary)[:8000]
+                else:
+                    existing["summary"] = safe_summary
+            if safe_args is not None:
+                existing["arguments"] = safe_args
+            if safe_result is not None:
+                existing["result_summary"] = safe_result
+            if clean_sids:
+                merged_ids = list(existing.get("source_ids") or [])
+                for sid in clean_sids:
+                    if sid not in merged_ids:
+                        merged_ids.append(sid)
+                existing["source_ids"] = merged_ids
+            if duration_ms is not None:
+                existing["duration_ms"] = _safe_int(duration_ms)
+            return existing
+
+    entry = {
+        "id": step_id,
+        "turn_id": turn_id,
+        "kind": kind,
+        "title": str(title or tool_name or kind)[:240],
+        "tool_name": str(tool_name)[:120] if tool_name else None,
+        "status": str(status or "completed")[:40],
+        "summary": safe_summary,
+        "arguments": safe_args,
+        "result_summary": safe_result,
+        "source_ids": clean_sids,
+        "duration_ms": _safe_int(duration_ms),
+    }
+    ledger["steps"].append(entry)
+    return entry
+
+
+def project_session_summary(
+    row: dict[str, Any], ledger: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    turns = ledger.get("turns", []) if isinstance(ledger, dict) else []
+    last_turn = turns[-1] if turns else None
+    return {
+        "id": row["id"],
+        "title": row.get("title") or "新研究会话",
+        "session_family": row.get("session_family") or SESSION_FAMILY_EXTERNAL,
+        "harness_id": row.get("harness_id") or "",
+        "harness_name": row.get("harness_name") or row.get("harness_id") or "",
+        "model": row.get("model") or "",
+        "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
+        "status": row.get("status") or "idle",
+        "turn_count": len(turns),
+        "last_turn_meta": copy.deepcopy(last_turn) if isinstance(last_turn, dict) else None,
+        "created_at": float(row.get("created_at") or row.get("updated_at") or 0.0),
+        "updated_at": float(row.get("updated_at") or 0.0),
+    }
+
+
+def project_session_detail(
+    row: dict[str, Any],
+    ledger: dict[str, Any],
+    workspace_files: list[dict[str, Any]],
+    *,
+    active_turn_id: str | None = None,
+) -> dict[str, Any]:
+    """Project the unified SessionDetail JSON contract across all 5 artifact classes."""
+    status = "running" if active_turn_id else (row.get("status") or "idle")
+    if status == "running" and active_turn_id is None:
+        status = "interrupted"
+
+    turns_by_id = {
+        t["turn_id"]: copy.deepcopy(t)
+        for t in ledger.get("turns", [])
+        if isinstance(t, dict) and t.get("turn_id")
+    }
+    messages: list[dict[str, Any]] = []
+    for msg in ledger.get("messages", []):
+        if not isinstance(msg, dict):
+            continue
+        item = copy.deepcopy(msg)
+        tid = item.get("turn_id")
+        if item.get("role") == "assistant" and tid and tid in turns_by_id:
+            item["turn_meta"] = turns_by_id[tid]
+        messages.append(item)
+
+    return {
+        "id": row["id"],
+        "title": row.get("title") or "新研究会话",
+        "session_family": SESSION_FAMILY_EXTERNAL,
+        "harness_id": row.get("harness_id") or "",
+        "harness_name": row.get("harness_name") or row.get("harness_id") or "",
+        "model": row.get("model") or "",
+        "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
+        "status": status,
+        "active_turn_id": active_turn_id,
+        "can_cancel": bool(active_turn_id),
+        "as_of": row.get("as_of"),
+        "created_at": float(row.get("created_at") or row.get("updated_at") or 0.0),
+        "updated_at": float(row.get("updated_at") or 0.0),
+        "messages": messages,
+        "plan": copy.deepcopy(ledger.get("plan", [])),
+        "sources": copy.deepcopy(ledger.get("sources", [])),
+        "steps": copy.deepcopy(ledger.get("steps", [])),
+        "workspace_files": copy.deepcopy(workspace_files),
+        "turns": copy.deepcopy(ledger.get("turns", [])),
+    }

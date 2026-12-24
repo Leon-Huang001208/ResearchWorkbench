@@ -1,0 +1,1105 @@
+"""Offline contract & subprocess tests for FinGPT M1 External Harness Runtime."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import stat
+import sys
+import textwrap
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from app.research_web.fingpt_harness import (
+    AntigravityAdapter,
+    ClaudeCodeAdapter,
+    CodexAdapter,
+    ExternalDSHAdapter,
+    FinGPTHarnessOrchestrator,
+    GenericCLIAdapter,
+    HarnessMCPBridge,
+    HarnessRuntimeError,
+    SessionWorkspace,
+    build_mode_instructions,
+    create_router,
+    mode_permission_policy,
+)
+from app.research_web.store import Store
+
+
+def _write_exec_script(path: Path, body: str) -> Path:
+    script = f"#!{sys.executable}\n" + textwrap.dedent(body).lstrip()
+    path.write_text(script, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+class _FakeHarnessRegistry:
+    """In-memory stand-in matching HarnessRegistryService's locked #7/#8/#10/#11 interface."""
+
+    def __init__(self, specs: dict[str, dict[str, Any]], *, allowed: bool = True) -> None:
+        self.specs = specs
+        self.allowed = allowed
+        self.preference_updates: list[tuple[str, str | None]] = []
+
+    def is_allowed(self) -> bool:
+        return self.allowed
+
+    def get_harness(self, harness_id: str) -> dict[str, Any] | None:
+        spec = self.specs.get(harness_id)
+        return dict(spec) if spec is not None else None
+
+    def resolve_for_fingpt(
+        self,
+        harness_id: str | None = None,
+        model: str | None = None,
+        *,
+        require_ready: bool = True,
+    ) -> dict[str, Any]:
+        hid = harness_id or "builtin-codex"
+        spec = self.specs.get(hid)
+        if spec is None:
+            raise HarnessRuntimeError(f"未找到外置 Harness：{hid}", "harness_not_found", 404)
+        out = dict(spec)
+        if model:
+            out["model"] = model
+        if require_ready and out.get("available") is False:
+            raise HarnessRuntimeError("Harness 未就绪", "harness_not_ready", 503)
+        return out
+
+    def set_preference(
+        self, harness_id: str, model: str | None = None, mode: str | None = None
+    ) -> dict[str, Any]:
+        self.preference_updates.append((harness_id, model))
+        return {"harness_id": harness_id, "model": model or "", "mode": mode or "quick"}
+
+
+async def _wait_for_turn_finish(
+    orch: FinGPTHarnessOrchestrator, sid: str, timeout: float = 10.0
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        detail = orch.detail(sid)
+        if detail["status"] != "running" and detail["active_turn_id"] is None:
+            return detail
+        await asyncio.sleep(0.03)
+    raise AssertionError(f"Turn did not finish within {timeout}s: {orch.detail(sid)}")
+
+
+def _make_test_app(
+    tmp_path: Path,
+    specs: dict[str, dict[str, Any]],
+    *,
+    allowed: bool = True,
+    stop_grace_seconds: float = 0.4,
+) -> tuple[FastAPI, Store, FinGPTHarnessOrchestrator, _FakeHarnessRegistry]:
+    store = Store(tmp_path / "store")
+    registry = _FakeHarnessRegistry(specs, allowed=allowed)
+    bridge = HarnessMCPBridge(
+        origin="http://127.0.0.1:18088",
+        token_provider=lambda sid, tid: f"rwb_pat_scoped_{sid[:8]}_{tid[:8]}",
+    )
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=registry,
+        mcp_bridge=bridge,
+        stop_grace_seconds=stop_grace_seconds,
+    )
+
+    class _FakeResearch:
+        service_only = False
+
+        def __init__(self) -> None:
+            self.store = store
+            self.harness_registry = registry
+            self.fingpt_harness = orch
+
+    app = FastAPI()
+    app.state.research = _FakeResearch()
+    app.include_router(create_router())
+    return app, store, orch, registry
+
+
+@pytest.mark.asyncio
+async def test_codex_adapter_full_5_artifacts_and_mcp_token_isolation(tmp_path: Path) -> None:
+    """Codex subprocess emits plan, DataHub vs Web sources, thinking, workspace file, and real usage."""
+    capture_file = tmp_path / "codex_capture.json"
+    fake_codex = _write_exec_script(
+        tmp_path / "fake_codex.py",
+        f"""
+        import json, os, sys
+        from pathlib import Path
+
+        prompt = sys.stdin.read()
+        Path({str(capture_file)!r}).write_text(json.dumps({{
+            "argv": sys.argv[1:],
+            "cwd": os.getcwd(),
+            "prompt": prompt,
+            "mcp_url": os.environ.get("RWB_MCP_HARNESS_URL"),
+            "mcp_token": os.environ.get("RWB_MCP_HARNESS_TOKEN"),
+        }}, ensure_ascii=False), encoding="utf-8")
+
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({{"type": "thread.started", "thread_id": "thread-codex-001"}})
+        emit({{"type": "item.completed", "item": {{"id": "plan-1", "type": "todo_list", "items": [
+            {{"id": "1", "content": "查询贵州茅台 DataHub 行情与估值", "status": "completed"}},
+            {{"id": "2", "content": "联网补充最新行业新闻并绘制图表", "status": "in_progress"}}
+        ]}}}})
+        emit({{"type": "item.completed", "item": {{"id": "r-1", "type": "reasoning", "text": "先核对 DataHub PIT 估值，再检索公开新闻。"}}}})
+        emit({{"type": "item.started", "item": {{"id": "dh-1", "type": "mcp_tool_call", "server": "rwb-datahub", "tool": "get_stock_quote", "arguments": {{"asset": "600519.SH"}}}}}})
+        emit({{"type": "item.completed", "item": {{"id": "dh-1", "type": "mcp_tool_call", "server": "rwb-datahub", "tool": "get_stock_quote", "arguments": {{"asset": "600519.SH"}}, "duration_ms": 88, "result": {{
+            "dataset_id": "ds-600519-quote",
+            "provider": "wind",
+            "as_of": "2026-12-24",
+            "title": "600519.SH 实时行情快照",
+            "row_count": 1,
+            "summary": "收盘价 1520.00，PE(TTM) 21.3"
+        }}}}}})
+        emit({{"type": "item.completed", "item": {{"id": "web-1", "type": "web_search", "query": "白酒 2026 消费趋势", "duration_ms": 140, "results": [
+            {{"title": "2026 白酒渠道调研", "url": "https://news.example.com/baijiu-2026", "source": "财经网", "snippet": "高端白酒批价企稳"}}
+        ]}}}})
+
+        art_dir = Path(os.getcwd()) / "artifacts"
+        art_dir.mkdir(parents=True, exist_ok=True)
+        (art_dir / "valuation_chart.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
+        (art_dir / "calc.py").write_text("print('pe=21.3')\\n", encoding="utf-8")
+        emit({{"type": "item.completed", "item": {{"id": "fc-1", "type": "file_change", "changes": [{{"path": "artifacts/valuation_chart.svg", "kind": "created"}}]}}}})
+        emit({{"type": "item.completed", "item": {{"id": "msg-1", "type": "agent_message", "text": "贵州茅台估值处于历史中枢偏下 [S1]，结合公开渠道反馈 [S2] 维持跟踪。"}}}})
+        emit({{"type": "turn.completed", "usage": {{"input_tokens": 1200, "cached_input_tokens": 300, "output_tokens": 450}}}})
+        """,
+    )
+
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(fake_codex),
+            "executable_path": str(fake_codex),
+            "default_model": "gpt-5.4",
+            "available": True,
+            "fingpt_supported": True,
+        }
+    }
+    app, _, orch, _ = _make_test_app(tmp_path, specs)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={
+                "harness_id": "builtin-codex",
+                "model": "gpt-5.4",
+                "mode": "agent",
+                "title": "茅台研究",
+            },
+        )
+        assert created.status_code == 201
+        sid = created.json()["id"]
+
+        resp = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={"prompt": "分析 600519.SH 估值与最新渠道趋势", "as_of": "2026-12-24"},
+        )
+        assert resp.status_code == 202
+        detail = await _wait_for_turn_finish(orch, sid)
+
+        # Verify subprocess flags & secret safety (token ONLY in env, NEVER in argv!)
+        captured = json.loads(capture_file.read_text(encoding="utf-8"))
+        assert captured["argv"][:2] == ["exec", "--json"]
+        assert "--web-search" in captured["argv"]
+        assert "-m" in captured["argv"] and "gpt-5.4" in captured["argv"]
+        assert "rwb_pat_scoped_" not in " ".join(captured["argv"])
+        assert captured["mcp_url"] == "http://127.0.0.1:18088/mcp/harness"
+        assert captured["mcp_token"].startswith("rwb_pat_scoped_")
+        assert Path(captured["cwd"]).name == "workspace"
+
+        # Verify all 5 intermediate artifact types in unified SessionDetail
+        assert detail["status"] == "completed"
+        assert detail["session_family"] == "external_harness"
+        assert len(detail["plan"]) == 2
+        assert detail["plan"][0]["status"] == "completed"
+        assert detail["plan"][1]["status"] == "in_progress"
+
+        # Strict DataHub vs Web source separation
+        datahub_sources = [s for s in detail["sources"] if s["source_kind"] == "datahub"]
+        web_sources = [s for s in detail["sources"] if s["source_kind"] == "web"]
+        assert len(datahub_sources) == 1
+        assert datahub_sources[0]["id"] == "S1"
+        assert datahub_sources[0]["dataset_id"] == "ds-600519-quote"
+        assert datahub_sources[0]["provider"] == "wind"
+        assert datahub_sources[0]["as_of"] == "2026-12-24"
+        assert datahub_sources[0]["url"] is None
+
+        assert len(web_sources) == 1
+        assert web_sources[0]["id"] == "S2"
+        assert web_sources[0]["url"] == "https://news.example.com/baijiu-2026"
+        assert web_sources[0]["accessed_at"] is not None
+        assert web_sources[0]["dataset_id"] is None
+
+        # Thinking & tool steps
+        thinking_steps = [s for s in detail["steps"] if s["kind"] == "thinking"]
+        tool_steps = [s for s in detail["steps"] if s["kind"] == "tool_call"]
+        assert len(thinking_steps) == 1
+        assert "PIT" in thinking_steps[0]["summary"]
+        assert len(tool_steps) == 2
+
+        # Workspace files + preview/download endpoints
+        file_paths = {f["path"] for f in detail["workspace_files"]}
+        assert "artifacts/valuation_chart.svg" in file_paths
+        assert "artifacts/calc.py" in file_paths
+
+        files_resp = await client.get(f"/api/research/fingpt-harness/sessions/{sid}/files")
+        assert files_resp.status_code == 200
+        assert len(files_resp.json()["items"]) == 2
+
+        preview_resp = await client.get(
+            f"/api/research/fingpt-harness/sessions/{sid}/files/artifacts/calc.py",
+            params={"meta": 1},
+        )
+        assert preview_resp.status_code == 200
+        assert preview_resp.json()["preview_kind"] == "text"
+        assert "pe=21.3" in preview_resp.json()["content"]
+
+        dl_resp = await client.get(
+            f"/api/research/fingpt-harness/sessions/{sid}/files/artifacts/calc.py",
+            params={"download": 1},
+        )
+        assert dl_resp.status_code == 200
+        assert "attachment" in dl_resp.headers.get("content-disposition", "")
+
+        # Real turn_meta + token_usage
+        assert len(detail["turns"]) == 1
+        meta = detail["turns"][0]
+        assert meta["harness_id"] == "builtin-codex"
+        assert meta["model"] == "gpt-5.4"
+        assert meta["mode"] == "agent"
+        assert isinstance(meta["duration_ms"], int) and meta["duration_ms"] >= 0
+        assert meta["token_usage"] == {
+            "input_tokens": 1200,
+            "output_tokens": 450,
+            "cache_read_tokens": 300,
+            "total_tokens": 1650,
+        }
+        assert detail["messages"][1]["turn_meta"] == meta
+
+    await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_claude_code_antigravity_and_external_dsh_adapters(tmp_path: Path) -> None:
+    """Claude Code, Antigravity (missing usage -> null), External DSH CLI + HTTP/SSE, Generic CLI."""
+    fake_claude = _write_exec_script(
+        tmp_path / "fake_claude.py",
+        """
+        import json, sys
+
+        _ = sys.stdin.read()
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({"type": "system", "subtype": "init", "session_id": "claude-sess-999"})
+        emit({"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "分解财务指标并核对行业新闻。"},
+            {"type": "tool_use", "id": "tu-plan", "name": "TodoWrite", "input": {"todos": [
+                {"content": "拉取营收利润", "status": "completed"},
+                {"content": "对比同业估值", "status": "in_progress"}
+            ]}},
+            {"type": "tool_use", "id": "tu-dh", "name": "mcp__rwb-datahub__get_stock_financials", "input": {"asset": "300308.SZ"}},
+            {"type": "tool_use", "id": "tu-web", "name": "WebSearch", "input": {"query": "中际旭创 1.6T 光模块"}}
+        ]}})
+        emit({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "tu-dh", "content": json.dumps({
+                "dataset_id": "ds-300308-fin", "provider": "gjresearch", "as_of": "2026-09-30", "title": "300308.SZ 财报"
+            })},
+            {"type": "tool_result", "tool_use_id": "tu-web", "content": json.dumps({
+                "results": [{"title": "光模块出货跟踪", "url": "https://example.org/optical", "snippet": "1.6T 放量"}]
+            })}
+        ]}})
+        emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "中际旭创营收高增 [S1]，"}}})
+        emit({"type": "result", "session_id": "claude-sess-999", "result": "中际旭创营收高增 [S1]，1.6T 光模块持续放量 [S2]。", "usage": {
+            "input_tokens": 800, "output_tokens": 200, "cache_read_input_tokens": 150
+        }})
+        """,
+    )
+
+    fake_agy = _write_exec_script(
+        tmp_path / "fake_agy.py",
+        """
+        import json, sys
+
+        _ = sys.stdin.read()
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({"type": "init", "conversation_id": "agy-conv-77"})
+        emit({"type": "update_steps", "steps": [{"title": "检索黄金宏观指标", "status": "completed"}]})
+        emit({"type": "thinking", "text": "评估实际利率与央行购金趋势。"})
+        emit({"type": "tool_call", "id": "agy-t1", "tool_name": "rwb_pit_allocate", "arguments": {}})
+        emit({"type": "tool_result", "id": "agy-t1", "tool_name": "rwb_pit_allocate", "result": {
+            "dataset_id": "ds-pit-alloc", "provider": "pit_lake", "as_of": "2026-12-20", "title": "PIT 宏观配置"
+        }})
+        emit({"type": "web_search", "url": "https://gold.example.com/report", "title": "WGC 黄金需求报告"})
+        emit({"type": "delta", "text": "黄金受央行购金与实际利率下行支撑。"})
+        # Intentionally omit usage -> token_usage fields MUST remain None (never fabricated).
+        """,
+    )
+
+    fake_edsh_cli = _write_exec_script(
+        tmp_path / "fake_edsh.py",
+        """
+        import json, sys
+
+        _ = sys.stdin.read()
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({"type": "todo/write", "data": {"todos": [{"content": "核对债市收益率", "status": "completed"}]}})
+        emit({"type": "tool/call", "data": {"call_id": "ed-1", "tool": "get_macro_series", "arguments": {"series": "CN10Y"}}})
+        emit({"type": "tool/result", "data": {"call_id": "ed-1", "tool": "get_macro_series", "result": {"dataset_id": "ds-cn10y", "provider": "fred", "as_of": "2026-12-24"}}})
+        emit({"type": "assistant/chunk", "data": {"chunk": {"type": "reasoning-delta", "text": "分析期限利差变化。"}}})
+        emit({"type": "assistant/chunk", "data": {"chunk": {"type": "text-delta", "text": "十年国债收益率维持低位。"}}})
+        emit({"type": "turn/end", "data": {"usage": {"inputTokens": 500, "outputTokens": 120, "totalTokens": 620}}})
+        """,
+    )
+
+    fake_generic = _write_exec_script(
+        tmp_path / "fake_generic.py",
+        """
+        import sys
+        _ = sys.stdin.read()
+        print("通用 CLI 流式输出第一段。", flush=True)
+        print("第二段结论。", flush=True)
+        """,
+    )
+
+    # Start a local HTTP/SSE mock server for External DSH HTTP mode.
+    class _SSEHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            frames = [
+                (
+                    "todo_write",
+                    {"todos": [{"content": "HTTP 外部 DSH 任务", "status": "completed"}]},
+                ),
+                (
+                    "source",
+                    {
+                        "source_kind": "web",
+                        "title": "外部 DSH 网页",
+                        "url": "https://dsh.example.com/brief",
+                    },
+                ),
+                ("delta", {"text": "来自 External DSH HTTP/SSE 的实时研究结论。"}),
+                (
+                    "done",
+                    {"usage": {"input_tokens": 310, "output_tokens": 90, "total_tokens": 400}},
+                ),
+            ]
+            for ev_name, payload in frames:
+                chunk = (
+                    f"event: {ev_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                ).encode()
+                self.wfile.write(chunk)
+                self.wfile.flush()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SSEHandler)
+    port = server.server_address[1]
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        specs = {
+            "builtin-claude": {
+                "id": "builtin-claude",
+                "name": "Claude Code",
+                "kind": "local_cli",
+                "adapter_type": "claude_code",
+                "command": str(fake_claude),
+                "executable_path": str(fake_claude),
+                "default_model": "claude-sonnet-4-6",
+                "available": True,
+                "fingpt_supported": True,
+            },
+            "builtin-agy": {
+                "id": "builtin-agy",
+                "name": "Antigravity (agy)",
+                "kind": "local_cli",
+                "adapter_type": "antigravity",
+                "command": str(fake_agy),
+                "executable_path": str(fake_agy),
+                "default_model": "gemini-2.5-pro",
+                "available": True,
+                "fingpt_supported": True,
+            },
+            "builtin-external-dsh": {
+                "id": "builtin-external-dsh",
+                "name": "外部 DSH CLI",
+                "kind": "external_dsh",
+                "adapter_type": "external_dsh",
+                "command": str(fake_edsh_cli),
+                "executable_path": str(fake_edsh_cli),
+                "transport": "cli",
+                "default_model": "dsh-pro",
+                "available": True,
+                "fingpt_supported": True,
+            },
+            "custom-edsh-http": {
+                "id": "custom-edsh-http",
+                "name": "外部 DSH HTTP",
+                "kind": "external_dsh",
+                "adapter_type": "external_dsh",
+                "endpoint_url": f"http://127.0.0.1:{port}/stream",
+                "transport": "http",
+                "default_model": "dsh-http-v1",
+                "available": True,
+                "fingpt_supported": True,
+            },
+            "builtin-opencode": {
+                "id": "builtin-opencode",
+                "name": "OpenCode",
+                "kind": "local_cli",
+                "adapter_type": "generic_cli",
+                "command": str(fake_generic),
+                "executable_path": str(fake_generic),
+                "input_mode": "stdin",
+                "default_model": "qwen-coder",
+                "available": True,
+                "fingpt_supported": True,
+            },
+        }
+        _, _, orch, _ = _make_test_app(tmp_path, specs)
+
+        # 1) Claude Code
+        s_claude = orch.create_session(harness_id="builtin-claude", mode="deep")
+        await orch.start_turn(s_claude["id"], prompt="研究 300308.SZ")
+        d_claude = await _wait_for_turn_finish(orch, s_claude["id"])
+        assert d_claude["status"] == "completed"
+        assert len(d_claude["plan"]) == 2
+        assert {s["source_kind"] for s in d_claude["sources"]} == {"datahub", "web"}
+        assert d_claude["turns"][0]["token_usage"] == {
+            "input_tokens": 800,
+            "output_tokens": 200,
+            "cache_read_tokens": 150,
+            "total_tokens": 1000,
+        }
+
+        # 2) Antigravity — missing usage MUST stay null (never fabricated!)
+        s_agy = orch.create_session(harness_id="builtin-agy", mode="deep")
+        await orch.start_turn(s_agy["id"], prompt="黄金配置")
+        d_agy = await _wait_for_turn_finish(orch, s_agy["id"])
+        assert d_agy["status"] == "completed"
+        assert len(d_agy["plan"]) == 1
+        assert {s["source_kind"] for s in d_agy["sources"]} == {"datahub", "web"}
+        assert d_agy["turns"][0]["token_usage"] == {
+            "input_tokens": None,
+            "output_tokens": None,
+            "cache_read_tokens": None,
+            "total_tokens": None,
+        }
+
+        # 3) External DSH CLI
+        s_edsh = orch.create_session(harness_id="builtin-external-dsh", mode="deep")
+        await orch.start_turn(s_edsh["id"], prompt="分析十年国债")
+        d_edsh = await _wait_for_turn_finish(orch, s_edsh["id"])
+        assert d_edsh["status"] == "completed"
+        assert d_edsh["turns"][0]["token_usage"]["total_tokens"] == 620
+        assert any(s["source_kind"] == "datahub" for s in d_edsh["sources"])
+
+        # 4) External DSH HTTP/SSE
+        s_http = orch.create_session(harness_id="custom-edsh-http", mode="quick")
+        await orch.start_turn(s_http["id"], prompt="HTTP SSE 测试")
+        d_http = await _wait_for_turn_finish(orch, s_http["id"])
+        assert d_http["status"] == "completed"
+        assert "HTTP/SSE" in d_http["messages"][1]["text"]
+        assert d_http["turns"][0]["token_usage"]["total_tokens"] == 400
+        assert any(s["source_kind"] == "web" for s in d_http["sources"])
+
+        # 5) Generic CLI plain-text fallback
+        s_gen = orch.create_session(harness_id="builtin-opencode", mode="quick")
+        await orch.start_turn(s_gen["id"], prompt="通用测试")
+        d_gen = await _wait_for_turn_finish(orch, s_gen["id"])
+        assert d_gen["status"] == "completed"
+        assert "通用 CLI" in d_gen["messages"][1]["text"]
+        assert d_gen["turns"][0]["token_usage"]["input_tokens"] is None
+
+        await orch.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_same_harness_resume_vs_cross_harness_handoff_and_immutable_history(
+    tmp_path: Path,
+) -> None:
+    """Turn 1 Codex -> Turn 2 Codex native resume -> Turn 3 Claude Code Host handoff -> Turn 4 Claude resume -> Turn 5 Codex handoff."""
+    codex_log = tmp_path / "codex_calls.jsonl"
+    claude_log = tmp_path / "claude_calls.jsonl"
+
+    fake_codex = _write_exec_script(
+        tmp_path / "fake_codex_multi.py",
+        f"""
+        import json, os, sys
+        from pathlib import Path
+
+        prompt = sys.stdin.read()
+        with Path({str(codex_log)!r}).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt}}, ensure_ascii=False) + "\\n")
+
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({{"type": "thread.started", "thread_id": "codex-thread-abc"}})
+        if "resume" not in sys.argv[1:]:
+            emit({{"type": "item.completed", "item": {{"id": "dh-c1", "type": "mcp_tool_call", "server": "rwb-datahub", "tool": "get_stock_quote", "result": {{
+                "dataset_id": "ds-000858", "provider": "wind", "as_of": "2026-12-24", "title": "五粮液行情"
+            }}}}}})
+            (Path(os.getcwd()) / "artifacts" / "notes.md").write_text("# 五粮液初稿\\n", encoding="utf-8")
+        emit({{"type": "item.completed", "item": {{"id": "m1", "type": "agent_message", "text": "Codex 回答完成。"}}}})
+        emit({{"type": "turn.completed", "usage": {{"input_tokens": 100, "output_tokens": 50}}}})
+        """,
+    )
+
+    fake_claude = _write_exec_script(
+        tmp_path / "fake_claude_multi.py",
+        f"""
+        import json, sys
+        from pathlib import Path
+
+        prompt = sys.stdin.read()
+        with Path({str(claude_log)!r}).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({{"argv": sys.argv[1:], "prompt": prompt}}, ensure_ascii=False) + "\\n")
+
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({{"type": "system", "subtype": "init", "session_id": "claude-sid-xyz"}})
+        emit({{"type": "result", "session_id": "claude-sid-xyz", "result": "Claude 接续回答完成。", "usage": {{"input_tokens": 220, "output_tokens": 80}}}})
+        """,
+    )
+
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(fake_codex),
+            "executable_path": str(fake_codex),
+            "default_model": "gpt-5.4",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "builtin-claude": {
+            "id": "builtin-claude",
+            "name": "Claude Code",
+            "kind": "local_cli",
+            "adapter_type": "claude_code",
+            "command": str(fake_claude),
+            "executable_path": str(fake_claude),
+            "default_model": "claude-opus-4-6",
+            "available": True,
+            "fingpt_supported": True,
+        },
+    }
+    _, _, orch, _ = _make_test_app(tmp_path, specs)
+    sess = orch.create_session(harness_id="builtin-codex", model="gpt-5.4", mode="deep")
+    sid = sess["id"]
+
+    # Turn 1: fresh Codex
+    await orch.start_turn(sid, prompt="第一轮：查五粮液估值")
+    d1 = await _wait_for_turn_finish(orch, sid)
+    assert d1["turns"][0]["resumed_native"] is False
+    assert d1["turns"][0]["handoff_applied"] is False
+
+    # Turn 2: same harness (Codex) -> native resume!
+    await orch.start_turn(sid, prompt="第二轮：继续看分红率")
+    d2 = await _wait_for_turn_finish(orch, sid)
+    assert d2["turns"][1]["resumed_native"] is True
+    assert d2["turns"][1]["handoff_applied"] is False
+
+    # Instant switch to Claude Code (must be millisecond-fast!)
+    t0 = time.monotonic()
+    switched = orch.switch_harness(sid, harness_id="builtin-claude", model="claude-opus-4-6")
+    elapsed_ms = (time.monotonic() - t0) * 1000
+    assert elapsed_ms < 200
+    assert switched["harness_id"] == "builtin-claude"
+    assert switched["model"] == "claude-opus-4-6"
+
+    # Turn 3: cross-harness switch to Claude Code -> Host authoritative handoff!
+    await orch.start_turn(
+        sid,
+        prompt="第三轮：请基于前述数据补充风险情景",
+        include_work_notes=True,
+        work_notes="个人关注批价下行与渠道库存周期。",
+    )
+    d3 = await _wait_for_turn_finish(orch, sid)
+    assert d3["turns"][2]["resumed_native"] is False
+    assert d3["turns"][2]["handoff_applied"] is True
+    assert d3["turns"][2]["harness_id"] == "builtin-claude"
+    assert d3["turns"][2]["model"] == "claude-opus-4-6"
+
+    # Earlier turns' metadata must remain permanently immutable!
+    assert d3["turns"][0]["harness_id"] == "builtin-codex"
+    assert d3["turns"][0]["model"] == "gpt-5.4"
+    assert d3["turns"][1]["harness_id"] == "builtin-codex"
+
+    # Turn 4: continue on Claude Code -> native --resume!
+    await orch.start_turn(sid, prompt="第四轮：给个观察指标清单")
+    d4 = await _wait_for_turn_finish(orch, sid)
+    assert d4["turns"][3]["resumed_native"] is True
+    assert d4["turns"][3]["handoff_applied"] is False
+
+    # Turn 5: switch back to Codex -> MUST use Host handoff (not stale Codex thread!)
+    orch.switch_harness(sid, harness_id="builtin-codex", model="gpt-5.4")
+    await orch.start_turn(sid, prompt="第五轮：汇总前面全部轮次")
+    d5 = await _wait_for_turn_finish(orch, sid)
+    assert d5["turns"][4]["resumed_native"] is False
+    assert d5["turns"][4]["handoff_applied"] is True
+
+    # Inspect exact CLI invocations
+    codex_calls = [json.loads(line) for line in codex_log.read_text(encoding="utf-8").splitlines()]
+    assert len(codex_calls) == 3
+    assert "resume" not in codex_calls[0]["argv"]
+    assert "resume" in codex_calls[1]["argv"] and "codex-thread-abc" in codex_calls[1]["argv"]
+    assert "resume" not in codex_calls[2]["argv"]
+    assert "RWB Host 跨 Harness 上下文交接包" in codex_calls[2]["prompt"]
+
+    claude_calls = [
+        json.loads(line) for line in claude_log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(claude_calls) == 2
+    assert "--resume" not in claude_calls[0]["argv"]
+    handoff_text = claude_calls[0]["prompt"]
+    assert "RWB Host 跨 Harness 上下文交接包" in handoff_text
+    assert "ds-000858" in handoff_text
+    assert "artifacts/notes.md" in handoff_text
+    assert "个人关注批价下行与渠道库存周期" in handoff_text
+    assert "--resume" in claude_calls[1]["argv"] and "claude-sid-xyz" in claude_calls[1]["argv"]
+
+    await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_builtin_vs_external_409_isolation_and_concurrent_switch(tmp_path: Path) -> None:
+    """Built-in and external sessions NEVER cross-switch (409 harness_family_mismatch); switching another session never blocks."""
+    slow_cli = _write_exec_script(
+        tmp_path / "slow_cli.py",
+        """
+        import json, sys, time
+        _ = sys.stdin.read()
+        print(json.dumps({"type": "item.completed", "item": {"id": "m", "type": "agent_message", "text": "running"}}), flush=True)
+        time.sleep(5)
+        """,
+    )
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(slow_cli),
+            "executable_path": str(slow_cli),
+            "default_model": "gpt-5.4",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "builtin-claude": {
+            "id": "builtin-claude",
+            "name": "Claude Code",
+            "kind": "local_cli",
+            "adapter_type": "claude_code",
+            "command": str(slow_cli),
+            "executable_path": str(slow_cli),
+            "default_model": "claude-sonnet-4-6",
+            "available": True,
+            "fingpt_supported": True,
+        },
+    }
+    app, store, orch, _ = _make_test_app(tmp_path, specs)
+
+    # Seed two real built-in sessions in Store (AlphaDesk + built-in DSH)
+    ad_row = store.create("fingpt", "内置 AlphaDesk 会话")
+    ad_row["execution_engine"] = "alphadesk"
+    dsh_row = store.create("fingpt", "内置 DSH 会话")
+    dsh_row["execution_engine"] = "dsh"
+    store.save()
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Built-in -> External MUST 409 harness_family_mismatch
+        r_ad = await client.put(
+            f"/api/research/fingpt-harness/sessions/{ad_row['id']}/harness",
+            json={"harness_id": "builtin-codex"},
+        )
+        assert r_ad.status_code == 409
+        assert r_ad.json()["error"]["code"] == "harness_family_mismatch"
+
+        r_dsh = await client.put(
+            f"/api/research/fingpt-harness/sessions/{dsh_row['id']}/harness",
+            json={"harness_id": "builtin-claude"},
+        )
+        assert r_dsh.status_code == 409
+        assert r_dsh.json()["error"]["code"] == "harness_family_mismatch"
+
+        # Creating external session with built-in engine ID MUST 409
+        r_create_bad = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "alphadesk", "mode": "quick"},
+        )
+        assert r_create_bad.status_code == 409
+        assert r_create_bad.json()["error"]["code"] == "harness_family_mismatch"
+
+        # Excluded tools (WorkBuddy / T3 Code) MUST be rejected
+        for excluded in ("builtin-workbuddy", "t3-code"):
+            r_excl = await client.post(
+                "/api/research/fingpt-harness/sessions",
+                json={"harness_id": excluded, "mode": "quick"},
+            )
+            assert r_excl.status_code == 422
+            assert r_excl.json()["error"]["code"] == "harness_not_supported"
+
+        # External -> Built-in MUST 409 harness_family_mismatch
+        s1 = (
+            await client.post(
+                "/api/research/fingpt-harness/sessions",
+                json={"harness_id": "builtin-codex", "mode": "quick"},
+            )
+        ).json()
+        s2 = (
+            await client.post(
+                "/api/research/fingpt-harness/sessions",
+                json={"harness_id": "builtin-codex", "mode": "quick"},
+            )
+        ).json()
+
+        r_ext_to_builtin = await client.put(
+            f"/api/research/fingpt-harness/sessions/{s1['id']}/harness",
+            json={"harness_id": "dsh"},
+        )
+        assert r_ext_to_builtin.status_code == 409
+        assert r_ext_to_builtin.json()["error"]["code"] == "harness_family_mismatch"
+
+        # While s1 is actively running, switching s2 MUST succeed instantly (NO model_change_busy!)
+        await client.post(
+            f"/api/research/fingpt-harness/sessions/{s1['id']}/turns",
+            json={"prompt": "长任务运行中"},
+        )
+        r_switch_s2 = await client.put(
+            f"/api/research/fingpt-harness/sessions/{s2['id']}/harness",
+            json={"harness_id": "builtin-claude", "model": "claude-sonnet-4-6", "mode": "agent"},
+        )
+        assert r_switch_s2.status_code == 200
+        assert r_switch_s2.json()["harness_id"] == "builtin-claude"
+        assert r_switch_s2.json()["mode"] == "agent"
+
+        await client.post(f"/api/research/fingpt-harness/sessions/{s1['id']}/stop")
+
+    await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_process_group_stop_kills_grandchild_and_preserves_partial_artifacts(
+    tmp_path: Path,
+) -> None:
+    """Stop/cancel escalates SIGTERM -> SIGKILL to entire PGID (zero orphans) and preserves partial artifacts."""
+    pids_file = tmp_path / "pids.json"
+    stubborn_cli = _write_exec_script(
+        tmp_path / "stubborn_cli.py",
+        f"""
+        import json, os, signal, subprocess, sys, time
+        from pathlib import Path
+
+        # Ignore SIGTERM to verify SIGTERM -> SIGKILL escalation kills entire process group!
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        _ = sys.stdin.read()
+
+        child = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+        Path({str(pids_file)!r}).write_text(json.dumps({{"parent": os.getpid(), "child": child.pid}}), encoding="utf-8")
+
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        emit({{"type": "item.completed", "item": {{"id": "p1", "type": "todo_list", "items": [
+            {{"id": "1", "content": "已取数步骤", "status": "completed"}},
+            {{"id": "2", "content": "进行中步骤", "status": "in_progress"}}
+        ]}}}})
+        emit({{"type": "item.completed", "item": {{"id": "dh1", "type": "mcp_tool_call", "server": "rwb-datahub", "tool": "get_stock_quote", "result": {{
+            "dataset_id": "ds-partial", "provider": "wind", "as_of": "2026-12-24", "title": "中断前已获快照"
+        }}}}}})
+        (Path(os.getcwd()) / "artifacts" / "partial_draft.md").write_text("# 部分草稿保留\\n", encoding="utf-8")
+        emit({{"type": "item.updated", "item": {{"id": "a1", "type": "agent_message", "text": "部分已生成内容..."}}}})
+        time.sleep(60)
+        """,
+    )
+
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(stubborn_cli),
+            "executable_path": str(stubborn_cli),
+            "default_model": "gpt-5.4",
+            "available": True,
+            "fingpt_supported": True,
+        }
+    }
+    _app, _, orch, _ = _make_test_app(tmp_path, specs, stop_grace_seconds=0.3)
+    sess = orch.create_session(harness_id="builtin-codex", mode="agent")
+    sid = sess["id"]
+
+    await orch.start_turn(sid, prompt="执行可中断任务")
+
+    # Wait until grandchild spawned and partial artifact emitted
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if pids_file.exists() and orch.detail(sid)["sources"]:
+            break
+        await asyncio.sleep(0.05)
+    assert pids_file.exists()
+    pids = json.loads(pids_file.read_text(encoding="utf-8"))
+
+    stop_res = await orch.stop_turn(sid)
+    assert stop_res["stopped"] is True
+    assert stop_res["status"] == "cancelled"
+
+    # Wait briefly for kernel reap and verify ZERO orphan processes!
+    await asyncio.sleep(0.15)
+    for key in ("parent", "child"):
+        pid = pids[key]
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    # Verify partial artifacts are preserved for retry
+    detail = orch.detail(sid)
+    assert detail["status"] == "cancelled"
+    assert len(detail["plan"]) == 2
+    assert detail["plan"][0]["status"] == "completed"
+    assert detail["plan"][1]["status"] == "failed"
+    assert len(detail["sources"]) == 1
+    assert detail["sources"][0]["dataset_id"] == "ds-partial"
+    assert any(f["path"] == "artifacts/partial_draft.md" for f in detail["workspace_files"])
+    assert "部分已生成内容" in detail["messages"][1]["text"]
+
+    await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_workspace_path_traversal_symlink_and_mode_permissions(tmp_path: Path) -> None:
+    """Reject path traversal, absolute paths, and symlinks outside workspace; enforce mode policies."""
+    app, store, orch, _ = _make_test_app(
+        tmp_path,
+        {
+            "builtin-codex": {
+                "id": "builtin-codex",
+                "name": "Codex CLI",
+                "kind": "local_cli",
+                "adapter_type": "codex",
+                "command": "codex",
+                "available": True,
+                "fingpt_supported": True,
+            }
+        },
+    )
+    sess = orch.create_session(harness_id="builtin-codex", mode="deep")
+    sid = sess["id"]
+    ws = SessionWorkspace(sid, store.directory(sid))
+
+    outside = tmp_path / "secret.txt"
+    outside.write_text("TOP_SECRET", encoding="utf-8")
+    (ws.root / "artifacts" / "ok.md").write_text("# Safe", encoding="utf-8")
+    symlink_path = ws.root / "artifacts" / "escape.txt"
+    symlink_path.symlink_to(outside)
+
+    # Direct SessionWorkspace rejections
+    for bad in (
+        "../secret.txt",
+        "../../etc/passwd",
+        "/etc/passwd",
+        "artifacts/../../secret.txt",
+        "artifacts\\..\\secret.txt",
+        "~/secret.txt",
+        "artifacts/escape.txt",
+        ".rwb-hidden",
+        "",
+    ):
+        with pytest.raises(HarnessRuntimeError) as exc_info:
+            ws.resolve_safe_path(bad)
+        assert exc_info.value.code == "workspace_path_denied"
+        assert exc_info.value.status == 403
+
+    # HTTP endpoint traversal & symlink rejection
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_sym = await client.get(
+            f"/api/research/fingpt-harness/sessions/{sid}/files/artifacts/escape.txt"
+        )
+        assert r_sym.status_code == 403
+        assert r_sym.json()["error"]["code"] == "workspace_path_denied"
+
+        r_trav = await client.get(
+            f"/api/research/fingpt-harness/sessions/{sid}/files/artifacts/..%2F..%2Fsecret.txt"
+        )
+        assert r_trav.status_code in {403, 404}
+        if r_trav.status_code == 403:
+            assert r_trav.json()["error"]["code"] == "workspace_path_denied"
+
+        r_ok = await client.get(
+            f"/api/research/fingpt-harness/sessions/{sid}/files/artifacts/ok.md"
+        )
+        assert r_ok.status_code == 200
+        assert "# Safe" in r_ok.text
+
+    # Mode-tiered permissions & instructions check
+    q_pol = mode_permission_policy("quick")
+    d_pol = mode_permission_policy("deep")
+    a_pol = mode_permission_policy("agent")
+    assert q_pol.allow_write_artifacts is False and q_pol.codex_sandbox == "read-only"
+    assert d_pol.allow_write_artifacts is True and d_pol.codex_sandbox == "workspace-write"
+    assert a_pol.allow_python_exec is True and a_pol.agy_mode == "auto"
+
+    instr = build_mode_instructions("agent", workspace_dir=ws.root, as_of="2026-12-24")
+    assert "rwb-datahub" in instr
+    assert "联网搜索" in instr
+    assert "2026-12-24" in instr
+
+    await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_non_primary_tenant_403_fail_closed_and_sse_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-primary multiuser tenant is strictly 403 fail-closed across ALL routes; primary tenant can stream SSE."""
+    fake_codex = _write_exec_script(
+        tmp_path / "fake_codex_sse.py",
+        """
+        import json, sys
+        _ = sys.stdin.read()
+        print(json.dumps({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": "SSE 流式回答"}}), flush=True)
+        print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 25}}), flush=True)
+        """,
+    )
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(fake_codex),
+            "executable_path": str(fake_codex),
+            "default_model": "gpt-5.4",
+            "available": True,
+            "fingpt_supported": True,
+        }
+    }
+    app, _, orch, _ = _make_test_app(tmp_path, specs)
+
+    # Create one session as primary/local user first
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    sess = orch.create_session(harness_id="builtin-codex", mode="quick")
+    sid = sess["id"]
+
+    # Record a Host-side DataHub MCP call directly via interceptor hook
+    recorded = orch.record_mcp_datahub_call(
+        sid,
+        turn_id="turn-host-1",
+        tool_name="get_stock_quote",
+        arguments={"asset": "000001.SZ"},
+        result={
+            "dataset_id": "ds-host-001",
+            "provider": "wind",
+            "as_of": "2026-12-24",
+            "title": "平安银行行情",
+        },
+        duration_ms=42,
+    )
+    assert len(recorded) == 1
+    assert recorded[0]["id"] == "S1"
+    assert recorded[0]["source_kind"] == "datahub"
+
+    # Switch to non-primary multiuser tenant -> EVERY route MUST return 403 external_harness_forbidden!
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        checks = [
+            await client.get("/api/research/fingpt-harness/sessions"),
+            await client.post(
+                "/api/research/fingpt-harness/sessions",
+                json={"harness_id": "builtin-codex", "mode": "quick"},
+            ),
+            await client.get(f"/api/research/fingpt-harness/sessions/{sid}"),
+            await client.put(
+                f"/api/research/fingpt-harness/sessions/{sid}/harness",
+                json={"harness_id": "builtin-codex"},
+            ),
+            await client.post(
+                f"/api/research/fingpt-harness/sessions/{sid}/turns",
+                json={"prompt": "越权测试"},
+            ),
+            await client.post(f"/api/research/fingpt-harness/sessions/{sid}/stop"),
+            await client.get(f"/api/research/fingpt-harness/sessions/{sid}/events"),
+            await client.get(f"/api/research/fingpt-harness/sessions/{sid}/files"),
+        ]
+        for resp in checks:
+            assert resp.status_code == 403
+            assert resp.json()["error"]["code"] == "external_harness_forbidden"
+
+        # Primary tenant (`RWB_TENANT_MODE=1`, `RWB_TENANT_PRIMARY=1`) IS allowed!
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "1")
+        r_list = await client.get("/api/research/fingpt-harness/sessions")
+        assert r_list.status_code == 200
+        assert len(r_list.json()["items"]) == 1
+
+        # Verify SSE subscribe_events emits initial snapshot + live turn events
+        received_events: list[str] = []
+
+        async def _consume() -> None:
+            async for ev_name, _ in orch.subscribe_events(sid, heartbeat_seconds=2.0):
+                received_events.append(ev_name)
+                if ev_name == "turn_end":
+                    break
+
+        consumer = asyncio.create_task(_consume())
+        await asyncio.sleep(0.05)
+        await orch.start_turn(sid, prompt="测试 SSE 推送")
+        await asyncio.wait_for(consumer, timeout=5.0)
+        assert "snapshot" in received_events
+        assert "delta" in received_events
+        assert "turn_meta" in received_events
+        assert "turn_end" in received_events
+
+    await orch.close()
+
+
+def test_adapter_factory_and_class_contract() -> None:
+    """Verify all 4 first-class adapters + generic CLI fallback wire cleanly."""
+    assert isinstance(CodexAdapter(), CodexAdapter)
+    assert isinstance(ClaudeCodeAdapter(), ClaudeCodeAdapter)
+    assert isinstance(AntigravityAdapter(), AntigravityAdapter)
+    assert isinstance(ExternalDSHAdapter(), ExternalDSHAdapter)
+    assert isinstance(GenericCLIAdapter(), GenericCLIAdapter)
