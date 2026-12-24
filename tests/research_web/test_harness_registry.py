@@ -1201,3 +1201,131 @@ def test_reasoning_level_variant_folding_resolution_and_preference(
     assert spec_from_pref.model == "claude-opus-5-5-medium"
     assert spec_from_pref.base_model == "claude-opus-5-5"
     assert spec_from_pref.reasoning_effort == "medium"
+
+
+def test_acp_transport_auto_resolution_override_custom_and_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = tmp_path / "acp-bin"
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    agy_bin = _make_executable(fake_bin / "agy", "1.6.3")
+    opencode_bin = _make_executable(fake_bin / "opencode", "opencode 1.0.0")
+    hermes_cli = _make_executable(fake_bin / "hermes-agent", "hermes 1.0.0")
+    hermes_acp = _make_executable(fake_bin / "hermes-acp", "hermes-acp 1.0.0")
+    _make_executable(fake_bin / "codex", "codex-cli 0.180.0")
+    _make_executable(fake_bin / "claude", "2.1.357")
+    _make_executable(fake_bin / "dsh", "0.3.0-rc.4")
+    _make_executable(fake_bin / "openclaw", "openclaw 1.0.0")
+
+    client, svc = _make_harness_app(tmp_path)
+    res = client.get("/api/research/harnesses?fingpt_only=true")
+    assert res.status_code == 200, res.text
+    by_id = {it["id"]: it for it in res.json()["items"]}
+
+    # 1) Native ACP builtins resolve automatically to effective_transport="acp"
+    assert by_id["builtin-agy"]["supports_acp"] is True
+    assert by_id["builtin-agy"]["acp_command"] == "agy"
+    assert by_id["builtin-agy"]["acp_args"] == ["acp"]
+    assert by_id["builtin-agy"]["preferred_transport"] == "auto"
+    assert by_id["builtin-agy"]["effective_transport"] == "acp"
+    assert by_id["builtin-agy"]["resolved_acp_command"] == str(agy_bin)
+    assert by_id["builtin-agy"]["available"] is True
+
+    assert by_id["builtin-opencode"]["supports_acp"] is True
+    assert by_id["builtin-opencode"]["acp_command"] == "opencode"
+    assert by_id["builtin-opencode"]["acp_args"] == ["acp"]
+    assert by_id["builtin-opencode"]["effective_transport"] == "acp"
+    assert by_id["builtin-opencode"]["resolved_acp_command"] == str(opencode_bin)
+
+    assert by_id["builtin-hermes"]["supports_acp"] is True
+    assert by_id["builtin-hermes"]["acp_command"] == "hermes-acp"
+    assert by_id["builtin-hermes"]["acp_args"] == []
+    assert by_id["builtin-hermes"]["effective_transport"] == "acp"
+    assert by_id["builtin-hermes"]["resolved_acp_command"] == str(hermes_acp)
+
+    # Non-ACP builtins stay on "cli"
+    for hid in ("builtin-codex", "builtin-claude", "builtin-external-dsh", "builtin-openclaw"):
+        assert by_id[hid]["supports_acp"] is False
+        assert by_id[hid]["effective_transport"] == "cli"
+        assert by_id[hid]["resolved_acp_command"] == ""
+
+    # ResolvedHarnessSpec carries exact ACP fields
+    agy_spec = svc.resolve_for_fingpt("builtin-agy")
+    assert agy_spec.effective_transport == "acp"
+    assert agy_spec.transport == "acp"
+    assert agy_spec.preferred_transport == "auto"
+    assert agy_spec.supports_acp is True
+    assert agy_spec.acp_command == "agy"
+    assert agy_spec.resolved_acp_command == str(agy_bin)
+    assert agy_spec.acp_args == ["acp"]
+
+    # 2) Explicit preferred_transport="cli" overrides auto ACP back to CLI
+    upd_cli = client.put(
+        "/api/research/harnesses/builtin-agy",
+        json={"preferred_transport": "cli"},
+    )
+    assert upd_cli.status_code == 200
+    assert upd_cli.json()["item"]["effective_transport"] == "cli"
+    assert svc.resolve_for_fingpt("builtin-agy").effective_transport == "cli"
+
+    # 3) When hermes-acp binary is absent under auto, hermes cleanly falls back to hermes-agent CLI
+    hermes_acp.unlink()
+    hermes_after = client.get("/api/research/harnesses/builtin-hermes").json()
+    assert hermes_after["supports_acp"] is True
+    assert hermes_after["resolved_acp_command"] == ""
+    assert hermes_after["effective_transport"] == "cli"
+    assert hermes_after["available"] is True
+    assert hermes_after["executable_path"] == str(hermes_cli)
+
+    # 4) User configures an ACP bridge (e.g. codex-acp) on builtin-codex
+    codex_acp = _make_executable(fake_bin / "codex-acp", "codex-acp 0.2.0")
+    upd_codex = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={
+            "acp_command": "codex-acp",
+            "acp_args": ["--stdio"],
+            "preferred_transport": "auto",
+        },
+    )
+    assert upd_codex.status_code == 200
+    codex_item = upd_codex.json()["item"]
+    assert codex_item["supports_acp"] is True
+    assert codex_item["effective_transport"] == "acp"
+    assert codex_item["resolved_acp_command"] == str(codex_acp)
+    assert codex_item["acp_args"] == ["--stdio"]
+
+    # Probe surfaces ACP metadata fast without hanging
+    probe_codex = client.post("/api/research/harnesses/builtin-codex/probe")
+    assert probe_codex.status_code == 200
+    probe_data = probe_codex.json()
+    assert probe_data["available"] is True
+    assert probe_data["effective_transport"] == "acp"
+    assert probe_data["acp_command"] == "codex-acp"
+    assert probe_data["resolved_acp_command"] == str(codex_acp)
+
+    # 5) Custom ACP-only provider (transport="acp", acp_command without separate CLI command)
+    bridge_bin = _make_executable(fake_bin / "my-acp-bridge", "my-acp-bridge 0.5.0")
+    create_acp = client.post(
+        "/api/research/harnesses",
+        json={
+            "name": "Custom ACP Bridge",
+            "kind": "local_cli",
+            "transport": "acp",
+            "acp_command": str(bridge_bin),
+            "acp_args": ["--mode", "stdio"],
+        },
+    )
+    assert create_acp.status_code == 201, create_acp.text
+    custom_item = create_acp.json()["item"]
+    assert custom_item["supports_acp"] is True
+    assert custom_item["preferred_transport"] == "acp"
+    assert custom_item["effective_transport"] == "acp"
+    assert custom_item["resolved_acp_command"] == str(bridge_bin)
+    assert custom_item["available"] is True
+
+    custom_spec = svc.resolve_for_fingpt(custom_item["id"])
+    assert custom_spec.effective_transport == "acp"
+    assert custom_spec.resolved_acp_command == str(bridge_bin)
+    assert custom_spec.acp_args == ["--mode", "stdio"]

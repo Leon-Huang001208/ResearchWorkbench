@@ -17,7 +17,9 @@ HarnessKind = Literal[
     "openai_compatible",
     "mcp",
 ]
-HarnessTransport = Literal["", "cli", "http", "ws"]
+HarnessTransport = Literal["", "cli", "acp", "http", "ws"]
+PreferredTransport = Literal["auto", "acp", "cli", "http", "ws"]
+EffectiveTransport = Literal["acp", "cli", "http", "ws"]
 HarnessTier = Literal["first_class", "extensible", "custom", "reports_only"]
 HarnessScope = Literal["fingpt", "reports", "all"]
 HarnessMode = Literal["quick", "deep", "agent"]
@@ -119,6 +121,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": True,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": False,
+        "acp_command": "",
+        "acp_args": [],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-claude",
@@ -147,6 +153,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": True,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": False,
+        "acp_command": "",
+        "acp_args": [],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-agy",
@@ -175,6 +185,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": True,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": True,
+        "acp_command": "agy",
+        "acp_args": ["acp"],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-external-dsh",
@@ -206,6 +220,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": True,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": False,
+        "acp_command": "",
+        "acp_args": [],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-opencode",
@@ -234,6 +252,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": False,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": True,
+        "acp_command": "opencode",
+        "acp_args": ["acp"],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-openclaw",
@@ -262,6 +284,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": False,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": False,
+        "acp_command": "",
+        "acp_args": [],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-hermes",
@@ -290,6 +316,10 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "supports_session_resume": False,
         "supports_mcp": True,
         "supports_web_search": True,
+        "supports_acp": True,
+        "acp_command": "hermes-acp",
+        "acp_args": [],
+        "preferred_transport": "auto",
     },
     {
         "id": "builtin-workbuddy",
@@ -379,6 +409,10 @@ class SaveHarnessRequest(BaseModel):
     input_mode: Literal["arg", "stdin"] = "arg"
     endpoint_url: str = Field(default="", max_length=500)
     transport: HarnessTransport = ""
+    preferred_transport: PreferredTransport = "auto"
+    supports_acp: bool | None = None
+    acp_command: str = Field(default="", max_length=260)
+    acp_args: list[str] = Field(default_factory=list, max_length=40)
     app_path: str = Field(default="", max_length=400)
     url_scheme: str = Field(default="", max_length=120)
     mcp_config_path: str = Field(default="", max_length=400)
@@ -419,6 +453,10 @@ class UpdateHarnessRequest(BaseModel):
     input_mode: Literal["arg", "stdin"] | None = None
     endpoint_url: str | None = Field(default=None, max_length=500)
     transport: HarnessTransport | None = None
+    preferred_transport: PreferredTransport | None = None
+    supports_acp: bool | None = None
+    acp_command: str | None = Field(default=None, max_length=260)
+    acp_args: list[str] | None = Field(default=None, max_length=40)
     app_path: str | None = Field(default=None, max_length=400)
     url_scheme: str | None = Field(default=None, max_length=120)
     mcp_config_path: str | None = Field(default=None, max_length=400)
@@ -504,7 +542,13 @@ class ResolvedHarnessSpec(BaseModel):
     args: list[str] = Field(default_factory=list)
     input_mode: Literal["arg", "stdin"] = "stdin"
     endpoint_url: str = ""
-    transport: Literal["cli", "http", "ws"] = "cli"
+    transport: EffectiveTransport = "cli"
+    preferred_transport: PreferredTransport = "auto"
+    effective_transport: EffectiveTransport = "cli"
+    supports_acp: bool = False
+    acp_command: str = ""
+    resolved_acp_command: str = ""
+    acp_args: list[str] = Field(default_factory=list)
     model: str = ""
     base_model: str = ""
     reasoning_effort: str = ""

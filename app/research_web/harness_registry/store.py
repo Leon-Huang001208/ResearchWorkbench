@@ -63,6 +63,10 @@ _OVERRIDE_KEYS: tuple[str, ...] = (
     "input_mode",
     "endpoint_url",
     "transport",
+    "preferred_transport",
+    "supports_acp",
+    "acp_command",
+    "acp_args",
     "app_path",
     "url_scheme",
     "mcp_config_path",
@@ -171,7 +175,7 @@ class HarnessRegistryStore:
         return copy.deepcopy(entry) if isinstance(entry, dict) else None
 
     def save_discovered_cache(self, harness_id: str, result: dict[str, Any]) -> None:
-        with _STORE_LOCK:
+        with _STORE_LOCK, suppress(OSError):
             raw = _read_json(self.discovered_cache_path, {})
             if not isinstance(raw, dict):
                 raw = {}
@@ -192,7 +196,7 @@ class HarnessRegistryStore:
         short = extract_short_version(version)
         if not short:
             return
-        with _STORE_LOCK:
+        with _STORE_LOCK, suppress(OSError):
             raw = _read_json(self.discovered_cache_path, {})
             if not isinstance(raw, dict):
                 raw = {}
@@ -499,15 +503,66 @@ def _public_profile(
     has_secret = bool(resolve_secret_token(item, secrets))
     item["has_secret"] = has_secret
 
+    raw_transport = str(item.get("transport") or "").strip().lower()
+    acp_command = str(item.get("acp_command") or "").strip()
+    acp_args = [str(a) for a in (item.get("acp_args") or []) if str(a) != ""]
+    if raw_transport == "acp" and not acp_command and str(item.get("command") or "").strip():
+        acp_command = str(item.get("command") or "").strip()
+        if not acp_args and item.get("args"):
+            acp_args = [str(a) for a in (item.get("args") or []) if str(a) != ""]
+
+    supports_acp = bool(item.get("supports_acp")) or bool(acp_command) or raw_transport == "acp"
+    resolved_acp = resolve_executable(acp_command) if acp_command else None
+    raw_preferred = str(item.get("preferred_transport") or "auto").strip().lower()
+    if raw_preferred not in {"auto", "acp", "cli", "http", "ws"}:
+        raw_preferred = "auto"
+    if raw_preferred == "auto" and raw_transport == "acp":
+        raw_preferred = "acp"
+
+    item["supports_acp"] = supports_acp
+    item["acp_command"] = acp_command
+    item["acp_args"] = acp_args
+    item["resolved_acp_command"] = resolved_acp or ""
+    item["preferred_transport"] = raw_preferred
+    item["effective_transport"] = ""
+
     if kind == "local_cli":
         resolved = resolve_executable(str(item.get("command") or ""))
-        item["executable_path"] = resolved or ""
-        item["resolved_command"] = resolved or ""
-        item["transport"] = "cli"
+        if raw_preferred == "acp":
+            eff_transport = "acp"
+        elif raw_preferred == "cli":
+            eff_transport = "cli"
+        elif supports_acp and resolved_acp:
+            eff_transport = "acp"
+        elif resolved:
+            eff_transport = "cli"
+        elif supports_acp and not str(item.get("command") or "").strip():
+            eff_transport = "acp"
+        else:
+            eff_transport = "cli"
+        item["effective_transport"] = eff_transport
+        item["transport"] = eff_transport
+        item["executable_path"] = resolved or (resolved_acp or "")
+        item["resolved_command"] = (
+            (resolved_acp or "") if eff_transport == "acp" else (resolved or "")
+        )
         if not enabled:
             item["available"] = False
             item["status"] = "disabled"
             item["status_label"] = "已停用"
+        elif eff_transport == "acp":
+            if resolved_acp:
+                item["available"] = True
+                item["status"] = "ready"
+                item["status_label"] = f"已就绪 (ACP) · {resolved_acp}"
+            elif not acp_command:
+                item["available"] = False
+                item["status"] = "unconfigured"
+                item["status_label"] = "待配置 · 请填写 ACP 命令"
+            else:
+                item["available"] = False
+                item["status"] = "not_installed"
+                item["status_label"] = f"未检测到 ACP 命令：{acp_command}"
         elif resolved:
             item["available"] = True
             item["status"] = "ready"
@@ -523,22 +578,46 @@ def _public_profile(
         ).strip()
         item["endpoint_url"] = endpoint
         command = str(item.get("command") or "").strip()
-        transport = infer_external_dsh_transport(item)
-        item["transport"] = transport
+        inferred = infer_external_dsh_transport(item)
+        if raw_preferred == "acp":
+            eff_transport = "acp"
+        elif raw_preferred in {"cli", "http", "ws"}:
+            eff_transport = raw_preferred
+        elif supports_acp and resolved_acp:
+            eff_transport = "acp"
+        else:
+            eff_transport = inferred or ("cli" if command else "")
+        item["effective_transport"] = eff_transport
+        item["transport"] = eff_transport
         if not enabled:
             item["executable_path"] = ""
             item["resolved_command"] = ""
             item["available"] = False
             item["status"] = "disabled"
             item["status_label"] = "已停用"
-        elif transport in {"http", "ws"} and endpoint:
+        elif eff_transport == "acp":
+            item["executable_path"] = resolved_acp or ""
+            item["resolved_command"] = resolved_acp or ""
+            if resolved_acp:
+                item["available"] = True
+                item["status"] = "ready"
+                item["status_label"] = f"DeepSeek Harness (ACP) · {resolved_acp}"
+            elif not acp_command:
+                item["available"] = False
+                item["status"] = "unconfigured"
+                item["status_label"] = "待配置 · 请填写 ACP 命令"
+            else:
+                item["available"] = False
+                item["status"] = "not_installed"
+                item["status_label"] = f"未检测到 ACP 命令：{acp_command}"
+        elif eff_transport in {"http", "ws"} and endpoint:
             netloc = urlsplit(endpoint).netloc or endpoint
             item["executable_path"] = ""
             item["resolved_command"] = endpoint
             item["available"] = True
             item["status"] = "ready"
-            item["status_label"] = f"DeepSeek Harness ({transport.upper()}) · {netloc}"
-        elif transport == "cli" and command:
+            item["status_label"] = f"DeepSeek Harness ({eff_transport.upper()}) · {netloc}"
+        elif eff_transport == "cli" and command:
             resolved = resolve_executable(command)
             item["executable_path"] = resolved or ""
             item["resolved_command"] = resolved or ""
@@ -976,27 +1055,43 @@ class HarnessRegistryService:
         endpoint_url: str,
         model: str,
         is_builtin: bool,
+        acp_command: str = "",
+        transport: str = "",
+        preferred_transport: str = "auto",
     ) -> tuple[str, str]:
         """Validate kind-specific fields and return (normalized_endpoint_url, normalized_transport)."""
         normalized_endpoint = endpoint_url.strip()
         normalized_transport = ""
+        has_acp_cmd = bool(acp_command.strip())
         if kind == "local_cli":
-            if not command.strip():
+            if not command.strip() and not has_acp_cmd:
                 raise HarnessRegistryError(
-                    "本地 CLI Harness 必须填写可执行命令", "agent_command_required", 422
+                    "本地 CLI Harness 必须填写可执行命令或 ACP 命令",
+                    "agent_command_required",
+                    422,
                 )
-            normalized_transport = "cli"
+            normalized_transport = (
+                "acp"
+                if (
+                    transport == "acp"
+                    or preferred_transport == "acp"
+                    or (has_acp_cmd and not command.strip())
+                )
+                else "cli"
+            )
         elif kind == "external_dsh":
             candidate_endpoint = normalized_endpoint or base_url.strip() or url.strip()
             if candidate_endpoint:
                 normalized_endpoint, normalized_transport = validate_external_dsh_endpoint(
                     candidate_endpoint
                 )
+            elif transport == "acp" or preferred_transport == "acp" or has_acp_cmd:
+                normalized_transport = "acp"
             elif command.strip():
                 normalized_transport = "cli"
             elif not is_builtin:
                 raise HarnessRegistryError(
-                    "外部 DSH 必须填写 CLI 命令或合法的 HTTP/WS 端点地址",
+                    "外部 DSH 必须填写 CLI 命令、ACP 命令或合法的 HTTP/WS 端点地址",
                     "external_dsh_target_required",
                     422,
                 )
@@ -1045,8 +1140,27 @@ class HarnessRegistryService:
             endpoint_url=parsed.endpoint_url,
             model=effective_model,
             is_builtin=is_builtin,
+            acp_command=parsed.acp_command,
+            transport=parsed.transport,
+            preferred_transport=parsed.preferred_transport,
         )
         transport = parsed.transport or inferred_transport
+        acp_command = parsed.acp_command.strip()
+        acp_args = [str(a) for a in parsed.acp_args if str(a) != ""]
+        if transport == "acp" and not acp_command and parsed.command.strip():
+            acp_command = parsed.command.strip()
+            if not acp_args and parsed.args:
+                acp_args = [str(a) for a in parsed.args if str(a) != ""]
+        supports_acp = (
+            bool(parsed.supports_acp)
+            if parsed.supports_acp is not None
+            else (bool(acp_command) or transport == "acp")
+        )
+        preferred_transport = (
+            "acp"
+            if (parsed.preferred_transport == "auto" and parsed.transport == "acp")
+            else parsed.preferred_transport
+        )
 
         models_input = parsed.models if parsed.models is not None else parsed.available_models
         custom_entries_input = (
@@ -1073,6 +1187,10 @@ class HarnessRegistryService:
                     "input_mode": parsed.input_mode,
                     "endpoint_url": normalized_endpoint,
                     "transport": transport,
+                    "preferred_transport": preferred_transport,
+                    "supports_acp": supports_acp,
+                    "acp_command": acp_command,
+                    "acp_args": acp_args,
                     "app_path": parsed.app_path,
                     "url_scheme": parsed.url_scheme,
                     "mcp_config_path": parsed.mcp_config_path,
@@ -1173,6 +1291,10 @@ class HarnessRegistryService:
                     "input_mode": parsed.input_mode,
                     "endpoint_url": normalized_endpoint,
                     "transport": transport,
+                    "preferred_transport": preferred_transport,
+                    "supports_acp": supports_acp,
+                    "acp_command": acp_command,
+                    "acp_args": acp_args,
                     "app_path": parsed.app_path,
                     "url_scheme": parsed.url_scheme,
                     "mcp_config_path": parsed.mcp_config_path,
@@ -1319,12 +1441,36 @@ class HarnessRegistryService:
                         synced_keys.update({"custom_model_entries", "custom_models"})
                 elif key == "model_labels_override" and val is not None:
                     merged[key] = _normalize_labels_override(val)
+                elif key == "acp_args" and val is not None:
+                    merged["acp_args"] = [str(a) for a in val if str(a) != ""]
+                elif key == "acp_command" and val is not None:
+                    cleaned_acp = str(val).strip()
+                    merged["acp_command"] = cleaned_acp
+                    if "supports_acp" not in updates:
+                        merged["supports_acp"] = (
+                            bool(cleaned_acp) or merged.get("transport") == "acp"
+                        )
+                        synced_keys.add("supports_acp")
                 elif key == "headers" and isinstance(val, dict):
                     merged[key] = {
                         str(k).strip(): str(v).strip() for k, v in val.items() if str(k).strip()
                     }
                 elif val is not None:
                     merged[key] = val
+
+            if updates.get("transport") == "acp":
+                if (
+                    not str(merged.get("acp_command") or "").strip()
+                    and str(merged.get("command") or "").strip()
+                ):
+                    merged["acp_command"] = str(merged["command"]).strip()
+                    synced_keys.add("acp_command")
+                if "supports_acp" not in updates:
+                    merged["supports_acp"] = True
+                    synced_keys.add("supports_acp")
+                if "preferred_transport" not in updates:
+                    merged["preferred_transport"] = "acp"
+                    synced_keys.add("preferred_transport")
 
             normalized_endpoint, inferred_transport = self._validate_profile_fields(
                 kind=kind,
@@ -1335,6 +1481,9 @@ class HarnessRegistryService:
                 endpoint_url=str(merged.get("endpoint_url") or ""),
                 model=str(merged.get("default_model") or merged.get("model") or ""),
                 is_builtin=is_builtin,
+                acp_command=str(merged.get("acp_command") or ""),
+                transport=str(merged.get("transport") or ""),
+                preferred_transport=str(merged.get("preferred_transport") or "auto"),
             )
             merged["endpoint_url"] = normalized_endpoint
             if "transport" not in updates or not updates.get("transport"):
@@ -1352,7 +1501,15 @@ class HarnessRegistryService:
             keys_to_persist = (
                 set(updates.keys())
                 | synced_keys
-                | {"endpoint_url", "transport", "fingpt_supported"}
+                | {"endpoint_url", "fingpt_supported"}
+                | (
+                    {"transport"}
+                    if (
+                        {"transport", "endpoint_url", "preferred_transport", "acp_command"}
+                        & set(updates.keys())
+                    )
+                    else set()
+                )
             )
             if is_builtin:
                 existing_override = dict((reg.get("overrides") or {}).get(harness_id) or {})
@@ -1553,11 +1710,17 @@ class HarnessRegistryService:
             profile, requested_model, requested_effort
         )
 
-        transport = profile.get("transport") or (
-            infer_external_dsh_transport(profile) if profile["kind"] == "external_dsh" else "cli"
-        )
-        if transport not in {"cli", "http", "ws"}:
-            transport = "cli"
+        effective_transport = str(profile.get("effective_transport") or "").strip().lower()
+        if effective_transport not in {"acp", "cli", "http", "ws"}:
+            inferred = (
+                infer_external_dsh_transport(profile)
+                if profile["kind"] == "external_dsh"
+                else "cli"
+            )
+            effective_transport = inferred if inferred in {"cli", "http", "ws"} else "cli"
+        preferred_transport = str(profile.get("preferred_transport") or "auto").strip().lower()
+        if preferred_transport not in {"auto", "acp", "cli", "http", "ws"}:
+            preferred_transport = "auto"
 
         token = resolve_secret_token(profile, secrets)
         return ResolvedHarnessSpec(
@@ -1572,7 +1735,13 @@ class HarnessRegistryService:
             args=list(profile.get("args") or []),
             input_mode=profile.get("input_mode") or "stdin",
             endpoint_url=str(profile.get("endpoint_url") or ""),
-            transport=transport,
+            transport=effective_transport,
+            preferred_transport=preferred_transport,
+            effective_transport=effective_transport,
+            supports_acp=bool(profile.get("supports_acp")),
+            acp_command=str(profile.get("acp_command") or ""),
+            resolved_acp_command=str(profile.get("resolved_acp_command") or ""),
+            acp_args=list(profile.get("acp_args") or []),
             model=resolved_model,
             base_model=resolved_base_model,
             reasoning_effort=resolved_effort,
