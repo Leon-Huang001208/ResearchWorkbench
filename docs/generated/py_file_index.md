@@ -10142,9 +10142,6 @@ Imports:
 - `hashlib`
 - `hmac`
 - `json`
-- `mcp_facade.harness`
-- `mcp_facade.pit_routes`
-- `mcp_facade.tools`
 - `os`
 - `pathlib`
 - `pydantic`
@@ -10173,6 +10170,10 @@ Classes:
   - methods: __init__, resolve_endpoint_url, resolve_scoped_token, prepare_turn_config
 
 Functions:
+- `_load_mcp_harness_facade`
+  - Lazy-load mcp_facade.harness so importing main.py on Windows never triggers mcp.server.stdio (fcntl).
+- `_load_pit_facade`
+- `_load_conditional_default_fields`
 - `set_observed_local_origin`
   - Record the active loopback origin (e.g. http://127.0.0.1:18088) observed by single-user main.py.
 - `get_observed_local_origin`
