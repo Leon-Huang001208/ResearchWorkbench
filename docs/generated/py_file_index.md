@@ -11955,17 +11955,26 @@ Imports:
 - `current`
 - `datetime`
 - `functools`
+- `models`
 - `os`
+- `pydantic`
 - `research_workbench_entrypoint.resident.admission`
 - `storage`
 - `store`
 - `time`
+- `typing`
 - `uuid`
 - `zoneinfo`
 
 Classes:
 - `KnowledgeService`
   - methods: __init__, status, sync_status, _credentials, _client, _authorized, _still_authorized, bind, login, current_query, current_read, security_candidates, attribution, reuse, current_freeze, configure_sync, intake, parse_text, scan_sync, bases, _scope, research_scope, create_scope, _ready, _verify_document, search, read, freeze
+- `TeamEvidenceSource`
+- `TeamEvidence`
+- `TeamEvidenceIndex`
+- `KnowledgeTeamItems`
+  - Read only server-published project references with the current actor's client.
+  - methods: __init__, _snapshot, _visible, list_team_items
 
 Functions:
 - `bounded`

@@ -117,6 +117,14 @@ Host 持有现有账号生命周期内的60秒同步巡检，只恢复明确启�
 
 来源时间批准只保存用户提供的证据，不自动获得历史 PIT 或正式报告资格；正式分支仍返回 `historical_eligible=false`，未知来源时点仍标为 `source_time_unknown`。资料冻结、质量复核与正式定稿继续走各自的原入口。本节描述源码合同，不代表真实原生宿主、模型、上游服务或业务报告验收已完成。
 
+撤回登记再登同一原件，旧登记解析返回 409。发布替换后，有权用户仍可阅读旧命中，旧版归因和复用返回 409。阅读、关系时间筛选、批准来源时间和冻结都不授予历史计算资格。当前研究和报告范围的冻结证据在完整性校验后统一返回 `historical_eligible=false`，旧清单、证据 ID 和原始归属保持不变。历史计算仍需独立满足行情及 PIT 准入条件。
+
+### 团队项目交接（33.1B）
+
+System 在事务前调用 `await KnowledgeTeamItems(service, index).list_team_items(actor_id=..., team_id=..., project_id=...)`。`service` 取当前主体的账号 Host。`index` 是受信任的服务端同步查询，接收同名三个参数。每次查询都按当前成员权限返回 `TeamEvidenceIndex` 对应的字典，包含主体、团队、项目、绑定的 `origin/user_id/workspace_id` 和明确发布的团队证据 `items`。每项使用稳定的团队、项目、对象、版本、作者和当前负责人标识，`visibility=team`、`kind=knowledge_evidence`，`sources` 只含库和文档标识及原件与分块的 SHA-256。索引不得来自请求正文，不得扫描个人空间或携带私人笔记。无索引、格式错误或查询故障返回不可用，授权撤回和身份不符须拒绝，只有已获权且确无事项才返回有效空索引。
+
+Knowledge 按当前绑定核对资料库、文档状态、原件与分块版本，整批读取后再次核对分块、原件下载权限与版本、文档状态、资料库、身份及索引。不可见证据省略，索引变化使本次清单失效。仅向 System 返回 `team_id/project_id/kind/object_id/version/author_id/owner_id`，不返回标题、正文、摘要、路径或凭据。原作者离开、负责人待分配或更换都不改写原证据。清单不授予读取、复用或历史计算权限。System 在逐项确认前重新取清单并校验版本与 revision，负责索引接线、项目清单和责任变更。
+
 ## 接口与权限
 
 状态和Doctor中的 `expected_release`／`expected_source_commit` 是本适配要求的目标版本，不是已连接服务的运行版本证明。绑定状态还提供 `credential_cleanup_pending`：为 true 表示旧凭据槽保留待处理，不能把新绑定成功解释为旧凭据已全部清理；不会返回凭据内容。

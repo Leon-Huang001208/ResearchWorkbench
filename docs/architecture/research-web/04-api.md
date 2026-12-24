@@ -207,6 +207,8 @@ Radar 解包在外层确实提供 `cache_stale` 时保留该字段，明确过�
 
 ## WeKnora 资料 API（2026-11-06）
 
+`KnowledgeTeamItems.list_team_items` 是供 System 调用的异步内部方法。调用方传入 `actor_id`、`team_id` 和 `project_id`，并在构造时注入同步索引查询。每项仅返回 `team_id`、`project_id`、`kind`、`object_id`、`version`、`author_id` 和可为空的 `owner_id`。缺少索引、格式错误或查询失败报 503，身份或项目不符报 403，复查时有效快照变化报 409。未增加 HTTP 路由。
+
 同一入口的 `parse` 接收 `source_id`、`path`、`version`、`sha256` 及可选 `offset`、`limit`，返回原文、章节、位置和下一页偏移。
 
 `POST /api/research/knowledge/sync/scan` 接受 `mode` 为 `inventory` 或 `register` 及 1–128 个 `paths`。按顺序返回判重、版本、失败码与批次统计。查询或撤销登记时须提供明确动作头、`source_id` 和 `batch_id`，分别指定 `mode` 为 `batch` 或 `undo`。空对象仍触发原主动同步。详见[资料合同](../../research-web-weknora.md#l0-批量盘点和引用登记)。
