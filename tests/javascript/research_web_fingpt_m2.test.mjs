@@ -708,11 +708,13 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     });
     await flush(100);
 
-    // 1. 4-Tab Right Panel renders with quality strip + source filter pills + excerpt button
+    // 1. 4-Tab Right Panel renders with symmetric 2-char labels (来源/活动/文件/笔记), quality strip + source filter pills + excerpt button
     const desk = container.querySelector('.fg-desk');
     assert.ok(desk, 'Right panel auto-opens when sources/files/notes exist');
     const tabBtns = Array.from(desk.querySelectorAll('[role="tab"]'), (b) => b.getAttribute('data-panel-tab'));
     assert.deepEqual(tabBtns, ['sources', 'activity', 'files', 'notes']);
+    const tabLabels = Array.from(desk.querySelectorAll('[role="tab"]'), (b) => b.querySelector('span')?.textContent);
+    assert.deepEqual(tabLabels, ['来源', '活动', '文件', '笔记']);
     assert.match(desk.querySelector('.fg-quality-strip').textContent, /缺少 2026Q4 经销商打款数据/);
 
     // Filter to DataHub only
@@ -830,9 +832,21 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
 
-    // 7. Enhanced Left History Sidebar: Folders (including pinned session count), Backend Search with snippet & match badges
+    // 7. Enhanced Left History Sidebar: Minimalist header (0 status pills, 0 mode select, compact archive icon toggle), Folders (including pinned count), Backend Search
     const historyAside = container.querySelector('.fg-m2-history');
     assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
+    assert.equal(historyAside.querySelector('.fg-status-pills'), null, 'Sidebar must have 0 status segmented filter buttons');
+    assert.equal(historyAside.querySelector('.fg-mode-filter'), null, 'Sidebar must have 0 mode dropdown select');
+    const archiveToggle = historyAside.querySelector('[data-archive-toggle="true"]');
+    assert.ok(archiveToggle, 'Compact archive icon toggle must exist');
+    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
+    archiveToggle.click();
+    await flush(240);
+    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'true');
+    assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.status === 'archived'));
+    archiveToggle.click();
+    await flush(100);
+    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
     const folderRow = historyAside.querySelector('[data-folder-id="fld-1"]');
     assert.ok(folderRow, 'Topic folder row renders');
     assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
