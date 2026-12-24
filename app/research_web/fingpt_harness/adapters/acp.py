@@ -717,18 +717,40 @@ class AcpAdapter(HarnessAdapter):
                     )
                     raise AcpHandshakeError(f"ACP initialize 失败：{err_msg}")
 
+                mcp_servers = self._build_mcp_servers(ctx)
+                next_req_id = 3
                 new_resp = await self._rpc_call(
                     proc,
                     2,
                     "session/new",
                     {
                         "cwd": str(ctx.workspace_dir),
-                        "mcpServers": self._build_mcp_servers(ctx),
+                        "mcpServers": mcp_servers,
                     },
                     ctx=ctx,
                     workspace=workspace,
                     timeout=handshake_timeout,
                 )
+                if "error" in new_resp and mcp_servers:
+                    # Some ACP servers (e.g. agy acp) reject HTTP mcpServers schema; retry cleanly without mcpServers.
+                    log.warning(
+                        "fingpt_acp_session_new_mcp_fallback",
+                        harness_id=ctx.harness_id,
+                        error=new_resp.get("error"),
+                    )
+                    new_resp = await self._rpc_call(
+                        proc,
+                        3,
+                        "session/new",
+                        {
+                            "cwd": str(ctx.workspace_dir),
+                            "mcpServers": [],
+                        },
+                        ctx=ctx,
+                        workspace=workspace,
+                        timeout=handshake_timeout,
+                    )
+                    next_req_id = 4
                 if "error" in new_resp:
                     err_msg = (
                         new_resp["error"].get("message")
@@ -746,7 +768,7 @@ class AcpAdapter(HarnessAdapter):
                     acp_session_id=acp_sid,
                     workspace_dir=ctx.workspace_dir.resolve(),
                     command_key=command_key,
-                    next_req_id=3,
+                    next_req_id=next_req_id,
                     last_used_monotonic=time.monotonic(),
                     in_use=True,
                 )

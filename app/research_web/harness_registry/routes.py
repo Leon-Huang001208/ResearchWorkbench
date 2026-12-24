@@ -12,6 +12,7 @@ from .models import (
     SaveHarnessRequest,
     UpdateHarnessRequest,
     UpdatePreferenceRequest,
+    is_legacy_engines_enabled,
 )
 from .store import HarnessRegistryService
 
@@ -73,12 +74,13 @@ def create_router(
             Query(description="是否包含已停用的 Harness"),
         ] = True,
     ):
-        return _svc(request).list_harnesses(
+        payload = _svc(request).list_harnesses(
             fingpt_only=fingpt_only,
             scope=scope,
             include_disabled=include_disabled,
             enforce_access=True,
         )
+        return {**payload, "legacy_engines_enabled": is_legacy_engines_enabled()}
 
     @router.get("/preference")
     def get_harness_preference(request: Request):

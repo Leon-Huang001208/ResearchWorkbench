@@ -51,20 +51,20 @@ def _write_model_patch_file(ctx: AdapterContext) -> Path | None:
     raw_model = str(ctx.model or "").strip()
     if not raw_model or not _SAFE_MODEL_RE.fullmatch(raw_model):
         return None
+    provider = ""
     if "/" in raw_model:
         provider, model_name = raw_model.split("/", 1)
+        if not provider or not model_name:
+            return None
     else:
-        provider, model_name = "deepseek-official", raw_model
-    if not provider or not model_name:
-        return None
+        model_name = raw_model
     control_dir = ctx.workspace_dir.parent / ".control"
     control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    yaml_body = (
-        "- id: agent-default-model\n"
-        "  config:\n"
-        f"    provider: {json.dumps(provider)}\n"
-        f"    model: {json.dumps(model_name)}\n"
-    )
+    # Preserve the profile's configured provider (e.g. Aliyun DeepSeek) when no `provider/` prefix is specified.
+    config_lines = [f"    model: {json.dumps(model_name)}\n"]
+    if provider:
+        config_lines.insert(0, f"    provider: {json.dumps(provider)}\n")
+    yaml_body = "- id: agent-default-model\n  config:\n" + "".join(config_lines)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f"dsh-patch-{ctx.turn_id[:12]}-",
         suffix=".yml",
@@ -197,18 +197,41 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype in {"tool/call", "tool_call", "tool.start"}:
-            name = str(data.get("tool") or data.get("tool_name") or data.get("name") or "tool")
+            name = str(
+                data.get("tool")
+                or data.get("toolName")
+                or data.get("tool_name")
+                or data.get("name")
+                or "tool"
+            )
             args = data.get("arguments") if "arguments" in data else data.get("input")
-            if name == "todo_write" and isinstance(args, dict):
+            if name in {"todo_write", "TodoWrite", "update_plan", "update_steps"} and isinstance(
+                args, dict
+            ):
                 events.append(
-                    AdapterEvent("plan", {"items": args.get("todos") or args.get("items") or []})
+                    AdapterEvent(
+                        "plan",
+                        {
+                            "items": args.get("todos")
+                            or args.get("plan")
+                            or args.get("items")
+                            or args.get("steps")
+                            or []
+                        },
+                    )
                 )
                 return events
             events.append(
                 AdapterEvent(
                     "tool_call",
                     {
-                        "call_id": str(data.get("call_id") or data.get("id") or f"edsh-{name}"),
+                        "call_id": str(
+                            data.get("call_id")
+                            or data.get("toolCallId")
+                            or data.get("callId")
+                            or data.get("id")
+                            or f"edsh-{name}"
+                        ),
                         "tool_name": name,
                         "title": str(data.get("title") or name),
                         "arguments": args,
@@ -219,20 +242,38 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype in {"tool/result", "tool_result", "tool.end"}:
-            name = str(data.get("tool") or data.get("tool_name") or data.get("name") or "tool")
+            name = str(
+                data.get("tool")
+                or data.get("toolName")
+                or data.get("tool_name")
+                or data.get("name")
+                or "tool"
+            )
             events.append(
                 AdapterEvent(
                     "tool_result",
                     {
-                        "call_id": str(data.get("call_id") or data.get("id") or f"edsh-{name}"),
+                        "call_id": str(
+                            data.get("call_id")
+                            or data.get("toolCallId")
+                            or data.get("callId")
+                            or data.get("id")
+                            or f"edsh-{name}"
+                        ),
                         "tool_name": name,
                         "title": str(data.get("title") or name),
                         "arguments": data.get("arguments"),
                         "result": data.get("result") if "result" in data else data.get("output"),
                         "status": (
-                            "failed" if data.get("error") or data.get("is_error") else "completed"
+                            "failed"
+                            if data.get("error") or data.get("is_error") or data.get("isError")
+                            else "completed"
                         ),
-                        "duration_ms": data.get("duration_ms"),
+                        "duration_ms": (
+                            data.get("duration_ms")
+                            if data.get("duration_ms") is not None
+                            else data.get("durationMs")
+                        ),
                     },
                 )
             )
@@ -306,6 +347,10 @@ class ExternalDSHAdapter(HarnessAdapter):
 
         if etype in {"assistant/message", "final", "result", "turn/end", "done"}:
             msg_obj = data.get("message") if isinstance(data.get("message"), dict) else None
+            if msg_obj is not None and msg_obj.get("usage") and not usage:
+                msg_usage_ev = usage_event_if_present(msg_obj.get("usage"))
+                if msg_usage_ev:
+                    events.append(msg_usage_ev)
             if msg_obj is not None and isinstance(msg_obj.get("content"), list):
                 reasoning_parts: list[str] = []
                 text_parts: list[str] = []
@@ -361,10 +406,14 @@ class ExternalDSHAdapter(HarnessAdapter):
             "stream": True,
         }
         if ctx.mcp_config is not None:
+            mcp_headers = dict(ctx.mcp_config.headers)
+            mcp_token = ctx.mcp_config.env.get("RWB_MCP_HARNESS_TOKEN")
+            if mcp_token and "authorization" not in {k.lower() for k in mcp_headers}:
+                mcp_headers["Authorization"] = f"Bearer {mcp_token}"
             body["mcp"] = {
                 "name": ctx.mcp_config.server_name,
                 "url": ctx.mcp_config.url,
-                "headers": ctx.mcp_config.headers,
+                "headers": mcp_headers,
             }
 
         timeout = httpx.Timeout(connect=15.0, read=ctx.timeout_seconds, write=30.0, pool=15.0)

@@ -159,6 +159,13 @@ class CodexAdapter(HarnessAdapter):
                     f"mcp__{server}__{tool_name}" if server and "__" not in tool_name else tool_name
                 )
                 args = item.get("arguments")
+                if tool_name in {"update_plan", "todo_write", "TodoWrite"} and isinstance(
+                    args, dict
+                ):
+                    raw_plan = args.get("plan") or args.get("todos") or args.get("items") or []
+                    if raw_plan:
+                        events.append(AdapterEvent("plan", {"items": raw_plan}))
+                        return events
                 if etype == "item.started":
                     events.append(
                         AdapterEvent(

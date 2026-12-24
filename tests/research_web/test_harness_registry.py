@@ -1405,3 +1405,275 @@ def test_builtin_ollama_enable_disable_without_model_configured(tmp_path: Path) 
     )
     assert bad_custom.status_code == 422
     assert bad_custom.json()["error"]["code"] == "agent_model_required"
+
+
+def test_legacy_engines_sunset_flag_exposed_on_harnesses_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _svc = _make_harness_app(tmp_path)
+
+    monkeypatch.delenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", raising=False)
+    res_default = client.get("/api/research/harnesses")
+    assert res_default.status_code == 200
+    assert res_default.json()["legacy_engines_enabled"] is True
+
+    monkeypatch.setenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "false")
+    res_false = client.get("/api/research/harnesses")
+    assert res_false.status_code == 200
+    assert res_false.json()["legacy_engines_enabled"] is False
+
+    monkeypatch.setenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "0")
+    res_zero = client.get("/api/research/harnesses")
+    assert res_zero.status_code == 200
+    assert res_zero.json()["legacy_engines_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_four_first_class_adapters_aliyun_deepseek_mcp_and_acp_fallback(
+    tmp_path: Path,
+) -> None:
+    """Verify Codex (ds/flash-fast + update_plan + MCP), External DSH (provider-preserving patch + camelCase + HTTP MCP bearer), Claude (--mcp-config + TodoWrite), and ACP (session/new mcpServers fallback)."""
+    import sys
+    import textwrap
+
+    from app.research_web.fingpt_harness.adapters.acp import AcpAdapter
+    from app.research_web.fingpt_harness.adapters.base import AdapterContext
+    from app.research_web.fingpt_harness.adapters.claude_code import ClaudeCodeAdapter
+    from app.research_web.fingpt_harness.adapters.codex import CodexAdapter
+    from app.research_web.fingpt_harness.adapters.external_dsh import (
+        ExternalDSHAdapter,
+        _write_model_patch_file,
+    )
+    from app.research_web.fingpt_harness.mcp_bridge import HarnessMCPBridge
+    from app.research_web.fingpt_harness.workspace import SessionWorkspace, mode_permission_policy
+
+    session_root = tmp_path / "sess-1"
+    ws = SessionWorkspace("sess-1", session_root)
+    bridge = HarnessMCPBridge(origin="http://127.0.0.1:18088")
+    mcp_cfg = bridge.prepare_turn_config(
+        session_root=session_root,
+        session_id="sess-1",
+        turn_id="turn-4h",
+        harness_id="builtin-codex",
+    )
+    try:
+        # 1) Codex: ds/flash-fast model + MCP bearer_token_env_var + update_plan function_call parsing
+        codex_bin = _make_executable(tmp_path / "bin" / "codex", "codex 0.180.0")
+        codex_ctx = AdapterContext(
+            session_id="sess-1",
+            turn_id="turn-4h",
+            harness_id="builtin-codex",
+            harness_name="Codex CLI",
+            adapter_type="codex",
+            model="ds/flash-fast",
+            mode="deep",
+            prompt="研究 600519.SH",
+            system_instructions="",
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("deep"),
+            mcp_config=mcp_cfg,
+            command=str(codex_bin),
+            executable_path=str(codex_bin),
+        )
+        codex_adapter = CodexAdapter()
+        codex_argv = codex_adapter.build_command(codex_ctx)
+        assert "-m" in codex_argv and "ds/flash-fast" in codex_argv
+        assert any("mcp_servers.rwb_datahub.url=" in a for a in codex_argv)
+        assert any("bearer_token_env_var=" in a for a in codex_argv)
+        plan_evs = codex_adapter.parse_event(
+            {
+                "type": "item.completed",
+                "item": {
+                    "id": "fc-1",
+                    "type": "function_call",
+                    "name": "update_plan",
+                    "arguments": {
+                        "plan": [{"step": "拉取 600519.SH DataHub 行情", "status": "completed"}]
+                    },
+                },
+            }
+        )
+        assert len(plan_evs) == 1 and plan_evs[0].kind == "plan"
+
+        # 2) External DSH: model without provider/ preserves profile provider; explicit provider/ sets both; camelCase NDJSON + msg usage
+        dsh_ctx_plain = AdapterContext(
+            session_id="sess-1",
+            turn_id="turn-4h",
+            harness_id="builtin-external-dsh",
+            harness_name="DeepSeek Harness (dsh)",
+            adapter_type="external_dsh",
+            model="deepseek-flash",
+            mode="deep",
+            prompt="研究",
+            system_instructions="",
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("deep"),
+            mcp_config=mcp_cfg,
+        )
+        patch_plain = _write_model_patch_file(dsh_ctx_plain)
+        assert patch_plain is not None
+        plain_yaml = patch_plain.read_text(encoding="utf-8")
+        assert 'model: "deepseek-flash"' in plain_yaml
+        assert "provider:" not in plain_yaml
+        patch_plain.unlink(missing_ok=True)
+
+        dsh_ctx_prefixed = AdapterContext(
+            session_id="sess-1",
+            turn_id="turn-4h",
+            harness_id="builtin-external-dsh",
+            harness_name="DeepSeek Harness (dsh)",
+            adapter_type="external_dsh",
+            model="aliyun/deepseek-v3",
+            mode="deep",
+            prompt="研究",
+            system_instructions="",
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("deep"),
+            mcp_config=mcp_cfg,
+        )
+        patch_prefixed = _write_model_patch_file(dsh_ctx_prefixed)
+        assert patch_prefixed is not None
+        prefixed_yaml = patch_prefixed.read_text(encoding="utf-8")
+        assert 'provider: "aliyun"' in prefixed_yaml
+        assert 'model: "deepseek-v3"' in prefixed_yaml
+        patch_prefixed.unlink(missing_ok=True)
+
+        dsh_adapter = ExternalDSHAdapter()
+        dsh_tool_evs = dsh_adapter.parse_event(
+            {
+                "type": "tool/result",
+                "toolCallId": "tc-99",
+                "toolName": "get_stock_quote",
+                "isError": False,
+                "durationMs": 142,
+                "result": {"dataset_id": "ds-1"},
+            }
+        )
+        assert dsh_tool_evs[0].kind == "tool_result"
+        assert dsh_tool_evs[0].data["call_id"] == "tc-99"
+        assert dsh_tool_evs[0].data["duration_ms"] == 142
+
+        dsh_msg_evs = dsh_adapter.parse_event(
+            {
+                "type": "assistant/message",
+                "message": {
+                    "usage": {"inputTokens": 300, "outputTokens": 120},
+                    "content": [{"type": "text", "text": "DSH 分析结论"}],
+                },
+            }
+        )
+        assert any(
+            ev.kind == "usage" and ev.data["token_usage"]["total_tokens"] == 420
+            for ev in dsh_msg_evs
+        )
+        assert any(
+            ev.kind == "answer_final" and "DSH 分析结论" in ev.data["text"] for ev in dsh_msg_evs
+        )
+
+        # 3) Claude Code: passes --mcp-config and parses TodoWrite + real usage
+        claude_bin = _make_executable(tmp_path / "bin" / "claude", "claude 1.0")
+        claude_ctx = AdapterContext(
+            session_id="sess-1",
+            turn_id="turn-4h",
+            harness_id="builtin-claude",
+            harness_name="Claude Code",
+            adapter_type="claude_code",
+            model="claude-sonnet-5",
+            mode="deep",
+            prompt="研究",
+            system_instructions="",
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("deep"),
+            mcp_config=mcp_cfg,
+            command=str(claude_bin),
+            executable_path=str(claude_bin),
+        )
+        claude_adapter = ClaudeCodeAdapter()
+        claude_argv = claude_adapter.build_command(claude_ctx)
+        assert "--mcp-config" in claude_argv and str(mcp_cfg.config_path) in claude_argv
+        assert "--output-format" in claude_argv and "stream-json" in claude_argv
+        claude_evs = claude_adapter.parse_event(
+            {
+                "type": "assistant",
+                "message": {
+                    "usage": {"input_tokens": 500, "output_tokens": 150},
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "tu-1",
+                            "name": "TodoWrite",
+                            "input": {
+                                "todos": [{"content": "验证财务指标", "status": "in_progress"}]
+                            },
+                        }
+                    ],
+                },
+            },
+            tool_calls_by_id={},
+            saw_deltas=[False],
+        )
+        assert any(
+            ev.kind == "usage" and ev.data["token_usage"]["total_tokens"] == 650
+            for ev in claude_evs
+        )
+        assert any(ev.kind == "plan" for ev in claude_evs)
+
+        # 4) ACP (Antigravity agy acp): gracefully retries session/new with mcpServers=[] when server rejects HTTP mcpServers
+        fake_acp = tmp_path / "fake_agy_acp.py"
+        fake_acp.write_text(
+            f"#!{sys.executable}\n" + textwrap.dedent("""
+                import json, sys
+
+                for raw in sys.stdin:
+                    msg = json.loads(raw)
+                    method = msg.get("method")
+                    mid = msg.get("id")
+                    params = msg.get("params") or {}
+                    if method == "initialize":
+                        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}}), flush=True)
+                    elif method == "session/new":
+                        if params.get("mcpServers"):
+                            print(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "http mcpServers unsupported"}}), flush=True)
+                        else:
+                            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "acp-fallback-sid"}}), flush=True)
+                    elif method == "session/prompt":
+                        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP 回退握手成功"}}}}), flush=True)
+                        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 90, "outputTokens": 30}}}), flush=True)
+                        break
+                """).lstrip(),
+            encoding="utf-8",
+        )
+        fake_acp.chmod(0o755)
+        acp_ctx = AdapterContext(
+            session_id="sess-1",
+            turn_id="turn-4h",
+            harness_id="builtin-agy",
+            harness_name="Antigravity (agy)",
+            adapter_type="antigravity",
+            model="",
+            mode="quick",
+            prompt="测试 ACP",
+            system_instructions="",
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("quick"),
+            mcp_config=mcp_cfg,
+            acp_command=str(fake_acp),
+            acp_args=[],
+            resolved_acp_command=str(fake_acp),
+            preferred_transport="acp",
+            effective_transport="acp",
+        )
+        acp_adapter = AcpAdapter()
+        collected = [ev async for ev in acp_adapter.stream_turn(acp_ctx)]
+        assert any(
+            ev.kind == "native_session" and ev.data["session_id"] == "acp-fallback-sid"
+            for ev in collected
+        )
+        assert any(
+            ev.kind == "answer_delta" and "ACP 回退握手成功" in ev.data["text"] for ev in collected
+        )
+        assert any(
+            ev.kind == "usage" and ev.data["token_usage"]["total_tokens"] == 120 for ev in collected
+        )
+    finally:
+        mcp_cfg.cleanup()
