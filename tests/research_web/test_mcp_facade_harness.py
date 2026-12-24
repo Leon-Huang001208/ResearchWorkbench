@@ -573,6 +573,13 @@ def test_project_tasks_through_personal_gateway(tmp_path):
                 ]
                 == "received"
             )
+            store.soft_delete(sid)
+            denied = call(owner, "submit_project_result", result).json()["result"]
+            assert denied["isError"] and result["submission_id"] not in str(denied)
+            store.restore(sid)
+            restored = call(owner, "submit_project_result", result).json()["result"]
+            assert restored["structuredContent"]["submission_id"] == result["submission_id"]
+            assert store.data["external_project_tasks"][key]["status"] == "accepted"
             assert tokens.revoke_token(alice.id, grant.id)
             assert call(owner, "submit_project_result", result).status_code == 401
             client.portal.call(upstream.aclose)
@@ -642,3 +649,469 @@ def test_project_discovery_matches_call_scope(tmp_path):
                     assert response["error"]["code"] == -32601
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    "change", ["revoke", "expire", "unavailable", "account_expired", "harness_disabled"]
+)
+def test_project_grant_rechecked_after_backend_resolution(tmp_path, monkeypatch, change):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    now = [1000.0]
+    client, accounts, _, _, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id, ttl_days=1)
+    datahub = client.app.state.mcp_facade.harness.datahub
+    resolve = datahub._backend
+    forward = AsyncMock(return_value={})
+
+    async def resolve_and_invalidate(user_id):
+        backend = await resolve(user_id)
+        if change == "revoke":
+            assert tokens.revoke_token(alice.id, grant.id)
+        elif change == "expire":
+            now[0] = grant.expires_at
+        elif change == "account_expired":
+            accounts.update_user_governance(alice.id, expires_at=now[0])
+        elif change == "harness_disabled":
+            accounts.update_user_governance(alice.id, allow_mcp_harness=False)
+        else:
+
+            def unavailable():
+                raise AccountError("account_store_failed", 503)
+
+            monkeypatch.setattr(accounts, "_connection", unavailable)
+        return backend
+
+    monkeypatch.setattr(datahub, "_backend", resolve_and_invalidate)
+    monkeypatch.setattr(datahub, "_request", forward)
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "claim_project_task", "arguments": {"task_id": str(uuid4())}},
+            },
+        )
+    forward.assert_not_awaited()
+    result = response.json()["result"]
+    assert result["isError"]
+    expected = "temporarily_unavailable" if change == "unavailable" else "invalid_mcp_token"
+    assert json.loads(result["content"][0]["text"])["error"]["code"] == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "revoke",
+        "expire",
+        "account_disabled",
+        "account_expired",
+        "harness_disabled",
+        "scope",
+        "unavailable",
+    ],
+)
+def test_skill_result_rechecks_authority_after_read(tmp_path, monkeypatch, change):
+    from app.research_web.mcp_facade.models import SCOPE
+
+    now = [1000.0]
+    client, accounts, _, _, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id, ttl_days=1)
+    datahub = client.app.state.mcp_facade.harness.datahub
+    read = datahub._request
+
+    async def invalidate_after_read(*args, **kwargs):
+        result = await read(*args, **kwargs)
+        if change == "revoke":
+            assert tokens.revoke_token(alice.id, grant.id)
+        elif change == "expire":
+            now[0] = grant.expires_at
+        elif change == "account_disabled":
+            accounts.set_enabled(alice.id, False)
+        elif change == "account_expired":
+            accounts.update_user_governance(alice.id, expires_at=now[0])
+        elif change == "harness_disabled":
+            accounts.update_user_governance(alice.id, allow_mcp_harness=False)
+        elif change == "scope":
+            with accounts._connection() as db:
+                db.execute("UPDATE mcp_api_tokens SET scopes=? WHERE id=?", (SCOPE, grant.id))
+        else:
+
+            def unavailable():
+                raise AccountError("account_store_failed", 503)
+
+            monkeypatch.setattr(accounts, "_connection", unavailable)
+        return result
+
+    monkeypatch.setattr(datahub, "_request", invalidate_after_read)
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": "guide",
+                "method": "tools/call",
+                "params": {
+                    "name": "get_skill_guide",
+                    "arguments": {"skill_id": "company-research"},
+                },
+            },
+        )
+    expected = "temporarily_unavailable" if change == "unavailable" else "invalid_mcp_token"
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": "guide",
+        "error": {"code": -32001, "message": expected},
+    }
+    assert "Company Research" not in response.text
+
+
+def test_skill_batch_rechecks_before_encoding_without_replacing_other_replies(
+    tmp_path, monkeypatch
+):
+    client, accounts, _, _, alice = _build_server(tmp_path)
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id)
+    gateway = client.app.state.mcp_facade.harness
+    dispatch = gateway._dispatch_one
+
+    async def revoke_on_ping(record, item):
+        reply = await dispatch(record, item)
+        if item.get("method") == "ping" and "id" in item:
+            assert tokens.revoke_token(alice.id, grant.id)
+        return reply
+
+    monkeypatch.setattr(gateway, "_dispatch_one", revoke_on_ping)
+    request = {"jsonrpc": "2.0", "id": 4, "method": "tools/call"}
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json=[
+                {**request, "params": {"name": "list_skills"}},
+                {"jsonrpc": "2.0", "method": "ping"},
+                {
+                    **request,
+                    "id": 5,
+                    "params": {
+                        "name": "get_skill_guide",
+                        "arguments": {"skill_id": "company-research"},
+                    },
+                },
+                {**request, "id": 6, "params": {"name": "get_skill_guide"}},
+                {**request, "method": "ping"},
+            ],
+        )
+    listing, guide, malformed, ping = response.json()
+    assert [item["id"] for item in response.json()] == [4, 5, 6, 4]
+    for item in (listing, guide):
+        assert item["error"] == {"code": -32001, "message": "invalid_mcp_token"}
+        assert "result" not in item
+    assert malformed["result"]["isError"]
+    assert ping["result"] == {}
+    assert "Company Research" not in response.text
+
+
+@pytest.mark.parametrize(
+    "tool", ["list_project_tasks", "claim_project_task", "submit_project_result"]
+)
+@pytest.mark.parametrize("change", ["expire", "revoke"])
+def test_project_response_rechecks_grant_before_encoding(tmp_path, monkeypatch, tool, change):
+    from uuid import uuid4
+
+    now = [1000.0]
+    client, accounts, _, _, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    token, grant = tokens.create_token(alice.id, ttl_days=1)
+    gateway = client.app.state.mcp_facade.harness
+    calls = []
+
+    async def complete_once(*args, **kwargs):
+        calls.append(tool)
+        if change == "expire":
+            now[0] = grant.expires_at
+        else:
+            assert tokens.revoke_token(alice.id, grant.id)
+        if tool == "submit_project_result":
+            body = kwargs["body"]
+            return {
+                "id": body["task_id"],
+                "submission_id": body["submission_id"],
+                "status": "received",
+            }
+        return {"id": "private-task", "status": "received"}
+
+    monkeypatch.setattr(gateway.datahub, "_request", complete_once)
+    args = {} if tool == "list_project_tasks" else {"task_id": str(uuid4())}
+    if tool == "submit_project_result":
+        args.update(submission_id=str(uuid4()), result="synthetic")
+    call = {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": tool, "arguments": args},
+    }
+    ping = {"jsonrpc": "2.0", "id": 7, "method": "ping"}
+    single = tool == "claim_project_task"
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json=call if single else [call, ping],
+        )
+    assert calls == [tool]
+    denied = {"jsonrpc": "2.0", "id": 7, "error": {"code": -32001, "message": "invalid_mcp_token"}}
+    assert response.json() == (
+        denied if single else [denied, {"jsonrpc": "2.0", "id": 7, "result": {}}]
+    )
+
+
+@pytest.mark.parametrize("field", ["id", "submission_id", "status", "error", "missing"])
+def test_project_receipt_must_match_submission(tmp_path, monkeypatch, field):
+    from uuid import uuid4
+
+    client, accounts, _, _, alice = _build_server(tmp_path)
+    token, _ = HarnessTokenStore(accounts).create_token(alice.id)
+    args = {"task_id": str(uuid4()), "submission_id": str(uuid4()), "result": "synthetic"}
+    receipt = {"id": args["task_id"], "submission_id": args["submission_id"], "status": "received"}
+    if field == "missing":
+        receipt.clear()
+    else:
+        receipt[field] = "failed" if field in ("status", "error") else str(uuid4())
+
+    async def complete(*args, **kwargs):
+        return receipt
+
+    monkeypatch.setattr(client.app.state.mcp_facade.harness.datahub, "_request", complete)
+    with client:
+        response = client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "submit_project_result", "arguments": args},
+            },
+        )
+    result = response.json()["result"]
+    assert result["isError"] and "structuredContent" not in result
+    assert "project_receipt_invalid" in result["content"][0]["text"]
+    assert args["submission_id"] not in response.text
+
+
+@pytest.mark.parametrize(
+    "stage,change",
+    [
+        (stage, change)
+        for stage in ("before_submit", "after_save", "after_review")
+        for change in ("expiry", "revocation", "account_expiry", "harness_off")
+    ]
+    + [("before_submit", "task_cancel")],
+)
+def test_project_late_receipt_and_recovery(tmp_path, stage, change):
+    import asyncio
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+
+    from app.research_web.project_task_routes import router
+    from app.research_web.store import Store, StoreError
+
+    now = [1000.0]
+    client, accounts, pool, admin, alice = _build_server(tmp_path, clock=lambda: now[0])
+    tokens = HarnessTokenStore(accounts)
+    owner, grant = tokens.create_token(alice.id, ttl_days=1)
+    pool.running.pop(admin.id)
+    pool.running[alice.id] = Backend("http://127.0.0.1:9999", "synthetic")
+    app = FastAPI()
+    store = Store(tmp_path / "local")
+    app.state.research = SimpleNamespace(store=store, lock=asyncio.Lock())
+    app.include_router(router)
+
+    @app.exception_handler(StoreError)
+    async def handle(request, exc):
+        return JSONResponse({"error": {"code": exc.code}}, status_code=exc.status)
+
+    sid = store.create("fingpt", "合成委托")["id"]
+    key, receipt = str(uuid4()), str(uuid4())
+    root = "/api/research/project-tasks"
+    url = f"{root}/{key}"
+    draft = {
+        "request_id": key,
+        "session_id": sid,
+        "project_id": "default",
+        "goal": "核对",
+        "as_of": "今天",
+        "deliverable": "摘要",
+        "grant_id": grant.id,
+    }
+    submission = {"task_id": key, "submission_id": receipt, "result": "合成成果"}
+    decision = {"submission_id": receipt, "decision": "accepted"}
+    expected = {"id": key, "submission_id": receipt, "status": "received"}
+    forwards = []
+    pending = False
+
+    def invalidate():
+        if change == "expiry":
+            now[0] = grant.expires_at
+        elif change == "revocation":
+            assert tokens.revoke_token(alice.id, grant.id)
+        elif change == "account_expiry":
+            accounts.update_user_governance(alice.id, expires_at=now[0])
+        else:
+            accounts.update_user_governance(alice.id, allow_mcp_harness=False)
+
+    def snapshot(status, count):
+        row = store.data["external_project_tasks"][key]
+        assert row["status"] == status and len(row["events"]) == count
+        assert Store(store.root).data["external_project_tasks"][key] == row
+        return deepcopy(row)
+
+    async def on_reply(response):
+        nonlocal pending
+        if response.request.url.path.endswith("/submit"):
+            forwards.append(response.status_code)
+            if pending:
+                assert response.status_code == 200
+                pending = False
+                invalidate()
+
+    def call(name, args, token=owner):
+        return client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            },
+        )
+
+    def send(token=owner):
+        return call("submit_project_result", submission, token)
+
+    def check_error(response, code):
+        assert response.status_code == 200 and receipt not in response.text
+        result = response.json()["result"]
+        assert result["isError"] is True and "structuredContent" not in result
+        assert json.loads(result["content"][0]["text"])["error"]["code"] == code
+
+    def reissue(token, grant_id):
+        new_key, new_receipt = str(uuid4()), str(uuid4())
+        assert (
+            web.post(root, json=dict(draft, request_id=new_key, grant_id=grant_id)).status_code
+            == 201
+        )
+        claim = call("claim_project_task", {"task_id": new_key}, token)
+        assert claim.json()["result"]["structuredContent"]["id"] == new_key
+        sent = call(
+            "submit_project_result",
+            dict(submission, task_id=new_key, submission_id=new_receipt),
+            token,
+        )
+        assert sent.json()["result"]["structuredContent"] == dict(
+            expected, id=new_key, submission_id=new_receipt
+        )
+        assert (
+            Store(store.root).data["external_project_tasks"][new_key]["submission_id"]
+            == new_receipt
+        )
+
+    with TestClient(app) as web, client:
+        upstream = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), event_hooks={"response": [on_reply]}
+        )
+        client.app.state.mcp_facade.harness.datahub.client = upstream
+        try:
+            assert web.post(root, json=draft).status_code == 201
+            assert (
+                call("claim_project_task", {"task_id": key}).json()["result"]["structuredContent"][
+                    "id"
+                ]
+                == key
+            )
+            if change == "task_cancel":
+                assert web.post(url + "/revoke").status_code == 200
+                revoked = snapshot("revoked", 3)
+                assert revoked["grant_id"] is None and "result" not in revoked
+                check_error(send(), "task_unavailable")
+                assert snapshot("revoked", 3) == revoked
+                reissue(owner, grant.id)
+                assert snapshot("revoked", 3) == revoked
+                return
+            if stage == "after_review":
+                assert send().json()["result"]["structuredContent"] == expected
+                assert web.post(url + "/review", json=decision).status_code == 200
+            if stage == "before_submit":
+                invalidate()
+            else:
+                pending = True
+                late = send()
+                assert late.json() == {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "error": {"code": -32001, "message": "invalid_mcp_token"},
+                }
+            state, count = {
+                "before_submit": ("claimed", 2),
+                "after_save": ("received", 3),
+                "after_review": ("accepted", 4),
+            }[stage]
+            before = snapshot(state, count)
+            assert forwards == [200] * (count - 2)
+            denied = send()
+            assert set(denied.json()) == {"error"}
+            if change in ("expiry", "revocation"):
+                assert denied.status_code == 401 and receipt not in denied.text
+                assert denied.json()["error"]["code"] == "unauthorized"
+            else:
+                assert denied.status_code == 403 and receipt not in denied.text
+                assert denied.json()["error"]["code"] == (
+                    "account_expired" if change == "account_expiry" else "mcp_harness_disabled"
+                )
+            assert forwards == [200] * (count - 2) and snapshot(state, count) == before
+            if change in ("account_expiry", "harness_off"):
+                if change == "account_expiry":
+                    accounts.update_user_governance(alice.id, expires_at=now[0] + 3600)
+                else:
+                    accounts.update_user_governance(alice.id, allow_mcp_harness=True)
+                assert send().json()["result"]["structuredContent"] == expected
+                saved = snapshot(
+                    "accepted" if stage == "after_review" else "received", max(3, count)
+                )
+                if stage != "before_submit":
+                    assert saved == before
+                assert send().json()["result"]["structuredContent"] == expected
+                assert snapshot(saved["status"], max(3, count)) == saved
+            else:
+                replacement, new_grant = tokens.create_token(alice.id)
+                check_error(send(replacement), "task_unavailable")
+                assert snapshot(state, count) == before
+                if stage == "before_submit":
+                    assert (
+                        web.post(url + "/assign", json={"grant_id": new_grant.id}).status_code
+                        == 409
+                    )
+                    assert web.post(url + "/revoke").status_code == 200
+                    revoked = snapshot("revoked", 3)
+                    assert revoked["grant_id"] is None and "result" not in revoked
+                    check_error(send(replacement), "task_unavailable")
+                    reissue(replacement, new_grant.id)
+                    assert snapshot("revoked", 3) == revoked
+                else:
+                    assert web.post(url + "/review", json=decision).status_code == 200
+                    assert snapshot("accepted", 4)["submission_id"] == receipt
+        finally:
+            client.portal.call(upstream.aclose)

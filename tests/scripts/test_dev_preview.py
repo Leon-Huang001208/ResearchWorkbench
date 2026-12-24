@@ -871,6 +871,23 @@ class TestFrontendMirrorAndAtomicSwap:
             encoding="utf-8"
         ) == "kept"
 
+    def test_build_ui_no_install_rejects_cold_cache(self, tmp_path: Path, monkeypatch) -> None:
+        mod = _load_dev_preview()
+        repo, _, dev_home = _make_fake_frontend_repo(tmp_path)
+        paths = mod.build_dev_paths(dev_home)
+        args = mod._build_parser().parse_args(["build-ui", "--no-install"])
+        assert args.no_install and not mod._build_parser().parse_args(["build-ui"]).no_install
+        monkeypatch.setattr(mod, "_resolve_npm_cli", lambda _: tmp_path / "npm-cli.js")
+        monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected npm"))
+        with pytest.raises(mod.DevPreviewError, match="已禁止安装"):
+            mod.build_shell_ui(
+                paths,
+                node_bin=tmp_path / "node",
+                repo_root=repo,
+                prod_home=tmp_path / "prod",
+                no_install=args.no_install,
+            )
+
     def test_build_ui_writes_compact_manifest_and_swaps_atomically(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

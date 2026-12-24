@@ -19,6 +19,9 @@ from app.research_web.automation.models import (
 from app.research_web.automation.schedule import next_occurrence
 from app.research_web.automation.service import AutomationService
 from app.research_web.store import Store, StoreError
+from tests.research_web.automation_conditions_cases import (
+    AutomationConditionsCases,
+)
 
 
 def research_body():
@@ -896,6 +899,10 @@ async def test_trial_finite_constraint_rejects_unknown_or_appended_prose(tmp_pat
         await invoke()
     assert failure.value.code == "automation_trial_not_requested"
     assert runs == {} and not store.data.get("automation_trial_requests")
+
+
+class TestAutomationConditions(AutomationConditionsCases):
+    """Check conditional admission against the current task revision."""
 
 
 # Host-local subscription prerequisites. No real workers or notifications.
