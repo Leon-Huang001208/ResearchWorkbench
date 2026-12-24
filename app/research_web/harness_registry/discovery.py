@@ -40,6 +40,10 @@ _DEFAULT_DISCOVERY_TTL_SECONDS = 300.0
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
 _BG_REFRESH_INFLIGHT: set[tuple[str, str, str]] = set()
+_VERSION_CACHE_LOCK = threading.Lock()
+_VERSION_CACHE: dict[str, tuple[float, str]] = {}
+_VERSION_BG_INFLIGHT: set[str] = set()
+_SEMVER_RE = re.compile(r"\b(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)\b")
 
 # Strictly allowlisted non-secret Claude model env variable names.
 _CLAUDE_MODEL_ENV_KEYS: tuple[str, ...] = (
@@ -62,10 +66,98 @@ _SECRET_FILENAME_TOKENS: tuple[str, ...] = (
 
 
 def clear_model_discovery_cache() -> None:
-    """Clear the in-memory TTL cache for local model discovery (used on refresh/tests)."""
+    """Clear the in-memory TTL cache for local model discovery & CLI versions (used on refresh/tests)."""
     with _DISCOVERY_CACHE_LOCK:
         _DISCOVERY_CACHE.clear()
         _BG_REFRESH_INFLIGHT.clear()
+    with _VERSION_CACHE_LOCK:
+        _VERSION_CACHE.clear()
+        _VERSION_BG_INFLIGHT.clear()
+
+
+def extract_short_version(raw: str) -> str:
+    """Extract a concise version string like '0.180.0' or '0.3.0-rc.4' from CLI version output."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    match = _SEMVER_RE.search(text)
+    if match:
+        return match.group(1)
+    first_line = text.splitlines()[0].strip()
+    return first_line[:40]
+
+
+def get_cached_cli_version(
+    resolved_command: str,
+    *,
+    disk_version: str = "",
+    ttl_seconds: float = _DEFAULT_DISCOVERY_TTL_SECONDS,
+    on_async_version: Any = None,
+) -> str:
+    """Return cached short CLI version non-blockingly, warming in background if cold."""
+    if not resolved_command:
+        return ""
+    now = time.monotonic()
+    with _VERSION_CACHE_LOCK:
+        cached = _VERSION_CACHE.get(resolved_command)
+        if cached is not None and (now - cached[0]) < ttl_seconds:
+            return cached[1]
+
+    if disk_version:
+        short = extract_short_version(disk_version)
+        if short:
+            with _VERSION_CACHE_LOCK:
+                _VERSION_CACHE[resolved_command] = (now, short)
+            return short
+
+    should_spawn = False
+    with _VERSION_CACHE_LOCK:
+        if resolved_command not in _VERSION_BG_INFLIGHT:
+            _VERSION_BG_INFLIGHT.add(resolved_command)
+            should_spawn = True
+
+    if should_spawn:
+
+        def _bg_version() -> None:
+            try:
+                proc = subprocess.run(
+                    [resolved_command, "--version"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                    shell=False,
+                    env={**os.environ, "PATH": search_path()},
+                )
+                raw_out = (proc.stdout or proc.stderr or "").strip().splitlines()
+                short_ver = extract_short_version(raw_out[0]) if raw_out else ""
+                with _VERSION_CACHE_LOCK:
+                    _VERSION_CACHE[resolved_command] = (time.monotonic(), short_ver)
+                if short_ver and callable(on_async_version):
+                    on_async_version(short_ver)
+            except (OSError, subprocess.SubprocessError):
+                with _VERSION_CACHE_LOCK:
+                    _VERSION_CACHE[resolved_command] = (time.monotonic(), "")
+            finally:
+                with _VERSION_CACHE_LOCK:
+                    _VERSION_BG_INFLIGHT.discard(resolved_command)
+
+        threading.Thread(
+            target=_bg_version,
+            name="rwb-cli-version-probe",
+            daemon=True,
+        ).start()
+
+    return ""
+
+
+def set_cached_cli_version(resolved_command: str, raw_version: str) -> str:
+    """Update the in-memory CLI version cache from a synchronous probe."""
+    short = extract_short_version(raw_version)
+    if resolved_command and short:
+        with _VERSION_CACHE_LOCK:
+            _VERSION_CACHE[resolved_command] = (time.monotonic(), short)
+    return short
 
 
 def search_path() -> str:

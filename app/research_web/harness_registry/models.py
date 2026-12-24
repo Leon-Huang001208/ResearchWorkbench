@@ -358,6 +358,13 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
 BUILTIN_HARNESS_IDS: frozenset[str] = frozenset(item["id"] for item in BUILTIN_HARNESSES)
 
 
+class CustomModelEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(..., min_length=1, max_length=160)
+    label: str = Field(default="", max_length=160)
+
+
 class SaveHarnessRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -380,6 +387,11 @@ class SaveHarnessRequest(BaseModel):
     models: list[str] | None = Field(default=None, max_length=64)
     available_models: list[str] | None = Field(default=None, max_length=64)
     custom_models: list[str] | None = Field(default=None, max_length=64)
+    custom_model_entries: list[CustomModelEntry] | None = Field(default=None, max_length=128)
+    hidden_models: list[str] | None = Field(default=None, max_length=256)
+    model_order: list[str] | None = Field(default=None, max_length=256)
+    favorite_models: list[str] | None = Field(default=None, max_length=256)
+    model_labels_override: dict[str, str] | None = None
     model_flag: str = Field(default="--model", max_length=40)
     working_dir: str = Field(default="", max_length=400)
     url: str = Field(default="", max_length=500)
@@ -415,6 +427,11 @@ class UpdateHarnessRequest(BaseModel):
     models: list[str] | None = Field(default=None, max_length=64)
     available_models: list[str] | None = Field(default=None, max_length=64)
     custom_models: list[str] | None = Field(default=None, max_length=64)
+    custom_model_entries: list[CustomModelEntry] | None = Field(default=None, max_length=128)
+    hidden_models: list[str] | None = Field(default=None, max_length=256)
+    model_order: list[str] | None = Field(default=None, max_length=256)
+    favorite_models: list[str] | None = Field(default=None, max_length=256)
+    model_labels_override: dict[str, str] | None = None
     model_flag: str | None = Field(default=None, max_length=40)
     working_dir: str | None = Field(default=None, max_length=400)
     url: str | None = Field(default=None, max_length=500)
