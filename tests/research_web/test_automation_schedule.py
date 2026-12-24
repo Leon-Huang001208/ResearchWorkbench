@@ -377,8 +377,9 @@ async def test_readiness_delivery_checkpoint(tmp_path, monkeypatch, mode):
         app.delivery_lookup = lambda *_: "not_delivered"
         await app.tick()
         await app.wait_for_idle()
-        app.delivery_lookup = None
         old = deepcopy(app.store.data["automation_runs"][key]["delivery_receipts"])
+        old_attempt = old["a"]["attempt_id"]
+        app.delivery_lookup = lambda _r, _c, aid: "not_delivered" if aid == old_attempt else None
         assert old["a"]["status"] == "not_delivered"
         assert sent == ["a", "b"]
     save = app.store.save
@@ -422,12 +423,17 @@ async def test_readiness_delivery_checkpoint(tmp_path, monkeypatch, mode):
     assert row["delivery_status"] == ("failed" if mode == "intent" else "pending")
     assert row["delivery_attempts"] == (0 if mode == "first" else 1)
     if retry:
-        assert sent == ["a", "b"] and receipts == old
+        expected_receipts = (
+            {**old, "a": {**old["a"], "retry_requires_action": True}} if mode == "retry" else old
+        )
+        assert sent == ["a", "b"] and receipts == expected_receipts
         assert row.get("delivery_retry_target") == (
             None if mode == "intent" else {"channel_id": "a", "attempt_id": old["a"]["attempt_id"]}
         )
     elif mode == "second":
-        assert sent == ["a"] and receipts == {"a": saved[0]}
+        assert sent == ["a"] and receipts == {
+            "a": {**saved[0], "status": "paused", "unsent": True, "retry_requires_action": False}
+        }
         return
     else:
         assert not sent and not receipts
@@ -439,6 +445,7 @@ async def test_readiness_delivery_checkpoint(tmp_path, monkeypatch, mode):
             target_resolver=app.target_resolver,
             dispatcher=app.dispatcher,
             channel_store=app.channel_store,
+            delivery_lookup=app.delivery_lookup,
         )
         restored._readiness_key = app._readiness_key
         await restored.start()

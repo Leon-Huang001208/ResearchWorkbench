@@ -4184,6 +4184,41 @@ Classes:
   - methods: __init__, _get, _save, _prerequisite, publish, list, transition
 
 
+## `app/research_web/automation/handoff.py`
+
+Module docstring:
+> Host-only team transfer gates. Credentials and approval rules stay with their owners.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `market_store`
+- `models`
+
+Classes:
+- `Step`
+- `Grant`
+- `Confirmation`
+- `Paused`
+  - An internal step stopped before any submission.
+
+Functions:
+- `mark_handoff`
+  - Authenticated Host records the affected plan before changing its operator.
+- `affected`
+- `decide`
+  - Resolve a fresh, action-specific Host grant. Never persist reusable authority.
+- `allow_research`
+- `can_guard`
+- `send_authority`
+- `review_send`
+- `lookup`
+- `needs_lookup`
+- `restore_paused_retry`
+  - Keep lookup anchored to the actual send, never a blocked connection.
+
+
 ## `app/research_web/automation/models.py`
 
 Module docstring:
@@ -4351,7 +4386,7 @@ Classes:
   - Authenticated Host inputs for DataHub's single-period reader, never JSON.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver_completed, _deliver, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
 
 Functions:
 - `_definition_transaction`

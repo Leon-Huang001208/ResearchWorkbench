@@ -47,6 +47,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_asset_provider_normalization.py",
     "tests/research_web/test_asset_research_workspace.py",
     "tests/research_web/test_asset_workspace.py",
+    "tests/research_web/test_automation_handoff.py",
     "tests/research_web/test_automation_research_task.py",
     "tests/research_web/test_automation_routes.py",
     "tests/research_web/test_automation_schedule.py",
