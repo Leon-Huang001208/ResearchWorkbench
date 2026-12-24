@@ -750,6 +750,16 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush();
     assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
 
+    // Inline structured table preview for Excel/CSV artifact (calls m2.previewFile, renders <table>)
+    const artifactRow = filesView.querySelector('[data-workspace-file="artifacts/dcf_model.xlsx"]');
+    assert.ok(artifactRow);
+    const inlineBtn = Array.from(artifactRow.querySelectorAll('button')).find((b) => b.textContent === '预览');
+    assert.ok(inlineBtn, 'Inline preview button must render for CSV/XLSX artifacts');
+    inlineBtn.click();
+    await flush(100);
+    assert.ok(artifactRow.querySelector('table.fg-mini-table'), 'Inline preview for CSV/XLSX must render structured HTML table');
+    assert.match(artifactRow.querySelector('table.fg-mini-table').textContent, /78\.5/);
+
     // Open fullscreen preview for Excel artifact
     filesView.querySelector('button[aria-label="全屏预览 dcf_model.xlsx"]').click();
     await flush(100);
@@ -817,10 +827,12 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
 
-    // 7. Enhanced Left History Sidebar: Folders, Backend Search with snippet & match badges, Pin/Archive
+    // 7. Enhanced Left History Sidebar: Folders (including pinned session count), Backend Search with snippet & match badges
     const historyAside = container.querySelector('.fg-m2-history');
     assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
-    assert.match(historyAside.textContent, /白酒专题/);
+    const folderRow = historyAside.querySelector('[data-folder-id="fld-1"]');
+    assert.ok(folderRow, 'Topic folder row renders');
+    assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
     assert.match(historyAside.textContent, /外置/);
     const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
     searchInput._value = '600519';

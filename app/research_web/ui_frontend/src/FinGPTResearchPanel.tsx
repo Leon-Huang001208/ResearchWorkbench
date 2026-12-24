@@ -112,8 +112,12 @@ function isImageFile(name: string, mime?: string): boolean {
   return Boolean((mime && mime.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/i.test(name));
 }
 
+function isTableFile(name: string): boolean {
+  return /\.(csv|xlsx?|tsv)$/i.test(name);
+}
+
 function isTextFile(name: string): boolean {
-  return /\.(md|txt|py|csv|json|js|mjs|ts|tsx|log|yaml|yml|sql|html|css)$/i.test(name);
+  return /\.(md|txt|py|json|js|mjs|ts|tsx|log|yaml|yml|sql|html|css)$/i.test(name);
 }
 
 export interface FinGPTResearchPanelProps {
@@ -371,6 +375,8 @@ function WorkspaceFileRowItem({
   file,
   isInput,
   busyPath,
+  sessionId,
+  m2,
   onToggleInclude,
   onDeleteInput,
   onFullscreenPreview,
@@ -378,30 +384,35 @@ function WorkspaceFileRowItem({
   file: WorkspaceFileItem;
   isInput: boolean;
   busyPath: string;
+  sessionId?: string;
+  m2?: FinGPTM2Api;
   onToggleInclude?: (file: WorkspaceFileItem, next: boolean) => void;
   onDeleteInput?: (file: WorkspaceFileItem) => void;
   onFullscreenPreview: (file: WorkspaceFileItem) => void;
 }) {
   const [inlineOpen, setInlineOpen] = useState(false);
+  const [inlinePreview, setInlinePreview] = useState<FilePreviewResponse | null>(null);
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
   const [loadingInline, setLoadingInline] = useState(false);
   const previewHref = sanitizeHref(file.previewUrl);
   const downloadHref = sanitizeHref(file.downloadUrl || file.previewUrl);
   const isImage = isImageFile(file.name, file.mimeType);
-  const isText = !isImage && isTextFile(file.name);
+  const isTable = !isImage && isTableFile(file.name);
+  const isText = !isImage && !isTable && isTextFile(file.name);
+  const canInline = Boolean((isImage && previewHref) || ((isTable || isText) && (previewHref || (m2 && sessionId))));
   const isBusy = busyPath === file.path;
 
-  async function toggleInline() {
-    if (inlineOpen) {
-      setInlineOpen(false);
-      return;
-    }
-    setInlineOpen(true);
-    if (isImage || !isText || previewText !== null || !previewHref) return;
+  async function loadInlinePreview(sheet = '') {
     setLoadingInline(true);
     setPreviewError('');
     try {
+      if (m2 && sessionId) {
+        const structured = await m2.previewFile(file.path, { sheet, maxRows: 50 });
+        setInlinePreview(structured);
+        return;
+      }
+      if (!previewHref) return;
       const res = await fetch(previewHref, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`无法预览（HTTP ${res.status}）`);
       setPreviewText((await res.text()).slice(0, 24000));
@@ -410,6 +421,17 @@ function WorkspaceFileRowItem({
     } finally {
       setLoadingInline(false);
     }
+  }
+
+  async function toggleInline() {
+    if (inlineOpen) {
+      setInlineOpen(false);
+      return;
+    }
+    setInlineOpen(true);
+    if (isImage) return;
+    if (inlinePreview !== null || previewText !== null) return;
+    await loadInlinePreview();
   }
 
   return (
@@ -435,7 +457,7 @@ function WorkspaceFileRowItem({
         </Badge>
         {formatFileSize(file.sizeBytes) && <small className="is-num">{formatFileSize(file.sizeBytes)}</small>}
         <div className="fg-workspace-file-actions">
-          {previewHref && (isImage || isText) && (
+          {canInline && (
             <Button size="sm" variant="ghost" aria-expanded={inlineOpen} pending={loadingInline} onClick={() => void toggleInline()}>
               {inlineOpen ? '收起' : '预览'}
             </Button>
@@ -477,10 +499,53 @@ function WorkspaceFileRowItem({
         </div>
       </div>
       {inlineOpen && (
-        <div className="fg-workspace-preview">
+        <div className="fg-workspace-preview" data-inline-kind={inlinePreview?.kind || (isImage ? 'image' : 'text')}>
           {isImage && previewHref && <img src={previewHref} alt={file.name} />}
           {previewError && <small role="alert" className="fg-error">{previewError}</small>}
-          {!isImage && previewText !== null && <pre>{previewText}</pre>}
+          {!isImage && inlinePreview?.kind === 'table' && (
+            <div className="fg-inline-table-preview">
+              <div className="fg-inline-table-bar">
+                <small className="is-num">
+                  {inlinePreview.totalRows !== undefined
+                    ? `共 ${inlinePreview.totalRows} 行${inlinePreview.truncated ? '（已截断，可全屏查看）' : ''}`
+                    : `${(inlinePreview.rows || []).length} 行`}
+                </small>
+                {inlinePreview.sheetNames && inlinePreview.sheetNames.length > 1 && (
+                  <Select
+                    aria-label={`切换 ${file.name} 工作表`}
+                    value={inlinePreview.activeSheet || inlinePreview.sheetNames[0]}
+                    onChange={(e) => void loadInlinePreview(e.target.value)}
+                  >
+                    {inlinePreview.sheetNames.map((sheet) => (
+                      <option key={sheet} value={sheet}>{sheet}</option>
+                    ))}
+                  </Select>
+                )}
+              </div>
+              <div className="fg-mini-table-wrap">
+                <table className="fg-mini-table">
+                  <thead>
+                    <tr>{(inlinePreview.columns || []).map((col, idx) => <th key={idx}>{col}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {(inlinePreview.rows || []).map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cell, cIdx) => <td key={cIdx}>{cell == null ? '' : String(cell)}</td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {!isImage && inlinePreview?.kind === 'text' && (
+            /\.md$/i.test(file.name) ? (
+              <div className="fg-body"><SafeMarkdown content={inlinePreview.text || ''} /></div>
+            ) : (
+              <pre>{inlinePreview.text || ''}</pre>
+            )
+          )}
+          {!isImage && !inlinePreview && previewText !== null && <pre>{previewText}</pre>}
         </div>
       )}
     </li>
@@ -1006,6 +1071,8 @@ export function FinGPTResearchPanel({
                     file={f}
                     isInput
                     busyPath={busyPath}
+                    sessionId={sessionId}
+                    m2={m2}
                     onToggleInclude={m2 ? handleToggleInput : undefined}
                     onDeleteInput={m2 ? handleDeleteInput : undefined}
                     onFullscreenPreview={(file) => void openFullscreenPreview(file)}
@@ -1030,6 +1097,8 @@ export function FinGPTResearchPanel({
                     file={f}
                     isInput={false}
                     busyPath={busyPath}
+                    sessionId={sessionId}
+                    m2={m2}
                     onFullscreenPreview={(file) => void openFullscreenPreview(file)}
                   />
                 ))}
