@@ -2,6 +2,13 @@
 import { executeDataTool } from './datahub-client.mjs';
 import { isRunning, sessionHash, terminalEngineFor } from './core.mjs';
 import { deskHealthReady } from './qa-mount.mjs';
+import {
+  BUILTIN_TO_EXTERNAL_TOOLTIP,
+  EXTERNAL_TO_BUILTIN_TOOLTIP,
+  harnessesAuthorized,
+  projectHarnessSession,
+  resolveSessionFamily,
+} from './fingpt-harness-client.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
 const label = value => typeof value === 'string' ? value : '';
@@ -303,46 +310,73 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   const s = controller.state;
   const d = s.detail || {};
   const sid = d.id;
-  const terminal = s.route.page === 'fingpt' && (s.detail ? d.fingpt_terminal === true : s.route.terminal);
+  const isExternalSession = resolveSessionFamily(d) === 'external_harness';
+  const terminal = s.route.page === 'fingpt' && (s.detail ? (d.fingpt_terminal === true || isExternalSession) : s.route.terminal);
   if (!terminal) return undefined;
   const enabled = list(catalog.capabilities).filter(c => c.enabled && Number.isInteger(c.version));
   const tools = list(catalog.tools).filter(t => t.selectable && t.id !== 'web_search');
   const session = () => {
-    if (!sid || s.detail?.id !== sid || !s.detail.fingpt_terminal) throw new Error('研究会话已切换，请重新打开。');
+    if (!sid || s.detail?.id !== sid || (!s.detail.fingpt_terminal && s.detail.session_family !== 'external_harness')) throw new Error('研究会话已切换，请重新打开。');
     return sid;
   };
   const change = callback => { callback(); render(); };
   const read = (dataset, args, signal) => readTerminalData(api, 'query_external_dataset', localDataset(dataset, args), signal);
-  const desk=d.execution_engine==='alphadesk'?projectDesk(d,tools,answerFeedback):null;
-  const sources = desk?.current?.sources ?? projectSources(d);
-  const actions = desk?.steps ?? actionTrail(d,tools,sources);
+  const harnessProj = isExternalSession ? projectHarnessSession(d, answerFeedback) : null;
+  const desk = !isExternalSession && d.execution_engine==='alphadesk'?projectDesk(d,tools,answerFeedback):null;
+  const sources = harnessProj?.sources ?? desk?.current?.sources ?? projectSources(d);
+  const actions = harnessProj?.steps ?? desk?.steps ?? actionTrail(d,tools,sources);
   const toolSources=new Map(tools.flatMap(tool=>list(tool.source_bindings).map(item=>[item.source_id,item.source_name])));
-  for (const source of (desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
+  for (const source of (harnessProj ? harnessProj.sources : desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
   const validReport = d.research_quality?.status !== 'invalid' && ['checked','passed','incomplete'].includes(d.research_report?.quality);
+  const isExternalSelected = isExternalSession || (!sid && Boolean(s.selectedHarnessId) && harnessesAuthorized(catalog));
+  const externalHistory = list(catalog.harnessSessions).filter(t => !t.deleted_at).map(t => {
+    const active = t.id === sid;
+    const status = active ? d.status : t.status;
+    const running = isRunning(status) || Boolean(active && d.can_cancel);
+    const harnessLabel = [t.harness_name || t.harness_id, t.model].filter(Boolean).join(' · ');
+    return {
+      id: t.id, title: t.title || '外置研究', mode: active ? (d.mode || d.research_mode || 'quick') : (t.mode || t.research_mode || 'quick'),
+      model: harnessLabel || t.model, running, status, sessionFamily: 'external_harness',
+      time: Number(t.updated_at) || Date.parse(t.updated_at) / 1000 || 0,
+      href: sessionHash({ ...t, session_family: 'external_harness' }),
+    };
+  });
+  const builtinHistory = list(catalog.sessions).filter(t => t.fingpt_terminal && !t.deleted_at).map(t => {
+    const active=t.id===sid;
+    const status=active?d.status:t.status;
+    const running=isRunning(status) || Boolean(active && d.can_cancel);
+    const pct=active?desk?.current?.pct:t.fingpt_progress;
+    return {id:t.id,title:t.title,mode:active?d.research_mode:t.research_mode,
+      model:t.model,running,status,sessionFamily:'builtin',progress:running && Number.isInteger(pct) && pct>=0 && pct<=100?pct:undefined,
+      time:Number(t.updated_at)||Date.parse(t.updated_at)/1000,href:sessionHash(t)};
+  });
+  const mergedHistory = [...externalHistory, ...builtinHistory].sort((a, b) => (b.time || 0) - (a.time || 0));
+  const sessionFamily = resolveSessionFamily(d);
+  const boundaryHint = sessionFamily === 'external_harness'
+    ? EXTERNAL_TO_BUILTIN_TOOLTIP
+    : sessionFamily === 'builtin'
+      ? BUILTIN_TO_EXTERNAL_TOOLTIP
+      : '';
   return {
     openReferences,
-    engine:d.execution_engine || s.terminalEngine || 'alphadesk', model:d.model || '',
+    sessionFamily,
+    boundaryHint,
+    workspaceFiles: harnessProj?.workspaceFiles || [],
+    engine: isExternalSession ? 'external_harness' : (d.execution_engine || s.terminalEngine || 'alphadesk'),
+    model: isExternalSession ? [d.harness_name || d.harness_id, d.model].filter(Boolean).join(' · ') : (d.model || ''),
     recipe:s.deskSkill || undefined,
     options:(engine,recipe)=>controller.setTerminalOptions(engine,recipe),
-    desk:desk?.current,
-    lastMode: d.research_mode || '',
-    ready: deskHealthReady(catalog.runtime) || (catalog.runtime?.connected === true && catalog.runtime.credential_configured !== false),
-    runError: desk?.current?.error || label(d.error) || ({blocked:'该轮任务被中止，已保留成功取得的数据。请新建研究重试。',failed:'本次执行未成功，请检查模型和工具状态。',interrupted:'本轮连接中断，已保留研究记录。',incomplete:'本轮内容未生成完，可继续追问。'})[d.status] || '',
-    duration: Number(desk?.current?.duration || d.duration_ms || 0), skillName:label(desk?.current?.skill || d.capability?.id),
-    running: isRunning(d.status) || Boolean(d.can_cancel),
-    status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status)),
-    history: list(catalog.sessions).filter(t => t.fingpt_terminal && !t.deleted_at).map(t => {
-      const active=t.id===sid;
-      const status=active?d.status:t.status;
-      const running=isRunning(status) || Boolean(active && d.can_cancel);
-      const pct=active?desk?.current?.pct:t.fingpt_progress;
-      return {id:t.id,title:t.title,mode:active?d.research_mode:t.research_mode,
-        model:t.model,running,status,progress:running && Number.isInteger(pct) && pct>=0 && pct<=100?pct:undefined,
-        time:Number(t.updated_at)||Date.parse(t.updated_at)/1000,href:sessionHash(t)};
-    }),
-    refreshHistory:()=>loadCatalog(['sessions']),
+    desk: harnessProj?.current || desk?.current,
+    lastMode: d.mode || d.research_mode || '',
+    ready: isExternalSelected || deskHealthReady(catalog.runtime) || (catalog.runtime?.connected === true && catalog.runtime.credential_configured !== false),
+    runError: harnessProj ? label(d.error) : (desk?.current?.error || label(d.error) || ({blocked:'该轮任务被中止，已保留成功取得的数据。请新建研究重试。',failed:'本次执行未成功，请检查模型和工具状态。',interrupted:'本轮连接中断，已保留研究记录。',incomplete:'本轮内容未生成完，可继续追问。'})[d.status] || ''),
+    duration: Number(harnessProj?.current?.duration || desk?.current?.duration || d.duration_ms || 0), skillName:label(desk?.current?.skill || d.capability?.id),
+    running: isRunning(d.status) || Boolean(d.can_cancel) || Boolean(isExternalSession && d.active_turn_id),
+    status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status) || (isExternalSession && d.active_turn_id)),
+    history: mergedHistory,
+    refreshHistory:()=>loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),
-    messages: desk?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
+    messages: harnessProj?.messages || desk?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
       id:m.id,seq:m.seq,role:m.role,text:m.text,streaming:m.streaming,
       feedback:answerFeedback.get(m.id),intermediate:actions.some(a=>a.kind==='summary' && m.seq===a.seq),
     })),
@@ -361,7 +395,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const result = await api.datasetRows(id,datasetId,...page);
       return result.items;
     },
-    plan: desk?.current?.plan || (d.research_plan?.status === 'available' ? list(d.research_plan.items).map(t=>({title:t.content,status:t.status})) : []),
+    plan: harnessProj?.plan || desk?.current?.plan || (d.research_plan?.status === 'available' ? list(d.research_plan.items).map(t=>({title:t.content,status:t.status})) : []),
     notes: validReport ? list(d.research_report.notes).map(n => label(n.text)).filter(Boolean) : [],
     report: validReport ? list(d.research_report.sections).map(n => [label(n.title),label(n.text || n.content)].filter(Boolean).join('\n')).join('\n\n') : '',
     quality: d.research_quality?.status,
@@ -404,11 +438,44 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     setDraft: value=>controller.setDraft(value),
     async send(text) {
       if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
+      if (!text.trim()) return;
+      if (isExternalSelected) {
+        const harnessId = s.selectedHarnessId || d.harness_id;
+        const model = s.selectedHarnessModel || d.model || undefined;
+        const mode = s.researchMode || 'quick';
+        const asOf = s.researchAsOf || undefined;
+        if (!harnessId) throw new Error('请先选择一个外置 Harness。');
+        let targetId = sid;
+        if (!targetId) {
+          const title = Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 55).join('');
+          const created = await api.createFingptHarnessSession({ title, harness_id: harnessId, model, mode, as_of: asOf });
+          if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
+          targetId = created.id;
+          history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
+          await showRoute();
+        }
+        const turnRes = await api.sendFingptHarnessTurn(targetId, {
+          prompt: text.trim(),
+          harness_id: harnessId,
+          model,
+          mode,
+          as_of: asOf,
+          ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
+        });
+        controller.setDraft('');
+        if (turnRes?.session && s.route.sessionId === targetId) {
+          s.detail = turnRes.session;
+          render();
+        } else {
+          await controller.refresh();
+        }
+        void loadCatalog(['harnessSessions']);
+        return;
+      }
       const intended = terminalEngineFor(s);
       const deskSkill = s.deskSkill;
       const reason = sendBlockReason(intended);
       if (reason) throw new Error(reason);
-      if (!text.trim()) return;
       controller.setDraft(text);
       if (!await ensureSession(intended)) throw new Error(s.error || '无法打开研究，请从左侧新建研究。');
       if (!s.detail?.fingpt_terminal || s.detail.execution_engine!==intended ||

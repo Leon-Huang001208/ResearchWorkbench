@@ -11,6 +11,11 @@ export interface WorkspaceOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  disabledReason?: string;
+  group?: string;
+  family?: 'external_harness' | 'builtin';
+  harnessId?: string;
+  statusLabel?: string;
   meta?: string;
 }
 
@@ -231,6 +236,8 @@ export interface FinGPTWorkspaceProps {
   composerKey?: string;
   model: string;
   modelOptions: (WorkspaceOption & { group?: string })[];
+  sessionFamily?: 'external_harness' | 'builtin' | null;
+  harnessesAllowed?: boolean;
   researchDepth: string;
   researchDepthOptions: WorkspaceOption[];
   researchAsOf: string;

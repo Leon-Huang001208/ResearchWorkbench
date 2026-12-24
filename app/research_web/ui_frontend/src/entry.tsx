@@ -34,6 +34,13 @@ export type {
 export { CONTEXT_TABS, ContextPanel } from './ContextPanel';
 export type { ContextPanelProps, ContextTabId } from './ContextPanel';
 export { SettingsWorkbench } from './SettingsWorkbench';
+export { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
+export type {
+  ExternalHarnessPreference,
+  ExternalHarnessProbe,
+  ExternalHarnessSpec,
+  ExternalHarnessesResponse,
+} from './ExternalHarnessesSettings';
 export { PluginsSettingsTab } from './PluginsSettingsTab';
 export type { PluginsSettingsTabProps, PluginWorkspaceUser } from './PluginsSettingsTab';
 export type {

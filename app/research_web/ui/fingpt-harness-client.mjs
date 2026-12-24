@@ -1,0 +1,961 @@
+/**
+ * FinGPT M1 External Harness client helpers:
+ * - Grouped Harness / Model option builder with session-family switching boundary
+ * - Millisecond optimistic instant switcher (no state.busy lock, no blocking loadCatalog)
+ * - Unified 5-artifact projection & granular SSE event reducer
+ * - Real duration / token formatters (strictly '--' when unavailable)
+ */
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const safeText = (value, fallback = '') => (value == null ? fallback : String(value));
+
+export const EXTERNAL_TO_BUILTIN_TOOLTIP = '内置与外置不互通，如需使用请新建会话';
+export const BUILTIN_TO_EXTERNAL_TOOLTIP = '过渡内置会话与外置不互通，请新建研究使用外置 Harness';
+
+export const EXTERNAL_HARNESS_GROUP_LABEL = '外置 Harness';
+export const BUILTIN_LEGACY_GROUP_LABEL = '过渡内置 · 即将下线';
+
+const EXCLUDED_FINGPT_HARNESS_RE = /workbuddy|claude[_ -]?desktop|t3[_ -]?code/i;
+
+export const HARNESS_STATUS_LABELS = Object.freeze({
+  ready: '就绪',
+  missing_binary: '未安装',
+  not_installed: '未安装',
+  needs_config: '待配置',
+  unconfigured: '待配置',
+  disabled: '已停用',
+  unreachable: '不可达',
+  error: '异常',
+});
+
+export function harnessStatusLabel(item) {
+  if (!item || typeof item !== 'object') return '未安装';
+  const status = safeText(item.status).trim().toLowerCase();
+  if (status && Object.hasOwn(HARNESS_STATUS_LABELS, status)) {
+    return HARNESS_STATUS_LABELS[status];
+  }
+  return item.available ? '就绪' : '未安装';
+}
+
+export function isHarnessAllowedForFinGPT(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.fingpt_supported === false) return false;
+  if (item.enabled === false) return false;
+  const check = `${safeText(item.id)} ${safeText(item.name)} ${safeText(item.command)}`;
+  if (EXCLUDED_FINGPT_HARNESS_RE.test(check)) return false;
+  return true;
+}
+
+export function harnessModelsFor(item) {
+  if (!item || typeof item !== 'object') return [];
+  const raw = [
+    ...asArray(item.available_models),
+    ...asArray(item.custom_models),
+    ...asArray(item.models),
+    item.model,
+    item.default_model,
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    const id = safeText(typeof entry === 'string' ? entry : entry?.id || entry?.value || entry?.name).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = safeText(typeof entry === 'string' ? entry : entry?.name || entry?.label || id).trim() || id;
+    out.push({ id, label });
+  }
+  return out;
+}
+
+export function encodeExternalHarnessValue(harnessId, model = '') {
+  return JSON.stringify({
+    kind: 'external_harness',
+    harnessId: safeText(harnessId),
+    model: safeText(model),
+  });
+}
+
+export function encodeBuiltinModelValue({ engine = 'alphadesk', profileId = '', provider = '', model = '' } = {}) {
+  const payload = { kind: 'builtin', engine };
+  if (profileId) payload.profileId = profileId;
+  if (provider) payload.provider = provider;
+  if (model) payload.model = model;
+  return JSON.stringify(payload);
+}
+
+export function parseComposerModelSelection(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return null;
+  if (rawValue === 'local') return { kind: 'local' };
+  if (rawValue === 'runtime-current') return { kind: 'runtime-current' };
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed.kind === 'external_harness' && parsed.harnessId) {
+      return {
+        kind: 'external_harness',
+        harnessId: safeText(parsed.harnessId),
+        model: safeText(parsed.model),
+      };
+    }
+    if (parsed.kind === 'builtin') {
+      return {
+        kind: 'builtin',
+        engine: parsed.engine === 'dsh' ? 'dsh' : 'alphadesk',
+        profileId: safeText(parsed.profileId),
+        provider: safeText(parsed.provider),
+        model: safeText(parsed.model),
+      };
+    }
+    if (parsed.profileId || parsed.provider || parsed.model) {
+      return {
+        kind: 'builtin',
+        engine: 'alphadesk',
+        profileId: safeText(parsed.profileId),
+        provider: safeText(parsed.provider),
+        model: safeText(parsed.model),
+        legacy: true,
+      };
+    }
+  } catch {
+    return { kind: 'builtin', engine: 'alphadesk', model: rawValue, legacy: true };
+  }
+  return null;
+}
+
+export function resolveSessionFamily(detail) {
+  if (!detail || !detail.id) return null;
+  if (detail.session_family === 'external_harness' || detail.execution_engine === 'external_harness') {
+    return 'external_harness';
+  }
+  return 'builtin';
+}
+
+export function harnessesAuthorized(catalog) {
+  const registry = catalog?.harnesses;
+  if (!registry || typeof registry !== 'object') return false;
+  if (registry.access_allowed === false || registry.allowed === false) return false;
+  return Array.isArray(registry.items) && registry.items.some(isHarnessAllowedForFinGPT);
+}
+
+/**
+ * Build grouped composer model/harness options.
+ * - When external harnesses are authorized (primary/admin account), builds two clear groups:
+ *   1) 外置 Harness (Codex / Claude Code / Antigravity / 外部 DSH / custom CLIs)
+ *   2) 过渡内置 · 即将下线 (内置 AlphaDesk / 内置 DSH)
+ *   and enforces the external <-> built-in switching boundary via disabled + disabledReason.
+ * - When external harnesses are NOT present/authorized (non-primary tenant or legacy views),
+ *   preserves the exact legacy built-in profile options without leaking external harnesses.
+ */
+export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, detail = null, page = 'fingpt' } = {}) {
+  const activeRuntimeModel = safeText(catalog?.runtime?.model || state?.model || '');
+  const provider = catalog?.runtime?.provider;
+  const profiles = asArray(page === 'claw' ? [] : catalog?.modelProfiles).filter(
+    (item) => item?.id && item.model && !item.archived,
+  );
+  const rawModelInput = asArray(catalog?.models).length ? asArray(catalog.models) : asArray(state?.models);
+  const hasExternalHarnesses = page === 'fingpt' && harnessesAuthorized(catalog);
+  const sessionFamily = resolveSessionFamily(detail);
+
+  if (!hasExternalHarnesses) {
+    const modelOptions = [];
+    let matchedModelOption;
+    for (const item of profiles) {
+      const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
+      const reason = item.uncertain
+        ? '提交结果未知'
+        : !needsKey || item.credential_configured === true
+          ? ''
+          : item.credential_configured === false
+            ? '未配置凭据'
+            : '凭据状态未知';
+      const group = asArray(catalog?.models).find((entry) => entry?.provider === item.provider);
+      const display = asArray(group?.models).find((model) => model?.id === item.model)?.name || item.model;
+      const duplicate = profiles.some((other) => other.id !== item.id && other.model === item.model);
+      const name = duplicate ? `${display} · ${item.name || item.provider}` : display;
+      const option = {
+        value: JSON.stringify({ profileId: item.id }),
+        group: item.name || item.provider,
+        label: reason ? `${name}（${reason}）` : name,
+        disabled: Boolean(reason),
+        disabledReason: reason || undefined,
+        family: 'builtin',
+      };
+      modelOptions.push(option);
+      if (
+        item.active &&
+        (!provider || provider === item.provider) &&
+        (!activeRuntimeModel || item.model === activeRuntimeModel)
+      ) {
+        matchedModelOption = option;
+      }
+    }
+    const awaitingProfiles =
+      page !== 'claw' && (catalog?.pending?.has?.('modelProfiles') || catalog?.errors?.modelProfiles);
+    for (const entry of profiles.length || awaitingProfiles ? [] : rawModelInput) {
+      const grouped = Array.isArray(entry?.models);
+      for (const m of grouped ? entry.models : [entry]) {
+        const modelId = safeText(typeof m === 'string' ? m : m?.id || m?.value || m?.name);
+        if (!modelId) continue;
+        const option = {
+          value: grouped ? JSON.stringify({ provider: entry.provider || 'default', model: modelId }) : modelId,
+          label: safeText(typeof m === 'string' ? m : m?.name || m?.label || modelId),
+          disabled: Boolean(m?.disabled),
+          family: 'builtin',
+        };
+        modelOptions.push(option);
+        if (
+          !matchedModelOption &&
+          modelId === activeRuntimeModel &&
+          (!provider || !grouped || provider === entry.provider)
+        ) {
+          matchedModelOption = option;
+        }
+      }
+    }
+    if (!matchedModelOption && (profiles.length || activeRuntimeModel || !modelOptions.length)) {
+      const runtime = catalog?.runtime;
+      const canRestore =
+        page === 'fingpt' &&
+        catalog?.errors?.modelProfiles &&
+        runtime?.connected === true &&
+        runtime.model &&
+        provider &&
+        runtime.credential_configured === true;
+      matchedModelOption = {
+        value: 'runtime-current',
+        label: activeRuntimeModel || '默认模型',
+        disabled: !canRestore,
+        family: 'builtin',
+      };
+      modelOptions.unshift(matchedModelOption);
+    }
+    return {
+      model: safeText(matchedModelOption?.value || modelOptions[0]?.value || 'default'),
+      modelOptions,
+      sessionFamily,
+      harnessesAllowed: false,
+    };
+  }
+
+  const modelOptions = [];
+  const externalDisabled = sessionFamily === 'builtin';
+  const builtinDisabled = sessionFamily === 'external_harness';
+
+  const harnessItems = asArray(catalog.harnesses.items).filter(isHarnessAllowedForFinGPT);
+  const pref = catalog.harnesses.preference || {};
+  const desiredHarnessId =
+    sessionFamily === 'external_harness'
+      ? safeText(detail?.harness_id || state?.selectedHarnessId)
+      : sessionFamily === 'builtin'
+        ? ''
+        : safeText(
+            state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
+              ? state.selectedHarnessId
+              : pref.effective_harness_id || pref.harness_id || '',
+          );
+  const desiredHarnessModel =
+    sessionFamily === 'external_harness'
+      ? safeText(detail?.model || state?.selectedHarnessModel)
+      : sessionFamily === 'builtin'
+        ? ''
+        : safeText(
+            state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
+              ? state.selectedHarnessModel
+              : pref.effective_model || pref.model || '',
+          );
+
+  let matchedOption = null;
+
+  // Group 1: External Harnesses
+  for (const item of harnessItems) {
+    const statusText = harnessStatusLabel(item);
+    const models = harnessModelsFor(item);
+    const entries = models.length ? models : [{ id: safeText(item.default_model || item.model || ''), label: '' }];
+    for (const modelEntry of entries) {
+      const value = encodeExternalHarnessValue(item.id, modelEntry.id);
+      const baseName = modelEntry.label ? `${item.name} · ${modelEntry.label}` : item.name;
+      const option = {
+        value,
+        group: EXTERNAL_HARNESS_GROUP_LABEL,
+        label: `${baseName}（${statusText}）`,
+        disabled: externalDisabled,
+        disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+        family: 'external_harness',
+        harnessId: item.id,
+        statusLabel: statusText,
+        meta: item.available ? 'ready' : safeText(item.status || 'not_installed'),
+      };
+      modelOptions.push(option);
+      if (
+        !matchedOption &&
+        desiredHarnessId === item.id &&
+        (!desiredHarnessModel || desiredHarnessModel === modelEntry.id)
+      ) {
+        matchedOption = option;
+      }
+    }
+  }
+  if (!matchedOption && desiredHarnessId) {
+    matchedOption = modelOptions.find((opt) => opt.family === 'external_harness' && opt.harnessId === desiredHarnessId) || null;
+  }
+
+  // Group 2: Legacy Built-in (Transitional)
+  const activeProfile =
+    profiles.find(
+      (item) =>
+        item.active &&
+        (!provider || provider === item.provider) &&
+        (!activeRuntimeModel || item.model === activeRuntimeModel),
+    ) || profiles.find((item) => item.active);
+  const activeEngine = detail?.execution_engine === 'dsh' || state?.terminalEngine === 'dsh' ? 'dsh' : 'alphadesk';
+  const builtinLabelSuffix = activeRuntimeModel ? ` · ${activeRuntimeModel}` : '';
+
+  const alphaOption = {
+    value: encodeBuiltinModelValue({
+      engine: 'alphadesk',
+      profileId: activeProfile?.id || '',
+      model: activeRuntimeModel,
+    }),
+    group: BUILTIN_LEGACY_GROUP_LABEL,
+    label: `内置 AlphaDesk${builtinLabelSuffix}`,
+    disabled: builtinDisabled,
+    disabledReason: builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined,
+    family: 'builtin',
+  };
+  const dshOption = {
+    value: encodeBuiltinModelValue({
+      engine: 'dsh',
+      profileId: activeProfile?.id || '',
+      model: activeRuntimeModel,
+    }),
+    group: BUILTIN_LEGACY_GROUP_LABEL,
+    label: `内置 DSH${builtinLabelSuffix}`,
+    disabled: builtinDisabled,
+    disabledReason: builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined,
+    family: 'builtin',
+  };
+  modelOptions.push(alphaOption, dshOption);
+
+  // Also include additional built-in model profiles so users on built-in sessions can switch models
+  for (const item of profiles) {
+    if (activeProfile && item.id === activeProfile.id) continue;
+    const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
+    const credReason = item.uncertain
+      ? '提交结果未知'
+      : !needsKey || item.credential_configured === true
+        ? ''
+        : item.credential_configured === false
+          ? '未配置凭据'
+          : '凭据状态未知';
+    const disabledReason = builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : credReason || undefined;
+    const option = {
+      value: encodeBuiltinModelValue({ engine: activeEngine, profileId: item.id, model: item.model }),
+      group: BUILTIN_LEGACY_GROUP_LABEL,
+      label: credReason ? `内置 ${item.model} · ${item.name || item.provider}（${credReason}）` : `内置 ${item.model} · ${item.name || item.provider}`,
+      disabled: Boolean(disabledReason),
+      disabledReason,
+      family: 'builtin',
+    };
+    modelOptions.push(option);
+  }
+
+  if (!matchedOption) {
+    if (sessionFamily === 'builtin' || state?.selectedHarnessId === '') {
+      matchedOption = activeEngine === 'dsh' ? dshOption : alphaOption;
+    } else {
+      matchedOption =
+        modelOptions.find((opt) => opt.family === 'external_harness' && opt.meta === 'ready') ||
+        modelOptions.find((opt) => opt.family === 'external_harness') ||
+        alphaOption;
+    }
+  }
+
+  return {
+    model: safeText(matchedOption?.value || modelOptions[0]?.value || 'default'),
+    modelOptions,
+    sessionFamily,
+    harnessesAllowed: true,
+  };
+}
+
+/**
+ * Millisecond optimistic model/harness switcher.
+ * - Updates UI state synchronously (<1ms)
+ * - NEVER sets state.busy
+ * - NEVER runs blocking loadCatalog(['runtime', 'models', 'modelProfiles'])
+ * - NEVER blocks when other sessions are running in background
+ * - Persists asynchronously in background and rolls back with toast ONLY on error
+ */
+export function createOptimisticModelSwitcher({
+  state,
+  catalog,
+  api,
+  render = () => {},
+  notify = () => {},
+  safeLog = () => {},
+  onBuiltinEngineChange = null,
+}) {
+  let switchSeq = 0;
+
+  return async function switchModel(rawValue) {
+    const selection = parseComposerModelSelection(rawValue);
+    if (!selection || selection.kind === 'local' || selection.kind === 'runtime-current') return false;
+
+    const sessionFamily = resolveSessionFamily(state.detail);
+
+    // Hard boundary check: external <-> built-in never cross-switch in the same session
+    if (selection.kind === 'external_harness' && sessionFamily === 'builtin') {
+      notify(BUILTIN_TO_EXTERNAL_TOOLTIP, { tone: 'warning', dedupeKey: 'harness-boundary' });
+      return false;
+    }
+    if (selection.kind === 'builtin' && sessionFamily === 'external_harness') {
+      notify(EXTERNAL_TO_BUILTIN_TOOLTIP, { tone: 'warning', dedupeKey: 'harness-boundary' });
+      return false;
+    }
+
+    const seq = ++switchSeq;
+    const previous = {
+      selectedHarnessId: state.selectedHarnessId,
+      selectedHarnessModel: state.selectedHarnessModel,
+      terminalEngine: state.terminalEngine,
+      detailHarnessId: state.detail?.harness_id,
+      detailHarnessName: state.detail?.harness_name,
+      detailModel: state.detail?.model,
+      pref: catalog?.harnesses?.preference ? { ...catalog.harnesses.preference } : null,
+      runtimeModel: catalog?.runtime?.model,
+      runtimeProvider: catalog?.runtime?.provider,
+      activeProfileIds: asArray(catalog?.modelProfiles).map((p) => [p.id, Boolean(p.active)]),
+    };
+
+    if (selection.kind === 'external_harness') {
+      const items = asArray(catalog?.harnesses?.items);
+      const target = items.find((item) => item.id === selection.harnessId);
+      const nextModel = selection.model || safeText(target?.default_model || target?.model || '');
+      const nextName = safeText(target?.name || selection.harnessId);
+
+      // 1. Synchronous optimistic update (ZERO busy lock, instant UI feedback)
+      state.selectedHarnessId = selection.harnessId;
+      state.selectedHarnessModel = nextModel;
+      state.terminalEngine = 'external_harness';
+      if (state.detail && sessionFamily === 'external_harness') {
+        state.detail = {
+          ...state.detail,
+          harness_id: selection.harnessId,
+          harness_name: nextName,
+          model: nextModel,
+        };
+      }
+      if (catalog?.harnesses) {
+        catalog.harnesses.preference = {
+          ...(catalog.harnesses.preference || {}),
+          harness_id: selection.harnessId,
+          model: nextModel,
+          effective_harness_id: selection.harnessId,
+          effective_model: nextModel,
+        };
+      }
+      render();
+
+      if (target && !target.available) {
+        notify(`「${nextName}」当前${harnessStatusLabel(target)}，可在「设置 → 外部 Agent」检查配置。`, {
+          tone: 'warning',
+          dedupeKey: `harness-not-ready:${selection.harnessId}`,
+        });
+      }
+
+      // 2. Background async persistence (never blocks UI or other sessions)
+      try {
+        const tasks = [];
+        if (state.detail?.id && sessionFamily === 'external_harness' && api.switchFingptHarness) {
+          tasks.push(
+            api.switchFingptHarness(state.detail.id, {
+              harness_id: selection.harnessId,
+              model: nextModel || undefined,
+              mode: state.researchMode || undefined,
+            }),
+          );
+        }
+        if (api.setHarnessPreference) {
+          tasks.push(
+            api.setHarnessPreference({
+              harness_id: selection.harnessId,
+              model: nextModel || undefined,
+              mode: state.researchMode || undefined,
+            }),
+          );
+        }
+        const results = await Promise.all(tasks);
+        if (seq !== switchSeq) return true;
+        // Reconcile server snapshot if session switch returned updated detail
+        if (state.detail?.id && sessionFamily === 'external_harness' && results[0]?.id === state.detail.id) {
+          state.detail = { ...state.detail, ...results[0] };
+        }
+        const prefRes = results.at(-1);
+        if (catalog?.harnesses && prefRes && (prefRes.harness_id || prefRes.effective_harness_id)) {
+          catalog.harnesses.preference = { ...(catalog.harnesses.preference || {}), ...prefRes };
+        }
+        render();
+        return true;
+      } catch (err) {
+        if (seq !== switchSeq) return false;
+        // Rollback cleanly on error
+        state.selectedHarnessId = previous.selectedHarnessId;
+        state.selectedHarnessModel = previous.selectedHarnessModel;
+        state.terminalEngine = previous.terminalEngine;
+        if (state.detail && sessionFamily === 'external_harness') {
+          state.detail = {
+            ...state.detail,
+            harness_id: previous.detailHarnessId,
+            harness_name: previous.detailHarnessName,
+            model: previous.detailModel,
+          };
+        }
+        if (catalog?.harnesses) {
+          catalog.harnesses.preference = previous.pref;
+        }
+        safeLog('composer_harness_switch_failed', { status: err?.status });
+        notify(err?.message || '外置 Harness 切换失败，已恢复原选择。', {
+          tone: 'error',
+          dedupeKey: 'harness-switch-error',
+        });
+        render();
+        return false;
+      }
+    }
+
+    // Built-in engine / legacy model switch (non-blocking optimistic)
+    state.selectedHarnessId = '';
+    state.selectedHarnessModel = '';
+    state.terminalEngine = selection.engine || 'alphadesk';
+    onBuiltinEngineChange?.(state.terminalEngine);
+
+    const profile = selection.profileId
+      ? asArray(catalog?.modelProfiles).find((item) => item.id === selection.profileId)
+      : null;
+    if (profile && catalog?.modelProfiles) {
+      for (const item of catalog.modelProfiles) {
+        item.active = item.id === profile.id;
+      }
+      if (catalog.runtime) {
+        catalog.runtime = { ...catalog.runtime, model: profile.model, provider: profile.provider };
+      }
+    } else if (selection.model && catalog?.runtime) {
+      catalog.runtime = {
+        ...catalog.runtime,
+        model: selection.model,
+        ...(selection.provider ? { provider: selection.provider } : {}),
+      };
+    }
+    render();
+
+    // Only call backend if an actual built-in profile or provider/model changed
+    const needsBackendCall =
+      (selection.profileId && !previous.activeProfileIds.some(([id, active]) => id === selection.profileId && active)) ||
+      (!selection.profileId && selection.provider && selection.model);
+    if (!needsBackendCall) return true;
+
+    try {
+      let body = null;
+      if (!selection.profileId) {
+        body = { provider: selection.provider, model: selection.model };
+        if (body.provider === 'openai-compatible') {
+          const connection = catalog?.runtime?.connection;
+          if (!connection) {
+            safeLog('compatible_connection_missing');
+            return false;
+          }
+          for (const name of ['base_url', 'protocol', 'credential_mode']) body[name] = connection[name];
+        }
+      }
+      const result = selection.profileId
+        ? await api.activateModelProfile(selection.profileId)
+        : await api.configure(body);
+      if (seq !== switchSeq) return true;
+      if (result && result.configured === false) {
+        throw new Error(result.message || '模型切换未生效');
+      }
+      return true;
+    } catch (err) {
+      if (seq !== switchSeq) return false;
+      state.selectedHarnessId = previous.selectedHarnessId;
+      state.selectedHarnessModel = previous.selectedHarnessModel;
+      state.terminalEngine = previous.terminalEngine;
+      if (catalog?.modelProfiles) {
+        const activeMap = new Map(previous.activeProfileIds);
+        for (const item of catalog.modelProfiles) {
+          item.active = Boolean(activeMap.get(item.id));
+        }
+      }
+      if (catalog?.runtime) {
+        catalog.runtime = {
+          ...catalog.runtime,
+          model: previous.runtimeModel,
+          provider: previous.runtimeProvider,
+        };
+      }
+      safeLog('composer_model_selection_failed', { status: err?.status });
+      notify(err?.message || '模型选择失败，已恢复原配置。', {
+        tone: 'error',
+        dedupeKey: 'builtin-model-switch-error',
+      });
+      render();
+      return false;
+    }
+  };
+}
+
+/** Format duration_ms as e.g. '12.4s' (or '--' when missing). */
+export function formatTurnDuration(durationMs) {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) return '--';
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
+/**
+ * Format token_usage strictly from real adapter integers.
+ * Never fabricates estimates; renders '--' when absent.
+ */
+export function formatTurnTokens(tokenUsage) {
+  if (!tokenUsage || typeof tokenUsage !== 'object') return '--';
+  const input = typeof tokenUsage.input_tokens === 'number' && Number.isFinite(tokenUsage.input_tokens)
+    ? tokenUsage.input_tokens
+    : null;
+  const output = typeof tokenUsage.output_tokens === 'number' && Number.isFinite(tokenUsage.output_tokens)
+    ? tokenUsage.output_tokens
+    : null;
+  const total = typeof tokenUsage.total_tokens === 'number' && Number.isFinite(tokenUsage.total_tokens)
+    ? tokenUsage.total_tokens
+    : null;
+  const cacheRead = typeof tokenUsage.cache_read_tokens === 'number' && Number.isFinite(tokenUsage.cache_read_tokens)
+    ? tokenUsage.cache_read_tokens
+    : null;
+
+  const fmt = (n) => n.toLocaleString('en-US');
+  if (input !== null || output !== null) {
+    const base = `${input !== null ? fmt(input) : '--'} / ${output !== null ? fmt(output) : '--'}`;
+    return cacheRead !== null && cacheRead > 0 ? `${base} · 缓存 ${fmt(cacheRead)}` : base;
+  }
+  if (total !== null) return fmt(total);
+  return '--';
+}
+
+export function normalizeSourceKind(rawSource) {
+  const kind = safeText(rawSource?.source_kind || rawSource?.sourceKind).toLowerCase();
+  if (kind === 'datahub' || kind === 'web' || kind === 'document') return kind;
+  if (rawSource?.dataset_id || rawSource?.datasetId) return 'datahub';
+  if (rawSource?.channel === 'DataHub' || rawSource?.channel === 'AlphaDesk 补充') return 'datahub';
+  if (rawSource?.url && /^https?:\/\//i.test(rawSource.url)) return 'web';
+  return 'document';
+}
+
+export function sourceKindLabel(kind) {
+  if (kind === 'datahub') return 'DataHub';
+  if (kind === 'web') return '外部网页';
+  return '文档';
+}
+
+/**
+ * Pure reducer applying granular SSE events from /api/research/fingpt-harness/sessions/{sid}/events
+ * onto the current SessionDetail snapshot.
+ */
+export function applyHarnessEvent(detail, eventType, payload) {
+  if (!payload || typeof payload !== 'object') return detail;
+  if (eventType === 'snapshot') return payload;
+  if (!detail) return detail;
+
+  const next = {
+    ...detail,
+    messages: [...asArray(detail.messages)],
+    plan: [...asArray(detail.plan)],
+    sources: [...asArray(detail.sources)],
+    steps: [...asArray(detail.steps)],
+    workspace_files: [...asArray(detail.workspace_files)],
+    turns: [...asArray(detail.turns)],
+  };
+
+  if (eventType === 'delta') {
+    const turnId = safeText(payload.turn_id || next.active_turn_id);
+    const chunk = safeText(payload.delta ?? payload.text ?? payload.content);
+    if (!chunk) return next;
+    const idx = next.messages.findIndex(
+      (m) => m.role === 'assistant' && ((turnId && m.turn_id === turnId) || m.streaming),
+    );
+    if (idx >= 0) {
+      const cur = next.messages[idx];
+      next.messages[idx] = { ...cur, text: safeText(cur.text || cur.content) + chunk, streaming: true };
+    } else {
+      next.messages.push({
+        id: `assistant-${turnId || next.messages.length + 1}`,
+        turn_id: turnId,
+        role: 'assistant',
+        text: chunk,
+        streaming: true,
+      });
+    }
+    return next;
+  }
+
+  if (eventType === 'plan') {
+    const items = Array.isArray(payload.items) ? payload.items : Array.isArray(payload) ? payload : [payload];
+    const turnId = safeText(payload.turn_id || items[0]?.turn_id || next.active_turn_id);
+    const others = turnId ? next.plan.filter((item) => item.turn_id !== turnId) : [];
+    next.plan = [...others, ...items.map((item) => ({ ...item, turn_id: item.turn_id || turnId }))];
+    return next;
+  }
+
+  if (eventType === 'tool_call' || eventType === 'thinking' || eventType === 'step') {
+    const step = {
+      ...payload,
+      kind: payload.kind || (eventType === 'thinking' ? 'thinking' : eventType === 'tool_call' ? 'tool_call' : 'step'),
+      turn_id: payload.turn_id || next.active_turn_id,
+    };
+    const idx = step.id ? next.steps.findIndex((s) => s.id === step.id) : -1;
+    if (idx >= 0) next.steps[idx] = { ...next.steps[idx], ...step };
+    else next.steps.push(step);
+    return next;
+  }
+
+  if (eventType === 'source') {
+    const items = Array.isArray(payload.items) ? payload.items : [payload];
+    for (const src of items) {
+      if (!src?.id) continue;
+      const idx = next.sources.findIndex((s) => s.id === src.id && s.turn_id === src.turn_id);
+      if (idx >= 0) next.sources[idx] = { ...next.sources[idx], ...src };
+      else next.sources.push({ ...src, turn_id: src.turn_id || next.active_turn_id });
+    }
+    return next;
+  }
+
+  if (eventType === 'workspace_file') {
+    const items = Array.isArray(payload.items) ? payload.items : [payload];
+    for (const file of items) {
+      if (!file?.path && !file?.name) continue;
+      const key = file.path || file.name;
+      const idx = next.workspace_files.findIndex((f) => (f.path || f.name) === key);
+      if (idx >= 0) next.workspace_files[idx] = { ...next.workspace_files[idx], ...file };
+      else next.workspace_files.push(file);
+    }
+    return next;
+  }
+
+  if (eventType === 'turn_meta' || eventType === 'turn_end') {
+    const meta = payload.turn_meta || payload;
+    const turnId = safeText(meta.turn_id || payload.turn_id || next.active_turn_id);
+    if (turnId) {
+      const tIdx = next.turns.findIndex((t) => t.turn_id === turnId);
+      if (tIdx >= 0) next.turns[tIdx] = { ...next.turns[tIdx], ...meta };
+      else next.turns.push({ ...meta, turn_id: turnId });
+
+      const mIdx = next.messages.findIndex((m) => m.role === 'assistant' && m.turn_id === turnId);
+      if (mIdx >= 0) {
+        next.messages[mIdx] = {
+          ...next.messages[mIdx],
+          turn_meta: { ...(next.messages[mIdx].turn_meta || {}), ...meta },
+          streaming: eventType === 'turn_end' ? false : next.messages[mIdx].streaming,
+        };
+      }
+    }
+    if (eventType === 'turn_end') {
+      next.status = safeText(payload.status || meta.status || 'completed');
+      next.active_turn_id = null;
+      next.can_cancel = false;
+    }
+    return next;
+  }
+
+  if (eventType === 'error') {
+    next.error = safeText(payload.message || payload.error || '外置 Harness 执行异常');
+    next.status = safeText(payload.status || 'failed');
+    next.can_cancel = false;
+    return next;
+  }
+
+  return next;
+}
+
+function projectSingleSource(raw, index) {
+  const sourceKind = normalizeSourceKind(raw);
+  const id = safeText(raw.id || `S${index + 1}`);
+  return {
+    id,
+    datasetId: raw.dataset_id || raw.datasetId || undefined,
+    title: safeText(raw.title || raw.name || id),
+    url: safeText(raw.url || raw.href) || undefined,
+    provider: safeText(raw.provider || raw.source) || undefined,
+    asof: safeText(raw.as_of || raw.asof) || undefined,
+    accessedAt: safeText(raw.accessed_at || raw.accessedAt) || undefined,
+    excerpt: safeText(raw.excerpt || raw.snippet) || undefined,
+    sourceKind,
+    channel: sourceKindLabel(sourceKind),
+    turnId: raw.turn_id || undefined,
+  };
+}
+
+function projectSingleStep(raw, index) {
+  const rawKind = safeText(raw.kind || 'step').toLowerCase();
+  const kind = rawKind === 'thinking' ? 'thinking' : rawKind === 'tool_call' || rawKind === 'tool' ? 'tool' : 'step';
+  const argsText =
+    typeof raw.arguments === 'string'
+      ? raw.arguments
+      : raw.arguments && typeof raw.arguments === 'object'
+        ? JSON.stringify(raw.arguments, null, 2)
+        : undefined;
+  return {
+    seq: index + 1,
+    callId: safeText(raw.id || `step-${index + 1}`),
+    kind,
+    name: safeText(raw.tool_name || raw.name || ''),
+    title: safeText(raw.title || raw.tool_name || (kind === 'thinking' ? '思考过程' : '执行步骤')),
+    status: safeText(raw.status || 'completed'),
+    args: argsText,
+    detail: safeText(raw.result_summary || raw.summary || raw.detail || ''),
+    hint: safeText(raw.summary || ''),
+    sourceIds: asArray(raw.source_ids).map(String),
+    ms: typeof raw.duration_ms === 'number' ? raw.duration_ms : undefined,
+    turnId: raw.turn_id || undefined,
+  };
+}
+
+function projectTurnMeta(raw, fallbackDetail) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const usage = raw.token_usage && typeof raw.token_usage === 'object' ? raw.token_usage : null;
+  return {
+    turnId: safeText(raw.turn_id || ''),
+    harnessId: safeText(raw.harness_id || fallbackDetail?.harness_id || ''),
+    harnessName: safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || ''),
+    model: safeText(raw.model || fallbackDetail?.model || ''),
+    mode: safeText(raw.mode || fallbackDetail?.mode || ''),
+    status: safeText(raw.status || ''),
+    resumedNative: Boolean(raw.resumed_native),
+    handoffApplied: Boolean(raw.handoff_applied),
+    durationMs: typeof raw.duration_ms === 'number' && Number.isFinite(raw.duration_ms) ? raw.duration_ms : null,
+    tokenUsage: usage
+      ? {
+          inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : null,
+          outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : null,
+          cacheReadTokens: typeof usage.cache_read_tokens === 'number' ? usage.cache_read_tokens : null,
+          totalTokens: typeof usage.total_tokens === 'number' ? usage.total_tokens : null,
+        }
+      : null,
+  };
+}
+
+/**
+ * Project a unified external-harness SessionDetail into the FinGPTTerminal view model.
+ */
+export function projectHarnessSession(detail, answerFeedback) {
+  if (!detail || typeof detail !== 'object') {
+    return { messages: [], plan: [], steps: [], sources: [], workspaceFiles: [], turns: [], current: undefined };
+  }
+
+  const allPlan = asArray(detail.plan).map((item, idx) => ({
+    subId: safeText(item.id || idx + 1),
+    title: safeText(item.title || item.content || `步骤 ${idx + 1}`),
+    status: safeText(item.status || 'pending'),
+    turnId: item.turn_id || undefined,
+  }));
+  const allSteps = asArray(detail.steps).map(projectSingleStep);
+  const allSources = asArray(detail.sources).map(projectSingleSource);
+  const workspaceFiles = asArray(detail.workspace_files).map((f) => ({
+    path: safeText(f.path || f.name),
+    name: safeText(f.name || f.path),
+    category: safeText(f.category || 'artifacts'),
+    sizeBytes: typeof f.size_bytes === 'number' ? f.size_bytes : null,
+    mimeType: safeText(f.mime_type || ''),
+    modifiedAt: safeText(f.modified_at || ''),
+    previewUrl: safeText(f.preview_url || ''),
+    downloadUrl: safeText(f.download_url || ''),
+  }));
+
+  const turnMetaById = new Map();
+  for (const t of asArray(detail.turns)) {
+    const id = safeText(t.turn_id || t.id);
+    if (id) turnMetaById.set(id, projectTurnMeta(t, detail));
+  }
+
+  const rawMessages = asArray(detail.messages);
+  const roundMap = new Map();
+  let roundCounter = 0;
+
+  const getOrCreateRound = (turnId, fallbackMeta) => {
+    const key = safeText(turnId || `round-${roundCounter}`);
+    if (roundMap.has(key)) return roundMap.get(key);
+    roundCounter += 1;
+    const meta = turnMetaById.get(key) || projectTurnMeta(fallbackMeta, detail);
+    const hasTurnScopedPlan = allPlan.some((p) => p.turnId === key);
+    const hasTurnScopedSteps = allSteps.some((s) => s.turnId === key);
+    const hasTurnScopedSources = allSources.some((s) => s.turnId === key);
+    const round = {
+      id: roundCounter,
+      turnId: key,
+      mode: meta?.mode || safeText(detail.mode || 'quick'),
+      status: meta?.status || safeText(detail.status || 'completed'),
+      plan: hasTurnScopedPlan ? allPlan.filter((p) => p.turnId === key) : [],
+      steps: hasTurnScopedSteps ? allSteps.filter((s) => s.turnId === key) : [],
+      sources: hasTurnScopedSources ? allSources.filter((s) => s.turnId === key) : [],
+      notes: [],
+      stage: detail.status === 'running' ? '外置 Harness 执行中' : '',
+      duration: meta?.durationMs ?? undefined,
+      suggestions: [],
+      answer: '',
+      turnMeta: meta,
+    };
+    roundMap.set(key, round);
+    return round;
+  };
+
+  const messages = [];
+  let activeTurnId = '';
+  for (let i = 0; i < rawMessages.length; i += 1) {
+    const msg = rawMessages[i];
+    if (!msg) continue;
+    const role = msg.role === 'user' ? 'user' : msg.role === 'assistant' ? 'assistant' : '';
+    if (!role) continue;
+    const text = safeText(msg.text ?? msg.content);
+    const msgTurnId = safeText(msg.turn_id || (role === 'user' ? `t-${i + 1}` : activeTurnId));
+    if (role === 'user') activeTurnId = msgTurnId;
+    const round = getOrCreateRound(msgTurnId, msg.turn_meta);
+    if (role === 'assistant') {
+      round.answer = text;
+      if (msg.turn_meta) {
+        round.turnMeta = projectTurnMeta(msg.turn_meta, detail);
+        if (round.turnMeta?.status) round.status = round.turnMeta.status;
+      }
+    }
+    const id = safeText(msg.id || `${role}-${i + 1}`);
+    messages.push({
+      id,
+      seq: i + 1,
+      role,
+      text,
+      streaming: Boolean(msg.streaming || (role === 'assistant' && detail.active_turn_id && msgTurnId === detail.active_turn_id && detail.status === 'running')),
+      feedback: answerFeedback?.get?.(id),
+      turn: round,
+      turnMeta: role === 'assistant' ? round.turnMeta : undefined,
+    });
+  }
+
+  const rounds = [...roundMap.values()];
+  const latestRound = rounds.at(-1);
+  if (latestRound) {
+    if (!latestRound.plan.length && allPlan.length && !allPlan.some((p) => p.turnId)) {
+      latestRound.plan = allPlan;
+    }
+    if (!latestRound.steps.length && allSteps.length && !allSteps.some((s) => s.turnId)) {
+      latestRound.steps = allSteps;
+    }
+    if (!latestRound.sources.length && allSources.length && !allSources.some((s) => s.turnId)) {
+      latestRound.sources = allSources;
+    }
+  }
+
+  return {
+    messages,
+    plan: latestRound?.plan?.length ? latestRound.plan : allPlan,
+    steps: latestRound?.steps?.length ? latestRound.steps : allSteps,
+    sources: latestRound?.sources?.length ? latestRound.sources : allSources,
+    workspaceFiles,
+    turns: rounds,
+    current: latestRound,
+  };
+}

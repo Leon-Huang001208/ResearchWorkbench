@@ -817,3 +817,107 @@
   #app [data-fg-view=datasets] .dataset-card .section-heading { flex-wrap:wrap; }
   #app [data-fg-view=datasets] .dataset-card .section-heading .badge { margin-inline-start:0; }
 }
+
+
+/* FinGPT M1: External Harness 5-Artifact Projection & Turn Metadata */
+.fg-turn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+.fg-turn-meta .is-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.fg-source-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.fg-source-head strong {
+  min-width: 0;
+}
+.fg-source-kind {
+  flex: none;
+}
+.fg-task-q[data-status=failed] > span {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+.fg-cancel-bar {
+  margin-top: var(--space-2);
+  padding: var(--space-2) 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fg-workspace-files {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+.fg-workspace-files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fg-workspace-file-row {
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.fg-workspace-file-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.fg-workspace-file-head .ui-icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--muted);
+}
+.fg-workspace-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.fg-workspace-file-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+.fg-workspace-preview {
+  margin-top: var(--space-2);
+}
+.fg-workspace-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+.fg-workspace-preview pre {
+  margin: 0;
+  padding: var(--space-2-5);
+  max-height: 18rem;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--hover);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

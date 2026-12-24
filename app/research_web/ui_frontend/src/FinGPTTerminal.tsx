@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
+import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -10,19 +10,31 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 
 type Source = {
   id:string; title:string; url?:string; provider?:string; asof?:string;
+  accessedAt?:string; sourceKind?:'datahub'|'web'|'document'; turnId?:string;
   excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number;
 };
 type Step = {
   title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
   sourceIds?:string[]; callId?:string; at?:number; ms?:number; subId?:string;
-  seq?:number; reason?:string; hint?:string; group?:string; pct?:number;
+  seq?:number; reason?:string; hint?:string; group?:string; pct?:number; turnId?:string;
+};
+type TurnTokenUsage = {
+  inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
+};
+type TurnMeta = {
+  turnId?:string; harnessId?:string; harnessName?:string; model?:string; mode?:string; status?:string;
+  resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; tokenUsage?:TurnTokenUsage|null;
+};
+type WorkspaceFile = {
+  path:string; name:string; category:string; sizeBytes?:number|null; mimeType?:string;
+  modifiedAt?:string; previewUrl?:string; downloadUrl?:string;
 };
 type Note = {title:string;body:string;at?:number;subId?:string};
 type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
-type ResearchRound={id:number;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string};
-type Turn = {turn?:ResearchRound;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type ResearchRound={id:number;turnId?:string;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
+type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
@@ -35,6 +47,9 @@ type Domain = {name:string; tools:{name:string; description:string; input_schema
 
 export interface TerminalModel {
   openReferences?:()=>void;
+  sessionFamily?:'external_harness'|'builtin'|null;
+  boundaryHint?:string;
+  workspaceFiles?:WorkspaceFile[];
   engine:string;desk?:ResearchRound;recipe?:SkillChoice;
   options:(engine:string,skill?:SkillChoice)=>void;
   skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
@@ -117,17 +132,28 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
     finally{setLoading(false);}
   }
   const label=item.provider==='ext_alphadesk'?'AlphaDesk':item.provider;
-  return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused}>
+  const kindBadge=item.sourceKind==='datahub'
+    ? <Badge size="sm" tone="info" className="fg-source-kind" data-source-kind="datahub">DataHub</Badge>
+    : item.sourceKind==='web'
+      ? <Badge size="sm" tone="warning" className="fg-source-kind" data-source-kind="web">外部网页</Badge>
+      : item.sourceKind==='document'
+        ? <Badge size="sm" tone="neutral" className="fg-source-kind" data-source-kind="document">文档</Badge>
+        : null;
+  const metaParts=[item.channel,label,item.asof,item.accessedAt?`访问时间 ${item.accessedAt}`:''].filter(v=>v && v!==item.title);
+  return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused} data-source-kind={item.sourceKind || undefined}>
     <span className="fg-source-id" aria-label={'S'+n}>S{n}</span>
     <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
-      <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}</a> : item.title || item.id}</strong>
+      <div className="fg-source-head">
+        <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}{item.sourceKind==='web' && <ShellIcon name="externalLink"/>}</a> : item.title || item.id}</strong>
+        {kindBadge}
+      </div>
 
       {detail ? <details className="fg-source-detail">
         <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
         <small>{[item.channel,label].filter(v=>v && !detail.includes(v)).join(' · ')}</small>
         <p>{detail}</p>
         {item.asof && <small>来源时间 {item.asof}</small>}
-      </details> : <small className="fg-ref-meta">{[item.channel,label,item.asof].filter(v=>v && v!==item.title).join(' · ')}</small>}
+      </details> : <small className="fg-ref-meta">{metaParts.join(' · ')}</small>}
       {item.excerpt && <p>{item.excerpt}</p>}
       {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
         {expanded?'收起':'查看'}</Button>}
@@ -135,6 +161,105 @@ function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Sou
       {expanded && rows && <div className="fg-source-rows"><small>{item.row_offset===undefined?'快照前 '+rows.length+' 条':'原始快照第 '+(item.row_offset+1)+' 条'}</small>
         <pre>{JSON.stringify(rows,null,2)}</pre></div>}
     </div>
+  </li>;
+}
+
+function formatMetaDuration(durationMs?:number|null) {
+  if(typeof durationMs!=='number' || !Number.isFinite(durationMs) || durationMs<0)return '--';
+  return durationMs<1000?`${Math.round(durationMs)}ms`:`${(durationMs/1000).toFixed(1)}s`;
+}
+
+function formatMetaTokens(usage?:TurnTokenUsage|null) {
+  if(!usage)return '--';
+  const input=typeof usage.inputTokens==='number' && Number.isFinite(usage.inputTokens)?usage.inputTokens:null;
+  const output=typeof usage.outputTokens==='number' && Number.isFinite(usage.outputTokens)?usage.outputTokens:null;
+  const total=typeof usage.totalTokens==='number' && Number.isFinite(usage.totalTokens)?usage.totalTokens:null;
+  const cache=typeof usage.cacheReadTokens==='number' && Number.isFinite(usage.cacheReadTokens)?usage.cacheReadTokens:null;
+  const fmt=(v:number)=>v.toLocaleString('en-US');
+  if(input!==null || output!==null){
+    const base=`${input!==null?fmt(input):'--'} / ${output!==null?fmt(output):'--'}`;
+    return cache!==null && cache>0 ? `${base} · 缓存 ${fmt(cache)}` : base;
+  }
+  return total!==null?fmt(total):'--';
+}
+
+function TurnMetaBar({meta}:{meta?:TurnMeta}) {
+  if(!meta)return null;
+  const harness=meta.harnessName || meta.harnessId || '外置 Harness';
+  const model=meta.model || '默认模型';
+  return <div className="fg-turn-meta" data-turn-meta="">
+    <span>{harness}</span>
+    <span aria-hidden="true">·</span>
+    <span>{model}</span>
+    <span aria-hidden="true">·</span>
+    <span>耗时 <span className="is-num">{formatMetaDuration(meta.durationMs)}</span></span>
+    <span aria-hidden="true">·</span>
+    <span>Token <span className="is-num">{formatMetaTokens(meta.tokenUsage)}</span></span>
+    {meta.handoffApplied && <Badge size="sm" tone="neutral">跨底座接续</Badge>}
+    {!meta.handoffApplied && meta.resumedNative && <Badge size="sm" tone="neutral">原生续接</Badge>}
+  </div>;
+}
+
+function workspaceFileIcon(name:string, mime?:string) {
+  const lower=name.toLowerCase();
+  if((mime && mime.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/.test(lower))return 'image';
+  if(/\.(py|js|mjs|ts|tsx|json|sh|sql)$/.test(lower))return 'code';
+  if(/\.(csv|xlsx?|tsv)$/.test(lower))return 'table';
+  return 'document';
+}
+
+function formatFileSize(bytes?:number|null) {
+  if(typeof bytes!=='number' || !Number.isFinite(bytes) || bytes<0)return '';
+  if(bytes<1024)return `${bytes} B`;
+  if(bytes<1024*1024)return `${(bytes/1024).toFixed(1)} KB`;
+  return `${(bytes/(1024*1024)).toFixed(1)} MB`;
+}
+
+const categoryLabels:Record<string,string>={uploads:'上传',references:'引用',artifacts:'产出'};
+
+function WorkspaceFileRow({file}:{file:WorkspaceFile}) {
+  const [open,setOpen]=useState(false);
+  const [previewText,setPreviewText]=useState<string|null>(null);
+  const [previewError,setPreviewError]=useState('');
+  const [loadingPreview,setLoadingPreview]=useState(false);
+  const previewHref=sanitizeHref(file.previewUrl);
+  const downloadHref=sanitizeHref(file.downloadUrl || file.previewUrl);
+  const isImage=(file.mimeType && file.mimeType.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/i.test(file.name);
+  const isTextPreviewable=!isImage && /\.(md|txt|py|csv|json|js|mjs|ts|tsx|log|yaml|yml|sql|html|css)$/i.test(file.name);
+
+  async function togglePreview() {
+    if(open){setOpen(false);return;}
+    setOpen(true);
+    if(isImage || !isTextPreviewable || previewText!==null || !previewHref)return;
+    setLoadingPreview(true);setPreviewError('');
+    try{
+      const res=await fetch(previewHref,{credentials:'same-origin'});
+      if(!res.ok)throw new Error(`无法预览（HTTP ${res.status}）`);
+      setPreviewText((await res.text()).slice(0,24000));
+    }catch(err){setPreviewError(errorText(err));}
+    finally{setLoadingPreview(false);}
+  }
+
+  return <li className="fg-workspace-file-row" data-workspace-file={file.path}>
+    <div className="fg-workspace-file-head">
+      <ShellIcon name={workspaceFileIcon(file.name,file.mimeType)}/>
+      <span className="fg-workspace-file-name" data-tooltip={file.path}>{file.name}</span>
+      <Badge size="sm" tone="neutral">{categoryLabels[file.category] || file.category}</Badge>
+      {formatFileSize(file.sizeBytes) && <small className="is-num">{formatFileSize(file.sizeBytes)}</small>}
+      <div className="fg-workspace-file-actions">
+        {previewHref && (isImage || isTextPreviewable) && <Button size="sm" variant="ghost" aria-expanded={open} pending={loadingPreview} onClick={()=>void togglePreview()}>
+          {open?'收起':'预览'}
+        </Button>}
+        {downloadHref && <a className="rwb-button" data-variant="ghost" data-size="sm" href={downloadHref} download={file.name} aria-label={`下载 ${file.name}`} data-tooltip="下载">
+          <ShellIcon name="download"/>
+        </a>}
+      </div>
+    </div>
+    {open && <div className="fg-workspace-preview">
+      {isImage && previewHref && <img src={previewHref} alt={file.name}/>}
+      {previewError && <small role="alert" className="fg-error">{previewError}</small>}
+      {!isImage && previewText!==null && <pre>{previewText}</pre>}
+    </div>}
   </li>;
 }
 
@@ -161,19 +286,20 @@ function StepLine({step:s}:{step:Step}) {
   const [expanded,setExpanded]=useState(false);
   const failed=s.status==='failed';
   const query=toolQuery(s);
-  const icon=s.kind==='file'?'document':s.kind==='review'?'shield':'search';
+  const icon=s.kind==='thinking'?'spark':s.kind==='step'?'terminal':s.kind==='file'?'document':s.kind==='review'?'shield':'search';
   const verb=s.reason==='未确认完成'?'结果未确认':failed?'检索失败':s.status==='running'?'正在检索':'完成检索';
   if(s.kind==='summary'||s.kind==='note')return <div className="fg-intro">{s.detail || s.title}</div>;
   const special=s.name && /^(research_|skill|subagent|ask_user|rwb_record)/.test(s.name);
-  return <div className="fg-step" data-status={s.status}>
+  return <div className="fg-step" data-status={s.status} data-kind={s.kind || 'tool'}>
     <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
-      data-tooltip={[toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
+      data-tooltip={[s.kind==='thinking'?'思考摘要':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
       <ShellIcon name={icon}/>
-      {s.kind==='tool' && !special ? <>
+      {s.kind==='thinking' ? <span className="fg-step-query">{s.title || '思考摘要'}</span>
+        : s.kind==='tool' && !special ? <>
         <span>{verb}</span><span className="fg-step-query">{query}</span>
       </> : <span className="fg-step-query">{s.kind==='file'?'完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 '):s.title}</span>}
       {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
-      {s.kind==='tool' && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
+      {(s.kind==='tool' || s.kind==='step') && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
     </Button>
     {expanded && <div className="fg-detail">
       <strong>{s.name || s.title}</strong> · {labels[s.status] || s.status}
@@ -224,7 +350,7 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
         const note=matched.find(s=>s.kind==='note');
         return <section className="fg-task" key={i}>
           <div className="fg-task-q" data-status={p.status}>
-            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='interrupted'?<ShellIcon name="stop"/>:p.status!=='pending'?<ShellIcon name="spinner"/>:null}</span>
+            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="spinner"/>:<ShellIcon name="clock"/>}</span>
             <strong>{!agent && (i+1)+'. '}{p.title}</strong>
           </div>
           <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')}/>
@@ -379,9 +505,9 @@ export function FinGPTTerminal(p:FormProps) {
   const home=!record && !pending && !t.messages.length && !t.running && !t.steps.length
     && !t.runError && !t.errorReading && t.status!=='cancelled' && !(p.sessionId && p.loading);
   const currentRound=t.messages.find(m=>m.turn && m.turn.id===pinned)?.turn || t.desk;
-  const refs=record?.sources || currentRound?.sources || t.sources;
+  const refs=record?.sources || (pinned ? currentRound?.sources : (currentRound?.sources?.length ? currentRound.sources : t.sources)) || t.sources;
   const agent=(record?.mode || currentRound?.mode || t.lastMode || mode.value)==='agent';
-  const deskSteps=record?.steps || currentRound?.steps || t.steps;
+  const deskSteps=record?.steps || (pinned ? currentRound?.steps : (currentRound?.steps?.length ? currentRound.steps : t.steps)) || t.steps;
   const grouped=agent || (record?.mode || currentRound?.mode || mode.value)==='deep';
   const [away,setAway]=useState(false);
   const [deskAway,setDeskAway]=useState(false);
@@ -394,7 +520,8 @@ export function FinGPTTerminal(p:FormProps) {
   const readMode=record?.mode || mode.value;
   const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
   const sharedDesk=!!t.openReferences;
-  const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && !!(refs.length || notes.length || grouped || record);
+  const workspaceFiles=record?[]:(t.workspaceFiles || []);
+  const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && !!(refs.length || notes.length || workspaceFiles.length || grouped || record);
   const running=record ? false : t.running || !!pending;
   const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
   const fileItems=record?[]:t.files;
@@ -753,13 +880,16 @@ export function FinGPTTerminal(p:FormProps) {
       <div className="fg-row fg-bar">
         {add}
         {(!home || layout!=='focus' || headerMode) && modeToggle}
-        <Select className="fg-model" aria-label="选择模型" value={modelValue} disabled={!enabled} onChange={e=>{
+        <Select className="fg-model" aria-label="选择模型" value={modelValue}
+          data-session-family={t.sessionFamily || p.sessionFamily || 'new'}
+          data-tooltip={t.boundaryHint || undefined}
+          disabled={t.running || p.loading || Boolean(pending)} onChange={e=>{
           const value=e.target.value;
           setLocal(value==='local');
           if(value!=='local' && value!==p.model)p.onModelChange?.(value);
         }}>
           {Array.from(modelGroups,([group,items])=>{
-            const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled}>{m.label}</option>);
+            const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled} title={m.disabledReason || undefined}>{m.label}</option>);
             return group?<optgroup key={group} label={group}>{choices}</optgroup>:choices;
           })}
           <option value="local">本地检索</option>
@@ -792,7 +922,7 @@ export function FinGPTTerminal(p:FormProps) {
     </div>}
     <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
       {workspace==='refs' || (!sharedDesk && !hasWorkNotes)?<>
-        {refs.length===0 && !fileItems.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
+        {refs.length===0 && !fileItems.length && !workspaceFiles.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
         {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
           <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
           <ol className="fg-sources">{group.items.map(item=>{
@@ -800,6 +930,10 @@ export function FinGPTTerminal(p:FormProps) {
             return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
           })}</ol>
         </div>)}
+        {!!workspaceFiles.length && <section className="fg-workspace-files" aria-label="会话工作区文件">
+          <div className="fg-query"><ShellIcon name="folder"/><span>工作区文件</span><span className="count">{workspaceFiles.length}</span></div>
+          <ul>{workspaceFiles.map(f=><WorkspaceFileRow key={f.path} file={f}/>)}</ul>
+        </section>}
         {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download>{f.name}</a>)}</details>}
       </>:<>
         {!hasWorkNotes && <p className="fg-empty">本轮暂无工作笔记</p>}
@@ -873,8 +1007,10 @@ export function FinGPTTerminal(p:FormProps) {
         </React.Fragment>;
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
+      const turnMeta=m.turnMeta || m.turn?.turnMeta;
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
+        <TurnMetaBar meta={turnMeta}/>
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
           run={run}/>}
@@ -893,9 +1029,15 @@ export function FinGPTTerminal(p:FormProps) {
     {t.runError && <div role="alert" className="fg-error fg-run-error">
       {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
         <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></> : t.runError}
-      {!running && latest?.text && <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>}</div>}
+      {!running && latest?.text && <div className="fg-row">
+        {t.sessionFamily==='external_harness' && <Button variant="ghost" size="sm" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
+        <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>
+      </div>}</div>}
     {t.errorReading && <div className="fg-row"><Button onClick={()=>void run(t.reopen)}>重新读取</Button><Button onClick={startNew}>新建研究</Button></div>}
-    {t.status==='cancelled' && <p role="status">已停止研究</p>}
+    {t.status==='cancelled' && <div className="fg-row fg-cancel-bar" role="status">
+      <span>已停止研究 · 已保留中间步骤、来源与工作区文件</span>
+      {!running && latest?.text && <Button size="sm" variant="ghost" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
+    </div>}
     {p.children}
   </>;
   const lookupFeed=record && <>
@@ -989,15 +1131,14 @@ export function FinGPTTerminal(p:FormProps) {
           <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
         </>}
         {panel==='settings' && <>
-          <SegmentedControl label="执行方式" options={[{value:'alphadesk',label:'AlphaDesk'},{value:'dsh',label:'DSH'}]} value={t.engine} disabled={Boolean(p.sessionId) || !enabled} onChange={value=>void run(()=>t.options(value))}/>
-          <small>新会话默认使用制定计划、取证和成稿的 AlphaDesk 流程。原生脚本、数据库、指定文件交付和方法使用 DSH。执行方式随会话保留。</small>
+          <small>底座与模型请在输入框栏分组选择器直接切换；外置 Harness 会话可在会话内随时切换其他外置底座，过渡内置会话需新建研究后切换。</small>
           <label>研究截止日期 <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/></label>
           <h3>交付格式</h3><div className="fg-row">
             <Button pressed={t.formats===null} onClick={()=>t.format(null)}>自动</Button>
             <Button pressed={t.formats?.length===0} onClick={()=>t.format([])}>仅对话</Button>
             {formats.map(f=><Button key={f} disabled={Boolean(t.formats && t.formats.length>=5 && !t.formats.includes(f))} pressed={t.formats?.includes(f)} onClick={()=>t.format(t.formats?.includes(f)?t.formats.filter(x=>x!==f):[...(t.formats||[]),f])}>{f.toUpperCase()}</Button>)}
-          </div><p>数据来自 DataHub 与本会话上传的资料。模型和工具沿用工作台授权。</p>
-          <div className="fg-row"><a href="#/settings/model">模型设置</a><a href="#/settings/data">数据源设置</a><a href="#/skills">能力中心</a></div>
+          </div><p>数据来自 DataHub 与本会话上传的资料。外置 Harness 权限沿用主账号授权。</p>
+          <div className="fg-row"><a href="#/settings/agents">外置 Harness 设置</a><a href="#/settings/model">模型设置</a><a href="#/settings/data">数据源设置</a><a href="#/skills">能力中心</a></div>
         </>}
         {panel==='tools' && <>
           <SegmentedControl label="能力类型" hideLegend value={view} onChange={v=>{setView(v);setSearch('');setDirect('');setEditing(undefined);setProblem('');}}
