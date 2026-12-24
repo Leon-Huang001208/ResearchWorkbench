@@ -24,6 +24,7 @@ __all__ = [
     "SaveKnowledgeRequest",
     "SendDeliveryRequest",
     "create_fingpt_linkage_router",
+    "router",
 ]
 
 
@@ -216,3 +217,6 @@ def create_fingpt_linkage_router(
             return _error_response(exc)
 
     return api
+
+
+router = create_fingpt_linkage_router()

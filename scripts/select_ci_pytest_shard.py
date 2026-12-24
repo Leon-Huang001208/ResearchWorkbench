@@ -141,6 +141,8 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_fingpt_identity.py",
     "tests/research_web/test_fingpt_m2_history_and_library.py",
     "tests/research_web/test_fingpt_m2_workspace_and_notes.py",
+    "tests/research_web/test_fingpt_m3_exports.py",
+    "tests/research_web/test_fingpt_m3_linkages.py",
     "tests/research_web/test_fingpt_proxy.py",
     "tests/research_web/test_fingpt_retirement.py",
     "tests/research_web/test_fingpt_terminal.py",

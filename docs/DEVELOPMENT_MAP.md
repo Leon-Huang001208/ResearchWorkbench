@@ -17,6 +17,12 @@
 - 后端域包扩展：`app/research_web/fingpt_harness/{history_store,library_picker,notes,file_preview}.py` 与 `workspace.py`/`events.py`/`orchestrator.py`/`routes.py` 落地专题文件夹 CRUD、置顶/归档与全文/标的/来源/附件检索、知识库与研报库只读选材及版本/sha256 冻结到 `workspace/references/`、多文件上传与轮次带入勾选、图片/CSV/Excel/文本/PDF 结构化预览、双层工作笔记（我的可编辑 Markdown + 上下文反哺开关 + `.md`/`.docx` 独立导出 + 一键摘录 + 只读 AI 过程笔记）。
 - 前端工作台重构：右侧研究面板收口为「来源与证据 / 活动 / 文件 / 笔记」4 Tab（拖拽调宽、全屏 `<GlassModal size="xl">` 预览、智能显隐），新增 3 Tab 材料选材弹窗与拖拽/`Cmd+V` 粘贴上传、全文检索与专题文件夹/归档侧边栏及一键摘录；回归登记为 `tests/research_web/test_fingpt_m2_history_and_library.py`、`tests/research_web/test_fingpt_m2_workspace_and_notes.py` 与 `tests/javascript/research_web_fingpt_m2.test.mjs`。
 
+### FinGPT M3 专业后端导出与全站跨模块联动（2026-12-24）
+
+- 后端专业导出：`app/research_web/fingpt_harness/{exporters,export_routes}.py`（`POST /api/research/fingpt-harness/sessions/{sid}/export`，零新增依赖）基于既有 `python-docx` + `Pillow` 生成含研报封面、结论/风险高亮块、三线斑马表、上标编号引用、参考文献及真实嵌入工作区图表的 `.docx`，基于既有 `reportlab`（含 `STSong-Light` 兜底）直出标准 A4 `.pdf`，并支持一键 `.zip` 成果包（终稿多格式 + 图表 + DataHub CSV + `sources-manifest.json`）及个人研究笔记导出；严格落实工作区路径/符号链接拒绝与防 SSRF/zip-slip 校验。
+- 后端跨模块沉淀：`app/research_web/fingpt_harness/{linkages,linkage_routes}.py`（`GET /linkages/targets` 及 `save-knowledge`、`send-delivery`、`handoff-report-project`、`automation-prefill`）打通知识库（报告与个人笔记入库）、Delivery 交付渠道发送、报告项目资源附挂/草稿交接（`rwb.reports.logic_draft_handoff.v1`）与严格只读的 Automation 预填（`rwb.automation.fingpt_prefill.v1`，绝不静默建计划），并保持主租户 403 隔离与 `X-Research-User-Action: ?1` 门禁。
+- 前端统一导出与双向跳转：`ui/fingpt-harness-client.mjs`、`ui_frontend/src/{FinGPTExportModal,fingpt-ticker-links,FinGPTTerminal,FinGPTResearchPanel,ReportsWorkspace,SkillsWorkspace}.tsx` 落地统一导出与沉淀弹窗、笔记入库入口、正文标的自动链接（`#/assets?asset=...&view=overview`）及资产/策略入站预填；回归登记为 `tests/research_web/test_fingpt_m3_exports.py`、`tests/research_web/test_fingpt_m3_linkages.py` 与 `tests/javascript/research_web_fingpt_m3.test.mjs`。
+
 ## 本地验收选路与 Node 合批
 
 `.agents/verification-policy.json` 按完整路径登记文档生成页、DataHub 和相关测试。`scripts/local_node_checks.mjs` 可在提交后自动选取计划中的 Node 文件。执行与原门回执绑定见[验收流程](AGENT_WORKFLOW.md)，回归见 `tests/javascript/research_web_local_node_checks.test.mjs` 和 `tests/javascript/verification_policy.test.mjs`。

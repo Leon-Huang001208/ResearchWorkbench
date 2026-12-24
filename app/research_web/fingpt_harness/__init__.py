@@ -36,7 +36,12 @@ from .events import (
     project_session_summary,
     upsert_step,
 )
+from .export_routes import create_fingpt_export_router
+from .export_routes import router as export_router
 from .file_preview import structured_file_preview
+from .linkage_routes import create_fingpt_linkage_router
+from .linkage_routes import router as linkage_router
+from .linkages import FinGPTLinkageService
 from .mcp_bridge import (
     HarnessMCPBridge,
     TurnMCPConfig,
@@ -72,6 +77,7 @@ __all__ = [
     "CodexAdapter",
     "ExternalDSHAdapter",
     "FinGPTHarnessOrchestrator",
+    "FinGPTLinkageService",
     "GenericCLIAdapter",
     "HarnessAdapter",
     "HarnessMCPBridge",
@@ -86,8 +92,11 @@ __all__ = [
     "build_mode_instructions",
     "build_turn_meta",
     "compute_quality_summary",
+    "create_fingpt_export_router",
+    "create_fingpt_linkage_router",
     "create_router",
     "empty_token_usage",
+    "export_router",
     "export_user_notes",
     "extract_sources_from_tool_result",
     "get_adapter",
@@ -95,6 +104,7 @@ __all__ = [
     "is_datahub_tool",
     "is_external_harness_allowed",
     "is_web_search_tool",
+    "linkage_router",
     "merge_token_usage",
     "mode_permission_policy",
     "normalize_plan_items",
