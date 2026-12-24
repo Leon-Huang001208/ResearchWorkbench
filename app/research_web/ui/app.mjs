@@ -513,7 +513,6 @@ const marketHub = createMarketHubAdapter({
     assetBridge.requestOpenF9(sym, 'overview');
     location.hash = assetHref(sym, 'stock', 'overview');
   },
-  dispatchHarnessOpen,
 });
 const strategyHub = createStrategyHubAdapter({
   api,
@@ -1939,7 +1938,7 @@ function render() {
               },
             })
           : null,
-        market: isReactMarketPage ? marketHub.buildModel(state.route) : null,
+        market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
         assets: isReactAssetPage
           ? assetWorkspaceModel({
               section: state.route.section || 'assets',
@@ -3028,7 +3027,7 @@ async function showRoute() {
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (page === 'intel') {
     const t = route.intelTab;
-    if (t === 'discovery') await discoveryController.activate();
+    if (t === 'discovery') await discoveryController.activateWatchlists();
     else if (t === 'hot') await hotController.activate(route);
     else if (t === 'signals') await dossierController.activate(route);
     else if (!['timeline', 'search', 'chain'].includes(t)) await intelController.activate(t);

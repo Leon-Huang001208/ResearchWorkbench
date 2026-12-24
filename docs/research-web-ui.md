@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-24 市场模块 Phase 1 & Phase 2 重构（`#/market`）**：将 `MarketWorkspace.tsx` 拆分为 `MarketDashboardView`、`MarketRankingView`、`MarketSectorsView`、`MarketPreviewDrawer` 与 `MarketBriefPushModal`；总览页采用 3-3-3 全球指数、单行 8 锚点跨资产条、PIT 五态土壤徽章、宽基/广度内嵌切换、持仓与自选动态及南向/两融静默底注；热点页新增 5-KPI 情绪打板台、5 池下划线页签（涨停/炸板/跌停/昨涨停/龙虎榜）、申万一级 31 行业、Logic OS 主线徽章及板块钻取动作（`FinGPT 问板块`/`送入逻辑拆解`）；综合排名页新增港美精选与单行精简顶栏（`A股 · 港股精选 · 美股精选` + 无框 `全A ⌄` 下拉 + 外置 `持仓/自选` + 玻璃浮层 `筛选`）。
+
 情报 → 产业图谱（`#/intel/chain`）读取随包的 `ui/industry-chain.json` 示例。快照按整理日期展示公司业务归属，不表示供货关系。可按公司名称或代码跨链搜索，选中后链接保存 `chain`、`stage`、`company`，刷新可回到同一环节。链编号全局唯一，环节编号在链内唯一。快照无效时页面提示重试。资产概览复用 F9，港美股须先在证券目录精确匹配。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"产业图谱通过现有情报路由和 React 工作区呈现，沿用同源静态资源、证券目录查询和资产导航，无新增服务、持久化或进程边界。","diagrams":[]} -->
@@ -27,6 +29,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 在问答、FinGPT 或 Claw 的已有会话点击「外部委托」，填写目标、时点、成果要求。默认不分配连接、不勾选资料。选择执行连接后可新建或分配待领取任务。点击「刷新状态」查看成果。已收件后可按成果版本记录核验通过或未通过，核验不会触发外发。撤回仅阻止后续读取和写回。刷新保留草稿、已选连接和附件。连接失效、资料版本变化或列表读取失败时，请刷新核对或重新选择后再提交。窄屏下左侧导航与会话工具栏各占一列。
 
 未分配任务可点击「转为人工交接并下载」。JSON 任务包含项目标识、研究要求和已勾选文件的 Base64 内容。请妥善保管，确认交接范围后自行在外部客户端启动。生成后不能再分配连接，可重新下载同一版本或撤回。将文本粘贴到「成果正文」后录入，仍须单独核验。
+
+> **2026-12-24 情报模块三席重构与全站买方闭环（Phase 1/2）**：情报模块二级导航收口为纯净 3 席（`实时资讯` / `研究洞察` / `财经日历`），原「热点洞察」与旧 Hot 退居「设置 → 历史归档」零破坏保留，AIHOT 迁入「实时资讯」构成 `实时快讯 | AI 资讯` 两态切换；拆分巨石 `IntelWorkspace.tsx` 为 `IntelNewsWorkspace.tsx`、`IntelResearchWorkspace.tsx`、`IntelCalendarWorkspace.tsx`、`IntelLegacyViews.tsx` 与共用 `intel/{IntelSearchBox,intel-handoffs,intel-shared}`；实时资讯落地紧凑三栏布局（移除 KPI 横幅、Top 10 网格与右下角信源监控表，右栏收口为持仓/自选动态、高热/要闻双 Tab、热词异动，阅读抽屉支持 `↑/↓`/`Esc`、海外正文按需翻译、`入逻辑库` 与 `AI 解读` 预填 FinGPT）；研究洞察改版为 1 行 3 控极简顶栏 + 左窄分组栏（并入 `投研公众号`）、持仓置顶、多样化 `重点精选` 与 1–5 篇研报篮一键带入 FinGPT；财经日历落地交易机制关键日、中/欧/日央行与美债拍卖日程、持仓防踩雷、Logic OS 节点投影、PIT 湖近 6 期宏观迷你趋势、近 48h 关联快讯及 `dry_run` 飞书/渠道推送弹窗（全套样式 0 新增 Token 违规）。
 
 > **2026-12-22 资讯中心（AlphaDesk 模式）替换与左侧图标栏分隔线**：新增 `AlphaDeskNewsCenter.tsx` 与 `styles/news-center.css`（严格遵循 `UI_STANDARDS.md`，0 新增 bare `px > 3` / `#hex`、零圆点、零彩边），作为 `#/intel/discovery` 默认「实时资讯」视图并保留既有「机构观点」页签；展示 4 项 KPI 指标、24H 半衰期多源独立热度 Top 10 网格、5 组 29 类左侧导航、多源去重聚合时间线及右侧 4 块（今日要闻 / 24H 热词 / 6H 分类热度 / 信源状态）；每条快讯与热点卡均提供「全文」（内置 `GlassModal` 阅读抽屉）、「送入逻辑拆解」（沿用 `handoffToLogicIntake` → `#/frameworks?intake=1`）与「AI 解读」（写入 `rwb.fingpt.prefill.v1` → `#/fingpt?view=ask`，在 `FinGPTTerminal.tsx` 中预填并聚焦 `#fingpt-question` 而不自动发送）；`shell.css` / `workspace-polish.css` 在最左侧图标 Dock `.primary-rail.rwb-icon-dock` 右缘增加 `1px solid var(--line)` 分隔线以清晰区分 FinGPT 等二级侧栏。
 
@@ -1296,3 +1300,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 ### 自动化事件组件
 
 `AutomationEvents` 为无参数命名导出，供计划页在 Hot 提示与表单之间挂载。展开后按页读取五条事件，显示来源、对象、修订、登记时间、触发路径、循环或层数拦截及独立订阅结果。仅失败项可显式提交当前尝试次数，202 表示等待领取。状态冲突需刷新核对。列表和重试均在页面提供账号时携带 `X-RWB-Page-User`。收到 401 时提示刷新，不自动重试。
+
+### 专题内嵌页子路径前缀适配
+
+专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。

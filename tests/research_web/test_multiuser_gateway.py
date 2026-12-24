@@ -71,6 +71,15 @@ def server(tmp_path):
                 text="<p>untrusted</p>",
                 headers={"Content-Security-Policy": "sandbox; default-src 'none'"},
             )
+        if request.url.path == "/frameworks-embed/fund-track-selection/":
+            return httpx.Response(
+                200,
+                text='<script src="/frameworks-embed/fund-track-selection/assets/index.js"></script>',
+                headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": "script-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
+                },
+            )
         if request.url.path.startswith("/frameworks-embed/"):
             return httpx.Response(
                 200,
@@ -986,6 +995,20 @@ def test_gateway_supports_forwarded_subpath_prefix_and_rejects_invalid_prefixes(
     assert '<meta name="rwb-base-path" content="/rwb">' in index_resp.text
     assert 'href="/rwb/static/styles.css"' in index_resp.text
     assert 'src="/rwb/server-static/session.mjs"' in index_resp.text
+
+    embed_prefixed = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={**prefixed_headers, "Cookie": f"rwb_session={token}"},
+    )
+    assert embed_prefixed.status_code == 200
+    assert 'src="/rwb/frameworks-embed/fund-track-selection/assets/index.js"' in embed_prefixed.text
+
+    embed_root = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={"Cookie": f"rwb_session={token}"},
+    )
+    assert embed_root.status_code == 200
+    assert 'src="/frameworks-embed/fund-track-selection/assets/index.js"' in embed_root.text
 
     # Invalid / unsafe prefixes fail closed to root path.
     for bad_prefix in ("//evil.com", "/../escape", "/RWB", '/rwb"onload=x'):

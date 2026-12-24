@@ -14,7 +14,8 @@ from urllib.parse import quote
 
 from core.observability import get_logger
 
-from .discovery.opinions import _shanghai_stamp
+from .discovery.news_center import _is_blocked_short_name, _load_active_holdings
+from .discovery.opinions import DETAIL_ID_RE, _normalize_opinion, _shanghai_stamp
 from .discovery.sources import safe_url, stamp, string
 from .hot_insights import is_quiet_hours_failure
 from .store import StoreError
@@ -26,6 +27,7 @@ _SHANGHAI_TZ = timezone(timedelta(hours=8))
 _LOW_SIGNAL_REPORT_TITLES = {"alpha点评", "alpha晨会", "晨会纪要", "早报"}
 
 _CN_ASSET_RE = re.compile(r"^\d{6}\.(?:SH|SZ|BJ)$", re.IGNORECASE)
+_HK_ASSET_RE = re.compile(r"^\d{1,5}\.HK$", re.IGNORECASE)
 _US_ASSET_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,9}\.US$", re.IGNORECASE)
 _BARE_CN_RE = re.compile(r"^\d{6}$")
 _BARE_US_RE = re.compile(r"^[A-Z]{1,6}$", re.IGNORECASE)
@@ -97,6 +99,8 @@ def normalize_lookup_asset(raw: str | None) -> str:
         return ""
     if _CN_ASSET_RE.fullmatch(text) or _US_ASSET_RE.fullmatch(text):
         return text
+    if _HK_ASSET_RE.fullmatch(text):
+        return f"{text[:-3].zfill(5)}.HK"
     if _BARE_CN_RE.fullmatch(text):
         if text.startswith(("60", "68")):
             return f"{text}.SH"
@@ -515,6 +519,7 @@ def _normalize_zhiqiu_mornings(rows: list[dict[str, Any]]) -> list[dict[str, Any
                 "id": f"zqmorn:{mid}",
                 "doc_type": "券商晨会",
                 "tab_key": "brief",
+                "sub_type": "morning",
                 "source_channel": "zhiqiu",
                 "source_label": _CHANNEL_LABELS["zhiqiu"],
                 "title": title,
@@ -556,6 +561,7 @@ def _normalize_zhiqiu_comments(rows: list[dict[str, Any]]) -> list[dict[str, Any
                 "id": f"zqcms:{cid}",
                 "doc_type": "卖方点评",
                 "tab_key": "brief",
+                "sub_type": "comment",
                 "source_channel": "zhiqiu",
                 "source_label": _CHANNEL_LABELS["zhiqiu"],
                 "title": title,
@@ -594,6 +600,7 @@ def _normalize_zhiqiu_concept_dailies(rows: list[dict[str, Any]]) -> list[dict[s
                 "id": f"zqcd:{cid}",
                 "doc_type": "概念日报",
                 "tab_key": "brief",
+                "sub_type": "concept_daily",
                 "source_channel": "zhiqiu",
                 "source_label": _CHANNEL_LABELS["zhiqiu"],
                 "title": title,
@@ -614,6 +621,106 @@ def _normalize_zhiqiu_concept_dailies(rows: list[dict[str, Any]]) -> list[dict[s
             }
         )
     return docs
+
+
+def _normalize_zhiqiu_wechat(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    docs: list[dict[str, Any]] = []
+    for row in rows[:24]:
+        if not isinstance(row, dict):
+            continue
+        norm = _normalize_opinion(row, "wechat")
+        if not norm:
+            continue
+        raw_id = string(norm.get("detail_id") or norm.get("id"), 120).strip()
+        has_detail = bool(norm.get("has_detail") and norm.get("detail_id"))
+        stock_code = normalize_lookup_asset(
+            string(
+                norm.get("stock_code")
+                or ((norm.get("asset_codes") or [""])[0] if norm.get("asset_codes") else ""),
+                32,
+            )
+        )
+        stock_name = string(norm.get("stock_name"), 60).strip()
+        broker = string(norm.get("broker"), 80).strip()
+        author = string(norm.get("author"), 80).strip() or "投研公众号"
+        industry = string(norm.get("industry"), 40).strip()
+        source_text = f"{author} · {industry}" if industry and industry not in author else author
+        summary = string(norm.get("summary"), 420).strip()
+        docs.append(
+            {
+                "id": f"zqwx:{raw_id}",
+                "doc_type": "投研公众号",
+                "tab_key": "wechat",
+                "sub_type": "wechat",
+                "source_channel": "zhiqiu",
+                "source_label": _CHANNEL_LABELS["zhiqiu"],
+                "title": norm["title"],
+                "source": source_text,
+                "broker": broker,
+                "industry": industry,
+                "stock_code": stock_code,
+                "stock_name": stock_name,
+                "published_at": norm.get("published_at"),
+                "pages": None,
+                "has_pdf": False,
+                "is_deep": False,
+                "is_watchlist": False,
+                "is_holding": False,
+                "status_label": "公众号全文" if has_detail else "投研公众号",
+                "summary": summary,
+                "body_preview": summary,
+                "tags": list(norm.get("tags") or []),
+                "url": norm.get("url"),
+                "detail_kind": "wechat" if has_detail else "inline",
+                "detail_id": str(norm["detail_id"]) if has_detail else f"zqwx:{raw_id}",
+            }
+        )
+    return docs
+
+
+def _apply_holding_tags(
+    docs: list[dict[str, Any]],
+    holdings: list[dict[str, str]] | None,
+) -> None:
+    """Deterministically tag ``is_holding: bool`` on every research doc (zero LLM)."""
+    holding_codes: set[str] = set()
+    holding_bare_cn: set[str] = set()
+    holding_names: set[str] = set()
+    for entry in holdings or []:
+        if not isinstance(entry, dict):
+            continue
+        sym = normalize_lookup_asset(str(entry.get("symbol") or entry.get("asset") or ""))
+        if not sym:
+            sym = string(entry.get("symbol") or entry.get("asset"), 32).strip().upper()
+        if sym:
+            holding_codes.add(sym)
+            bare = sym.split(".", 1)[0]
+            if _BARE_CN_RE.fullmatch(bare):
+                holding_bare_cn.add(bare)
+        name = string(entry.get("name"), 60).strip()
+        if name and name.upper() != sym and not _is_blocked_short_name(name):
+            holding_names.add(name.casefold())
+
+    for doc in docs:
+        if doc.get("is_holding"):
+            doc["is_holding"] = True
+            continue
+        matched = False
+        raw_code = string(doc.get("stock_code"), 40).strip().upper()
+        norm_code = normalize_lookup_asset(raw_code) or raw_code
+        if norm_code and (
+            norm_code in holding_codes or norm_code.split(".", 1)[0] in holding_bare_cn
+        ):
+            matched = True
+        if not matched and holding_names:
+            sname = string(doc.get("stock_name"), 60).strip().casefold()
+            if sname and sname in holding_names:
+                matched = True
+            else:
+                haystack = f"{doc.get('title', '')} {doc.get('summary', '')}".casefold()
+                if any(nm in haystack for nm in holding_names):
+                    matched = True
+        doc["is_holding"] = matched
 
 
 def _normalize_zhiqiu_announcements(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1314,15 +1421,29 @@ def build_research_docs_response(
     sources_status: list[dict[str, Any]],
     knowledge_status: dict[str, Any],
     briefs: list[dict[str, Any]] | None = None,
+    wechat: list[dict[str, Any]] | None = None,
+    holdings: list[dict[str, str]] | None = None,
+    active_tab: str = "all",
     query_text: str = "",
     active_source: str = "all",
     retrieved_at: str | None = None,
 ) -> dict[str, Any]:
     now_iso = retrieved_at or datetime.now(UTC).isoformat()
-    wl_codes = {code.upper() for code, _ in watchlist_pairs}
-    wl_names = {name.casefold() for _, name in watchlist_pairs if len(name) >= 2}
+    wl_codes = {normalize_lookup_asset(code) or code.upper() for code, _ in watchlist_pairs}
+    wl_names = {
+        name.casefold()
+        for _, name in watchlist_pairs
+        if len(name) >= 2 and not _is_blocked_short_name(name)
+    }
 
-    raw_docs = [*announcements, *reports, *transcripts, *(briefs or []), *local_docs]
+    raw_docs = [
+        *announcements,
+        *reports,
+        *transcripts,
+        *(briefs or []),
+        *(wechat or []),
+        *local_docs,
+    ]
 
     # Cross-source deduplication: prefer items with PDF / richer summary / ZhiQiu or GJResearch full text
     def _richness_score(doc: dict[str, Any]) -> tuple[int, int, int]:
@@ -1344,9 +1465,11 @@ def build_research_docs_response(
             dedup_map[key] = doc
 
     all_docs = list(dedup_map.values())
+    _apply_holding_tags(all_docs, holdings)
     for doc in all_docs:
         if not doc.get("is_watchlist"):
-            code = string(doc.get("stock_code"), 40).upper()
+            raw_code = string(doc.get("stock_code"), 40).upper()
+            code = normalize_lookup_asset(raw_code) or raw_code
             text = f"{doc.get('title', '')} {doc.get('summary', '')}".casefold()
             if (code and code in wl_codes) or any(nm in text for nm in wl_names):
                 doc["is_watchlist"] = True
@@ -1359,14 +1482,79 @@ def build_research_docs_response(
             and title_clean in _LOW_SIGNAL_REPORT_TITLES
         )
 
-    all_docs.sort(
-        key=lambda d: (
-            0 if _is_low_signal(d) else 1,
-            d.get("published_at") or "",
-            1 if d.get("is_watchlist") else 0,
-        ),
-        reverse=True,
-    )
+    def _parse_shanghai_date(raw_ts: Any) -> datetime | None:
+        text = string(raw_ts, 40).strip()
+        if not text:
+            return None
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            try:
+                return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=_SHANGHAI_TZ)
+            except ValueError:
+                return None
+        try:
+            iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=_SHANGHAI_TZ)
+            return dt.astimezone(_SHANGHAI_TZ)
+        except ValueError:
+            if len(text) >= 10:
+                try:
+                    return datetime.strptime(text[:10], "%Y-%m-%d").replace(tzinfo=_SHANGHAI_TZ)
+                except ValueError:
+                    return None
+            return None
+
+    now_sh_dt = _parse_shanghai_date(now_iso) or datetime.now(_SHANGHAI_TZ)
+    now_sh_date = now_sh_dt.date()
+
+    def _doc_day_key(doc: dict[str, Any]) -> str:
+        dt = _parse_shanghai_date(doc.get("published_at"))
+        return dt.date().isoformat() if dt is not None else ""
+
+    def _freshness_tier(doc: dict[str, Any]) -> int:
+        dt = _parse_shanghai_date(doc.get("published_at"))
+        if dt is None:
+            return 0
+        age_days = max(0, (now_sh_date - dt.date()).days)
+        if age_days <= 14:
+            return 2
+        if age_days <= 30:
+            return 1
+        return 0
+
+    def _primary_doc_tier(doc: dict[str, Any]) -> int:
+        return (
+            1
+            if doc.get("tab_key") in {"report", "transcript", "announcement", "quant", "overseas"}
+            else 0
+        )
+
+    clean_tab = string(active_tab, 32).strip().lower() or "all"
+    if clean_tab in {"watchlist", "portfolio"}:
+        all_docs.sort(
+            key=lambda d: (
+                0 if _is_low_signal(d) else 1,
+                1 if d.get("is_holding") else 0,
+                _doc_day_key(d),
+                1 if d.get("is_watchlist") else 0,
+                _primary_doc_tier(d),
+                string(d.get("published_at"), 32),
+            ),
+            reverse=True,
+        )
+    else:
+        all_docs.sort(
+            key=lambda d: (
+                0 if _is_low_signal(d) else 1,
+                _doc_day_key(d),
+                1 if d.get("is_holding") else 0,
+                1 if d.get("is_watchlist") else 0,
+                _primary_doc_tier(d),
+                string(d.get("published_at"), 32),
+            ),
+            reverse=True,
+        )
 
     channel_counts: dict[str, int] = {"all": len(all_docs)}
     for ch in _CHANNEL_LABELS:
@@ -1381,24 +1569,49 @@ def build_research_docs_response(
         else all_docs
     )
 
-    featured = sorted(
+    featured_candidates = sorted(
         visible_docs,
         key=lambda d: (
             0 if _is_low_signal(d) else 1,
+            _freshness_tier(d),
+            1 if d.get("is_holding") else 0,
             1 if d.get("is_watchlist") else 0,
             1 if d.get("is_deep") else 0,
-            d.get("published_at") or "",
+            _doc_day_key(d),
+            _primary_doc_tier(d),
+            string(d.get("published_at"), 32),
         ),
         reverse=True,
-    )[:6]
+    )
+    featured: list[dict[str, Any]] = []
+    stock_counts: dict[str, int] = {}
+    ann_count = 0
+    for doc in featured_candidates:
+        if len(featured) >= 6:
+            break
+        raw_code = string(doc.get("stock_code"), 40).strip().upper()
+        norm_code = normalize_lookup_asset(raw_code) or raw_code
+        if norm_code and stock_counts.get(norm_code, 0) >= 2:
+            continue
+        is_ann = doc.get("tab_key") == "announcement"
+        if is_ann and ann_count >= 2:
+            continue
+        featured.append(doc)
+        if norm_code:
+            stock_counts[norm_code] = stock_counts.get(norm_code, 0) + 1
+        if is_ann:
+            ann_count += 1
 
     counts = {
         "all": len(visible_docs),
+        "holding": sum(1 for d in visible_docs if d.get("is_holding")),
         "watchlist": sum(1 for d in visible_docs if d.get("is_watchlist")),
+        "portfolio": sum(1 for d in visible_docs if d.get("is_holding") or d.get("is_watchlist")),
         "report": sum(1 for d in visible_docs if d.get("tab_key") == "report"),
         "announcement": sum(1 for d in visible_docs if d.get("tab_key") == "announcement"),
         "transcript": sum(1 for d in visible_docs if d.get("tab_key") == "transcript"),
         "brief": sum(1 for d in visible_docs if d.get("tab_key") == "brief"),
+        "wechat": sum(1 for d in visible_docs if d.get("tab_key") == "wechat"),
         "quant": sum(1 for d in visible_docs if d.get("tab_key") == "quant"),
         "overseas": sum(1 for d in visible_docs if d.get("tab_key") == "overseas"),
         "local": sum(1 for d in visible_docs if d.get("tab_key") == "local"),
@@ -1413,6 +1626,11 @@ def build_research_docs_response(
         "active_source": clean_source,
         "sources_status": sources_status,
         "knowledge_status": knowledge_status,
+        "holding_assets": [
+            {"asset": h["symbol"], "name": h["name"]}
+            for h in (holdings or [])[:12]
+            if isinstance(h, dict) and h.get("symbol")
+        ],
         "watchlist_assets": [{"asset": code, "name": name} for code, name in watchlist_pairs[:12]],
         "retrieved_at": now_iso,
     }
@@ -1463,19 +1681,37 @@ class ResearchInsightsService:
             if cached and not refresh and time.monotonic() - cached[0] < CACHE_SECONDS:
                 return copy.deepcopy(cached[1])
 
+        active_holdings = _load_active_holdings()
+        holding_lookup = {h["symbol"]: h["name"] for h in active_holdings}
         watchlist_pairs = _watchlist_assets(getattr(research, "store", None))
         wl_lookup = dict(watchlist_pairs)
         datahub = getattr(research, "datahub", None)
 
         cn_targets: list[tuple[str, str, bool]] = []
         if norm_asset and _CN_ASSET_RE.fullmatch(norm_asset):
-            cn_targets.append((norm_asset, wl_lookup.get(norm_asset, ""), norm_asset in wl_lookup))
+            cn_targets.append(
+                (
+                    norm_asset,
+                    holding_lookup.get(norm_asset) or wl_lookup.get(norm_asset, ""),
+                    norm_asset in wl_lookup,
+                )
+            )
         elif not clean_query:
-            for code, name in watchlist_pairs:
-                if _CN_ASSET_RE.fullmatch(code):
-                    cn_targets.append((code, name, True))
+            seen_cn: set[str] = set()
+            for h in active_holdings:
+                code = h["symbol"]
+                if _CN_ASSET_RE.fullmatch(code) and code not in seen_cn:
+                    seen_cn.add(code)
+                    cn_targets.append((code, h["name"], code in wl_lookup))
                 if len(cn_targets) >= 3:
                     break
+            if len(cn_targets) < 3:
+                for code, name in watchlist_pairs:
+                    if _CN_ASSET_RE.fullmatch(code) and code not in seen_cn:
+                        seen_cn.add(code)
+                        cn_targets.append((code, name, True))
+                    if len(cn_targets) >= 3:
+                        break
             if not cn_targets:
                 cn_targets.append(("600519.SH", "贵州茅台", False))
 
@@ -1593,17 +1829,21 @@ class ResearchInsightsService:
                 if clean_source != "all"
                 else all_quant
             )
+            _apply_holding_tags(visible, active_holdings)
             now_iso = datetime.now(UTC).isoformat()
             return {
                 "items": visible,
                 "featured": visible[:6],
                 "counts": {
                     "all": len(visible),
+                    "holding": sum(1 for d in visible if d.get("is_holding")),
                     "watchlist": 0,
+                    "portfolio": sum(1 for d in visible if d.get("is_holding")),
                     "report": 0,
                     "announcement": 0,
                     "transcript": 0,
                     "brief": 0,
+                    "wechat": 0,
                     "quant": len(visible),
                     "overseas": 0,
                     "local": 0,
@@ -1752,17 +1992,21 @@ class ResearchInsightsService:
                 if clean_source != "all"
                 else all_overseas
             )
+            _apply_holding_tags(visible, active_holdings)
             now_iso = datetime.now(UTC).isoformat()
             return {
                 "items": visible,
                 "featured": visible[:6],
                 "counts": {
                     "all": len(visible),
+                    "holding": sum(1 for d in visible if d.get("is_holding")),
                     "watchlist": 0,
+                    "portfolio": sum(1 for d in visible if d.get("is_holding")),
                     "report": 0,
                     "announcement": 0,
                     "transcript": 0,
                     "brief": 0,
+                    "wechat": 0,
                     "quant": 0,
                     "overseas": len(visible),
                     "local": 0,
@@ -1822,40 +2066,86 @@ class ResearchInsightsService:
             list[dict[str, Any]],
             list[dict[str, Any]],
             list[dict[str, Any]],
+            list[dict[str, Any]],
         ]:
             if datahub is None or not hasattr(datahub, "query_system"):
-                return [], [], [], []
+                return [], [], [], [], []
             zq_reports: list[dict[str, Any]] = []
             zq_transcripts: list[dict[str, Any]] = []
             zq_briefs: list[dict[str, Any]] = []
             zq_anns: list[dict[str, Any]] = []
+            zq_wechat: list[dict[str, Any]] = []
 
             tasks: list[tuple[str, Any]] = []
-            # 1. ZhiQiu sell-side reports (default latest 20, or full-library search by query/asset/negative)
-            rep_args: dict[str, Any] = {"source": "zhiqiu", "limit": 24 if is_full_search else 20}
-            if clean_query:
-                rep_args["query"] = clean_query
-            if norm_asset:
-                rep_args["asset"] = norm_asset
-            if negative_only:
-                rep_args["negative_only"] = True
-            tasks.append(
-                ("rep", _query_rows("search_research_reports", rep_args, timeout=14.0, limit=24))
-            )
-
-            # 2. ZhiQiu meetings (always in default or transcript/search)
-            if not negative_only and clean_tab in {"all", "watchlist", "transcript"}:
-                mtg_args: dict[str, Any] = {"source": "zhiqiu", "view": "meeting", "limit": 14}
+            # 1. ZhiQiu sell-side reports: use search_research_reports when query/asset present,
+            #    otherwise route through query_external_dataset to satisfy task_contracts.
+            rep_limit = 24 if is_full_search else 20
+            if clean_query or norm_asset:
+                rep_args: dict[str, Any] = {"source": "zhiqiu", "limit": rep_limit}
                 if clean_query:
-                    mtg_args["query"] = clean_query
+                    rep_args["query"] = clean_query
                 if norm_asset:
-                    mtg_args["asset"] = norm_asset
+                    rep_args["asset"] = norm_asset
+                if negative_only:
+                    rep_args["negative_only"] = True
                 tasks.append(
                     (
-                        "mtg",
-                        _query_rows("get_earnings_transcript", mtg_args, timeout=14.0, limit=14),
+                        "rep",
+                        _query_rows("search_research_reports", rep_args, timeout=14.0, limit=24),
                     )
                 )
+            else:
+                rep_ext_args: dict[str, Any] = {"limit": rep_limit}
+                if negative_only:
+                    rep_ext_args["negative_only"] = True
+                tasks.append(
+                    (
+                        "rep",
+                        _query_rows(
+                            "query_external_dataset",
+                            {
+                                "source": "zhiqiu_reports",
+                                "dataset": "report",
+                                "arguments_json": rep_ext_args,
+                            },
+                            timeout=14.0,
+                            limit=24,
+                        ),
+                    )
+                )
+
+            # 2. ZhiQiu meetings (always in default or transcript/portfolio/search)
+            if not negative_only and clean_tab in {"all", "watchlist", "portfolio", "transcript"}:
+                if clean_query or norm_asset:
+                    mtg_args: dict[str, Any] = {"source": "zhiqiu", "view": "meeting", "limit": 14}
+                    if clean_query:
+                        mtg_args["query"] = clean_query
+                    if norm_asset:
+                        mtg_args["asset"] = norm_asset
+                    tasks.append(
+                        (
+                            "mtg",
+                            _query_rows(
+                                "get_earnings_transcript", mtg_args, timeout=14.0, limit=14
+                            ),
+                        )
+                    )
+                else:
+                    tasks.append(
+                        (
+                            "mtg",
+                            _query_rows(
+                                "query_external_dataset",
+                                {
+                                    "source": "zhiqiu_transcript",
+                                    "dataset": "meeting",
+                                    "arguments_json": {"limit": 14},
+                                },
+                                timeout=14.0,
+                                limit=14,
+                            ),
+                        )
+                    )
 
             # 3. ZhiQiu investor surveys (lazy on transcript tab OR during full-library search)
             if not negative_only and (clean_tab == "transcript" or is_full_search):
@@ -1880,8 +2170,8 @@ class ResearchInsightsService:
                     )
                 )
 
-            # 4. ZhiQiu briefs (lazy on brief tab, or comments during keyword search)
-            if not negative_only and clean_tab == "brief":
+            # 4. ZhiQiu briefs (晨会/点评/概念日报 — available under brief, report sub-filters, and all)
+            if not negative_only and clean_tab in {"all", "report", "brief"}:
                 tasks.append(
                     (
                         "morning",
@@ -1893,17 +2183,21 @@ class ResearchInsightsService:
                         ),
                     )
                 )
-                tasks.append(
-                    (
-                        "concept",
-                        _query_rows(
-                            "get_intel_feed",
-                            {"feed": "zhiqiu_concept_daily", "limit": 8},
-                            timeout=12.0,
-                            limit=8,
-                        ),
+                if clean_tab == "brief":
+                    tasks.append(
+                        (
+                            "concept",
+                            _query_rows(
+                                "get_intel_feed",
+                                {"feed": "zhiqiu_concept_daily", "limit": 8},
+                                timeout=12.0,
+                                limit=8,
+                            ),
+                        )
                     )
-                )
+                comment_args: dict[str, Any] = {"limit": 16}
+                if clean_query or norm_asset:
+                    comment_args["query"] = clean_query or norm_asset
                 tasks.append(
                     (
                         "comment",
@@ -1912,7 +2206,7 @@ class ResearchInsightsService:
                             {
                                 "source": "zhiqiu_reports",
                                 "dataset": "comment",
-                                "arguments_json": {"query": clean_query or norm_asset, "limit": 16},
+                                "arguments_json": comment_args,
                             },
                             timeout=12.0,
                             limit=16,
@@ -1950,6 +2244,59 @@ class ResearchInsightsService:
                     )
                 )
 
+            # 6. ZhiQiu WeChat articles (投研公众号 — in all/portfolio/watchlist/wechat)
+            if clean_tab in {"all", "watchlist", "portfolio", "wechat"}:
+                wx_query = clean_query or (
+                    holding_lookup.get(norm_asset)
+                    or wl_lookup.get(norm_asset)
+                    or (norm_asset.split(".")[0] if norm_asset else "")
+                )
+                if wx_query:
+                    wx_args: dict[str, Any] = {
+                        "view": "news",
+                        "query": wx_query,
+                        "limit": 24,
+                    }
+                    if negative_only:
+                        wx_args["negative_only"] = True
+                    tasks.append(
+                        (
+                            "wx",
+                            _query_rows("search_wechat_articles", wx_args, timeout=14.0, limit=24),
+                        )
+                    )
+                else:
+                    wx_ext_args: dict[str, Any] = {"limit": 24}
+                    if negative_only:
+                        wx_ext_args["negative_only"] = True
+                    tasks.append(
+                        (
+                            "wx",
+                            _query_rows(
+                                "query_external_dataset",
+                                {
+                                    "source": "zhiqiu_wechat",
+                                    "dataset": "news",
+                                    "arguments_json": wx_ext_args,
+                                },
+                                timeout=14.0,
+                                limit=24,
+                            ),
+                        )
+                    )
+                    if clean_tab == "wechat" and not negative_only:
+                        tasks.append(
+                            (
+                                "wx_focus",
+                                _query_rows(
+                                    "search_wechat_articles",
+                                    {"view": "focus", "limit": 10},
+                                    timeout=12.0,
+                                    limit=10,
+                                ),
+                            )
+                        )
+
             settled = await asyncio.gather(*(coro for _, coro in tasks), return_exceptions=True)
             for (tag, _), out in zip(tasks, settled, strict=False):
                 if not isinstance(out, list):
@@ -1968,7 +2315,9 @@ class ResearchInsightsService:
                     zq_briefs.extend(_normalize_zhiqiu_comments(out))
                 elif tag == "zq_ann":
                     zq_anns.extend(_normalize_zhiqiu_announcements(out))
-            return zq_reports, zq_transcripts, zq_briefs, zq_anns
+                elif tag in {"wx", "wx_focus"}:
+                    zq_wechat.extend(_normalize_zhiqiu_wechat(out))
+            return zq_reports, zq_transcripts, zq_briefs, zq_anns, zq_wechat
 
         async def _fetch_reports() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             docs: list[dict[str, Any]] = []
@@ -2173,7 +2522,7 @@ class ResearchInsightsService:
             (reports, rep_st),
             (anns, ann_st),
             (trns, trn_st),
-            (zq_reports, zq_transcripts, zq_briefs, zq_anns),
+            (zq_reports, zq_transcripts, zq_briefs, zq_anns, zq_wechat),
         ) = await asyncio.gather(
             _fetch_reports(),
             _fetch_announcements(),
@@ -2210,6 +2559,12 @@ class ResearchInsightsService:
             ann_st,
             trn_st,
             {
+                "id": "wechat",
+                "label": "投研公众号",
+                "status": "ready" if zq_wechat else "idle",
+                "count": len(zq_wechat),
+            },
+            {
                 "id": "briefs",
                 "label": "晨会与点评",
                 "status": "ready" if zq_briefs else "idle",
@@ -2228,8 +2583,11 @@ class ResearchInsightsService:
             announcements=anns,
             transcripts=trns,
             briefs=zq_briefs,
+            wechat=zq_wechat,
             local_docs=local_docs,
             watchlist_pairs=watchlist_pairs,
+            holdings=active_holdings,
+            active_tab=clean_tab,
             sources_status=sources_status,
             knowledge_status=knowledge_info,
             query_text=clean_query,
@@ -2411,6 +2769,94 @@ class ResearchInsightsService:
                     "body": "",
                     "sections": [],
                     "note": "研报详情暂时不可读取。",
+                }
+
+        elif kind in {"wechat", "zhiqiu_wechat"}:
+            datahub = getattr(research, "datahub", None)
+            if not DETAIL_ID_RE.fullmatch(clean_id):
+                return {
+                    "status": "empty",
+                    "body": "",
+                    "sections": [],
+                    "note": "该公众号条目暂无详情编号，可点击原文链接阅读。",
+                }
+            if datahub is None or not hasattr(datahub, "query_system"):
+                return {
+                    "status": "unavailable",
+                    "body": "",
+                    "sections": [],
+                    "note": "知丘公众号详情通道未就绪。",
+                }
+            try:
+                res = await asyncio.wait_for(
+                    datahub.query_system(
+                        "discovery",
+                        "search_wechat_articles",
+                        {"view": "news_detail", "report_id": clean_id},
+                        refresh=False,
+                    ),
+                    timeout=18.0,
+                )
+                if is_quiet_hours_failure(None, res):
+                    return {
+                        "status": "unavailable",
+                        "body": "",
+                        "sections": [],
+                        "note": "知丘处于夜间静默窗口（22:30–07:30），07:30 后可读取公众号全文。",
+                    }
+                rows = []
+                if isinstance(res.get("rows"), list):
+                    rows = [r for r in res["rows"] if isinstance(r, dict)]
+                elif (
+                    isinstance(res.get("dataset_id"), str)
+                    and res["dataset_id"]
+                    and hasattr(datahub, "rows")
+                ):
+                    page = datahub.rows("discovery", res["dataset_id"], 0, 5)
+                    rows = list(page.get("items") or []) if isinstance(page, dict) else []
+                elif isinstance(res.get("sample"), list):
+                    rows = [r for r in res["sample"] if isinstance(r, dict)]
+                first = rows[0] if rows else {}
+                content = string(
+                    first.get("content")
+                    or first.get("text")
+                    or first.get("summary")
+                    or first.get("abstract"),
+                    24000,
+                ).strip()
+                result = {
+                    "status": "ready" if content else "empty",
+                    "title": string(first.get("title"), 240),
+                    "author": string(
+                        first.get("org")
+                        or first.get("openName")
+                        or first.get("broker")
+                        or first.get("author"),
+                        80,
+                    ).strip(),
+                    "published_at": _shanghai_stamp(first.get("published_at")),
+                    "body": content,
+                    "sections": [],
+                    "pdf_url": None,
+                    "url": safe_url(first.get("url")),
+                    "note": (
+                        "" if content else "该公众号文章暂未返回纯文本正文，可点击原文链接查看。"
+                    ),
+                }
+            except Exception as exc:  # noqa: BLE001
+                if is_quiet_hours_failure(exc):
+                    return {
+                        "status": "unavailable",
+                        "body": "",
+                        "sections": [],
+                        "note": "知丘处于夜间静默窗口（22:30–07:30），07:30 后可读取公众号全文。",
+                    }
+                log.warning("research_insights_wechat_detail_failed", error_type=type(exc).__name__)
+                return {
+                    "status": "unavailable",
+                    "body": "",
+                    "sections": [],
+                    "note": "公众号正文暂时不可读取，请稍后重试或点击原文链接查看。",
                 }
 
         elif kind in {"zhiqiu_report", "zhiqiu_meeting"}:

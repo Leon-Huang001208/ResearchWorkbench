@@ -16,7 +16,7 @@ from ..research_insights import ResearchInsightsService
 from ..store import StoreError
 from . import candidates
 from .models import UUID_PATTERN, Horizon, Prepare
-from .news_center import NewsCenterService
+from .news_center import NewsCenterService, translate_event_body
 from .opinions import DiscoveryOpinionsCache
 from .tracking import TrackSave
 
@@ -66,6 +66,12 @@ class ResearchDocQaRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     attach_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     question: str = Field(min_length=1, max_length=500)
+
+
+class NewsCenterTranslateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    title: str = Field(default="", max_length=500)
+    text: str = Field(default="", max_length=6000)
 
 
 @router.get("/research-docs")
@@ -236,6 +242,17 @@ async def feed(request: Request, horizon: Horizon = "medium", refresh: bool = Qu
 @router.get("/news-center")
 async def news_center(request: Request, refresh: bool = Query(False)):
     return await _NEWS_CENTER.get_feed(_research(request), refresh=refresh)
+
+
+@router.post("/news-center/translate")
+async def news_center_translate(body: NewsCenterTranslateRequest, request: Request):
+    """按需翻译单条海外资讯标题与正文，需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。"""
+    _action(request)
+    return await translate_event_body(
+        _research(request),
+        title=body.title,
+        text=body.text,
+    )
 
 
 @router.get("/opinions")

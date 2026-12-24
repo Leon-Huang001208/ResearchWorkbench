@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
+
 ## 按截止时点只读查询就绪状态
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
@@ -29,6 +31,8 @@ Host 调用 `datahub.readiness.query_readiness(actor=..., scope=..., source_id=.
 `connections` 列出 `connection_ref`、`status` 和 `available`。单连接使用 `default`，多账号用来源和配置项 ID 的摘要作关联标识，不返回账号名。知丘按实际命中账号归属。缺少可信匹配的池级结果只留在 `execution_evidence`（引用为空），不推断首个账号成功。状态区分 `unconfigured`、`unverified`、`success`、`empty`、`partial`、`failed`。来源级探测、目录和缓存均不能验证具体能力。改配使整个来源旧证据失效，探测幂等键也按配置隔离。授权复核失败或最长 300 秒过期后须重新取数。
 
 验证只表明该能力近期有成功样本，不保证全部数据集、市场、历史覆盖或时点真实性。历史日线多口径、北交所缺口及分段来源仍须分别核对。
+
+> **2026-12-24 情报模块 27 路实时媒体源、美债拍卖日程与知丘公众号契约修复**：在 `app/research_web/datahub/external_sources.json` 新增 3 源 4 路公开只读媒体源（`ext_gelonghui/live-flash`、`ext_gov_cn/latest-policy`、`ext_gov_cn/news`、`ext_hkex/news-releases`）并补齐 `ext_wallstreetcn/global-articles` 端点，使 `EXTERNAL_SOURCES` 增至 76、连接中心清单行增至 86（同步下线资讯中心 5 路噪音/熔断/403 源）；财经日历复用既有 `ext_treasury/upcoming`（2026-12-24 macOS 本机实测 HTTP 200，失败优雅降级）；修复 `opinions.py` 与 `research_insights.py` 无关键词读取知丘公众号/晨报时的参数契约，统一经 `query_external_dataset("zhiqiu_wechat", ...)` 执行。
 
 > **2026-12-22 资讯中心 25 路外部媒体源与专题看板 4 路外部接口全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）与 4 个专题看板公开数据源（`ext_gold_api`、`ext_noaa_enso`、`ext_sge`、`ext_naver_finance`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 与 `ext_eastmoney`（`global-quotes` / `global-kline`）补齐端点，使 `EXTERNAL_SOURCES` 由 57 增至 73、连接中心总清单行由 67 增至 83；所有外部来源均统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
 

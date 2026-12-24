@@ -1,0 +1,694 @@
+/* Research Insights (#/intel/search) Phase 2 v2 — ultra-minimal institutional polish.
+ * - Matches Phase 1 v7 single-row 3-control topbar & lightweight left rail (90% neutral + 10% accent)
+ * - Inherited --font-sans on all containers, headings, buttons, and inputs
+ * - --font-num + tabular-nums on all numeric counters, dates, pages, and codes
+ * - Zero bare px > 3, zero bare #hex, zero decorative status dots, zero colored left bars */
+
+.rwb-res-page,
+.rwb-res-shell,
+.rwb-res-rail,
+.rwb-res-filter-popover {
+  font-family: inherit;
+}
+
+.rwb-res-page button,
+.rwb-res-page input,
+.rwb-res-page select,
+.rwb-res-page textarea,
+.rwb-res-rail-item,
+.rwb-res-filter-btn,
+.rwb-res-subfilter-btn,
+.rwb-res-quick-chip,
+.rwb-res-text-btn,
+.rwb-res-back-pill,
+.rwb-res-step-btn,
+.rwb-res-docqa-chip,
+.rwb-res-copy-icon-btn,
+.rwb-res-popover-snapshot-btn {
+  font-family: inherit;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-page .rwb-res-mono,
+.rwb-res-rail-cnt,
+.rwb-res-filter-cnt,
+.rwb-res-chip-cnt,
+.rwb-res-sync-clock,
+.rwb-res-featured-num,
+.rwb-res-stepper-val,
+.rwb-res-card-time {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Single-Row Pure Topbar (3 controls: SearchBox · 筛选 ▾ · RefreshButton) ── */
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav.rwb-res-subnav.rwb-res-topbar-row {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  block-size: 2.75rem;
+  padding-inline: var(--space-4);
+  background: var(--canvas);
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.rwb-res-topbar-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 28rem;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-topbar-row .rwb-res-search-shell {
+  inline-size: 100%;
+  min-inline-size: 12rem;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-topbar-row .rwb-res-search-shell .rwb-wl-subnav-search {
+  inline-size: 100%;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.rwb-res-topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── Compact Filter Trigger + Lightweight Popover ── */
+.rwb-res-filter-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.rwb-res-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  block-size: 1.875rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    border-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-res-filter-btn:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--control-line);
+  color: var(--text);
+}
+
+.rwb-res-filter-btn.is-active {
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
+  border-color: var(--control-line);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-res-filter-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-res-filter-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.125rem;
+  block-size: 1.125rem;
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+}
+
+.rwb-res-filter-caret {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.rwb-res-filter-popover {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1-5));
+  inset-inline-end: 0;
+  z-index: 45;
+  inline-size: min(24rem, calc(100vw - var(--space-8)));
+  max-block-size: min(32rem, calc(100dvh - 8rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+}
+
+.rwb-res-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+}
+
+.rwb-res-popover-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-res-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.rwb-res-popover-label {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-res-popover-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.rwb-res-popover-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-res-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2-5);
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+}
+
+.rwb-res-popover-snapshot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease),
+    border-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-res-popover-snapshot-btn:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--control-line);
+  color: var(--text);
+}
+
+.rwb-res-popover-meta {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
+/* ── 3-Pane Shell: Lightweight Narrow Left Rail + Main Split ── */
+.rwb-res-shell {
+  display: grid;
+  grid-template-columns: 9.25rem minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.rwb-res-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-2) var(--space-4) var(--space-3);
+  background: var(--canvas);
+  border-inline-end: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
+}
+
+.rwb-res-rail-group {
+  margin-block-start: var(--space-2-5);
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-tight);
+}
+
+.rwb-res-rail-group.is-first {
+  margin-block-start: 0;
+}
+
+.rwb-res-rail-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-snug);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-res-rail-item:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+}
+
+.rwb-res-rail-item.is-active {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-res-rail-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-res-rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.rwb-res-rail-cnt {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rwb-res-rail-cnt.is-holding {
+  color: var(--color-danger);
+}
+
+.rwb-res-main {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+/* ── Report Sub-Filter Chips (inside 筛选 popover) ── */
+.rwb-res-subfilter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.rwb-res-subfilter-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  block-size: 1.5rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--line) 56%, transparent);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    border-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-res-subfilter-btn:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--control-line);
+  color: var(--text);
+}
+
+.rwb-res-subfilter-btn.is-active {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: var(--control-line);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-res-subfilter-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Sleek Single-Row Reader Action Bar ── */
+[data-rwb-react-intel="true"] .rwb-res-reader-toolbar.rwb-res-reader-toolbar-slim {
+  flex-wrap: nowrap;
+  min-block-size: 2.625rem;
+  padding: var(--space-1-5) var(--space-5);
+  gap: var(--space-3);
+}
+
+[data-rwb-react-intel="true"] .rwb-res-reader-toolbar-slim .rwb-res-reader-actions {
+  flex-wrap: nowrap;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+}
+
+#app .app-shell #main [data-rwb-react-intel="true"] .rwb-res-reader-toolbar-slim .rwb-res-cta-btn {
+  min-block-size: 1.75rem;
+  padding: 0 var(--space-2-5);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-reader-toolbar-slim .rwb-res-ext-link {
+  block-size: 1.75rem;
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-reader-toolbar-slim .rwb-res-ext-link:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+}
+
+.rwb-res-copy-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-res-copy-icon-btn:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+}
+
+.rwb-res-copy-icon-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Compact 2-Zone List Cards + Calibrated v7 Typography ── */
+[data-rwb-react-intel="true"] .rwb-res-card.rwb-res-card-compact {
+  padding: var(--space-2-5) var(--space-3);
+  gap: var(--space-1);
+}
+
+.rwb-res-card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rwb-res-card-meta-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.rwb-res-card-meta-line {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.rwb-res-inline-tag {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--color-well);
+  flex-shrink: 0;
+  line-height: var(--leading-snug);
+}
+
+.rwb-res-card-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card.rwb-res-card-compact .rwb-res-card-title {
+  font-family: inherit;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  line-height: var(--leading-snug);
+  margin: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card.rwb-res-card-compact .rwb-res-card-summary {
+  margin: var(--space-1) 0 0;
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ── Hover-Reveal List Checkboxes (hidden at rest, visible on hover/focus/basket/touch) ── */
+[data-rwb-react-intel="true"] .rwb-res-card .rwb-res-check {
+  opacity: 0;
+  inline-size: 0;
+  margin-inline-end: -0.375rem;
+  pointer-events: none;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card:hover .rwb-res-check,
+[data-rwb-react-intel="true"] .rwb-res-card:focus-within .rwb-res-check,
+[data-rwb-react-intel="true"] .rwb-res-list.is-comparing .rwb-res-check,
+[data-rwb-react-intel="true"] .rwb-res-check.is-checked {
+  opacity: 1;
+  inline-size: 1rem;
+  margin-inline-end: 0;
+  pointer-events: auto;
+}
+
+/* ── Holding Priority Highlight & WeChat Badge ── */
+.rwb-res-holding-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-0-5);
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-line);
+  color: var(--color-danger);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card.is-holding-hit {
+  background: color-mix(in srgb, var(--color-danger) 3%, transparent);
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card.is-holding-hit:hover {
+  background: color-mix(in srgb, var(--color-danger) 6%, var(--color-hover-wash));
+}
+
+[data-rwb-react-intel="true"] .rwb-res-card.is-holding-hit.is-selected {
+  background: color-mix(in srgb, var(--color-danger) 7%, var(--color-selected-wash));
+}
+
+[data-rwb-react-intel="true"] .rwb-res-type-badge.is-wechat {
+  background: color-mix(in srgb, var(--color-info) 12%, transparent);
+  color: var(--color-info);
+}
+
+[data-rwb-react-intel="true"] .rwb-res-quick-chip.is-holding-chip {
+  border-color: var(--color-danger-line);
+  color: var(--color-danger);
+}
+
+[data-rwb-react-intel="true"] .rwb-res-quick-chip.is-holding-chip.active {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+/* ── Restrained Floating Multi-Doc Basket Bar (1-5 docs → FinGPT) ── */
+[data-rwb-react-intel="true"] .rwb-res-batch-bar.rwb-res-basket-bar {
+  border-color: var(--control-line);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow-md);
+}
+
+.rwb-res-basket-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+}
+
+.rwb-res-basket-hint {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Responsive Collapse (< 56rem) ── */
+@media (max-width: 56rem) {
+  .rwb-res-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .rwb-res-rail {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: var(--space-2) var(--space-3);
+    border-inline-end: 0;
+    border-block-end: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+    gap: var(--space-1);
+  }
+
+  .rwb-res-rail-group {
+    display: none;
+  }
+
+  .rwb-res-rail-item {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  #app .app-shell #main [data-rwb-react-intel="true"] .rwb-wl-subnav.rwb-res-subnav.rwb-res-topbar-row {
+    block-size: auto;
+    min-block-size: 2.75rem;
+    padding-block: var(--space-2);
+  }
+}
+
+/* ── Touch & Dual-Track Reduced Motion Compliance ── */
+@media (hover: none) {
+  [data-rwb-react-intel="true"] .rwb-res-card .rwb-res-check {
+    opacity: 1;
+    inline-size: 1rem;
+    margin-inline-end: 0;
+    pointer-events: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .rwb-res-rail-item,
+  .rwb-res-filter-btn,
+  .rwb-res-subfilter-btn {
+    min-block-size: var(--space-8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-res-page *,
+  .rwb-res-rail *,
+  .rwb-res-shell *,
+  .rwb-res-filter-popover * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-res-page *,
+:root[data-motion='reduced'] .rwb-res-rail *,
+:root[data-motion='reduced'] .rwb-res-shell *,
+:root[data-motion='reduced'] .rwb-res-filter-popover * {
+  transition: none !important;
+  animation: none !important;
+}

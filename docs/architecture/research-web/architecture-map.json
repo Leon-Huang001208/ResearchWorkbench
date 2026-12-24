@@ -290,6 +290,7 @@
         "app/research_web/aihot_content.py",
         "app/research_web/market_service.py",
         "app/research_web/market_routes.py",
+        "app/research_web/market_brief.py",
         "app/research_web/market_financial_calendar.py",
         "app/research_web/warehouse_diagnostics.py",
         "app/research_web/market_analysis.py",
@@ -4146,6 +4147,13 @@
       "prefix": "/api/research/discovery"
     },
     {
+      "method": "POST",
+      "path": "/api/research/discovery/news-center/translate",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center/translate",
+      "prefix": "/api/research/discovery"
+    },
+    {
       "method": "GET",
       "path": "/api/research/discovery/opinions",
       "source": "app/research_web/discovery/routes.py",
@@ -4563,6 +4571,27 @@
       "path": "/api/research/events/calendar-custom/{event_id}",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/calendar-custom/{event_id}",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/calendar-push",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-push",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-macro-trend",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-macro-trend",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-related-news",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-related-news",
       "prefix": "/api/research/events"
     },
     {
@@ -5291,6 +5320,20 @@
       "path": "/api/research/market",
       "source": "app/research_web/market_routes.py",
       "declaredPath": "",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/market/lake-anchors",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/lake-anchors",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/market/brief/push",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/brief/push",
       "prefix": "/api/research/market"
     },
     {
