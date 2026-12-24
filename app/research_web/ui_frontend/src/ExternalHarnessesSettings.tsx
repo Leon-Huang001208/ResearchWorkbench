@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
@@ -11,7 +11,7 @@ import {
   ToggleSwitch,
   notifyToast,
 } from './components';
-import { ShellIcon } from './icons';
+import { ProviderIcon, ShellIcon } from './icons';
 
 export interface ExternalHarnessProbe {
   harness_id?: string;
@@ -277,6 +277,8 @@ function emitHarnessesUpdated(payload?: { items?: ExternalHarnessSpec[]; prefere
   }
 }
 
+const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+
 export function ExternalHarnessesSettings({
   api = '/api/research',
   fetcher,
@@ -288,7 +290,10 @@ export function ExternalHarnessesSettings({
   fallback?: ReactNode;
   onHarnessesChange?: (res: ExternalHarnessesResponse) => void;
 }) {
-  const doFetch = fetcher || globalThis.fetch.bind(globalThis);
+  const fetcherRef = useRef<typeof fetch | undefined>(fetcher);
+  fetcherRef.current = fetcher;
+  const onHarnessesChangeRef = useRef(onHarnessesChange);
+  onHarnessesChangeRef.current = onHarnessesChange;
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [items, setItems] = useState<ExternalHarnessSpec[]>([]);
   const [preference, setPreference] = useState<ExternalHarnessPreference | null>(null);
@@ -313,7 +318,8 @@ export function ExternalHarnessesSettings({
       };
       const hostUser = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
       if (hostUser) headers['X-RWB-Page-User'] = String(hostUser);
-      const res = await doFetch(`${api}${path}`, {
+      const activeFetch = fetcherRef.current || defaultFetch;
+      const res = await activeFetch(`${api}${path}`, {
         credentials: 'same-origin',
         cache: 'no-store',
         ...init,
@@ -322,7 +328,7 @@ export function ExternalHarnessesSettings({
       const data = (await res.json().catch(() => ({}))) as T;
       return { status: res.status, ok: res.ok, data };
     },
-    [api, doFetch],
+    [api],
   );
 
   const load = useCallback(
@@ -352,7 +358,7 @@ export function ExternalHarnessesSettings({
         const list = Array.isArray(data.items) ? data.items : [];
         setItems(list);
         setPreference(data.preference || null);
-        onHarnessesChange?.(data);
+        onHarnessesChangeRef.current?.(data);
       } catch (err) {
         setError((err as Error).message || '读取外部 Agent 失败');
       } finally {
@@ -360,7 +366,7 @@ export function ExternalHarnessesSettings({
         setRefreshing(false);
       }
     },
-    [onHarnessesChange, requestJson],
+    [requestJson],
   );
 
   useEffect(() => {
@@ -776,6 +782,7 @@ export function ExternalHarnessesSettings({
           }}
         >
           <span className="rwb-hm-provider-top">
+            <ProviderIcon id={item.id} kind={item.kind} size={16} className="rwb-hm-provider-icon" />
             <span className="rwb-hm-provider-name" data-tooltip={item.name}>
               {item.name}
             </span>
@@ -875,6 +882,7 @@ export function ExternalHarnessesSettings({
                 <header className="rwb-hm-detail-head">
                   <div className="rwb-hm-detail-title-col">
                     <div className="rwb-action-row">
+                      <ProviderIcon id={selectedItem.id} kind={selectedItem.kind} size={18} className="rwb-hm-detail-icon" />
                       <strong className="rwb-hm-detail-name">{selectedItem.name}</strong>
                       <Badge size="sm" tone="neutral" data-harness-scope={selectedFingptOk ? 'fingpt' : 'reports'}>
                         {selectedFingptOk ? 'FinGPT · 报告' : '仅报告'}

@@ -668,7 +668,16 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   }
 
   // Reuse minimal DOM harness pattern from research_web_shell_components.test.mjs
-  const { createWorkbench, ExternalHarnessesSettings, mountResearchShell } = await import(pathToFileURL(shellDistEntry).href);
+  const { createWorkbench, ExternalHarnessesSettings, mountResearchShell, resolveProviderBrand } = await import(pathToFileURL(shellDistEntry).href);
+  assert.equal(resolveProviderBrand('builtin-codex'), 'codex');
+  assert.equal(resolveProviderBrand('builtin-claude'), 'claude');
+  assert.equal(resolveProviderBrand('builtin-agy'), 'antigravity');
+  assert.equal(resolveProviderBrand('builtin-external-dsh'), 'deepseek');
+  assert.equal(resolveProviderBrand('builtin-opencode'), 'opencode');
+  assert.equal(resolveProviderBrand('builtin-openclaw'), 'openclaw');
+  assert.equal(resolveProviderBrand('builtin-hermes'), 'hermes');
+  assert.equal(resolveProviderBrand('__builtin__'), 'builtin');
+  assert.equal(resolveProviderBrand('custom-my-cli'), 'custom');
   const { default: React } = await import('../../app/research_web/ui_frontend/node_modules/react/index.js').catch(() => ({ default: null }));
   const env = installMinimalDom();
   try {
@@ -746,17 +755,30 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     });
     await flush();
 
-    // 1. 3-Pane Liquid-Glass Model + Thinking Level Picker with switching boundary
+    // 1. 3-Pane Liquid-Glass Model + Thinking Level Picker with official provider icons & switching boundary
     const trigger = container.querySelector('.fg-picker-trigger');
     assert.ok(trigger, '3-pane FinGPTModelPicker trigger must render when harnessesAllowed');
+    assert.ok(trigger.querySelector('[data-provider-icon="codex"]'), 'Trigger must display active provider icon');
     assert.match(trigger.textContent, /GPT 5\.4 · High/);
     trigger.click();
     await flush();
     const popover = container.querySelector('.fg-picker-popover');
     assert.ok(popover, '3-pane popover must open on trigger click');
-    // Built-in rail tab is disabled with exact tooltip inside external session
+    // Left rail uses icon-only official brand marks (no abbreviated text) with full-name tooltip & aria-label
+    const codexTab = popover.querySelector('[data-rail-tab="builtin-codex"]');
+    assert.ok(codexTab && codexTab.querySelector('[data-provider-icon="codex"]'));
+    assert.equal(codexTab.textContent.trim(), '', 'Left rail provider buttons must be icon-only');
+    assert.equal(codexTab.getAttribute('aria-label'), 'Codex');
+    assert.equal(codexTab.getAttribute('data-tooltip'), 'Codex');
+    assert.ok(popover.querySelector('[data-rail-tab="builtin-claude"] [data-provider-icon="claude"]'));
+    assert.ok(popover.querySelector('[data-rail-tab="builtin-agy"] [data-provider-icon="antigravity"]'));
+    assert.ok(popover.querySelector('[data-rail-tab="builtin-external-dsh"] [data-provider-icon="deepseek"]'));
+    assert.ok(popover.querySelector('[data-rail-tab="custom-my-cli"] [data-provider-icon="custom"]'));
+    // Built-in rail tab is disabled with exact tooltip inside external session and uses layers icon
     const builtinTab = popover.querySelector('[data-rail-tab="builtin"]');
     assert.ok(builtinTab && builtinTab.hasAttribute('disabled'));
+    assert.ok(builtinTab.querySelector('[data-provider-icon="builtin"]'));
+    assert.equal(builtinTab.textContent.trim(), '', 'Built-in rail button must be icon-only');
     assert.equal(builtinTab.getAttribute('title'), EXTERNAL_TO_BUILTIN_TOOLTIP);
     // Favorites rail tab & Settings '+' link exist
     assert.ok(popover.querySelector('[data-rail-tab="favorites"]'));
@@ -905,10 +927,11 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(settingsHost.querySelector('[data-harness-master-detail]'));
     assert.equal(requests.some((r) => r.url.includes('/harnesses?scope=all')), true);
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"]'));
-    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"]'));
-    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"]'));
-    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"]'));
-    assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"] [data-provider-icon="codex"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"] [data-provider-icon="claude"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"] [data-provider-icon="antigravity"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"] [data-provider-icon="deepseek"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"] [data-provider-icon="custom"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'));
 
     // Default selected provider (Codex) renders enabled & hidden model lists in right detail pane
@@ -1019,6 +1042,100 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(hiddenHost.querySelector('[data-external-harnesses-settings]'), null);
     forbiddenShell.dispose();
   } finally {
+    env.cleanup();
+  }
+});
+
+test('Settings ExternalHarnessesSettings: default globalThis.fetch + inline callbacks execute exactly 1 GET on mount and 0 GETs on toggle/star/reorder', async (t) => {
+  const extSettingsSrc = readText('app/research_web/ui_frontend/src/ExternalHarnessesSettings.tsx');
+  assert.doesNotMatch(extSettingsSrc, /globalThis\.fetch\.bind/, 'Must not call globalThis.fetch.bind on render (causes infinite useEffect refetch loop)');
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    t.skip('unbuilt checkout');
+    return;
+  }
+  const { mountResearchShell, ExternalHarnessesSettings } = await import(pathToFileURL(shellDistEntry).href);
+  const el = (type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, key: null, props: props || {} });
+  const env = installMinimalDom();
+  const prevFetch = globalThis.fetch;
+  let getCount = 0;
+  let putCount = 0;
+  let items = [
+    {
+      id: 'builtin-codex',
+      name: 'Codex',
+      kind: 'local_cli',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: true,
+      status: 'ready',
+      default_model: 'gpt-5.4',
+      models: ['gpt-5.4', 'o3-pro'],
+      model_entries: [
+        { id: 'gpt-5.4', label: 'GPT-5.4', custom: false, enabled: true, favorite: false, order: 0 },
+        { id: 'o3-pro', label: 'O3 Pro', custom: false, enabled: true, favorite: false, order: 1 },
+      ],
+    },
+  ];
+  globalThis.fetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const u = String(url);
+    if (method === 'GET' && u.includes('/harnesses')) {
+      getCount += 1;
+      return { ok: true, status: 200, json: async () => ({ allowed: true, items, preference: { harness_id: 'builtin-codex', model: 'gpt-5.4' } }) };
+    }
+    if (method === 'PUT' && u.endsWith('/harnesses/builtin-codex')) {
+      putCount += 1;
+      const body = JSON.parse(String(init.body || '{}'));
+      const hidden = new Set(body.hidden_models || []);
+      const favs = new Set(body.favorite_models || []);
+      const order = Array.isArray(body.model_order) ? body.model_order : ['gpt-5.4', 'o3-pro'];
+      const base = items[0];
+      const nextEntries = [
+        ...order.map((id, idx) => ({ id, label: id === 'gpt-5.4' ? 'GPT-5.4' : 'O3 Pro', custom: false, enabled: true, favorite: favs.has(id), order: idx })),
+        ...[...hidden].map((id, idx) => ({ id, label: id === 'gpt-5.4' ? 'GPT-5.4' : 'O3 Pro', custom: false, enabled: false, favorite: favs.has(id), order: order.length + idx })),
+      ];
+      items = [{ ...base, ...body, model_entries: nextEntries }];
+      return { ok: true, status: 200, json: async () => ({ allowed: true, item: items[0], items, preference: { harness_id: 'builtin-codex', model: 'gpt-5.4' } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const host = env.doc.createElement('div');
+    env.doc.body.appendChild(host);
+    // Intentionally omit `fetcher` (exercises defaultFetch) and pass fresh inline onHarnessesChange
+    const shell = mountResearchShell(host, {
+      children: el(ExternalHarnessesSettings, {
+        api: '/api/research',
+        onHarnessesChange: () => {},
+      }),
+    });
+    await flush();
+    await flush();
+    assert.equal(getCount, 1, `Expected exactly 1 initial GET /harnesses without fetcher prop, got ${getCount}`);
+
+    // Click star + hide toggle and verify 0 additional GET /harnesses calls
+    const starBtn = host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === '收藏 O3 Pro');
+    assert.ok(starBtn);
+    starBtn.click();
+    await flush();
+
+    const toggleSwitch = host.querySelector('[data-enabled-models] [data-model-row="o3-pro"] [role="switch"]');
+    assert.ok(toggleSwitch);
+    toggleSwitch.click();
+    await flush();
+    await flush();
+
+    assert.equal(putCount, 2, 'Expected 2 PUT /harnesses/builtin-codex calls for star + hide toggle');
+    assert.equal(getCount, 1, `Expected ZERO additional GET /harnesses after clicks (still 1 total), got ${getCount}`);
+    assert.ok(
+      host.querySelector('[data-hidden-models] [data-model-row="o3-pro"]'),
+      'Hidden model o3-pro must stay in hidden section without being overwritten by refetch',
+    );
+    shell.dispose();
+  } finally {
+    globalThis.fetch = prevFetch;
     env.cleanup();
   }
 });
