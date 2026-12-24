@@ -306,6 +306,52 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   assert.ok(extOptions.some((o) => o.label === 'DeepSeek Harness (dsh)（待配置）'));
   // No redundant '（就绪）' on ready composer options
   assert.equal(extOptions.some((o) => o.label.includes('（就绪）')), false);
+  // Disabled providers and hidden models are strictly excluded; model_entries order & friendly labels are preserved
+  const orderedCatalog = sampleCatalog({
+    harnesses: {
+      allowed: true,
+      access_allowed: true,
+      preference: { harness_id: 'builtin-codex', model: 'codex/b' },
+      items: [
+        {
+          id: 'builtin-codex',
+          name: 'Codex CLI',
+          kind: 'local_cli',
+          builtin: true,
+          enabled: true,
+          fingpt_supported: true,
+          available: true,
+          status: 'ready',
+          default_model: 'codex/b',
+          model_entries: [
+            { id: 'codex/b', label: 'GPT-B Friendly', enabled: true, favorite: true, custom: false, order: 0 },
+            { id: 'codex/a', label: 'GPT-A Friendly', enabled: true, favorite: false, custom: true, order: 1 },
+            { id: 'codex/hidden', label: 'Hidden Model', enabled: false, favorite: false, custom: false, order: 2 },
+          ],
+        },
+        {
+          id: 'builtin-claude',
+          name: 'Claude Code',
+          kind: 'local_cli',
+          builtin: true,
+          enabled: false,
+          fingpt_supported: true,
+          available: true,
+          status: 'disabled',
+          model_entries: [{ id: 'claude-1', label: 'Claude 1', enabled: true }],
+        },
+      ],
+    },
+  });
+  const orderedView = buildGroupedComposerModelOptions({ catalog: orderedCatalog, state: {}, detail: null, page: 'fingpt' });
+  const orderedExt = orderedView.modelOptions.filter((o) => o.family === 'external_harness');
+  assert.deepEqual(
+    orderedExt.map((o) => [o.label, o.value]),
+    [
+      ['Codex CLI · GPT-B Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/b')],
+      ['Codex CLI · GPT-A Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/a')],
+    ],
+  );
   // WorkBuddy is excluded from FinGPT
   assert.equal(extOptions.some((o) => /WorkBuddy/i.test(o.label)), false);
   // Zero colored status dot characters
@@ -695,11 +741,23 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
 
     wb.unmount?.();
 
-    // 7. Settings ExternalHarnessesSettings: unified scope=all list (no duplicates), GlassModal editor, probe, delete, and hide on 403
+    // 7. Settings ExternalHarnessesSettings: T3-style Master-Detail provider & per-model selector + GlassModal + 403 hide
     const settingsHost = env.doc.createElement('div');
     env.doc.body.appendChild(settingsHost);
     const requests = [];
-    let currentItems = sampleHarnesses().items;
+    let currentItems = sampleHarnesses().items.map((it) =>
+      it.id === 'builtin-codex'
+        ? {
+            ...it,
+            version: '0.180.0',
+            model_entries: [
+              { id: 'gpt-5.4', label: 'GPT 5.4 Display', enabled: true, favorite: true, custom: false, order: 0 },
+              { id: 'o3-pro', label: 'O3 Pro', enabled: true, favorite: false, custom: true, order: 1 },
+              { id: 'legacy-hidden', label: 'Hidden Legacy', enabled: false, favorite: false, custom: false, order: 2 },
+            ],
+          }
+        : it,
+    );
     const mockFetcher = async (url, init = {}) => {
       requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
       if (url.includes('/probe')) {
@@ -707,7 +765,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
           ok: true,
           status: 200,
           json: async () => ({
-            item: { ...currentItems[0], available: true, status: 'ready' },
+            item: { ...currentItems[0], available: true, status: 'ready', version: '0.24.0' },
             probe: { status: 'ready', available: true, version: '0.24.0', message: 'Codex 就绪' },
           }),
         };
@@ -743,21 +801,51 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     });
     await flush();
     assert.ok(settingsHost.querySelector('[data-external-harnesses-settings]'));
+    assert.ok(settingsHost.querySelector('[data-harness-master-detail]'));
     assert.equal(requests.some((r) => r.url.includes('/harnesses?scope=all')), true);
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'));
-    // Reports-only WorkBuddy appears ONCE in unified Settings tagged '仅报告' (no '设为 FinGPT 默认' button)
-    const wbRow = settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]');
-    assert.ok(wbRow, 'Unified settings should include Reports-only WorkBuddy once');
-    assert.equal(wbRow.querySelector('[data-harness-scope="reports"]').textContent, '仅报告');
-    assert.doesNotMatch(wbRow.textContent, /设为 FinGPT 默认/);
-    assert.equal(settingsHost.querySelector('[data-harness-row="builtin-codex"]').querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'));
+
+    // Default selected provider (Codex) renders enabled & hidden model lists in right detail pane
+    assert.equal(settingsHost.querySelector('[data-harness-detail]').getAttribute('data-harness-detail'), 'builtin-codex');
+    assert.equal(settingsHost.querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
+    assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"]'));
+    assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="o3-pro"]'));
+    assert.ok(settingsHost.querySelector('[data-hidden-models] [data-model-row="legacy-hidden"]'));
+
+    const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
+
+    // Reorder model (move o3-pro up) persists model_order
+    const moveUpBtn = findBtn(settingsHost, '上移 O3 Pro');
+    assert.ok(moveUpBtn);
+    moveUpBtn.click();
+    await flush();
+    const reorderReq = requests.findLast((r) => r.url.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
+    assert.deepEqual(reorderReq.body.model_order, ['o3-pro', 'gpt-5.4']);
+
+    // Star / favorite toggle persists favorite_models
+    const starBtn = findBtn(settingsHost, '收藏 O3 Pro');
+    assert.ok(starBtn);
+    starBtn.click();
+    await flush();
+    const starReq = requests.findLast((r) => r.url.endsWith('/harnesses/builtin-codex') && r.method === 'PUT');
+    assert.equal(starReq.body.favorite_models.includes('o3-pro'), true);
+
+    // Open Add Custom Model modal
+    const addModelBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.includes('添加自定义模型'));
+    assert.ok(addModelBtn);
+    addModelBtn.click();
+    await flush();
+    assert.ok(settingsHost.querySelector('[data-custom-model-editor]'));
+    const cancelModelBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '取消');
+    cancelModelBtn.click();
+    await flush();
 
     // Probe Codex
-    const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
     const probeBtn = findBtn(settingsHost, '探测 Codex');
     assert.ok(probeBtn);
     probeBtn.click();
@@ -765,14 +853,25 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-codex/probe') && r.method === 'POST'), true);
     assert.match(settingsHost.textContent, /v0\.24\.0/);
 
-    // Open DeepSeek Harness (dsh) config GlassModal editor & save
+    // Select Reports-only WorkBuddy in left pane -> shows '仅报告' badge & desktop note, no '设为 FinGPT 默认'
+    settingsHost.querySelector('[data-harness-row="builtin-workbuddy"] .rwb-hm-provider-select').click();
+    await flush();
+    const wbDetail = settingsHost.querySelector('[data-harness-detail]');
+    assert.equal(wbDetail.getAttribute('data-harness-detail'), 'builtin-workbuddy');
+    assert.equal(wbDetail.querySelector('[data-harness-scope="reports"]').textContent, '仅报告');
+    assert.doesNotMatch(wbDetail.textContent, /设为 FinGPT 默认/);
+    assert.match(wbDetail.textContent, /桌面端应用仅用于报告工作流/);
+
+    // Select DeepSeek Harness (dsh) & open config GlassModal editor -> save omits kind
+    settingsHost.querySelector('[data-harness-row="builtin-external-dsh"] .rwb-hm-provider-select').click();
+    await flush();
     const editDshBtn = findBtn(settingsHost, '配置 DeepSeek Harness (dsh)');
     assert.ok(editDshBtn);
     editDshBtn.click();
     await flush();
     const editor = settingsHost.querySelector('[data-harness-editor]');
     assert.ok(editor, 'Config editor must mount inside GlassModal');
-    assert.ok(editor.querySelectorAll('.rwb-harness-textarea').length >= 2, 'Textareas must use styled .rwb-harness-textarea');
+    assert.ok(editor.querySelectorAll('.rwb-harness-textarea').length >= 1, 'Textarea must use styled .rwb-harness-textarea');
     assert.match(editor.textContent, /DeepSeek Harness \(dsh\) 端点 URL/);
     const saveDshBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
     assert.ok(saveDshBtn);
@@ -782,7 +881,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(putDsh);
     assert.equal(Object.hasOwn(putDsh.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
 
-    // Delete custom CLI
+    // Select custom CLI & delete
+    settingsHost.querySelector('[data-harness-row="custom-my-cli"] .rwb-hm-provider-select').click();
+    await flush();
     const delBtn = findBtn(settingsHost, '删除 My Custom CLI');
     assert.ok(delBtn);
     delBtn.click();
