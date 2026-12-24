@@ -3,11 +3,24 @@ import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
+import { FinGPTResearchPanel } from './FinGPTResearchPanel';
+import { FinGPTMaterialModal } from './FinGPTMaterialModal';
+import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
+import type {
+  AiNoteItem,
+  FinGPTM2Api,
+  QualitySummary,
+  ResearchPanelTabId,
+  ResearchStudyItem,
+  SessionOrganization,
+  UserNotesState,
+  WorkspaceFileItem,
+} from './fingpt-m2-types';
 
 type Source = {
   id:string; title:string; url?:string; provider?:string; asof?:string;
@@ -26,10 +39,8 @@ type TurnMeta = {
   turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; tokenUsage?:TurnTokenUsage|null;
 };
-type WorkspaceFile = {
-  path:string; name:string; category:string; sizeBytes?:number|null; mimeType?:string;
-  modifiedAt?:string; previewUrl?:string; downloadUrl?:string;
-};
+type WorkspaceFile = WorkspaceFileItem;
+type Study = ResearchStudyItem;
 type Note = {title:string;body:string;at?:number;subId?:string};
 type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
@@ -41,7 +52,6 @@ type Answer = {
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
   suggestions:string[]; timeline?:Step[]; notes?:Note[];
 };
-type Study = {id:string; title:string; href:string; running:boolean; mode:string; time:number; model?:string; status:string; progress?:number};
 type Choice = {id:string; name:string; description:string; availability:string; kind?:string};
 type DataResult = {rows: Record<string,unknown>[]; tool_name:string; source:string; provider:string; as_of:string; retrieved_at:string; limitations:string[]; export_url?:string};
 type Domain = {name:string; tools:{name:string; description:string; input_schema:{properties:Record<string,unknown>; required?:string[]}}[]};
@@ -51,6 +61,13 @@ export interface TerminalModel {
   sessionFamily?:'external_harness'|'builtin'|null;
   boundaryHint?:string;
   workspaceFiles?:WorkspaceFile[];
+  inputFiles?:WorkspaceFile[];
+  artifactFiles?:WorkspaceFile[];
+  userNotes?:UserNotesState;
+  aiNotes?:AiNoteItem[];
+  organization?:SessionOrganization;
+  qualitySummary?:QualitySummary;
+  m2?:FinGPTM2Api;
   engine:string;desk?:ResearchRound;recipe?:SkillChoice;
   options:(engine:string,skill?:SkillChoice)=>void;
   skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
@@ -477,8 +494,12 @@ export function FinGPTTerminal(p:FormProps) {
   const [draft,setDraft]=useState(p.draft);
   const [panel,setPanel]=useState('');
   const [localDesk,setWorkspace]=useState('refs');
+  const [m2Tab,setM2Tab]=useState<ResearchPanelTabId>('sources');
+  const [materialModalOpen,setMaterialModalOpen]=useState(false);
+  const [composerDragging,setComposerDragging]=useState(false);
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
   const [hideDesk,setHideDesk]=useState(false);
+  const m2Enabled=Boolean(p.harnessesAllowed || t.sessionFamily==='external_harness' || t.m2);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
   const [methods,setMethods]=useState<DeskSkill[]>([]);
@@ -536,7 +557,11 @@ export function FinGPTTerminal(p:FormProps) {
   const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
   const sharedDesk=!!t.openReferences;
   const workspaceFiles=record?[]:(t.workspaceFiles || []);
-  const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && !!(refs.length || notes.length || workspaceFiles.length || grouped || record);
+  const inputFiles=record?[]:(t.inputFiles || []);
+  const artifactFiles=record?[]:(t.artifactFiles || []);
+  const activeInputs=inputFiles.filter(f=>f.includedInTurn!==false);
+  const hasM2Artifacts=Boolean(refs.length || notes.length || workspaceFiles.length || inputFiles.length || artifactFiles.length || (t.aiNotes?.length) || (t.userNotes?.content?.trim()) || (currentRound?.plan?.length) || t.plan.length || grouped || record);
+  const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && (m2Enabled ? hasM2Artifacts : !!(refs.length || notes.length || workspaceFiles.length || grouped || record));
   const running=record ? false : t.running || !!pending;
   const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
   const fileItems=record?[]:t.files;
@@ -570,9 +595,18 @@ export function FinGPTTerminal(p:FormProps) {
   const taskText=tasks.map(s=>'- ['+(s.status==='completed'?'x':' ')+'] '+s.title).join('\n');
   const showSidebar=(target:string)=>{
     setWorkspace(target);setHideDesk(false);
+    if(target==='refs')setM2Tab('sources');
+    else if(target==='notes')setM2Tab('notes');
+    else if(target==='files')setM2Tab('files');
+    else if(target==='activity')setM2Tab('activity');
     if(sharedDesk)t.openReferences?.();
     else if(narrow)setPanel('detail');
   };
+  async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {
+    if(!t.m2 || !p.sessionId)return;
+    await t.m2.excerptToNotes(payload);
+    notifyToast('已摘录到我的研究笔记');
+  }
   const enabled=!pending && !p.busy && !t.running && !p.loading && !loading;
   const picked=[...t.toolIds,...t.methodIds,p.selectedSkill].filter(Boolean);
   const modelValue=local?'local':p.model;
@@ -686,7 +720,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>abort.abort();
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
-  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useLayoutEffect(()=>{
     const el=feed.current;
     if(!el)return;
@@ -799,7 +833,18 @@ export function FinGPTTerminal(p:FormProps) {
   const visibleStudies=t.history.filter(x=>
     (historyFilter==='all' || x.running===(historyFilter==='active')) &&
     (x.title || '未命名研究').toLowerCase().includes(historyTerm));
-  const history=<div className="fg-tasks">
+  const history=m2Enabled ? (
+    <FinGPTHistorySidebar
+      history={t.history}
+      currentSessionId={p.sessionId}
+      m2={t.m2}
+      onStartNew={startNew}
+      onSelectStudy={()=>{setRecord(undefined);setSide(false);}}
+      onRename={(id,nextTitle)=>t.rename(id,nextTitle)}
+      onTrash={(id)=>t.trash(id)}
+      onRefreshHistory={t.refreshHistory}
+    />
+  ) : <div className="fg-tasks">
     <div className="fg-create">
       <label className="fg-search">
         <ShellIcon name="search"/>
@@ -869,19 +914,64 @@ export function FinGPTTerminal(p:FormProps) {
       }}><ShellIcon name="plus"/></Button>
     <div id={menuId} ref={addMenu} popover="auto" className="fg-add-menu" role="group" aria-label="添加与设置">
       <Button variant="ghost" disabled={!enabled || local} data-tooltip={local?'本地检索不支持附件':undefined}
-        onClick={()=>{addMenu.current?.hidePopover();attach.current?.click();}}><ShellIcon name="paperclip"/>上传资料{docked && <small>文件与图片</small>}</Button>
+        onClick={()=>{
+          addMenu.current?.hidePopover();
+          if(m2Enabled)setMaterialModalOpen(true);
+          else attach.current?.click();
+        }}><ShellIcon name="paperclip"/>{m2Enabled?'添加材料':'上传资料'}{docked && <small>{m2Enabled?'本地上传、知识库与报告库':'文件与图片'}</small>}</Button>
       <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
       <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
       <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();openPanel('settings');}}><ShellIcon name="slidersHorizontal"/>研究设置{docked && <small>截止日期与交付格式</small>}</Button>
       {p.delegation}
     </div>
   </>;
-  const composer=<div className="fg-compose" data-dropzone="" data-paste-support="">
+  const handleComposerDrop=(event:React.DragEvent<HTMLDivElement>)=>{
+    event.preventDefault();
+    setComposerDragging(false);
+    if(!enabled || local)return;
+    const files=Array.from(event.dataTransfer?.files || []);
+    if(files.length){
+      void run(async()=>{
+        await t.upload(files);
+        notifyToast(`已添加 ${files.length} 份材料`);
+      });
+    }
+  };
+  const handleComposerPaste=(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{
+    if(!enabled || local)return;
+    const items=Array.from(event.clipboardData?.items || []);
+    const pastedFiles:File[]=[];
+    for(const item of items){
+      if(item.kind==='file'){
+        const file=item.getAsFile();
+        if(file)pastedFiles.push(file);
+      }
+    }
+    if(!pastedFiles.length && event.clipboardData?.files?.length){
+      pastedFiles.push(...Array.from(event.clipboardData.files));
+    }
+    if(pastedFiles.length){
+      event.preventDefault();
+      void run(async()=>{
+        await t.upload(pastedFiles);
+        notifyToast(`已粘贴上传 ${pastedFiles.length} 份文件`);
+      });
+    }
+  };
+  const composer=<div className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
+    onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
+    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
+    onDrop={handleComposerDrop}>
+    {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
     <div className="fg-input">
-      {(recipe || picked.length>0 || p.attachments?.length || t.formats || p.researchAsOf) ?
+      {(recipe || picked.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
         <div className="fg-row fg-chips">
           {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
           {picked.map(id=>{const item=functions.find(f=>f.id===id);return item?<Button size="sm" key={id} onClick={()=>chooseTool(item.id,item.kind || 'tool')}>{item.name}<ShellIcon name="close"/></Button>:null;})}
+          {activeInputs.map(f=><Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
+            if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
+            else showSidebar('files');
+          }}><ShellIcon name="paperclip"/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
           {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}>{a.name}<ShellIcon name="close"/></Button>)}
           {t.formats && <Button size="sm" onClick={()=>t.format(null)}>{t.formats.join(' / ').toUpperCase() || '仅对话'}<ShellIcon name="close"/></Button>}
           {p.researchAsOf && <Button size="sm" onClick={()=>p.onResearchAsOfChange?.('')}>{p.researchAsOf}<ShellIcon name="close"/></Button>}
@@ -889,6 +979,7 @@ export function FinGPTTerminal(p:FormProps) {
       <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
         placeholder={local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题…'}
         onChange={event=>{setDraft(event.target.value);t.setDraft(event.target.value);}}
+        onPaste={handleComposerPaste}
         onKeyDown={event=>{if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
           event.preventDefault();event.stopPropagation();submit();
         }}}/>
@@ -939,7 +1030,40 @@ export function FinGPTTerminal(p:FormProps) {
   const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs).details;
   const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
   const hasWorkNotes=visibleNotes>0;
-  const desk=<div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
+  const desk=m2Enabled ? (
+    <FinGPTResearchPanel
+      sessionId={p.sessionId}
+      sessionKey={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}
+      sharedDesk={sharedDesk}
+      activeTab={m2Tab}
+      onTabChange={(nextTab)=>{setM2Tab(nextTab);setFocus(0);}}
+      onClose={()=>{setHideDesk(true);dismiss();}}
+      running={running}
+      sources={refs}
+      sourceDetails={sourceDetails}
+      focusedSource={focus}
+      historyId={record?.sessionId}
+      queryRows={t.queryRows}
+      plan={tasks}
+      steps={deskSteps}
+      turnMeta={currentRound?.turnMeta}
+      inputFiles={inputFiles}
+      artifactFiles={artifactFiles}
+      workspaceFiles={workspaceFiles}
+      legacyFiles={fileItems}
+      userNotes={t.userNotes || {content:'',injectToContext:true,updatedAt:0}}
+      aiNotes={t.aiNotes || []}
+      legacyNotes={notes}
+      qualitySummary={t.qualitySummary}
+      legacyQuality={!record ? t.quality : undefined}
+      legacyIssues={!record ? t.issues : undefined}
+      m2={t.m2}
+      onOpenMaterialModal={()=>setMaterialModalOpen(true)}
+      onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
+      onOpenSource={(n)=>source(n,pinned)}
+      onLog={t.log}
+    />
+  ) : <div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
     {!sharedDesk && <div className="fg-row fg-desk-title">
       <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
       <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
@@ -1043,6 +1167,7 @@ export function FinGPTTerminal(p:FormProps) {
         <TurnMetaBar meta={turnMeta}/>
         {!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled') && <AnswerActions t={t} onExport={openExport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
           busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
+          onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
           run={run}/>}
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
@@ -1143,6 +1268,13 @@ export function FinGPTTerminal(p:FormProps) {
         {exportError && <p className="fg-error" role="alert">{exportError}</p>}
       </div>}
     </GlassModal>
+    <FinGPTMaterialModal
+      open={materialModalOpen}
+      onClose={()=>setMaterialModalOpen(false)}
+      m2={t.m2}
+      onUploadFallback={(files)=>t.upload(files)}
+      onMaterialsAdded={()=>{if(m2Enabled && !home)setM2Tab('files');}}
+    />
     <GlassModal open={side} title="研究任务" drawer onClose={()=>setSide(false)}>{side && history}</GlassModal>
     <GlassModal open={Boolean(panel)} size="lg" drawer={panel==='detail'} onClose={dismiss}
       title={({manage:'管理研究',trash:'删除研究',tools:'工具与技能',settings:'研究设置',detail:'研究详情',lookup:'DataHub 检索',} as Record<string,string>)[panel] || 'FinGPT'}>
@@ -1247,10 +1379,11 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,retry,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
   retry?:()=>void;
+  onExcerpt?:()=>Promise<void>;
   run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
 }) {
   const [expanded,setExpanded]=useState(false);
@@ -1269,6 +1402,7 @@ function AnswerActions({t,question,text,sources,sessionId,retry,run,busy,origin,
   return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
     {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
     {action('download','导出',()=>onExport(report))}
+    {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
     {retry && !busy && action('refresh','重新回答',retry)}
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
       aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>

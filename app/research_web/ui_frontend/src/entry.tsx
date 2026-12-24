@@ -59,6 +59,9 @@ export type {
 } from './SettingsWorkbench';
 export { ShellIcon, hasShellIcon, ProviderIcon, resolveProviderBrand } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
+export { FinGPTResearchPanel, type FinGPTResearchPanelProps } from './FinGPTResearchPanel';
+export { FinGPTMaterialModal, type FinGPTMaterialModalProps } from './FinGPTMaterialModal';
+export { FinGPTHistorySidebar, type FinGPTHistorySidebarProps } from './FinGPTHistorySidebar';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { StrategyMacroWorkspace, type StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';

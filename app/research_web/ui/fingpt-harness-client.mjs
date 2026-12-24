@@ -1155,12 +1155,100 @@ function projectTurnMeta(raw, fallbackDetail) {
   };
 }
 
+function projectWorkspaceFileItem(f) {
+  return {
+    path: safeText(f.path || f.name),
+    name: safeText(f.name || f.path),
+    category: safeText(f.category || 'artifacts'),
+    sizeBytes: typeof f.size_bytes === 'number' ? f.size_bytes : null,
+    mimeType: safeText(f.mime_type || ''),
+    modifiedAt: safeText(f.modified_at || f.added_at || ''),
+    previewUrl: safeText(f.preview_url || ''),
+    downloadUrl: safeText(f.download_url || ''),
+    includedInTurn: f.included_in_turn !== false,
+    sourceType: safeText(f.source_type || (f.category === 'references' ? 'knowledge' : f.category === 'uploads' ? 'upload' : '')),
+    sourceId: safeText(f.source_id || ''),
+    version: safeText(f.version || ''),
+    sha256: safeText(f.sha256 || ''),
+    title: safeText(f.title || f.name || f.path),
+  };
+}
+
+function projectUserNotes(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { content: '', injectToContext: true, updatedAt: 0 };
+  }
+  return {
+    content: safeText(raw.content),
+    injectToContext: raw.inject_to_context !== false,
+    updatedAt: Number(raw.updated_at) || 0,
+  };
+}
+
+function projectAiNotes(rawList) {
+  return asArray(rawList).map((item, idx) => ({
+    id: safeText(item?.id || `ai-note-${idx + 1}`),
+    turnId: safeText(item?.turn_id || ''),
+    title: safeText(item?.title || `过程笔记 ${idx + 1}`),
+    content: safeText(item?.content || item?.body || ''),
+    createdAt: Number(item?.created_at) || 0,
+    harnessName: safeText(item?.harness_name || ''),
+  }));
+}
+
+function projectOrganization(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { pinned: false, archived: false, folderId: null };
+  }
+  return {
+    pinned: Boolean(raw.pinned),
+    archived: Boolean(raw.archived),
+    folderId: raw.folder_id ? safeText(raw.folder_id) : null,
+  };
+}
+
+function projectQualitySummary(raw, sources) {
+  if (raw && typeof raw === 'object') {
+    return {
+      sourceCount: Number(raw.source_count ?? sources.length) || 0,
+      datahubCount: Number(raw.datahub_count ?? 0) || 0,
+      webCount: Number(raw.web_count ?? 0) || 0,
+      documentCount: Number(raw.document_count ?? 0) || 0,
+      gaps: asArray(raw.gaps).map((g) => safeText(g)).filter(Boolean),
+    };
+  }
+  const datahubCount = sources.filter((s) => s.sourceKind === 'datahub').length;
+  const webCount = sources.filter((s) => s.sourceKind === 'web').length;
+  const documentCount = sources.filter((s) => s.sourceKind === 'document').length;
+  return {
+    sourceCount: sources.length,
+    datahubCount,
+    webCount,
+    documentCount,
+    gaps: [],
+  };
+}
+
 /**
  * Project a unified external-harness SessionDetail into the FinGPTTerminal view model.
  */
 export function projectHarnessSession(detail, answerFeedback) {
   if (!detail || typeof detail !== 'object') {
-    return { messages: [], plan: [], steps: [], sources: [], workspaceFiles: [], turns: [], current: undefined };
+    return {
+      messages: [],
+      plan: [],
+      steps: [],
+      sources: [],
+      workspaceFiles: [],
+      inputFiles: [],
+      artifactFiles: [],
+      userNotes: { content: '', injectToContext: true, updatedAt: 0 },
+      aiNotes: [],
+      organization: { pinned: false, archived: false, folderId: null },
+      qualitySummary: { sourceCount: 0, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
+      turns: [],
+      current: undefined,
+    };
   }
 
   const allPlan = asArray(detail.plan).map((item, idx) => ({
@@ -1171,16 +1259,17 @@ export function projectHarnessSession(detail, answerFeedback) {
   }));
   const allSteps = asArray(detail.steps).map(projectSingleStep);
   const allSources = asArray(detail.sources).map(projectSingleSource);
-  const workspaceFiles = asArray(detail.workspace_files).map((f) => ({
-    path: safeText(f.path || f.name),
-    name: safeText(f.name || f.path),
-    category: safeText(f.category || 'artifacts'),
-    sizeBytes: typeof f.size_bytes === 'number' ? f.size_bytes : null,
-    mimeType: safeText(f.mime_type || ''),
-    modifiedAt: safeText(f.modified_at || ''),
-    previewUrl: safeText(f.preview_url || ''),
-    downloadUrl: safeText(f.download_url || ''),
-  }));
+  const workspaceFiles = asArray(detail.workspace_files).map(projectWorkspaceFileItem);
+  const inputFiles = Array.isArray(detail.input_files)
+    ? detail.input_files.map(projectWorkspaceFileItem)
+    : workspaceFiles.filter((f) => f.category === 'uploads' || f.category === 'references');
+  const artifactFiles = Array.isArray(detail.artifact_files)
+    ? detail.artifact_files.map(projectWorkspaceFileItem)
+    : workspaceFiles.filter((f) => f.category === 'artifacts');
+  const userNotes = projectUserNotes(detail.user_notes);
+  const aiNotes = projectAiNotes(detail.ai_notes);
+  const organization = projectOrganization(detail.organization);
+  const qualitySummary = projectQualitySummary(detail.quality_summary, allSources);
 
   const turnMetaById = new Map();
   for (const t of asArray(detail.turns)) {
@@ -1270,7 +1359,375 @@ export function projectHarnessSession(detail, answerFeedback) {
     steps: latestRound?.steps?.length ? latestRound.steps : allSteps,
     sources: latestRound?.sources?.length ? latestRound.sources : allSources,
     workspaceFiles,
+    inputFiles,
+    artifactFiles,
+    userNotes,
+    aiNotes,
+    organization,
+    qualitySummary,
     turns: rounds,
     current: latestRound,
+  };
+}
+
+/**
+ * Encode each path segment separately so FastAPI `{rel_path:path}` routes match cleanly.
+ */
+export function encodeRelPath(relPath) {
+  return safeText(relPath)
+    .split('/')
+    .filter((seg) => seg.length > 0)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+async function parseJsonResponse(res, fallbackMessage) {
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const detail = data?.detail || data?.message || data?.error || `${fallbackMessage}（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : fallbackMessage);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+  return data || {};
+}
+
+/**
+ * M2 FinGPT Harness API client covering uploads, input management, library references,
+ * file preview, dual work notes, custom folders, organization, and full-text search.
+ */
+export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', fetcher = globalThis.fetch) {
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const runFetch = (url, options = {}) => {
+    if (typeof fetcher !== 'function') {
+      return Promise.reject(new Error('网络请求客户端不可用。'));
+    }
+    return fetcher(url, { credentials: 'same-origin', ...options });
+  };
+
+  return {
+    async uploadFiles(sessionId, files) {
+      const form = new FormData();
+      for (const file of asArray(files)) {
+        form.append('files', file, file.name || 'upload.bin');
+      }
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/uploads`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = await parseJsonResponse(res, '上传资料失败');
+      return {
+        uploaded: asArray(data.uploaded).map(projectWorkspaceFileItem),
+        inputFiles: asArray(data.input_files).map(projectWorkspaceFileItem),
+      };
+    },
+
+    async toggleInputInclusion(sessionId, relPath, includedInTurn) {
+      const res = await runFetch(
+        `${base}/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeRelPath(relPath)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ included_in_turn: Boolean(includedInTurn) }),
+        },
+      );
+      const data = await parseJsonResponse(res, '更新材料引用状态失败');
+      return {
+        item: data.item ? projectWorkspaceFileItem(data.item) : null,
+        inputFiles: asArray(data.input_files).map(projectWorkspaceFileItem),
+      };
+    },
+
+    async deleteInputFile(sessionId, relPath) {
+      const res = await runFetch(
+        `${base}/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeRelPath(relPath)}`,
+        { method: 'DELETE' },
+      );
+      const data = await parseJsonResponse(res, '移除输入材料失败');
+      return {
+        removed: safeText(data.removed || relPath),
+        inputFiles: asArray(data.input_files).map(projectWorkspaceFileItem),
+      };
+    },
+
+    async searchKnowledge(query = '', limit = 20) {
+      const params = new URLSearchParams();
+      if (query) params.set('q', query);
+      params.set('limit', String(limit));
+      const res = await runFetch(`${base}/library/knowledge?${params.toString()}`);
+      const data = await parseJsonResponse(res, '检索知识库失败');
+      return asArray(data.items).map((item) => ({
+        sourceType: 'knowledge',
+        sourceId: safeText(item.source_id || item.id),
+        title: safeText(item.title || item.name || item.source_id),
+        version: safeText(item.version || ''),
+        updatedAt: safeText(item.updated_at || ''),
+        kbName: safeText(item.kb_name || ''),
+        excerpt: safeText(item.excerpt || ''),
+        format: safeText(item.format || ''),
+        available: item.available !== false,
+      }));
+    },
+
+    async searchReports(query = '', limit = 20) {
+      const params = new URLSearchParams();
+      if (query) params.set('q', query);
+      params.set('limit', String(limit));
+      const res = await runFetch(`${base}/library/reports?${params.toString()}`);
+      const data = await parseJsonResponse(res, '检索报告库失败');
+      return asArray(data.items).map((item) => ({
+        sourceType: 'report',
+        sourceId: safeText(item.source_id || item.id),
+        title: safeText(item.title || item.name || item.source_id),
+        version: safeText(item.version || ''),
+        periodLabel: safeText(item.period_label || ''),
+        workflowId: safeText(item.workflow_id || ''),
+        format: safeText(item.format || ''),
+        updatedAt: safeText(item.updated_at || ''),
+        excerpt: safeText(item.excerpt || ''),
+        available: item.available !== false,
+      }));
+    },
+
+    async addReference(sessionId, { sourceType, sourceId, version, title }) {
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/references`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source_type: sourceType,
+          source_id: sourceId,
+          ...(version ? { version } : {}),
+          ...(title ? { title } : {}),
+        }),
+      });
+      const data = await parseJsonResponse(res, '引用资料失败');
+      return {
+        item: data.item ? projectWorkspaceFileItem(data.item) : null,
+        inputFiles: asArray(data.input_files).map(projectWorkspaceFileItem),
+      };
+    },
+
+    async previewFile(sessionId, relPath, { sheet = '', maxRows = 200 } = {}) {
+      const params = new URLSearchParams();
+      if (sheet) params.set('sheet', sheet);
+      if (maxRows) params.set('max_rows', String(maxRows));
+      const qs = params.toString();
+      const res = await runFetch(
+        `${base}/sessions/${encodeURIComponent(sessionId)}/files/${encodeRelPath(relPath)}/preview${qs ? `?${qs}` : ''}`,
+      );
+      const data = await parseJsonResponse(res, '读取文件预览失败');
+      return {
+        path: safeText(data.path || relPath),
+        name: safeText(data.name || relPath),
+        kind: safeText(data.kind || 'binary'),
+        mimeType: safeText(data.mime_type || ''),
+        sizeBytes: typeof data.size_bytes === 'number' ? data.size_bytes : null,
+        previewUrl: safeText(data.preview_url || ''),
+        downloadUrl: safeText(data.download_url || ''),
+        text: typeof data.text === 'string' ? data.text : undefined,
+        truncated: Boolean(data.truncated),
+        columns: asArray(data.columns).map(String),
+        rows: asArray(data.rows),
+        totalRows: typeof data.total_rows === 'number' ? data.total_rows : undefined,
+        sheetNames: asArray(data.sheet_names).map(String),
+        activeSheet: safeText(data.active_sheet || ''),
+      };
+    },
+
+    async getNotes(sessionId) {
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/notes`);
+      const data = await parseJsonResponse(res, '读取研究笔记失败');
+      return {
+        userNotes: projectUserNotes(data.user_notes),
+        aiNotes: projectAiNotes(data.ai_notes),
+      };
+    },
+
+    async saveNotes(sessionId, { content, injectToContext }) {
+      const body = {};
+      if (content !== undefined) body.content = content;
+      if (injectToContext !== undefined) body.inject_to_context = Boolean(injectToContext);
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/notes`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await parseJsonResponse(res, '保存研究笔记失败');
+      return {
+        userNotes: projectUserNotes(data.user_notes),
+        aiNotes: projectAiNotes(data.ai_notes),
+      };
+    },
+
+    async excerptToNotes(sessionId, { text, sourceLabel = '', sourceId = '' }) {
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/notes/excerpt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          ...(sourceLabel ? { source_label: sourceLabel } : {}),
+          ...(sourceId ? { source_id: sourceId } : {}),
+        }),
+      });
+      const data = await parseJsonResponse(res, '摘录到研究笔记失败');
+      return {
+        userNotes: projectUserNotes(data.user_notes),
+        aiNotes: projectAiNotes(data.ai_notes),
+      };
+    },
+
+    notesExportUrl(sessionId, format = 'md') {
+      const fmt = format === 'docx' ? 'docx' : 'md';
+      return `${base}/sessions/${encodeURIComponent(sessionId)}/notes/export?format=${fmt}`;
+    },
+
+    async listFolders() {
+      const res = await runFetch(`${base}/folders`);
+      const data = await parseJsonResponse(res, '读取专题文件夹失败');
+      return asArray(data.items).map((f) => ({
+        id: safeText(f.id),
+        name: safeText(f.name),
+        createdAt: Number(f.created_at) || 0,
+        updatedAt: Number(f.updated_at) || 0,
+        sessionCount: Number(f.session_count) || 0,
+      }));
+    },
+
+    async createFolder(name) {
+      const res = await runFetch(`${base}/folders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await parseJsonResponse(res, '创建专题文件夹失败');
+      return {
+        item: data.item
+          ? {
+              id: safeText(data.item.id),
+              name: safeText(data.item.name),
+              createdAt: Number(data.item.created_at) || 0,
+              updatedAt: Number(data.item.updated_at) || 0,
+              sessionCount: Number(data.item.session_count) || 0,
+            }
+          : null,
+        items: asArray(data.items).map((f) => ({
+          id: safeText(f.id),
+          name: safeText(f.name),
+          createdAt: Number(f.created_at) || 0,
+          updatedAt: Number(f.updated_at) || 0,
+          sessionCount: Number(f.session_count) || 0,
+        })),
+      };
+    },
+
+    async renameFolder(folderId, name) {
+      const res = await runFetch(`${base}/folders/${encodeURIComponent(folderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await parseJsonResponse(res, '重命名专题文件夹失败');
+      return {
+        item: data.item
+          ? {
+              id: safeText(data.item.id),
+              name: safeText(data.item.name),
+              createdAt: Number(data.item.created_at) || 0,
+              updatedAt: Number(data.item.updated_at) || 0,
+              sessionCount: Number(data.item.session_count) || 0,
+            }
+          : null,
+        items: asArray(data.items).map((f) => ({
+          id: safeText(f.id),
+          name: safeText(f.name),
+          createdAt: Number(f.created_at) || 0,
+          updatedAt: Number(f.updated_at) || 0,
+          sessionCount: Number(f.session_count) || 0,
+        })),
+      };
+    },
+
+    async deleteFolder(folderId) {
+      const res = await runFetch(`${base}/folders/${encodeURIComponent(folderId)}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonResponse(res, '删除专题文件夹失败');
+      return {
+        deleted: safeText(data.deleted || folderId),
+        unboundSessionIds: asArray(data.unbound_session_ids).map(String),
+        items: asArray(data.items).map((f) => ({
+          id: safeText(f.id),
+          name: safeText(f.name),
+          createdAt: Number(f.created_at) || 0,
+          updatedAt: Number(f.updated_at) || 0,
+          sessionCount: Number(f.session_count) || 0,
+        })),
+      };
+    },
+
+    async updateOrganization(sessionId, payload) {
+      const body = {};
+      if (payload.title !== undefined) body.title = payload.title;
+      if (payload.pinned !== undefined) body.pinned = Boolean(payload.pinned);
+      if (payload.archived !== undefined) body.archived = Boolean(payload.archived);
+      if (payload.folderId !== undefined) body.folder_id = payload.folderId ?? '';
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/organization`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await parseJsonResponse(res, '更新会话归类失败');
+      return {
+        sessionId: safeText(data.session_id || sessionId),
+        title: safeText(data.title || ''),
+        organization: projectOrganization(data.organization),
+      };
+    },
+
+    async searchSessions({ q = '', status = 'active', mode = 'all', folderId = '', limit = 50 } = {}) {
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (status) params.set('status', status);
+      if (mode) params.set('mode', mode);
+      if (folderId) params.set('folder_id', folderId);
+      if (limit) params.set('limit', String(limit));
+      const res = await runFetch(`${base}/sessions/search?${params.toString()}`);
+      const data = await parseJsonResponse(res, '检索历史研究失败');
+      return {
+        total: Number(data.total ?? asArray(data.items).length) || 0,
+        items: asArray(data.items).map((t) => {
+          const family = safeText(t.session_family || 'external_harness');
+          const harnessLabel = [t.harness_name || t.harness_id, t.model].filter(Boolean).join(' · ');
+          const rawTime = Number(t.updated_at) || Date.parse(t.updated_at) / 1000 || 0;
+          return {
+            id: safeText(t.id),
+            title: safeText(t.title || '未命名研究'),
+            sessionFamily: family,
+            harnessId: safeText(t.harness_id || ''),
+            harnessName: safeText(t.harness_name || ''),
+            model: harnessLabel || safeText(t.model || ''),
+            mode: safeText(t.mode || 'quick'),
+            status: safeText(t.status || 'completed'),
+            running: ['running', 'queued', 'starting'].includes(safeText(t.status)),
+            pinned: Boolean(t.pinned),
+            archived: Boolean(t.archived),
+            folderId: t.folder_id ? safeText(t.folder_id) : null,
+            time: rawTime,
+            snippet: safeText(t.snippet || ''),
+            matchFields: asArray(t.match_fields).map(String),
+            href:
+              family === 'external_harness'
+                ? `#/fingpt?session=${encodeURIComponent(safeText(t.id))}&view=ask&harness=1`
+                : `#/fingpt?session=${encodeURIComponent(safeText(t.id))}&view=ask`,
+          };
+        }),
+      };
+    },
   };
 }

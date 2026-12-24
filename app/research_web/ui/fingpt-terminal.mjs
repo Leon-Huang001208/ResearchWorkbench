@@ -5,6 +5,7 @@ import { deskHealthReady } from './qa-mount.mjs';
 import {
   BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
+  createFingptM2Client,
   harnessesAuthorized,
   projectHarnessSession,
   resolveSessionFamily,
@@ -328,15 +329,22 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   const toolSources=new Map(tools.flatMap(tool=>list(tool.source_bindings).map(item=>[item.source_id,item.source_name])));
   for (const source of (harnessProj ? harnessProj.sources : desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
   const validReport = d.research_quality?.status !== 'invalid' && ['checked','passed','incomplete'].includes(d.research_report?.quality);
-  const isExternalSelected = isExternalSession || (!sid && Boolean(s.selectedHarnessId) && harnessesAuthorized(catalog));
+  const harnessesAllowed = harnessesAuthorized(catalog);
+  const isExternalSelected = isExternalSession || (!sid && Boolean(s.selectedHarnessId) && harnessesAllowed);
+  const m2Api = harnessesAllowed || isExternalSession ? createFingptM2Client() : null;
   const externalHistory = list(catalog.harnessSessions).filter(t => !t.deleted_at).map(t => {
     const active = t.id === sid;
     const status = active ? d.status : t.status;
     const running = isRunning(status) || Boolean(active && d.can_cancel);
     const harnessLabel = [t.harness_name || t.harness_id, t.model].filter(Boolean).join(' · ');
+    const org = active ? (d.organization || {}) : (t.organization || {});
     return {
       id: t.id, title: t.title || '外置研究', mode: active ? (d.mode || d.research_mode || 'quick') : (t.mode || t.research_mode || 'quick'),
-      model: harnessLabel || t.model, running, status, sessionFamily: 'external_harness',
+      model: harnessLabel || t.model, harnessId: t.harness_id || '', harnessName: t.harness_name || '',
+      running, status, sessionFamily: 'external_harness',
+      pinned: Boolean(org.pinned ?? t.pinned),
+      archived: Boolean(org.archived ?? t.archived),
+      folderId: (org.folder_id ?? t.folder_id) || null,
       time: Number(t.updated_at) || Date.parse(t.updated_at) / 1000 || 0,
       href: sessionHash({ ...t, session_family: 'external_harness' }),
     };
@@ -349,8 +357,12 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     const status=active?d.status:t.status;
     const running=isRunning(status) || Boolean(active && d.can_cancel);
     const pct=active?desk?.current?.pct:t.fingpt_progress;
+    const org = active ? (d.organization || {}) : (t.organization || {});
     return {id:t.id,title:t.title,mode:active?d.research_mode:t.research_mode,
       model:t.model,running,status,sessionFamily:'builtin',progress:running && Number.isInteger(pct) && pct>=0 && pct<=100?pct:undefined,
+      pinned: Boolean(org.pinned ?? t.pinned),
+      archived: Boolean(org.archived ?? t.archived),
+      folderId: (org.folder_id ?? t.folder_id) || null,
       time:Number(t.updated_at)||Date.parse(t.updated_at)/1000,href:sessionHash(t)};
   });
   const mergedHistory = [...externalHistory, ...builtinHistory].sort((a, b) => (b.time || 0) - (a.time || 0));
@@ -360,11 +372,138 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     : sessionFamily === 'builtin'
       ? BUILTIN_TO_EXTERNAL_TOOLTIP
       : '';
+  const ensureExternalSession = async (fallbackTitle = '新研究') => {
+    if (sid && isExternalSession) return sid;
+    const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id;
+    const model = s.selectedHarnessModel || d.model || catalog?.harnesses?.preference?.effective_model || catalog?.harnesses?.preference?.model || undefined;
+    const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || catalog?.harnesses?.preference?.reasoning_effort || undefined;
+    const mode = s.researchMode || 'quick';
+    const asOf = s.researchAsOf || undefined;
+    if (!harnessId || typeof api?.createFingptHarnessSession !== 'function') {
+      throw new Error('请先选择一个外置 Harness。');
+    }
+    const created = await api.createFingptHarnessSession({
+      title: fallbackTitle,
+      harness_id: harnessId,
+      model,
+      reasoning_effort: reasoningEffort,
+      mode,
+      as_of: asOf,
+    });
+    if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
+    history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
+    await showRoute();
+    void loadCatalog(['harnessSessions']);
+    return created.id;
+  };
+  const syncInputFilesToState = (nextInputFiles) => {
+    if (s.detail && (!sid || s.detail.id === sid)) {
+      s.detail = {
+        ...s.detail,
+        input_files: nextInputFiles.map((f) => ({
+          path: f.path, name: f.name, category: f.category, size_bytes: f.sizeBytes,
+          mime_type: f.mimeType, modified_at: f.modifiedAt, preview_url: f.previewUrl,
+          download_url: f.downloadUrl, included_in_turn: f.includedInTurn,
+          source_type: f.sourceType, source_id: f.sourceId, version: f.version, title: f.title,
+        })),
+      };
+      render();
+    }
+  };
+  const syncNotesToState = (userNotes, aiNotes) => {
+    if (s.detail && (!sid || s.detail.id === sid)) {
+      s.detail = {
+        ...s.detail,
+        user_notes: {
+          content: userNotes.content,
+          inject_to_context: userNotes.injectToContext,
+          updated_at: userNotes.updatedAt,
+        },
+        ...(Array.isArray(aiNotes) ? {
+          ai_notes: aiNotes.map((n) => ({
+            id: n.id, turn_id: n.turnId, title: n.title, content: n.content,
+            created_at: n.createdAt, harness_name: n.harnessName,
+          })),
+        } : {}),
+      };
+      render();
+    }
+  };
+  const m2 = m2Api ? {
+    uploadFiles: async (files) => {
+      const targetId = sid && isExternalSession ? sid : await ensureExternalSession(files?.[0]?.name?.replace(/\.[^.]+$/, '') || '资料研究');
+      const res = await m2Api.uploadFiles(targetId, files);
+      syncInputFilesToState(res.inputFiles);
+      return res;
+    },
+    toggleInputInclusion: async (relPath, included) => {
+      const targetId = session();
+      const res = await m2Api.toggleInputInclusion(targetId, relPath, included);
+      syncInputFilesToState(res.inputFiles);
+      return res;
+    },
+    deleteInputFile: async (relPath) => {
+      const targetId = session();
+      const res = await m2Api.deleteInputFile(targetId, relPath);
+      syncInputFilesToState(res.inputFiles);
+      return res;
+    },
+    searchKnowledge: (q, limit) => m2Api.searchKnowledge(q, limit),
+    searchReports: (q, limit) => m2Api.searchReports(q, limit),
+    addReference: async (payload) => {
+      const targetId = sid && isExternalSession ? sid : await ensureExternalSession(payload?.title || '资料研究');
+      const res = await m2Api.addReference(targetId, payload);
+      syncInputFilesToState(res.inputFiles);
+      return res;
+    },
+    previewFile: (relPath, opts) => m2Api.previewFile(session(), relPath, opts),
+    getNotes: () => m2Api.getNotes(session()),
+    saveNotes: async (payload) => {
+      const res = await m2Api.saveNotes(session(), payload);
+      syncNotesToState(res.userNotes, res.aiNotes);
+      return res;
+    },
+    excerptToNotes: async (payload) => {
+      const res = await m2Api.excerptToNotes(session(), payload);
+      syncNotesToState(res.userNotes, res.aiNotes);
+      return res;
+    },
+    notesExportUrl: (format) => (sid ? m2Api.notesExportUrl(sid, format) : ''),
+    listFolders: () => m2Api.listFolders(),
+    createFolder: (name) => m2Api.createFolder(name),
+    renameFolder: (folderId, name) => m2Api.renameFolder(folderId, name),
+    deleteFolder: (folderId) => m2Api.deleteFolder(folderId),
+    updateOrganization: async (sessionId, payload) => {
+      const res = await m2Api.updateOrganization(sessionId, payload);
+      if (sessionId === s.detail?.id) {
+        s.detail = {
+          ...s.detail,
+          ...(res.title ? { title: res.title } : {}),
+          organization: {
+            pinned: res.organization.pinned,
+            archived: res.organization.archived,
+            folder_id: res.organization.folderId,
+          },
+        };
+        render();
+      }
+      void loadCatalog(harnessesAllowed ? ['sessions', 'harnessSessions'] : ['sessions']);
+      return res;
+    },
+    searchSessions: (opts) => m2Api.searchSessions(opts),
+  } : undefined;
   return {
     openReferences,
     sessionFamily,
     boundaryHint,
     workspaceFiles: harnessProj?.workspaceFiles || [],
+    inputFiles: harnessProj?.inputFiles || [],
+    artifactFiles: harnessProj?.artifactFiles || [],
+    userNotes: harnessProj?.userNotes || { content: '', injectToContext: true, updatedAt: 0 },
+    aiNotes: harnessProj?.aiNotes || [],
+    organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
+    qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
+    m2,
     engine: isExternalSession ? 'external_harness' : (d.execution_engine || s.terminalEngine || 'alphadesk'),
     model: isExternalSession ? [d.harness_name || d.harness_id, d.model].filter(Boolean).join(' · ') : (d.model || ''),
     recipe:s.deskSkill || undefined,
@@ -494,7 +633,13 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     },
     reopen: showRoute,
     cancel: () => controller.cancel(),
-    upload: files=>uploadFiles(files),
+    upload: async (files) => {
+      if (isExternalSelected && m2) {
+        await m2.uploadFiles(files);
+        return;
+      }
+      await uploadFiles(files);
+    },
     remove: id => controller.removeAttachment(id),
     reset: async () => {
       history.pushState(null,'','#/fingpt?view=ask');

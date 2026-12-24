@@ -119,15 +119,37 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
   return sidebar;
 }
 
+const FINGPT_PANEL_WIDTH_KEY = 'rwb.fingpt.panel_width';
+
+function readStoredPanelWidth(): number | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(FINGPT_PANEL_WIDTH_KEY);
+    const num = raw ? Number(raw) : NaN;
+    return Number.isFinite(num) && num >= 264 && num <= 960 ? Math.round(num) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Keep the handle mounted on the main column even when the panel is closed.
 function ResearchSplitter({ open }: { open: boolean }) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; width: number; preferred: number | null; moved: boolean } | null>(null);
-  const [preferred, setPreferred] = useState<number | null>(null);
+  const [preferred, setPreferred] = useState<number | null>(() => readStoredPanelWidth());
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
   const widthLimit = (available:number) => Math.max(264, Math.min(960, Math.floor(available - 752)));
   const width = Math.min(preferred ?? defaultWidth, limit);
+  const persistPreferred = (nextWidth: number | null) => {
+    setPreferred(nextWidth);
+    if (nextWidth !== null) {
+      try {
+        globalThis.localStorage?.setItem(FINGPT_PANEL_WIDTH_KEY, String(Math.round(nextWidth)));
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  };
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
@@ -149,8 +171,8 @@ function ResearchSplitter({ open }: { open: boolean }) {
   }
   function resize(next: number) {
     const visible = next > (open ? 120 : 148);
-    if (visible) setPreferred(Math.max(264, Math.min(limit, next)));
-    else if (drag.current) setPreferred(drag.current.preferred);
+    if (visible) persistPreferred(Math.max(264, Math.min(limit, next)));
+    else if (drag.current) persistPreferred(drag.current.preferred);
     if (visible !== open) toggle();
   }
   return <div ref={handle} className="fg-space-splitter" role="separator" tabIndex={0}
