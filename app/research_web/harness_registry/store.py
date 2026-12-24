@@ -1058,13 +1058,15 @@ class HarnessRegistryService:
         acp_command: str = "",
         transport: str = "",
         preferred_transport: str = "auto",
+        enabled: bool = True,
+        require_model: bool = True,
     ) -> tuple[str, str]:
         """Validate kind-specific fields and return (normalized_endpoint_url, normalized_transport)."""
         normalized_endpoint = endpoint_url.strip()
         normalized_transport = ""
         has_acp_cmd = bool(acp_command.strip())
         if kind == "local_cli":
-            if not command.strip() and not has_acp_cmd:
+            if enabled and not command.strip() and not has_acp_cmd:
                 raise HarnessRegistryError(
                     "本地 CLI Harness 必须填写可执行命令或 ACP 命令",
                     "agent_command_required",
@@ -1089,24 +1091,26 @@ class HarnessRegistryService:
                 normalized_transport = "acp"
             elif command.strip():
                 normalized_transport = "cli"
-            elif not is_builtin:
+            elif enabled and not is_builtin:
                 raise HarnessRegistryError(
                     "外部 DSH 必须填写 CLI 命令、ACP 命令或合法的 HTTP/WS 端点地址",
                     "external_dsh_target_required",
                     422,
                 )
         elif kind == "desktop_app":
-            if not app_path.strip():
+            if enabled and not app_path.strip():
                 raise HarnessRegistryError(
                     "桌面端 Agent 必须填写应用路径（如 /Applications/WorkBuddy.app）",
                     "agent_app_path_required",
                     422,
                 )
         elif kind == "webhook":
-            validate_http_url(url, "Webhook 地址")
+            if enabled or url.strip():
+                validate_http_url(url, "Webhook 地址")
         elif kind == "openai_compatible":
-            validate_http_url(base_url, "API Base URL")
-            if not model.strip():
+            if enabled or base_url.strip():
+                validate_http_url(base_url, "API Base URL")
+            if enabled and require_model and not model.strip():
                 raise HarnessRegistryError(
                     "OpenAI 兼容接口必须填写模型名称", "agent_model_required", 422
                 )
@@ -1144,6 +1148,8 @@ class HarnessRegistryService:
             acp_command=parsed.acp_command,
             transport=parsed.transport,
             preferred_transport=parsed.preferred_transport,
+            enabled=parsed.enabled,
+            require_model=True,
         )
         transport = parsed.transport or inferred_transport
         acp_command = parsed.acp_command.strip()
@@ -1488,6 +1494,10 @@ class HarnessRegistryService:
                 acp_command=str(merged.get("acp_command") or ""),
                 transport=str(merged.get("transport") or ""),
                 preferred_transport=str(merged.get("preferred_transport") or "auto"),
+                enabled=bool(merged.get("enabled", True)),
+                require_model=(
+                    (not is_builtin) or ("model" in updates) or ("default_model" in updates)
+                ),
             )
             merged["endpoint_url"] = normalized_endpoint
             if "transport" not in updates or not updates.get("transport"):
