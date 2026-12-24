@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核管理员只读诊断的快照错误分流，授权拒绝返回 403 access_denied，系统读取故障保留 503 diagnostics_unavailable；主线其余功能与 README 说明保持一致。",
+  "summary": "复核管理员只读诊断的快照错误分流，授权拒绝返回 403 access_denied，系统读取故障保留 503 diagnostics_unavailable；主线其余功能（含 Knowledge 归因与成果复用复核）与 README 说明保持一致。",
   "reason": "入口、安装、配置和使用方式均无变化，仅调整内部只读诊断错误码分流并更新接口清单和诊断说明文档。"
 }
