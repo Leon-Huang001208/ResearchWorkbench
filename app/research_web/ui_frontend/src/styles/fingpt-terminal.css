@@ -2018,31 +2018,18 @@
   height: var(--space-5);
 }
 
-/* Enhanced Left History Sidebar (Search, Filters, Folders, Pin/Archive) */
-.fg-history-filters {
+/* Enhanced Left History Sidebar (Search, Compact Archive Toggle, Folders, Pin/Archive) */
+.fg-archive-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.fg-archive-banner {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1-5);
-  padding: 0 var(--space-2) var(--space-2);
-}
-.fg-status-pills {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-1);
-  width: 100%;
-}
-.fg-status-pills .fg-filter-pill {
-  height: var(--space-7);
-  padding: 0 var(--space-1-5);
-  justify-content: center;
-  white-space: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2) var(--space-1-5);
   font-size: var(--text-xs);
-}
-.fg-mode-filter {
-  width: 100%;
-  max-width: none;
-  font-size: var(--text-xs);
+  color: var(--muted);
 }
 .fg-inline-table-bar {
   display: flex;

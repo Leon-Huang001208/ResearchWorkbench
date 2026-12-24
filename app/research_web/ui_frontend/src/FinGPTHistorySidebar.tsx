@@ -91,8 +91,7 @@ export function FinGPTHistorySidebar({
   onRefreshHistory,
 }: FinGPTHistorySidebarProps) {
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'active' | 'running' | 'archived'>('active');
-  const [modeFilter, setModeFilter] = useState<'all' | 'quick' | 'deep' | 'agent'>('all');
+  const [showArchived, setShowArchived] = useState(false);
   const [folders, setFolders] = useState<SessionFolderItem[]>([]);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [searchResults, setSearchResults] = useState<ResearchStudyItem[] | null>(null);
@@ -135,10 +134,10 @@ export function FinGPTHistorySidebar({
     };
   }, [hasM2]);
 
-  // Backend search when query/filters are active
+  // Backend search when query or archived toggle is active
   useEffect(() => {
     const q = query.trim();
-    const needsBackendSearch = Boolean(hasM2 && (q || statusFilter !== 'active' || modeFilter !== 'all'));
+    const needsBackendSearch = Boolean(hasM2 && (q || showArchived));
     if (!needsBackendSearch) {
       setSearchResults(null);
       setSearching(false);
@@ -153,7 +152,7 @@ export function FinGPTHistorySidebar({
         return;
       }
       void api
-        .searchSessions({ q, status: statusFilter, mode: modeFilter, limit: 50 })
+        .searchSessions({ q, status: showArchived ? 'archived' : 'active', mode: 'all', limit: 50 })
         .then((res) => {
           if (!cancelled) setSearchResults(res.items);
         })
@@ -168,25 +167,23 @@ export function FinGPTHistorySidebar({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, statusFilter, modeFilter, hasM2]);
+  }, [query, showArchived, hasM2]);
 
   const effectiveItems = useMemo(() => {
     if (searchResults !== null) return searchResults;
     const term = query.trim().toLowerCase();
     return history.filter((item) => {
-      if (statusFilter === 'archived' && !item.archived) return false;
-      if (statusFilter === 'active' && item.archived) return false;
-      if (statusFilter === 'running' && !item.running) return false;
-      if (modeFilter !== 'all' && item.mode !== modeFilter) return false;
+      if (showArchived && !item.archived) return false;
+      if (!showArchived && item.archived) return false;
       if (term) {
         const hay = `${item.title || ''} ${item.model || ''} ${item.harnessName || ''}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
     });
-  }, [searchResults, history, query, statusFilter, modeFilter]);
+  }, [searchResults, history, query, showArchived]);
 
-  const isFlatSearchMode = Boolean(query.trim()) || statusFilter === 'archived' || statusFilter === 'running';
+  const isFlatSearchMode = Boolean(query.trim()) || showArchived;
 
   const grouped = useMemo(() => {
     if (isFlatSearchMode) return null;
@@ -265,7 +262,7 @@ export function FinGPTHistorySidebar({
       if (patch.archived !== undefined) notifyToast(patch.archived ? '已归档研究' : '已恢复到活跃列表');
       if (patch.folderId !== undefined) notifyToast(patch.folderId ? '已移入专题文件夹' : '已移出专题文件夹');
       if (searchResults !== null) {
-        const refreshed = await m2.searchSessions({ q: query.trim(), status: statusFilter, mode: modeFilter, limit: 50 });
+        const refreshed = await m2.searchSessions({ q: query.trim(), status: showArchived ? 'archived' : 'active', mode: 'all', limit: 50 });
         setSearchResults(refreshed.items);
       }
       setManaging(null);
@@ -356,55 +353,44 @@ export function FinGPTHistorySidebar({
           />
         </label>
         {m2 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="新建专题文件夹"
-            data-tooltip="新建专题文件夹"
-            onClick={() => {
-              setCreatingFolder((v) => !v);
-              setFolderError('');
-            }}
-          >
-            <ShellIcon name="folder" />
-          </Button>
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="fg-archive-toggle"
+              aria-label={showArchived ? '返回活跃研究' : '查看已归档'}
+              pressed={showArchived}
+              data-tooltip={showArchived ? '返回活跃研究' : '查看已归档'}
+              data-archive-toggle="true"
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              <ShellIcon name="archive" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="新建专题文件夹"
+              data-tooltip="新建专题文件夹"
+              onClick={() => {
+                setCreatingFolder((v) => !v);
+                setFolderError('');
+              }}
+            >
+              <ShellIcon name="folder" />
+            </Button>
+          </>
         )}
         <Button variant="ghost" aria-label="新建研究" data-tooltip="新建研究" onClick={onStartNew}>
           <ShellIcon name="edit" />
         </Button>
       </div>
 
-      <div className="fg-history-filters">
-        <div className="fg-status-pills" role="group" aria-label="按会话状态筛选">
-          {([
-            ['active', '活跃'],
-            ['running', '运行中'],
-            ['archived', '已归档'],
-          ] as const).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className="fg-filter-pill"
-              data-history-status={value}
-              aria-pressed={statusFilter === value}
-              onClick={() => setStatusFilter(value)}
-            >
-              {label}
-            </button>
-          ))}
+      {showArchived && (
+        <div className="fg-archive-banner" role="status">
+          <span>已归档研究</span>
+          <Button size="sm" variant="ghost" onClick={() => setShowArchived(false)}>返回活跃</Button>
         </div>
-        <Select
-          className="fg-mode-filter"
-          aria-label="按模式筛选"
-          value={modeFilter}
-          onChange={(e) => setModeFilter(e.target.value as 'all' | 'quick' | 'deep' | 'agent')}
-        >
-          <option value="all">全部模式</option>
-          <option value="quick">快速问答</option>
-          <option value="deep">研究模式</option>
-          <option value="agent">Agent 模式</option>
-        </Select>
-      </div>
+      )}
 
       {creatingFolder && (
         <form className="fg-folder-create-form" onSubmit={(e) => void handleCreateFolder(e)}>
@@ -425,7 +411,7 @@ export function FinGPTHistorySidebar({
       <div className="fg-history-list">
         {searching && <p role="status">正在检索…</p>}
         {!searching && effectiveItems.length === 0 && (
-          <p>{query.trim() || statusFilter !== 'active' || modeFilter !== 'all' ? '无匹配研究记录' : '暂无研究记录'}</p>
+          <p>{query.trim() || showArchived ? '无匹配研究记录' : '暂无研究记录'}</p>
         )}
 
         {isFlatSearchMode && effectiveItems.map(renderStudyRow)}

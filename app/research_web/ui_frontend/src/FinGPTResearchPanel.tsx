@@ -842,7 +842,7 @@ export function FinGPTResearchPanel({
   }
 
   const tabs: ReadonlyArray<{ id: ResearchPanelTabId; label: string; count: number; icon: string }> = [
-    { id: 'sources', label: '来源与证据', count: sources.length, icon: 'globe' },
+    { id: 'sources', label: '来源', count: sources.length, icon: 'globe' },
     { id: 'activity', label: '活动', count: activityCount, icon: 'activity' },
     { id: 'files', label: '文件', count: allFileCount, icon: 'folder' },
     { id: 'notes', label: '笔记', count: notesCount, icon: 'pencil' },
@@ -888,7 +888,7 @@ export function FinGPTResearchPanel({
         {/* TAB 1: Sources & Evidence */}
         <section
           role="tabpanel"
-          aria-label="来源与证据"
+          aria-label="来源"
           data-panel-view="sources"
           hidden={activeTab !== 'sources'}
         >
