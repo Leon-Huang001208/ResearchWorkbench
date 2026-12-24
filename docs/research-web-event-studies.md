@@ -70,6 +70,14 @@ HTTP 仅接受已登记的不可变记录引用 `{id, revision}`，不接受价�
 
 ## 接口与验证
 
+### 历史净值与实验尝试核对
+
+`analytics_navhistory.historical_drawdown` 按系统获知时点选取已披露的净值修订。调用方提供已授权的数据、完整窗口及可选期前点，使用 `nav_period` 将时点归一到 UTC。缺期、冲突或口径不符时停止计算。回放沿用冻结输入，改变截止时点需重新选版。
+
+`analytics_trials.audit_trials` 按实验族的预登记顺序核对入选、淘汰和失败记录，分列缺失、计划外和留出集使用情况未知的尝试。空元组表示明确未使用，`None` 表示未知。同一尝试多次使用也计数，合计仅是已知下限。两项函数均在进程内运行，不开封测试集或授予回测资格。
+
+### 研究接口
+
 入口 `/api/research/event-studies` 提供目录/研究列表、创建、单项详情、preflight、analyze；`validation-batches` 封存家族，`validation-batches/{id}/evaluate` 一次性评估。写入需显式用户操作及幂等键，不提供后台自动评估入口。结果持久化为 `study_run`，评分消费者复核服务端 validation、report_digest 和完整证据身份，不能把 HTTP 测试成功当成业务准入。
 
 `/{study_id}/runs` 读取有界运行摘要，`/runs/{run_id}` 读取冻结结果，`/runs/{run_id}/export?format=json|csv` 只从当前账号已存结果生成确定性导出，不重新分析或打开测试集。CSV沿用快照层公式注入转义；原始端点、公式、DataHub引用、来源哈希、交易日历限制保留，内部私有路径不导出。实际计算线程进入 `StudyService.activity()`；HTTP取消不能清除尚未排空的后台计算活动见证。

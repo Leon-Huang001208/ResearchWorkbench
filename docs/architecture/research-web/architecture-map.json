@@ -1164,6 +1164,7 @@
         "app/research_web/system_impact.py"
       ],
       "documents": [
+        "docs/research-web-system-inventory.md",
         "docs/research-web-ai-news.md",
         "docs/research-web-installation.md",
         "docs/architecture/research-web/01-system.md",
@@ -1254,6 +1255,8 @@
     {
       "id": "event-research",
       "sources": [
+        "app/research_web/analytics_navhistory.py",
+        "app/research_web/analytics_trials.py",
         "app/research_web/event_timeline/",
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
