@@ -297,6 +297,31 @@ export function createDeliverySourceOpener({ api, visibleSessions, current, repo
     throw new Error('成果来源不可用。');
   };
 }
+
+export function buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId, api, visibleSessions, state, pageGeneration, canUseReportWorkflows }) {
+  return {
+    accountId: accountNamespace,
+    log: safeLog,
+    openSource: createDeliverySourceOpener({
+      api,
+      visibleSessions,
+      current: () => ({ accountId: currentAccountId(), page: state.route.page, generation: pageGeneration }),
+      reportsAllowed: () => canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__),
+      navigate: (hash) => { location.hash = hash; },
+    }),
+  };
+}
+
+const ROUTE_PAGE_TITLES = {
+  fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
+  reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
+  assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史',
+  skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯',
+  settings: '设置', account: '账号资料', progress: '研发进展',
+};
+
+export const routeDocumentTitle = (route, detailTitle, previewSuffix = '') =>
+  `${route.page === 'skills' && route.capabilityView === 'plans' ? '定时任务' : detailTitle || ROUTE_PAGE_TITLES[route.page] || '资产观察'} · Research Workbench${previewSuffix}`;
 export const isRunning = (status) => ['running', 'queued', 'pending', 'waiting', 'waiting_approval', 'awaiting_approval', 'waiting_input', 'busy', 'cancelling'].includes(status);
 
 export function reconcileSessionSummary(sessions, detail) {

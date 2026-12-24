@@ -11,7 +11,7 @@ import { closedComposerMenu, openComposerMenu, composerMenuRows, composerMenuKey
 import { sessionMenuPosition } from './conversation-menus.mjs';
 import { createConversationNavigation } from './conversation-navigation.mjs';
 import { captureQuestionForm, actionQuestion, collectQuestionGroup, questionStateKey } from './questionnaire.mjs';
-import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, createDeliverySourceOpener, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
+import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, buildDeliveryWorkspaceModel, routeDocumentTitle, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { createWarehousePanel } from './research-warehouse.mjs';
 import { mountKnowledgeSettings } from './knowledge-settings.mjs';
@@ -2160,16 +2160,7 @@ function render() {
           : { strategyMacro: null, strategyFrameworks: null, strategyJournal: null, strategyEtf: null }),
         simulation: isReactSimulationPage ? getPhase3Builders().buildSimulationModel() : null,
         skills: isReactSkillsPage ? getPhase3Builders().buildSkillsModel() : null,
-        delivery: isReactDeliveryPage ? {
-          accountId: accountNamespace,
-          log: safeLog,
-          openSource: createDeliverySourceOpener({
-            api, visibleSessions,
-            current: () => ({ accountId: currentAccountId(), page: state.route.page, generation: pageGeneration }),
-            reportsAllowed: () => canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__),
-            navigate: hash => { location.hash = hash; },
-          }),
-        } : null,
+        delivery: isReactDeliveryPage ? buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId, api, visibleSessions, state, pageGeneration, canUseReportWorkflows }) : null,
         reports: isReactReportsPage ? getPhase3Builders().buildReportsModel() : null,
         topics: isReactTopicsPage
           ? {
@@ -2364,7 +2355,7 @@ function render() {
       runPostPaintEnhancements();
     });
   }
-  document.title = `${state.route.page === 'skills' && state.route.capabilityView === 'plans' ? '定时任务' : state.detail?.title || ({ fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览', assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史', skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯', settings: '设置', account: '账号资料', progress: '研发进展' })[state.route.page] || '资产观察'} · Research Workbench` + previewSuffix;
+  document.title = routeDocumentTitle(state.route, state.detail?.title, previewSuffix);
 }
 
 async function loadCatalog(names = defaultCatalogNames) {
