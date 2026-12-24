@@ -79,10 +79,15 @@ test('MarketDashboardView implements cross-asset tape, PIT soil badge, turnover 
   assert.ok(dash.includes('PitSoilBadge'));
   assert.ok(dash.includes('data-mkt-pit-soil='));
   assert.ok(dash.includes('#/simulation/cockpit'));
-  // Topbar actions
+  // Topbar actions (icon-only brief push + AI 复盘)
   assert.ok(dash.includes('data-mkt-action="recap"'));
   assert.ok(dash.includes('data-mkt-action="brief-push"'));
   assert.ok(dash.includes('推送速报'));
+  assert.ok(dash.includes('is-icon-only'));
+  // Plan B unified Breadth / Scale left-card header tabs & scope select
+  assert.ok(dash.includes('data-mkt-left-tab="breadth"'));
+  assert.ok(dash.includes('data-mkt-left-tab="scale"'));
+  assert.ok(dash.includes('rwb-mkt-scope-select'));
   // Cross-asset tape
   assert.ok(dash.includes('data-mkt-slot="dash-cross-asset"'));
   assert.ok(dash.includes('crossAssetItems'));

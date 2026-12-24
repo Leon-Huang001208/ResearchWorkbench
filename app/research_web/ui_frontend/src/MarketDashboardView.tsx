@@ -309,13 +309,13 @@ export const CompactStatus = memo(function CompactStatus({
           {onOpenBriefPush ? (
             <button
               type="button"
-              className="rwb-mkt-recap-btn"
+              className="rwb-mkt-recap-btn is-icon-only"
+              aria-label="推送速报"
               data-mkt-action="brief-push"
-              data-tooltip="预览并推送盘后市场速报至已配置通知渠道"
+              data-tooltip="推送盘后市场速报至已配置通知渠道"
               onClick={onOpenBriefPush}
             >
               <ShellIcon name="send" className="ui-icon" />
-              <span>推送速报</span>
             </button>
           ) : null}
         </>
@@ -506,6 +506,19 @@ const GlobalIndicesSection = memo(function GlobalIndicesSection({
   );
 });
 
+const CROSS_ASSET_SHORT_LABELS: Record<string, string> = {
+  FTSE_A50: '富时A50',
+  USDCNH: '离岸人民币',
+  DXY: '美元指数',
+  XAUUSD: '伦敦金',
+  COMEXGC: 'COMEX金',
+  BRENT: '布伦特油',
+  LMECU: 'LME铜',
+  CN_10Y: '中债10Y',
+  US_10Y: '美债10Y',
+};
+const CROSS_ASSET_REDUNDANT_ETF_IDS = new Set(['511090.SH', '510880.SH']);
+
 function formatCrossAssetValue(item: AnyRow): string | null {
   const val = toNum(item?.price);
   if (val === null) return null;
@@ -520,7 +533,7 @@ function formatCrossAssetValue(item: AnyRow): string | null {
         : 2;
   const digits = toNum(item?.digits) !== null ? Math.max(0, Math.min(4, Number(item.digits))) : defaultDigits;
   if (isRate) return `${val.toFixed(digits)}%`;
-  return `${fmtPrice(val, digits)}${unit ? ` ${unit}` : ''}`;
+  return fmtPrice(val, digits);
 }
 
 function formatCrossAssetDelta(item: AnyRow): { text: string; tone: 'up' | 'down' | 'flat' } | null {
@@ -544,19 +557,32 @@ const CrossAssetTapeSection = memo(function CrossAssetTapeSection({
   crossAssetByCode: Record<string, AnyRow>;
 }) {
   const normalizedItems = useMemo(() => {
-    const live = (Array.isArray(crossAssetItems) ? crossAssetItems : [])
+    const rawLive = Array.isArray(crossAssetItems) ? crossAssetItems : [];
+    const hasCoreMacro = rawLive.some(
+      (item) => item && !CROSS_ASSET_REDUNDANT_ETF_IDS.has(String(item.id || item.code || '').toUpperCase()) && toNum(item.price) !== null,
+    );
+    const live = rawLive
+      .filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        const key = String(item.id || item.code || '').toUpperCase();
+        if (hasCoreMacro && CROSS_ASSET_REDUNDANT_ETF_IDS.has(key)) return false;
+        return true;
+      })
       .map((item) => {
-        if (!item || typeof item !== 'object') return null;
         const valText = formatCrossAssetValue(item);
         if (!valText) return null;
-        const label = String(item.label || item.name || item.code || item.id || '').trim();
+        const idKey = String(item.id || item.code || '').trim().toUpperCase();
+        const fullLabel = String(item.label || item.name || item.code || item.id || '').trim();
+        const label = CROSS_ASSET_SHORT_LABELS[idKey] || fullLabel;
         if (!label) return null;
         const code = String(item.code || item.id || '').trim();
+        const unit = String(item.unit || '').trim();
         const delta = formatCrossAssetDelta(item);
         const asOf = String(item.as_of || '').trim();
         const provider = String(item.provider || '').trim();
         const tooltipParts = [
-          code ? `${label} (${code})` : label,
+          code ? `${fullLabel} (${code})` : fullLabel,
+          unit && unit !== '%' ? `单位：${unit}` : '',
           provider ? `源：${provider}` : '',
           asOf ? `截至 ${asOf}` : '',
         ].filter(Boolean);
@@ -576,7 +602,8 @@ const CrossAssetTapeSection = memo(function CrossAssetTapeSection({
           tooltip: tooltipParts.join(' · '),
         };
       })
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .slice(0, 8);
 
     if (live.length) return live;
 
@@ -642,6 +669,7 @@ const BreadthCard = memo(function BreadthCard({
   quotesPreviousSession,
   prevDayTotalAmount,
   prevDayTurnoverDate,
+  titleSlot,
 }: {
   allQuotes: AnyRow[];
   limitUpRows: AnyRow[];
@@ -649,6 +677,7 @@ const BreadthCard = memo(function BreadthCard({
   quotesPreviousSession?: boolean;
   prevDayTotalAmount?: number | null;
   prevDayTurnoverDate?: string;
+  titleSlot?: React.ReactNode;
 }) {
   const [scope, setScope] = useState('all');
   const breadth = useMemo(() => {
@@ -686,7 +715,7 @@ const BreadthCard = memo(function BreadthCard({
     <section className="rwb-mkt-card" data-mkt-slot="dash-breadth">
       <div className="rwb-mkt-sec-head">
         <div className="rwb-mkt-head-left">
-          <h2>A 股广度</h2>
+          {titleSlot ?? <h2>A 股广度</h2>}
           {tempRatio !== null ? (
             <span className={`rwb-mkt-temp-badge tone-${tempTone}`}>
               {tempLabel} · {tempRatio.toFixed(0)}%
@@ -698,7 +727,22 @@ const BreadthCard = memo(function BreadthCard({
             </span>
           ) : null}
         </div>
-        <ScopePills activeScope={scope} onChange={setScope} attrName="breadth" />
+        <label className="rwb-mkt-scope-select-wrap">
+          <select
+            className="rwb-mkt-scope-select"
+            aria-label="板块范围筛选"
+            data-mkt-breadth-scope={scope}
+            value={scope}
+            onChange={(ev) => setScope(ev.target.value)}
+          >
+            {SCOPE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <ShellIcon name="chevronDown" className="ui-icon" />
+        </label>
       </div>
       <div className="rwb-mkt-kpi-strip">
         <div className="rwb-mkt-kpi-cell">
@@ -751,16 +795,23 @@ const BreadthCard = memo(function BreadthCard({
         </div>
       ) : null}
       <div className="rwb-mkt-hist" role="img" aria-label="全市场涨跌幅分布直方图">
-        {breadth.bins.map((bin) => {
+        {breadth.bins.map((bin, idx) => {
           const hPct = bin.count > 0 ? Math.max(5, Math.round((bin.count / maxBin) * 100)) : 0;
           const sharePct = breadth.totalValid > 0 ? ((bin.count / breadth.totalValid) * 100).toFixed(1) : '0.0';
+          const dispLabel = idx === 0 ? '≤-10' : idx === breadth.bins.length - 1 ? '≥+10' : bin.label;
+          const tipLabel =
+            idx === 0
+              ? `跌幅 ≥ 9.85%（含主板跌停与双创大跌）：${bin.count} 只（占 ${sharePct}%）`
+              : idx === breadth.bins.length - 1
+                ? `涨幅 ≥ 9.85%（含主板涨停与双创大涨）：${bin.count} 只（占 ${sharePct}%）`
+                : `${bin.label}%：${bin.count} 只（占 ${sharePct}%）`;
           return (
-            <div key={bin.label} className="rwb-mkt-hist-col" data-tooltip={`${bin.label}%：${bin.count} 只（占 ${sharePct}%）`}>
+            <div key={bin.label} className="rwb-mkt-hist-col" data-tooltip={tipLabel}>
               <span className="rwb-mkt-hist-cnt">{bin.count || ''}</span>
               <div className="rwb-mkt-hist-track">
                 <span className={`rwb-mkt-hist-bar is-${bin.tone}`} style={{ height: `${hPct}%` }} />
               </div>
-              <span className="rwb-mkt-hist-lbl">{bin.label}</span>
+              <span className="rwb-mkt-hist-lbl">{dispLabel}</span>
             </div>
           );
         })}
@@ -874,10 +925,12 @@ const ScaleBarometerCard = memo(function ScaleBarometerCard({
   scaleSeriesByCode,
   loading,
   onRefresh,
+  titleSlot,
 }: {
   scaleSeriesByCode: Record<string, AnyRow[]>;
   loading: boolean;
   onRefresh: () => void;
+  titleSlot?: React.ReactNode;
 }) {
   const [rangeDays, setRangeDays] = useState<5 | 20 | 60>(20);
   const [focusCode, setFocusCode] = useState('');
@@ -954,7 +1007,7 @@ const ScaleBarometerCard = memo(function ScaleBarometerCard({
     <section className="rwb-mkt-card" data-mkt-slot="dash-scale">
       <div className="rwb-mkt-sec-head">
         <div className="rwb-mkt-head-left">
-          <h2>规模风向标</h2>
+          {titleSlot ?? <h2>规模风向标</h2>}
           {styleSpread ? (
             <span className={`rwb-mkt-temp-badge tone-${styleSpread.tone}`} data-tooltip={styleSpread.tooltip}>
               {styleSpread.text}
@@ -1197,31 +1250,34 @@ const MoversCard = memo(function MoversCard({
             data-mkt-mover-tab="limitup"
             onClick={() => setMoverTab('limitup')}
           >
-            连板焦点{limitUpRows.length ? ` (${limitUpRows.length})` : ''}
+            连板{limitUpRows.length ? ` (${limitUpRows.length})` : ''}
           </button>
           <button
             type="button"
             className={`rwb-mkt-mini-tab${moverTab === 'gainers' ? ' is-active' : ''}`}
             data-mkt-mover-tab="gainers"
+            data-tooltip="当日涨幅前十"
             onClick={() => setMoverTab('gainers')}
           >
-            涨幅前十
+            涨幅
           </button>
           <button
             type="button"
             className={`rwb-mkt-mini-tab${moverTab === 'losers' ? ' is-active' : ''}`}
             data-mkt-mover-tab="losers"
+            data-tooltip="当日跌幅前十"
             onClick={() => setMoverTab('losers')}
           >
-            跌幅前十
+            跌幅
           </button>
           <button
             type="button"
             className={`rwb-mkt-mini-tab${moverTab === 'amount' ? ' is-active' : ''}`}
             data-mkt-mover-tab="amount"
+            data-tooltip="当日成交额前十"
             onClick={() => setMoverTab('amount')}
           >
-            成交额前十
+            成交额
           </button>
           {(() => {
             const activeDate = moverTab === 'limitup' ? limitUpDate : quotesPreviousSession ? quotesTradeDate : '';
@@ -1587,19 +1643,70 @@ export const MarketDashboardView = memo(function MarketDashboardView({
   onOpenPreview,
   onRefresh,
 }: MarketDashboardViewProps) {
+  const [leftTab, setLeftTab] = useState<'breadth' | 'scale'>('breadth');
+
+  const leftTitleTabs = (
+    <div className="rwb-mkt-mini-tabs" role="tablist" aria-label="A 股广度与规模风向标">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={leftTab === 'breadth'}
+        className={`rwb-mkt-mini-tab${leftTab === 'breadth' ? ' is-active' : ''}`}
+        data-mkt-left-tab="breadth"
+        onClick={() => setLeftTab('breadth')}
+      >
+        A 股广度
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={leftTab === 'scale'}
+        className={`rwb-mkt-mini-tab${leftTab === 'scale' ? ' is-active' : ''}`}
+        data-mkt-left-tab="scale"
+        onClick={() => setLeftTab('scale')}
+      >
+        规模风向标
+      </button>
+    </div>
+  );
+
   return (
     <>
       <GlobalIndicesSection globalIndices={globalIndices} loading={loading} onRefresh={onRefresh} />
       <CrossAssetTapeSection crossAssetItems={crossAssetItems} crossAssetByCode={crossAssetByCode} />
       <div className="rwb-mkt-grid-2">
-        <BreadthCard
+        <div className="rwb-mkt-tabbed-pane">
+          {leftTab === 'breadth' ? (
+            <BreadthCard
+              allQuotes={allQuotes}
+              limitUpRows={limitUpRows}
+              quotesTradeDate={quotesTradeDate}
+              quotesPreviousSession={quotesPreviousSession}
+              prevDayTotalAmount={prevDayTotalAmount}
+              prevDayTurnoverDate={prevDayTurnoverDate}
+              titleSlot={leftTitleTabs}
+            />
+          ) : (
+            <ScaleBarometerCard
+              scaleSeriesByCode={scaleSeriesByCode}
+              loading={loading || secondaryLoading}
+              onRefresh={onRefresh}
+              titleSlot={leftTitleTabs}
+            />
+          )}
+        </div>
+        <HoldingsWatchlistCard
           allQuotes={allQuotes}
-          limitUpRows={limitUpRows}
-          quotesTradeDate={quotesTradeDate}
-          quotesPreviousSession={quotesPreviousSession}
-          prevDayTotalAmount={prevDayTotalAmount}
-          prevDayTurnoverDate={prevDayTurnoverDate}
+          holdingsBySymbol={holdingsBySymbol}
+          vetoesBySymbol={vetoesBySymbol}
+          watchedSet={watchedSet}
+          previewSymbol={previewSymbol}
+          loading={loading}
+          onToggleWatchlist={onToggleWatchlist}
+          onOpenPreview={onOpenPreview}
         />
+      </div>
+      <div className="rwb-mkt-grid-2">
         <SectorFlowsCard
           industryFlows={industryFlows}
           flowsTradeDate={flowsTradeDate}
@@ -1608,9 +1715,6 @@ export const MarketDashboardView = memo(function MarketDashboardView({
           loading={loading}
           onRefresh={onRefresh}
         />
-      </div>
-      <ScaleBarometerCard scaleSeriesByCode={scaleSeriesByCode} loading={loading || secondaryLoading} onRefresh={onRefresh} />
-      <div className="rwb-mkt-grid-2">
         <MoversCard
           allQuotes={allQuotes}
           limitUpRows={limitUpRows}
@@ -1624,16 +1728,6 @@ export const MarketDashboardView = memo(function MarketDashboardView({
           onToggleWatchlist={onToggleWatchlist}
           onOpenPreview={onOpenPreview}
           onRefresh={onRefresh}
-        />
-        <HoldingsWatchlistCard
-          allQuotes={allQuotes}
-          holdingsBySymbol={holdingsBySymbol}
-          vetoesBySymbol={vetoesBySymbol}
-          watchedSet={watchedSet}
-          previewSymbol={previewSymbol}
-          loading={loading}
-          onToggleWatchlist={onToggleWatchlist}
-          onOpenPreview={onOpenPreview}
         />
       </div>
     </>

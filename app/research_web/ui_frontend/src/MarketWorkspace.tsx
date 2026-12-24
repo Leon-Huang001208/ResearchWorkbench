@@ -123,7 +123,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
       {resolvedView !== 'ranking' ? (
         <header className="rwb-mkt-topbar rwb-sticky-page-head">
           <div className="rwb-mkt-title-block">
-            <CompactPulse allQuotes={allQuotes} limitUpRows={limitUpRows} />
+            {resolvedView !== 'dashboard' ? <CompactPulse allQuotes={allQuotes} limitUpRows={limitUpRows} /> : null}
             <PitSoilBadge pitOverview={props.pitOverview} />
           </div>
           <CompactStatus
