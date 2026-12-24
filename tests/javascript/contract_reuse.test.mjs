@@ -44,19 +44,34 @@ test('actual Git refresh and exact previous run, never a chained reuse', t => {
   assert.deepEqual(refresh({base, head, preview}, git), {prior, oldBase});
   const repo = {id: 11, full_name:'a/b'};
   const pr = {id: 44, number: 7, head:{repo, ref:'feature', sha:head}, base:{repo, ref:'master', sha:base}};
-  const env = {GITHUB_EVENT_NAME:'pull_request', GITHUB_REPOSITORY:'a/b', GITHUB_SHA:preview, CI_MODE:'full'};
+  const env = {GITHUB_EVENT_NAME:'pull_request', GITHUB_REPOSITORY:'a/b', GITHUB_SHA:preview, CI_MODE:'full', RUN_JS:'true', RUN_EDITORIAL:'true'};
   const ok = {head_sha:prior, status:'completed', conclusion:'success'};
   const run = {...ok, id:42, run_attempt:1, event:'pull_request',path:'.github/workflows/research-web-checks.yml',
-    pull_requests:[{...pr, head:{...pr.head,sha:prior}, base:{...pr.base,sha:oldBase}}]};
+    pull_requests:[pr]};
+  const original = git('commit-tree', `${prior}^{tree}`, '-p', oldBase, '-p', prior, '-m', 'old preview').trim();
+  const commit = sha => ({sha, tree:{sha:git('rev-parse',`${sha}^{tree}`).trim()},
+    parents:git('show','-s','--format=%P',sha).trim().split(' ').map(sha => ({sha}))});
+  const step = (name, enabled=true) => ({name, status:'completed', conclusion:enabled?'success':'skipped'});
   const jobs = ['scope','checks','contracts-primary','contracts-secondary','contracts-tertiary','contracts-quaternary']
-    .map(name => ({...ok,run_id:42,name}));
+    .map(name => ({...ok,run_id:42,run_attempt:1,name,steps:name==='scope' ?
+      [step(`Validate contract run ID ${oldBase} ${prior} ${original}`)] : [
+        step('Run Research Web Python contracts'), step('Run Research Web JavaScript contracts',name==='contracts-primary'),
+        step('Verify pinned editorial engine without model or paid requests',name==='contracts-primary')]} ));
   const invoke = (override={}, list=jobs, context=env) => decide(context, {pull_request:pr}, git,
-    url => url.includes('/jobs?') ? {total_count:list.length,jobs:list} : {total_count:1,workflow_runs:[{...run,...override}]});
+    url => url.startsWith('git/commits/') ? commit(url.slice(-40)) : url.includes('/jobs?') ? {total_count:list.length,jobs:list} : {total_count:1,workflow_runs:[{...run,...override}]});
   assert.equal(invoke(),42);
-  for (const bad of [{event:'push'}, {head_sha:head}, {run_attempt:2}, {pull_requests:[pr]}, {conclusion:'failure'}, {id:-1}]) {
+  for (const bad of [{event:'push'}, {head_sha:head}, {run_attempt:2}, {pull_requests:[{...pr,number:8}]}, {conclusion:'failure'}, {id:-1}]) {
     assert.equal(invoke(bad),undefined);
   }
   assert.equal(invoke({}, jobs.slice(0,2)),undefined);
+  for (const steps of [[], [...jobs[0].steps,...jobs[0].steps],
+    [step(`Validate contract run ID ${base} ${prior} ${original}`)],
+    [step(`Validate contract run ID ${oldBase} ${prior} ${preview}`)]]) {
+    assert.equal(invoke({}, [{...jobs[0], steps},...jobs.slice(1)]),undefined);
+  }
+  assert.equal(invoke({},jobs,{...env,RUN_JS:'false'}),undefined);
+  assert.equal(invoke({},jobs.map(j => ({...j,run_attempt:2}))),undefined);
+  assert.equal(invoke({},jobs.map(j => j.name==='contracts-primary'?{...j,steps:[]}:j)),undefined);
   assert.equal(invoke({}, jobs.map(j => j.name === 'contracts-primary' ? {...j,conclusion:'skipped'} : j)),undefined);
   assert.equal(invoke({},jobs,{...env,GITHUB_EVENT_NAME:'push'}),undefined);
   assert.equal(invoke({},jobs,{...env,GITHUB_SHA:prior}),undefined);

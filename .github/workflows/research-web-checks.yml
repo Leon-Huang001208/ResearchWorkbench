@@ -57,6 +57,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_MODE: ${{ steps.contract-scope.outputs.mode }}
+          RUN_JS: ${{ steps.contract-scope.outputs.run_js }}
+          RUN_EDITORIAL: ${{ steps.contract-scope.outputs.run_editorial }}
           GH_TOKEN: ${{ github.token }}
         run: |
           selector=$(mktemp "$RUNNER_TEMP/contract-reuse.XXXXXXXX.mjs")
@@ -67,7 +69,7 @@ jobs:
             echo 'No matching base selector. Running selected contracts.'
           fi
 
-      - name: Validate contract run ID
+      - name: Validate contract run ID ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}
         id: validate-reuse
         shell: bash
         env:

@@ -65,7 +65,9 @@ export function refresh({base, head, preview}, git) {
   return {prior, oldBase};
 }
 
-export function evidence({prior, oldBase}, pr, mode, api) {
+export function evidence({prior, oldBase}, pr, env, api) {
+  const {CI_MODE: mode, RUN_JS: js, RUN_EDITORIAL: editorial} = env;
+  if (![js, editorial].every(value => ['true', 'false'].includes(value))) return;
   if (!['js_only', 'scoped', 'full'].includes(mode)) return;
   const runs = api(`actions/workflows/research-web-checks.yml/runs?event=pull_request&head_sha=${prior}&per_page=100`);
   if (runs.total_count !== runs.workflow_runs.length) return;
@@ -73,8 +75,8 @@ export function evidence({prior, oldBase}, pr, mode, api) {
   if (matched.length !== 1) return;
   const [r] = matched;
   const [link] = r.pull_requests;
-  if (r.pull_requests.length !== 1 || link.number !== pr.number || link.base.sha !== oldBase ||
-      link.head.sha !== prior || link.base.ref !== 'master' || link.head.ref !== pr.head.ref ||
+  if (r.pull_requests.length !== 1 || link.number !== pr.number || link.base.sha !== pr.base.sha ||
+      link.head.sha !== pr.head.sha || link.base.ref !== 'master' || link.head.ref !== pr.head.ref ||
       link.head.repo.id !== pr.base.repo.id || link.base.repo.id !== pr.base.repo.id ||
       r.event !== 'pull_request' || r.path !== workflow || r.head_sha !== prior ||
       r.status !== 'completed' || r.conclusion !== 'success' || r.run_attempt !== 1 ||
@@ -84,9 +86,31 @@ export function evidence({prior, oldBase}, pr, mode, api) {
   if (mode === 'full') for (const lane of ['secondary', 'tertiary', 'quaternary']) required.add(`contracts-${lane}`);
   if (jobs.total_count !== required.size || jobs.jobs.length !== required.size) return;
   for (const job of jobs.jobs) {
-    if (job.run_id !== r.id || job.head_sha !== prior || job.status !== 'completed' ||
+    if (job.run_id !== r.id || job.run_attempt !== 1 || job.head_sha !== prior || job.status !== 'completed' ||
         job.conclusion !== 'success' || !required.delete(job.name)) return;
+    if (!job.name.startsWith('contracts-')) continue;
+    const primary = job.name === 'contracts-primary';
+    for (const [name, enabled] of [
+      ['Run Research Web Python contracts', mode !== 'js_only'],
+      ['Run Research Web JavaScript contracts', primary && js === 'true'],
+      ['Verify pinned editorial engine without model or paid requests', primary && editorial === 'true'],
+    ]) {
+      const matches = job.steps.filter(step => step.name === name);
+      if (matches.length !== 1 || matches[0].status !== 'completed' ||
+          matches[0].conclusion !== (enabled ? 'success' : 'skipped')) return;
+    }
   }
+  // GitHub updates pull_requests[] when the branch moves. The old job step retains
+  // the event's base, head and checked-out merge commit, independent of that link.
+  const prefix = 'Validate contract run ID ';
+  const markers = jobs.jobs.find(job => job.name === 'scope').steps.filter(step => step.name.startsWith(prefix));
+  if (markers.length !== 1 || markers[0].status !== 'completed' || markers[0].conclusion !== 'success') return;
+  const preview = markers[0].name.slice(-40);
+  if (!oid.test(preview) || markers[0].name !== `${prefix}${oldBase} ${prior} ${preview}`) return;
+  const merge = api(`git/commits/${preview}`);
+  const original = api(`git/commits/${prior}`);
+  if (merge.sha !== preview || original.sha !== prior || !oid.test(original.tree.sha) ||
+      merge.tree.sha !== original.tree.sha || merge.parents.map(p => p.sha).join(' ') !== `${oldBase} ${prior}`) return;
   return r.id;
 }
 
@@ -96,7 +120,7 @@ export function decide(env, event, git, api) {
       pr.base.repo.full_name !== env.GITHUB_REPOSITORY || pr.head.repo.id !== pr.base.repo.id ||
       !Number.isSafeInteger(pr.id) || !Number.isSafeInteger(pr.number)) return;
   const candidate = refresh({base: pr.base.sha, head: pr.head.sha, preview: env.GITHUB_SHA}, git);
-  return candidate && evidence(candidate, pr, env.CI_MODE, api);
+  return candidate && evidence(candidate, pr, env, api);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

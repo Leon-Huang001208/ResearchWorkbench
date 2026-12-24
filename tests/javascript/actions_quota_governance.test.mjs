@@ -697,6 +697,7 @@ test('contract reuse checks PR scope and validates the run ID before skipping th
   assert.ok(reuse.includes('cmp -s "$selector" scripts/contract_reuse.mjs; then'));
   assert.ok(reuse.includes('node "$selector"'));
   assert.ok(!reuse.includes('node scripts/contract_reuse.mjs'));
+  assert.ok(validation.startsWith('Validate contract run ID ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}'));
   assert.ok(validation.includes('CI_REUSE_RUN_ID: ${{ steps.contract-reuse.outputs.run_id }}'));
   assert.ok(scope.includes('reuse_run_id: ${{ steps.validate-reuse.outputs.run_id }}'));
   assert.ok(contracts.includes("(github.event_name != 'pull_request' || needs.scope.outputs.reuse_run_id == '')"));
