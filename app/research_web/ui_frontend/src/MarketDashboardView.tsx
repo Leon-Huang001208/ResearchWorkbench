@@ -444,17 +444,21 @@ const GlobalIndicesSection = memo(function GlobalIndicesSection({
           <div className="rwb-mkt-idx-rows">
             {grp.items.map((item) => {
               const tone = toneOf(item.change_pct);
-              const name = cleanSecurityName(item.name || item.index_id || '');
+              const fullName = cleanSecurityName(item.name || item.index_id || '');
               const code = String(item.code || item.index_id || '');
+              const displayName =
+                String(item.index_id || '').toUpperCase() === 'HXC' || fullName === '纳斯达克中国金龙指数'
+                  ? '中国金龙指数'
+                  : fullName;
               return (
                 <a
-                  key={code || name}
+                  key={code || fullName}
                   className="rwb-mkt-idx-row"
                   href={indexTargetHref(item)}
-                  data-tooltip={`点击进入 ${name} F5 看盘`}
+                  data-tooltip={`点击进入 ${fullName} F5 看盘`}
                 >
                   <div className="rwb-mkt-idx-id">
-                    <strong className="rwb-mkt-idx-name" data-tooltip={name}>{name}</strong>
+                    <strong className="rwb-mkt-idx-name" data-tooltip={fullName}>{displayName}</strong>
                     <span className="rwb-mkt-idx-code">{code}</span>
                   </div>
                   <div className="rwb-mkt-idx-spark-slot">
