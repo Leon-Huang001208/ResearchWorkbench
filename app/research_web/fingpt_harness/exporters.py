@@ -20,7 +20,7 @@ from PIL import Image as PILImage
 
 from core.observability import get_logger
 
-from .events import HarnessRuntimeError
+from .events import HarnessRuntimeError, deduplicate_sources
 from .orchestrator import FinGPTHarnessOrchestrator
 from .workspace import SessionWorkspace
 
@@ -196,6 +196,102 @@ def _format_tokens(token_usage: dict[str, int | None] | None) -> str:
     if out is not None:
         parts.append(f"输出 {out:,}")
     return " / ".join(parts) if parts else "--"
+
+
+def format_cover_question(raw_text: str, max_chars: int = 200) -> str:
+    """Strip Markdown syntax and truncate only at natural sentence/clause/word boundaries for cover pages."""
+    text = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return ""
+    # Remove fenced code markers while preserving any inner label
+    text = re.sub(r"```[^\n]*\n?", " ", text)
+    # Replace Markdown images & links with clean display labels
+    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Strip inline code, bold, italic, strikethrough delimiters
+    text = re.sub(r"`([^`\n]+)`", r"\1", text)
+    text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
+    text = re.sub(r"__([^_\n]+)__", r"\1", text)
+    text = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", text)
+    text = re.sub(r"~~([^~\n]+)~~", r"\1", text)
+    text = text.replace("**", "").replace("`", "")
+
+    cleaned_lines: list[str] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        # Strip heading & blockquote prefixes
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^>+\s*", "", line)
+        # Strip bullet prefixes; keep clean clause text
+        line = re.sub(r"^[-*+•]\s+", "", line)
+        line = re.sub(r"^\d+[.)、]\s+", "", line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if line:
+            cleaned_lines.append(line)
+
+    if not cleaned_lines:
+        return ""
+
+    # Join lines cleanly without duplicate punctuation
+    parts: list[str] = []
+    for line in cleaned_lines:
+        if parts:
+            prev = parts[-1]
+            if prev[-1] not in "。！？；：.,!?;:":
+                parts.append("；" if re.search(r"[\u4e00-\u9fff]", prev) else "; ")
+        parts.append(line)
+    cleaned = re.sub(r"\s+", " ", "".join(parts)).strip()
+
+    if len(cleaned) <= max_chars:
+        return cleaned
+
+    window = cleaned[:max_chars]
+    min_cut = max(24, int(max_chars * 0.45))
+
+    def _strip_unclosed_brackets(candidate: str) -> str:
+        for open_ch, close_ch in (("（", "）"), ("(", ")"), ("【", "】"), ("[", "]")):
+            while candidate.count(open_ch) > candidate.count(close_ch):
+                idx = candidate.rfind(open_ch)
+                if idx <= 0:
+                    break
+                candidate = candidate[:idx]
+        return candidate
+
+    cut_pos = -1
+    # 1. Prefer strong sentence/clause boundary
+    for sep in ("。", "！", "？", "；", ". ", "! ", "? ", "; "):
+        idx = window.rfind(sep)
+        if idx >= min_cut:
+            cut_pos = max(cut_pos, idx + 1)
+    # 2. Fallback to comma / Chinese enumeration / whitespace whole-word boundary
+    if cut_pos < min_cut:
+        for sep in ("，", ", ", "、", "："):
+            idx = window.rfind(sep)
+            if idx >= min_cut:
+                cut_pos = max(cut_pos, idx)
+    if cut_pos < min_cut:
+        # Avoid splitting an ASCII word/ticker/number token
+        ws_idx = window.rfind(" ")
+        if ws_idx >= min_cut:
+            cut_pos = ws_idx
+        else:
+            pos = len(window)
+            while (
+                pos > min_cut
+                and pos < len(cleaned)
+                and re.match(r"[A-Za-z0-9._%+-]", cleaned[pos - 1])
+                and re.match(r"[A-Za-z0-9._%+-]", cleaned[pos])
+            ):
+                pos -= 1
+            cut_pos = pos
+
+    prefix = _strip_unclosed_brackets(window[:cut_pos].rstrip())
+    prefix = prefix.rstrip(" ，,；;：:、-—([（【")
+    if not prefix:
+        prefix = window.rstrip()
+    return f"{prefix}…"
 
 
 def _extract_first_h1(markdown: str) -> str | None:
@@ -490,7 +586,9 @@ def build_export_context(
     detail = orchestrator.detail(sid)
     ws = orchestrator._workspace(sid)
     session_title = str(detail.get("title") or "FinGPT 研究报告").strip()
-    sources = [dict(s) for s in detail.get("sources", []) if isinstance(s, dict)]
+    sources = deduplicate_sources(
+        [dict(s) for s in detail.get("sources", []) if isinstance(s, dict)]
+    )
     messages = [m for m in detail.get("messages", []) if isinstance(m, dict)]
     turns = [t for t in detail.get("turns", []) if isinstance(t, dict)]
     turns_by_id = {str(t.get("turn_id")): t for t in turns if t.get("turn_id")}
@@ -585,7 +683,7 @@ def build_export_context(
         scope=scope,
         turn_id=selected_turn_id,
         title=resolved_title[:200],
-        research_question=research_question[:600],
+        research_question=research_question[:2000],
         markdown=resolved_markdown,
         generated_at=datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M"),
         harness_id=harness_id,
@@ -878,7 +976,7 @@ def render_report_markdown(ctx: ExportContext) -> bytes:
         meta_parts.append(f"研究时点：{ctx.as_of}")
     lines.append(f"> {' ｜ '.join(meta_parts)}")
     if ctx.research_question and ctx.scope == "report":
-        lines.append(f"> 研究问题：{ctx.research_question}")
+        lines.append(f"> 研究问题：{format_cover_question(ctx.research_question)}")
     lines.append("")
     lines.append(ctx.markdown.strip())
     if ctx.sources and ctx.scope == "report":
@@ -1271,11 +1369,13 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
     _docx_set_font(r_t, size_pt=22.0 if is_report else 16.0, bold=True, color_hex="0F2942")
 
     if is_report and ctx.research_question:
-        q_p = doc.add_paragraph()
-        q_p.paragraph_format.space_before = Pt(0)
-        q_p.paragraph_format.space_after = Pt(18)
-        r_q = q_p.add_run(f"研究问题：{ctx.research_question}")
-        _docx_set_font(r_q, size_pt=11.0, color_hex="475569")
+        cover_q = format_cover_question(ctx.research_question)
+        if cover_q:
+            q_p = doc.add_paragraph()
+            q_p.paragraph_format.space_before = Pt(0)
+            q_p.paragraph_format.space_after = Pt(18)
+            r_q = q_p.add_run(f"研究问题：{cover_q}")
+            _docx_set_font(r_q, size_pt=11.0, color_hex="475569")
 
     # Metadata summary card
     meta_rows = _build_cover_meta_rows(ctx)
@@ -1762,12 +1862,14 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
         Paragraph(html.escape(_sanitize_pdf_text(ctx.title, glyphs)), styles["cover_title"])
     )
     if is_report and ctx.research_question:
-        story.append(
-            Paragraph(
-                f"研究问题：{html.escape(_sanitize_pdf_text(ctx.research_question, glyphs))}",
-                styles["cover_q"],
+        cover_q = format_cover_question(ctx.research_question)
+        if cover_q:
+            story.append(
+                Paragraph(
+                    f"研究问题：{html.escape(_sanitize_pdf_text(cover_q, glyphs))}",
+                    styles["cover_q"],
+                )
             )
-        )
 
     meta_cell_l = ParagraphStyle(
         "m_l", fontName=font_name, fontSize=9, leading=13, textColor=muted, wordWrap="CJK"

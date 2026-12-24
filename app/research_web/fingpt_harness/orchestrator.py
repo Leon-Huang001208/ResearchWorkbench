@@ -33,6 +33,7 @@ from .events import (
     SessionLedgerStore,
     append_source,
     build_turn_meta,
+    deduplicate_sources,
     empty_token_usage,
     merge_token_usage,
     normalize_plan_items,
@@ -311,7 +312,7 @@ def build_handoff_prompt(
             recent_lines.append(f"### {role}{tag}\n{text}")
         sections.append("## 最近对话记录\n" + "\n\n".join(recent_lines))
 
-    sources = [s for s in ledger.get("sources", []) if isinstance(s, dict)]
+    sources = deduplicate_sources([s for s in ledger.get("sources", []) if isinstance(s, dict)])
     if sources:
         src_lines: list[str] = []
         for s in sources[-30:]:

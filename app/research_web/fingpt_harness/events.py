@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from core.observability import get_logger
 
@@ -202,6 +202,27 @@ def normalize_source_kind(
     return "document"
 
 
+_TRACKING_QUERY_PARAMS = frozenset(
+    {
+        "spm",
+        "from",
+        "ref",
+        "source",
+        "fbclid",
+        "gclid",
+        "mc_cid",
+        "mc_eid",
+        "igshid",
+        "vd_source",
+        "share_source",
+        "s",
+    }
+)
+_MULTI_PART_TLDS = frozenset(
+    {"com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "co.uk", "co.jp", "com.hk", "com.tw"}
+)
+
+
 def sanitize_url(url: Any) -> str | None:
     if not isinstance(url, str):
         return None
@@ -211,6 +232,141 @@ def sanitize_url(url: Any) -> str | None:
     if not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
         return None
     return cleaned[:2000]
+
+
+def _registrable_domain(host: str) -> str:
+    cleaned = host.strip().lower().rstrip(".")
+    if not cleaned or cleaned == "localhost" or re.fullmatch(r"[\d.]+", cleaned):
+        return cleaned
+    parts = [p for p in cleaned.split(".") if p]
+    if len(parts) <= 2:
+        return cleaned
+    tail2 = ".".join(parts[-2:])
+    if tail2 in _MULTI_PART_TLDS and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return tail2
+
+
+def normalize_web_url(url: Any) -> str:
+    """Canonicalize an HTTP(S) URL for web-source deduplication (drop fragment, tracking params, trailing slash)."""
+    clean = sanitize_url(url)
+    if not clean:
+        return ""
+    try:
+        parsed = urlsplit(clean)
+    except ValueError:
+        return clean.lower().rstrip("/")
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    port = parsed.port
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        port = None
+    netloc = f"{host}:{port}" if port else host
+    path = re.sub(r"/{2,}", "/", parsed.path or "").rstrip("/")
+    filtered_q = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_QUERY_PARAMS
+    ]
+    filtered_q.sort(key=lambda kv: (kv[0].lower(), kv[1]))
+    query = urlencode(filtered_q, doseq=True)
+    return urlunsplit((scheme, netloc, path, query, ""))
+
+
+def _web_title_domain_key(entry: dict[str, Any]) -> tuple[str, str] | None:
+    title = re.sub(r"\s+", " ", str(entry.get("title") or "")).strip().lower()
+    if len(title) < 6 or title.startswith(("http://", "https://")):
+        return None
+    url = sanitize_url(entry.get("url"))
+    host = ""
+    if url:
+        try:
+            host = (urlsplit(url).hostname or "").lower()
+        except ValueError:
+            host = ""
+    if not host:
+        provider = str(entry.get("provider") or "").strip().lower()
+        if "." in provider and " " not in provider:
+            host = provider
+    domain = _registrable_domain(host) if host else str(entry.get("provider") or "").strip().lower()
+    if not domain:
+        return None
+    return (title, domain)
+
+
+def _merge_web_source(target: dict[str, Any], incoming: dict[str, Any]) -> None:
+    prev_visits = max(1, _safe_int(target.get("visit_count")) or 1)
+    add_visits = max(1, _safe_int(incoming.get("visit_count")) or 1)
+    target["visit_count"] = prev_visits + add_visits
+
+    # Prefer richer non-empty excerpt/snippet
+    old_excerpt = str(target.get("excerpt") or "").strip()
+    new_excerpt = str(incoming.get("excerpt") or "").strip()
+    if len(new_excerpt) > len(old_excerpt):
+        target["excerpt"] = new_excerpt[:600]
+
+    # Prefer cleaner human title over raw URL
+    old_title = str(target.get("title") or "").strip()
+    new_title = str(incoming.get("title") or "").strip()
+    if (
+        new_title
+        and not new_title.startswith(("http://", "https://"))
+        and (not old_title or old_title.startswith(("http://", "https://")))
+    ):
+        target["title"] = new_title[:240]
+
+    # Keep latest accessed_at timestamp
+    old_acc = str(target.get("accessed_at") or "").strip()
+    new_acc = str(incoming.get("accessed_at") or "").strip()
+    if new_acc and new_acc > old_acc:
+        target["accessed_at"] = new_acc[:64]
+
+    # Fill missing URL if the earlier duplicate lacked one
+    if not target.get("url") and incoming.get("url"):
+        target["url"] = sanitize_url(incoming.get("url"))
+
+
+def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate web sources by normalized URL or identical (title, registrable_domain), preserving order & visit_count."""
+    result: list[dict[str, Any]] = []
+    by_norm_url: dict[str, dict[str, Any]] = {}
+    by_title_domain: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for raw in sources:
+        if not isinstance(raw, dict):
+            continue
+        item = copy.deepcopy(raw)
+        item["visit_count"] = max(1, _safe_int(item.get("visit_count")) or 1)
+        if item.get("source_kind") != "web":
+            # Never collapse distinct DataHub snapshots or document references.
+            result.append(item)
+            continue
+
+        norm_url = normalize_web_url(item.get("url"))
+        td_key = _web_title_domain_key(item)
+        existing: dict[str, Any] | None = None
+        if norm_url and norm_url in by_norm_url:
+            existing = by_norm_url[norm_url]
+        elif td_key and td_key in by_title_domain:
+            existing = by_title_domain[td_key]
+
+        if existing is not None:
+            _merge_web_source(existing, item)
+            if norm_url and norm_url not in by_norm_url:
+                by_norm_url[norm_url] = existing
+            if td_key and td_key not in by_title_domain:
+                by_title_domain[td_key] = existing
+            continue
+
+        result.append(item)
+        if norm_url:
+            by_norm_url[norm_url] = item
+        if td_key:
+            by_title_domain[td_key] = item
+
+    return result
 
 
 @dataclass(frozen=True)
@@ -425,13 +581,30 @@ def append_source(
     )
     clean_excerpt = str(excerpt).strip()[:600] if excerpt else None
 
+    norm_url = normalize_web_url(clean_url) if kind == "web" else ""
+    probe_item = {
+        "title": clean_title,
+        "provider": clean_provider,
+        "url": clean_url,
+        "accessed_at": clean_accessed,
+        "excerpt": clean_excerpt,
+        "visit_count": 1,
+    }
+    td_key = _web_title_domain_key(probe_item) if kind == "web" else None
+
     for existing in ledger["sources"]:
         if existing.get("source_kind") != kind:
             continue
         if kind == "datahub" and clean_dataset and existing.get("dataset_id") == clean_dataset:
             return existing
-        if kind == "web" and clean_url and existing.get("url") == clean_url:
-            return existing
+        if kind == "web":
+            existing_norm = normalize_web_url(existing.get("url"))
+            existing_td = _web_title_domain_key(existing)
+            if (norm_url and existing_norm and existing_norm == norm_url) or (
+                td_key and existing_td and existing_td == td_key
+            ):
+                _merge_web_source(existing, probe_item)
+                return existing
         if (
             kind == "document"
             and clean_title
@@ -454,6 +627,7 @@ def append_source(
         "accessed_at": clean_accessed,
         "excerpt": clean_excerpt,
         "turn_id": turn_id,
+        "visit_count": 1,
     }
     ledger["sources"].append(item)
     return item
@@ -551,7 +725,7 @@ def compute_quality_summary(
     workspace_files: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compute source caliber breakdown and detected gaps for the 4-Tab Sources & Evidence header."""
-    sources = [s for s in ledger.get("sources", []) if isinstance(s, dict)]
+    sources = deduplicate_sources([s for s in ledger.get("sources", []) if isinstance(s, dict)])
     datahub_count = sum(1 for s in sources if s.get("source_kind") == "datahub")
     web_count = sum(1 for s in sources if s.get("source_kind") == "web")
     doc_sources = sum(1 for s in sources if s.get("source_kind") == "document")
@@ -686,7 +860,9 @@ def project_session_detail(
         "updated_at": float(row.get("updated_at") or 0.0),
         "messages": messages,
         "plan": copy.deepcopy(ledger.get("plan", [])),
-        "sources": copy.deepcopy(ledger.get("sources", [])),
+        "sources": deduplicate_sources(
+            [s for s in ledger.get("sources", []) if isinstance(s, dict)]
+        ),
         "steps": copy.deepcopy(ledger.get("steps", [])),
         "workspace_files": copy.deepcopy(workspace_files),
         "input_files": resolved_inputs,

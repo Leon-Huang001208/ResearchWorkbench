@@ -77,7 +77,7 @@ IGNORED_NAMES = frozenset(
 )
 IGNORED_DIR_SUFFIXES = (".dist-info", ".egg-info", ".egg")
 IGNORED_EXTENSIONS = frozenset(
-    {".so", ".dylib", ".dll", ".pyd", ".pyc", ".pyo", ".pyi", ".whl", ".o", ".a"}
+    {".so", ".dylib", ".dll", ".pyd", ".pyc", ".pyo", ".pyi", ".whl", ".o", ".a", ".log"}
 )
 TEXT_PREVIEW_EXTENSIONS = frozenset(
     {
