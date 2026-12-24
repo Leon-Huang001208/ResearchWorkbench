@@ -568,6 +568,10 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   assert.match(extSettingsSrc, /<StateView variant="loading" layout="detail"/);
   assert.doesNotMatch(extSettingsSrc, /正在扫描本机外置 Harness/);
   assert.doesNotMatch(extSettingsSrc, /rwb-sp-group-desc/);
+  assert.doesNotMatch(extSettingsSrc, /\/\/opt\/homebrew/);
+  assert.match(extSettingsSrc, /<GlassModal/);
+  assert.match(extSettingsSrc, /rwb-harness-textarea/);
+  assert.match(extSettingsSrc, /rwb-harness-input/);
   const terminalCss = readText('app/research_web/ui_frontend/src/styles/fingpt-terminal.css');
   assert.match(terminalCss, /select\.fg-model\s*\{[^}]*overflow:\s*hidden/s);
   assert.match(terminalCss, /option::checkmark\s*\{[^}]*display:\s*none/s);
@@ -691,11 +695,11 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
 
     wb.unmount?.();
 
-    // 7. Settings ExternalHarnessesSettings: list, probe, delete, and hide on 403 non-primary tenant
+    // 7. Settings ExternalHarnessesSettings: unified scope=all list (no duplicates), GlassModal editor, probe, delete, and hide on 403
     const settingsHost = env.doc.createElement('div');
     env.doc.body.appendChild(settingsHost);
     const requests = [];
-    let currentItems = sampleHarnesses().items.filter((i) => i.fingpt_supported);
+    let currentItems = sampleHarnesses().items;
     const mockFetcher = async (url, init = {}) => {
       requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
       if (url.includes('/probe')) {
@@ -739,12 +743,18 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     });
     await flush();
     assert.ok(settingsHost.querySelector('[data-external-harnesses-settings]'));
+    assert.equal(requests.some((r) => r.url.includes('/harnesses?scope=all')), true);
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'));
-    assert.equal(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'), null);
+    // Reports-only WorkBuddy appears ONCE in unified Settings tagged '仅报告' (no '设为 FinGPT 默认' button)
+    const wbRow = settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]');
+    assert.ok(wbRow, 'Unified settings should include Reports-only WorkBuddy once');
+    assert.equal(wbRow.querySelector('[data-harness-scope="reports"]').textContent, '仅报告');
+    assert.doesNotMatch(wbRow.textContent, /设为 FinGPT 默认/);
+    assert.equal(settingsHost.querySelector('[data-harness-row="builtin-codex"]').querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
 
     // Probe Codex
     const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
@@ -755,13 +765,15 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-codex/probe') && r.method === 'POST'), true);
     assert.match(settingsHost.textContent, /v0\.24\.0/);
 
-    // Open External DSH config editor & save
+    // Open External DSH config GlassModal editor & save
     const editDshBtn = findBtn(settingsHost, '配置 外部 DSH');
     assert.ok(editDshBtn);
     editDshBtn.click();
     await flush();
-    assert.ok(settingsHost.querySelector('[data-harness-editor]'));
-    assert.match(settingsHost.textContent, /外部 DSH 端点 URL/);
+    const editor = settingsHost.querySelector('[data-harness-editor]');
+    assert.ok(editor, 'Config editor must mount inside GlassModal');
+    assert.ok(editor.querySelectorAll('.rwb-harness-textarea').length >= 2, 'Textareas must use styled .rwb-harness-textarea');
+    assert.match(editor.textContent, /外部 DSH 端点 URL/);
     const saveDshBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
     assert.ok(saveDshBtn);
     saveDshBtn.click();
@@ -986,6 +998,8 @@ function installMinimalDom() {
     focus() { this.ownerDocument.activeElement = this; }
     blur() {}
     scrollIntoView() {}
+    showModal() { this.open = true; this.setAttribute('open', ''); }
+    close() { this.open = false; this.removeAttribute('open'); }
     click() { this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true })); }
     closest(sel) {
       let cur = this;

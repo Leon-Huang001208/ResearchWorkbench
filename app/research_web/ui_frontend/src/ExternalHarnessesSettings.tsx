@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Badge,
   Button,
   Field,
+  GlassModal,
   RefreshButton,
   StateView,
   StatusBanner,
@@ -34,6 +35,7 @@ export interface ExternalHarnessSpec {
   builtin?: boolean;
   enabled?: boolean;
   fingpt_supported?: boolean;
+  reports_supported?: boolean;
   available?: boolean;
   status?: string;
   status_label?: string;
@@ -78,6 +80,7 @@ interface HarnessDraft {
   id: string;
   name: string;
   kind: string;
+  fingpt_supported: boolean;
   command: string;
   argsText: string;
   transport: 'cli' | 'http' | 'ws';
@@ -89,7 +92,7 @@ interface HarnessDraft {
   enabled: boolean;
 }
 
-const EXCLUDED_HARNESS_RE = /workbuddy|claude[_ -]?desktop|t3[_ -]?code/i;
+const EXCLUDED_T3_RE = /t3[_ -]?code/i;
 
 const STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
   ready: { label: '就绪', tone: 'success' },
@@ -98,8 +101,8 @@ const STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning'
   needs_config: { label: '待配置', tone: 'warning' },
   unconfigured: { label: '待配置', tone: 'warning' },
   disabled: { label: '已停用', tone: 'neutral' },
-  unreachable: { label: '不可达', tone: 'danger' },
-  error: { label: '异常', tone: 'danger' },
+  unreachable: { label: '不可用', tone: 'danger' },
+  error: { label: '不可用', tone: 'danger' },
 };
 
 const TRANSPORT_OPTIONS: ReadonlyArray<readonly [string, string]> = [
@@ -141,6 +144,7 @@ function emptyCustomDraft(): HarnessDraft {
     id: '',
     name: '',
     kind: 'local_cli',
+    fingpt_supported: true,
     command: '',
     argsText: '-p\n{prompt}',
     transport: 'cli',
@@ -162,6 +166,7 @@ function draftFromHarness(item: ExternalHarnessSpec): HarnessDraft {
     id: item.id,
     name: item.name,
     kind: item.kind || 'local_cli',
+    fingpt_supported: item.fingpt_supported !== false,
     command: item.command || '',
     argsText: Array.isArray(item.args) ? item.args.join('\n') : '',
     transport,
@@ -194,10 +199,12 @@ function emitHarnessesUpdated() {
 export function ExternalHarnessesSettings({
   api = '/api/research',
   fetcher,
+  fallback = null,
   onHarnessesChange,
 }: {
   api?: string;
   fetcher?: typeof fetch;
+  fallback?: ReactNode;
   onHarnessesChange?: (res: ExternalHarnessesResponse) => void;
 }) {
   const doFetch = fetcher || globalThis.fetch.bind(globalThis);
@@ -207,6 +214,7 @@ export function ExternalHarnessesSettings({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [modalError, setModalError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [probes, setProbes] = useState<Record<string, ExternalHarnessProbe>>({});
   const [editing, setEditing] = useState<HarnessDraft | null>(null);
@@ -239,9 +247,9 @@ export function ExternalHarnessesSettings({
       else setLoading(true);
       setError('');
       try {
-        const { status, ok, data } = await requestJson<ExternalHarnessesResponse & { error?: { code?: string; message?: string } }>(
-          '/harnesses?fingpt_only=true&include_disabled=true',
-        );
+        const { status, ok, data } = await requestJson<
+          ExternalHarnessesResponse & { error?: { code?: string; message?: string } }
+        >('/harnesses?scope=all&include_disabled=true');
         if (
           status === 403 ||
           data?.error?.code === 'external_harness_forbidden' ||
@@ -254,7 +262,7 @@ export function ExternalHarnessesSettings({
           return;
         }
         if (!ok) {
-          throw new Error(data?.error?.message || `读取外置 Harness 失败（HTTP ${status}）`);
+          throw new Error(data?.error?.message || `读取外部 Agent 失败（HTTP ${status}）`);
         }
         setAllowed(true);
         const list = Array.isArray(data.items) ? data.items : [];
@@ -262,7 +270,7 @@ export function ExternalHarnessesSettings({
         setPreference(data.preference || null);
         onHarnessesChange?.(data);
       } catch (err) {
-        setError((err as Error).message || '读取外置 Harness 失败');
+        setError((err as Error).message || '读取外部 Agent 失败');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -275,28 +283,37 @@ export function ExternalHarnessesSettings({
     void load(false);
   }, [load]);
 
-  const visibleItems = useMemo(
-    () =>
-      items.filter((item) => {
-        if (item.fingpt_supported === false) return false;
-        const check = `${item.id} ${item.name} ${item.command || ''}`;
-        return !EXCLUDED_HARNESS_RE.test(check);
-      }),
-    [items],
-  );
+  const visibleItems = useMemo(() => {
+    const seen = new Set<string>();
+    const list: ExternalHarnessSpec[] = [];
+    for (const item of items) {
+      if (!item?.id || seen.has(item.id)) continue;
+      if (EXCLUDED_T3_RE.test(`${item.id} ${item.name} ${item.command || ''}`)) continue;
+      seen.add(item.id);
+      list.push(item);
+    }
+    return list.sort((a, b) => Number(b.fingpt_supported !== false) - Number(a.fingpt_supported !== false));
+  }, [items]);
 
   const effectiveDefaultId = preference?.effective_harness_id || preference?.harness_id || '';
+
+  const closeEditor = useCallback(() => {
+    setEditing(null);
+    setModalError('');
+  }, []);
 
   async function handleProbe(item: ExternalHarnessSpec) {
     setBusyId(item.id);
     setError('');
     try {
-      const { ok, status, data } = await requestJson<{
-        item?: ExternalHarnessSpec;
-        harness?: ExternalHarnessSpec;
-        probe?: ExternalHarnessProbe;
-        error?: { message?: string };
-      } & ExternalHarnessProbe>(`/harnesses/${encodeURIComponent(item.id)}/probe`, {
+      const { ok, status, data } = await requestJson<
+        {
+          item?: ExternalHarnessSpec;
+          harness?: ExternalHarnessSpec;
+          probe?: ExternalHarnessProbe;
+          error?: { message?: string };
+        } & ExternalHarnessProbe
+      >(`/harnesses/${encodeURIComponent(item.id)}/probe`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
@@ -356,7 +373,7 @@ export function ExternalHarnessesSettings({
       if (!ok) throw new Error(data?.error?.message || `设置默认失败（HTTP ${status}）`);
       setPreference(data);
       emitHarnessesUpdated();
-      notifyToast(`已将「${item.name}」设为 FinGPT 默认外置 Harness`, { tone: 'success' });
+      notifyToast(`已将「${item.name}」设为 FinGPT 默认底座`, { tone: 'success' });
     } catch (err) {
       notifyToast((err as Error).message || '设置默认失败', { tone: 'error' });
     } finally {
@@ -367,34 +384,35 @@ export function ExternalHarnessesSettings({
   async function handleSave() {
     if (!editing) return;
     setSaving(true);
-    setError('');
+    setModalError('');
     try {
       const args = editing.argsText
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
       const models = parseModelsInput(editing.modelsText, editing.default_model);
+      const isCliOrDsh = editing.isNew || editing.kind === 'local_cli' || editing.kind === 'external_dsh' || editing.id === 'builtin-external-dsh';
       const payload: Record<string, unknown> = {
         name: editing.name.trim(),
         ...(editing.isNew ? { kind: editing.kind } : {}),
-        command: editing.command.trim(),
-        args,
-        transport: editing.transport,
-        endpoint_url: editing.endpoint_url.trim(),
+        ...(isCliOrDsh ? { command: editing.command.trim(), args, transport: editing.transport, endpoint_url: editing.endpoint_url.trim(), model_flag: editing.model_flag.trim() } : {}),
         default_model: editing.default_model.trim(),
         model: editing.default_model.trim(),
         models,
         available_models: models,
         custom_models: models,
-        model_flag: editing.model_flag.trim(),
         description: editing.description.trim(),
         enabled: editing.enabled,
-        fingpt_supported: true,
+        fingpt_supported: editing.fingpt_supported,
       };
       const path = editing.isNew ? '/harnesses' : `/harnesses/${encodeURIComponent(editing.id)}`;
       const method = editing.isNew ? 'POST' : 'PUT';
       const { ok, status, data } = await requestJson<
-        ExternalHarnessesResponse & { item?: ExternalHarnessSpec; harness?: ExternalHarnessSpec; error?: { message?: string } }
+        ExternalHarnessesResponse & {
+          item?: ExternalHarnessSpec;
+          harness?: ExternalHarnessSpec;
+          error?: { message?: string };
+        }
       >(path, { method, body: JSON.stringify(payload) });
       if (!ok) throw new Error(data?.error?.message || `保存失败（HTTP ${status}）`);
       const savedItem = data.item || data.harness;
@@ -408,11 +426,11 @@ export function ExternalHarnessesSettings({
         await load(true);
       }
       if (data.preference) setPreference(data.preference);
-      setEditing(null);
+      closeEditor();
       emitHarnessesUpdated();
       notifyToast(`已保存「${savedItem?.name || editing.name}」`, { tone: 'success' });
     } catch (err) {
-      setError((err as Error).message || '保存配置失败');
+      setModalError((err as Error).message || '保存配置失败');
     } finally {
       setSaving(false);
     }
@@ -422,10 +440,9 @@ export function ExternalHarnessesSettings({
     setBusyId(item.id);
     setError('');
     try {
-      const { ok, status, data } = await requestJson<ExternalHarnessesResponse & { deleted?: string; error?: { message?: string } }>(
-        `/harnesses/${encodeURIComponent(item.id)}`,
-        { method: 'DELETE' },
-      );
+      const { ok, status, data } = await requestJson<
+        ExternalHarnessesResponse & { deleted?: string; error?: { message?: string } }
+      >(`/harnesses/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
       if (!ok) throw new Error(data?.error?.message || `删除失败（HTTP ${status}）`);
       if (Array.isArray(data.items)) setItems(data.items);
       else setItems((prev) => prev.filter((it) => it.id !== item.id));
@@ -439,292 +456,301 @@ export function ExternalHarnessesSettings({
     }
   }
 
-  // Non-primary / unauthorized account: hide external harness controls cleanly
+  // Non-primary / unauthorized account: hide external harness controls cleanly (or render Reports fallback)
   if (allowed === false) {
-    return null;
+    return fallback ? <>{fallback}</> : null;
   }
 
   const isExternalDsh =
     editing !== null && (editing.id === 'builtin-external-dsh' || editing.kind === 'external_dsh');
+  const showCliFields =
+    editing !== null && (editing.isNew || isExternalDsh || editing.kind === 'local_cli');
 
   return (
     <div className="rwb-sp-group" data-external-harnesses-settings="">
       <div className="rwb-sp-group-header">
-        <h2 className="rwb-sp-group-title">FinGPT 外置 Harness 底座</h2>
+        <h2 className="rwb-sp-group-title">外部 Agent 与 Harness 底座</h2>
         <div className="rwb-action-row">
-          <RefreshButton loading={refreshing} aria-label="重新扫描外置 Harness" onClick={() => void load(true)} />
-          {!editing && (
-            <Button size="sm" variant="primary" onClick={() => setEditing(emptyCustomDraft())}>
-              <ShellIcon name="plus" />
-              <span>自定义 CLI</span>
-            </Button>
-          )}
+          <RefreshButton loading={refreshing} aria-label="重新扫描外部 Agent" onClick={() => void load(true)} />
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              setModalError('');
+              setEditing(emptyCustomDraft());
+            }}
+          >
+            <ShellIcon name="plus" />
+            <span>自定义 CLI</span>
+          </Button>
         </div>
       </div>
       <span className="rwb-sp-row-desc">
-        自动发现本机 Codex、Claude Code、Antigravity、外部 DSH 与自定义 CLI，与 FinGPT 分组秒切选择器共享。
+        统一管理 FinGPT 与报告工作流共享的外部 CLI / 端点；标记「仅报告」的桌面应用不暴露于 FinGPT。
       </span>
 
       {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 
-      {editing ? (
-        <div className="rwb-sp-card rwb-stack-sm" data-harness-editor="">
+      <div className="rwb-sp-card" data-harness-list="">
+        {loading && !visibleItems.length ? (
+          <StateView variant="loading" layout="detail" title="正在扫描外部 Agent…" />
+        ) : !visibleItems.length ? (
           <div className="rwb-sp-row">
             <div className="rwb-sp-row-copy">
-              <div className="rwb-sp-row-title">
-                {editing.isNew ? '添加自定义 CLI Harness' : `配置 · ${editing.name}`}
-              </div>
+              <span className="rwb-sp-row-desc">未发现可用的外部 Agent，可点击右上角添加自定义 CLI。</span>
             </div>
-            <div className="rwb-sp-row-control">
+          </div>
+        ) : (
+          visibleItems.map((item) => {
+            const st = statusInfo(item);
+            const fingptOk = item.fingpt_supported !== false;
+            const isDefault = fingptOk && item.id === effectiveDefaultId;
+            const probe = probes[item.id] || item.last_probe || null;
+            const models = extractModelIds(item);
+            const location = item.endpoint_url || item.executable_path || item.resolved_command || item.command || '';
+            const detailParts = [
+              item.default_model || item.model ? `默认模型 ${item.default_model || item.model}` : '',
+              models.length > 0 ? `${models.length} 个模型` : '',
+              location,
+              probe?.version ? `v${probe.version.replace(/^v/i, '')}` : '',
+              probe?.message && !probe.version ? probe.message : '',
+            ].filter(Boolean);
+            const detailText = detailParts.join(' · ') || item.status_label || item.description || '';
+
+            return (
+              <div key={item.id} className="rwb-sp-row" data-harness-row={item.id}>
+                <div className="rwb-sp-row-copy">
+                  <div className="rwb-action-row">
+                    <span className="rwb-sp-row-title">{item.name}</span>
+                    <Badge size="sm" tone="neutral" data-harness-scope={fingptOk ? 'fingpt' : 'reports'}>
+                      {fingptOk ? 'FinGPT · 报告' : '仅报告'}
+                    </Badge>
+                    <Badge
+                      size="sm"
+                      tone={st.tone}
+                      data-harness-status={item.status || (item.available ? 'ready' : 'not_installed')}
+                    >
+                      {st.label}
+                    </Badge>
+                    {isDefault && (
+                      <Badge size="sm" tone="info">
+                        FinGPT 默认
+                      </Badge>
+                    )}
+                  </div>
+                  {detailText && (
+                    <span className="rwb-sp-row-desc" data-tooltip={detailText}>
+                      {detailText}
+                    </span>
+                  )}
+                </div>
+                <div className="rwb-sp-row-control rwb-action-row">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    pending={busyId === item.id}
+                    aria-label={`探测 ${item.name}`}
+                    data-tooltip="探测"
+                    onClick={() => void handleProbe(item)}
+                  >
+                    <ShellIcon name="share" />
+                  </Button>
+                  {fingptOk && !isDefault && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleSetDefault(item)}
+                    >
+                      设为 FinGPT 默认
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`配置 ${item.name}`}
+                    data-tooltip="配置"
+                    onClick={() => {
+                      setModalError('');
+                      setEditing(draftFromHarness(item));
+                    }}
+                  >
+                    <ShellIcon name="edit" />
+                  </Button>
+                  {!item.builtin && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      aria-label={`删除 ${item.name}`}
+                      data-tooltip="删除"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleDelete(item)}
+                    >
+                      <ShellIcon name="trash" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <GlassModal
+        open={Boolean(editing)}
+        size="md"
+        title={editing ? (editing.isNew ? '添加自定义 CLI' : `配置 · ${editing.name}`) : ''}
+        onClose={closeEditor}
+        footer={
+          editing ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={closeEditor}>
+                取消
+              </Button>
               <Button
                 size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setEditing(null);
-                  setError('');
-                }}
+                variant="primary"
+                pending={saving}
+                disabled={!editing.name.trim() || (editing.isNew && !editing.command.trim())}
+                onClick={() => void handleSave()}
               >
-                <ShellIcon name="arrowLeft" />
-                <span>返回列表</span>
+                保存
               </Button>
-            </div>
-          </div>
+            </>
+          ) : undefined
+        }
+      >
+        {editing ? (
+          <div className="rwb-harness-modal-form" data-harness-editor="">
+            {modalError && <StatusBanner tone="danger">{modalError}</StatusBanner>}
 
-          <div className="rwb-report-form-grid">
-            <Field label="名称" required>
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  value={editing.name}
-                  disabled={!editing.isNew}
-                  placeholder="如 OpenCode CLI"
-                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                />
-              )}
-            </Field>
-            <Field label="默认模型">
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  value={editing.default_model}
-                  placeholder="留空跟随 CLI 默认"
-                  onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
-                />
-              )}
-            </Field>
-          </div>
-
-          <Field label="可选模型列表（逗号或换行分隔）">
-            {(attrs) => (
-              <textarea
-                {...attrs}
-                rows={2}
-                value={editing.modelsText}
-                placeholder="留空使用自动发现模型或跟随 CLI 默认"
-                onChange={(e) => setEditing({ ...editing, modelsText: e.target.value })}
-              />
-            )}
-          </Field>
-
-          {isExternalDsh && (
             <div className="rwb-report-form-grid">
-              <Field label="连接方式">
-                {(attrs) => (
-                  <TightSelect
-                    id={attrs.id}
-                    name="transport"
-                    label="连接方式"
-                    value={editing.transport}
-                    options={TRANSPORT_OPTIONS}
-                    onChange={(val) =>
-                      setEditing({ ...editing, transport: val as 'cli' | 'http' | 'ws' })
-                    }
-                  />
-                )}
-              </Field>
-              <Field label="外部 DSH 端点 URL">
+              <Field label="名称" required>
                 {(attrs) => (
                   <input
                     {...attrs}
-                    value={editing.endpoint_url}
-                    placeholder="http://127.0.0.1:4096"
-                    onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
+                    className="rwb-harness-input"
+                    value={editing.name}
+                    disabled={!editing.isNew}
+                    placeholder="如 OpenCode CLI"
+                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field label="默认模型">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    className="rwb-harness-input"
+                    value={editing.default_model}
+                    placeholder="留空跟随 CLI 默认"
+                    onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
                   />
                 )}
               </Field>
             </div>
-          )}
 
-          {(editing.isNew || isExternalDsh || editing.kind === 'local_cli') && (
-            <div className="rwb-report-form-grid">
-              <Field label="CLI 命令" required={editing.isNew}>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    value={editing.command}
-                    placeholder="如 codex / claude / agy / /opt/homebrew/bin/dsh"
-                    onChange={(e) => setEditing({ ...editing, command: e.target.value })}
-                  />
-                )}
-              </Field>
-              <Field label="模型参数旗标">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    value={editing.model_flag}
-                    placeholder="--model 或 -m"
-                    onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
-                  />
-                )}
-              </Field>
-            </div>
-          )}
-
-          {(editing.isNew || isExternalDsh) && (
-            <Field label="命令参数模板（每行一项）">
+            <Field label="可选模型列表（逗号或换行分隔）">
               {(attrs) => (
                 <textarea
                   {...attrs}
+                  className="rwb-harness-textarea"
                   rows={2}
-                  value={editing.argsText}
-                  placeholder={'-p\n{prompt}'}
-                  onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
+                  value={editing.modelsText}
+                  placeholder="留空使用自动发现模型或跟随 CLI 默认"
+                  onChange={(e) => setEditing({ ...editing, modelsText: e.target.value })}
                 />
               )}
             </Field>
-          )}
 
-          <div className="rwb-sp-row">
-            <div className="rwb-sp-row-copy">
-              <div className="rwb-sp-row-title">启用该 Harness</div>
-            </div>
-            <div className="rwb-sp-row-control">
-              <ToggleSwitch
-                label=""
-                aria-label="启用该 Harness"
-                checked={editing.enabled}
-                onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
-              />
-            </div>
-          </div>
+            {isExternalDsh && (
+              <div className="rwb-report-form-grid">
+                <Field label="连接方式">
+                  {(attrs) => (
+                    <TightSelect
+                      id={attrs.id}
+                      name="transport"
+                      label="连接方式"
+                      value={editing.transport}
+                      options={TRANSPORT_OPTIONS}
+                      onChange={(val) =>
+                        setEditing({ ...editing, transport: val as 'cli' | 'http' | 'ws' })
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="外部 DSH 端点 URL">
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.endpoint_url}
+                      placeholder="http://127.0.0.1:4096"
+                      onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
 
-          <div className="rwb-action-row">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setEditing(null);
-                setError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              pending={saving}
-              disabled={!editing.name.trim() || (editing.isNew && !editing.command.trim())}
-              onClick={() => void handleSave()}
-            >
-              保存
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="rwb-sp-card" data-harness-list="">
-          {loading && !visibleItems.length ? (
-            <StateView variant="loading" layout="detail" title="正在扫描外置 Harness…" />
-          ) : !visibleItems.length ? (
+            {showCliFields && (
+              <div className="rwb-report-form-grid">
+                <Field label="CLI 命令" required={editing.isNew}>
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.command}
+                      placeholder="如 codex、claude、agy 或 /opt/homebrew/bin/dsh"
+                      onChange={(e) => setEditing({ ...editing, command: e.target.value })}
+                    />
+                  )}
+                </Field>
+                <Field label="模型参数旗标">
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.model_flag}
+                      placeholder="--model 或 -m"
+                      onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+
+            {(editing.isNew || isExternalDsh) && (
+              <Field label="命令参数模板（每行一项）">
+                {(attrs) => (
+                  <textarea
+                    {...attrs}
+                    className="rwb-harness-textarea rwb-harness-textarea--mono"
+                    rows={2}
+                    value={editing.argsText}
+                    placeholder={'-p\n{prompt}'}
+                    onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
+                  />
+                )}
+              </Field>
+            )}
+
             <div className="rwb-sp-row">
               <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-desc">未发现可用的外置 Harness，可点击右上角添加自定义 CLI。</span>
+                <div className="rwb-sp-row-title">启用该 Agent</div>
+              </div>
+              <div className="rwb-sp-row-control">
+                <ToggleSwitch
+                  label=""
+                  aria-label="启用该 Agent"
+                  checked={editing.enabled}
+                  onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
+                />
               </div>
             </div>
-          ) : (
-            visibleItems.map((item) => {
-              const st = statusInfo(item);
-              const isDefault = item.id === effectiveDefaultId;
-              const probe = probes[item.id] || item.last_probe || null;
-              const models = extractModelIds(item);
-              const location = item.endpoint_url || item.executable_path || item.resolved_command || item.command || '';
-              const detailParts = [
-                item.default_model || item.model ? `默认模型 ${item.default_model || item.model}` : '',
-                models.length > 1 ? `${models.length} 个可选模型` : '',
-                location,
-                probe?.version ? `v${probe.version.replace(/^v/i, '')}` : '',
-                probe?.message && !probe.version ? probe.message : '',
-              ].filter(Boolean);
-              const detailText = detailParts.join(' · ') || item.status_label || item.description || '';
-
-              return (
-                <div key={item.id} className="rwb-sp-row" data-harness-row={item.id}>
-                  <div className="rwb-sp-row-copy">
-                    <div className="rwb-action-row">
-                      <span className="rwb-sp-row-title">{item.name}</span>
-                      <Badge size="sm" tone={st.tone} data-harness-status={item.status || (item.available ? 'ready' : 'not_installed')}>
-                        {st.label}
-                      </Badge>
-                      {isDefault && (
-                        <Badge size="sm" tone="info">
-                          默认
-                        </Badge>
-                      )}
-                    </div>
-                    {detailText && (
-                      <span className="rwb-sp-row-desc" data-tooltip={detailText}>
-                        {detailText}
-                      </span>
-                    )}
-                  </div>
-                  <div className="rwb-sp-row-control rwb-action-row">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      pending={busyId === item.id}
-                      aria-label={`探测 ${item.name}`}
-                      data-tooltip="探测"
-                      onClick={() => void handleProbe(item)}
-                    >
-                      <ShellIcon name="share" />
-                    </Button>
-                    {!isDefault && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId === item.id}
-                        onClick={() => void handleSetDefault(item)}
-                      >
-                        设为默认
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`配置 ${item.name}`}
-                      data-tooltip="配置"
-                      onClick={() => setEditing(draftFromHarness(item))}
-                    >
-                      <ShellIcon name="edit" />
-                    </Button>
-                    {!item.builtin && (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        aria-label={`删除 ${item.name}`}
-                        data-tooltip="删除"
-                        disabled={busyId === item.id}
-                        onClick={() => void handleDelete(item)}
-                      >
-                        <ShellIcon name="trash" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
+          </div>
+        ) : null}
+      </GlassModal>
     </div>
   );
 }
