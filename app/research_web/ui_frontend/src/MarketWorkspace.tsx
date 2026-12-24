@@ -62,7 +62,7 @@ export function MacroPulse({
 }
 
 export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
-  const props: Partial<MarketHubProps> = rawProps.hub ? { ...rawProps, ...rawProps.hub } : rawProps;
+  const props: Partial<MarketHubProps> & AnyRow = rawProps.hub ? { ...rawProps, ...rawProps.hub } : rawProps;
   const allQuotes = props.allQuotes ?? [];
   const limitUpRows = props.limitUpRows ?? [];
   const previewSymbol = props.previewSymbol ?? '';
@@ -152,13 +152,23 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
             allQuotes={allQuotes} limitUpRows={limitUpRows} holdingsBySymbol={props.holdingsBySymbol}
             watchedSet={props.watchedSet} previewSymbol={previewSymbol} loading={Boolean(props.loading)}
             livePollingActive={Boolean(props.livePollingActive)} lastUpdatedAt={props.lastUpdatedAt ?? ''}
-            previousSessionDate={prevSessionDate} onToggleWatchlist={onToggleWatchlist}
+            previousSessionDate={prevSessionDate}
+            overseasQuotesByMarket={props.overseasQuotesByMarket}
+            overseasLoadingByMarket={props.overseasLoadingByMarket}
+            onLoadOverseasFeatured={props.onLoadOverseasFeatured}
+            onOpenDetail={props.onOpenDetail}
+            onToggleWatchlist={onToggleWatchlist}
             onOpenPreview={onOpenPreview} onRefresh={onRefresh}
             onOpenRecap={handleOpenRecap} onOpenBriefPush={props.onOpenBriefPush}
           />
         ) : resolvedView === 'sectors' ? (
           <MarketSectorsView
             limitUpRows={limitUpRows} limitUpDate={props.limitUpDate ?? ''}
+            brokenLimitRows={props.brokenLimitRows ?? []} limitDownRows={props.limitDownRows ?? []}
+            prevLimitUpRows={props.prevLimitUpRows ?? []} dailyBillboardRows={props.dailyBillboardRows ?? []}
+            sentimentDate={props.sentimentDate ?? ''} sentimentLoading={Boolean(props.sentimentLoading)}
+            swIndustries={props.swIndustries ?? null} swIndustriesLoading={Boolean(props.swIndustriesLoading)}
+            logicThemes={props.logicThemes ?? []} accountNamespace={accountNamespace}
             sectorKind={props.sectorKind ?? 'industry'} sectorPeriod={props.sectorPeriod ?? 'today'}
             sectorFlowsByKey={props.sectorFlowsByKey ?? {}} industryFlows={props.industryFlows ?? []}
             selectedBoardId={props.selectedBoardId ?? ''} selectedBoardName={props.selectedBoardName ?? ''}
@@ -167,6 +177,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
             previewSymbol={previewSymbol} loading={Boolean(props.loading)}
             onSelectSectorKind={props.onSelectSectorKind ?? NOOP} onSelectSectorPeriod={props.onSelectSectorPeriod ?? NOOP}
             onSelectBoard={props.onSelectBoard ?? NOOP} onCloseBoard={props.onCloseBoard ?? NOOP}
+            onAskBoardFinGPT={props.onAskBoardFinGPT} onSendToLogicIntake={props.onSendToLogicIntake}
             onToggleWatchlist={onToggleWatchlist} onOpenPreview={onOpenPreview} onRefresh={onRefresh}
           />
         ) : (
@@ -176,6 +187,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
             limitUpRows={limitUpRows} limitUpDate={props.limitUpDate ?? ''}
             quotesTradeDate={props.quotesTradeDate ?? ''} quotesPreviousSession={Boolean(props.quotesPreviousSession)}
             prevDayTotalAmount={props.prevDayTotalAmount} prevDayTurnoverDate={props.prevDayTurnoverDate}
+            southboundAnchor={props.southboundAnchor ?? null} marginAnchor={props.marginAnchor ?? null}
             industryFlows={props.industryFlows ?? []} flowsTradeDate={props.flowsTradeDate ?? ''}
             flowsPreviousSession={Boolean(props.flowsPreviousSession)} flowsFallbackPeriod={props.flowsFallbackPeriod ?? ''}
             scaleSeriesByCode={props.scaleSeriesByCode ?? {}} holdingsBySymbol={props.holdingsBySymbol}

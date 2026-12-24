@@ -666,6 +666,43 @@ const BREADTH_SCOPE_OPTIONS: ReadonlyArray<readonly [string, string]> = SCOPE_OP
   opt.label,
 ]);
 
+export interface MarketSouthboundAnchor {
+  net_buy: number | null;
+  date?: string | null;
+  unit?: string | null;
+}
+
+export interface MarketMarginAnchor {
+  balance: number | null;
+  change?: number | null;
+  date?: string | null;
+  unit?: string | null;
+}
+
+function formatCapitalAnchorMoney(
+  rawVal: unknown,
+  unit: string | null | undefined,
+  { signed = false } = {},
+): string | null {
+  const n = toNum(rawVal);
+  if (n === null) return null;
+  const u = String(unit || '').trim();
+  if (u.includes('万亿')) {
+    const sign = signed && n > 0 ? '+' : n < 0 ? '-' : '';
+    return `${sign}${Math.abs(n).toFixed(2)}万亿`;
+  }
+  if (u.includes('亿')) {
+    return fmtMoney(n * 1e8, { signed });
+  }
+  if (u.includes('万')) {
+    return fmtMoney(n * 1e4, { signed });
+  }
+  if (Math.abs(n) >= 1e5) {
+    return fmtMoney(n, { signed });
+  }
+  return fmtMoney(n * 1e8, { signed });
+}
+
 const BreadthCard = memo(function BreadthCard({
   allQuotes,
   limitUpRows,
@@ -673,6 +710,8 @@ const BreadthCard = memo(function BreadthCard({
   quotesPreviousSession,
   prevDayTotalAmount,
   prevDayTurnoverDate,
+  southboundAnchor,
+  marginAnchor,
   titleSlot,
 }: {
   allQuotes: AnyRow[];
@@ -681,6 +720,8 @@ const BreadthCard = memo(function BreadthCard({
   quotesPreviousSession?: boolean;
   prevDayTotalAmount?: number | null;
   prevDayTurnoverDate?: string;
+  southboundAnchor?: MarketSouthboundAnchor | null;
+  marginAnchor?: MarketMarginAnchor | null;
   titleSlot?: React.ReactNode;
 }) {
   const [scope, setScope] = useState('all');
@@ -812,6 +853,38 @@ const BreadthCard = memo(function BreadthCard({
           );
         })}
       </div>
+      {(() => {
+        const sbNum = toNum(southboundAnchor?.net_buy);
+        const mgBal = toNum(marginAnchor?.balance);
+        const mgChg = toNum(marginAnchor?.change);
+        if (sbNum === null && mgBal === null) return null;
+        const sbText = sbNum !== null ? formatCapitalAnchorMoney(sbNum, southboundAnchor?.unit, { signed: true }) : null;
+        const mgBalText = mgBal !== null ? formatCapitalAnchorMoney(mgBal, marginAnchor?.unit) : null;
+        const mgChgText = mgChg !== null ? formatCapitalAnchorMoney(mgChg, marginAnchor?.unit, { signed: true }) : null;
+        const sbTip = southboundAnchor?.date
+          ? `南向（港股通）当日净买入 · 截至 ${southboundAnchor.date}`
+          : '南向（港股通）当日净买入';
+        const mgTip = marginAnchor?.date
+          ? `全市场两融（融资）余额及单日变动 · 截至 ${marginAnchor.date}`
+          : '全市场两融（融资）余额及单日变动';
+        return (
+          <div className="rwb-mkt-capital-footer" data-mkt-capital-anchors="">
+            {sbText ? (
+              <span className="rwb-mkt-capital-item" data-mkt-anchor="southbound" data-tooltip={sbTip}>
+                <span className="rwb-mkt-k">南向净流</span>
+                <strong className={`tone-${toneOf(sbNum)}`}>{sbText}</strong>
+              </span>
+            ) : null}
+            {mgBalText ? (
+              <span className="rwb-mkt-capital-item" data-mkt-anchor="margin" data-tooltip={mgTip}>
+                <span className="rwb-mkt-k">融资余额</span>
+                <strong>{mgBalText}</strong>
+                {mgChgText ? <em className={`tone-${toneOf(mgChg)}`}>({mgChgText})</em> : null}
+              </span>
+            ) : null}
+          </div>
+        );
+      })()}
     </section>
   );
 });
@@ -1597,6 +1670,8 @@ export interface MarketDashboardViewProps {
   quotesPreviousSession: boolean;
   prevDayTotalAmount?: number | null;
   prevDayTurnoverDate?: string;
+  southboundAnchor?: MarketSouthboundAnchor | null;
+  marginAnchor?: MarketMarginAnchor | null;
   industryFlows: AnyRow[];
   flowsTradeDate: string;
   flowsPreviousSession: boolean;
@@ -1624,6 +1699,8 @@ export const MarketDashboardView = memo(function MarketDashboardView({
   quotesPreviousSession,
   prevDayTotalAmount,
   prevDayTurnoverDate,
+  southboundAnchor,
+  marginAnchor,
   industryFlows,
   flowsTradeDate,
   flowsPreviousSession,
@@ -1680,6 +1757,8 @@ export const MarketDashboardView = memo(function MarketDashboardView({
               quotesPreviousSession={quotesPreviousSession}
               prevDayTotalAmount={prevDayTotalAmount}
               prevDayTurnoverDate={prevDayTurnoverDate}
+              southboundAnchor={southboundAnchor}
+              marginAnchor={marginAnchor}
               titleSlot={leftTitleTabs}
             />
           ) : (
