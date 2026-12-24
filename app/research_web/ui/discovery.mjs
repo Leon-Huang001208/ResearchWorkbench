@@ -163,6 +163,13 @@ export function createDiscoveryController({ api, onChange = () => {}, onNavigate
     if (state.active && api.watchlists) { try { const result = await api.watchlists(); if (state.active) state.watchlists = list(result.items); } catch (error) { logger('discovery_watchlists_failed', {code:error.code || 'request_failed'}); } }
     if (state.active) await Promise.all([loadTracks(), loadHistory()]);
   }
+  async function activateWatchlists() {
+    state.active = true;
+    if (state.active && api.watchlists && !state.watchlists.length) {
+      try { const result = await api.watchlists(); if (state.active) { state.watchlists = list(result.items); changed(); } }
+      catch (error) { logger('discovery_watchlists_failed', { code: error.code || 'request_failed' }); }
+    }
+  }
   async function loadSelection(drawer = state.drawer) {
     const draft = (drawer?.kind === 'tracking' ? state.trackDrafts : state.researchDrafts)[drawer?.key];
     if (!draft || !['research', 'tracking'].includes(drawer?.kind) || draft.busy || draft.prepared || draft.saved || draft.unknown) return;
@@ -373,7 +380,7 @@ export function createDiscoveryController({ api, onChange = () => {}, onNavigate
     else if (name === 'source') { cancelSelection(); state.drawer = { kind: 'source', material: list(theme()?.materials).find(item => item.id === action.dataset.id) }; changed(); }
     return true;
   }
-  return { state, activate, deactivate, load, handle, associate, openResearch, openTracking, prepare, execute, readHandoff, saveTrack, changeTrack, editDraft, theme };
+  return { state, activate, activateWatchlists, deactivate, load, handle, associate, openResearch, openTracking, prepare, execute, readHandoff, saveTrack, changeTrack, editDraft, theme };
 }
 
 function materialRows(materials, selected = null, disabled = false, versionAction = true) {

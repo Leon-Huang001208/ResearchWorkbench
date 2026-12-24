@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复正式版在反向代理子路径前缀下访问专题页返回 404 的问题：前端专题 iframe 统一拼接校验后的 __RWB_BASE_PATH__，多用户网关对带 X-Forwarded-Prefix 的 /frameworks-embed/ 文本响应补齐前缀；保留主线既有功能说明。",
-  "reason": "仅修复子路径前缀拼接与网关静态响应前缀透传，安装、启动、导航结构、依赖与外部契约均不变。"
+  "summary": "修复正式版反代子路径前缀下专题页 404（前端补齐 __RWB_BASE_PATH__ 与网关重写 /frameworks-embed/ 前缀）并隐藏未接线管理中心入口；同时保留主线情报模块 Phase 1+2、市场模块 Phase 1+2、管理员诊断 403/503 与 Knowledge 复核说明。",
+  "reason": "仅修复子路径前缀拼接、网关静态响应前缀透传与隐藏未接线设置入口，安装、启动、依赖与外部契约均不变。"
 }

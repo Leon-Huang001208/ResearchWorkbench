@@ -3021,7 +3021,7 @@ async function showRoute() {
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (page === 'intel') {
     const t = route.intelTab;
-    if (t === 'discovery') await discoveryController.activate();
+    if (t === 'discovery') await discoveryController.activateWatchlists();
     else if (t === 'hot') await hotController.activate(route);
     else if (t === 'signals') await dossierController.activate(route);
     else if (!['timeline', 'search', 'chain'].includes(t)) await intelController.activate(t);
