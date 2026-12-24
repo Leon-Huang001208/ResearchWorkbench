@@ -123,6 +123,7 @@
 
 .rwb-dialog[data-size='sm'] { width: min(24rem, calc(100% - var(--space-6))); }
 .rwb-dialog[data-size='lg'] { width: min(44rem, calc(100% - var(--space-6))); }
+.rwb-dialog[data-size='xl'] { width: min(64rem, calc(100% - var(--space-6))); }
 
 .rwb-dialog::backdrop {
   background: color-mix(in srgb, var(--canvas) 22%, transparent);

@@ -1,0 +1,196 @@
+export type ResearchPanelTabId = 'sources' | 'activity' | 'files' | 'notes';
+
+export interface ResearchSource {
+  id: string;
+  title: string;
+  url?: string;
+  provider?: string;
+  asof?: string;
+  accessedAt?: string;
+  sourceKind?: 'datahub' | 'web' | 'document';
+  turnId?: string;
+  excerpt?: string;
+  channel?: string;
+  datasetId?: string;
+  row_offset?: number;
+  cached?: boolean;
+  count?: number;
+}
+
+export interface ResearchStep {
+  title: string;
+  detail?: string;
+  args?: string;
+  status: string;
+  kind?: string;
+  name?: string;
+  sourceIds?: string[];
+  callId?: string;
+  at?: number;
+  ms?: number;
+  subId?: string;
+  seq?: number;
+  reason?: string;
+  hint?: string;
+  group?: string;
+  pct?: number;
+  turnId?: string;
+}
+
+export interface ResearchTurnTokenUsage {
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  totalTokens?: number | null;
+}
+
+export interface ResearchTurnMeta {
+  turnId?: string;
+  harnessId?: string;
+  harnessName?: string;
+  model?: string;
+  reasoningEffort?: string;
+  transportUsed?: string;
+  mode?: string;
+  status?: string;
+  resumedNative?: boolean;
+  handoffApplied?: boolean;
+  durationMs?: number | null;
+  tokenUsage?: ResearchTurnTokenUsage | null;
+}
+
+export interface WorkspaceFileItem {
+  path: string;
+  name: string;
+  category: string;
+  sizeBytes?: number | null;
+  mimeType?: string;
+  modifiedAt?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  includedInTurn?: boolean;
+  sourceType?: string;
+  sourceId?: string;
+  version?: string;
+  sha256?: string;
+  title?: string;
+}
+
+export interface UserNotesState {
+  content: string;
+  injectToContext: boolean;
+  updatedAt: number;
+}
+
+export interface AiNoteItem {
+  id: string;
+  turnId?: string;
+  title: string;
+  content: string;
+  createdAt?: number;
+  harnessName?: string;
+}
+
+export interface SessionOrganization {
+  pinned: boolean;
+  archived: boolean;
+  folderId: string | null;
+}
+
+export interface QualitySummary {
+  sourceCount: number;
+  datahubCount: number;
+  webCount: number;
+  documentCount: number;
+  gaps: string[];
+}
+
+export interface LibraryKnowledgeItem {
+  sourceType: 'knowledge';
+  sourceId: string;
+  title: string;
+  version?: string;
+  updatedAt?: string;
+  kbName?: string;
+  excerpt?: string;
+  format?: string;
+  available: boolean;
+}
+
+export interface LibraryReportItem {
+  sourceType: 'report';
+  sourceId: string;
+  title: string;
+  version?: string;
+  periodLabel?: string;
+  workflowId?: string;
+  format?: string;
+  updatedAt?: string;
+  excerpt?: string;
+  available: boolean;
+}
+
+export interface FilePreviewResponse {
+  path: string;
+  name: string;
+  kind: 'image' | 'table' | 'text' | 'pdf' | 'binary' | string;
+  mimeType: string;
+  sizeBytes?: number | null;
+  previewUrl: string;
+  downloadUrl: string;
+  text?: string;
+  truncated?: boolean;
+  columns?: string[];
+  rows?: unknown[][];
+  totalRows?: number;
+  sheetNames?: string[];
+  activeSheet?: string;
+}
+
+export interface SessionFolderItem {
+  id: string;
+  name: string;
+  createdAt?: number;
+  updatedAt?: number;
+  sessionCount?: number;
+}
+
+export interface ResearchStudyItem {
+  id: string;
+  title: string;
+  href: string;
+  running: boolean;
+  mode: string;
+  time: number;
+  model?: string;
+  harnessId?: string;
+  harnessName?: string;
+  sessionFamily?: 'external_harness' | 'builtin' | string;
+  status: string;
+  progress?: number;
+  pinned?: boolean;
+  archived?: boolean;
+  folderId?: string | null;
+  snippet?: string;
+  matchFields?: string[];
+}
+
+export interface FinGPTM2Api {
+  uploadFiles: (files: File[]) => Promise<{ uploaded: WorkspaceFileItem[]; inputFiles: WorkspaceFileItem[] }>;
+  toggleInputInclusion: (relPath: string, includedInTurn: boolean) => Promise<{ item: WorkspaceFileItem | null; inputFiles: WorkspaceFileItem[] }>;
+  deleteInputFile: (relPath: string) => Promise<{ removed: string; inputFiles: WorkspaceFileItem[] }>;
+  searchKnowledge: (query?: string, limit?: number) => Promise<LibraryKnowledgeItem[]>;
+  searchReports: (query?: string, limit?: number) => Promise<LibraryReportItem[]>;
+  addReference: (payload: { sourceType: 'knowledge' | 'report'; sourceId: string; version?: string; title?: string }) => Promise<{ item: WorkspaceFileItem | null; inputFiles: WorkspaceFileItem[] }>;
+  previewFile: (relPath: string, opts?: { sheet?: string; maxRows?: number }) => Promise<FilePreviewResponse>;
+  getNotes: () => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
+  saveNotes: (payload: { content?: string; injectToContext?: boolean }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
+  excerptToNotes: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
+  notesExportUrl: (format?: 'md' | 'docx') => string;
+  listFolders: () => Promise<SessionFolderItem[]>;
+  createFolder: (name: string) => Promise<{ item: SessionFolderItem | null; items: SessionFolderItem[] }>;
+  renameFolder: (folderId: string, name: string) => Promise<{ item: SessionFolderItem | null; items: SessionFolderItem[] }>;
+  deleteFolder: (folderId: string) => Promise<{ deleted: string; unboundSessionIds: string[]; items: SessionFolderItem[] }>;
+  updateOrganization: (sessionId: string, payload: { title?: string; pinned?: boolean; archived?: boolean; folderId?: string | null }) => Promise<{ sessionId: string; title: string; organization: SessionOrganization }>;
+  searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
+}

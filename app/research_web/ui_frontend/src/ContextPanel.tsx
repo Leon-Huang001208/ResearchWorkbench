@@ -112,7 +112,8 @@ export function ContextPanel({
       document.removeEventListener('focusin', dismiss, true);
     };
   }, [choosing]);
-  const references = !launcher && referenceHost && (selectedTab === 'references' || selectedTab === 'workNotes');
+  const m2FinGPT = Boolean(referenceHost && (study?.harnessesAllowed || terminal?.sessionFamily === 'external_harness'));
+  const references = m2FinGPT || (!launcher && referenceHost && (selectedTab === 'references' || selectedTab === 'workNotes'));
   const tabs: typeof CONTEXT_TABS = referenceHost ? [
     ['references', '来源'],
     ...CONTEXT_TABS.filter(([id]) => !terminalTabs || terminalTabs.includes(id))
@@ -168,7 +169,11 @@ export function ContextPanel({
       aria-label="研究活动、资料与文件"
     >
       <header className="context-header">
-        {referenceHost ? <div className="fg-space-nav">
+        {m2FinGPT ? (
+          <div className="fg-space-nav fg-space-nav-m2">
+            <h2 className="fg-space-heading">研究空间</h2>
+          </div>
+        ) : referenceHost ? <div className="fg-space-nav">
           <div className="fg-open-panels" ref={strip} role="group" aria-label="已打开的面板">
             {!launcher && opened.map(id => {
               const tab = tabs.find(([key]) => key === id);
@@ -240,7 +245,7 @@ export function ContextPanel({
           </button>
         ))}
       </div>}
-      {launcher ? <section className="fg-panel-launcher" aria-label="打开面板">
+      {!m2FinGPT && launcher ? <section className="fg-panel-launcher" aria-label="打开面板">
         <div><h3>打开面板</h3>{toolButtons()}</div>
       </section> : references ? <div key="references" className="fg-reference-host" ref={referenceHost} />
         : <div key={selectedTab} className="context-tab-panel" data-fg-view={referenceHost ? selectedTab : undefined} ref={panelRef} />}

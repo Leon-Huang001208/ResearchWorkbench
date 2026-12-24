@@ -1,0 +1,857 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  createFingptM2Client,
+  encodeRelPath,
+  projectHarnessSession,
+} from '../../app/research_web/ui/fingpt-harness-client.mjs';
+import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
+import { fingptWorkspaceModel, primaryRailModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
+
+function createDomEnv() {
+  const listenersSymbol = Symbol('listeners');
+
+  function matchSimpleSelector(el, selector) {
+    if (!el || el.nodeType !== 1) return false;
+    const sel = selector.trim();
+    if (!sel || sel === '*') return true;
+    const parts = sel.match(/(\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|:[a-zA-Z0-9_-]+(?:\([^)]*\))?|[a-zA-Z0-9_-]+)/g);
+    if (!parts) return false;
+    for (const part of parts) {
+      if (part.startsWith('#')) {
+        if (el.getAttribute('id') !== part.slice(1)) return false;
+      } else if (part.startsWith('.')) {
+        if (!(el.getAttribute('class') || '').split(/\s+/).includes(part.slice(1))) return false;
+      } else if (part.startsWith('[')) {
+        const inner = part.slice(1, -1);
+        const containsIdx = inner.indexOf('*=');
+        const eq = inner.indexOf('=');
+        if (containsIdx !== -1) {
+          const attrName = inner.slice(0, containsIdx).trim();
+          const expected = inner.slice(containsIdx + 2).trim().replace(/^['"]|['"]$/g, '');
+          if (!String(el.getAttribute(attrName) || '').includes(expected)) return false;
+        } else if (eq === -1) {
+          if (!el.hasAttribute(inner)) return false;
+        } else {
+          const attrName = inner.slice(0, eq).trim();
+          const expected = inner.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+          if (el.getAttribute(attrName) !== expected) return false;
+        }
+      } else if (el.tagName.toLowerCase() !== part.toLowerCase()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function splitSelectorTokens(sel) {
+    const tokens = [];
+    let current = '';
+    let bracketDepth = 0;
+    for (let i = 0; i < sel.length; i += 1) {
+      const ch = sel[i];
+      if (ch === '[') bracketDepth += 1;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      if (bracketDepth === 0 && ch === '>') {
+        if (current.trim()) tokens.push(current.trim());
+        tokens.push('>');
+        current = '';
+      } else if (bracketDepth === 0 && /\s/.test(ch)) {
+        if (current.trim()) tokens.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) tokens.push(current.trim());
+    return tokens;
+  }
+
+  function matchSelector(el, selectorGroup) {
+    return selectorGroup.split(',').map((s) => s.trim()).some((sel) => {
+      const tokens = splitSelectorTokens(sel);
+      if (tokens.length === 1) return matchSimpleSelector(el, tokens[0]);
+      if (!matchSimpleSelector(el, tokens.at(-1))) return false;
+      let cur = el;
+      for (let i = tokens.length - 2; i >= 0; i -= 1) {
+        if (tokens[i] === '>') {
+          i -= 1;
+          if (!cur.parentNode || !matchSimpleSelector(cur.parentNode, tokens[i])) return false;
+          cur = cur.parentNode;
+          continue;
+        }
+        let p = cur.parentNode;
+        while (p && !matchSimpleSelector(p, tokens[i])) p = p.parentNode;
+        if (!p) return false;
+        cur = p;
+      }
+      return true;
+    });
+  }
+
+  class DomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+    }
+    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this._stopped = true; }
+  }
+
+  class Node {
+    constructor(nodeType, doc) {
+      this.nodeType = nodeType;
+      this.ownerDocument = doc;
+      this.parentNode = null;
+      this.childNodes = [];
+      this[listenersSymbol] = new Map();
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    get lastChild() { return this.childNodes.at(-1) || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.childNodes.indexOf(this);
+      return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(ref);
+      child.parentNode = this;
+      this.childNodes.splice(idx < 0 ? this.childNodes.length : idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+      return false;
+    }
+    addEventListener(type, fn) {
+      if (!this[listenersSymbol].has(type)) this[listenersSymbol].set(type, new Set());
+      this[listenersSymbol].get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this[listenersSymbol].get(type)?.delete(fn); }
+    dispatchEvent(event) {
+      event.target = event.target || this;
+      let cur = this;
+      while (cur) {
+        event.currentTarget = cur;
+        for (const fn of [...(cur[listenersSymbol].get(event.type) || [])]) fn.call(cur, event);
+        if (!event.bubbles || event._stopped) break;
+        cur = cur.parentNode;
+      }
+      return !event.defaultPrevented;
+    }
+  }
+
+  class TextNode extends Node {
+    constructor(text, doc) { super(3, doc); this.nodeValue = String(text); }
+    get textContent() { return this.nodeValue; }
+    set textContent(v) { this.nodeValue = String(v); }
+  }
+
+  class CommentNode extends Node {
+    constructor(text, doc) { super(8, doc); this.nodeValue = String(text); }
+  }
+
+  class Element extends Node {
+    constructor(tagName, doc, ns = 'http://www.w3.org/1999/xhtml') {
+      super(1, doc);
+      this.tagName = ns === 'http://www.w3.org/1999/xhtml' ? tagName.toUpperCase() : tagName;
+      this.nodeName = this.tagName;
+      this.namespaceURI = ns;
+      this._attrs = new Map();
+      this.style = {
+        setProperty: (k, v) => { this.style[k] = v; },
+        removeProperty: (k) => { delete this.style[k]; },
+      };
+      this.dataset = {};
+      this._value = '';
+      this._checked = false;
+      this.disabled = false;
+      this.oninput = null;
+    }
+    get checked() { return this._checked; }
+    set checked(v) { this._checked = Boolean(v); }
+    get id() { return this.getAttribute('id') || ''; }
+    set id(v) { this.setAttribute('id', v); }
+    get type() { return this.getAttribute('type') || ''; }
+    set type(v) { this.setAttribute('type', v); }
+    get className() { return this.getAttribute('class') || ''; }
+    set className(v) { this.setAttribute('class', v); }
+    get value() { return this._value; }
+    set value(v) { this._value = v == null ? '' : String(v); }
+    get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+    get options() { return this.querySelectorAll('option'); }
+    setAttribute(name, val) {
+      const k = String(name);
+      const s = String(val);
+      this._attrs.set(k, s);
+      if (k === 'disabled') this.disabled = true;
+      if (k === 'value') this._value = s;
+      if (k.startsWith('data-')) {
+        const prop = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[prop] = s;
+      }
+    }
+    getAttribute(name) { return this._attrs.has(name) ? this._attrs.get(name) : null; }
+    hasAttribute(name) { return this._attrs.has(name); }
+    removeAttribute(name) {
+      this._attrs.delete(name);
+      if (name === 'disabled') this.disabled = false;
+    }
+    get textContent() {
+      return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.nodeType === 1 ? c.textContent : '')).join('');
+    }
+    set textContent(v) {
+      this.childNodes = [];
+      if (v !== '' && v != null) this.appendChild(new TextNode(v, this.ownerDocument));
+    }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = v; }
+    getBoundingClientRect() { return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; }
+    focus() { this.ownerDocument.activeElement = this; }
+    blur() {}
+    scrollIntoView() {}
+    showModal() { this.open = true; this.setAttribute('open', ''); }
+    close() { this.open = false; this.removeAttribute('open'); }
+    click() {
+      if (this.tagName === 'INPUT' && (this.type === 'checkbox' || this.getAttribute('type') === 'checkbox')) {
+        this._checked = !this._checked;
+        this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+        this.dispatchEvent(new DomEvent('change', { bubbles: true }));
+        return;
+      }
+      this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) { if (matchSelector(cur, sel)) return cur; cur = cur.parentNode; }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1) { if (matchSelector(c, sel)) out.push(c); walk(c); }
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+
+  class Document extends Node {
+    constructor() {
+      super(9, null);
+      this.ownerDocument = this;
+      this.documentElement = new Element('html', this);
+      this.head = new Element('head', this);
+      this.body = new Element('body', this);
+      this.documentElement.appendChild(this.head);
+      this.documentElement.appendChild(this.body);
+      this.activeElement = this.body;
+      this.defaultView = null;
+      this.oninput = null;
+    }
+    createElement(tag) { return new Element(tag, this); }
+    createElementNS(ns, tag) { return new Element(tag, this, ns); }
+    createTextNode(t) { return new TextNode(t, this); }
+    createComment(t) { return new CommentNode(t, this); }
+    getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+    querySelector(sel) { return this.documentElement.querySelector(sel); }
+    querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
+  }
+
+  const doc = new Document();
+  class HTMLIFrameElement extends Element {}
+  class HTMLInputElement extends Element {}
+  class HTMLTextAreaElement extends Element {}
+  class HTMLSelectElement extends Element {}
+  class HTMLDialogElement extends Element {}
+  class SVGElement extends Element {}
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  const timers = new Set();
+  const trackTimeout = (fn, ms) => {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      fn();
+    }, ms);
+    timers.add(id);
+    return id;
+  };
+  const trackClearTimeout = (id) => {
+    timers.delete(id);
+    clearTimeout(id);
+  };
+  const win = {
+    document: doc,
+    location: { hash: '#/fingpt?view=ask', search: '', origin: 'http://127.0.0.1:18088' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    requestAnimationFrame: (fn) => trackTimeout(fn, 0),
+    cancelAnimationFrame: (id) => trackClearTimeout(id),
+    setTimeout: trackTimeout,
+    clearTimeout: trackClearTimeout,
+    localStorage: storage,
+    sessionStorage: storage,
+    HTMLElement: Element,
+    Element,
+    Node,
+    HTMLIFrameElement,
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLDialogElement,
+    SVGElement,
+    Event: DomEvent,
+    CustomEvent: DomEvent,
+    navigator: { clipboard: { writeText: async () => {} } },
+  };
+  doc.defaultView = win;
+
+  const keys = [
+    'window', 'document', 'HTMLElement', 'Element', 'Node', 'HTMLIFrameElement',
+    'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement',
+    'SVGElement', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'CustomEvent', 'localStorage', 'sessionStorage',
+  ];
+  const originals = {};
+  for (const k of keys) originals[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+  const assign = (k, v) => Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  assign('window', win);
+  assign('document', doc);
+  assign('HTMLElement', Element);
+  assign('Element', Element);
+  assign('Node', Node);
+  assign('HTMLIFrameElement', HTMLIFrameElement);
+  assign('HTMLInputElement', HTMLInputElement);
+  assign('HTMLTextAreaElement', HTMLTextAreaElement);
+  assign('HTMLSelectElement', HTMLSelectElement);
+  assign('HTMLDialogElement', HTMLDialogElement);
+  assign('SVGElement', SVGElement);
+  assign('matchMedia', win.matchMedia);
+  assign('requestAnimationFrame', win.requestAnimationFrame);
+  assign('cancelAnimationFrame', win.cancelAnimationFrame);
+  assign('CustomEvent', DomEvent);
+  assign('localStorage', storage);
+  assign('sessionStorage', storage);
+
+  return {
+    doc,
+    win,
+    Event: DomEvent,
+    localStorageStore: store,
+    cleanup() {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      for (const k of keys) {
+        if (originals[k]) Object.defineProperty(globalThis, k, originals[k]);
+        else delete globalThis[k];
+      }
+    },
+  };
+}
+
+const flush = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+
+test('M2 client helpers encode rel_path safely and call all locked #105 endpoints', async () => {
+  assert.equal(encodeRelPath('uploads/2026 Q4/白酒 财报.xlsx'), 'uploads/2026%20Q4/%E7%99%BD%E9%85%92%20%E8%B4%A2%E6%8A%A5.xlsx');
+
+  const calls = [];
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method || 'GET', body: init.body });
+    const okJson = (data) => ({ ok: true, status: 200, async json() { return data; } });
+    if (url.includes('/inputs/')) {
+      return okJson({
+        item: { path: 'uploads/a.pdf', name: 'a.pdf', category: 'uploads', included_in_turn: false },
+        removed: 'uploads/a.pdf',
+        input_files: init.method === 'DELETE' ? [] : [{ path: 'uploads/a.pdf', name: 'a.pdf', category: 'uploads', included_in_turn: false }],
+      });
+    }
+    if (url.includes('/uploads')) {
+      return okJson({
+        uploaded: [{ path: 'uploads/a.pdf', name: 'a.pdf', category: 'uploads', size_bytes: 1024, included_in_turn: true }],
+        input_files: [{ path: 'uploads/a.pdf', name: 'a.pdf', category: 'uploads', size_bytes: 1024, included_in_turn: true }],
+      });
+    }
+    if (url.includes('/library/knowledge')) {
+      return okJson({ items: [{ source_type: 'knowledge', source_id: 'kb-1', title: '白酒渠道调研', kb_name: '消费研究', version: 'v2', available: true }] });
+    }
+    if (url.includes('/library/reports')) {
+      return okJson({ items: [{ source_type: 'report', source_id: 'rep-1', title: '贵州茅台深度', period_label: '2026Q3', format: 'md', available: true }] });
+    }
+    if (url.includes('/references')) {
+      return okJson({
+        item: { path: 'references/kb-1.md', name: 'kb-1.md', category: 'references', source_type: 'knowledge', included_in_turn: true },
+        input_files: [{ path: 'references/kb-1.md', name: 'kb-1.md', category: 'references', source_type: 'knowledge', included_in_turn: true }],
+      });
+    }
+    if (url.includes('/preview')) {
+      return okJson({
+        path: 'artifacts/model.xlsx', name: 'model.xlsx', kind: 'table', mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        columns: ['年份', '营收'], rows: [['2025', '1740']], total_rows: 250, truncated: true,
+        sheet_names: ['利润表', '估值'], active_sheet: '估值',
+        preview_url: '/files/model.xlsx', download_url: '/files/model.xlsx',
+      });
+    }
+    if (url.includes('/notes/excerpt') || url.endsWith('/notes')) {
+      return okJson({
+        user_notes: { content: '## 摘录\n核心观点', inject_to_context: true, updated_at: 1700000000 },
+        ai_notes: [{ id: 'ai-1', turn_id: 't1', title: '拆解笔记', content: '结论要点', harness_name: 'Codex' }],
+      });
+    }
+    if (url.includes('/folders')) {
+      return okJson({
+        item: { id: 'fld-1', name: '白酒深度', session_count: 1 },
+        deleted: 'fld-1',
+        unbound_session_ids: ['ext-1'],
+        items: init.method === 'DELETE' ? [] : [{ id: 'fld-1', name: '白酒深度', session_count: 1 }],
+      });
+    }
+    if (url.includes('/organization')) {
+      return okJson({ session_id: 'ext-1', title: '茅台估值', organization: { pinned: true, archived: false, folder_id: 'fld-1' } });
+    }
+    if (url.includes('/sessions/search')) {
+      return okJson({
+        total: 1,
+        items: [{
+          id: 'ext-1', title: '茅台估值', session_family: 'external_harness', harness_id: 'builtin-codex',
+          harness_name: 'Codex', model: 'gpt-5.4', mode: 'deep', status: 'completed',
+          pinned: true, archived: false, folder_id: 'fld-1', updated_at: 1700000000,
+          snippet: '600519.SH PE TTM 处于 20 倍附近', match_fields: ['messages', 'sources'],
+        }],
+      });
+    }
+    return okJson({});
+  };
+
+  const client = createFingptM2Client('/api/research/fingpt-harness', fakeFetch);
+  const up = await client.uploadFiles('ext-1', [new Blob(['hi'])]);
+  assert.equal(up.inputFiles[0].includedInTurn, true);
+
+  const toggled = await client.toggleInputInclusion('ext-1', 'uploads/a.pdf', false);
+  assert.equal(toggled.inputFiles[0].includedInTurn, false);
+  const removed = await client.deleteInputFile('ext-1', 'uploads/a.pdf');
+  assert.equal(removed.inputFiles.length, 0);
+
+  const kbs = await client.searchKnowledge('白酒');
+  assert.equal(kbs[0].kbName, '消费研究');
+  const reps = await client.searchReports('茅台');
+  assert.equal(reps[0].periodLabel, '2026Q3');
+  const ref = await client.addReference('ext-1', { sourceType: 'knowledge', sourceId: 'kb-1', title: '白酒渠道调研' });
+  assert.equal(ref.inputFiles[0].sourceType, 'knowledge');
+
+  const preview = await client.previewFile('ext-1', 'artifacts/model.xlsx', { sheet: '估值', maxRows: 200 });
+  assert.equal(preview.kind, 'table');
+  assert.equal(preview.activeSheet, '估值');
+  assert.equal(preview.truncated, true);
+
+  const notes = await client.saveNotes('ext-1', { content: '测试', injectToContext: true });
+  assert.equal(notes.userNotes.injectToContext, true);
+  const excerpted = await client.excerptToNotes('ext-1', { text: '核心观点', sourceLabel: 'S1' });
+  assert.match(excerpted.userNotes.content, /核心观点/);
+  assert.equal(client.notesExportUrl('ext-1', 'docx'), '/api/research/fingpt-harness/sessions/ext-1/notes/export?format=docx');
+
+  const createdFld = await client.createFolder('白酒深度');
+  assert.equal(createdFld.items[0].name, '白酒深度');
+  await client.renameFolder('fld-1', '白酒专题');
+  const delFld = await client.deleteFolder('fld-1');
+  assert.deepEqual(delFld.unboundSessionIds, ['ext-1']);
+
+  const org = await client.updateOrganization('ext-1', { pinned: true, folderId: 'fld-1' });
+  assert.equal(org.organization.pinned, true);
+
+  const searched = await client.searchSessions({ q: '600519', status: 'active', mode: 'deep' });
+  assert.equal(searched.total, 1);
+  assert.deepEqual(searched.items[0].matchFields, ['messages', 'sources']);
+  assert.ok(calls.length >= 13);
+});
+
+test('projectHarnessSession projects M2 input_files, artifact_files, dual notes, organization and quality_summary', () => {
+  const proj = projectHarnessSession({
+    id: 'ext-m2',
+    session_family: 'external_harness',
+    harness_id: 'builtin-codex',
+    harness_name: 'Codex',
+    model: 'gpt-5.4',
+    mode: 'deep',
+    status: 'completed',
+    sources: [
+      { id: 'S1', title: '茅台行情', source_kind: 'datahub', provider: 'wind' },
+      { id: 'S2', title: '海外烈酒对比', source_kind: 'web', url: 'https://example.com/a', accessed_at: '2026-12-24' },
+    ],
+    input_files: [
+      { path: 'uploads/brief.pdf', name: 'brief.pdf', category: 'uploads', size_bytes: 2048, included_in_turn: true, source_type: 'upload' },
+    ],
+    artifact_files: [
+      { path: 'artifacts/dcf.xlsx', name: 'dcf.xlsx', category: 'artifacts', size_bytes: 4096, download_url: '/dl/dcf.xlsx' },
+    ],
+    user_notes: { content: '重点核对现金流', inject_to_context: true, updated_at: 1700000000 },
+    ai_notes: [{ id: 'n1', title: '财务拆解', content: '毛利率稳定 91%', harness_name: 'Codex' }],
+    organization: { pinned: true, archived: false, folder_id: 'fld-1' },
+    quality_summary: { source_count: 2, datahub_count: 1, web_count: 1, document_count: 0, gaps: ['缺少 2026Q4 预收款明细'] },
+    messages: [{ id: 'u1', role: 'user', text: '分析茅台', turn_id: 't1' }, { id: 'a1', role: 'assistant', text: '结论 [S1]', turn_id: 't1' }],
+  });
+
+  assert.equal(proj.inputFiles.length, 1);
+  assert.equal(proj.inputFiles[0].includedInTurn, true);
+  assert.equal(proj.artifactFiles.length, 1);
+  assert.equal(proj.userNotes.content, '重点核对现金流');
+  assert.equal(proj.aiNotes[0].title, '财务拆解');
+  assert.equal(proj.organization.pinned, true);
+  assert.deepEqual(proj.qualitySummary.gaps, ['缺少 2026Q4 预收款明细']);
+});
+
+test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave/excerpt, 3-tab material modal, drag/paste & enhanced history', async () => {
+  const env = await createDomEnv();
+  try {
+    const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = shell.createWorkbench(container);
+
+    const m2Calls = [];
+    const mockM2 = {
+      uploadFiles: async (files) => {
+        m2Calls.push(['uploadFiles', files.map((f) => f.name)]);
+        return { uploaded: [], inputFiles: [] };
+      },
+      toggleInputInclusion: async (relPath, included) => {
+        m2Calls.push(['toggleInputInclusion', relPath, included]);
+        return { item: null, inputFiles: [] };
+      },
+      deleteInputFile: async (relPath) => {
+        m2Calls.push(['deleteInputFile', relPath]);
+        return { removed: relPath, inputFiles: [] };
+      },
+      searchKnowledge: async (q) => {
+        m2Calls.push(['searchKnowledge', q]);
+        return [{ sourceType: 'knowledge', sourceId: 'kb-1', title: '白酒渠道调研纪要', kbName: '消费研究', version: 'v1', excerpt: '经销商库存健康', format: 'md', available: true }];
+      },
+      searchReports: async (q) => {
+        m2Calls.push(['searchReports', q]);
+        return [{ sourceType: 'report', sourceId: 'rep-1', title: '贵州茅台深度报告', periodLabel: '2026Q3', format: 'pdf', excerpt: '高端白酒护城河', available: true }];
+      },
+      addReference: async (payload) => {
+        m2Calls.push(['addReference', payload]);
+        return { item: null, inputFiles: [] };
+      },
+      previewFile: async (relPath, opts) => {
+        m2Calls.push(['previewFile', relPath, opts?.sheet || '']);
+        return {
+          path: relPath,
+          name: 'dcf_model.xlsx',
+          kind: 'table',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          sizeBytes: 12000,
+          previewUrl: '/preview/dcf_model.xlsx',
+          downloadUrl: '/dl/dcf_model.xlsx',
+          columns: ['指标', '2026E'],
+          rows: [['EPS', '78.5'], ['PE', '20.1']],
+          totalRows: 240,
+          truncated: true,
+          sheetNames: ['利润表', '估值表'],
+          activeSheet: opts?.sheet || '利润表',
+        };
+      },
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async (payload) => {
+        m2Calls.push(['saveNotes', payload]);
+        return { userNotes: { content: payload.content ?? '', injectToContext: payload.injectToContext ?? true, updatedAt: Date.now() }, aiNotes: [] };
+      },
+      excerptToNotes: async (payload) => {
+        m2Calls.push(['excerptToNotes', payload]);
+        return { userNotes: { content: payload.text, injectToContext: true, updatedAt: Date.now() }, aiNotes: [] };
+      },
+      notesExportUrl: (fmt) => `/api/research/fingpt-harness/sessions/ext-m2/notes/export?format=${fmt}`,
+      listFolders: async () => [{ id: 'fld-1', name: '白酒专题', sessionCount: 1 }],
+      createFolder: async (name) => {
+        m2Calls.push(['createFolder', name]);
+        return { item: { id: 'fld-2', name }, items: [{ id: 'fld-1', name: '白酒专题' }, { id: 'fld-2', name }] };
+      },
+      renameFolder: async (id, name) => {
+        m2Calls.push(['renameFolder', id, name]);
+        return { item: { id, name }, items: [{ id, name }] };
+      },
+      deleteFolder: async (id) => {
+        m2Calls.push(['deleteFolder', id]);
+        return { deleted: id, unboundSessionIds: ['ext-m2'], items: [] };
+      },
+      updateOrganization: async (sid, payload) => {
+        m2Calls.push(['updateOrganization', sid, payload]);
+        return { sessionId: sid, title: '茅台估值', organization: { pinned: Boolean(payload.pinned), archived: Boolean(payload.archived), folderId: payload.folderId ?? null } };
+      },
+      searchSessions: async (opts) => {
+        m2Calls.push(['searchSessions', opts]);
+        return {
+          total: 1,
+          items: [{
+            id: 'ext-m2', title: '贵州茅台深度研究', href: '#/fingpt?session=ext-m2',
+            running: false, mode: 'deep', time: Math.floor(Date.now() / 1000),
+            model: 'Codex · gpt-5.4', sessionFamily: 'external_harness', status: 'completed',
+            pinned: true, archived: false, folderId: 'fld-1',
+            snippet: '匹配 600519.SH 现金流表现稳健', matchFields: ['messages', 'notes'],
+          }],
+        };
+      },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 'ext-m2' };
+    const detail = {
+      id: 'ext-m2',
+      title: '贵州茅台深度研究',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'gpt-5.4',
+      mode: 'deep',
+      status: 'completed',
+      plan: [{ id: 'p1', title: '核对 600519.SH 现金流', status: 'completed', turn_id: 't1' }],
+      steps: [{ id: 'st1', kind: 'tool_call', tool_name: 'get_stock_financials', title: '读取财报', status: 'completed', duration_ms: 420, turn_id: 't1' }],
+      sources: [
+        { id: 'S1', title: '茅台财报快照', source_kind: 'datahub', provider: 'wind', turn_id: 't1' },
+        { id: 'S2', title: '海外酒企对比', source_kind: 'web', url: 'https://example.com/spirits', accessed_at: '2026-12-24 16:00', turn_id: 't1' },
+        { id: 'S3', title: '渠道纪要.pdf', source_kind: 'document', turn_id: 't1' },
+      ],
+      input_files: [
+        { path: 'uploads/brief.pdf', name: 'brief.pdf', category: 'uploads', size_bytes: 2048, included_in_turn: true, source_type: 'upload', preview_url: '/p/brief.pdf', download_url: '/d/brief.pdf' },
+      ],
+      artifact_files: [
+        { path: 'artifacts/dcf_model.xlsx', name: 'dcf_model.xlsx', category: 'artifacts', size_bytes: 12000, preview_url: '/p/dcf.xlsx', download_url: '/d/dcf.xlsx' },
+      ],
+      workspace_files: [
+        { path: 'uploads/brief.pdf', name: 'brief.pdf', category: 'uploads', size_bytes: 2048, included_in_turn: true },
+        { path: 'artifacts/dcf_model.xlsx', name: 'dcf_model.xlsx', category: 'artifacts', size_bytes: 12000, download_url: '/d/dcf.xlsx' },
+      ],
+      user_notes: { content: '初始研究笔记', inject_to_context: true, updated_at: 1700000000 },
+      ai_notes: [{ id: 'ai-1', turn_id: 't1', title: '盈利质量笔记', content: '经营现金流净额持续大于净利润', harness_name: 'Codex' }],
+      organization: { pinned: true, archived: false, folder_id: 'fld-1' },
+      quality_summary: { source_count: 3, datahub_count: 1, web_count: 1, document_count: 1, gaps: ['缺少 2026Q4 经销商打款数据'] },
+      turns: [{ turn_id: 't1', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', transport_used: 'acp', duration_ms: 5200, token_usage: { input_tokens: 900, output_tokens: 320 } }],
+      messages: [
+        { id: 'u1', role: 'user', text: '分析贵州茅台估值与现金流', turn_id: 't1' },
+        { id: 'a1', role: 'assistant', text: '贵州茅台现金流稳健 [S1]，对比海外 [S2]。', turn_id: 't1' },
+      ],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        items: [{ id: 'builtin-codex', name: 'Codex', available: true, status: 'ready', default_model: 'gpt-5.4', models: ['gpt-5.4'] }],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+      },
+      harnessSessions: [detail],
+      sessions: [],
+      capabilities: [],
+      tools: [],
+      runtime: { connected: true },
+    };
+
+    const state = {
+      route,
+      detail,
+      draft: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      researchMode: 'deep',
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+    };
+
+    const terminal = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    terminal.m2 = mockM2;
+    terminal.upload = async (files) => { await mockM2.uploadFiles(files); };
+    terminal.skills = async () => [];
+
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal }),
+    });
+    await flush(100);
+
+    // 1. 4-Tab Right Panel renders with quality strip + source filter pills + excerpt button
+    const desk = container.querySelector('.fg-desk');
+    assert.ok(desk, 'Right panel auto-opens when sources/files/notes exist');
+    const tabBtns = Array.from(desk.querySelectorAll('[role="tab"]'), (b) => b.getAttribute('data-panel-tab'));
+    assert.deepEqual(tabBtns, ['sources', 'activity', 'files', 'notes']);
+    assert.match(desk.querySelector('.fg-quality-strip').textContent, /缺少 2026Q4 经销商打款数据/);
+
+    // Filter to DataHub only
+    desk.querySelector('[data-source-filter="datahub"]').click();
+    await flush();
+    assert.equal(desk.querySelectorAll('.fg-sources > li').length, 1);
+    desk.querySelector('[data-source-filter="all"]').click();
+    await flush();
+    assert.equal(desk.querySelectorAll('.fg-sources > li').length, 3);
+
+    // Excerpt from source card
+    desk.querySelector('button[aria-label="摘录 茅台财报快照 到笔记"]').click();
+    await flush();
+    assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'S1'));
+
+    // Excerpt from assistant answer action bar
+    const answerExcerptBtn = container.querySelector('.fg-actions button[aria-label="摘录到笔记"]');
+    assert.ok(answerExcerptBtn, 'Assistant answer bar must expose 1-click 摘录到笔记');
+    answerExcerptBtn.click();
+    await flush();
+    assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'a1'));
+
+    // 2. Activity Tab
+    desk.querySelector('[data-panel-tab="activity"]').click();
+    await flush();
+    const actView = desk.querySelector('[data-panel-view="activity"]');
+    assert.equal(actView.hasAttribute('hidden'), false);
+    assert.match(actView.textContent, /核对 600519\.SH 现金流/);
+    assert.match(actView.textContent, /读取财报/);
+
+    // 3. Files Tab: input inclusion toggle + fullscreen preview modal with sheet switching
+    desk.querySelector('[data-panel-tab="files"]').click();
+    await flush();
+    const filesView = desk.querySelector('[data-panel-view="files"]');
+    const includeCheckbox = filesView.querySelector('input[aria-label="本轮包含 brief.pdf"]');
+    assert.ok(includeCheckbox);
+    includeCheckbox.click();
+    await flush();
+    assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
+
+    // Open fullscreen preview for Excel artifact
+    filesView.querySelector('button[aria-label="全屏预览 dcf_model.xlsx"]').click();
+    await flush(100);
+    const previewModal = container.querySelector('.fg-file-preview-modal');
+    assert.ok(previewModal, 'Fullscreen preview modal opens');
+    assert.match(previewModal.textContent, /240 行.*预览前 200 行/);
+    assert.match(previewModal.textContent, /78\.5/);
+    // Switch sheet
+    const sheetSelect = previewModal.querySelector('select[aria-label="选择工作表"]');
+    assert.ok(sheetSelect);
+    sheetSelect.value = '估值表';
+    sheetSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(80);
+    assert.ok(m2Calls.some(([fn, p, sh]) => fn === 'previewFile' && p === 'artifacts/dcf_model.xlsx' && sh === '估值表'));
+    // Close preview modal
+    const closeBtn = previewModal.querySelector('button[aria-label="关闭"]') || previewModal.querySelector('.rwb-dialog-header button');
+    assert.ok(closeBtn);
+    closeBtn.click();
+    await flush();
+
+    // 4. Notes Tab: SW-1 inject toggle, export links, AI process notes & excerpt
+    desk.querySelector('[data-panel-tab="notes"]').click();
+    await flush();
+    const notesView = desk.querySelector('[data-panel-view="notes"]');
+    assert.ok(notesView.querySelector('a[href*="format=md"]'));
+    assert.ok(notesView.querySelector('a[href*="format=docx"]'));
+    const injectToggle = notesView.querySelector('input[role="switch"]');
+    assert.ok(injectToggle);
+    injectToggle.click();
+    await flush();
+    assert.ok(m2Calls.some(([fn, p]) => fn === 'saveNotes' && p.injectToContext === false));
+    notesView.querySelector('button[aria-label="摘录 盈利质量笔记 到笔记"]').click();
+    await flush();
+    assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'ai-1'));
+
+    // 5. 3-Tab Material Picker Modal (opened from Files tab "+ 添加材料")
+    desk.querySelector('[data-panel-tab="files"]').click();
+    await flush();
+    const addMatBtn = Array.from(filesView.querySelectorAll('button')).find((b) => b.textContent.includes('添加材料'));
+    assert.ok(addMatBtn);
+    addMatBtn.click();
+    await flush(80);
+    const matModal = container.querySelector('.fg-material-modal');
+    assert.ok(matModal, '3-Tab Material Picker modal opens');
+    matModal.querySelector('[data-material-tab="knowledge"]').click();
+    await flush(250);
+    assert.match(matModal.textContent, /白酒渠道调研纪要/);
+    matModal.querySelector('.fg-library-row input[type="checkbox"]').click();
+    await flush();
+    Array.from(matModal.querySelectorAll('button')).find((b) => b.textContent.includes('引用所选')).click();
+    await flush(80);
+    assert.ok(m2Calls.some(([fn, p]) => fn === 'addReference' && p.sourceType === 'knowledge' && p.sourceId === 'kb-1'));
+
+    // 6. Composer input chip & Paste upload
+    assert.ok(container.querySelector('[data-input-chip="uploads/brief.pdf"]'), 'Active input file renders as chip above composer');
+    const textarea = container.querySelector('#fingpt-question');
+    const pasteEvent = new env.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        items: [{ kind: 'file', getAsFile: () => ({ name: 'screenshot.png', size: 1200 }) }],
+        files: [],
+      },
+    });
+    textarea.dispatchEvent(pasteEvent);
+    await flush(80);
+    assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
+
+    // 7. Enhanced Left History Sidebar: Folders, Backend Search with snippet & match badges, Pin/Archive
+    const historyAside = container.querySelector('.fg-m2-history');
+    assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
+    assert.match(historyAside.textContent, /白酒专题/);
+    assert.match(historyAside.textContent, /外置/);
+    const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
+    searchInput._value = '600519';
+    searchInput.dispatchEvent(new env.Event('input', { bubbles: true }));
+    searchInput.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(260);
+    assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.q === '600519'));
+    assert.match(historyAside.textContent, /匹配 600519\.SH 现金流表现稳健/);
+
+    // 8. Smart auto-hide on empty home
+    const homeState = { ...state, route: { page: 'fingpt', terminal: true }, detail: null };
+    const homeTerminal = terminalModel({
+      api: {},
+      controller: { state: homeState, setDraft() {}, cancel: async () => {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    homeTerminal.skills = async () => [];
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: homeState.route }),
+      rail: primaryRailModel({ route: homeState.route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: homeState, route: homeState.route, detail: null, catalog, terminal: homeTerminal }),
+    });
+    await flush(80);
+    assert.equal(container.querySelector('.fg-desk'), null, 'Right panel auto-hides on empty FinGPT home');
+
+    wb.unmount?.();
+  } finally {
+    env.cleanup();
+  }
+});
