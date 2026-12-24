@@ -1195,3 +1195,108 @@ async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
             assert sid not in store.data["sessions"]
     finally:
         await service.close()
+
+
+@pytest.mark.asyncio
+async def test_external_dsh_real_headless_flags_patch_and_session_resume(tmp_path: Path) -> None:
+    """Verify ExternalDSHAdapter builds real `dsh 0.3.0-rc.4` headless args (`--profile headless`, `--patch`, `--json`, `--permission-mode`, `--approval-policy never`, `--session-id`, trailing `-`) and cleans up temp patch files."""
+    capture_log = tmp_path / "dsh_headless_calls.jsonl"
+    fake_dsh = _write_exec_script(
+        tmp_path / "dsh",
+        f"""
+        import json, sys
+        from pathlib import Path
+
+        prompt = sys.stdin.read()
+        argv = sys.argv[1:]
+        patch_content = None
+        if "--patch" in argv:
+            idx = argv.index("--patch")
+            if idx + 1 < len(argv):
+                patch_content = Path(argv[idx + 1]).read_text(encoding="utf-8")
+        with Path({str(capture_log)!r}).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({{"argv": argv, "patch": patch_content, "prompt": prompt}}, ensure_ascii=False) + "\\n")
+
+        def emit(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        # Emit nested DSH record envelope with camelCase sessionId
+        emit({{"sessionId": "dsh-sess-030", "event": {{"seq": 1, "type": "todo/write", "data": {{"todos": [{{"content": "核对央行利率", "status": "completed"}}]}} }}}})
+        emit({{"event": {{"seq": 2, "type": "assistant/message", "data": {{
+            "message": {{"content": [
+                {{"type": "reasoning", "text": "使用 DSH headless 模式分析利率。"}},
+                {{"type": "text", "text": "DeepSeek Harness (dsh) 结论完成。"}}
+            ]}},
+            "usage": {{"inputTokens": 410, "outputTokens": 90, "totalTokens": 500}}
+        }}}}}})
+        """,
+    )
+
+    specs = {
+        "builtin-external-dsh": {
+            "id": "builtin-external-dsh",
+            "name": "DeepSeek Harness (dsh)",
+            "kind": "external_dsh",
+            "adapter_type": "external_dsh",
+            "command": str(fake_dsh),
+            "executable_path": str(fake_dsh),
+            "args": ["--profile", "headless", "--json", "-"],
+            "input_mode": "stdin",
+            "transport": "cli",
+            "default_model": "deepseek-v4-pro",
+            "model_flag": "",
+            "available": True,
+            "fingpt_supported": True,
+        }
+    }
+    _, store, orch, _ = _make_test_app(tmp_path, specs)
+
+    # Turn 1 (quick mode -> read-only preset, --patch model override, no --model flag, trailing `-`)
+    sess = orch.create_session(
+        harness_id="builtin-external-dsh", model="deepseek-v4-pro", mode="quick"
+    )
+    sid = sess["id"]
+    await orch.start_turn(sid, prompt="快速看下利率")
+    d1 = await _wait_for_turn_finish(orch, sid)
+    assert d1["status"] == "completed"
+    assert d1["turns"][0]["token_usage"]["total_tokens"] == 500
+    assert "DeepSeek Harness (dsh)" in d1["messages"][1]["text"]
+
+    # Turn 2 (deep mode -> workspace-write preset + `--session-id dsh-sess-030` native resume!)
+    await orch.start_turn(sid, prompt="继续深入拆解", mode="deep")
+    d2 = await _wait_for_turn_finish(orch, sid)
+    assert d2["status"] == "completed"
+    assert d2["turns"][1]["resumed_native"] is True
+    assert d2["turns"][1]["handoff_applied"] is False
+
+    calls = [json.loads(line) for line in capture_log.read_text(encoding="utf-8").splitlines()]
+    assert len(calls) == 2
+
+    # Turn 1 argv checks
+    argv1 = calls[0]["argv"]
+    assert argv1[:2] == ["--profile", "headless"]
+    assert argv1[2] == "--patch"
+    assert "--json" in argv1
+    assert (
+        "--permission-mode" in argv1 and argv1[argv1.index("--permission-mode") + 1] == "read-only"
+    )
+    assert "--approval-policy" in argv1 and argv1[argv1.index("--approval-policy") + 1] == "never"
+    assert "--model" not in argv1
+    assert "--session-id" not in argv1
+    assert argv1[-1] == "-"
+    assert calls[0]["patch"] is not None and "deepseek-v4-pro" in calls[0]["patch"]
+
+    # Turn 2 argv checks (resume uses --session-id before trailing `-`)
+    argv2 = calls[1]["argv"]
+    assert (
+        "--permission-mode" in argv2
+        and argv2[argv2.index("--permission-mode") + 1] == "workspace-write"
+    )
+    assert "--session-id" in argv2 and argv2[argv2.index("--session-id") + 1] == "dsh-sess-030"
+    assert argv2[-1] == "-"
+
+    # Temp --patch files MUST be cleaned up after turn completion
+    control_dir = store.directory(sid) / ".control"
+    assert list(control_dir.glob("dsh-patch-*.yml")) == []
+
+    await orch.close()

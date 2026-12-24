@@ -89,19 +89,19 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
     },
     "builtin-external-dsh": {
         "id": "builtin-external-dsh",
-        "name": "外部 DSH",
+        "name": "DeepSeek Harness (dsh)",
         "kind": "external_dsh",
         "adapter_type": "external_dsh",
         "builtin": True,
         "fingpt_supported": True,
-        "command": "",
-        "args": [],
+        "command": "dsh",
+        "args": ["--profile", "headless", "--json", "-"],
         "endpoint_url": "",
         "transport": "cli",
         "input_mode": "stdin",
         "default_model": "",
         "models": [],
-        "model_flag": "--model",
+        "model_flag": "",
         "timeout_seconds": 600,
     },
     "builtin-opencode": {
@@ -846,7 +846,11 @@ class FinGPTHarnessOrchestrator:
             executable_path=str(spec.get("executable_path") or ""),
             args=list(spec.get("args") or []),
             input_mode=str(spec.get("input_mode") or "stdin"),
-            model_flag=str(spec.get("model_flag") or "--model"),
+            model_flag=(
+                str(spec["model_flag"])
+                if "model_flag" in spec and spec["model_flag"] is not None
+                else "--model"
+            ),
             endpoint_url=str(spec.get("endpoint_url") or ""),
             transport=str(spec.get("transport") or "cli"),
             headers=dict(spec.get("headers") or {}),

@@ -1,11 +1,15 @@
-"""External DSH adapter supporting standalone External DSH CLI or HTTP/SSE endpoint."""
+"""External DSH adapter supporting standalone DeepSeek Harness (`dsh`) CLI or HTTP/SSE endpoint."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
+import os
+import re
+import tempfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -27,9 +31,60 @@ from .base import (
 
 log = get_logger(__name__)
 
+_SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,160}\Z")
+
+
+def _dsh_permission_preset(ctx: AdapterContext) -> str:
+    return "read-only" if ctx.mode == "quick" else "workspace-write"
+
+
+def _is_dsh_headless_invocation(binary: str, args: list[str]) -> bool:
+    if not args:
+        return True
+    if "headless" in args:
+        return True
+    return Path(binary).name.lower() == "dsh"
+
+
+def _write_model_patch_file(ctx: AdapterContext) -> Path | None:
+    """Create a private 0600 Cordis --patch YAML overriding agent-default-model for `dsh headless`."""
+    raw_model = str(ctx.model or "").strip()
+    if not raw_model or not _SAFE_MODEL_RE.fullmatch(raw_model):
+        return None
+    if "/" in raw_model:
+        provider, model_name = raw_model.split("/", 1)
+    else:
+        provider, model_name = "deepseek-official", raw_model
+    if not provider or not model_name:
+        return None
+    control_dir = ctx.workspace_dir.parent / ".control"
+    control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    yaml_body = (
+        "- id: agent-default-model\n"
+        "  config:\n"
+        f"    provider: {json.dumps(provider)}\n"
+        f"    model: {json.dumps(model_name)}\n"
+    )
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f"dsh-patch-{ctx.turn_id[:12]}-",
+        suffix=".yml",
+        dir=control_dir,
+    )
+    patch_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(yaml_body)
+            stream.flush()
+        os.chmod(patch_path, 0o600)
+        return patch_path
+    except OSError as exc:
+        patch_path.unlink(missing_ok=True)
+        log.warning("fingpt_dsh_patch_write_failed", error_type=type(exc).__name__)
+        return None
+
 
 class ExternalDSHAdapter(HarnessAdapter):
-    """Streaming adapter for External DSH (CLI NDJSON or HTTP/SSE service), distinct from built-in DSH."""
+    """Streaming adapter for DeepSeek Harness (`dsh` CLI NDJSON or custom HTTP/SSE), distinct from built-in DSH."""
 
     adapter_type = "external_dsh"
     supports_native_resume = True
@@ -39,35 +94,94 @@ class ExternalDSHAdapter(HarnessAdapter):
             return True
         return bool(ctx.endpoint_url and not ctx.command)
 
-    def build_command(self, ctx: AdapterContext) -> list[str]:
-        binary = resolve_binary(ctx.command, fallback_executable=ctx.executable_path)
+    def build_command(
+        self,
+        ctx: AdapterContext,
+        *,
+        patch_path: Path | None = None,
+    ) -> tuple[list[str], bool]:
+        binary = resolve_binary(ctx.command or "dsh", fallback_executable=ctx.executable_path)
         if not binary:
             raise HarnessRuntimeError(
-                "外部 DSH 未配置可用的 CLI 命令或 HTTP 端点，请在设置中配置",
+                "未检测到 DeepSeek Harness (dsh) CLI 或自定义 HTTP 端点，请在设置中检查安装或配置",
                 "harness_unconfigured",
                 503,
             )
-        argv = [binary]
-        if ctx.args:
-            for arg in ctx.args:
-                if "{prompt}" in arg:
-                    argv.append(arg.replace("{prompt}", ctx.prompt))
-                else:
-                    argv.append(arg)
-        else:
-            argv.extend(["exec", "--json"])
-        if ctx.model and ctx.model_flag:
-            argv.extend([ctx.model_flag, ctx.model])
-        if ctx.resume_session_id:
-            argv.extend(["--resume", ctx.resume_session_id])
-        return argv
+
+        raw_args = list(ctx.args or [])
+        prompt_in_args = any("{prompt}" in arg for arg in raw_args)
+        expanded_args = [
+            arg.replace("{prompt}", ctx.prompt) if "{prompt}" in arg else arg for arg in raw_args
+        ]
+        is_dsh_headless = _is_dsh_headless_invocation(binary, expanded_args)
+
+        if not is_dsh_headless:
+            argv = [binary, *expanded_args]
+            if ctx.model and ctx.model_flag and ctx.model_flag not in argv:
+                argv.extend([ctx.model_flag, ctx.model])
+            if ctx.resume_session_id and "--session-id" not in argv and "--resume" not in argv:
+                argv.extend(["--session-id", ctx.resume_session_id])
+            return argv, not prompt_in_args
+
+        # Real `dsh 0.3.0-rc.4` headless invocation:
+        # `dsh --profile headless [--patch <yml>] --json --permission-mode <preset> --approval-policy never [--session-id <id>] -`
+        args_work = expanded_args if expanded_args else ["--profile", "headless", "--json", "-"]
+        trailing_stdin = False
+        if not prompt_in_args and args_work and args_work[-1] == "-":
+            trailing_stdin = True
+            args_work = args_work[:-1]
+
+        # Insert launcher `--patch` right after `--profile <name>` (or `<name>`), before app flags.
+        if patch_path is not None and "--patch" not in args_work:
+            insert_at = 0
+            if len(args_work) >= 2 and args_work[0] == "--profile":
+                insert_at = 2
+            elif args_work and not args_work[0].startswith("-"):
+                insert_at = 1
+            args_work = [
+                *args_work[:insert_at],
+                "--patch",
+                str(patch_path),
+                *args_work[insert_at:],
+            ]
+
+        if "--json" not in args_work:
+            args_work.append("--json")
+        if "--permission-mode" not in args_work:
+            args_work.extend(["--permission-mode", _dsh_permission_preset(ctx)])
+        if "--approval-policy" not in args_work:
+            args_work.extend(["--approval-policy", "never"])
+        if ctx.resume_session_id and "--session-id" not in args_work:
+            args_work.extend(["--session-id", ctx.resume_session_id])
+        if ctx.model and ctx.model_flag and ctx.model_flag not in args_work:
+            args_work.extend([ctx.model_flag, ctx.model])
+
+        if not prompt_in_args:
+            args_work.append("-")
+            trailing_stdin = True
+
+        return [binary, *args_work], (trailing_stdin or not prompt_in_args)
 
     def parse_event(self, payload: dict[str, Any], *, event_hint: str = "") -> list[AdapterEvent]:
         events: list[AdapterEvent] = []
+
+        # Unwrap nested DSH record envelope `{"event": {"type": "...", "data": {...}}}` if present.
+        if isinstance(payload.get("event"), dict) and isinstance(payload["event"].get("type"), str):
+            envelope_sid = payload.get("session_id") or payload.get("sessionId")
+            inner = payload["event"]
+            if envelope_sid and "sessionId" not in inner and "session_id" not in inner:
+                inner = {**inner, "sessionId": envelope_sid}
+            payload = inner
+
         etype = str(payload.get("type") or payload.get("event") or event_hint or "").strip().lower()
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
 
-        sid = data.get("session_id") or payload.get("session_id")
+        sid = (
+            data.get("session_id")
+            or data.get("sessionId")
+            or payload.get("session_id")
+            or payload.get("sessionId")
+        )
         if isinstance(sid, str) and sid.strip():
             events.append(AdapterEvent("native_session", {"session_id": sid.strip()}))
 
@@ -152,6 +266,11 @@ class ExternalDSHAdapter(HarnessAdapter):
                     )
                 )
                 return events
+            if ctype == "block-end" and isinstance(chunk.get("block"), dict):
+                blk = chunk["block"]
+                if blk.get("type") == "text" and isinstance(blk.get("text"), str) and blk["text"]:
+                    events.append(AdapterEvent("answer_final", {"text": blk["text"]}))
+                return events
             text = str(chunk.get("text") or chunk.get("delta") or chunk.get("content") or "")
             if text:
                 events.append(AdapterEvent("answer_delta", {"text": text}))
@@ -172,7 +291,7 @@ class ExternalDSHAdapter(HarnessAdapter):
                             )
                         ),
                         "title": str(data.get("title") or data.get("dataset_id") or url or "来源"),
-                        "provider": str(data.get("provider") or "External DSH"),
+                        "provider": str(data.get("provider") or "DeepSeek Harness (dsh)"),
                         "dataset_id": data.get("dataset_id"),
                         "as_of": data.get("as_of"),
                         "url": url,
@@ -186,13 +305,39 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype in {"assistant/message", "final", "result", "turn/end", "done"}:
+            msg_obj = data.get("message") if isinstance(data.get("message"), dict) else None
+            if msg_obj is not None and isinstance(msg_obj.get("content"), list):
+                reasoning_parts: list[str] = []
+                text_parts: list[str] = []
+                for block in msg_obj["content"]:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "reasoning" and isinstance(block.get("text"), str):
+                        reasoning_parts.append(block["text"])
+                    elif block.get("type") == "text" and isinstance(block.get("text"), str):
+                        text_parts.append(block["text"])
+                if reasoning_parts:
+                    events.append(
+                        AdapterEvent(
+                            "thinking",
+                            {
+                                "id": "edsh-thinking",
+                                "title": "思考过程",
+                                "text": "\n".join(reasoning_parts),
+                                "status": "completed",
+                            },
+                        )
+                    )
+                if text_parts:
+                    events.append(AdapterEvent("answer_final", {"text": "\n".join(text_parts)}))
+                return events
             text = str(data.get("text") or data.get("result") or data.get("content") or "")
             if text:
                 events.append(AdapterEvent("answer_final", {"text": text}))
             return events
 
         if etype == "error":
-            msg = str(data.get("message") or data.get("error") or "外部 DSH 执行失败")
+            msg = str(data.get("message") or data.get("error") or "DeepSeek Harness (dsh) 执行失败")
             events.append(AdapterEvent("error", {"message": msg[:1000]}))
         return events
 
@@ -232,7 +377,9 @@ class ExternalDSHAdapter(HarnessAdapter):
                     text = (await resp.aread()).decode("utf-8", errors="replace")[:500]
                     yield AdapterEvent(
                         "error",
-                        {"message": f"外部 DSH HTTP {resp.status_code}：{text or '请求失败'}"},
+                        {
+                            "message": f"DeepSeek Harness HTTP {resp.status_code}：{text or '请求失败'}"
+                        },
                     )
                     return
 
@@ -242,7 +389,7 @@ class ExternalDSHAdapter(HarnessAdapter):
                     try:
                         obj = json.loads(raw.decode("utf-8", errors="replace"))
                     except ValueError:
-                        yield AdapterEvent("error", {"message": "外部 DSH 返回非法 JSON"})
+                        yield AdapterEvent("error", {"message": "DeepSeek Harness 返回非法 JSON"})
                         return
                     if isinstance(obj, dict):
                         for ev in self.parse_event(obj, event_hint="final"):
@@ -273,22 +420,37 @@ class ExternalDSHAdapter(HarnessAdapter):
                             yield ev
         except httpx.HTTPError as exc:
             log.warning("fingpt_external_dsh_http_error", error_type=type(exc).__name__)
-            yield AdapterEvent("error", {"message": f"外部 DSH 连接失败：{type(exc).__name__}"})
+            yield AdapterEvent(
+                "error", {"message": f"DeepSeek Harness 连接失败：{type(exc).__name__}"}
+            )
 
     async def _stream_cli(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
-        argv = self.build_command(ctx)
-        env = build_child_env(ctx)
-        proc = await spawn_isolated_process(argv, cwd=ctx.workspace_dir, env=env)
-        self._active_proc = proc
+        binary = resolve_binary(ctx.command or "dsh", fallback_executable=ctx.executable_path)
+        patch_path: Path | None = None
+        if (
+            binary
+            and _is_dsh_headless_invocation(binary, list(ctx.args or []))
+            and ctx.model
+            and not ctx.model_flag
+            and "--patch" not in (ctx.args or [])
+        ):
+            patch_path = _write_model_patch_file(ctx)
+
+        proc: asyncio.subprocess.Process | None = None
         try:
+            argv, send_stdin = self.build_command(ctx, patch_path=patch_path)
+            env = build_child_env(ctx)
+            proc = await spawn_isolated_process(argv, cwd=ctx.workspace_dir, env=env)
+            self._active_proc = proc
             assert proc.stdin is not None and proc.stdout is not None
-            payload = (
-                ctx.prompt
-                if ctx.resume_session_id or not ctx.system_instructions
-                else f"{ctx.system_instructions}\n\n---\n用户研究请求：\n{ctx.prompt}"
-            )
-            proc.stdin.write(payload.encode("utf-8"))
-            await proc.stdin.drain()
+            if send_stdin:
+                payload = (
+                    ctx.prompt
+                    if ctx.resume_session_id or not ctx.system_instructions
+                    else f"{ctx.system_instructions}\n\n---\n用户研究请求：\n{ctx.prompt}"
+                )
+                proc.stdin.write(payload.encode("utf-8"))
+                await proc.stdin.drain()
             proc.stdin.close()
             with contextlib.suppress(Exception):
                 await proc.stdin.wait_closed()
@@ -315,11 +477,14 @@ class ExternalDSHAdapter(HarnessAdapter):
                 log.warning("fingpt_external_dsh_cli_nonzero", returncode=rc)
                 yield AdapterEvent(
                     "error",
-                    {"message": stderr_tail or f"外部 DSH CLI 退出码 {rc}"},
+                    {"message": stderr_tail or f"DeepSeek Harness (dsh) CLI 退出码 {rc}"},
                 )
         finally:
             await terminate_process_group(proc, grace_seconds=ctx.stop_grace_seconds)
             self._active_proc = None
+            if patch_path is not None:
+                with contextlib.suppress(OSError):
+                    patch_path.unlink(missing_ok=True)
 
     async def stream_turn(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
         if self._use_http(ctx):
