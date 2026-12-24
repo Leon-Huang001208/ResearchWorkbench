@@ -28,6 +28,13 @@ MAX_BYTES = 1024 * 1024
 MAX_BARS = 160
 TENCENT_BASE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 SINA_MACRO_BASE = "https://hq.sinajs.cn/list="
+SINA_MACRO_TAPE_SYMBOLS: tuple[str, ...] = ("hf_CHA50CFD", "fx_susdcnh", "hf_GC", "DINIW")
+SINA_MACRO_SYMBOL_MAP: dict[str, tuple[str, ...]] = {
+    "FTSE_A50": ("hf_CHA50CFD",),
+    "USDCNH": ("fx_susdcnh",),
+    "COMEXGC": ("hf_GC",),
+    "DXY": ("DINIW",),
+}
 TENCENT_SYMBOLS = {
     "SSE": "sh000001",
     "CSI300": "sh000300",
@@ -379,7 +386,7 @@ async def fetch_extended_global_indices(
 
 
 def parse_sina_macro_quotes(raw_text: str, *, now: datetime | None = None) -> list[dict]:
-    """Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH."""
+    """Parse Sina public macro quotes for FTSE China A50, COMEX Gold, Offshore USD/CNH, and USD Index (DXY)."""
     ref_day = (now or datetime.now(ZoneInfo("Asia/Shanghai"))).date().isoformat()
     out: list[dict] = []
     for line in str(raw_text or "").splitlines():
@@ -447,15 +454,38 @@ def parse_sina_macro_quotes(raw_text: str, *, now: datetime | None = None) -> li
                         "is_fx": True,
                     }
                 )
+        elif lhs.strip().endswith("DINIW") and len(parts) >= 10:
+            px = _tencent_number(parts[1])
+            if px is None or px <= 0:
+                px = _tencent_number(parts[8])
+            prev = _tencent_number(parts[3])
+            if px is not None and px > 0:
+                pct = round((px / prev - 1.0) * 100.0, 2) if (prev and prev > 0) else None
+                dt = str(parts[10] or ref_day)[:10] if len(parts) > 10 else ref_day
+                out.append(
+                    {
+                        "index_id": "DXY",
+                        "symbol": "DXY",
+                        "name": "美元指数",
+                        "price": round(px, 4),
+                        "previous_close": round(prev, 4) if prev else None,
+                        "change_pct": pct,
+                        "pct_chg": pct,
+                        "as_of": dt,
+                        "currency": "USD",
+                        "provider": "sina",
+                        "is_fx": True,
+                    }
+                )
     return out
 
 
 async def fetch_sina_macro_quotes(
     client,
     *,
-    symbols: tuple[str, ...] = ("hf_CHA50CFD", "hf_GC", "fx_susdcnh"),
+    symbols: tuple[str, ...] = SINA_MACRO_TAPE_SYMBOLS,
 ) -> list[dict]:
-    """Bounded async fetch for FTSE A50, COMEX Gold, and Offshore USD/CNH via Sina."""
+    """Bounded async fetch for FTSE A50, Offshore USD/CNH, COMEX Gold, and USD Index (DXY) via Sina."""
     url = SINA_MACRO_BASE + ",".join(symbols)
     async with client.stream(
         "GET",
@@ -729,6 +759,40 @@ async def fetch(query, *, transport: httpx.AsyncBaseTransport | None = None):
                     from .providers_tencent_stock import fetch_stock
 
                     return await fetch_stock(client, result, query, TENCENT_BASE)
+                if (
+                    query.parameters.get("dataset") == "macro_tape"
+                    or query.parameters.get("index_set") == "macro-tape-v1"
+                ):
+                    target = str(query.parameters.get("index") or "").strip().upper()
+                    sina_symbols = SINA_MACRO_SYMBOL_MAP.get(target, SINA_MACRO_TAPE_SYMBOLS)
+                    result.source_url = SINA_MACRO_BASE + ",".join(sina_symbols)
+                    rows = await fetch_sina_macro_quotes(client, symbols=sina_symbols)
+                    if target:
+                        rows = [
+                            row for row in rows if str(row.get("index_id") or "").upper() == target
+                        ]
+                    result.rows = rows
+                    result.provider_total = len(rows)
+                    result.pagination_complete = True
+                    result.pages_fetched = 1
+                    result.as_of = max(
+                        (str(row["as_of"]) for row in rows if row.get("as_of")),
+                        default=None,
+                    )
+                    result.status = "complete" if rows else "empty"
+                    result.metadata = {
+                        "index_set": "macro-tape-v1",
+                        "catalog_version": "macro-tape-v1",
+                        "provider": "sina",
+                        "quality_accepted": True,
+                    }
+                    raw_bytes = json.dumps(rows, ensure_ascii=False, default=str).encode()
+                    result.raw = [raw_bytes]
+                    result.raw_bytes = len(raw_bytes)
+                    result.fields = {
+                        key: {"unit": None, "currency": None} for row in result.rows for key in row
+                    }
+                    return result
                 sem = asyncio.Semaphore(3)
                 requested_target = query.parameters.get("asset") or query.parameters.get("index")
                 resolved_target = resolve_global_index_id(requested_target)

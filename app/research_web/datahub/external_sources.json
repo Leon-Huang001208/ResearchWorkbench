@@ -1135,6 +1135,36 @@
           }
         },
         {
+          "id": "stock-broken-limit-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicZBPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fbt%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日炸板池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-limit-down-pool",
+          "url": "https://push2ex.eastmoney.com/getTopicDTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=fund%3Aasc&date={date}",
+          "method": "GET",
+          "purpose": "指定交易日跌停池一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-prev-limit-up-pool",
+          "url": "https://push2ex.eastmoney.com/getYesterdayZTPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=400&sort=zs%3Adesc&date={date}",
+          "method": "GET",
+          "purpose": "昨日涨停股池今日表现一页，价格按原始千倍整数保留",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://quote.eastmoney.com/"
+          }
+        },
+        {
           "id": "stock-holder-count-history",
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_HOLDERNUM_DET&columns=SECURITY_CODE,END_DATE,HOLD_NOTICE_DATE,HOLDER_NUM,HOLDER_NUM_RATIO&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=END_DATE&sortTypes=-1",
           "method": "GET",
@@ -1169,6 +1199,16 @@
           "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,TRADE_DATE,CHANGE_RATE,BILLBOARD_NET_AMT,EXPLANATION,FREE_MARKET_CAP&filter=(SECURITY_CODE%3D%22{code}%22)&pageSize=20&pageNumber={page}&sortColumns=TRADE_DATE&sortTypes=-1",
           "method": "GET",
           "purpose": "单股龙虎榜明细原生分页",
+          "businessDomain": "stock_data",
+          "headers": {
+            "Referer": "https://data.eastmoney.com/"
+          }
+        },
+        {
+          "id": "stock-daily-billboard",
+          "url": "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_DAILYBILLBOARD_DETAILSNEW&columns=SECURITY_CODE,SECUCODE,SECURITY_NAME_ABBR,TRADE_DATE,CLOSE_PRICE,CHANGE_RATE,TURNOVERRATE,FREE_MARKET_CAP,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,BILLBOARD_DEAL_AMT,DEAL_AMOUNT_RATIO,DEAL_NET_RATIO,ACCUM_AMOUNT,EXPLANATION,EXPLAIN,TRADE_MARKET&filter=(TRADE_DATE%3D%27{trade_date}%27)&pageSize={page_size}&pageNumber={page}&sortColumns=BILLBOARD_NET_AMT&sortTypes=-1",
+          "method": "GET",
+          "purpose": "指定交易日全市场龙虎榜明细原生分页",
           "businessDomain": "stock_data",
           "headers": {
             "Referer": "https://data.eastmoney.com/"
@@ -1335,6 +1375,13 @@
           "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,,,320,qfq",
           "method": "GET",
           "purpose": "沪深 A 股近端已标明前复权的日线",
+          "businessDomain": "stock_data"
+        },
+        {
+          "id": "overseas-stock-quote-batch",
+          "url": "https://qt.gtimg.cn/q={codes}",
+          "method": "GET",
+          "purpose": "港股/美股批量行情快照（单次最多 50 只同市场标的，GB18030 原生解析）",
           "businessDomain": "stock_data"
         },
         {

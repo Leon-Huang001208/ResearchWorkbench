@@ -287,10 +287,17 @@ _EASTMONEY_STOCK_REPORTS = {
     "stock-free-float-holders": "END_DATE",
     "stock-billboard": "TRADE_DATE",
 }
+_EASTMONEY_TOPIC_POOLS: dict[str, tuple[str, ...]] = {
+    "stock-limit-up-pool": ("c", "p", "lbc"),
+    "stock-broken-limit-pool": ("c", "p", "zbc"),
+    "stock-limit-down-pool": ("c", "p", "days"),
+    "stock-prev-limit-up-pool": ("c", "p", "ylbc"),
+}
 _STOCK_SOURCE_DATASETS = {
     "ext_eastmoney": {
         *_EASTMONEY_STOCK_REPORTS,
-        "stock-limit-up-pool",
+        *_EASTMONEY_TOPIC_POOLS,
+        "stock-daily-billboard",
         "stock-company-profile",
         "stock-company-operations",
         "stock-announcement-list",
@@ -302,7 +309,7 @@ _STOCK_SOURCE_DATASETS = {
         "cn-stock-industry-raw",
         "cn-stock-quote",
     },
-    "ext_tencent": {"cn-stock-qfq-daily"},
+    "ext_tencent": {"cn-stock-qfq-daily", "overseas-stock-quote-batch"},
 }
 
 
@@ -315,10 +322,13 @@ def stock_source_request(args, query):
     patterns = {
         "code": r"(?:[036][0-9]{5})",
         "page": r"[1-9][0-9]{0,3}",
+        "page_size": r"[1-9][0-9]{0,2}",
         "symbol": r"(?:sh6|sz[03])[0-9]{5}",
         "article_id": r"[A-Z]{1,4}[0-9]{8,30}",
         "date": r"[0-9]{8}",
+        "trade_date": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
         "count": r"[1-9][0-9]{0,2}",
+        "codes": r"(?:hk[0-9]{5}|us[A-Z][A-Z0-9.]{0,15})(?:,(?:hk[0-9]{5}|us[A-Z][A-Z0-9.]{0,15})){0,49}",
     }
     if (
         query.source == "ext_eastmoney"
@@ -337,6 +347,24 @@ def stock_source_request(args, query):
             datetime.strptime(str(args["params"]["date"]), "%Y%m%d")
         except ValueError:
             raise ProviderError("stock_source_arguments_invalid") from None
+    if "trade_date" in args.get("params", {}):
+        try:
+            datetime.strptime(str(args["params"]["trade_date"]), "%Y-%m-%d")
+        except ValueError:
+            raise ProviderError("stock_source_arguments_invalid") from None
+    if "page_size" in args.get("params", {}):
+        ps = int(str(args["params"]["page_size"]))
+        if not 1 <= ps <= 200:
+            raise ProviderError("stock_source_arguments_invalid")
+    if "codes" in args.get("params", {}):
+        tokens = str(args["params"]["codes"]).split(",")
+        if not 1 <= len(tokens) <= 50 or len(set(tokens)) != len(tokens):
+            raise ProviderError("stock_source_arguments_invalid")
+        prefixes = {tok[:2] for tok in tokens}
+        if len(prefixes) != 1 or prefixes not in ({"hk"}, {"us"}):
+            raise ProviderError("stock_source_arguments_invalid")
+        if prefixes == {"us"} and any(tok[2:] != tok[2:].upper() for tok in tokens):
+            raise ProviderError("stock_source_arguments_invalid")
 
 
 def _eastmoney_report_row(dataset, row, code):
@@ -363,6 +391,95 @@ def _eastmoney_report_row(dataset, row, code):
         raise ValueError("billboard_values_missing")
 
 
+def _opt_float(value: str | None) -> float | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text in {"-", "--", "N/A", "null"}:
+        return None
+    try:
+        parsed = float(text)
+        return parsed if math.isfinite(parsed) else None
+    except ValueError:
+        return None
+
+
+def _opt_yi_to_units(value: str | None) -> float | None:
+    parsed = _opt_float(value)
+    if parsed is None or parsed <= 0:
+        return None
+    return round(parsed * 1e8, 2)
+
+
+def _parse_tencent_overseas_batch(raw: bytes, expected_codes: set[str]) -> list[dict[str, Any]]:
+    text = raw.decode("gb18030", errors="replace").strip()
+    if not text:
+        raise ValueError("empty_quote_payload")
+    line_re = re.compile(r'^v_((?:hk[0-9]{5})|(?:us[A-Z][A-Z0-9.]{0,15}))="([^"\r\n]*)";?$')
+    rows: list[dict[str, Any]] = []
+    matched_lines = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = line_re.fullmatch(stripped)
+        if match is None:
+            raise ValueError("unexpected_tencent_quote_line")
+        token, body = match.group(1), match.group(2)
+        if token not in expected_codes:
+            raise ValueError("unexpected_symbol")
+        matched_lines += 1
+        if not body:
+            continue
+        parts = body.split("~")
+        if len(parts) < 46:
+            continue
+        is_hk = token.startswith("hk")
+        code = token[2:]
+        price = _opt_float(parts[3])
+        if price is None or price <= 0:
+            continue
+        quote_time_raw = parts[30].strip() if len(parts) > 30 else ""
+        quote_time = quote_time_raw.replace("/", "-") if quote_time_raw else None
+        if is_hk:
+            turnover_pct = _opt_float(parts[59]) if len(parts) > 59 else None
+            currency = parts[75].strip() if len(parts) > 75 and parts[75].strip() else "HKD"
+        else:
+            turnover_pct = _opt_float(parts[38]) if len(parts) > 38 else None
+            currency = parts[35].strip() if len(parts) > 35 and parts[35].strip() else "USD"
+        rows.append(
+            {
+                "symbol": f"{code}.{'HK' if is_hk else 'US'}",
+                "code": code,
+                "market": "HK" if is_hk else "US",
+                "name": parts[1].strip() or code,
+                "english_name": (
+                    parts[46].strip() if len(parts) > 46 and parts[46].strip() else None
+                ),
+                "price": price,
+                "prev_close": _opt_float(parts[4]),
+                "open": _opt_float(parts[5]),
+                "high": _opt_float(parts[33]) if len(parts) > 33 else None,
+                "low": _opt_float(parts[34]) if len(parts) > 34 else None,
+                "change": _opt_float(parts[31]) if len(parts) > 31 else None,
+                "change_pct": _opt_float(parts[32]) if len(parts) > 32 else None,
+                "amplitude_pct": _opt_float(parts[43]) if len(parts) > 43 else None,
+                "volume": _opt_float(parts[36] if len(parts) > 36 and parts[36] else parts[6]),
+                "amount": _opt_float(parts[37]) if len(parts) > 37 else None,
+                "turnover_pct": turnover_pct,
+                "pe_ttm": _opt_float(parts[39]) if len(parts) > 39 else None,
+                "total_market_cap": _opt_yi_to_units(parts[45]) if len(parts) > 45 else None,
+                "float_market_cap": _opt_yi_to_units(parts[44]) if len(parts) > 44 else None,
+                "currency": currency,
+                "quote_time": quote_time,
+                "source": "tencent",
+            }
+        )
+    if matched_lines == 0:
+        raise ValueError("unexpected_tencent_quote_payload")
+    return rows
+
+
 def stock_source_projection(source, dataset, raw, args):
     params = args.get("params", {})
     try:
@@ -381,6 +498,11 @@ def stock_source_projection(source, dataset, raw, args):
             if len(fields) < 6 or not fields[0] or not _number(fields[3]):
                 raise ValueError("quote_fields_missing")
             return [{"text": text, "format": "source_text"}], 1, True
+
+        if dataset == "overseas-stock-quote-batch":
+            expected_codes = set(str(params["codes"]).split(","))
+            rows = _parse_tencent_overseas_batch(raw, expected_codes)
+            return rows, len(rows), True
 
         payload = json.loads(raw)
         if dataset == "cn-stock-qfq-daily":
@@ -418,7 +540,7 @@ def stock_source_projection(source, dataset, raw, args):
             keys = ("SECURITY_CODE", _EASTMONEY_STOCK_REPORTS[dataset])
             for row in rows:
                 _eastmoney_report_row(dataset, row, str(params["code"]))
-        elif dataset == "stock-limit-up-pool":
+        elif dataset in _EASTMONEY_TOPIC_POOLS:
             if payload["rc"] != 0:
                 raise ProviderError("stock_source_upstream_failed")
             data = payload["data"]
@@ -428,8 +550,29 @@ def stock_source_projection(source, dataset, raw, args):
             req_date = str(params["date"])
             if not re.fullmatch(r"[0-9]{8}", qdate) or qdate < req_date:
                 raise ValueError("unexpected_trade_date")
-            rows, total, keys = data["pool"], _nonnegative(data["tc"]), ("c", "p", "lbc")
+            rows, total = data["pool"], _nonnegative(data["tc"])
+            keys = _EASTMONEY_TOPIC_POOLS[dataset]
             page_size, page = 400, 1
+        elif dataset == "stock-daily-billboard":
+            if payload.get("code") == 9201 and payload.get("result") is None:
+                return [], 0, True
+            if payload.get("success") is not True or payload.get("code") != 0:
+                raise ProviderError("stock_source_upstream_failed")
+            report = payload["result"]
+            if report is None:
+                raise ValueError("report_coverage_unreported")
+            rows, total = report["data"], _nonnegative(report["count"])
+            page_size, page = int(params["page_size"]), int(params["page"])
+            req_trade_date = str(params["trade_date"])
+            keys = ("SECURITY_CODE", "TRADE_DATE")
+            for row in rows:
+                if (
+                    not isinstance(row, dict)
+                    or not isinstance(row.get("SECURITY_CODE"), str)
+                    or not row["SECURITY_CODE"].strip()
+                    or not str(row.get("TRADE_DATE") or "").startswith(req_trade_date)
+                ):
+                    raise ValueError("unexpected_trade_date")
         elif dataset == "stock-company-operations":
             rows = payload["hxtc"]
             if not isinstance(rows, list) or any(

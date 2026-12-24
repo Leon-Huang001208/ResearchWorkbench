@@ -1,5 +1,7 @@
 # Research Web 接口清单
 
+市场模块新增只读 `GET /api/research/market/lake-anchors`（按 SQLite `mode=ro` 返回本地湖十年国债、汇率、南向净流与两融锚点）与 `POST /api/research/market/brief/push`（要求 `X-Research-User-Action: ?1`，支持 `dry_run` 预览并复用既有 `DeliveryChannelStore` / `DeliveryTransport` 推送盘后速报）。
+
 能力列表与详情的 `readiness.admitted` 包含已发布工作流的步骤工具要求。模型工具能力未验证时，显式发送需要工具的工作流返回 HTTP 409 和 `model_tool_capability_unverified`。
 
 研究服务提供引用读取与绑定、全局和单期更正分析、应用更正五项操作。独立网关另提供 GET `/api/server/system/recovery` 和 `/api/server/system/versions`，不计入研究服务的 OpenAPI 操作数。

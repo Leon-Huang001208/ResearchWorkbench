@@ -16,7 +16,7 @@ from scripts.select_ci_pytest_shard import FULL_LANES, load_selectors
 
 log = logging.getLogger(__name__)
 
-MAX_SCOPED_MODULES = 45
+MAX_SCOPED_MODULES = 48
 TEST_PATH = re.compile(r"tests/research_web/test_[a-z0-9_]+\.py")
 UNIT_TEST_PATH = re.compile(r"tests/unit/test_[a-z0-9_]+\.py")
 CSS_PATH = re.compile(r"app/research_web/ui/[a-z0-9_/-]+\.css")
@@ -244,6 +244,11 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_workbench_operations.py",
     ),
     "app/research_web/asset_research.py": ("tests/research_web/test_asset_research_workspace.py",),
+    "app/research_web/market_brief.py": (
+        "tests/research_web/test_market_phase1_backend.py",
+        "tests/research_web/test_market_phase2_backend.py",
+        "tests/research_web/test_market_service.py",
+    ),
     "app/research_web/pit_cockpit_routes.py": (
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_strategy_workspace_v2.py",
@@ -567,6 +572,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_discovery.py",
             "test_discovery_tracking.py",
             "test_dossier_scans.py",
+            "test_market_phase1_backend.py",
+            "test_market_phase2_backend.py",
             "test_multiuser_runtime.py",
             "test_resident_deploy.py",
             "test_store.py",

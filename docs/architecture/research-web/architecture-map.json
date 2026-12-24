@@ -281,6 +281,7 @@
         "app/research_web/aihot_content.py",
         "app/research_web/market_service.py",
         "app/research_web/market_routes.py",
+        "app/research_web/market_brief.py",
         "app/research_web/market_financial_calendar.py",
         "app/research_web/warehouse_diagnostics.py",
         "app/research_web/market_analysis.py",
@@ -5282,6 +5283,20 @@
       "path": "/api/research/market",
       "source": "app/research_web/market_routes.py",
       "declaredPath": "",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/market/lake-anchors",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/lake-anchors",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/market/brief/push",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/brief/push",
       "prefix": "/api/research/market"
     },
     {
