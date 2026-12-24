@@ -24,8 +24,8 @@ export const HARNESS_STATUS_LABELS = Object.freeze({
   needs_config: '待配置',
   unconfigured: '待配置',
   disabled: '已停用',
-  unreachable: '不可达',
-  error: '异常',
+  unreachable: '不可用',
+  error: '不可用',
 });
 
 export function harnessStatusLabel(item) {
@@ -321,34 +321,47 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
   // Group 1: External Harnesses
   for (const item of harnessItems) {
     const statusText = harnessStatusLabel(item);
+    const isReady = Boolean(item.available) && safeText(item.status || 'ready').toLowerCase() === 'ready';
+    const statusSuffix = isReady ? '' : `（${statusText}）`;
     const models = harnessModelsFor(item);
-    const entries = models.length ? models : [{ id: safeText(item.default_model || item.model || ''), label: '' }];
+    const hasExplicitDefault = Boolean(safeText(item.default_model || item.model).trim());
+    const entries = !models.length
+      ? [{ id: '', label: '', isCliDefault: true }]
+      : [
+          ...(!hasExplicitDefault ? [{ id: '', label: '', isCliDefault: true }] : []),
+          ...models.map((m) => ({ ...m, isCliDefault: false })),
+        ];
     for (const modelEntry of entries) {
       const value = encodeExternalHarnessValue(item.id, modelEntry.id);
-      const baseName = modelEntry.label ? `${item.name} · ${modelEntry.label}` : item.name;
+      const baseName = modelEntry.label
+        ? `${item.name} · ${modelEntry.label}`
+        : modelEntry.isCliDefault && models.length > 0 && isReady
+          ? `${item.name}（默认）`
+          : item.name;
       const option = {
         value,
         group: EXTERNAL_HARNESS_GROUP_LABEL,
-        label: `${baseName}（${statusText}）`,
+        label: `${baseName}${statusSuffix}`,
         disabled: externalDisabled,
         disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
         family: 'external_harness',
         harnessId: item.id,
         statusLabel: statusText,
-        meta: item.available ? 'ready' : safeText(item.status || 'not_installed'),
+        meta: isReady ? 'ready' : safeText(item.status || 'not_installed'),
       };
       modelOptions.push(option);
       if (
         !matchedOption &&
         desiredHarnessId === item.id &&
-        (!desiredHarnessModel || desiredHarnessModel === modelEntry.id)
+        desiredHarnessModel === modelEntry.id
       ) {
         matchedOption = option;
       }
     }
   }
   if (!matchedOption && desiredHarnessId) {
-    matchedOption = modelOptions.find((opt) => opt.family === 'external_harness' && opt.harnessId === desiredHarnessId) || null;
+    matchedOption =
+      modelOptions.find((opt) => opt.family === 'external_harness' && opt.harnessId === desiredHarnessId) || null;
   }
 
   // Group 2: Legacy Built-in (Transitional)
