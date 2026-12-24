@@ -6419,6 +6419,9 @@ Functions:
 - `stock_source_request`
   - Keep the case-study datasets bound to their named filters and source contracts.
 - `_eastmoney_report_row`
+- `_opt_float`
+- `_opt_yi_to_units`
+- `_parse_tencent_overseas_batch`
 - `stock_source_projection`
 - `_day`
 - `_positive`
@@ -12414,6 +12417,8 @@ Functions:
 - `_table_exists`
 - `_table_columns`
 - `_read_yield_anchor`
+- `_read_southbound_anchor`
+- `_read_margin_anchor`
 - `_read_prev_a_share_turnover`
 - `read_lake_anchors`
   - Read local PIT lake anchors (prev A-share turnover + CN/US 10Y yields) in strict read-only mode.
@@ -12542,7 +12547,7 @@ Functions:
 - `preview_portfolio`
 - `_require_user_action`
 - `lake_anchors`
-  - Read-only local PIT lake anchors (prev A-share turnover and CN/US 10Y yields).
+  - Read-only local PIT lake anchors (prev A-share turnover, CN/US 10Y yields, southbound net flow & margin balance).
 - `push_brief`
   - Preview (dry_run=true) or dispatch (dry_run=false) a post-market Markdown brief.
 - `commit_portfolio`
