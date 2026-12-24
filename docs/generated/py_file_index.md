@@ -4386,7 +4386,7 @@ Classes:
   - Authenticated Host inputs for DataHub's single-period reader, never JSON.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _admission, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
 
 Functions:
 - `_definition_transaction`
@@ -5735,6 +5735,36 @@ Functions:
   - Record comparable results only. A conflict writes a negative verdict for this version.
 
 
+## `app/research_web/datahub/daily_host.py`
+
+Module docstring:
+> Account-local issuer and read-only Automation binding for independent daily evidence.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `corroboration`
+- `dataclasses`
+- `evidence_access`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `readiness_receipts`
+- `reference_version`
+- `threading`
+
+Classes:
+- `DailyReader`
+  - Resolve the exact reference behind the checked receipt, never the latest one.
+- `DailyHost`
+  - One trusted account/profile and source pair. Rebuild on profile replacement.
+  - methods: __init__, _epoch, issue, _resolve, _revision, reader
+
+Functions:
+- `daily_provider`
+  - Resolve a trusted plan ID, definition version and due instant on every check.
+
+
 ## `app/research_web/datahub/desk_sources.py`
 
 Module docstring:
@@ -5814,6 +5844,28 @@ Functions:
 - `domain_of`
 - `domain_availability`
   - Roll up tool availability states into the domain's effective availability.
+
+
+## `app/research_web/datahub/evidence_access.py`
+
+Module docstring:
+> Host-side evidence policy for a bound, versioned DataHub readiness reader.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `EvidenceAccess`
+
+Functions:
+- `protect_evidence`
+  - Keep BoundReadiness and its original conflict checks and store policy intact.
 
 
 ## `app/research_web/datahub/external_sources.py`

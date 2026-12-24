@@ -328,6 +328,7 @@ class ResearchService(ModelProfilesMixin):
         market_store_bridge=None,
         local_reader=None,
         local_sync=None,
+        daily_readiness_resolver=None,
     ):
         self.client, self.store, self.owned = client, store, owned
         self.service_only = not getattr(
@@ -460,10 +461,16 @@ class ResearchService(ModelProfilesMixin):
         self.delivery_channels = DeliveryChannelStore(
             store, keyring_backend=delivery_keyring_backend
         )
+        readiness_provider = None
+        if daily_readiness_resolver is not None:
+            from .datahub.daily_host import daily_provider
+
+            readiness_provider = daily_provider(daily_readiness_resolver)
         self.automations = AutomationService(
             store,
             research=self,
             channel_store=self.delivery_channels,
+            readiness_provider=readiness_provider,
             dispatcher=DeliveryDispatcher(transport=DeliveryTransport(self.delivery_channels)),
         )
         from .event_timeline.scheduler import CollectionScheduler

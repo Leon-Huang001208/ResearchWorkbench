@@ -366,6 +366,8 @@ Native 和 Docker 复用 16 项业务能力、64 个来源条目、Broker 动态
 显式配置的受检私有凭据目录；模式切换不迁移秘密。容器内缺少宿主 Wind/Office 驱动、GUI 或
 已登录会话时，不能把 Native 的旧探测结果当作 Docker 当前可调用证明。
 
+`datahub/evidence_access.py`（`protect_evidence`）在 Host 侧按当前授权与单调 generation 包装 `BoundReadiness` 的 `capture`/`validation` 证据读取；`datahub/daily_host.py`（`DailyHost`、`DailyReader`、`daily_provider`）提供账号内双源日频显式签发（`issue`）与只读 `Automation` 绑定，进程内保存回执与参考记录并在重查时提供精确参考修订摘要。
+
 DataHub是`app/research_web/datahub/`内的FastAPI进程模块，不是新守护进程、调度器或全局行情数据库。
 DSH仍是唯一研究引擎；Web只读资料，原生插件通过受控回环桥接查询同一DataHub。已配置且可用的来源自动执行，不逐次确认。
 不导入旧Connector.run、AKShare生命周期或旧报告编译链。通用 MySQL Provider 使用项目依赖 PyMySQL 与当前模式的凭据后端；它不是固定阿里云账号适配器。
