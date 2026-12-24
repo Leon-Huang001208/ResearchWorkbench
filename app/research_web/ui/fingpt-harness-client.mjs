@@ -171,7 +171,9 @@ export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
       state.selectedReasoningEffort = pref.reasoning_effort || '';
     }
   }
-  if (allowed) void loadCatalog(['harnessSessions']);
+  if (allowed && (!Array.isArray(catalog.harnessSessions) || !catalog.harnessSessions.length)) {
+    void loadCatalog(['harnessSessions']);
+  }
 }
 
 export function handleHarnessesCatalogError({ name, catalog, error, safeLog }) {
@@ -217,7 +219,7 @@ export function bindHarnessesCatalogSync(arg) {
 
 export function fetchCatalogEntry(name, api, state, currentSettingsSection) {
   if (name === 'deletedSessions') return api.sessions('deleted');
-  if (name === 'harnesses') return api.harnesses(true);
+  if (name === 'harnesses') return api.harnesses(false);
   if (name === 'harnessSessions') return api.fingptHarnessSessions();
   if (name === 'tabbit') return api.tabbitStatus();
   if (name === 'integrations') return api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all');
@@ -1762,8 +1764,8 @@ const KNOWN_US_TICKERS = new Set([
 ]);
 
 function linkifyPlainMarkdownSegment(segment) {
-  // Split out existing markdown links and raw URLs so we never nest links or corrupt URLs.
-  const tokenRe = /(\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
+  // Split out existing markdown links/images and raw URLs so we never nest links or corrupt URLs.
+  const tokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
   const parts = segment.split(tokenRe);
   const tickerRe =
     /(?<![A-Za-z0-9_./#-])(\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]{1,5}\.US|\$[A-Z]{2,5}|(?:[A-Z]{2,5}))(?![A-Za-z0-9_./#])/g;
@@ -1839,6 +1841,30 @@ export function parseInboundFinGPTParams(hash) {
   const symbol = safeText(params.get('symbol') || params.get('asset')).trim();
   const prompt = safeText(params.get('prompt') || params.get('q')).trim();
   return { symbol, prompt };
+}
+
+/**
+ * Safely resolve FinGPT session-workspace relative paths (`artifacts/...`, `uploads/...`,
+ * `references/...`) to `/api/research/fingpt-harness/sessions/{sid}/files/{rel_path}`.
+ */
+export function resolveFinGPTWorkspaceHref(rawHref, sessionId) {
+  if (typeof rawHref !== 'string') return undefined;
+  const trimmed = rawHref.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith('#') || trimmed.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return trimmed;
+  }
+  const normalized = trimmed.replace(/^\.\//, '');
+  if (!sessionId || !/^(?:artifacts|uploads|references)\//.test(normalized)) {
+    return undefined;
+  }
+  if (normalized.includes('\\')) return undefined;
+  const segments = normalized.split('/').filter((seg) => seg.length > 0);
+  if (!segments.length || segments.some((seg) => seg === '.' || seg === '..')) {
+    return undefined;
+  }
+  const encodedRel = segments.map((seg) => encodeURIComponent(seg)).join('/');
+  return `/api/research/fingpt-harness/sessions/${encodeURIComponent(safeText(sessionId))}/files/${encodedRel}`;
 }
 
 /**

@@ -8,7 +8,7 @@ const KNOWN_US_TICKERS = new Set([
 ]);
 
 function linkifyPlainSegment(segment: string): string {
-  const tokenRe = /(\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
+  const tokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
   const parts = segment.split(tokenRe);
   const tickerRe =
     /(?<![A-Za-z0-9_./#-])(\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]{1,5}\.US|\$[A-Z]{2,5}|(?:[A-Z]{2,5}))(?![A-Za-z0-9_./#])/g;
@@ -74,4 +74,32 @@ export function parseInboundFinGPTParams(hash: string): { symbol: string; prompt
   const symbol = String(params.get('symbol') || params.get('asset') || '').trim();
   const prompt = String(params.get('prompt') || params.get('q') || '').trim();
   return { symbol, prompt };
+}
+
+/**
+ * Safely resolve FinGPT session-workspace relative file/image paths
+ * (`artifacts/...`, `uploads/...`, `references/...`) to authenticated harness file URLs.
+ * Rejects path traversal (`..`), backslashes, control chars, and non-workspace relative paths.
+ */
+export function resolveFinGPTWorkspaceHref(
+  rawHref?: string | null,
+  sessionId?: string | null,
+): string | undefined {
+  if (typeof rawHref !== 'string') return undefined;
+  const trimmed = rawHref.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith('#') || trimmed.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return trimmed;
+  }
+  const normalized = trimmed.replace(/^\.\//, '');
+  if (!sessionId || !/^(?:artifacts|uploads|references)\//.test(normalized)) {
+    return undefined;
+  }
+  if (normalized.includes('\\')) return undefined;
+  const segments = normalized.split('/').filter((seg) => seg.length > 0);
+  if (!segments.length || segments.some((seg) => seg === '.' || seg === '..')) {
+    return undefined;
+  }
+  const encodedRel = segments.map((seg) => encodeURIComponent(seg)).join('/');
+  return `/api/research/fingpt-harness/sessions/${encodeURIComponent(sessionId)}/files/${encodedRel}`;
 }

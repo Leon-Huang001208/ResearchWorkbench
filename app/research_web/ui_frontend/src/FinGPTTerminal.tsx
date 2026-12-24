@@ -7,7 +7,7 @@ import { FinGPTResearchPanel } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
-import { linkifyTickersInMarkdown, parseInboundFinGPTParams } from './fingpt-ticker-links';
+import { linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -420,16 +420,17 @@ function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:str
   return groups;
 }
 
-function Markdown({text,sources,open}:{text:string;sources:Source[];open:(index:number)=>void}) {
+function Markdown({text,sources,open,sessionId}:{text:string;sources:Source[];open:(index:number)=>void;sessionId?:string}) {
   const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });
   const content = linkifyTickersInMarkdown(withCitations);
+  const resolveWorkspace = (raw:string) => resolveFinGPTWorkspaceHref(raw, sessionId);
   return <div className="fg-body" onClick={event=>{
     const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
     if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
-  }}><SafeMarkdown content={content}/></div>;
+  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace}/></div>;
 }
 
 function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
@@ -1162,7 +1163,7 @@ export function FinGPTTerminal(p:FormProps) {
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
     const display=!streaming && round?.status==='completed' ? splitSources(text,round.sources).text : text;
-    const body=<Markdown text={display} sources={report.sources} open={n=>source(n,round?.id)}/>;
+    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     const title=reportTitle(report);
     const incomplete=round ? !['completed','running'].includes(round.status) :
@@ -1289,7 +1290,7 @@ export function FinGPTTerminal(p:FormProps) {
         <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
           <ShellIcon name="download"/>导出
         </Button></div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (

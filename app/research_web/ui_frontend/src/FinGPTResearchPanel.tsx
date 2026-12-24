@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './components';
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
+import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import type {
   AiNoteItem,
   FilePreviewResponse,
@@ -567,7 +568,13 @@ function WorkspaceFileRowItem({
           )}
           {!isImage && inlinePreview?.kind === 'text' && (
             /\.md$/i.test(file.name) ? (
-              <div className="fg-body"><SafeMarkdown content={inlinePreview.text || ''} /></div>
+              <div className="fg-body">
+                <SafeMarkdown
+                  content={inlinePreview.text || ''}
+                  resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                  resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                />
+              </div>
             ) : (
               <pre>{inlinePreview.text || ''}</pre>
             )
@@ -1396,7 +1403,13 @@ export function FinGPTResearchPanel({
                       <div className="fg-preview-truncated" role="status">文件较大，已截断展示，可下载原文件查看完整内容。</div>
                     )}
                     {/\.md$/i.test(previewData.name) ? (
-                      <div className="fg-body"><SafeMarkdown content={previewData.text || ''} /></div>
+                      <div className="fg-body">
+                        <SafeMarkdown
+                          content={previewData.text || ''}
+                          resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                          resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                        />
+                      </div>
                     ) : (
                       <pre className="fg-preview-code">{previewData.text || ''}</pre>
                     )}

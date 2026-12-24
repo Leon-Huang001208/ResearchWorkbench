@@ -2814,3 +2814,31 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   background: color-mix(in srgb, var(--surface) 76%, var(--canvas));
   border-color: color-mix(in srgb, var(--text) 10%, transparent);
 }
+
+
+/* Inline Workspace Charts & Markdown Figures (Light + Dark) */
+.fg-body .rwb-md-figure {
+  margin: var(--space-3) 0;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.fg-body .rwb-md-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: var(--radius-md);
+}
+.fg-body .rwb-md-figure figcaption {
+  margin-top: var(--space-2);
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+:root[data-theme='dark'] .fg-body .rwb-md-figure {
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+}
