@@ -102,6 +102,10 @@ TEXT_PREVIEW_EXTENSIONS = frozenset(
     }
 )
 IMAGE_PREVIEW_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"})
+LINEAGE_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg"})
+LINEAGE_DATA_EXTENSIONS = frozenset({".csv", ".tsv", ".xlsx", ".json"})
+MAX_LINEAGE_SCRIPTS = 40
+MAX_LINEAGE_SCRIPT_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -295,6 +299,89 @@ class SessionWorkspace:
             snap[rel] = (info.st_mtime_ns, info.st_size)
         return snap
 
+    def compute_artifact_lineage(
+        self,
+        all_files: list[dict[str, Any]],
+    ) -> dict[str, dict[str, Any]]:
+        """Deterministically link image artifacts to generating artifacts/*.py scripts & referenced data files."""
+        image_items = [
+            item
+            for item in all_files
+            if item.get("category") == "artifacts"
+            and PurePosixPath(str(item.get("path") or "")).suffix.lower()
+            in LINEAGE_IMAGE_EXTENSIONS
+        ]
+        if not image_items:
+            return {}
+
+        script_items = [
+            item
+            for item in all_files
+            if item.get("category") == "artifacts"
+            and PurePosixPath(str(item.get("path") or "")).suffix.lower() == ".py"
+        ][:MAX_LINEAGE_SCRIPTS]
+        if not script_items:
+            return {}
+
+        data_items = [
+            item
+            for item in all_files
+            if PurePosixPath(str(item.get("path") or "")).suffix.lower() in LINEAGE_DATA_EXTENSIONS
+        ]
+
+        # Read each candidate Python script safely once.
+        script_texts: list[tuple[str, str]] = []
+        for s_item in script_items:
+            s_rel = str(s_item.get("path") or "")
+            try:
+                target = self.resolve_safe_path(s_rel, must_exist=True)
+                with target.open("rb") as stream:
+                    raw = stream.read(MAX_LINEAGE_SCRIPT_BYTES)
+                text = raw.decode("utf-8", errors="replace")
+            except (HarnessRuntimeError, OSError):
+                continue
+            if text:
+                script_texts.append((s_rel, text))
+
+        if not script_texts:
+            return {}
+
+        def _mentions_file(script_src: str, rel_path: str, name: str) -> bool:
+            if rel_path and rel_path in script_src:
+                return True
+            if not name:
+                return False
+            # Require filename boundary (quotes, slash, whitespace, or string delimiters)
+            pattern = rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_.-])"
+            return bool(re.search(pattern, script_src))
+
+        lineage_map: dict[str, dict[str, Any]] = {}
+        for img in image_items:
+            img_rel = str(img.get("path") or "")
+            img_name = str(img.get("name") or "")
+            matched_script: tuple[str, str] | None = None
+            for s_rel, s_text in script_texts:
+                if _mentions_file(s_text, img_rel, img_name):
+                    matched_script = (s_rel, s_text)
+                    break
+            if matched_script is None:
+                continue
+            s_rel, s_text = matched_script
+            data_paths: list[str] = []
+            seen_data: set[str] = set()
+            for d_item in data_items:
+                d_rel = str(d_item.get("path") or "")
+                d_name = str(d_item.get("name") or "")
+                if d_rel not in seen_data and _mentions_file(s_text, d_rel, d_name):
+                    seen_data.add(d_rel)
+                    data_paths.append(d_rel)
+            data_paths.sort()
+            lineage_map[img_rel] = {
+                "script_path": s_rel,
+                "data_paths": data_paths,
+            }
+        return lineage_map
+
     def list_files(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for rel, path, info in self._iter_workspace_files():
@@ -310,6 +397,12 @@ class SessionWorkspace:
                 )
             )
         items.sort(key=lambda item: (item["category"], -item["modified_at"], item["path"]))
+        lineage_map = self.compute_artifact_lineage(items)
+        if lineage_map:
+            for item in items:
+                lin = lineage_map.get(item["path"])
+                if lin is not None:
+                    item["lineage"] = lin
         return items
 
     def diff_since(self, before: dict[str, tuple[int, int]]) -> list[dict[str, Any]]:

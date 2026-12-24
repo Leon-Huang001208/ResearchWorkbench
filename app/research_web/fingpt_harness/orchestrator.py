@@ -6,6 +6,7 @@ import asyncio
 import copy
 import os
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,7 @@ from .events import (
     VALID_MODES,
     HarnessRuntimeError,
     SessionLedgerStore,
+    align_report_citations,
     append_source,
     build_turn_meta,
     deduplicate_sources,
@@ -357,6 +359,20 @@ def build_handoff_prompt(
     return "\n\n".join(sections)
 
 
+MAX_EVENT_BUFFER_SIZE = 2000
+EVENT_BUFFER_TTL_SECONDS = 3600.0
+MAX_BUFFERED_SESSIONS = 128
+
+
+@dataclass
+class _SessionEventStream:
+    last_seq: int = 0
+    events: deque[tuple[int, str, dict[str, Any]]] = field(
+        default_factory=lambda: deque(maxlen=MAX_EVENT_BUFFER_SIZE)
+    )
+    updated_at: float = field(default_factory=time.monotonic)
+
+
 @dataclass
 class _ActiveTurn:
     session_id: str
@@ -398,6 +414,7 @@ class FinGPTHarnessOrchestrator:
         self.acp_pool = AcpProcessPool()
         self._active_turns: dict[str, _ActiveTurn] = {}
         self._subscribers: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
+        self._event_streams: dict[str, _SessionEventStream] = {}
 
     def get_history_store(self) -> Any:
         if self._history_store is None:
@@ -629,19 +646,68 @@ class FinGPTHarnessOrchestrator:
     def _workspace(self, sid: str) -> SessionWorkspace:
         return SessionWorkspace(sid, self.store.directory(sid))
 
-    def _publish(self, sid: str, event_name: str, payload: dict[str, Any]) -> None:
+    def _get_event_stream(self, sid: str) -> _SessionEventStream:
+        stream = self._event_streams.get(sid)
+        if stream is None:
+            stream = _SessionEventStream()
+            self._event_streams[sid] = stream
+        return stream
+
+    def _last_event_seq(self, sid: str) -> int:
+        stream = self._event_streams.get(sid)
+        return stream.last_seq if stream is not None else 0
+
+    def _prune_event_buffers(self, now_mono: float) -> None:
+        if len(self._event_streams) <= 16:
+            return
+        expired = [
+            key
+            for key, st in self._event_streams.items()
+            if key not in self._active_turns
+            and key not in self._subscribers
+            and (now_mono - st.updated_at) > EVENT_BUFFER_TTL_SECONDS
+        ]
+        for key in expired:
+            self._event_streams.pop(key, None)
+        if len(self._event_streams) > MAX_BUFFERED_SESSIONS:
+            idle_keys = sorted(
+                (
+                    key
+                    for key in self._event_streams
+                    if key not in self._active_turns and key not in self._subscribers
+                ),
+                key=lambda k: self._event_streams[k].updated_at,
+            )
+            excess = len(self._event_streams) - MAX_BUFFERED_SESSIONS
+            for key in idle_keys[:excess]:
+                self._event_streams.pop(key, None)
+
+    def _publish(self, sid: str, event_name: str, payload: dict[str, Any]) -> int:
+        now_mono = time.monotonic()
+        stream = self._get_event_stream(sid)
+        stream.last_seq += 1
+        seq = stream.last_seq
+        stream.updated_at = now_mono
+
+        enriched = dict(payload) if isinstance(payload, dict) else {"value": payload}
+        enriched["seq"] = seq
+        enriched.setdefault("session_id", sid)
+        stream.events.append((seq, event_name, enriched))
+        self._prune_event_buffers(now_mono)
+
         queues = self._subscribers.get(sid)
         if not queues:
-            return
+            return seq
         for queue in list(queues):
             try:
-                queue.put_nowait((event_name, payload))
+                queue.put_nowait((event_name, enriched))
             except asyncio.QueueFull:
                 try:
                     queue.get_nowait()
-                    queue.put_nowait((event_name, payload))
+                    queue.put_nowait((event_name, enriched))
                 except (asyncio.QueueEmpty, asyncio.QueueFull):
                     pass
+        return seq
 
     def _publish_snapshot(self, sid: str) -> dict[str, Any]:
         snap = self.detail(sid)
@@ -823,6 +889,7 @@ class FinGPTHarnessOrchestrator:
             ledger,
             all_files,
             active_turn_id=active_turn_id,
+            last_event_seq=self._last_event_seq(sid),
             input_files=input_files,
             artifact_files=artifact_files,
             user_notes=user_notes,
@@ -1051,6 +1118,8 @@ class FinGPTHarnessOrchestrator:
         as_of: str | None = None,
         include_work_notes: bool = False,
         work_notes: str | None = None,
+        force_handoff: bool = False,
+        steering_prefix: str | None = None,
     ) -> dict[str, Any]:
         """Start one streaming external-harness turn (202 accepted)."""
         self._check_access()
@@ -1136,7 +1205,8 @@ class FinGPTHarnessOrchestrator:
         acp_pool_alive = transport_used == "acp" and self.acp_pool.has_alive((sid, spec["id"]))
 
         if (
-            last_harness_id == spec["id"]
+            not force_handoff
+            and last_harness_id == spec["id"]
             and (
                 acp_pool_alive
                 or (isinstance(candidate_native_id, str) and candidate_native_id.strip())
@@ -1159,17 +1229,22 @@ class FinGPTHarnessOrchestrator:
                 )
             resume_parts.append(f"【用户问题】\n{clean_prompt}" if resume_parts else clean_prompt)
             composed_prompt = "\n\n".join(resume_parts)
-        elif has_prior_turns:
+        elif force_handoff or has_prior_turns:
             resume_session_id = None
             resumed_native = False
             handoff_applied = True
-            composed_prompt = build_handoff_prompt(
+            handoff_prompt = build_handoff_prompt(
                 ledger,
                 workspace_files,
                 prompt=clean_prompt,
                 work_notes=effective_work_notes,
                 as_of=effective_as_of,
                 included_inputs=included_inputs,
+            )
+            composed_prompt = (
+                f"{steering_prefix.strip()}\n\n{handoff_prompt}"
+                if steering_prefix and steering_prefix.strip()
+                else handoff_prompt
             )
         else:
             resume_session_id = None
@@ -1614,6 +1689,8 @@ class FinGPTHarnessOrchestrator:
                 if final_answer_override is not None
                 else "".join(answer_chunks)
             )
+            if final_text and ledger.get("sources"):
+                final_text = align_report_citations(final_text, ledger["sources"])
             msg = _assistant_msg()
             if msg is not None:
                 msg["text"] = final_text
@@ -1631,18 +1708,16 @@ class FinGPTHarnessOrchestrator:
 
             self._active_turns.pop(sid, None)
             self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
-            self._publish(
-                sid,
-                "turn_end",
-                {
-                    "session_id": sid,
-                    "turn_id": turn_id,
-                    "status": final_status,
-                    "error": error_message,
-                    "turn_meta": copy.deepcopy(turn_meta),
-                },
-            )
+            end_payload = {
+                "session_id": sid,
+                "turn_id": turn_id,
+                "status": final_status,
+                "error": error_message,
+                "turn_meta": copy.deepcopy(turn_meta),
+            }
+            self._publish(sid, "turn_end", copy.deepcopy(end_payload))
             self._publish_snapshot(sid)
+            self._publish(sid, "done", copy.deepcopy(end_payload))
 
     async def stop_turn(self, sid: str) -> dict[str, Any]:
         """Stop active turn cleanly (SIGTERM -> SIGKILL process group) while preserving partial artifacts."""
@@ -1676,6 +1751,227 @@ class FinGPTHarnessOrchestrator:
             "status": snap["status"],
             "session": snap,
         }
+
+    async def steer_turn(
+        self,
+        sid: str,
+        *,
+        instruction: str,
+        mode: str | None = None,
+        harness_id: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        as_of: str | None = None,
+        selected_input_files: list[str] | None = None,
+    ) -> tuple[str, int]:
+        """Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn."""
+        self._check_access()
+        self._assert_external_session_row(sid)
+        clean_instruction = str(instruction or "").strip()
+        if not clean_instruction:
+            raise HarnessRuntimeError("纠偏指令不能为空", "empty_steer_instruction", 422)
+
+        prev_active = self._active_turns.get(sid)
+        interrupted_turn_id = (
+            prev_active.turn_id if prev_active is not None and not prev_active.task.done() else None
+        )
+        if interrupted_turn_id is not None:
+            await self.stop_turn(sid)
+
+        ws = self._workspace(sid)
+        if selected_input_files is not None:
+            selected_set = {str(p).strip() for p in selected_input_files if str(p).strip()}
+            for item in ws.list_input_files():
+                rel = str(item.get("path") or "")
+                want = rel in selected_set
+                if bool(item.get("included_in_turn", True)) != want:
+                    ws.set_input_included(rel, want)
+
+        session_root = self.store.directory(sid)
+        ledger = self.ledgers.load(sid, session_root)
+
+        # Capture replay watermark before emitting the steered step and starting the new turn.
+        start_after_seq = self._last_event_seq(sid)
+        steered_step = upsert_step(
+            ledger,
+            step_id=f"steered-{uuid4().hex[:10]}",
+            turn_id=interrupted_turn_id or "steer",
+            kind="steered",
+            title="用户中途纠偏",
+            status="completed",
+            summary=clean_instruction[:600],
+        )
+        self.ledgers.save(sid, session_root, ledger)
+        self._publish(
+            sid,
+            "steered",
+            {
+                "session_id": sid,
+                "interrupted_turn_id": interrupted_turn_id,
+                "instruction": clean_instruction,
+                "step": copy.deepcopy(steered_step),
+            },
+        )
+
+        # Build concise steering notice referencing preserved partial steps/files.
+        partial_steps = [
+            s
+            for s in ledger.get("steps", [])
+            if isinstance(s, dict)
+            and interrupted_turn_id
+            and s.get("turn_id") == interrupted_turn_id
+            and s.get("kind") != "steered"
+        ]
+        ws_files = ws.list_files()
+        steer_lines = [
+            "【用户中途纠偏（Steer）指令】",
+            "上一轮执行已被用户主动暂停以调整研究方向，所有已获取的数据来源与工作区文件均完整保留。",
+            f"请立即围绕用户最新纠偏要求继续推进：{clean_instruction}",
+        ]
+        if partial_steps:
+            steer_lines.append(
+                f"上一轮已完成/进行过 {len(partial_steps)} 项中间步骤，避免重复无效抓取。"
+            )
+        if ws_files:
+            file_preview = "、".join(f"`{f['path']}`" for f in ws_files[:15])
+            steer_lines.append(f"当前工作区已保留文件：{file_preview}")
+
+        started = await self.start_turn(
+            sid,
+            prompt=clean_instruction,
+            harness_id=harness_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            mode=mode,
+            as_of=as_of,
+            force_handoff=True,
+            steering_prefix="\n".join(steer_lines),
+        )
+        new_turn_id = str(started["turn_id"])
+        log.info(
+            "fingpt_external_turn_steered",
+            session_id=sid,
+            interrupted_turn_id=interrupted_turn_id,
+            new_turn_id=new_turn_id,
+        )
+        return new_turn_id, start_after_seq
+
+    async def stream_session_events(
+        self,
+        sid: str,
+        *,
+        after_seq: int = 0,
+        turn_id: str | None = None,
+        is_disconnected: Callable[[], Any] | None = None,
+        heartbeat_seconds: float = 15.0,
+    ) -> AsyncIterator[tuple[str, dict[str, Any] | None]]:
+        """Replay buffered events (seq > after_seq) and stream live events until turn completion."""
+        self._check_access()
+        self._assert_external_session_row(sid)
+        watermark = max(0, int(after_seq))
+        target_tid = str(turn_id).strip() if turn_id else None
+
+        def _matches_turn(event_name: str, payload: dict[str, Any]) -> bool:
+            if not target_tid:
+                return True
+            if event_name in {"steered", "snapshot"}:
+                return True
+            ev_tid = payload.get("turn_id")
+            if ev_tid is None:
+                return True
+            return str(ev_tid) == target_tid
+
+        # Subscribe BEFORE reading the ring buffer so no live events are missed across the handoff.
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=512)
+        self._subscribers.setdefault(sid, set()).add(queue)
+        try:
+            stream = self._event_streams.get(sid)
+            buffered = list(stream.events) if stream is not None else []
+            last_yielded_seq = watermark
+            saw_terminal = False
+
+            for ev_seq, event_name, payload in buffered:
+                if ev_seq <= watermark:
+                    continue
+                if not _matches_turn(event_name, payload):
+                    continue
+                last_yielded_seq = ev_seq
+                yield (event_name, payload)
+                if event_name == "done":
+                    saw_terminal = True
+
+            active = self._active_turns.get(sid)
+            is_target_running = (
+                active is not None
+                and not active.task.done()
+                and (not target_tid or active.turn_id == target_tid)
+            )
+            if not is_target_running:
+                if not saw_terminal:
+                    snap = self.detail(sid)
+                    turns = snap.get("turns") or []
+                    latest_meta = None
+                    if target_tid:
+                        latest_meta = next(
+                            (t for t in reversed(turns) if t.get("turn_id") == target_tid), None
+                        )
+                    elif turns:
+                        latest_meta = turns[-1]
+                    final_seq = self._last_event_seq(sid)
+                    if latest_meta is not None:
+                        yield (
+                            "turn_meta",
+                            {**copy.deepcopy(latest_meta), "session_id": sid, "seq": final_seq},
+                        )
+                    yield (
+                        "done",
+                        {
+                            "session_id": sid,
+                            "turn_id": target_tid
+                            or (
+                                latest_meta.get("turn_id")
+                                if isinstance(latest_meta, dict)
+                                else None
+                            ),
+                            "status": snap.get("status") or "idle",
+                            "turn_meta": copy.deepcopy(latest_meta),
+                            "seq": final_seq,
+                            "replayed": True,
+                        },
+                    )
+                return
+
+            while True:
+                if is_disconnected is not None and await is_disconnected():
+                    break
+                try:
+                    event_name, payload = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=heartbeat_seconds,
+                    )
+                except TimeoutError:
+                    yield ("heartbeat", None)
+                    cur_active = self._active_turns.get(sid)
+                    if cur_active is None or cur_active.task.done():
+                        break
+                    continue
+
+                ev_seq = int(payload.get("seq") or 0)
+                if ev_seq and ev_seq <= last_yielded_seq:
+                    continue
+                if not _matches_turn(event_name, payload):
+                    continue
+                if ev_seq:
+                    last_yielded_seq = ev_seq
+                yield (event_name, payload)
+                if event_name == "done":
+                    break
+        finally:
+            subs = self._subscribers.get(sid)
+            if subs is not None:
+                subs.discard(queue)
+                if not subs:
+                    self._subscribers.pop(sid, None)
 
     async def subscribe_events(
         self,
