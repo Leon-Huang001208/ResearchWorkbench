@@ -6,6 +6,7 @@
 <!-- architecture-review {"group": "strategy-validation", "structure": "unchanged", "reason": "正式实验按账号保存并重放，复用策略服务与研究存储，未增加新的服务或交易通道。", "diagrams": []} -->
 <!-- architecture-review {"group": "private-multiuser", "structure": "unchanged", "reason": "主管理员观测只读。报告授权复用主租户和网关间既有回环、实例密钥与观察池执行存储，新增内部回调，不增加进程或外部入口。", "diagrams": []} -->
 <!-- architecture-review {"group": "report-workflows", "structure": "unchanged", "reason": "报告交接通过既有报告工作流目录建立草稿，沿用原有审核和交付边界。", "diagrams": []} -->
+<!-- architecture-review {"group": "dual-runtime", "structure": "unchanged", "reason": "Dockerfile 复制既有 core/roe_history.py 与 core/units.py 以补齐 analytics_catalog 镜像导入闭包，未改变构建阶段、运行时入口或外部依赖。", "diagrams": []} -->
 
 ## 报告交接安全回归
 
