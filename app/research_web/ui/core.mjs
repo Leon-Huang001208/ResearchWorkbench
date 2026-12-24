@@ -6,7 +6,7 @@ const segment = (value) => encodeURIComponent(value);
 const pages = new Set(['fingpt', 'qa', 'specialist', 'claw', 'reports', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
 const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
-const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
+const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'system', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
 const capabilityViews = new Set(['library', 'mine', 'plans', 'connections', 'market']);
 const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data', 'plugin']);
 const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positioning', 'allocation', 'quantity', 'price', 'fiscal', 'plumbing', 'cross-border', 'evidence']);
@@ -71,9 +71,10 @@ export function parseRoute(hash = '') {
     route.aihotDate = datePattern.test(params.get('date') || '') ? params.get('date') : null;
   }
   if (page === 'intel') {
-    const tabs = new Set(['discovery', 'hot', 'search', 'signals', 'timeline']);
+    const tabs = new Set(['discovery', 'hot', 'search', 'signals', 'chain', 'timeline']);
 
     route.intelTab = !extraSegments.length && tabs.has(sectionSegment) ? sectionSegment : 'discovery';
+    if (route.intelTab === 'chain') route.hash = hash;
     if (route.intelTab === 'search') {
       route.searchKind = Object.hasOwn(searchSections, params.get('kind')) ? params.get('kind') : 'news';
       route.section = searchSections[route.searchKind];

@@ -384,11 +384,11 @@ def _scan(root: Path, device: int) -> dict:
                 if (
                     info.st_uid != os.getuid()
                     or info.st_dev != device
-                    or getattr(info, "st_flags", 0)
+                    or getattr(info, "st_flags", 0) != 0
                 ):
                     raise RetentionError("nested_identity")
                 relative = "." if name == root else name.relative_to(root).as_posix()
-                entry = {"device": info.st_dev, "inode": info.st_ino}
+                entry: dict[str, int | str] = {"device": info.st_dev, "inode": info.st_ino}
                 if stat.S_ISDIR(info.st_mode):
                     folders += 1
                     entry["kind"] = "directory"
@@ -1187,6 +1187,10 @@ def _usage_bytes(root: Path) -> int:
             if stat.S_ISREG(info.st_mode) and identity not in seen:
                 seen.add(identity)
                 total += info.st_size
+                if total > MAX_ACTIVE_ROOT_BYTES:
+                    break
+        if total > MAX_ACTIVE_ROOT_BYTES:
+            break
     after = root.lstat()
     if not stat.S_ISDIR(after.st_mode) or (before.st_dev, before.st_ino) != (
         after.st_dev,
@@ -1196,9 +1200,14 @@ def _usage_bytes(root: Path) -> int:
     return total
 
 
-def _bounded_hash(path: Path) -> str | None:
+def _bounded_hash(path: Path, *, missing: str | None = None) -> str | None:
     try:
         info = path.lstat()
+    except FileNotFoundError:
+        return missing
+    except OSError:
+        return None
+    try:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_EVIDENCE_BYTES:
             return None
         digest = hashlib.sha256()
@@ -1339,6 +1348,8 @@ def run_batch(
         node_ids=node_ids,
         _exact_checkout=mode == "exact",
     )
+    initial = _load(receipt)
+    _owner(initial, root)
     command = [
         str(python),
         str(Path(__file__).resolve()),
@@ -1393,6 +1404,7 @@ def run_batch(
         except RetentionError:
             stop_reason = "source_changed_during_test"
     owner = _load(receipt)
+    junit_digest = _bounded_hash(files["junit"], missing="absent")
     result = {
         "schemaVersion": 1,
         "taskId": task_id,
@@ -1401,23 +1413,51 @@ def run_batch(
         "batchId": batch_id,
         "nodeIds": node_ids,
         "exitCode": exit_code,
-        "junitSha256": _bounded_hash(files["junit"]),
+        "junitSha256": None if junit_digest == "absent" else junit_digest,
         "stdoutSha256": _bounded_hash(files["stdout"]),
         "stderrSha256": _bounded_hash(files["stderr"]),
     }
-    _save(files["result"], result)
-    if stop_reason is not None or exit_code != 0:
-        reason = stop_reason or "pytest_failed"
-        owner["outcome"] = "failed"
-        owner["failureReason"] = reason
-        owner["actualExitCode"] = exit_code
-        if stop_reason == "source_changed_during_test":
-            owner["sourceDrifted"] = True
-        if keep_failed:
-            owner["keepFailedReason"] = keep_failed.strip()
-            _phase(receipt, owner, "retained")
-        else:
-            _phase(receipt, owner, "failed")
+    with _task_lock(root.parent, task_id):
+        if owner != initial or _load(receipt) != initial or initial["root"] != str(root):
+            raise RetentionError("runner_identity_changed")
+        _owner(owner, root)
+        # A zero exit does not override a capacity stop. Commit the failure before
+        # a result can become visible, even if its directory fsync later fails.
+        reason = stop_reason or ("pytest_failed" if exit_code != 0 else None)
+        if reason is not None:
+            owner.update(outcome="failed", failureReason=reason, actualExitCode=exit_code)
+            if stop_reason == "source_changed_during_test":
+                owner["sourceDrifted"] = True
+            if keep_failed:
+                owner["keepFailedReason"] = keep_failed.strip()
+            _phase(receipt, owner, "retained" if keep_failed else "failed")
+        try:
+            _save(files["result"], result)
+        except OSError as error:
+            # Only the launcher can attest to wait(). Never reconstruct a result.
+            owner.update(
+                junitMissing=junit_digest == "absent",
+                outcome="failed",
+                actualExitCode=exit_code,
+                failureReason=reason or "result_write_failed",
+                resultWriteError=error.errno,
+                waitedWorker={
+                    "pid": process.pid,
+                    "nonce": owner["nonce"],
+                    "receipt": str(receipt),
+                    "at": _now(),
+                },
+                outputHashes={
+                    name: result[name + "Sha256"] for name in ("junit", "stdout", "stderr")
+                },
+            )
+            if keep_failed:
+                owner["keepFailedReason"] = keep_failed.strip()
+            # A directory fsync can fail after replace. Preserve that result for retire.
+            _phase(receipt, owner, "retained" if keep_failed else "failed")
+            raise RetentionError("result_write_failed") from error
+    if reason is not None:
+        if not keep_failed:
             retire_root(receipt, files["junit"], files["stdout"], files["stderr"], files["result"])
         raise RetentionError(reason)
     return retire_root(
@@ -1429,6 +1469,17 @@ def run_batch(
     )
 
 
+def _require_missing_junit(evidence: dict) -> None:
+    missing_path = evidence.get("path")
+    if not isinstance(missing_path, str) or not missing_path:
+        raise RetentionError("interrupted_evidence_changed")
+    try:
+        Path(missing_path).lstat()
+    except FileNotFoundError:
+        return
+    raise RetentionError("interrupted_evidence_changed")
+
+
 def _retire_root_under_lock(
     receipt: Path,
     junit: Path | None,
@@ -1437,9 +1488,12 @@ def _retire_root_under_lock(
     result: Path,
     *,
     open_files=None,
+    interrupted: dict | None = None,
 ) -> dict:
     receipt = Path(receipt).absolute()
     record = _load(receipt)
+    if interrupted is not None and record != interrupted:
+        raise RetentionError("runner_identity_changed")
     if not shutil.rmtree.avoids_symlink_attacks:
         raise RetentionError("safe_rmtree_unavailable")
     root = Path(record["root"])
@@ -1471,8 +1525,11 @@ def _retire_root_under_lock(
     }:
         raise RetentionError("receipt_status")
     proof_root = receipt.parent
-    result_identity = _evidence(result, proof_root, failed=True)
-    actual = json.loads(Path(result_identity["path"]).read_text())
+    if interrupted is None:
+        result_identity = _evidence(result, proof_root, failed=True)
+        actual = json.loads(Path(result_identity["path"]).read_text())
+    else:
+        actual = {"exitCode": record["actualExitCode"]}
     failed = (
         actual.get("exitCode") != 0
         or record.get("outcome") == "failed"
@@ -1494,12 +1551,25 @@ def _retire_root_under_lock(
             raise RetentionError("junit_required")
         else:
             files[name] = _evidence(Path(filename), proof_root, failed=failed)
-    batch = _batch_result(result, proof_root, record, files, failed=failed)
+    if interrupted is None:
+        batch = _batch_result(result, proof_root, record, files, failed=failed)
+    else:
+        for name, evidence in files.items():
+            if name == "junit" and record.get("junitMissing") is True:
+                _require_missing_junit(evidence)
+                continue
+            if evidence["sha256"] is None or (
+                name == "junit" and record.get("junitMissing") is not False
+            ):
+                raise RetentionError("interrupted_evidence_changed")
+        if record["outputHashes"] != {k: v["sha256"] for k, v in files.items()}:
+            raise RetentionError("interrupted_evidence_changed")
+        batch = None
     counts = None
     if not failed:
-        counts = _junit_passed(
-            Path(files["junit"]["path"]), Path(files["stdout"]["path"]), record["nodeIds"]
-        )
+        if junit is None:
+            raise RetentionError("junit_required")
+        counts = _junit_passed(junit.absolute(), stdout.absolute(), record["nodeIds"])
     if record["status"] in {"active", "failed", "retained", "source_changed"}:
         _owner(record, root)
         record["evidence"] = files
@@ -1670,6 +1740,66 @@ def retire_root(
         )
 
 
+def recover_interrupted(
+    receipt: Path, *, parent: Path, task_id: str, candidate: str, batch_id: str
+) -> dict:
+    receipt, parent = receipt.absolute(), parent.absolute()
+    if (
+        not TASK_ID.fullmatch(task_id)
+        or not SHA.fullmatch(candidate)
+        or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", batch_id)
+        or parent.resolve(strict=True) != parent
+        or receipt.resolve(strict=True) != receipt
+        or receipt.is_relative_to(parent)
+    ):
+        raise RetentionError("recovery_identity")
+    with _task_lock(parent, task_id):
+        record = _load(receipt)
+        worker = record.get("waitedWorker")
+        if (
+            record["taskId"] != task_id
+            or record["candidate"] != candidate
+            or record["batchId"] != batch_id
+            or record["parent"] != str(parent)
+            or record["uid"] != os.getuid()
+            or record["status"]
+            not in {"failed", "sealed", "intent", "quarantined", "delete_intent"}
+            or record.get("keepFailedReason")
+            or record.get("outcome") != "failed"
+            or record.get("batchResult") is not None
+            or "resultWriteError" not in record
+            or type(record.get("actualExitCode")) is not int
+            or not isinstance(worker, dict)
+            or worker.get("nonce") != record["nonce"]
+            or worker.get("receipt") != str(receipt)
+            or type(worker.get("pid")) is not int
+            or not 1 < worker["pid"] < 2**31
+        ):
+            raise RetentionError("interruption_unproven")
+        try:
+            os.killpg(worker["pid"], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise RetentionError("worker_group_active")
+        proof = receipt.parent
+        result = proof / f"{batch_id}.result.json"
+        try:
+            result.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise RetentionError("native_result_present")
+        return _retire_root_under_lock(
+            receipt,
+            proof / f"{batch_id}.xml",
+            proof / f"{batch_id}.stdout",
+            proof / f"{batch_id}.stderr",
+            result,
+            interrupted=record,
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -1708,8 +1838,33 @@ def main() -> int:
     retire.add_argument("--stdout", type=Path, required=True)
     retire.add_argument("--stderr", type=Path, required=True)
     retire.add_argument("--result", type=Path, required=True)
+    recover = sub.add_parser("recover-interrupted")
+    recover.add_argument("--parent", type=Path, required=True)
+    recover.add_argument("--receipt", type=Path, required=True)
+    recover.add_argument("--task-id", required=True)
+    recover.add_argument("--candidate", required=True)
+    recover.add_argument("--batch-id", required=True)
     args = parser.parse_args()
     try:
+        if args.action == "recover-interrupted":
+            record = recover_interrupted(
+                args.receipt,
+                parent=args.parent,
+                task_id=args.task_id,
+                candidate=args.candidate,
+                batch_id=args.batch_id,
+            )
+            print(
+                json.dumps(
+                    {
+                        "status": record["status"],
+                        "outcome": "failed",
+                        "testExitCode": record["actualExitCode"],
+                        "resultPresent": False,
+                    }
+                )
+            )
+            return 1
         if args.action == "create":
             root = create_root(
                 args.parent,

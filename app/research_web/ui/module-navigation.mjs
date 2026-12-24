@@ -31,7 +31,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
   let rows = [], selected = '';
   if (route.page === 'progress' || key === 'settings') {
     const settingsRows = settingsSections
-      .filter(s => !s.adminOnly || account?.role === 'admin')
+      .filter(s => (!s.accountOnly || account) && (!s.adminOnly || account?.role === 'admin'))
       .map(s => [s.id, s.label, `#/settings/${s.id}`, s.group || '', s.icon || 'settings']);
     const requested = route.page === 'progress'
       ? 'progress'
@@ -54,6 +54,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     const base = [
       ['discovery', '实时资讯', '#/intel/discovery'],
       ['search', '研究洞察', '#/intel/search'],
+      ['chain', '产业图谱', '#/intel/chain'],
       ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
     ];
     if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {

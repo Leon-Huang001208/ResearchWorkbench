@@ -90,6 +90,8 @@ class CalendarCapture:
     observed_at: str
     items: tuple[CalendarEvent, ...]
     raw_sha256: str | None = None
+    captured_at: str | None = None
+    parsed_at: str | None = None
 
 
 def _safe_float(val: Any) -> float | None:
@@ -436,6 +438,7 @@ async def fetch_china_calendar(
         log.warning("china_calendar_fetch_failed", source=source_id, error_type=type(exc).__name__)
         raise StoreError("中国财经日历公开来源暂不可用", "china_calendar_unavailable", 502) from exc
 
+    captured_at = datetime.now(UTC)
     raw_bytes = bytes(raw)
     try:
         if source_id == "cn_macro_lpr":
@@ -448,9 +451,19 @@ async def fetch_china_calendar(
         log.warning("china_calendar_parse_failed", source=source_id, error_type=type(exc).__name__)
         raise StoreError("中国财经日历解析失败", "china_calendar_parse_failed", 502) from exc
 
-    observed_at = datetime.now(UTC).isoformat()
+    parsed_at = datetime.now(UTC)
+    if parsed_at < captured_at:
+        raise StoreError("日历采集时钟倒退", "schedule_clock_regressed", 502)
+    observed_at = parsed_at.isoformat()
     log.info("china_calendar_schedule_observed", source=source_id, rows=len(items))
-    return CalendarCapture(source_id, observed_at, items, sha256(raw_bytes).hexdigest())
+    return CalendarCapture(
+        source_id,
+        observed_at,
+        items,
+        sha256(raw_bytes).hexdigest(),
+        captured_at.isoformat(),
+        observed_at,
+    )
 
 
 async def fetch_official_schedule(source_id: str, *, transport=None) -> CalendarCapture:
@@ -465,7 +478,7 @@ async def fetch_official_schedule(source_id: str, *, transport=None) -> Calendar
         raise StoreError(
             "公开事件来源本次不可用，检查点已保留", "event_source_unavailable", 502
         ) from exc
-    observed_at = datetime.now(UTC).isoformat()
+    captured_at = datetime.now(UTC)
     if url != sources.endpoint(source_id) or len(raw) > MAX_CAPTURE_BYTES:
         log.warning("market_calendar_source_contract_mismatch", source=source_id)
         raise StoreError("财经日历来源或响应大小异常", "market_calendar_source_invalid", 502)
@@ -479,5 +492,15 @@ async def fetch_official_schedule(source_id: str, *, transport=None) -> Calendar
         )
         for row in parsed["events"]
     )
+    parsed_at = datetime.now(UTC)
+    if parsed_at < captured_at:
+        raise StoreError("日历采集时钟倒退", "schedule_clock_regressed", 502)
     log.info("market_calendar_schedule_observed", source=source_id, rows=len(items))
-    return CalendarCapture(source_id, observed_at, items, sha256(raw).hexdigest())
+    return CalendarCapture(
+        source_id,
+        captured_at.isoformat(),
+        items,
+        sha256(raw).hexdigest(),
+        captured_at.isoformat(),
+        parsed_at.isoformat(),
+    )
