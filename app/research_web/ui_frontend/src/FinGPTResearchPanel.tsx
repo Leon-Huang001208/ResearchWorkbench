@@ -6,6 +6,7 @@ import type {
   AiNoteItem,
   FilePreviewResponse,
   FinGPTM2Api,
+  FinGPTM3Api,
   QualitySummary,
   ResearchPanelTabId,
   ResearchSource,
@@ -147,6 +148,7 @@ export interface FinGPTResearchPanelProps {
   legacyQuality?: string;
   legacyIssues?: string[];
   m2?: FinGPTM2Api;
+  m3?: FinGPTM3Api;
   onOpenMaterialModal?: () => void;
   onExcerptToNotes?: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<void>;
   onOpenSource?: (n: number) => void;
@@ -662,6 +664,7 @@ export function FinGPTResearchPanel({
   legacyQuality,
   legacyIssues,
   m2,
+  m3,
   onOpenMaterialModal,
   onExcerptToNotes,
   onLog,
@@ -674,7 +677,9 @@ export function FinGPTResearchPanel({
   const [noteDraft, setNoteDraft] = useState(userNotes.content);
   const [injectToContext, setInjectToContext] = useState(userNotes.injectToContext);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [savingNotesKb, setSavingNotesKb] = useState(false);
   const [noteError, setNoteError] = useState('');
+  const [noteErrorRoute, setNoteErrorRoute] = useState('');
   const saveTimerRef = useRef<number | null>(null);
   const lastSavedRef = useRef(userNotes.content);
 
@@ -690,6 +695,7 @@ export function FinGPTResearchPanel({
     lastSavedRef.current = userNotes.content;
     setSaveState('idle');
     setNoteError('');
+    setNoteErrorRoute('');
   }, [sessionId, userNotes.content, userNotes.injectToContext]);
 
   useEffect(() => {
@@ -867,6 +873,29 @@ export function FinGPTResearchPanel({
   function exportLocalMarkdownNote() {
     const content = noteDraft || '# 研究笔记\n';
     downloadBlob(new Blob([content], { type: 'text/markdown;charset=utf-8' }), `FinGPT-研究笔记-${sessionId || 'local'}.md`);
+  }
+
+  async function handleSaveNotesToKnowledge() {
+    if (!m3 || !sessionId || savingNotesKb) return;
+    setSavingNotesKb(true);
+    setNoteError('');
+    setNoteErrorRoute('');
+    try {
+      await m3.saveToKnowledge({
+        scope: 'notes',
+        title: '研究笔记',
+        markdown: noteDraft,
+      });
+      notifyToast('已保存研究笔记到知识库');
+    } catch (err) {
+      setNoteError(errorText(err));
+      if (err && typeof err === 'object' && 'payload' in err) {
+        const p = (err as { payload?: { settings_route?: unknown } }).payload;
+        if (typeof p?.settings_route === 'string') setNoteErrorRoute(p.settings_route);
+      }
+    } finally {
+      setSavingNotesKb(false);
+    }
   }
 
   const tabs: ReadonlyArray<{ id: ResearchPanelTabId; label: string; count: number; icon: string }> = [
@@ -1184,6 +1213,21 @@ export function FinGPTResearchPanel({
                 />
               </div>
               <div className="fg-note-export-links">
+                {m3 && sessionId && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="fg-icon-action"
+                    data-save-notes-kb="true"
+                    aria-label="保存笔记到知识库"
+                    data-tooltip="保存到知识库"
+                    disabled={savingNotesKb || !noteDraft.trim()}
+                    pending={savingNotesKb}
+                    onClick={() => void handleSaveNotesToKnowledge()}
+                  >
+                    <ShellIcon name="book" />
+                  </Button>
+                )}
                 {mdExportHref ? (
                   <a className="rwb-button" data-variant="ghost" data-size="sm" href={mdExportHref} download>
                     <ShellIcon name="download" />
@@ -1213,7 +1257,17 @@ export function FinGPTResearchPanel({
               onChange={(e) => handleNoteChange(e.target.value)}
               onBlur={handleNoteBlur}
             />
-            {noteError && <small role="alert" className="fg-error">{noteError}</small>}
+            {noteError && (
+              <small role="alert" className="fg-error">
+                {noteError}
+                {noteErrorRoute && (
+                  <>
+                    {' '}
+                    <a href={noteErrorRoute}>前往设置</a>
+                  </>
+                )}
+              </small>
+            )}
           </div>
 
           <div className="fg-panel-block fg-ai-notes-block">
