@@ -2960,15 +2960,19 @@ class ResearchService(ModelProfilesMixin):
         }
 
     async def detail(self, sid):
+        row = self.store.session(sid)
+        if self._is_external_harness_row(row):
+            from .fingpt_harness import require_external_harness_access
+
+            require_external_harness_access(service_only=self.service_only)
+            return self.fingpt_harness.detail(sid)
         if self.service_only:
-            row = self.store.session(sid)
             return {
                 **project([]),
                 **self._external_history_summary(row),
                 "files": self.store.files(sid, read_only=True),
                 "datasets": self.datahub.summaries(sid),
             }
-        row = self.store.session(sid)
         if qa_execution.retired(self, row):
             raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
         from .scenario_handoffs import trusted_context

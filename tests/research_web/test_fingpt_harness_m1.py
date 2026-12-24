@@ -1108,8 +1108,9 @@ def test_adapter_factory_and_class_contract() -> None:
 @pytest.mark.asyncio
 async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify list/rename/delete/permanent-delete and require_model_profiles_idle skip DSH RPCs for external harness sessions."""
+    """Verify detail/list/rename/delete/permanent-delete and require_model_profiles_idle skip DSH RPCs for external harness sessions."""
     from app.research_web.main import create_app
     from app.research_web.service import ResearchService
 
@@ -1117,6 +1118,11 @@ async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
 
     class _FakeDSHClient:
         supports_embedded_execution = True
+
+        async def history(self, session_id: str) -> list[dict[str, Any]]:
+            raise AssertionError(
+                f"DSH history() must not be invoked for external_harness session: {session_id}"
+            )
 
         async def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
             rpc_calls.append((method, dict(params)))
@@ -1156,9 +1162,25 @@ async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
         await service.require_model_profiles_idle()
         store.data["sessions"][sid]["status"] = "idle"
 
-        # 3. PATCH rename + DELETE soft-delete + DELETE permanent via HTTP routes skip DSH RPCs
+        # 3. GET /api/research/sessions/{sid} (deep-link reload without &harness=1) delegates to fingpt_harness.detail & enforces primary-only guard
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r_detail = await client.get(f"/api/research/sessions/{sid}")
+            assert r_detail.status_code == 200
+            detail_body = r_detail.json()
+            assert detail_body["id"] == sid
+            assert detail_body["session_family"] == "external_harness"
+            assert detail_body["harness_id"] == "builtin-codex"
+
+            # Non-primary multiuser tenant is denied with 403 external_harness_forbidden
+            monkeypatch.setenv("RWB_TENANT_MODE", "1")
+            monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+            r_denied = await client.get(f"/api/research/sessions/{sid}")
+            assert r_denied.status_code == 403
+            monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+            monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+
+            # 4. PATCH rename + DELETE soft-delete + DELETE permanent via HTTP routes skip DSH RPCs
             r_rename = await client.patch(
                 f"/api/research/sessions/{sid}",
                 json={"title": "重命名后的外置会话"},
