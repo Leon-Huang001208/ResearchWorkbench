@@ -63,6 +63,7 @@ FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
 GOVERNANCE_JS_TESTS = frozenset(
     {
         "tests/javascript/actions_quota_governance.test.mjs",
+        "tests/javascript/contract_reuse.test.mjs",
         "tests/javascript/documentation_governance.test.mjs",
         "tests/javascript/research_web_architecture.test.mjs",
         "tests/javascript/research_web_bootstrap_dispatch.test.mjs",
@@ -133,6 +134,7 @@ FULL_FORCE_PATHS = frozenset(
         "rwb-docker",
         "scripts/setup_web.py",
         "scripts/ci_scope.py",
+        "scripts/contract_reuse.mjs",
         "scripts/select_ci_pytest_shard.py",
         "scripts/ci_pytest_weights.json",
         "scripts/run_ci_pytest_partitions.py",
@@ -733,28 +735,30 @@ def changed_pr_files(base: str, head: str) -> list[str]:
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) and sha != "0" * 40 for sha in (base, head)):
         return []
     try:
-        fetch = subprocess.run(
-            [
-                "git",
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=false",
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-auto-maintenance",
-                "--depth=1",
-                "origin",
-                base,
-                head,
-            ],
-            capture_output=True,
-            check=False,
-        )
-        if fetch.returncode != 0:
-            log.warning("ci_scope_git_fetch_failed returncode=%s", fetch.returncode)
-            return []
+        # The workflow already checked out both trees and the refresh history.
+        if os.environ.get("RWB_SCOPE_LOCAL") != "1":
+            fetch = subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-auto-maintenance",
+                    "--depth=1",
+                    "origin",
+                    base,
+                    head,
+                ],
+                capture_output=True,
+                check=False,
+            )
+            if fetch.returncode != 0:
+                log.warning("ci_scope_git_fetch_failed returncode=%s", fetch.returncode)
+                return []
         diff = subprocess.run(
             ["git", "diff", "--name-status", "--no-renames", "-z", base, head],
             capture_output=True,
