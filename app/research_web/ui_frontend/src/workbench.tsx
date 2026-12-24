@@ -335,9 +335,9 @@ function Workbench({
     return () => screen.removeEventListener('change', update);
   }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
-  const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
+  const sharedDesk = Boolean(reactFinGPT && fingpt?.terminal?.openReferences);
 
-  const researchHistory = Boolean(sharedDesk && !settings);
+  const researchHistory = sharedDesk;
   const contextProps: ContextPanelProps | null = normalizeContext(context) ?? (researchHistory ? {
     mobileOpen: historyMobile && !!topbarProps.contextOpen, badgeLabel: 'FINGPT',
     terminalTabs: ['references'], selectedTab: 'references', panelHtml: '', showLauncher: !fingpt?.sessionId,
@@ -425,11 +425,17 @@ function Workbench({
   );
 
   const lastBackgroundRef = useRef<{
+    className: string;
     topbarProps: TopbarProps;
     sidebarProps: SecondarySidebarProps | null;
     rail: PrimaryRailProps;
     main: React.ReactNode;
     hash: string;
+    hideLeft: boolean;
+    sharedDesk: boolean;
+    researchHistory: boolean;
+    contextProps: ContextPanelProps | null;
+    fingpt: FinGPTWorkspaceProps | null;
   } | null>(null);
 
   if (!settings) {
@@ -444,34 +450,44 @@ function Workbench({
       }
     }
     lastBackgroundRef.current = {
+      className,
       topbarProps,
       sidebarProps,
       rail,
       main: nonSettingsMain,
       hash: savedHash,
+      hideLeft,
+      sharedDesk,
+      researchHistory,
+      contextProps,
+      fingpt,
     };
   }
 
-  const effectiveTopbar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.topbarProps : topbarProps;
-  const effectiveSidebar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.sidebarProps : sidebarProps;
-  const effectiveRail: PrimaryRailProps =
-    settings && lastBackgroundRef.current
-      ? { ...lastBackgroundRef.current.rail, page: rail.page }
-      : rail;
+  const bg = settings ? lastBackgroundRef.current : null;
+  const effectiveClassName = bg ? bg.className : className;
+  const effectiveTopbar = bg ? bg.topbarProps : topbarProps;
+  const effectiveSidebar = bg ? bg.sidebarProps : sidebarProps;
+  const effectiveRail: PrimaryRailProps = bg ? { ...bg.rail, page: rail.page } : rail;
+  const effectiveHideLeft = bg ? bg.hideLeft : hideLeft;
+  const effectiveSharedDesk = bg ? bg.sharedDesk : sharedDesk;
+  const effectiveResearchHistory = bg ? bg.researchHistory : researchHistory;
+  const effectiveContextProps = bg ? bg.contextProps : contextProps;
+  const effectiveFingpt = bg ? bg.fingpt : fingpt;
   const showConversationSidebar = Boolean(effectiveSidebar && effectiveSidebar.mode === 'conversation');
 
   return (
     <>
       <div
-        className={`${className} rwb-single-sidebar-shell ${hideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
+        className={`${effectiveClassName} rwb-single-sidebar-shell ${effectiveHideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
         data-shell-marker="rwb-shell-ready"
       >
         <Topbar
           {...effectiveTopbar}
-          hasContextControl={!sharedDesk && effectiveTopbar.hasContextControl}
+          hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
-          secondaryOpen={researchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
-          onToggleResearchHistory={researchHistory ? () => {
+          secondaryOpen={effectiveResearchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
+          onToggleResearchHistory={effectiveResearchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
             else setHistoryCollapsed(collapsed => !collapsed);
           } : undefined}
@@ -484,22 +500,18 @@ function Workbench({
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
+          {settings ? (lastBackgroundRef.current?.main ?? null) : nonSettingsMain}
           {settings ? (
-            <>
-              {lastBackgroundRef.current?.main ?? null}
-              <div className="page-content" key="rwb-settings-page">
-                {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
-                <SettingsWorkbench {...settings} />
-              </div>
-            </>
-          ) : (
-            nonSettingsMain
-          )}
+            <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
+              {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
+              <SettingsWorkbench {...settings} />
+            </div>
+          ) : null}
         </main>
-        {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
-        {contextProps ? <ContextPanel {...contextProps} spaceOpen={!!topbarProps.contextOpen}
-          study={researchHistory && fingpt ? fingpt : undefined}
-          referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
+        {effectiveSharedDesk && <ResearchSplitter open={!!effectiveTopbar.contextOpen} />}
+        {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
+          study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
+          referenceHost={effectiveSharedDesk ? setReferenceHost : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button
