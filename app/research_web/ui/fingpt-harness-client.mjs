@@ -130,6 +130,58 @@ export function resolveSessionFamily(detail) {
   return 'builtin';
 }
 
+export function emptyHarnessesCatalog() {
+  return { allowed: false, access_allowed: false, items: [], preference: null };
+}
+
+export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
+  const allowed = data?.allowed !== false && data?.access_allowed !== false;
+  catalog.harnesses = allowed
+    ? { ...data, allowed: true, access_allowed: true, items: asArray(data?.items), preference: data?.preference || null }
+    : emptyHarnessesCatalog();
+  if (allowed && !state.route.sessionId && state.selectedHarnessId === undefined) {
+    const pref = data?.preference || {};
+    const preferredId = pref.effective_harness_id || pref.harness_id || '';
+    if (preferredId) {
+      state.selectedHarnessId = preferredId;
+      state.selectedHarnessModel = pref.effective_model || pref.model || '';
+    }
+  }
+  if (allowed) void loadCatalog(['harnessSessions']);
+}
+
+export function handleHarnessesCatalogError({ name, catalog, error, safeLog }) {
+  if (name === 'harnesses') {
+    catalog.harnesses = emptyHarnessesCatalog();
+    safeLog('harnesses_unavailable', { status: error?.status });
+  } else if (name === 'harnessSessions') {
+    catalog.harnessSessions = [];
+  } else {
+    return;
+  }
+  if (error?.status === 403 || error?.code === 'external_harness_forbidden') {
+    delete catalog.errors[name];
+    delete catalog.errorDetails[name];
+  }
+}
+
+export function bindHarnessesCatalogSync(loadCatalog) {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('rwb:harnesses-updated', () => {
+      void loadCatalog(['harnesses']);
+    });
+  }
+}
+
+export function fetchCatalogEntry(name, api, state, currentSettingsSection) {
+  if (name === 'deletedSessions') return api.sessions('deleted');
+  if (name === 'harnesses') return api.harnesses(true);
+  if (name === 'harnessSessions') return api.fingptHarnessSessions();
+  if (name === 'tabbit') return api.tabbitStatus();
+  if (name === 'integrations') return api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all');
+  return api[name]();
+}
+
 export function harnessesAuthorized(catalog) {
   const registry = catalog?.harnesses;
   if (!registry || typeof registry !== 'object') return false;

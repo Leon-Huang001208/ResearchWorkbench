@@ -3,7 +3,7 @@ import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './c
 import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
 import { terminalModel } from './fingpt-terminal.mjs';
-import { createOptimisticModelSwitcher } from './fingpt-harness-client.mjs';
+import { applyHarnessesCatalog, bindHarnessesCatalogSync, createOptimisticModelSwitcher, emptyHarnessesCatalog, fetchCatalogEntry, handleHarnessesCatalogError } from './fingpt-harness-client.mjs';
 import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
@@ -233,7 +233,7 @@ function updateGlobalSearchResults() {
 const defaultCatalogNames = ['runtime', 'models', 'workspaces', 'sessions', 'capabilities', 'tools', 'reportWorkflows'];
 const reportWorkflowsAllowed = canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__);
 if (!reportWorkflowsAllowed) defaultCatalogNames.splice(defaultCatalogNames.indexOf('reportWorkflows'), 1);
-const catalog = { runtime: null, tabbit: null, harnesses: { allowed: false, access_allowed: false, items: [], preference: null }, harnessSessions: [], integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
+const catalog = { runtime: null, tabbit: null, harnesses: emptyHarnessesCatalog(), harnessSessions: [], integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
 const catalogPendingCounts = new Map();
 const catalogRequestGenerations = new Map();
 
@@ -2361,28 +2361,11 @@ async function loadCatalog(names = defaultCatalogNames) {
   render();
   await Promise.all(requests.map(async ({ name, generation }) => {
     try {
-      const data = name === 'deletedSessions' ? await api.sessions('deleted') : name === 'harnesses' ? await api.harnesses(true) : name === 'harnessSessions' ? await api.fingptHarnessSessions() : name === 'tabbit' ? await api.tabbitStatus() : name === 'integrations' ? await api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all') : await api[name]();
+      const data = await fetchCatalogEntry(name, api, state, currentSettingsSection);
       if (!isLatestCatalogRequest(name, generation)) return;
       if (name === 'runtime') catalog.runtime = data;
-      else if (name === 'harnesses') {
-        const allowed = data?.allowed !== false && data?.access_allowed !== false;
-        catalog.harnesses = allowed
-          ? { ...data, allowed: true, access_allowed: true, items: Array.isArray(data?.items) ? data.items : [], preference: data?.preference || null }
-          : { allowed: false, access_allowed: false, items: [], preference: null };
-        if (allowed && !state.route.sessionId && state.selectedHarnessId === undefined) {
-          const pref = data?.preference || {};
-          const preferredId = pref.effective_harness_id || pref.harness_id || '';
-          const preferredModel = pref.effective_model || pref.model || '';
-          if (preferredId) {
-            state.selectedHarnessId = preferredId;
-            state.selectedHarnessModel = preferredModel;
-          }
-        }
-        if (allowed) void loadCatalog(['harnessSessions']);
-      }
-      else if (name === 'harnessSessions') {
-        catalog.harnessSessions = Array.isArray(data?.items) ? data.items : [];
-      }
+      else if (name === 'harnesses') applyHarnessesCatalog({ catalog, state, data, loadCatalog });
+      else if (name === 'harnessSessions') catalog.harnessSessions = Array.isArray(data?.items) ? data.items : [];
       else if (name === 'tabbit') catalog.tabbit = data;
       else if (name === 'models') { catalog.models = data.groups || []; catalog.modelFailures = data.failures || []; }
       else if (name === 'dataCatalog') catalog.dataCatalog = {
@@ -2432,21 +2415,7 @@ async function loadCatalog(names = defaultCatalogNames) {
       catalog.errors[name] = error.message;
       catalog.errorDetails[name] = { message: error.message || '', code: error.code || '', status: error.status ?? null };
       if (name === 'runtime' || name === 'tabbit') catalog[name] = null;
-      if (name === 'harnesses') {
-        catalog.harnesses = { allowed: false, access_allowed: false, items: [], preference: null };
-        if (error?.status === 403 || error?.code === 'external_harness_forbidden') {
-          delete catalog.errors[name];
-          delete catalog.errorDetails[name];
-        }
-        safeLog('harnesses_unavailable', { status: error?.status });
-      }
-      if (name === 'harnessSessions') {
-        catalog.harnessSessions = [];
-        if (error?.status === 403 || error?.code === 'external_harness_forbidden') {
-          delete catalog.errors[name];
-          delete catalog.errorDetails[name];
-        }
-      }
+      handleHarnessesCatalogError({ name, catalog, error, safeLog });
       if (name === 'modelProfiles') { catalog.modelProfiles = []; safeLog('composer_profiles_unavailable'); }
       if (name === 'localIntegrations') { catalog.localIntegrations = invalidateLocalIntegrationSnapshot(catalog.localIntegrations); scheduleLocalStatusRefresh(); }
     }
@@ -3434,29 +3403,12 @@ root.addEventListener('keydown', (event) => {
   }
 });
 
-const switchComposerModel = createOptimisticModelSwitcher({
-  state,
-  catalog,
-  api,
-  render,
+const configureComposerModel = createOptimisticModelSwitcher({
+  state, catalog, api, render, safeLog,
   notify: (message, options) => globalThis.__RWB_TOAST__?.show?.(message, options),
-  safeLog,
-  onBuiltinEngineChange: (engine) => {
-    if (!state.route.sessionId) {
-      try { controller.setTerminalOptions(engine); } catch { /* ignore if not on terminal */ }
-    }
-  },
+  onBuiltinEngineChange: (engine) => { if (!state.route.sessionId) { try { controller.setTerminalOptions(engine); } catch {} } },
 });
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('rwb:harnesses-updated', () => {
-    void loadCatalog(['harnesses']);
-  });
-}
-
-async function configureComposerModel(value) {
-  return switchComposerModel(value);
-}
+bindHarnessesCatalogSync(loadCatalog);
 
 root.addEventListener('change', async (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
