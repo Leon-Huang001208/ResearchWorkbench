@@ -590,7 +590,10 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
         return { userNotes: { content: payload.text, injectToContext: true, updatedAt: Date.now() }, aiNotes: [] };
       },
       notesExportUrl: (fmt) => `/api/research/fingpt-harness/sessions/ext-m2/notes/export?format=${fmt}`,
-      listFolders: async () => [{ id: 'fld-1', name: '白酒专题', sessionCount: 1 }],
+      listFolders: async () => {
+        m2Calls.push(['listFolders']);
+        return [{ id: 'fld-1', name: '白酒专题', sessionCount: 1 }];
+      },
       createFolder: async (name) => {
         m2Calls.push(['createFolder', name]);
         return { item: { id: 'fld-2', name }, items: [{ id: 'fld-1', name: '白酒专题' }, { id: 'fld-2', name }] };
@@ -841,6 +844,19 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(260);
     assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.q === '600519'));
     assert.match(historyAside.textContent, /匹配 600519\.SH 现金流表现稳健/);
+
+    // 7b. Re-rendering with a fresh m2 object identity triggers 0 extra listFolders / searchSessions / searchReports calls (#122)
+    const callsBeforeRepaint = m2Calls.length;
+    const freshTerminal = { ...terminal, m2: { ...mockM2 } };
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal: freshTerminal }),
+    });
+    await flush(260);
+    assert.equal(m2Calls.length, callsBeforeRepaint, 'Re-rendering with fresh m2 object must trigger 0 extra listFolders/searchSessions/library fetches');
 
     // 8. Smart auto-hide on empty home
     const homeState = { ...state, route: { page: 'fingpt', terminal: true }, detail: null };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select } from './components';
 import { ShellIcon } from './icons';
 import type { FinGPTM2Api, ResearchStudyItem, SessionFolderItem } from './fingpt-m2-types';
@@ -112,11 +112,17 @@ export function FinGPTHistorySidebar({
   const [manageBusy, setManageBusy] = useState(false);
   const [manageError, setManageError] = useState('');
 
-  // Load folders once when m2 is available
+  const m2Ref = useRef(m2);
+  m2Ref.current = m2;
+  const hasM2 = Boolean(m2);
+
+  // Load folders once when m2 becomes available (never re-fetch on parent re-render with fresh m2 object)
   useEffect(() => {
-    if (!m2) return;
+    if (!hasM2) return;
+    const api = m2Ref.current;
+    if (!api) return;
     let cancelled = false;
-    void m2
+    void api
       .listFolders()
       .then((items) => {
         if (!cancelled) setFolders(items);
@@ -127,13 +133,13 @@ export function FinGPTHistorySidebar({
     return () => {
       cancelled = true;
     };
-  }, [m2]);
+  }, [hasM2]);
 
   // Backend search when query/filters are active
   useEffect(() => {
     const q = query.trim();
-    const needsBackendSearch = Boolean(m2 && (q || statusFilter !== 'active' || modeFilter !== 'all'));
-    if (!needsBackendSearch || !m2) {
+    const needsBackendSearch = Boolean(hasM2 && (q || statusFilter !== 'active' || modeFilter !== 'all'));
+    if (!needsBackendSearch) {
       setSearchResults(null);
       setSearching(false);
       return;
@@ -141,7 +147,12 @@ export function FinGPTHistorySidebar({
     let cancelled = false;
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void m2
+      const api = m2Ref.current;
+      if (!api) {
+        if (!cancelled) setSearching(false);
+        return;
+      }
+      void api
         .searchSessions({ q, status: statusFilter, mode: modeFilter, limit: 50 })
         .then((res) => {
           if (!cancelled) setSearchResults(res.items);
@@ -157,7 +168,7 @@ export function FinGPTHistorySidebar({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, statusFilter, modeFilter, m2]);
+  }, [query, statusFilter, modeFilter, hasM2]);
 
   const effectiveItems = useMemo(() => {
     if (searchResults !== null) return searchResults;

@@ -58,6 +58,9 @@ export function FinGPTMaterialModal({
 
   const [attaching, setAttaching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const m2Ref = useRef(m2);
+  m2Ref.current = m2;
+  const hasM2 = Boolean(m2);
 
   useEffect(() => {
     if (!open) return;
@@ -65,12 +68,17 @@ export function FinGPTMaterialModal({
   }, [open]);
 
   useEffect(() => {
-    if (!open || tab !== 'knowledge' || !m2) return;
+    if (!open || tab !== 'knowledge' || !hasM2) return;
     let cancelled = false;
     setKbLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
-      void m2
+      const api = m2Ref.current;
+      if (!api) {
+        if (!cancelled) setKbLoading(false);
+        return;
+      }
+      void api
         .searchKnowledge(kbQuery.trim(), 20)
         .then((items) => {
           if (!cancelled) setKbItems(items);
@@ -86,15 +94,20 @@ export function FinGPTMaterialModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, tab, kbQuery, m2]);
+  }, [open, tab, kbQuery, hasM2]);
 
   useEffect(() => {
-    if (!open || tab !== 'reports' || !m2) return;
+    if (!open || tab !== 'reports' || !hasM2) return;
     let cancelled = false;
     setRepLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
-      void m2
+      const api = m2Ref.current;
+      if (!api) {
+        if (!cancelled) setRepLoading(false);
+        return;
+      }
+      void api
         .searchReports(repQuery.trim(), 20)
         .then((items) => {
           if (!cancelled) setRepItems(items);
@@ -110,7 +123,7 @@ export function FinGPTMaterialModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, tab, repQuery, m2]);
+  }, [open, tab, repQuery, hasM2]);
 
   async function handleFiles(fileList: File[]) {
     if (!fileList.length || uploading) return;
