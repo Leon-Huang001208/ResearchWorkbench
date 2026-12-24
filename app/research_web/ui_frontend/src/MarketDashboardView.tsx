@@ -1099,6 +1099,7 @@ const MoversCard = memo(function MoversCard({
   watchedSet,
   previewSymbol,
   loading,
+  secondaryLoading = false,
   onToggleWatchlist,
   onOpenPreview,
   onRefresh,
@@ -1112,6 +1113,7 @@ const MoversCard = memo(function MoversCard({
   watchedSet: Set<string> | null | undefined;
   previewSymbol: string;
   loading: boolean;
+  secondaryLoading?: boolean;
   onToggleWatchlist: (symbol: string, name: string) => void;
   onOpenPreview: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
   onRefresh: () => void;
@@ -1290,6 +1292,7 @@ const HoldingsWatchlistCard = memo(function HoldingsWatchlistCard({
   watchedSet,
   previewSymbol,
   loading,
+  secondaryLoading = false,
   onToggleWatchlist,
   onOpenPreview,
 }: {
@@ -1299,6 +1302,7 @@ const HoldingsWatchlistCard = memo(function HoldingsWatchlistCard({
   watchedSet: Set<string> | null | undefined;
   previewSymbol: string;
   loading: boolean;
+  secondaryLoading?: boolean;
   onToggleWatchlist: (symbol: string, name: string) => void;
   onOpenPreview: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
 }) {
@@ -1551,6 +1555,7 @@ export interface MarketDashboardViewProps {
   watchedSet: Set<string> | null | undefined;
   previewSymbol: string;
   loading: boolean;
+  secondaryLoading?: boolean;
   onToggleWatchlist: (symbol: string, name: string) => void;
   onOpenPreview: (symbol: string, name: string, siblings: Array<{ symbol: string; name: string }>) => void;
   onRefresh: () => void;
@@ -1577,6 +1582,7 @@ export const MarketDashboardView = memo(function MarketDashboardView({
   watchedSet,
   previewSymbol,
   loading,
+  secondaryLoading = false,
   onToggleWatchlist,
   onOpenPreview,
   onRefresh,
@@ -1603,7 +1609,7 @@ export const MarketDashboardView = memo(function MarketDashboardView({
           onRefresh={onRefresh}
         />
       </div>
-      <ScaleBarometerCard scaleSeriesByCode={scaleSeriesByCode} loading={loading} onRefresh={onRefresh} />
+      <ScaleBarometerCard scaleSeriesByCode={scaleSeriesByCode} loading={loading || secondaryLoading} onRefresh={onRefresh} />
       <div className="rwb-mkt-grid-2">
         <MoversCard
           allQuotes={allQuotes}
@@ -1614,7 +1620,7 @@ export const MarketDashboardView = memo(function MarketDashboardView({
           holdingsBySymbol={holdingsBySymbol}
           watchedSet={watchedSet}
           previewSymbol={previewSymbol}
-          loading={loading}
+          loading={loading || secondaryLoading}
           onToggleWatchlist={onToggleWatchlist}
           onOpenPreview={onOpenPreview}
           onRefresh={onRefresh}

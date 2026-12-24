@@ -661,6 +661,7 @@ export function createMarketHubController({
   const state = {
     activeView: 'dashboard',
     loading: false,
+    secondaryLoading: false,
     macroLoading: false,
     livePollingActive: false,
     lastUpdatedAt: '',
@@ -1415,6 +1416,7 @@ export function createMarketHubController({
   }
 
   function kickOffDashboardSecondary(refresh, ticket) {
+    state.secondaryLoading = true;
     secondaryPromise = Promise.allSettled([
       loadLiveMacroTape(refresh, ticket),
       loadLakeAnchors(refresh, ticket),
@@ -1424,7 +1426,12 @@ export function createMarketHubController({
       loadPitOverview(refresh, ticket),
       loadPitVetoes(refresh, ticket),
       loadLogicThemes(refresh, ticket),
-    ]);
+    ]).finally(() => {
+      if (ticket === generation) {
+        state.secondaryLoading = false;
+        onChange();
+      }
+    });
     return secondaryPromise;
   }
 
@@ -1433,6 +1440,9 @@ export function createMarketHubController({
     state.loading = true;
     syncWatchedSet();
     onChange();
+
+    // Stage 2 (async non-blocking secondary) starts concurrently so fast local/macro anchors hydrate without waiting behind all-A quotes.
+    void kickOffDashboardSecondary(refresh, ticket);
 
     // Stage 1 (immediate core): global indices (+ extended), all quotes, today's sector flows, active holdings.
     await Promise.allSettled([
@@ -1447,9 +1457,6 @@ export function createMarketHubController({
     state.lastUpdatedAt = stampNow();
     syncWatchedSet();
     onChange();
-
-    // Stage 2 (async non-blocking secondary): true cross-asset tape, lake anchors, scale klines, limit-up, PIT overview/vetoes, Logic themes.
-    void kickOffDashboardSecondary(refresh, ticket);
   }
 
   async function loadRanking({ refresh = false } = {}) {

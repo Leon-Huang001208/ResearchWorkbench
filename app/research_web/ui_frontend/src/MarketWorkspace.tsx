@@ -181,6 +181,7 @@ export function MarketWorkspace(rawProps: MarketWorkspaceProps) {
             scaleSeriesByCode={props.scaleSeriesByCode ?? {}} holdingsBySymbol={props.holdingsBySymbol}
             vetoesBySymbol={props.vetoesBySymbol} watchedSet={props.watchedSet}
             previewSymbol={previewSymbol} loading={Boolean(props.loading)}
+            secondaryLoading={Boolean(props.secondaryLoading)}
             onToggleWatchlist={onToggleWatchlist} onOpenPreview={onOpenPreview} onRefresh={onRefresh}
           />
         )}

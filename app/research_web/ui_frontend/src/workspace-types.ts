@@ -611,6 +611,7 @@ export interface MarketHubProps {
   activeView: MarketHubView;
   legacyQuotesBanner?: boolean;
   loading?: boolean;
+  secondaryLoading?: boolean;
   macroLoading?: boolean;
   livePollingActive?: boolean;
   lastUpdatedAt?: string;
