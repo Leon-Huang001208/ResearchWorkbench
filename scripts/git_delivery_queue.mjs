@@ -7,7 +7,7 @@ import { performance } from 'node:perf_hooks';
 // remains authoritative, including when another caller does not use tickets.
 const prefix = 'delivery-ticket-';
 const token = /^[a-z0-9][a-z0-9-]{0,79}$/;
-const phases = new Set(['acquired','fsck','start','prepare','backup','verify','adopt','publish','status','cleanup','ready','collect','queue','record']);
+const phases = new Set(['acquired','fsck','start','prepare','backup','verify','adopt','publish','status','cleanup','ready','collect','queue','single','record']);
 const fail = code => { throw Object.assign(new Error(code), {code}); };
 
 function readRecord(file) {

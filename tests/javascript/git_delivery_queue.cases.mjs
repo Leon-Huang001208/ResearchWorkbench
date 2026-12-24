@@ -12,7 +12,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(stateDirectory, {recursive:true, force:true}));
   const lock = path.join(stateDirectory, 'repository.lock');
   const status = () => deliveryQueueStatus(stateDirectory);
-  const run = (taskId, waitMs, work) => withDeliveryQueue({stateDirectory, taskId, action:'prepare', waitMs}, async ({phase}) => {
+  const run = (taskId, waitMs, work, action = 'prepare') => withDeliveryQueue({stateDirectory, taskId, action, waitMs}, async ({phase}) => {
     try { fs.writeFileSync(lock, JSON.stringify({pid:process.pid, nonce:randomUUID()}), {flag:'wx', mode:0o600}); }
     catch (error) { if (error.code === 'EEXIST') error.code = 'REPOSITORY_LOCKED'; throw error; }
     try { phase('acquired'); return await work(phase); }
@@ -41,6 +41,26 @@ test('delivery progress is scoped to the actual lock and waiting operations keep
   });
   await Promise.all([first, second]);
   assert.deepEqual(order, ['first','second']);
+  assert.deepEqual(status(), {holder:null, waiting:[]});
+  assert.deepEqual(fs.readdirSync(stateDirectory), []);
+});
+
+test('delivery progress tracks single through waiting, ownership and release', async t => {
+  const {run, status, stateDirectory} = fixture(t);
+  let single, waiting;
+  await run('holder', 0, () => {
+    single = run('member', 5000, phase => {
+      phase('single');
+      const {holder} = status();
+      assert.equal(holder.taskId, 'member');
+      assert.equal(holder.action, 'single');
+      assert.equal(holder.phase, 'single');
+    }, 'single');
+    waiting = status().waiting;
+  });
+  await single;
+  assert.deepEqual(waiting.map(({taskId, action}) => [taskId, action]), [['member', 'single']]);
+  await assert.rejects(run('member', 0, assert.fail, 'unknown'), {code:'DELIVERY_ARGUMENT_INVALID'});
   assert.deepEqual(status(), {holder:null, waiting:[]});
   assert.deepEqual(fs.readdirSync(stateDirectory), []);
 });
