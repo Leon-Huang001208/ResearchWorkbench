@@ -302,6 +302,7 @@
         "app/research_web/specialists/",
         "app/research_web/maintenance.py",
         "app/research_web/logic/",
+        "app/research_web/project_plans.py",
         "app/research_web/analytics_catalog.py",
         "app/research_web/delivery_center.py",
         "app/research_web/analytics_splits.py",
@@ -1165,6 +1166,7 @@
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
         "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_retention.py",
         "app/research_web/system_observation.py",
         "app/research_web/report_handoff_bridge.py",
         "app/research_web/system_business.py",
@@ -1183,6 +1185,7 @@
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
         "docs/research-web-etf-weekly-production.md",
+        "docs/research-web-system-retention.md",
         "docs/research-web-system-impact.md"
       ],
       "tests": [
@@ -8635,6 +8638,27 @@
       "source": "app/research_web/logic/routes.py",
       "prefix": "/api/research/logic",
       "declaredPath": "/themes/{slug}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/retention",
+      "declaredPath": "/retention",
+      "prefix": "/api/server/system",
+      "source": "app/research_web/multiuser/system_retention_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
     },
     {
       "method": "POST",

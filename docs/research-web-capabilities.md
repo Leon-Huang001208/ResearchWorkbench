@@ -1,5 +1,7 @@
 # Research Web 能力包与版本
 
+已发布技能支持 `tool:`、`package:`、`data:`、`dataset:` 和 `readiness:` 组合筛选。数据能力和数据集需匹配同一条声明。发现结果不授权调用，详见[技能目录](architecture/research-web/07-capabilities.md)。
+
 内置能力迁移旧 `datahub_*` 依赖时按工具标识匹配 `TASKS`。现行十域 48 个规范业务工具与下文 2026-12-03 的历史清单分开核对。
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。

@@ -1036,25 +1036,115 @@ def test_attribution_not_exposed_by_preservation_get(api):
     assert (
         client.post("/api/research/knowledge/read", json=read, headers=headers).status_code == 403
     )
+    denied = client.get(url)
+    assert denied.status_code == 403 and "A cited paragraph" not in denied.text
+    upstream.active = True
     response = client.get(url)
-    assert response.status_code == 200
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
     manifest = response.json()
-    assert (
-        "attributions" not in manifest
-        and payload["attributions"][0]["statement"] not in response.text
-    )
+    assert "attributions" not in manifest
+    assert payload["attributions"][0]["statement"] not in response.text
     assert (
         manifest["id"] == identifier and manifest["excerpts"][0]["content"] == "A cited paragraph"
     )
     sha = manifest["documents"][0]["sha256"]
-    assert client.get(f"{url}/original/{sha}").content == upstream.original_bytes
+    download = f"{url}/original/{sha}"
+    upstream.active = False
+    denied = client.get(download)
+    assert denied.status_code == 403 and upstream.original_bytes not in denied.content
     upstream.active = True
+    assert client.get(download).content == upstream.original_bytes
     assert (
         client.post("/api/research/knowledge/read", json=read, headers=headers).json()["items"][0][
             "category"
         ]
         == "forecast"
     )
+
+
+def test_preserved_content_requires_separate_live_permissions(api):
+    client, host, upstream, _ = api
+    payload, read, headers = _attributed(api)
+    url = f"/api/research/knowledge/evidence/{read['evidence_ids'][0]}"
+    sha = client.get(url).json()["documents"][0]["sha256"]
+    download = f"{url}/original/{sha}"
+    upstream.calls.clear()
+    for foreign in ("capture_ref", "0" * 64):
+        assert client.get(f"{url}/original/{foreign}").status_code == 404
+    assert ("original", "d1") not in upstream.calls
+    invalid = client.post(
+        "/api/research/knowledge/freeze", json={**payload, "capture_ref": sha}, headers=headers
+    )
+    assert invalid.status_code == 422
+    upstream.download_allowed = False
+    assert client.get(url).status_code == 200
+    denied = client.get(download)
+    assert denied.status_code == 403 and upstream.original_bytes not in denied.content
+    upstream.download_allowed = True
+    upstream.hit["content"] = "replacement"
+    denied = client.get(url)
+    assert denied.status_code == 409 and "A cited paragraph" not in denied.text
+    receipt = client.post("/api/research/knowledge/freeze", json=payload, headers=headers)
+    assert receipt.status_code == 200 and receipt.json()["id"] == read["evidence_ids"][0]
+    assert "excerpts" not in receipt.json() and "A cited paragraph" not in receipt.text
+    upstream.original_bytes = b"replacement"
+    assert client.get(download).status_code == 409
+    host.store.session(payload["session_id"])["source_scope"] = []
+    assert client.get(url).status_code == client.get(download).status_code == 403
+
+
+def test_preserved_rechecks_permissions_after_upstream_read(api):
+    client, _, upstream, _ = api
+    _, read, _ = _attributed(api)
+    url = f"/api/research/knowledge/evidence/{read['evidence_ids'][0]}"
+    sha = client.get(url).json()["documents"][0]["sha256"]
+    original = upstream.original
+
+    async def revoke(identifier):
+        data = await original(identifier)
+        upstream.active = False
+        return data
+
+    upstream.original = revoke
+    denied = client.get(f"{url}/original/{sha}")
+    assert denied.status_code == 403 and upstream.original_bytes not in denied.content
+    upstream.active = True
+    bases = upstream.knowledge_bases
+    chunks = upstream.chunks
+
+    async def revoked():
+        return []
+
+    async def revoke_library(identifier):
+        upstream.knowledge_bases = revoked
+        return await chunks(identifier)
+
+    upstream.chunks = revoke_library
+    assert client.get(url).status_code == 403
+    upstream.knowledge_bases = bases
+    upstream.chunks = chunks
+    assert client.get(url).status_code == 200
+
+
+def test_preserved_scope_uses_original_grant_and_download_right(api):
+    from tests.research_web.test_weknora_service import approved
+
+    client, host, upstream, _ = api
+    session(client, host, upstream)
+    headers = {"X-Research-User-Action": "?1"}
+    scope = client.post(
+        "/api/research/knowledge/scopes", json=approved().model_dump(), headers=headers
+    ).json()
+    data = {"scope_id": scope["id"], "chunks": {"d1": ["c1"]}}
+    record = client.post("/api/research/knowledge/freeze", json=data, headers=headers).json()
+    url = f"/api/research/knowledge/evidence/{record['id']}"
+    download = f"{url}/original/{record['documents'][0]['sha256']}"
+    assert client.get(download).content == upstream.original_bytes
+    upstream.download_allowed = False
+    assert client.get(url).json()["excerpts"] == record["excerpts"]
+    assert client.get(download).status_code == 403
+    upstream.user = "other"
+    assert client.get(url).status_code == 403
 
 
 def test_attribution_offline_candidates(api, monkeypatch):

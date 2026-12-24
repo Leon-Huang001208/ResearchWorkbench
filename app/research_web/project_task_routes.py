@@ -1,7 +1,11 @@
 """Web ownership and gateway-only access to external research tasks."""
 
-from fastapi import APIRouter, Request
+from typing import Literal
 
+from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
+
+from .project_plans import Plan, ProjectPlan, verify_experiment
 from .project_tasks import (
     Assignment,
     Identifier,
@@ -117,3 +121,21 @@ async def manual_result(request: Request, key: Identifier, body: ManualResult):
     service = request.app.state.research
     async with service.lock:
         return ProjectTasks(service).manual_result(key, body)
+
+
+def _plan(request, mode, project_id):
+    return ProjectPlan(
+        request.app.state.research, mode, project_id, lambda ref: verify_experiment(request, ref)
+    )
+
+
+@router.get("/projects/{project_id}/plan")
+async def resume(request: Request, project_id: str, mode: Literal["claw", "fingpt"]):
+    async with request.app.state.research.lock:
+        return await run_in_threadpool(_plan(request, mode, project_id).read)
+
+
+@router.put("/projects/{project_id}/plan")
+async def save_plan(request: Request, project_id: str, mode: Literal["claw", "fingpt"], body: Plan):
+    async with request.app.state.research.lock:
+        return await run_in_threadpool(_plan(request, mode, project_id).save, body)

@@ -95,6 +95,7 @@ from .security import (
 from .system_impact_routes import configure as configure_system_impact
 from .system_impact_routes import router as system_impact_router
 from .system_recovery_routes import router as recovery_router
+from .system_retention_routes import router as retention_router
 from .system_routes import router as system_router
 from .system_versions_routes import router as versions_router
 from .watchlist_runs import configure as configure_watchlist_runs
@@ -719,6 +720,7 @@ def create_gateway(
     app.include_router(system_impact_router)
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
+    app.include_router(retention_router)
     configure_watchlist_runs(app, accounts, watchlists_store)
     app.include_router(watchlist_runs_router)
     check_handoff, forward_handoff = report_handoff_bridge.handlers(
@@ -1090,6 +1092,7 @@ def create_gateway(
             system_read = request.url.path in {
                 "/api/server/system/diagnostics",
                 "/api/server/system/recovery",
+                "/api/server/system/retention",
                 "/api/server/system/versions",
             }
             if system_read and user is not None:

@@ -412,6 +412,66 @@ class KnowledgeService(CurrentResearch):
             fail("knowledge_scope_identity_mismatch", 403)
         return scope
 
+    def _preserved_session(self, record, binding):
+        self._session(record["session_id"])
+        if not self.sync.status().get("enabled"):
+            fail("knowledge_sync_disabled", 409)
+        self._current_config(binding, record["documents"][0]["kb_id"])
+
+    @bounded
+    async def preserved(self, identifier: str, sha: str | None = None):
+        """Authorize the requested representation without changing the frozen record."""
+        async with self.lock:
+            client, binding = await self._authorized()
+            record = self.store.read("evidence", identifier)
+            documents = record["documents"]
+            if not documents or any(
+                record.get(key) != binding[key] for key in ("user_id", "workspace_id")
+            ):
+                fail("knowledge_evidence_identity_mismatch", 403)
+            current = record.get("purpose") == "current_research"
+            libraries = {row["kb_id"] for row in documents}
+            if current:
+                if record.get("origin") != binding["origin"] or len(libraries) != 1:
+                    fail("knowledge_evidence_identity_mismatch", 403)
+                self._preserved_session(record, binding)
+            elif record.get("scope_id"):
+                scope = self._scope(record["scope_id"], binding)
+                if any(row not in scope["documents"] for row in documents):
+                    fail("knowledge_document_outside_scope", 403)
+            else:
+                fail("knowledge_evidence_identity_mismatch", 403)
+
+            selected = [row for row in documents if sha is None or row["sha256"] == sha]
+            if not selected:
+                fail("knowledge_file_not_found", 404)
+            if not libraries <= {item["id"] for item in await client.knowledge_bases()}:
+                fail("knowledge_library_access_revoked", 403)
+            for row in selected:
+                doc_id = row["document_id"]
+                meta = await client.document(doc_id)
+                if meta["kb_id"] != row["kb_id"]:
+                    fail("knowledge_library_access_revoked", 403)
+                self._ready(meta)
+                if sha is None:
+                    if chunk_fingerprint(await client.chunks(doc_id)) != row["chunks_sha256"]:
+                        fail("knowledge_chunks_changed")
+                elif digest(await client.original(doc_id)) != sha:
+                    fail("knowledge_original_changed")
+
+            if not libraries <= {item["id"] for item in await client.knowledge_bases()}:
+                fail("knowledge_library_access_revoked", 403)
+            await self._still_authorized(binding)
+            if current:
+                self._preserved_session(record, binding)
+            log.info("knowledge_preserved_authorized", download=sha is not None)
+            if sha is None:
+                return {key: value for key, value in record.items() if key != "attributions"}
+            raw = self.store.original(identifier, sha)
+            if digest(raw) != sha:
+                fail("knowledge_evidence_integrity")
+            return raw
+
     @bounded
     async def research_scope(self, identifier, as_of=None):
         client, binding = await self._authorized()

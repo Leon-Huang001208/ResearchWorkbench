@@ -987,3 +987,13 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 调用方必须按账号提供可信快照和逐条授权函数 `authorized(evidence)`，确认该时点身份目录覆盖后才传 `covered=True`。禁止从客户端接收这些参数。`matched` 仅表示唯一命中主体，`issuances` 仅列出两端有可见标识且关系证据也获准的发行事实，`related` 给出对端标识。空关系不证明没有发行关系。同名多主体或一券多发行人返回 `ambiguous`，不展开关系。`no_match` 仅表示授权可见范围内无命中。缺覆盖、无可见记录或权限读取失败时返回 `insufficient_evidence`。
 
 合成示例见 `tests/research_web/test_datahub_catalog.py` 的 `TestSubjectIdentity`。本阶段仅提供解析函数，未接入生产主数据快照、自动供数或 Knowledge 路由。现有证券候选、名称相同、上市区间和研究假设均不能充当发行证据。
+
+## 按事实版本读取验证回执
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"沿用 Host 认证上下文、MarketStore 授权读取和 DataHub 单期就绪查询。验证历史仅在进程内由服务端持有，未新增路由、持久化表或外部访问。","diagrams":[]} -->
+
+在 `datahub.readiness_receipts` 中，Host 按认证上下文调用 `bind_readiness(actor=..., scope=..., dataset=..., service=..., authorize=..., receipts=history.read)`，通过返回对象的 `query(target_period=..., as_of=...)` 调用单期查询。Automation 可将此对象作为 `reader` 传给 `check_readiness`，同时注入 `datahub.readiness.query_readiness`。主体、配置、数据集、服务及回执都不得从任务参数绑定。`authorize(actor, scope, dataset)` 必须在每次调用时核对当前账号或共享权限、来源资格及配置，仅明确返回 `True` 才放行。绑定层在事实和回执读取前后核对授权。单期查询还在每次读取完成后调用 `reader.service.require_read_access(actor, scope)`，仅接受绑定主体与范围，再依次复核绑定授权、底层仓库读权限、绑定授权。任一层撤权即阻断，取消信号原样传递，无需重读事实。
+
+`ReceiptHistory` 由 Host 可信验证器持有。验证器对实际核验的整组事实构造 `EvidenceKey` 并调用 `history.record(ReadinessEvidence(...))`。回执包含采集时间、原件引用、验证时间、验证引用、规则版本和明确的通过或拒绝结论。服务端在收到时记录 UTC 时间。其他受信读取器须按完整键返回 `tuple[RecordedValidation, ...]`，含截止时可见的完整历史。只接受采集时间不晚于验证时间、验证时间不晚于登记时间的记录。迟到回执不能补写过去的就绪状态。复验按登记时间选择，后续拒绝阻止放行，冲突或倒序验证拒绝使用。进程内登记发现时钟回退或历史冲突后，该键在本实例中停止提供回执，避免继续使用旧的通过结论。
+
+历史按主体、来源与配置范围、数据集、目标日和事实版本隔离。进程重启后内存历史丢失，缺证保持阻断。当前没有生产验证器接入或跨进程存储。日历、入库、连接探测、复合行情行和模型提供的结论均不能充当验证凭证。

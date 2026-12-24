@@ -5,6 +5,7 @@ import errno
 import json
 from copy import deepcopy
 from dataclasses import replace
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
@@ -20,9 +21,12 @@ from app.research_web.multiuser.data_bridge import (
     _PendingJob,
 )
 from app.research_web.multiuser.gateway import create_gateway
+from app.research_web.multiuser.system_retention_routes import router as retention_router
 from app.research_web.multiuser.system_routes import router
+from app.research_web.operations import storage_projection
 from app.research_web.system_diagnostics import diagnose
 from app.research_web.system_impact import ImpactSource, management_impact
+from app.research_web.system_retention import Asset, Inventory, RetentionSource, retention_preview
 from tests.research_web import test_event_api
 from tests.research_web.system_device_cases import SystemDeviceCases
 from tests.research_web.system_recovery_cases import SystemRecoveryCases
@@ -1115,6 +1119,246 @@ def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
     admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
     assert mini_item["session_id"] not in admin_ids
     assert iphone_item["session_id"] not in admin_ids
+
+
+TEMP = Asset("private", "temporary", 10, True, True, True, True, True, True)
+NOW = Inventory("a", "private", date(2026, 12, 22), (TEMP,))
+
+
+def preview(*assets, budget=None):
+    return retention_preview("a", RetentionSource(replace(NOW, assets=assets, cache_budget=budget)))
+
+
+def test_retention_protection():
+    assert preview(TEMP)["temporary_candidate_bytes"] == 10
+    for key in (
+        "owner_verified",
+        "unreferenced",
+        "idle",
+        "completed",
+        "rebuildable",
+        "policy_allows",
+    ):
+        for value in (False, None, 1):
+            assert preview(replace(TEMP, **{key: value}))["protected_bytes"] == 10
+    for kind in ("original", "report", "history", "unknown", "log", "failure", "dataset"):
+        assert preview(replace(TEMP, kind=kind))["protected_bytes"] == 10
+
+
+def test_retention_budget():
+    cache = replace(TEMP, key="cache", kind="cache")
+    for limit in (None, 10, 11):
+        assert preview(cache, budget=limit)["protected_bytes"] == 10
+    result = preview(cache, TEMP, replace(cache, key="index", kind="index"), budget=9)
+    assert result["cache_excess_bytes"] == 1 and result["review_bytes"] == 20
+    assert result["temporary_candidate_bytes"] == 10 and result["protected_bytes"] == 0
+    for assets in ((TEMP, TEMP), (replace(TEMP, size=True),), (replace(TEMP, size=-1),)):
+        with pytest.raises(ValueError):
+            preview(*assets)
+
+
+def test_retention_history():
+    old = replace(NOW, day=NOW.day - timedelta(days=7), assets=(replace(TEMP, size=13),))
+    empty = replace(NOW, day=NOW.day - timedelta(days=90), assets=())
+    assert retention_preview("a", RetentionSource(NOW, (old, empty)))["growth_bytes"] == {
+        "7": -3,
+        "30": None,
+        "90": 10,
+    }
+    for row in (replace(old, tenant_id="b"), replace(old, scope="else")):
+        with pytest.raises(PermissionError):
+            retention_preview("a", RetentionSource(NOW, (row,)))
+    with pytest.raises(ValueError):
+        retention_preview("a", RetentionSource(NOW, (old, old)))
+
+
+def test_retention_projection(tmp_path):
+    root = tmp_path / "private"
+    cache = root / "market-cache" / "private"
+    report = root / "report-projects" / "private"
+    for p in (cache, report):
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"keep")
+    ops = storage_projection(SimpleNamespace(store=SimpleNamespace(root=root)))
+    assert ops["cleanable"]["reclaimable_bytes"] == 4
+    usage = {
+        "originals_bytes": 5,
+        "partitions_bytes": 0,
+        "catalog_bytes": 1,
+        "staging_bytes": 2,
+        "total_bytes": 8,
+    }
+    source = RetentionSource(replace(NOW, assets=()), operations=ops, disk_usage=usage)
+    result = retention_preview("a", source)
+    assert result["estimates"]["operations"]["report_projects"] == 4
+    assert result["estimates"]["warehouse"]["staging_bytes"] == 2
+    assert result["temporary_candidate_bytes"] == 0 and "private" not in json.dumps(result)
+    assert cache.read_bytes() == report.read_bytes() == b"keep"
+    with pytest.raises(ValueError):
+        retention_preview("a", replace(source, disk_usage={**usage, "total_bytes": 0}))
+
+
+def test_retention_route():
+    app = FastAPI()
+    app.include_router(retention_router)
+    user = Account("a", "private", "user", True)
+
+    @app.middleware("http")
+    async def auth(request, call_next):
+        request.state.user = user
+        return await call_next(request)
+
+    read = AsyncMock(
+        side_effect=[
+            RetentionSource(NOW),
+            PermissionError("private"),
+            RetentionSource(replace(NOW, tenant_id="b")),
+            None,
+        ]
+    )
+    app.state.system_retention_source = read
+    url = "/api/server/system/retention"
+    headers = {"X-RWB-Page-User": "a"}
+    with TestClient(app) as client:
+        assert client.get(url, headers=headers).status_code == 403
+        user = replace(user, role="admin")
+        assert client.get(url).status_code == 401
+        assert client.get(url + "?rwb_user=b&rwb_user=a", headers=headers).status_code == 401
+        assert client.get(url, headers=list(headers.items()) * 2).status_code == 401
+        read.assert_not_awaited()
+        for code in (200, 403, 403, 503):
+            response = client.get(url, headers=headers)
+            assert response.status_code == code and response.headers["cache-control"] == "no-store"
+            assert "private" not in response.text
+        assert client.post(url, headers=headers).status_code == 405
+    assert read.await_count == 4
+
+
+def test_retention_authenticated_gateway(server):
+    browser, _, pool, (admin, _, _), forwarded = server
+    url = "/api/server/system/retention"
+    assert browser.get(url).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(url).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(url).status_code == 503
+    read = AsyncMock(return_value=RetentionSource(replace(NOW, tenant_id=admin.id)))
+    browser.app.state.system_retention_source = read
+    response = browser.get(url)
+    assert response.status_code == 200 and response.json()["temporary_candidate_bytes"] == 10
+    assert response.headers["cache-control"] == "no-store"
+    read.assert_awaited_once_with(admin.id)
+    assert not pool.users and not forwarded
+
+
+def test_retention_gateway_session_revoked(server):
+    browser, accounts, pool, (admin, _, _), forwarded = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        assert user_id == admin.id
+        accounts.revoke_all_sessions(user_id)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+    assert not pool.users and not forwarded
+
+
+def test_retention_gateway_password_change(server):
+    browser, accounts, _, (admin, _, _), _ = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        accounts.update_user_governance(user_id, must_change_password=True)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    source = AsyncMock(side_effect=read)
+    browser.app.state.system_retention_source = source
+    for _ in range(2):
+        response = browser.get("/api/server/system/retention")
+        assert response.status_code == 403 and "inventory_bytes" not in response.text
+    source.assert_awaited_once_with(admin.id)
+
+
+def test_retention_gateway_disabled(server):
+    browser, accounts, _, _, _ = server
+    accounts.create_user("second", "a safe secondary password", role="admin")
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        accounts.set_enabled(user_id, False)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+
+
+def test_retention_gateway_admin_role_changed(server, monkeypatch):
+    browser, accounts, _, _, _ = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    authenticate = accounts.authenticate
+
+    async def read(user_id):
+        def demoted(token, **kwargs):
+            return replace(authenticate(token, **kwargs), role="user")
+
+        monkeypatch.setattr(accounts, "authenticate", demoted)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+
+
+def test_retention_gateway_cached_estimate(server, tmp_path, monkeypatch):
+    from app.research_web.multiuser import quota
+
+    browser, accounts, pool, (admin, alice, _), forwarded = server
+    pool.root = tmp_path
+    tracker = browser.app.state.quota_tracker
+    url = "/api/server/system/retention"
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    accounts.update_user_governance(admin.id, quota_bytes=100 * 1024**2)
+
+    def forbid_scan(root):
+        pytest.fail("preview must not scan storage")
+
+    def prime(user_id, size):
+        with monkeypatch.context() as context:
+            context.setattr(quota, "_scan_directory_bytes", lambda root: size)
+            tracker.get_used_bytes(user_id, pool, use_cache=False)
+
+    monkeypatch.setattr(quota, "_scan_directory_bytes", forbid_scan)
+    prime(alice.id, 999)
+    assert browser.get(url).status_code == 503
+    prime(admin.id, 0)
+    assert browser.get(url).status_code == 503
+    prime(admin.id, 123)
+    response = browser.get(url)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["estimates"]["account"] == {
+        "storage_used_bytes": 123,
+        "storage_quota_bytes": 100 * 1024**2,
+    }
+    assert data["inventory_bytes"] is None and data["temporary_candidate_bytes"] is None
+    assert all(value is None for value in data["growth_bytes"].values())
+    assert admin.id not in response.text and str(tmp_path) not in response.text
+    pool.root = tmp_path / "other"
+    assert browser.get(url).status_code == 503
+    pool.root = tmp_path
+    browser.app.state.system_retention_source = AsyncMock(return_value=None)
+    assert browser.get(url).status_code == 503
+    browser.app.state.system_retention_source = AsyncMock(side_effect=PermissionError)
+    assert browser.get(url).status_code == 403
+    del browser.app.state.system_retention_source
+    with monkeypatch.context() as clock:
+        clock.setattr(quota, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+        assert browser.get(url).status_code == 503
+    assert not pool.users and not forwarded
 
 
 def test_primary_admin_gateway_to_real_handoff_host(host_event_api, tmp_path, monkeypatch):
