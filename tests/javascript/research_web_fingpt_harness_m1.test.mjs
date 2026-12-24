@@ -80,7 +80,7 @@ const sampleHarnesses = () => ({
     },
     {
       id: 'builtin-external-dsh',
-      name: '外部 DSH',
+      name: 'DeepSeek Harness (dsh)',
       kind: 'external_dsh',
       adapter_type: 'external_dsh',
       builtin: true,
@@ -303,7 +303,7 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   assert.ok(extOptions.some((o) => o.label === 'OpenCode · local-a'));
   // Non-ready harnesses append clear status suffix
   assert.ok(extOptions.some((o) => o.label === 'Antigravity（未安装）'));
-  assert.ok(extOptions.some((o) => o.label === '外部 DSH（待配置）'));
+  assert.ok(extOptions.some((o) => o.label === 'DeepSeek Harness (dsh)（待配置）'));
   // No redundant '（就绪）' on ready composer options
   assert.equal(extOptions.some((o) => o.label.includes('（就绪）')), false);
   // WorkBuddy is excluded from FinGPT
@@ -765,15 +765,15 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-codex/probe') && r.method === 'POST'), true);
     assert.match(settingsHost.textContent, /v0\.24\.0/);
 
-    // Open External DSH config GlassModal editor & save
-    const editDshBtn = findBtn(settingsHost, '配置 外部 DSH');
+    // Open DeepSeek Harness (dsh) config GlassModal editor & save
+    const editDshBtn = findBtn(settingsHost, '配置 DeepSeek Harness (dsh)');
     assert.ok(editDshBtn);
     editDshBtn.click();
     await flush();
     const editor = settingsHost.querySelector('[data-harness-editor]');
     assert.ok(editor, 'Config editor must mount inside GlassModal');
     assert.ok(editor.querySelectorAll('.rwb-harness-textarea').length >= 2, 'Textareas must use styled .rwb-harness-textarea');
-    assert.match(editor.textContent, /外部 DSH 端点 URL/);
+    assert.match(editor.textContent, /DeepSeek Harness \(dsh\) 端点 URL/);
     const saveDshBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
     assert.ok(saveDshBtn);
     saveDshBtn.click();
