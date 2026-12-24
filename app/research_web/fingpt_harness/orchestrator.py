@@ -41,12 +41,14 @@ from .events import (
     project_session_summary,
     upsert_step,
 )
+from .file_preview import structured_file_preview
 from .mcp_bridge import (
     HarnessMCPBridge,
     extract_sources_from_tool_result,
     is_datahub_tool,
 )
-from .workspace import SessionWorkspace, mode_permission_policy
+from .notes import SessionNotesStore, export_user_notes, project_ai_notes
+from .workspace import MAX_UPLOAD_FILES, SessionWorkspace, mode_permission_policy
 
 log = get_logger(__name__)
 
@@ -244,6 +246,29 @@ def build_mode_instructions(
     )
 
 
+def build_included_inputs_manifest(included_inputs: list[dict[str, Any]]) -> str:
+    """Format included workspace uploads & frozen library references for prompt injection."""
+    if not included_inputs:
+        return ""
+    lines = [
+        "【本轮带入的会话输入材料（均位于当前工作区相对路径，可直接精读完整 PDF/Excel/CSV/Markdown）】"
+    ]
+    for item in included_inputs[:40]:
+        path = str(item.get("path") or "")
+        title = str(item.get("title") or item.get("name") or path)
+        stype = str(item.get("source_type") or "upload")
+        size = int(item.get("size_bytes") or 0)
+        meta_parts = [f"类型={stype}", f"大小={size} bytes"]
+        if item.get("source_id"):
+            meta_parts.append(f"source_id={item['source_id']}")
+        if item.get("version"):
+            meta_parts.append(f"version={item['version']}")
+        if item.get("sha256"):
+            meta_parts.append(f"sha256={str(item['sha256'])[:12]}")
+        lines.append(f"- `{path}` · {title} ({', '.join(meta_parts)})")
+    return "\n".join(lines)
+
+
 def build_handoff_prompt(
     ledger: dict[str, Any],
     workspace_files: list[dict[str, Any]],
@@ -251,6 +276,7 @@ def build_handoff_prompt(
     prompt: str,
     work_notes: str | None = None,
     as_of: str | None = None,
+    included_inputs: list[dict[str, Any]] | None = None,
 ) -> str:
     """Assemble Host authoritative cross-harness handoff context from the session ledger."""
     sections: list[str] = [
@@ -303,12 +329,22 @@ def build_handoff_prompt(
             src_lines.append(f"- [{s.get('id')}] {s.get('title')} ({detail})")
         sections.append("## 已获取证据与来源索引\n" + "\n".join(src_lines))
 
-    if workspace_files:
+    if included_inputs:
+        sections.append(build_included_inputs_manifest(included_inputs))
+    elif workspace_files:
         file_lines = [
             f"- `{f['path']}` ({f.get('category', 'artifacts')}, {f.get('size_bytes', 0)} bytes)"
             for f in workspace_files[:40]
         ]
         sections.append("## 当前会话工作区已有文件\n" + "\n".join(file_lines))
+    if included_inputs and workspace_files:
+        artifact_lines = [
+            f"- `{f['path']}` ({f.get('category', 'artifacts')}, {f.get('size_bytes', 0)} bytes)"
+            for f in workspace_files[:40]
+            if f.get("category") == "artifacts"
+        ]
+        if artifact_lines:
+            sections.append("## 当前会话工作区已有产出\n" + "\n".join(artifact_lines))
 
     if work_notes and work_notes.strip():
         sections.append("## 用户研究笔记（本轮参考上下文）\n" + work_notes.strip()[:4000])
@@ -341,6 +377,9 @@ class FinGPTHarnessOrchestrator:
         harness_registry: Any = None,
         mcp_bridge: HarnessMCPBridge | None = None,
         adapter_factory: Callable[[dict[str, Any]], HarnessAdapter] | None = None,
+        history_store: Any = None,
+        library_picker: Any = None,
+        research_service: Any = None,
         service_only: bool = False,
         stop_grace_seconds: float = 2.0,
     ) -> None:
@@ -348,12 +387,46 @@ class FinGPTHarnessOrchestrator:
         self.harness_registry = harness_registry
         self.mcp_bridge = mcp_bridge or HarnessMCPBridge()
         self._adapter_factory = adapter_factory or get_adapter
+        self._history_store = history_store
+        self._library_picker = library_picker
+        self._research_service = research_service
         self.service_only = service_only
         self.stop_grace_seconds = stop_grace_seconds
         self.ledgers = SessionLedgerStore()
+        self.notes = SessionNotesStore()
         self.acp_pool = AcpProcessPool()
         self._active_turns: dict[str, _ActiveTurn] = {}
         self._subscribers: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
+
+    def get_history_store(self) -> Any:
+        if self._history_store is None:
+            try:
+                from .history_store import FinGPTHistoryStore
+
+                self._history_store = FinGPTHistoryStore(self.store.root, self.store)
+            except ImportError as exc:
+                raise HarnessRuntimeError(
+                    "会话专题文件夹与全文检索模块尚未就绪",
+                    "history_store_unavailable",
+                    503,
+                ) from exc
+        return self._history_store
+
+    def get_library_picker(self, *, research_service: Any = None) -> Any:
+        if research_service is not None and self._research_service is None:
+            self._research_service = research_service
+        if self._library_picker is None:
+            try:
+                from .library_picker import FinGPTLibraryPicker
+
+                self._library_picker = FinGPTLibraryPicker(self._research_service)
+            except ImportError as exc:
+                raise HarnessRuntimeError(
+                    "知识库与研报库选材模块尚未就绪",
+                    "library_picker_unavailable",
+                    503,
+                ) from exc
+        return self._library_picker
 
     def _check_access(self) -> None:
         require_external_harness_access(service_only=self.service_only)
@@ -632,7 +705,7 @@ class FinGPTHarnessOrchestrator:
         )
         self.store.save()
         sid = row["id"]
-        ws = self._workspace(sid)
+        self._workspace(sid)
         ledger = self.ledgers.load(sid, self.store.directory(sid))
         self.ledgers.save(sid, self.store.directory(sid), ledger)
         log.info(
@@ -643,7 +716,7 @@ class FinGPTHarnessOrchestrator:
             reasoning_effort=spec["effective_reasoning_effort"],
             mode=mode,
         )
-        return project_session_detail(row, ledger, ws.list_files(), active_turn_id=None)
+        return self.detail(sid)
 
     def switch_harness(
         self,
@@ -709,6 +782,29 @@ class FinGPTHarnessOrchestrator:
         )
         return self._publish_snapshot(sid)
 
+    def _session_organization(self, sid: str, row: dict[str, Any]) -> dict[str, Any]:
+        if self._history_store is not None and callable(
+            getattr(self._history_store, "get_organization", None)
+        ):
+            try:
+                return dict(self._history_store.get_organization(sid))
+            except Exception as exc:  # noqa: BLE001
+                log.debug(
+                    "fingpt_history_org_fallback",
+                    session_id=sid,
+                    error_type=type(exc).__name__,
+                )
+        else:
+            try:
+                return dict(self.get_history_store().get_organization(sid))
+            except HarnessRuntimeError:
+                pass
+        return {
+            "pinned": bool(row.get("pinned", False)),
+            "archived": bool(row.get("archived", False)),
+            "folder_id": row.get("folder_id"),
+        }
+
     def detail(self, sid: str) -> dict[str, Any]:
         self._check_access()
         row = self._assert_external_session_row(sid)
@@ -717,11 +813,22 @@ class FinGPTHarnessOrchestrator:
         ledger = self.ledgers.load(sid, session_root)
         active = self._active_turns.get(sid)
         active_turn_id = active.turn_id if active and not active.task.done() else None
+        all_files = ws.list_files()
+        input_files = ws.list_input_files()
+        artifact_files = ws.list_artifact_files()
+        user_notes = self.notes.load(sid, session_root)
+        ai_notes = project_ai_notes(ledger, ws)
+        organization = self._session_organization(sid, row)
         return project_session_detail(
             row,
             ledger,
-            ws.list_files(),
+            all_files,
             active_turn_id=active_turn_id,
+            input_files=input_files,
+            artifact_files=artifact_files,
+            user_notes=user_notes,
+            ai_notes=ai_notes,
+            organization=organization,
         )
 
     def list_workspace_files(self, sid: str) -> list[dict[str, Any]]:
@@ -733,6 +840,157 @@ class FinGPTHarnessOrchestrator:
         self._check_access()
         self._assert_external_session_row(sid)
         return self._workspace(sid).read_preview(rel_path)
+
+    def structured_preview(
+        self,
+        sid: str,
+        rel_path: str,
+        *,
+        sheet: str | None = None,
+        max_rows: int = 200,
+    ) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        return structured_file_preview(
+            self._workspace(sid),
+            rel_path,
+            sheet=sheet,
+            max_rows=max_rows,
+        )
+
+    def upload_files(self, sid: str, files: list[tuple[str, bytes]]) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        if not files:
+            raise HarnessRuntimeError("请至少选择一个上传文件", "empty_upload", 422)
+        if len(files) > MAX_UPLOAD_FILES:
+            raise HarnessRuntimeError(
+                f"单次最多上传 {MAX_UPLOAD_FILES} 个文件", "upload_count_limit", 422
+            )
+        ws = self._workspace(sid)
+        uploaded: list[dict[str, Any]] = []
+        for filename, content in files:
+            item = ws.save_upload(filename, content)
+            uploaded.append(item)
+            self._publish(sid, "workspace_file", item)
+        self._publish_snapshot(sid)
+        return {"uploaded": uploaded, "input_files": ws.list_input_files()}
+
+    def set_input_included(self, sid: str, rel_path: str, included_in_turn: bool) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        ws = self._workspace(sid)
+        item = ws.set_input_included(rel_path, included_in_turn)
+        self._publish_snapshot(sid)
+        return {"item": item, "input_files": ws.list_input_files()}
+
+    def remove_input(self, sid: str, rel_path: str) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        ws = self._workspace(sid)
+        removed = ws.remove_input(rel_path)
+        self._publish_snapshot(sid)
+        return {"removed": removed, "input_files": ws.list_input_files()}
+
+    async def add_library_reference(
+        self,
+        sid: str,
+        *,
+        source_type: str,
+        source_id: str,
+        version: str | None = None,
+        title: str | None = None,
+        request: Any = None,
+        research_service: Any = None,
+    ) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        ws = self._workspace(sid)
+        picker = self.get_library_picker(research_service=research_service)
+        frozen = await picker.freeze_reference_to_workspace(
+            ws,
+            source_type=source_type,
+            source_id=source_id,
+            version=version,
+            title=title,
+            request=request,
+        )
+        item = ws.register_reference_metadata(frozen)
+        self._publish(sid, "workspace_file", item)
+        self._publish_snapshot(sid)
+        return {"item": item, "input_files": ws.list_input_files()}
+
+    def get_notes(self, sid: str) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        return {
+            "user_notes": self.notes.load(sid, session_root),
+            "ai_notes": project_ai_notes(ledger, ws),
+        }
+
+    def update_notes(
+        self,
+        sid: str,
+        *,
+        content: str | None = None,
+        inject_to_context: bool | None = None,
+    ) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        user_notes = self.notes.save(
+            sid,
+            session_root,
+            content=content,
+            inject_to_context=inject_to_context,
+        )
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        self._publish_snapshot(sid)
+        return {
+            "user_notes": user_notes,
+            "ai_notes": project_ai_notes(ledger, ws),
+        }
+
+    def append_note_excerpt(
+        self,
+        sid: str,
+        *,
+        text: str,
+        source_label: str | None = None,
+        source_id: str | None = None,
+    ) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        user_notes = self.notes.append_excerpt(
+            sid,
+            session_root,
+            text=text,
+            source_label=source_label,
+            source_id=source_id,
+        )
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        self._publish_snapshot(sid)
+        return {
+            "user_notes": user_notes,
+            "ai_notes": project_ai_notes(ledger, ws),
+        }
+
+    def export_notes(self, sid: str, *, fmt: str = "md") -> tuple[bytes, str, str]:
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        user_notes = self.notes.load(sid, session_root)
+        return export_user_notes(
+            str(row.get("title") or "研究笔记"),
+            user_notes,
+            fmt="docx" if fmt == "docx" else "md",
+        )
 
     def resolve_workspace_file(self, sid: str, rel_path: str) -> Path:
         self._check_access()
@@ -855,6 +1113,17 @@ class FinGPTHarnessOrchestrator:
         session_root = self.store.directory(sid)
         ws = self._workspace(sid)
         workspace_files = ws.list_files()
+        included_inputs = ws.included_input_files()
+        persisted_notes = self.notes.load(sid, session_root)
+        effective_work_notes: str | None = None
+        if include_work_notes and work_notes and work_notes.strip():
+            effective_work_notes = work_notes.strip()
+        elif (
+            persisted_notes.get("inject_to_context")
+            and str(persisted_notes.get("content") or "").strip()
+        ):
+            effective_work_notes = str(persisted_notes["content"]).strip()
+
         ledger = self.ledgers.load(sid, session_root)
 
         turn_id = f"turn-{uuid4().hex[:12]}"
@@ -882,11 +1151,15 @@ class FinGPTHarnessOrchestrator:
             )
             resumed_native = True
             handoff_applied = False
-            composed_prompt = clean_prompt
-            if include_work_notes and work_notes and work_notes.strip():
-                composed_prompt = (
-                    f"【本轮参考笔记】\n{work_notes.strip()[:4000]}\n\n【用户问题】\n{clean_prompt}"
+            resume_parts: list[str] = []
+            if included_inputs:
+                resume_parts.append(build_included_inputs_manifest(included_inputs))
+            if effective_work_notes:
+                resume_parts.append(
+                    f"【用户研究笔记（本轮参考上下文）】\n{effective_work_notes[:4000]}"
                 )
+            resume_parts.append(f"【用户问题】\n{clean_prompt}" if resume_parts else clean_prompt)
+            composed_prompt = "\n\n".join(resume_parts)
         elif has_prior_turns:
             resume_session_id = None
             resumed_native = False
@@ -895,19 +1168,24 @@ class FinGPTHarnessOrchestrator:
                 ledger,
                 workspace_files,
                 prompt=clean_prompt,
-                work_notes=work_notes if include_work_notes else None,
+                work_notes=effective_work_notes,
                 as_of=effective_as_of,
+                included_inputs=included_inputs,
             )
         else:
             resume_session_id = None
             resumed_native = False
             handoff_applied = False
             parts = [clean_prompt]
-            if workspace_files:
+            if included_inputs:
+                parts.insert(0, build_included_inputs_manifest(included_inputs))
+            elif workspace_files:
                 flist = "\n".join(f"- `{f['path']}`" for f in workspace_files[:30])
                 parts.insert(0, f"当前会话工作区文件：\n{flist}")
-            if include_work_notes and work_notes and work_notes.strip():
-                parts.insert(0, f"用户研究笔记：\n{work_notes.strip()[:4000]}")
+            if effective_work_notes:
+                parts.insert(
+                    0, f"【用户研究笔记（本轮参考上下文）】\n{effective_work_notes[:4000]}"
+                )
             composed_prompt = "\n\n".join(parts)
 
         system_instructions = build_mode_instructions(

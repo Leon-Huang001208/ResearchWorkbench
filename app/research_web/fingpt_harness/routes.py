@@ -1,4 +1,4 @@
-"""FastAPI routes for FinGPT M1 external harness runtime (`/api/research/fingpt-harness/*`)."""
+"""FastAPI routes for FinGPT M1+M2 external harness runtime (`/api/research/fingpt-harness/*`)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import json
 from collections.abc import Callable
 from datetime import date
 from typing import Annotated, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Path, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import APIRouter, Path, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
@@ -16,6 +17,7 @@ from core.observability import get_logger
 from ..store import StoreError
 from .events import HarnessRuntimeError
 from .orchestrator import FinGPTHarnessOrchestrator, require_external_harness_access
+from .workspace import MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES
 
 log = get_logger(__name__)
 
@@ -54,6 +56,51 @@ class StartTurnRequest(BaseModel):
     work_notes: str | None = Field(default=None, max_length=20000)
 
 
+class ToggleInputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    included_in_turn: bool
+
+
+class AddLibraryReferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_type: Literal["knowledge", "report"]
+    source_id: str = Field(..., min_length=1, max_length=256)
+    version: str | None = Field(default=None, max_length=128)
+    title: str | None = Field(default=None, max_length=240)
+
+
+class UpdateNotesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str | None = Field(default=None, max_length=200000)
+    inject_to_context: bool | None = None
+
+
+class AppendNoteExcerptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=20000)
+    source_label: str | None = Field(default=None, max_length=240)
+    source_id: str | None = Field(default=None, max_length=64)
+
+
+class FolderNameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class UpdateOrganizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: bool | None = None
+    archived: bool | None = None
+    folder_id: str | None = Field(default=None, max_length=80)
+
+
 def _error_response(exc: StoreError) -> JSONResponse:
     return JSONResponse(
         {"error": {"code": exc.code, "message": str(exc)}},
@@ -70,9 +117,12 @@ def _default_orchestrator_resolver(request: Request) -> FinGPTHarnessOrchestrato
         orch = FinGPTHarnessOrchestrator(
             research.store,
             harness_registry=getattr(research, "harness_registry", None),
+            research_service=research,
             service_only=bool(getattr(research, "service_only", False)),
         )
         research.fingpt_harness = orch
+    elif getattr(orch, "_research_service", None) is None:
+        orch._research_service = research
     return orch
 
 
@@ -86,6 +136,85 @@ def create_router(
         research = getattr(request.app.state, "research", None)
         require_external_harness_access(service_only=bool(getattr(research, "service_only", False)))
         return resolve_orch(request)
+
+    # ---- Folders & History Search (MUST precede `/sessions/{sid}`) ----
+
+    @api.get("/folders")
+    async def list_folders(request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return {"items": orch.get_history_store().list_folders()}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/folders", status_code=201)
+    async def create_folder(body: FolderNameRequest, request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            item = history.create_folder(body.name)
+            return JSONResponse({"item": item, "items": history.list_folders()}, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.patch("/folders/{fid}")
+    async def rename_folder(
+        fid: Annotated[str, Path(description="专题文件夹 ID")],
+        body: FolderNameRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            item = history.rename_folder(fid, body.name)
+            return {"item": item, "items": history.list_folders()}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.delete("/folders/{fid}")
+    async def delete_folder(
+        fid: Annotated[str, Path(description="要删除的专题文件夹 ID（仅解绑会话，不删除会话）")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            result = history.delete_folder(fid)
+            return {
+                "deleted": result["deleted"],
+                "unbound_session_ids": result.get("unbound_session_ids", []),
+                "items": history.list_folders(),
+            }
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/library/knowledge")
+    async def search_knowledge_library(
+        request: Request,
+        q: str = Query(default="", max_length=200, description="知识库检索关键词"),
+        limit: int = Query(default=20, ge=1, le=50, description="返回最大文档条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            picker = orch.get_library_picker(research_service=research)
+            return await picker.search_knowledge(q, limit=limit)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/library/reports")
+    async def search_report_library_route(
+        request: Request,
+        q: str = Query(default="", max_length=200, description="研报与报告库检索关键词"),
+        limit: int = Query(default=20, ge=1, le=50, description="返回最大研报条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            picker = orch.get_library_picker(research_service=research)
+            return picker.search_reports(q, limit=limit, request=request)
+        except StoreError as exc:
+            return _error_response(exc)
 
     @api.get("/sessions")
     async def list_sessions(request: Request):
@@ -111,17 +240,81 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.get("/sessions/search")
+    async def search_sessions(
+        request: Request,
+        q: str = Query(
+            default="",
+            max_length=200,
+            description="全文检索关键词（匹配标题、对话正文、来源/标的与附件名）",
+        ),
+        status: Literal["active", "running", "archived", "all"] = Query(
+            default="active",
+            description="会话状态筛选：active / running / archived / all",
+        ),
+        mode: Literal["all", "quick", "deep", "agent"] = Query(
+            default="all",
+            description="研究模式筛选：all / quick / deep / agent",
+        ),
+        folder_id: str | None = Query(
+            default=None,
+            max_length=80,
+            description="按专题文件夹 ID 过滤会话",
+        ),
+        limit: int = Query(default=50, ge=1, le=200, description="返回最大会话条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.get_history_store().search_sessions(
+                q,
+                status=status,
+                mode=mode,
+                folder_id=folder_id,
+                limit=limit,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    # ---- Per-Session Endpoints ----
+
     @api.get("/sessions/{sid}")
-    async def get_session(sid: str, request: Request):
+    async def get_session(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
         try:
             orch = _guard_and_orchestrator(request)
             return orch.detail(sid)
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.patch("/sessions/{sid}/organization")
+    async def update_session_organization(
+        sid: Annotated[str, Path(description="研究会话 ID")],
+        body: UpdateOrganizationRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            fields_set = body.model_fields_set
+            folder_specified = "folder_id" in fields_set
+            clear_folder = folder_specified and (body.folder_id is None or body.folder_id == "")
+            kwargs: dict[str, object] = {
+                "title": body.title if "title" in fields_set else None,
+                "pinned": body.pinned if "pinned" in fields_set else None,
+                "archived": body.archived if "archived" in fields_set else None,
+                "clear_folder": clear_folder,
+            }
+            if folder_specified and not clear_folder:
+                kwargs["folder_id"] = body.folder_id
+            return history.update_organization(sid, **kwargs)
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.put("/sessions/{sid}/harness")
     async def switch_session_harness(
-        sid: str,
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: SwitchSessionHarnessRequest,
         request: Request,
     ):
@@ -138,7 +331,11 @@ def create_router(
             return _error_response(exc)
 
     @api.post("/sessions/{sid}/turns", status_code=202)
-    async def start_turn(sid: str, body: StartTurnRequest, request: Request):
+    async def start_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: StartTurnRequest,
+        request: Request,
+    ):
         try:
             orch = _guard_and_orchestrator(request)
             result = await orch.start_turn(
@@ -157,7 +354,10 @@ def create_router(
             return _error_response(exc)
 
     @api.post("/sessions/{sid}/stop")
-    async def stop_turn(sid: str, request: Request):
+    async def stop_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
         try:
             orch = _guard_and_orchestrator(request)
             return await orch.stop_turn(sid)
@@ -165,7 +365,10 @@ def create_router(
             return _error_response(exc)
 
     @api.get("/sessions/{sid}/events")
-    async def stream_events(sid: str, request: Request):
+    async def stream_events(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
         try:
             orch = _guard_and_orchestrator(request)
             orch.detail(sid)
@@ -200,17 +403,129 @@ def create_router(
             },
         )
 
+    # ---- Attachments, Library References & Structured File Preview ----
+
+    @api.post("/sessions/{sid}/uploads", status_code=201)
+    async def upload_session_files(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        files: list[UploadFile],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            if not files:
+                raise HarnessRuntimeError("请至少选择一个上传文件", "empty_upload", 422)
+            if len(files) > MAX_UPLOAD_FILES:
+                raise HarnessRuntimeError(
+                    f"单次最多上传 {MAX_UPLOAD_FILES} 个文件", "upload_count_limit", 422
+                )
+            payloads: list[tuple[str, bytes]] = []
+            for upload in files:
+                try:
+                    chunks: list[bytes] = []
+                    total = 0
+                    while chunk := await upload.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > MAX_UPLOAD_FILE_BYTES:
+                            raise HarnessRuntimeError(
+                                "单文件大小超过 30 MB 上限", "upload_too_large", 413
+                            )
+                        chunks.append(chunk)
+                    payloads.append((upload.filename or "upload.bin", b"".join(chunks)))
+                finally:
+                    await upload.close()
+            result = orch.upload_files(sid, payloads)
+            return JSONResponse(result, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.patch("/sessions/{sid}/inputs/{rel_path:path}")
+    async def toggle_input_inclusion(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[
+            str, Path(description="会话输入材料相对路径（uploads/ 或 references/）")
+        ],
+        body: ToggleInputRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.set_input_included(sid, rel_path, body.included_in_turn)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.delete("/sessions/{sid}/inputs/{rel_path:path}")
+    async def delete_input_file(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[str, Path(description="要移除的会话输入材料相对路径")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.remove_input(sid, rel_path)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/sessions/{sid}/references", status_code=201)
+    async def add_library_reference(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: AddLibraryReferenceRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            result = await orch.add_library_reference(
+                sid,
+                source_type=body.source_type,
+                source_id=body.source_id,
+                version=body.version,
+                title=body.title,
+                request=request,
+                research_service=research,
+            )
+            return JSONResponse(result, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.get("/sessions/{sid}/files")
-    async def list_files(sid: str, request: Request):
+    async def list_files(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
         try:
             orch = _guard_and_orchestrator(request)
             return {"items": orch.list_workspace_files(sid)}
         except StoreError as exc:
             return _error_response(exc)
 
+    # IMPORTANT: `/preview` route MUST precede the catch-all `/files/{rel_path:path}` route!
+    @api.get("/sessions/{sid}/files/{rel_path:path}/preview")
+    async def preview_file_structured(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
+        request: Request,
+        sheet: str | None = Query(
+            default=None,
+            max_length=120,
+            description="Excel 工作簿的指定工作表名（可选，默认首表）",
+        ),
+        max_rows: int = Query(
+            default=200,
+            ge=1,
+            le=500,
+            description="CSV/Excel 表格预览返回的最大数据行数",
+        ),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.structured_preview(sid, rel_path, sheet=sheet, max_rows=max_rows)
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.get("/sessions/{sid}/files/{rel_path:path}")
     async def get_file(
-        sid: str,
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
         request: Request,
         download: int = Query(
@@ -238,6 +553,77 @@ def create_router(
                     content_disposition_type="attachment",
                 )
             return FileResponse(target, content_disposition_type="inline")
+        except StoreError as exc:
+            return _error_response(exc)
+
+    # ---- Dual Work Notes Endpoints ----
+
+    @api.get("/sessions/{sid}/notes")
+    async def get_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.get_notes(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.put("/sessions/{sid}/notes")
+    async def put_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: UpdateNotesRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.update_notes(
+                sid,
+                content=body.content,
+                inject_to_context=body.inject_to_context,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/sessions/{sid}/notes/excerpt")
+    async def post_note_excerpt(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: AppendNoteExcerptRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.append_note_excerpt(
+                sid,
+                text=body.text,
+                source_label=body.source_label,
+                source_id=body.source_id,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/sessions/{sid}/notes/export")
+    async def export_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+        format: Literal["md", "docx"] = Query(
+            default="md",
+            description="个人研究笔记导出格式：md 或 docx",
+        ),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            data, media_type, filename = orch.export_notes(sid, fmt=format)
+            encoded = quote(filename)
+            return Response(
+                content=data,
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": (
+                        f"attachment; filename=\"notes.{format}\"; filename*=UTF-8''{encoded}"
+                    )
+                },
+            )
         except StoreError as exc:
             return _error_response(exc)
 

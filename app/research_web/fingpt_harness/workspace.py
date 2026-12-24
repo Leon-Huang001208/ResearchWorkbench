@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import mimetypes
 import os
 import re
 import stat
+import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 from core.observability import get_logger
 
@@ -18,8 +23,39 @@ from .events import HarnessRuntimeError, workspace_file_payload
 log = get_logger(__name__)
 
 WORKSPACE_SUBDIRS = ("uploads", "references", "artifacts")
+INPUT_CATEGORIES = frozenset({"uploads", "references"})
+INPUT_MANIFEST_FILENAME = "fingpt_inputs.json"
 MAX_PREVIEW_BYTES = 512 * 1024
 MAX_SCAN_FILES = 500
+MAX_UPLOAD_FILES = 20
+MAX_UPLOAD_FILE_BYTES = 30 * 1024 * 1024  # 30 MiB
+ALLOWED_UPLOAD_EXTENSIONS = frozenset(
+    {
+        ".pdf",
+        ".xlsx",
+        ".xls",
+        ".csv",
+        ".tsv",
+        ".docx",
+        ".pptx",
+        ".md",
+        ".markdown",
+        ".txt",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".py",
+        ".html",
+        ".htm",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".svg",
+    }
+)
+_MANIFEST_LOCK = threading.RLock()
 IGNORED_NAMES = frozenset({".DS_Store", "__pycache__", ".git", ".pytest_cache", ".venv"})
 TEXT_PREVIEW_EXTENSIONS = frozenset(
     {
@@ -322,3 +358,239 @@ class SessionWorkspace:
             while chunk := stream.read(65536):
                 digest.update(chunk)
         return digest.hexdigest()
+
+    def _manifest_path(self) -> Path:
+        return self.session_root / ".control" / INPUT_MANIFEST_FILENAME
+
+    def _load_input_manifest(self) -> dict[str, dict[str, Any]]:
+        with _MANIFEST_LOCK:
+            path = self._manifest_path()
+            if not path.is_file():
+                return {}
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                return parsed if isinstance(parsed, dict) else {}
+            except (OSError, ValueError):
+                return {}
+
+    def _save_input_manifest(self, data: dict[str, dict[str, Any]]) -> None:
+        with _MANIFEST_LOCK:
+            control_dir = self.session_root / ".control"
+            control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target = self._manifest_path()
+            encoded = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+            fd, tmp_name = tempfile.mkstemp(prefix=".inputs-", dir=control_dir)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(tmp_name, 0o600)
+                os.replace(tmp_name, target)
+            except OSError as exc:
+                log.error(
+                    "fingpt_input_manifest_save_failed",
+                    session_id=self.session_id,
+                    error_type=type(exc).__name__,
+                )
+                raise HarnessRuntimeError(
+                    "保存会话材料清单失败", "input_manifest_save_failed", 500
+                ) from exc
+            finally:
+                if os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+
+    def _input_file_entry(
+        self,
+        base_item: dict[str, Any],
+        manifest: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        rel = base_item["path"]
+        meta = manifest.get(rel) if isinstance(manifest.get(rel), dict) else {}
+        default_source_type = "upload" if base_item["category"] == "uploads" else "knowledge"
+        entry: dict[str, Any] = {
+            **base_item,
+            "included_in_turn": bool(meta.get("included_in_turn", True)),
+            "source_type": str(meta.get("source_type") or default_source_type),
+        }
+        for key in ("source_id", "version", "sha256", "title"):
+            val = meta.get(key)
+            if isinstance(val, str) and val.strip():
+                entry[key] = val.strip()
+        if "title" not in entry:
+            entry["title"] = base_item["name"]
+        return entry
+
+    def list_input_files(self) -> list[dict[str, Any]]:
+        manifest = self._load_input_manifest()
+        items = [
+            self._input_file_entry(item, manifest)
+            for item in self.list_files()
+            if item["category"] in INPUT_CATEGORIES
+        ]
+        return items
+
+    def list_artifact_files(self) -> list[dict[str, Any]]:
+        return [item for item in self.list_files() if item["category"] == "artifacts"]
+
+    def included_input_files(self) -> list[dict[str, Any]]:
+        return [item for item in self.list_input_files() if item.get("included_in_turn", True)]
+
+    def save_upload(self, filename: str, content: bytes) -> dict[str, Any]:
+        """Save one uploaded file safely under workspace/uploads/ and record manifest metadata."""
+        self.ensure_layout()
+        raw_name = Path(str(filename or "")).name.strip()
+        if not raw_name or raw_name in {".", ".."}:
+            raise HarnessRuntimeError("上传文件名非法", "invalid_upload_filename", 422)
+        ext = Path(raw_name).suffix.lower()
+        if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+            raise HarnessRuntimeError(
+                f"不支持的附件格式：{ext or '无扩展名'}",
+                "unsupported_upload_format",
+                422,
+            )
+        if len(content) > MAX_UPLOAD_FILE_BYTES:
+            raise HarnessRuntimeError("单文件大小超过 30 MB 上限", "upload_too_large", 413)
+
+        stem = re.sub(r"[^\w.\-\u4e00-\u9fff]", "_", Path(raw_name).stem).strip("._") or "file"
+        safe_name = f"{stem[:100]}{ext}"
+        uploads_dir = self.root / "uploads"
+        candidate = uploads_dir / safe_name
+        if candidate.exists() or _is_reparse_or_symlink(candidate):
+            safe_name = f"{stem[:80]}-{uuid4().hex[:8]}{ext}"
+            candidate = uploads_dir / safe_name
+
+        rel_posix = f"uploads/{safe_name}"
+        target = self.resolve_safe_path(rel_posix, must_exist=False)
+        digest = hashlib.sha256(content).hexdigest()
+        fd, tmp_name = tempfile.mkstemp(prefix=".upload-", dir=uploads_dir)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, target)
+        except OSError as exc:
+            log.error(
+                "fingpt_upload_write_failed",
+                session_id=self.session_id,
+                error_type=type(exc).__name__,
+            )
+            raise HarnessRuntimeError("保存上传文件失败", "upload_write_failed", 500) from exc
+        finally:
+            if os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+
+        with _MANIFEST_LOCK:
+            manifest = self._load_input_manifest()
+            manifest[rel_posix] = {
+                "included_in_turn": True,
+                "source_type": "upload",
+                "title": raw_name[:200],
+                "sha256": digest,
+                "added_at": time.time(),
+            }
+            self._save_input_manifest(manifest)
+
+        info = target.lstat()
+        base = workspace_file_payload(
+            self.session_id,
+            rel_path=rel_posix,
+            name=target.name,
+            category="uploads",
+            size_bytes=info.st_size,
+            mime_type=_guess_mime(target),
+            modified_at=info.st_mtime,
+            op="created",
+        )
+        return self._input_file_entry(base, manifest)
+
+    def register_reference_metadata(self, ref_meta: dict[str, Any]) -> dict[str, Any]:
+        """Register frozen library reference metadata in the session input manifest."""
+        rel_path = str(ref_meta.get("path") or "").strip()
+        target = self.resolve_safe_path(rel_path, must_exist=True)
+        rel_posix = target.relative_to(self.root.resolve(strict=True)).as_posix()
+        if _categorize_rel_path(rel_posix) not in INPUT_CATEGORIES:
+            raise HarnessRuntimeError(
+                "引用文件必须位于 references/ 目录内", "workspace_path_denied", 403
+            )
+        with _MANIFEST_LOCK:
+            manifest = self._load_input_manifest()
+            manifest[rel_posix] = {
+                "included_in_turn": bool(ref_meta.get("included_in_turn", True)),
+                "source_type": str(ref_meta.get("source_type") or "knowledge"),
+                "source_id": str(ref_meta.get("source_id") or ""),
+                "version": str(ref_meta.get("version") or ""),
+                "sha256": str(ref_meta.get("sha256") or self.file_sha256(rel_posix)),
+                "title": str(ref_meta.get("title") or target.name)[:240],
+                "added_at": float(ref_meta.get("added_at") or time.time()),
+            }
+            self._save_input_manifest(manifest)
+        info = target.lstat()
+        base = workspace_file_payload(
+            self.session_id,
+            rel_path=rel_posix,
+            name=target.name,
+            category=_categorize_rel_path(rel_posix),
+            size_bytes=info.st_size,
+            mime_type=_guess_mime(target),
+            modified_at=info.st_mtime,
+            op="created",
+        )
+        return self._input_file_entry(base, manifest)
+
+    def set_input_included(self, rel_path: str, included_in_turn: bool) -> dict[str, Any]:
+        """Toggle whether an upload/reference file is injected into subsequent turns."""
+        target = self.resolve_safe_path(rel_path, must_exist=True)
+        rel_posix = target.relative_to(self.root.resolve(strict=True)).as_posix()
+        cat = _categorize_rel_path(rel_posix)
+        if cat not in INPUT_CATEGORIES:
+            raise HarnessRuntimeError("仅允许对输入材料切换带入状态", "workspace_path_denied", 403)
+        with _MANIFEST_LOCK:
+            manifest = self._load_input_manifest()
+            entry = dict(manifest.get(rel_posix) or {})
+            entry["included_in_turn"] = bool(included_in_turn)
+            entry.setdefault("source_type", "upload" if cat == "uploads" else "knowledge")
+            manifest[rel_posix] = entry
+            self._save_input_manifest(manifest)
+        info = target.lstat()
+        base = workspace_file_payload(
+            self.session_id,
+            rel_path=rel_posix,
+            name=target.name,
+            category=cat,
+            size_bytes=info.st_size,
+            mime_type=_guess_mime(target),
+            modified_at=info.st_mtime,
+        )
+        return self._input_file_entry(base, manifest)
+
+    def remove_input(self, rel_path: str) -> str:
+        """Delete ONLY the session workspace copy under uploads/ or references/ (never touches original library)."""
+        target = self.resolve_safe_path(rel_path, must_exist=True)
+        rel_posix = target.relative_to(self.root.resolve(strict=True)).as_posix()
+        cat = _categorize_rel_path(rel_posix)
+        if cat not in INPUT_CATEGORIES:
+            raise HarnessRuntimeError("仅允许移除会话输入材料", "workspace_path_denied", 403)
+        try:
+            target.unlink()
+        except OSError as exc:
+            log.warning(
+                "fingpt_input_remove_failed",
+                session_id=self.session_id,
+                error_type=type(exc).__name__,
+            )
+            raise HarnessRuntimeError("移除输入材料失败", "input_remove_failed", 500) from exc
+        with _MANIFEST_LOCK:
+            manifest = self._load_input_manifest()
+            if rel_posix in manifest:
+                manifest.pop(rel_posix, None)
+                self._save_input_manifest(manifest)
+        return rel_posix

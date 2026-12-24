@@ -26,6 +26,7 @@ from .events import (
     SessionLedgerStore,
     append_source,
     build_turn_meta,
+    compute_quality_summary,
     empty_token_usage,
     merge_token_usage,
     normalize_plan_items,
@@ -35,6 +36,7 @@ from .events import (
     project_session_summary,
     upsert_step,
 )
+from .file_preview import structured_file_preview
 from .mcp_bridge import (
     HarnessMCPBridge,
     TurnMCPConfig,
@@ -42,6 +44,7 @@ from .mcp_bridge import (
     is_datahub_tool,
     is_web_search_tool,
 )
+from .notes import SessionNotesStore, export_user_notes, project_ai_notes
 from .orchestrator import (
     FinGPTHarnessOrchestrator,
     build_handoff_prompt,
@@ -75,14 +78,17 @@ __all__ = [
     "HarnessRuntimeError",
     "ModePermissionPolicy",
     "SessionLedgerStore",
+    "SessionNotesStore",
     "SessionWorkspace",
     "TurnMCPConfig",
     "append_source",
     "build_handoff_prompt",
     "build_mode_instructions",
     "build_turn_meta",
+    "compute_quality_summary",
     "create_router",
     "empty_token_usage",
+    "export_user_notes",
     "extract_sources_from_tool_result",
     "get_adapter",
     "is_builtin_engine_id",
@@ -94,11 +100,13 @@ __all__ = [
     "normalize_plan_items",
     "normalize_reasoning_effort",
     "normalize_token_usage",
+    "project_ai_notes",
     "project_session_detail",
     "project_session_summary",
     "require_external_harness_access",
     "resolve_binary",
     "router",
+    "structured_file_preview",
     "terminate_process_group",
     "upsert_step",
 ]

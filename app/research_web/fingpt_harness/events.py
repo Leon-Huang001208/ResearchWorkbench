@@ -546,14 +546,58 @@ def project_session_summary(
     }
 
 
+def compute_quality_summary(
+    ledger: dict[str, Any],
+    workspace_files: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute source caliber breakdown and detected gaps for the 4-Tab Sources & Evidence header."""
+    sources = [s for s in ledger.get("sources", []) if isinstance(s, dict)]
+    datahub_count = sum(1 for s in sources if s.get("source_kind") == "datahub")
+    web_count = sum(1 for s in sources if s.get("source_kind") == "web")
+    doc_sources = sum(1 for s in sources if s.get("source_kind") == "document")
+    input_docs = sum(
+        1
+        for f in (workspace_files or [])
+        if isinstance(f, dict) and f.get("category") in {"uploads", "references"}
+    )
+    document_count = max(doc_sources, input_docs)
+
+    gaps: list[str] = []
+    seen_gaps: set[str] = set()
+    for step in ledger.get("steps", []):
+        if not isinstance(step, dict) or step.get("status") != "failed":
+            continue
+        title = str(step.get("title") or step.get("tool_name") or "工具调用").strip()
+        detail = str(step.get("result_summary") or step.get("summary") or "").strip()
+        msg = f"{title}：{detail[:120]}" if detail else f"{title} 未取得结果"
+        if msg not in seen_gaps:
+            seen_gaps.add(msg)
+            gaps.append(msg)
+        if len(gaps) >= 10:
+            break
+
+    return {
+        "source_count": len(sources),
+        "datahub_count": datahub_count,
+        "web_count": web_count,
+        "document_count": document_count,
+        "gaps": gaps,
+    }
+
+
 def project_session_detail(
     row: dict[str, Any],
     ledger: dict[str, Any],
     workspace_files: list[dict[str, Any]],
     *,
     active_turn_id: str | None = None,
+    input_files: list[dict[str, Any]] | None = None,
+    artifact_files: list[dict[str, Any]] | None = None,
+    user_notes: dict[str, Any] | None = None,
+    ai_notes: list[dict[str, Any]] | None = None,
+    organization: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Project the unified SessionDetail JSON contract across all 5 artifact classes."""
+    """Project the unified SessionDetail JSON contract across M1 5-artifact + M2 4-tab structures."""
     status = "running" if active_turn_id else (row.get("status") or "idle")
     if status == "running" and active_turn_id is None:
         status = "interrupted"
@@ -572,6 +616,47 @@ def project_session_detail(
         if item.get("role") == "assistant" and tid and tid in turns_by_id:
             item["turn_meta"] = turns_by_id[tid]
         messages.append(item)
+
+    resolved_inputs = (
+        copy.deepcopy(input_files)
+        if input_files is not None
+        else [
+            {
+                **copy.deepcopy(f),
+                "included_in_turn": bool(f.get("included_in_turn", True)),
+                "source_type": str(
+                    f.get("source_type")
+                    or ("upload" if f.get("category") == "uploads" else "knowledge")
+                ),
+            }
+            for f in workspace_files
+            if isinstance(f, dict) and f.get("category") in {"uploads", "references"}
+        ]
+    )
+    resolved_artifacts = (
+        copy.deepcopy(artifact_files)
+        if artifact_files is not None
+        else [
+            copy.deepcopy(f)
+            for f in workspace_files
+            if isinstance(f, dict) and f.get("category") == "artifacts"
+        ]
+    )
+    resolved_user_notes = (
+        copy.deepcopy(user_notes)
+        if isinstance(user_notes, dict)
+        else {"content": "", "inject_to_context": False, "updated_at": 0.0}
+    )
+    resolved_ai_notes = copy.deepcopy(ai_notes) if isinstance(ai_notes, list) else []
+    resolved_org = (
+        copy.deepcopy(organization)
+        if isinstance(organization, dict)
+        else {
+            "pinned": bool(row.get("pinned", False)),
+            "archived": bool(row.get("archived", False)),
+            "folder_id": row.get("folder_id"),
+        }
+    )
 
     return {
         "id": row["id"],
@@ -593,5 +678,11 @@ def project_session_detail(
         "sources": copy.deepcopy(ledger.get("sources", [])),
         "steps": copy.deepcopy(ledger.get("steps", [])),
         "workspace_files": copy.deepcopy(workspace_files),
+        "input_files": resolved_inputs,
+        "artifact_files": resolved_artifacts,
+        "user_notes": resolved_user_notes,
+        "ai_notes": resolved_ai_notes,
+        "organization": resolved_org,
+        "quality_summary": compute_quality_summary(ledger, workspace_files),
         "turns": copy.deepcopy(ledger.get("turns", [])),
     }
