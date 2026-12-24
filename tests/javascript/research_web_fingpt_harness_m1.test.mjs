@@ -75,8 +75,8 @@ const sampleHarnesses = () => ({
       fingpt_supported: true,
       available: false,
       status: 'not_installed',
-      default_model: 'gemini-3-pro',
-      models: ['gemini-3-pro'],
+      default_model: '',
+      models: [],
     },
     {
       id: 'builtin-external-dsh',
@@ -89,8 +89,8 @@ const sampleHarnesses = () => ({
       available: false,
       status: 'unconfigured',
       endpoint_url: '',
-      default_model: 'dsh-default',
-      models: ['dsh-default'],
+      default_model: '',
+      models: [],
     },
     {
       id: 'custom-my-cli',
@@ -103,8 +103,22 @@ const sampleHarnesses = () => ({
       available: true,
       status: 'ready',
       command: 'my-cli',
-      default_model: 'local-1',
-      models: ['local-1'],
+      default_model: '',
+      models: [],
+    },
+    {
+      id: 'builtin-opencode',
+      name: 'OpenCode',
+      kind: 'local_cli',
+      adapter_type: 'generic_cli',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: true,
+      status: 'ready',
+      command: 'opencode',
+      default_model: '',
+      models: ['local-a', 'local-b'],
     },
     {
       id: 'builtin-workbuddy',
@@ -276,16 +290,27 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   const extOptions = home.modelOptions.filter((o) => o.group === EXTERNAL_HARNESS_GROUP_LABEL);
   const builtinOptions = home.modelOptions.filter((o) => o.group === BUILTIN_LEGACY_GROUP_LABEL);
   assert.ok(extOptions.length >= 6);
-  assert.ok(extOptions.some((o) => o.label === 'Codex · gpt-5.4（就绪）'));
-  assert.ok(extOptions.some((o) => o.label === 'Claude Code · claude-sonnet-4-6（就绪）'));
-  assert.ok(extOptions.some((o) => o.label === 'Antigravity · gemini-3-pro（未安装）'));
-  assert.ok(extOptions.some((o) => o.label === '外部 DSH · dsh-default（待配置）'));
-  assert.ok(extOptions.some((o) => o.label === 'My Custom CLI · local-1（就绪）'));
+  // Ready harnesses with discovered models omit redundant '（就绪）' suffix
+  assert.ok(extOptions.some((o) => o.label === 'Codex · gpt-5.4'));
+  assert.ok(extOptions.some((o) => o.label === 'Claude Code · claude-sonnet-4-6'));
+  // Ready harness with empty models: [] offers a single crisp CLI-default option with model=""
+  const emptyModelReadyOpt = extOptions.find((o) => o.harnessId === 'custom-my-cli');
+  assert.ok(emptyModelReadyOpt);
+  assert.equal(emptyModelReadyOpt.label, 'My Custom CLI');
+  assert.equal(emptyModelReadyOpt.value, encodeExternalHarnessValue('custom-my-cli', ''));
+  // Ready harness with models but no default_model also offers '<name>（默认）' (model="")
+  assert.ok(extOptions.some((o) => o.label === 'OpenCode（默认）' && o.value === encodeExternalHarnessValue('builtin-opencode', '')));
+  assert.ok(extOptions.some((o) => o.label === 'OpenCode · local-a'));
+  // Non-ready harnesses append clear status suffix
+  assert.ok(extOptions.some((o) => o.label === 'Antigravity（未安装）'));
+  assert.ok(extOptions.some((o) => o.label === '外部 DSH（待配置）'));
+  // No redundant '（就绪）' on ready composer options
+  assert.equal(extOptions.some((o) => o.label.includes('（就绪）')), false);
   // WorkBuddy is excluded from FinGPT
   assert.equal(extOptions.some((o) => /WorkBuddy/i.test(o.label)), false);
   // Zero colored status dot characters
   for (const opt of home.modelOptions) {
-    assert.doesNotMatch(opt.label, /[●•🟢🟡🔴⚪]/);
+    assert.doesNotMatch(opt.label, /[●•🟢🟡🔴⚪✓]/);
   }
   assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 AlphaDesk')));
   assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 DSH')));
@@ -545,6 +570,8 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   assert.doesNotMatch(extSettingsSrc, /rwb-sp-group-desc/);
   const terminalCss = readText('app/research_web/ui_frontend/src/styles/fingpt-terminal.css');
   assert.match(terminalCss, /select\.fg-model\s*\{[^}]*overflow:\s*hidden/s);
+  assert.match(terminalCss, /option::checkmark\s*\{[^}]*display:\s*none/s);
+  assert.doesNotMatch(terminalCss, /content:\s*'✓'/);
 
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');

@@ -507,7 +507,7 @@ export function ExternalHarnessesSettings({
                 <input
                   {...attrs}
                   value={editing.default_model}
-                  placeholder="如 gpt-5.4 / claude-sonnet-4-6"
+                  placeholder="留空跟随 CLI 默认"
                   onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
                 />
               )}
@@ -520,7 +520,7 @@ export function ExternalHarnessesSettings({
                 {...attrs}
                 rows={2}
                 value={editing.modelsText}
-                placeholder="gpt-5.4, o3-pro"
+                placeholder="留空使用自动发现模型或跟随 CLI 默认"
                 onChange={(e) => setEditing({ ...editing, modelsText: e.target.value })}
               />
             )}

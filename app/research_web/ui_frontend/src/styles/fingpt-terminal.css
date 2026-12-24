@@ -615,8 +615,8 @@
     color:var(--muted); font-size:var(--text-xs); font-weight:500; overflow-wrap:anywhere;
   }
   #app .app-shell #main .fg-terminal select.fg-model option:disabled { color:var(--muted); cursor:not-allowed; }
-  #app .app-shell #main .fg-terminal select.fg-model option:checked::checkmark {
-    display:block; content:'✓'; order:1; margin-inline-start:auto; color:var(--text);
+  #app .app-shell #main .fg-terminal select:is(.fg-mode,.fg-model) option::checkmark {
+    display:none; content:none;
   }
   #app .app-shell #main .fg-terminal[data-home=false] .fg-bar select.fg-mode::picker(select) { position-area:top span-right; }
   #app .app-shell #main .fg-terminal[data-home=false] .fg-bar select.fg-model::picker(select) { position-area:top span-left; }
