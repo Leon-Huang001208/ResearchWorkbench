@@ -59,6 +59,7 @@ class DeliveryDispatcher:
         *,
         before_attempt: Callable[[int], dict] | None = None,
         before_business: Callable[[], dict] | None = None,
+        on_unsent: Callable[[bool], None] | None = None,
     ) -> dict:
         for attempt in range(1, len(RETRY_DELAYS) + 2):
             if before_attempt is not None:
@@ -78,6 +79,13 @@ class DeliveryDispatcher:
             except MarketStoreCancelled:
                 raise
             except Exception as exc:  # noqa: BLE001 - transports expose backend errors.
+                if getattr(exc, "code", None) == "smtp_partial_refusal":
+                    log.warning("automation_smtp_partial_refusal", attempt=attempt)
+                    return {
+                        "status": "failed",
+                        "attempts": attempt,
+                        "failure_code": "smtp_partial_refusal",
+                    }
                 if (before_attempt is not None or guarded is not None) and not isinstance(
                     exc, BeforeSendError
                 ):
@@ -97,7 +105,10 @@ class DeliveryDispatcher:
                     error_type=type(exc).__name__,
                     attempt=attempt,
                 )
-                if attempt > len(RETRY_DELAYS):
+                exhausted = attempt > len(RETRY_DELAYS)
+                if on_unsent is not None and isinstance(exc, BeforeSendError):
+                    on_unsent(exhausted)
+                if exhausted:
                     return {
                         "status": "failed",
                         "attempts": attempt,

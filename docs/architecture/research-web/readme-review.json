@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "updated",
-  "summary": "一级导航列出十个工作区，补充报告与成果入口及版本登记说明；同时保留主线团队项目交接、Replay 历史净值选版/实验尝试核对/只读对象清单校验、Analytics 多来源比较/修订影响/评分回放/因子评价、Knowledge 冻结证据反查与团队项目证据清单、FinGPT 外置 Harness 架构迭代、专题页前缀修复、情报与市场 Phase 1+2 及管理中心清理说明。",
-  "reason": "导航目录在报告与专题之间增加成果，保留主线的专题与策略方法论入口，区分来源检索、内部登记和渠道送达；主线团队交接、Replay、Analytics、Knowledge 能力均不增加安装依赖或启动步骤，公开安装入口（./setup-web.sh、setup-web.cmd）、启动命令、依赖清单及顶层目录结构无变更。"
+  "disposition": "unchanged",
+  "summary": "Automation 投递恢复、团队交接授权与未写入回执保全及 CI 分片登记更新，不涉及 README 导航、安装步骤或顶层结构变更。",
+  "reason": "本次改动仅位于 app/research_web/automation/{delivery,handoff,service,transport}.py、对应离线测试与 CI 分片清单，不新增依赖、入口命令或顶层目录，README.md 无需修改。"
 }

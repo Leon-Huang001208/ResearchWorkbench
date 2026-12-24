@@ -45,6 +45,7 @@ async def test_generic_webhook_is_hmac_signed_and_does_not_follow_redirects():
 @pytest.mark.asyncio
 async def test_smtp_uses_starttls_and_never_returns_recipient_data():
     smtp = Mock()
+    smtp.send_message.return_value = {}
     smtp.__enter__ = Mock(return_value=smtp)
     smtp.__exit__ = Mock(return_value=False)
     smtp_factory = Mock(return_value=smtp)
