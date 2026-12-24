@@ -721,6 +721,12 @@ export function FinGPTTerminal(p:FormProps) {
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
   useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{
+    if(!p.requestedResearchTab)return;
+    setM2Tab(p.requestedResearchTab.tab);
+    setHideDesk(false);
+    setFocus(0);
+  },[p.requestedResearchTab]);
   useLayoutEffect(()=>{
     const el=feed.current;
     if(!el)return;
@@ -918,11 +924,13 @@ export function FinGPTTerminal(p:FormProps) {
           addMenu.current?.hidePopover();
           if(m2Enabled)setMaterialModalOpen(true);
           else attach.current?.click();
-        }}><ShellIcon name="paperclip"/>{m2Enabled?'添加材料':'上传资料'}{docked && <small>{m2Enabled?'本地上传、知识库与报告库':'文件与图片'}</small>}</Button>
-      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
-      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
+        }}><ShellIcon name="paperclip"/>{m2Enabled?'添加材料':'上传资料'}{docked && <small>{m2Enabled?'本地上传、知识库与研报':'文件与图片'}</small>}</Button>
+      {!m2Enabled && <>
+        <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
+        <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
+      </>}
       <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();openPanel('settings');}}><ShellIcon name="slidersHorizontal"/>研究设置{docked && <small>截止日期与交付格式</small>}</Button>
-      {p.delegation}
+      {!m2Enabled && p.delegation}
     </div>
   </>;
   const handleComposerDrop=(event:React.DragEvent<HTMLDivElement>)=>{
@@ -1292,16 +1300,27 @@ export function FinGPTTerminal(p:FormProps) {
           <p>将「{selected.title}」移到回收站？</p>
           <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
         </>}
-        {panel==='settings' && <>
-          <small>底座与模型请在输入框栏分组选择器直接切换；外置 Harness 会话可在会话内随时切换其他外置底座，过渡内置会话需新建研究后切换。</small>
-          <label>研究截止日期 <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/></label>
-          <h3>交付格式</h3><div className="fg-row">
-            <Button pressed={t.formats===null} onClick={()=>t.format(null)}>自动</Button>
-            <Button pressed={t.formats?.length===0} onClick={()=>t.format([])}>仅对话</Button>
-            {formats.map(f=><Button key={f} disabled={Boolean(t.formats && t.formats.length>=5 && !t.formats.includes(f))} pressed={t.formats?.includes(f)} onClick={()=>t.format(t.formats?.includes(f)?t.formats.filter(x=>x!==f):[...(t.formats||[]),f])}>{f.toUpperCase()}</Button>)}
-          </div><p>数据来自 DataHub 与本会话上传的资料。外置 Harness 权限沿用主账号授权。</p>
-          <div className="fg-row"><a href="#/settings/agents">外置 Harness 设置</a><a href="#/settings/model">模型设置</a><a href="#/settings/data">数据源设置</a><a href="#/skills">能力中心</a></div>
-        </>}
+        {panel==='settings' && <div className="fg-settings-dialog">
+          <p className="fg-settings-hint">底座与模型可在输入框右侧选择器随时切换；外置 Harness 会话支持会话内即时切换其他外置底座。</p>
+          <label className="fg-settings-field">
+            <span>研究截止日期 (As-Of)</span>
+            <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/>
+          </label>
+          <div className="fg-settings-section">
+            <h3>交付格式</h3>
+            <div className="fg-row">
+              <Button size="sm" pressed={t.formats===null} onClick={()=>t.format(null)}>自动</Button>
+              <Button size="sm" pressed={t.formats?.length===0} onClick={()=>t.format([])}>仅对话</Button>
+              {formats.map(f=><Button key={f} size="sm" disabled={Boolean(t.formats && t.formats.length>=5 && !t.formats.includes(f))} pressed={t.formats?.includes(f)} onClick={()=>t.format(t.formats?.includes(f)?t.formats.filter(x=>x!==f):[...(t.formats||[]),f])}>{f.toUpperCase()}</Button>)}
+            </div>
+          </div>
+          <div className="fg-settings-links">
+            <a href="#/settings/agents">外置 Harness 设置</a>
+            <a href="#/settings/model">模型设置</a>
+            <a href="#/settings/data">数据源设置</a>
+            <a href="#/skills">能力中心</a>
+          </div>
+        </div>}
         {panel==='tools' && <>
           <SegmentedControl label="能力类型" hideLegend value={view} onChange={v=>{setView(v);setSearch('');setDirect('');setEditing(undefined);setProblem('');}}
             options={[{value:'desk',label:'AlphaDesk · '+allSkills.length},{value:'tool',label:'工具 · '+t.tools.length},{value:'skill',label:'技能'},{value:'method',label:'方法'},{value:'apps',label:'工作台'}]}/>

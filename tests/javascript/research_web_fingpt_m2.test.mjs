@@ -818,7 +818,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, p]) => fn === 'addReference' && p.sourceType === 'knowledge' && p.sourceId === 'kb-1'));
 
-    // 6. Composer input chip & Paste upload
+    // 6. Composer input chip, streamlined M2 + menu (2 entries: 添加材料 + 研究设置, zero obsolete AlphaDesk 技能) & Paste upload
+    const addMenuButtons = Array.from(container.querySelectorAll('.fg-add-menu button'), (b) => b.textContent);
+    assert.equal(addMenuButtons.length, 2, 'M2 composer + menu must be streamlined to 2 entries (添加材料 + 研究设置)');
+    assert.match(addMenuButtons[0], /添加材料/);
+    assert.match(addMenuButtons[1], /研究设置/);
     assert.ok(container.querySelector('[data-input-chip="uploads/brief.pdf"]'), 'Active input file renders as chip above composer');
     const textarea = container.querySelector('#fingpt-question');
     const pasteEvent = new env.Event('paste', { bubbles: true, cancelable: true });
@@ -871,6 +875,36 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     });
     await flush(260);
     assert.equal(m2Calls.length, callsBeforeRepaint, 'Re-rendering with fresh m2 object must trigger 0 extra listFolders/searchSessions/library fetches');
+
+    // 7c. Upgraded Top-Right 会话概览 popover in sharedDesk M2 mode: Harness icon/model/metrics + 4 symmetric quick-jump tabs switch FinGPTResearchPanel directly
+    const sharedTerminal = { ...terminal, openReferences: () => {} };
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route, contextOpen: true }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal: sharedTerminal }),
+    });
+    await flush(100);
+    const overview = container.querySelector('.fg-overview-m2');
+    assert.ok(overview, 'Upgraded M2 会话概览 popover renders in sharedDesk mode');
+    assert.match(overview.textContent, /Codex.*gpt-5\.4/);
+    assert.match(overview.textContent, /ACP/);
+    assert.match(overview.textContent, /5\.2s/);
+    assert.match(overview.textContent, /900 \/ 320/);
+    const quickTabIds = Array.from(overview.querySelectorAll('[data-overview-tab]'), (b) => b.getAttribute('data-overview-tab'));
+    assert.deepEqual(quickTabIds, ['sources', 'activity', 'files', 'notes']);
+    // Click 'notes' quick-jump button -> switches right panel directly to notes tab
+    overview.querySelector('[data-overview-tab="notes"]').click();
+    await flush(80);
+    const hostPanel = container.querySelector('.fg-reference-host');
+    assert.ok(hostPanel);
+    assert.equal(hostPanel.querySelector('[data-panel-tab="notes"]').getAttribute('aria-selected'), 'true');
+    // Click 'files' quick-jump button -> switches right panel directly to files tab
+    overview.querySelector('[data-overview-tab="files"]').click();
+    await flush(80);
+    assert.equal(hostPanel.querySelector('[data-panel-tab="files"]').getAttribute('aria-selected'), 'true');
 
     // 8. Smart auto-hide on empty home
     const homeState = { ...state, route: { page: 'fingpt', terminal: true }, detail: null };
