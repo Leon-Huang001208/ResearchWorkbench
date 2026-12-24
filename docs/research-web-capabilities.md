@@ -4,6 +4,14 @@
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
 
+## 自动化组合条件与修订
+
+内部 `admit_when_ready` 接收启用计划及版本、预定和截止时刻、必需条件名和 Host 绑定的同步检查函数。每次调用均用同一 UTC 截面检查同一主体与目标范围。缺少必要项时等待，拒绝优先，只有全部就绪才按版本提交。单项复用原请求键，多项按条件名排序后组合。
+
+旧运行未结束时，新修订返回 `pending/run_active`，不写跳过记录。Host 需在截止前重新检查，届时只评估最新可见版本，不保证逐版补跑。已落库的同版请求复用运行。条件函数未注册为日程入口，接入时须替换该计划的普通到点执行路径，避免双触发。查询取消直接传播，执行中撤权终止另由执行方负责。
+
+离线联验 `test_two_warehouses_recheck_before_revision` 在两个独立内存仓库上使用同一账号、权限范围和业务日，经过 DataHub 查询、就绪检查和条件准入，覆盖缺项、验证迟到、取消、修订、撤权、并发重试与服务重建。测试执行器只记录运行编号，未连接真实调度与投递。
+
 ## 自动化数据就绪条件
 
 内部 `check_readiness` 在日程到点后通过服务端注入的 DataHub 查询与受权 reader 复核。仅在已知时间不晚于验证就绪时间、就绪时间不晚于检查时间，且版本和证据有效时返回 `ready`。截止时仍待定或超过截止时间均阻断。未接入真实调度，不发布 `data_ready`。
@@ -463,6 +471,8 @@ shell、Poppler 或子进程依赖。v1 不裁剪 PDF 原页；可读图片附�
 版本省略时首次受理绑定当时版本；同一幂等键重试使用原收据，不重新执行、不因后来停用而重发。
 非当前版本需要先显式回滚；`skill_id` 保留兼容，原有五个内置 Skill ID 不变。
 显式 `expected_formats`（包括空数组）优先，否则用能力默认格式。
+
+目录列表、详情与外部技能发现按已发布版本检查声明的 Python 包依赖。工作流逐一检查绑定版本，重复引用同一技能只报告一次。包缺失或版本不符时标为不可用，草稿不影响判断。恢复兼容版本后再查询即可更新，调用时仍独立核验。
 
 发送前在同一锁内验证状态、真实 `skill.list` 的 exact native_name、依赖和包哈希，
 将启用目录资源复制为本会话只读快照；因为 DSH 也会自主挑选 Skill，所有已启用包均提供快照。
