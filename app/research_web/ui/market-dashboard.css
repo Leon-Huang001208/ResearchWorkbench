@@ -2799,6 +2799,31 @@
 
 .rwb-mkt-scope-tight-select {
   flex-shrink: 0;
+  min-width: 0;
+  width: auto;
+}
+
+.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger {
+  min-width: 0;
+  width: auto;
+  min-height: var(--space-7);
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.rwb-mkt-scope-tight-select .rwb-sp-dropdown-trigger:hover,
+.rwb-mkt-scope-tight-select.is-open .rwb-sp-dropdown-trigger {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-mkt-scope-tight-select .rwb-sp-dropdown-menu {
+  left: auto;
+  right: 0;
+  min-width: 5.5rem;
 }
 
 .rwb-mkt-tabbed-pane {

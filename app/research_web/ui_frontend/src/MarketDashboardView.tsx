@@ -303,8 +303,7 @@ export const CompactStatus = memo(function CompactStatus({
             data-tooltip="预填实盘复盘上下文至 FinGPT（不自动发送）"
             onClick={onOpenRecap}
           >
-            <ShellIcon name="spark" className="ui-icon" />
-            <span>AI 复盘</span>
+            AI 复盘
           </button>
           {onOpenBriefPush ? (
             <button
