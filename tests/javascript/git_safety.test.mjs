@@ -2546,6 +2546,46 @@ function batchFixture(t, conflict = false) {
   return {projectRoot,records,call,ready,collect,verification,worktreeRoot};
 }
 
+test('batch single preserves frozen evidence and prevents duplicate collection', async t => {
+  const {records,call,ready,collect,projectRoot} = batchFixture(t);
+  const candidate = records.one.head;
+  const args = ['delivery','--project',projectRoot,'--task-id','one','--single'];
+  assert.throws(() => parseCli(args),{code:'CLI_OPTION_INVALID'});
+  assert.equal(parseCli([...args,'--candidate',candidate]).options.action,'single');
+  await assert.rejects(call('one','single',{candidate}),{code:'BATCH_SINGLE_INELIGIBLE'});
+  await ready('one'); await ready('two');
+  const before = await call('one','queue');
+  await assert.rejects(call('one','single',{candidate:records.two.head}),{code:'BATCH_MEMBER_CHANGED'});
+  for (let n=0;n<2;n++) assert.deepEqual((await call('one','single',{candidate})).pending,['two']);
+  const after = await call('one','queue');
+  assert.deepEqual(after.singleIds,['one']);
+  assert.deepEqual(after.members,[before.members[1]]);
+  const {singles} = JSON.parse(fs.readFileSync(path.join(projectRoot,'.git/leon-engineering/git-safety/delivery-batches.json')));
+  assert.deepEqual(singles,[{...before.members[0],migratedAt:singles[0].migratedAt}]);
+  await assert.rejects(ready('one'),{code:'BATCH_ALREADY_SINGLE'});
+  await assert.rejects(call('one','prepare'),{code:'BATCH_ALREADY_SINGLE'});
+  await assert.rejects(collect('one'),{code:'BATCH_MEMBERS_INVALID'});
+});
+
+test('batch single refuses dependencies and bound members', async t => {
+  const {records,call,ready,collect} = batchFixture(t,'dependency');
+  for (const id of ['one','two','three']) await ready(id);
+  await assert.rejects(call('two','single',{candidate:records.two.head}),{code:'BATCH_DEPENDENCY_MISSING'});
+  await collect();
+  await assert.rejects(call('one','single',{candidate:records.one.head}),{code:'BATCH_SINGLE_INELIGIBLE'});
+});
+
+test('batch single keeps dependencies visible after migration and rejects dirty sources', async t => {
+  const {records,call,ready} = batchFixture(t,'dependency');
+  await ready('one'); await ready('two');
+  const dirty = path.join(records.one.featureWorktree,'untracked');
+  fs.writeFileSync(dirty,'keep');
+  await assert.rejects(call('one','single',{candidate:records.one.head}),{code:'WORKTREE_DIRTY'});
+  fs.unlinkSync(dirty);
+  await call('one','single',{candidate:records.one.head});
+  await assert.rejects(call('two','single',{candidate:records.two.head}),{code:'BATCH_DEPENDENCY_MISSING'});
+});
+
 test('batch freezes verified commits, collects once and retires only after review and merge', async t => {
   const {projectRoot,records,call,ready,collect,verification,worktreeRoot} = batchFixture(t);
   await assert.rejects(call('one','ready',{candidate:records.two.head,verification}),{code:'BATCH_EVIDENCE_REQUIRED'});
