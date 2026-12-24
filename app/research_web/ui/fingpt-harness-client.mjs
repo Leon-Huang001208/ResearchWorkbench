@@ -48,6 +48,24 @@ export function isHarnessAllowedForFinGPT(item) {
 
 export function harnessModelsFor(item) {
   if (!item || typeof item !== 'object') return [];
+  const labelMap = item.model_labels && typeof item.model_labels === 'object' ? item.model_labels : {};
+
+  // Authoritative ordered model_entries from backend (strictly enabled models in user-defined order)
+  if (Array.isArray(item.model_entries)) {
+    const seen = new Set();
+    const out = [];
+    for (const entry of item.model_entries) {
+      if (!entry || entry.enabled === false) continue;
+      const id = safeText(entry.id).trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const friendly = safeText(entry.label || labelMap[id] || id).trim() || id;
+      out.push({ id, label: friendly });
+    }
+    return out;
+  }
+
+  const hidden = new Set(asArray(item.hidden_models).map((id) => safeText(id).trim()).filter(Boolean));
   const raw = [
     ...asArray(item.available_models),
     ...asArray(item.custom_models),
@@ -59,9 +77,11 @@ export function harnessModelsFor(item) {
   const out = [];
   for (const entry of raw) {
     const id = safeText(typeof entry === 'string' ? entry : entry?.id || entry?.value || entry?.name).trim();
-    if (!id || seen.has(id)) continue;
+    if (!id || seen.has(id) || hidden.has(id)) continue;
     seen.add(id);
-    const label = safeText(typeof entry === 'string' ? entry : entry?.name || entry?.label || id).trim() || id;
+    const label = safeText(
+      typeof entry === 'string' ? labelMap[id] || id : entry?.name || entry?.label || labelMap[id] || id,
+    ).trim() || id;
     out.push({ id, label });
   }
   return out;
