@@ -971,19 +971,36 @@
   color: var(--disabled-text);
   cursor: not-allowed;
 }
+.fg-picker-trigger-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--muted);
+}
+.fg-picker-trigger-icon .ui-icon {
+  width: 100%;
+  height: 100%;
+}
+.fg-picker-trigger:enabled:hover .fg-picker-trigger-icon,
+.fg-picker-wrap[data-picker-open=true] .fg-picker-trigger-icon {
+  color: var(--text);
+}
 .fg-picker-trigger-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fg-picker-trigger .ui-icon {
+.fg-picker-trigger-chevron {
   flex: none;
   width: var(--space-3-5);
   height: var(--space-3-5);
   transition: transform var(--duration-fast) var(--ease-standard);
 }
-.fg-picker-wrap[data-picker-open=true] .fg-picker-trigger .ui-icon {
+.fg-picker-wrap[data-picker-open=true] .fg-picker-trigger-chevron {
   transform: rotate(180deg);
 }
 
@@ -992,8 +1009,8 @@
   inset-inline-end: 0;
   z-index: var(--z-overlay);
   display: grid;
-  grid-template-columns: 4.5rem minmax(13rem, 16rem);
-  max-width: min(32rem, calc(100vw - var(--space-6)));
+  grid-template-columns: 3rem minmax(13rem, 16rem);
+  max-width: min(31rem, calc(100vw - var(--space-6)));
   max-height: min(22rem, 56dvh);
   overflow: hidden;
   border-radius: var(--radius-lg);
@@ -1003,7 +1020,7 @@
   color: var(--text);
 }
 .fg-picker-popover[data-has-levels=true] {
-  grid-template-columns: 4.5rem minmax(12rem, 15rem) 9.5rem;
+  grid-template-columns: 3rem minmax(12rem, 15rem) 9.5rem;
 }
 .fg-picker-popover[data-placement=bottom] {
   top: calc(100% + var(--space-1));
@@ -1015,6 +1032,7 @@
 .fg-picker-rail {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--space-0-5);
   padding: var(--space-1-5);
   border-right: 1px solid var(--line);
@@ -1024,9 +1042,11 @@
 .fg-picker-rail-list {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--space-0-5);
 }
 .fg-picker-rail-sep {
+  width: var(--space-5);
   height: 1px;
   margin-block: var(--space-1);
   background: var(--line);
@@ -1036,27 +1056,33 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--space-7);
-  padding: 0 var(--space-1);
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
   text-decoration: none;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
-.fg-picker-rail-btn .ui-icon {
-  width: var(--space-3-5);
-  height: var(--space-3-5);
+.fg-picker-rail-btn .ui-icon,
+.fg-picker-rail-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+.fg-picker-rail-icon .ui-icon {
+  width: 100%;
+  height: 100%;
 }
 .fg-picker-rail-btn:hover:not(:disabled),
 .fg-picker-rail-btn[aria-selected=true] {
@@ -1240,7 +1266,7 @@
 
 @media (max-width: 37.5rem) {
   .fg-picker-popover[data-has-levels=true] {
-    grid-template-columns: 3.75rem minmax(0, 1fr);
+    grid-template-columns: 3rem minmax(0, 1fr);
   }
   .fg-picker-levels {
     grid-column: 1 / -1;

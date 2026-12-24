@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ShellIcon } from './icons';
+import { ProviderIcon, ShellIcon } from './icons';
 import type {
   HarnessPickerData,
   HarnessPickerModelItem,
@@ -281,8 +281,13 @@ export function FinGPTModelPicker({
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openPicker())}
       >
+        <ProviderIcon
+          id={local ? '__local__' : data.active.kind === 'external_harness' ? data.active.harnessId : '__builtin__'}
+          size={15}
+          className="fg-picker-trigger-icon"
+        />
         <span className="fg-picker-trigger-label">{triggerLabel}</span>
-        <ShellIcon name="chevronDown" />
+        <ShellIcon name="chevronDown" className="ui-icon fg-picker-trigger-chevron" />
       </button>
 
       {open && (
@@ -365,7 +370,7 @@ export function FinGPTModelPicker({
                       );
                     }}
                   >
-                    <span>{provider.shortLabel}</span>
+                    <ProviderIcon id={provider.id} size={18} className="fg-picker-rail-icon" />
                   </button>
                 );
               })}
@@ -388,7 +393,7 @@ export function FinGPTModelPicker({
                 setPreviewed(null);
               }}
             >
-              <span>内置</span>
+              <ProviderIcon id="__builtin__" size={18} className="fg-picker-rail-icon" />
             </button>
 
             <a

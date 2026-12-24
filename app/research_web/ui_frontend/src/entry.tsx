@@ -57,7 +57,7 @@ export type {
   TabbitInstanceInfo,
   TabbitStatusData,
 } from './SettingsWorkbench';
-export { ShellIcon, hasShellIcon } from './icons';
+export { ShellIcon, hasShellIcon, ProviderIcon, resolveProviderBrand } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
