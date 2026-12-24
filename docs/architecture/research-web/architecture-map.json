@@ -1261,6 +1261,10 @@
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
         "app/research_web/analytics_history.py",
+        "app/research_web/analytics_comparison.py",
+        "app/research_web/analytics_factors.py",
+        "app/research_web/analytics_impact.py",
+        "app/research_web/analytics_score_replay.py",
         "app/research_web/market_scoring/",
         "app/research_web/event_host_inputs.py",
         "app/research_web/event_datahub_bridge.py",
@@ -9037,7 +9041,7 @@
   "reading": {
     "repository": {
       "url": "https://github.com/Leon-Huang001208/ResearchWorkbench",
-      "revision": "bb84efdab8793470c7f24357af322a8ac6e03c34"
+      "revision": "d6511c8f347b43c6f317bdf033c923a8bcf92511"
     },
     "levels": [
       {
