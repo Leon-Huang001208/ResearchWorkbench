@@ -3901,6 +3901,32 @@ Functions:
   - Host binds actor, scope, period and readers to a fresh, synchronous check.
 
 
+## `app/research_web/automation/correction_window.py`
+
+Module docstring:
+> Account-local correction holds. Only the delivery owner records attempts and sends.
+
+Imports:
+- `core.observability`
+- `models`
+- `pydantic`
+- `typing`
+
+Classes:
+- `Report`
+- `Binding`
+  - methods: ordered
+- `Impact`
+- `CorrectionWindow`
+  - Trusted Host callbacks only. No user analysis, sender or receipt persistence.
+  - methods: __init__, _save, observe, _impact, sign, _clear, check
+
+Functions:
+- `_read`
+- `_receipt`
+  - Advice for an existing attempt, never permission to retry.
+
+
 ## `app/research_web/automation/delivery.py`
 
 Module docstring:
