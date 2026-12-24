@@ -9263,7 +9263,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'agents', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 

@@ -143,6 +143,19 @@ const sampleHarnesses = () => ({
       available: true,
       status: 'ready',
     },
+    {
+      id: 'builtin-ollama',
+      name: 'Ollama 本地模型',
+      kind: 'openai_compatible',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: false,
+      available: false,
+      status: 'needs_config',
+      base_url: 'http://127.0.0.1:11434/v1',
+      model: '',
+      models: [],
+    },
   ],
 });
 
@@ -959,10 +972,14 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"] [data-provider-icon="workbuddy"]'));
 
-    // Default selected provider (Codex) renders enabled & hidden model lists + CLI transport badge in right detail pane
+    // Exactly ONE '+ 添加提供方' button (in left rail footer; zero duplicate in header bar)
+    const addProviderBtns = settingsHost.querySelectorAll('button').filter((b) => b.textContent.includes('添加提供方'));
+    assert.equal(addProviderBtns.length, 1, 'Must render exactly 1 添加提供方 button (left rail footer only)');
+
+    // Default selected provider (Codex): minimal header badges (status only, no CLI/FinGPT·报告/设为默认/探测/配置 buttons)
     assert.equal(settingsHost.querySelector('[data-harness-detail]').getAttribute('data-harness-detail'), 'builtin-codex');
-    assert.equal(settingsHost.querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
-    assert.equal(settingsHost.querySelector('[data-harness-transport="cli"]').textContent, 'CLI');
+    assert.equal(settingsHost.querySelector('[data-harness-scope="fingpt"]'), null, 'No redundant FinGPT·报告 badge');
+    assert.equal(settingsHost.querySelector('[data-harness-transport="cli"]'), null, 'No redundant CLI badge');
     assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"]'));
     assert.equal(
       settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"] [data-reasoning-count="4"]').textContent,
@@ -970,11 +987,18 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     );
     assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="o3-pro"]'));
     assert.ok(settingsHost.querySelector('[data-hidden-models] [data-model-row="legacy-hidden"]'));
+    // Verify single dynamic bulk toggle: shows '全部停用' (and NOT '全部启用') when enabled models exist
+    const bulkBtns = settingsHost.querySelectorAll('.rwb-hm-bulk-actions button');
+    assert.equal(bulkBtns.some((b) => b.textContent.trim() === '全部停用'), true);
+    assert.equal(bulkBtns.some((b) => b.textContent.trim() === '全部启用'), false, 'Must not show both 全部停用 and 全部启用 side-by-side');
     // Verify DOM container identity stays stable (no remount) and zero redundant GET /harnesses on clicks
     const detailNodeBefore = settingsHost.querySelector('[data-harness-detail]');
     const getCountBefore = requests.filter((r) => r.method === 'GET').length;
 
     const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
+    assert.equal(findBtn(settingsHost, '探测 Codex'), undefined, 'Per-provider probe button removed');
+    assert.equal(findBtn(settingsHost, '配置 Codex'), undefined, 'Auto-discovered builtin Codex must not show edit button');
+    assert.doesNotMatch(settingsHost.textContent, /设为 FinGPT 默认/, '设为 FinGPT 默认 button removed');
 
     // Reorder model (move o3-pro up) persists model_order
     const moveUpBtn = findBtn(settingsHost, '上移 O3 Pro');
@@ -1005,70 +1029,57 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     cancelModelBtn.click();
     await flush();
 
-    // Probe Codex
-    const probeBtn = findBtn(settingsHost, '探测 Codex');
-    assert.ok(probeBtn);
-    probeBtn.click();
-    await flush();
-    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-codex/probe') && r.method === 'POST'), true);
-    assert.match(settingsHost.textContent, /v0\.24\.0/);
-
-    // Select Reports-only WorkBuddy in left pane -> shows '仅报告' badge & desktop note, no '设为 FinGPT 默认'
+    // Select Reports-only WorkBuddy -> shows '仅报告' badge & desktop note, no edit button
     settingsHost.querySelector('[data-harness-row="builtin-workbuddy"] .rwb-hm-provider-select').click();
     await flush();
     const wbDetail = settingsHost.querySelector('[data-harness-detail]');
     assert.equal(wbDetail.getAttribute('data-harness-detail'), 'builtin-workbuddy');
     assert.equal(wbDetail.querySelector('[data-harness-scope="reports"]').textContent, '仅报告');
-    assert.doesNotMatch(wbDetail.textContent, /设为 FinGPT 默认/);
+    assert.equal(findBtn(settingsHost, '配置 WorkBuddy'), undefined, 'Builtin WorkBuddy must not show edit button');
     assert.match(wbDetail.textContent, /桌面端应用仅用于报告工作流/);
 
-    // Select Antigravity -> shows ACP transport badge & ACP fields in config modal
+    // Select Antigravity -> shows ACP badge, NO edit button for auto-discovered builtin
     settingsHost.querySelector('[data-harness-row="builtin-agy"] .rwb-hm-provider-select').click();
     await flush();
     assert.equal(settingsHost.querySelector('[data-harness-transport="acp"]').textContent, 'ACP');
-    const editAgyBtn = findBtn(settingsHost, '配置 Antigravity');
-    assert.ok(editAgyBtn);
-    editAgyBtn.click();
-    await flush();
-    const agyEditor = settingsHost.querySelector('[data-harness-editor]');
-    assert.ok(agyEditor);
-    assert.match(agyEditor.textContent, /传输通道/);
-    assert.match(agyEditor.textContent, /ACP 命令/);
-    assert.match(agyEditor.textContent, /ACP 参数（每行一项）/);
-    const saveAgyBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
-    assert.ok(saveAgyBtn);
-    saveAgyBtn.click();
-    await flush();
-    const putAgy = requests.find((r) => r.path.endsWith('/harnesses/builtin-agy') && r.method === 'PUT');
-    assert.ok(putAgy);
-    assert.equal(putAgy.body.preferred_transport, 'auto');
-    assert.equal(putAgy.body.acp_command, 'agy');
-    assert.deepEqual(putAgy.body.acp_args, ['acp']);
-    assert.equal(Object.hasOwn(putAgy.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
+    assert.equal(findBtn(settingsHost, '配置 Antigravity'), undefined, 'Auto-discovered builtin Antigravity must not show edit button');
 
-    // Select DeepSeek Harness (dsh) & open config GlassModal editor -> save omits kind
-    settingsHost.querySelector('[data-harness-row="builtin-external-dsh"] .rwb-hm-provider-select').click();
+    // Select Ollama -> DOES show edit button with ONLY 2 simple fields (API 地址 + 模型名称)
+    settingsHost.querySelector('[data-harness-row="builtin-ollama"] .rwb-hm-provider-select').click();
     await flush();
-    const editDshBtn = findBtn(settingsHost, '配置 DeepSeek Harness (dsh)');
-    assert.ok(editDshBtn);
-    editDshBtn.click();
+    const editOllamaBtn = findBtn(settingsHost, '配置 Ollama 本地模型');
+    assert.ok(editOllamaBtn, 'builtin-ollama must show edit button');
+    editOllamaBtn.click();
     await flush();
-    const editor = settingsHost.querySelector('[data-harness-editor]');
-    assert.ok(editor, 'Config editor must mount inside GlassModal');
-    assert.ok(editor.querySelectorAll('.rwb-harness-textarea').length >= 1, 'Textarea must use styled .rwb-harness-textarea');
-    assert.match(editor.textContent, /DeepSeek Harness \(dsh\) 端点 URL/);
-    const saveDshBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
-    assert.ok(saveDshBtn);
-    saveDshBtn.click();
+    const ollamaEditor = settingsHost.querySelector('[data-harness-editor]');
+    assert.ok(ollamaEditor);
+    assert.match(ollamaEditor.textContent, /API 地址/);
+    assert.match(ollamaEditor.textContent, /模型名称/);
+    assert.doesNotMatch(ollamaEditor.textContent, /ACP 参数/, 'Ollama modal must show only 2 simple fields');
+    const cancelOllamaBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '取消');
+    cancelOllamaBtn.click();
     await flush();
-    const putDsh = requests.find((r) => r.path.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT');
-    assert.ok(putDsh);
-    assert.equal(putDsh.body.preferred_transport, 'auto');
-    assert.equal(Object.hasOwn(putDsh.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
 
-    // Select custom CLI & delete
+    // Select custom CLI -> DOES show edit button (with collapsed 高级选项) & delete button -> save omits kind
     settingsHost.querySelector('[data-harness-row="custom-my-cli"] .rwb-hm-provider-select').click();
     await flush();
+    const editCustomBtn = findBtn(settingsHost, '配置 My Custom CLI');
+    assert.ok(editCustomBtn, 'Custom CLI must show edit button');
+    editCustomBtn.click();
+    await flush();
+    const customEditor = settingsHost.querySelector('[data-harness-editor]');
+    assert.ok(customEditor);
+    assert.match(customEditor.textContent, /高级选项/);
+    assert.ok(customEditor.querySelectorAll('.rwb-harness-textarea').length >= 1, 'Advanced textarea uses styled .rwb-harness-textarea');
+    const saveCustomBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
+    assert.ok(saveCustomBtn);
+    saveCustomBtn.click();
+    await flush();
+    const putCustom = requests.find((r) => r.path.endsWith('/harnesses/custom-my-cli') && r.method === 'PUT');
+    assert.ok(putCustom);
+    assert.equal(putCustom.body.preferred_transport, 'auto');
+    assert.equal(Object.hasOwn(putCustom.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
+
     const delBtn = findBtn(settingsHost, '删除 My Custom CLI');
     assert.ok(delBtn);
     delBtn.click();

@@ -65,6 +65,7 @@ export interface ExternalHarnessSpec {
   args?: string[];
   input_mode?: 'arg' | 'stdin' | string;
   endpoint_url?: string;
+  base_url?: string;
   transport?: 'cli' | 'acp' | 'http' | 'ws' | string;
   supports_acp?: boolean;
   acp_command?: string;
@@ -158,18 +159,8 @@ const PREFERRED_TRANSPORT_OPTIONS: ReadonlyArray<readonly [string, string]> = [
   ['http', 'HTTP/SSE'],
 ];
 
-const PREFERRED_TRANSPORT_OPTIONS_WITH_WS: ReadonlyArray<readonly [string, string]> = [
-  ...PREFERRED_TRANSPORT_OPTIONS,
-  ['ws', 'WebSocket'],
-];
-
-function transportBadgeLabel(transport?: string): string {
-  const key = String(transport || '').trim().toLowerCase();
-  if (key === 'acp') return 'ACP';
-  if (key === 'cli') return 'CLI';
-  if (key === 'http') return 'HTTP';
-  if (key === 'ws') return 'WS';
-  return '';
+function isOllamaProvider(item: { id?: string; kind?: string }): boolean {
+  return item.id === 'builtin-ollama' || item.kind === 'openai_compatible';
 }
 
 function statusInfo(item: ExternalHarnessSpec) {
@@ -280,7 +271,7 @@ function emptyCustomProviderDraft(): ProviderDraft {
 }
 
 function draftFromProvider(item: ExternalHarnessSpec): ProviderDraft {
-  const transportRaw = String(item.transport || (item.endpoint_url ? 'http' : 'cli')).toLowerCase();
+  const transportRaw = String(item.transport || (item.endpoint_url || item.base_url ? 'http' : 'cli')).toLowerCase();
   const transport: 'cli' | 'acp' | 'http' | 'ws' =
     transportRaw === 'acp' || transportRaw === 'http' || transportRaw === 'ws' ? transportRaw : 'cli';
   const prefRaw = String(item.preferred_transport || 'auto').toLowerCase();
@@ -298,7 +289,7 @@ function draftFromProvider(item: ExternalHarnessSpec): ProviderDraft {
     preferred_transport,
     acp_command: item.acp_command || '',
     acpArgsText: Array.isArray(item.acp_args) ? item.acp_args.join('\n') : '',
-    endpoint_url: item.endpoint_url || '',
+    endpoint_url: item.base_url || item.endpoint_url || '',
     default_model: item.default_model || item.model || '',
     model_flag: item.model_flag ?? '--model',
     description: item.description || '',
@@ -379,7 +370,6 @@ export function ExternalHarnessesSettings({
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState('');
   const [busyId, setBusyId] = useState('');
-  const [probes, setProbes] = useState<Record<string, ExternalHarnessProbe>>({});
   const [editing, setEditing] = useState<ProviderDraft | null>(null);
   const [modelEditing, setModelEditing] = useState<CustomModelDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -651,130 +641,58 @@ export function ExternalHarnessesSettings({
     void updateSelectedModelEntries(next);
   }
 
-  async function handleProbe(item: ExternalHarnessSpec) {
-    setBusyId(item.id);
-    setError('');
-    try {
-      const { ok, status, data } = await requestJson<
-        {
-          item?: ExternalHarnessSpec;
-          harness?: ExternalHarnessSpec;
-          probe?: ExternalHarnessProbe;
-          error?: { message?: string };
-        } & ExternalHarnessProbe
-      >(`/harnesses/${encodeURIComponent(item.id)}/probe`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      if (!ok) throw new Error(data?.error?.message || `探测失败（HTTP ${status}）`);
-      const probeResult: ExternalHarnessProbe = data.probe || {
-        harness_id: item.id,
-        status: data.status || (data.available ? 'ready' : 'not_installed'),
-        available: Boolean(data.available),
-        resolved_command: data.resolved_command,
-        version: data.version,
-        latency_ms: data.latency_ms,
-        message: data.message,
-      };
-      setProbes((prev) => ({ ...prev, [item.id]: probeResult }));
-      const updatedSpec = data.item || data.harness;
-      const nextItems = updatedSpec
-        ? items.map((it) => (it.id === item.id ? { ...it, ...updatedSpec } : it))
-        : items.map((it) =>
-            it.id === item.id
-              ? {
-                  ...it,
-                  available: probeResult.available,
-                  status: probeResult.status,
-                  version: probeResult.version || it.version,
-                  executable_path: probeResult.resolved_command || it.executable_path,
-                  resolved_command: probeResult.resolved_command || it.resolved_command,
-                  last_probe: probeResult,
-                }
-              : it,
-          );
-      setItems(nextItems);
-      emitHarnessesUpdated({ items: nextItems, preference });
-      notifyToast(probeResult.message || `${item.name}：${probeResult.available ? '已就绪' : '未就绪'}`, {
-        tone: probeResult.available ? 'success' : 'warning',
-      });
-    } catch (err) {
-      notifyToast((err as Error).message || '探测失败', { tone: 'error' });
-    } finally {
-      setBusyId('');
-    }
-  }
-
-  async function handleSetDefault(item: ExternalHarnessSpec) {
-    setBusyId(item.id);
-    setError('');
-    try {
-      const firstEnabled = resolveModelEntries(item).find((e) => e.enabled)?.id;
-      const model = item.default_model || item.model || firstEnabled || undefined;
-      const { ok, status, data } = await requestJson<ExternalHarnessPreference & { error?: { message?: string } }>(
-        '/harnesses/preference',
-        {
-          method: 'PUT',
-          body: JSON.stringify({ harness_id: item.id, model }),
-        },
-      );
-      if (!ok) throw new Error(data?.error?.message || `设置默认失败（HTTP ${status}）`);
-      setPreference(data);
-      emitHarnessesUpdated({ items, preference: data });
-      notifyToast(`已将「${item.name}」设为 FinGPT 默认底座`, { tone: 'success' });
-    } catch (err) {
-      notifyToast((err as Error).message || '设置默认失败', { tone: 'error' });
-    } finally {
-      setBusyId('');
-    }
-  }
-
   async function handleSaveProvider() {
     if (!editing) return;
     setSaving(true);
     setModalError('');
     try {
-      const args = editing.argsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const acp_args = editing.acpArgsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const acp_command = editing.acp_command.trim();
-      const nextTransport: 'cli' | 'acp' | 'http' | 'ws' =
-        editing.preferred_transport === 'auto'
-          ? editing.endpoint_url.trim() && (editing.transport === 'http' || editing.transport === 'ws')
-            ? editing.transport
-            : 'cli'
-          : editing.preferred_transport;
-      const isCliOrDsh =
-        editing.isNew ||
-        editing.kind === 'local_cli' ||
-        editing.kind === 'external_dsh' ||
-        editing.id === 'builtin-external-dsh';
-      const payload: Record<string, unknown> = {
-        name: editing.name.trim(),
-        ...(editing.isNew ? { kind: editing.kind } : {}),
-        ...(isCliOrDsh
-          ? {
-              command: editing.command.trim(),
-              args,
-              transport: nextTransport,
-              preferred_transport: editing.preferred_transport,
-              acp_command,
-              acp_args,
-              endpoint_url: editing.endpoint_url.trim(),
-              model_flag: editing.model_flag.trim(),
-            }
-          : {}),
-        default_model: editing.default_model.trim(),
-        model: editing.default_model.trim(),
-        description: editing.description.trim(),
-        enabled: editing.enabled,
-        fingpt_supported: editing.fingpt_supported,
-      };
+      const ollamaEdit = !editing.isNew && isOllamaProvider(editing);
+      let payload: Record<string, unknown>;
+      if (ollamaEdit) {
+        const apiUrl = editing.endpoint_url.trim();
+        const modelName = editing.default_model.trim();
+        payload = {
+          name: editing.name.trim(),
+          base_url: apiUrl,
+          endpoint_url: apiUrl,
+          model: modelName,
+          default_model: modelName,
+          enabled: editing.enabled,
+        };
+      } else {
+        const args = editing.argsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const acp_args = editing.acpArgsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const acp_command = editing.acp_command.trim();
+        const nextTransport: 'cli' | 'acp' | 'http' | 'ws' =
+          editing.preferred_transport === 'auto'
+            ? editing.endpoint_url.trim() && (editing.transport === 'http' || editing.transport === 'ws')
+              ? editing.transport
+              : 'cli'
+            : editing.preferred_transport;
+        payload = {
+          name: editing.name.trim(),
+          ...(editing.isNew ? { kind: editing.kind } : {}),
+          command: editing.command.trim(),
+          args,
+          transport: nextTransport,
+          preferred_transport: editing.preferred_transport,
+          acp_command,
+          acp_args,
+          endpoint_url: editing.endpoint_url.trim(),
+          model_flag: editing.model_flag.trim(),
+          default_model: editing.default_model.trim(),
+          model: editing.default_model.trim(),
+          description: editing.description.trim(),
+          enabled: editing.enabled,
+          fingpt_supported: editing.fingpt_supported,
+        };
+      }
       const path = editing.isNew
         ? `/harnesses${SCOPE_ALL_QUERY}`
         : `/harnesses/${encodeURIComponent(editing.id)}${SCOPE_ALL_QUERY}`;
@@ -835,15 +753,12 @@ export function ExternalHarnessesSettings({
     return fallback ? <>{fallback}</> : null;
   }
 
-  const isExternalDsh =
-    editing !== null && (editing.id === 'builtin-external-dsh' || editing.kind === 'external_dsh');
-  const showCliFields =
-    editing !== null && (editing.isNew || isExternalDsh || editing.kind === 'local_cli');
+  const editingOllama = Boolean(editing && !editing.isNew && isOllamaProvider(editing));
 
   const renderProviderListRow = (item: ExternalHarnessSpec) => {
     const st = statusInfo(item);
     const active = selectedItem?.id === item.id;
-    const ver = probes[item.id]?.version || item.last_probe?.version || item.version || '';
+    const ver = item.last_probe?.version || item.version || '';
     const verLabel = ver ? `v${ver.replace(/^v/i, '')}` : '';
     const isEnabled = item.enabled !== false;
 
@@ -890,21 +805,21 @@ export function ExternalHarnessesSettings({
 
   const selectedStatus = selectedItem ? statusInfo(selectedItem) : null;
   const selectedFingptOk = selectedItem ? selectedItem.fingpt_supported !== false : false;
-  const selectedIsDefault = Boolean(selectedItem && selectedFingptOk && selectedItem.id === effectiveDefaultId);
   const selectedLocation = selectedItem
-    ? selectedItem.endpoint_url || selectedItem.executable_path || selectedItem.resolved_command || selectedItem.command || ''
+    ? selectedItem.base_url ||
+      selectedItem.endpoint_url ||
+      selectedItem.executable_path ||
+      selectedItem.resolved_command ||
+      selectedItem.command ||
+      ''
     : '';
-  const selectedProbe = selectedItem ? probes[selectedItem.id] || selectedItem.last_probe || null : null;
+  const selectedVersion = selectedItem ? selectedItem.last_probe?.version || selectedItem.version || '' : '';
   const selectedEffectiveTransport = selectedItem
-    ? String(
-        selectedProbe?.effective_transport ||
-          selectedItem.effective_transport ||
-          (selectedItem.kind !== 'desktop_app' ? selectedItem.transport || '' : ''),
-      )
+    ? String(selectedItem.last_probe?.effective_transport || selectedItem.effective_transport || '')
         .trim()
         .toLowerCase()
     : '';
-  const selectedTransportLabel = transportBadgeLabel(selectedEffectiveTransport);
+  const selectedCanEdit = Boolean(selectedItem && (!selectedItem.builtin || isOllamaProvider(selectedItem)));
   const isReportsOnlyDesktop = Boolean(
     selectedItem && !selectedFingptOk && selectedItem.kind === 'desktop_app' && selectedEntries.length === 0,
   );
@@ -915,17 +830,6 @@ export function ExternalHarnessesSettings({
         <h2 className="rwb-sp-group-title">外部 Agent 与 Harness 底座</h2>
         <div className="rwb-action-row">
           <RefreshButton loading={refreshing} aria-label="刷新全部" onClick={() => void load(true)} />
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setModalError('');
-              setEditing(emptyCustomProviderDraft());
-            }}
-          >
-            <ShellIcon name="plus" />
-            <span>添加提供方</span>
-          </Button>
         </div>
       </div>
 
@@ -937,7 +841,20 @@ export function ExternalHarnessesSettings({
         <div className="rwb-sp-card">
           <div className="rwb-sp-row">
             <div className="rwb-sp-row-copy">
-              <span className="rwb-sp-row-desc">未发现可用的外部 Agent，可点击右上角添加自定义提供方。</span>
+              <span className="rwb-sp-row-desc">未发现可用的外部 Agent，可添加自定义提供方。</span>
+            </div>
+            <div className="rwb-sp-row-control">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  setModalError('');
+                  setEditing(emptyCustomProviderDraft());
+                }}
+              >
+                <ShellIcon name="plus" />
+                <span>添加提供方</span>
+              </Button>
             </div>
           </div>
         </div>
@@ -976,9 +893,6 @@ export function ExternalHarnessesSettings({
                     <div className="rwb-action-row">
                       <ProviderIcon id={selectedItem.id} kind={selectedItem.kind} size={18} className="rwb-hm-detail-icon" />
                       <strong className="rwb-hm-detail-name">{selectedItem.name}</strong>
-                      <Badge size="sm" tone="neutral" data-harness-scope={selectedFingptOk ? 'fingpt' : 'reports'}>
-                        {selectedFingptOk ? 'FinGPT · 报告' : '仅报告'}
-                      </Badge>
                       <Badge
                         size="sm"
                         tone={selectedStatus.tone}
@@ -986,29 +900,25 @@ export function ExternalHarnessesSettings({
                       >
                         {selectedStatus.label}
                       </Badge>
-                      {selectedTransportLabel && (
-                        <Badge
-                          size="sm"
-                          tone="neutral"
-                          data-harness-transport={selectedEffectiveTransport}
-                        >
-                          {selectedTransportLabel}
+                      {selectedEffectiveTransport === 'acp' && (
+                        <Badge size="sm" tone="neutral" data-harness-transport="acp">
+                          ACP
                         </Badge>
                       )}
-                      {selectedIsDefault && (
-                        <Badge size="sm" tone="info">
-                          FinGPT 默认
+                      {!selectedFingptOk && (
+                        <Badge size="sm" tone="neutral" data-harness-scope="reports">
+                          仅报告
                         </Badge>
                       )}
                     </div>
-                    {(selectedLocation || selectedProbe?.version || selectedItem.status_label) && (
+                    {(selectedLocation || selectedVersion || selectedItem.status_label) && (
                       <span
                         className="rwb-sp-row-desc"
-                        data-tooltip={[selectedLocation, selectedProbe?.version ? `v${selectedProbe.version.replace(/^v/i, '')}` : '', selectedItem.status_label].filter(Boolean).join(' · ')}
+                        data-tooltip={[selectedLocation, selectedVersion ? `v${selectedVersion.replace(/^v/i, '')}` : '', selectedItem.status_label].filter(Boolean).join(' · ')}
                       >
                         {[
                           selectedLocation,
-                          selectedProbe?.version ? `v${selectedProbe.version.replace(/^v/i, '')}` : '',
+                          selectedVersion ? `v${selectedVersion.replace(/^v/i, '')}` : '',
                           !selectedLocation ? selectedItem.status_label : '',
                         ]
                           .filter(Boolean)
@@ -1016,52 +926,36 @@ export function ExternalHarnessesSettings({
                       </span>
                     )}
                   </div>
-                  <div className="rwb-action-row rwb-hm-detail-actions">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      pending={busyId === selectedItem.id}
-                      aria-label={`探测 ${selectedItem.name}`}
-                      data-tooltip="探测"
-                      onClick={() => void handleProbe(selectedItem)}
-                    >
-                      <ShellIcon name="share" />
-                    </Button>
-                    {selectedFingptOk && selectedItem.enabled !== false && !selectedIsDefault && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId === selectedItem.id}
-                        onClick={() => void handleSetDefault(selectedItem)}
-                      >
-                        设为 FinGPT 默认
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`配置 ${selectedItem.name}`}
-                      data-tooltip="配置"
-                      onClick={() => {
-                        setModalError('');
-                        setEditing(draftFromProvider(selectedItem));
-                      }}
-                    >
-                      <ShellIcon name="edit" />
-                    </Button>
-                    {!selectedItem.builtin && (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        aria-label={`删除 ${selectedItem.name}`}
-                        data-tooltip="删除"
-                        disabled={busyId === selectedItem.id}
-                        onClick={() => void handleDeleteProvider(selectedItem)}
-                      >
-                        <ShellIcon name="trash" />
-                      </Button>
-                    )}
-                  </div>
+                  {(selectedCanEdit || !selectedItem.builtin) && (
+                    <div className="rwb-action-row rwb-hm-detail-actions">
+                      {selectedCanEdit && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`配置 ${selectedItem.name}`}
+                          data-tooltip="配置"
+                          onClick={() => {
+                            setModalError('');
+                            setEditing(draftFromProvider(selectedItem));
+                          }}
+                        >
+                          <ShellIcon name="edit" />
+                        </Button>
+                      )}
+                      {!selectedItem.builtin && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          aria-label={`删除 ${selectedItem.name}`}
+                          data-tooltip="删除"
+                          disabled={busyId === selectedItem.id}
+                          onClick={() => void handleDeleteProvider(selectedItem)}
+                        >
+                          <ShellIcon name="trash" />
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </header>
 
                 {isReportsOnlyDesktop ? (
@@ -1082,16 +976,16 @@ export function ExternalHarnessesSettings({
                         {hiddenEntries.length > 0 ? ` · ${hiddenEntries.length} 已隐藏` : ''}
                       </span>
                       <div className="rwb-action-row rwb-hm-bulk-actions">
-                        {enabledEntries.length > 0 && (
-                          <Button size="sm" variant="ghost" onClick={() => handleBulkModels(false)}>
-                            全部停用
-                          </Button>
-                        )}
-                        {hiddenEntries.length > 0 && (
-                          <Button size="sm" variant="ghost" onClick={() => handleBulkModels(true)}>
-                            全部启用
-                          </Button>
-                        )}
+                        {selectedEntries.length > 0 &&
+                          (enabledEntries.length > 0 ? (
+                            <Button size="sm" variant="ghost" onClick={() => handleBulkModels(false)}>
+                              全部停用
+                            </Button>
+                          ) : (
+                            <Button size="sm" variant="ghost" onClick={() => handleBulkModels(true)}>
+                              全部启用
+                            </Button>
+                          ))}
                         <Button
                           size="sm"
                           variant="primary"
@@ -1318,8 +1212,8 @@ export function ExternalHarnessesSettings({
 
       <GlassModal
         open={Boolean(editing)}
-        size="md"
-        title={editing ? (editing.isNew ? '添加自定义提供方' : `配置 · ${editing.name}`) : ''}
+        size="sm"
+        title={editing ? (editing.isNew ? '添加提供方' : `配置 · ${editing.name}`) : ''}
         onClose={closeProviderEditor}
         footer={
           editing ? (
@@ -1332,8 +1226,10 @@ export function ExternalHarnessesSettings({
                 variant="primary"
                 pending={saving}
                 disabled={
-                  !editing.name.trim() ||
-                  (editing.isNew && !editing.command.trim() && !editing.acp_command.trim())
+                  editingOllama
+                    ? !editing.default_model.trim() && editing.enabled
+                    : !editing.name.trim() ||
+                      (editing.isNew && !editing.command.trim() && !editing.acp_command.trim())
                 }
                 onClick={() => void handleSaveProvider()}
               >
@@ -1347,169 +1243,142 @@ export function ExternalHarnessesSettings({
           <div className="rwb-harness-modal-form" data-harness-editor="">
             {modalError && <StatusBanner tone="danger">{modalError}</StatusBanner>}
 
-            <div className="rwb-report-form-grid">
-              <Field label="名称" required>
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    className="rwb-harness-input"
-                    value={editing.name}
-                    disabled={!editing.isNew}
-                    placeholder="如 OpenCode CLI"
-                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                  />
-                )}
-              </Field>
-              <Field label="默认模型">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    className="rwb-harness-input"
-                    value={editing.default_model}
-                    placeholder="留空跟随 CLI 默认"
-                    onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
-                  />
-                )}
-              </Field>
-            </div>
-
-            {showCliFields && (
-              <div className="rwb-report-form-grid">
-                <Field label="传输通道">
+            {editingOllama ? (
+              <>
+                <Field label="API 地址">
                   {(attrs) => (
-                    <TightSelect
-                      id={attrs.id}
-                      name="preferred_transport"
-                      label="传输通道"
-                      value={editing.preferred_transport}
-                      options={
-                        isExternalDsh || editing.preferred_transport === 'ws'
-                          ? PREFERRED_TRANSPORT_OPTIONS_WITH_WS
-                          : PREFERRED_TRANSPORT_OPTIONS
-                      }
-                      onChange={(val) => {
-                        const pref = val as 'auto' | 'acp' | 'cli' | 'http' | 'ws';
-                        setEditing({
-                          ...editing,
-                          preferred_transport: pref,
-                          transport: pref === 'auto' ? editing.transport : pref,
-                        });
-                      }}
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.endpoint_url}
+                      placeholder="http://127.0.0.1:11434/v1"
+                      onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
                     />
                   )}
                 </Field>
-                {isExternalDsh || editing.preferred_transport === 'http' || editing.preferred_transport === 'ws' ? (
-                  <Field label={isExternalDsh ? 'DeepSeek Harness (dsh) 端点 URL' : 'HTTP/SSE 端点 URL'}>
-                    {(attrs) => (
-                      <input
-                        {...attrs}
-                        className="rwb-harness-input"
-                        value={editing.endpoint_url}
-                        placeholder="http://127.0.0.1:4096"
-                        onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
-                      />
-                    )}
-                  </Field>
-                ) : (
-                  <Field label="ACP 命令">
-                    {(attrs) => (
-                      <input
-                        {...attrs}
-                        className="rwb-harness-input"
-                        value={editing.acp_command}
-                        placeholder="如 agy、opencode、hermes-acp"
-                        onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
-                      />
-                    )}
-                  </Field>
-                )}
-              </div>
-            )}
-
-            {showCliFields && (isExternalDsh || editing.preferred_transport === 'http' || editing.preferred_transport === 'ws') && (
-              <Field label="ACP 命令（可选）">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    className="rwb-harness-input"
-                    value={editing.acp_command}
-                    placeholder="如 agy、opencode、hermes-acp"
-                    onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
-                  />
-                )}
-              </Field>
-            )}
-
-            {showCliFields && (
-              <Field label="ACP 参数（每行一项）">
-                {(attrs) => (
-                  <textarea
-                    {...attrs}
-                    className="rwb-harness-textarea rwb-harness-textarea--mono"
-                    rows={2}
-                    value={editing.acpArgsText}
-                    placeholder="acp"
-                    onChange={(e) => setEditing({ ...editing, acpArgsText: e.target.value })}
-                  />
-                )}
-              </Field>
-            )}
-
-            {showCliFields && (
-              <div className="rwb-report-form-grid">
+                <Field label="模型名称" required>
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.default_model}
+                      placeholder="如 qwen2.5:14b"
+                      onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label="名称" required>
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-harness-input"
+                      value={editing.name}
+                      disabled={!editing.isNew}
+                      placeholder="如 My Agent"
+                      onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                    />
+                  )}
+                </Field>
                 <Field label="CLI 命令" required={editing.isNew && !editing.acp_command.trim()}>
                   {(attrs) => (
                     <input
                       {...attrs}
                       className="rwb-harness-input"
                       value={editing.command}
-                      placeholder="如 codex、claude、agy 或 dsh"
+                      placeholder="如 my-agent"
                       onChange={(e) => setEditing({ ...editing, command: e.target.value })}
                     />
                   )}
                 </Field>
-                <Field label="模型参数旗标">
+                <Field label="默认模型">
                   {(attrs) => (
                     <input
                       {...attrs}
                       className="rwb-harness-input"
-                      value={editing.model_flag}
-                      placeholder="--model 或 -m"
-                      onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
+                      value={editing.default_model}
+                      placeholder="留空跟随 CLI 默认"
+                      onChange={(e) => setEditing({ ...editing, default_model: e.target.value })}
                     />
                   )}
                 </Field>
-              </div>
-            )}
 
-            {(editing.isNew || isExternalDsh) && (
-              <Field label="命令参数模板（每行一项）">
-                {(attrs) => (
-                  <textarea
-                    {...attrs}
-                    className="rwb-harness-textarea rwb-harness-textarea--mono"
-                    rows={2}
-                    value={editing.argsText}
-                    placeholder={'-p\n{prompt}'}
-                    onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
-                  />
-                )}
-              </Field>
+                <details className="rwb-sp-advanced">
+                  <summary className="rwb-sp-advanced-summary">高级选项</summary>
+                  <div className="rwb-sp-advanced-body">
+                    <div className="rwb-report-form-grid">
+                      <Field label="传输通道">
+                        {(attrs) => (
+                          <TightSelect
+                            id={attrs.id}
+                            name="preferred_transport"
+                            label="传输通道"
+                            value={editing.preferred_transport}
+                            options={PREFERRED_TRANSPORT_OPTIONS}
+                            onChange={(val) => {
+                              const pref = val as 'auto' | 'acp' | 'cli' | 'http' | 'ws';
+                              setEditing({
+                                ...editing,
+                                preferred_transport: pref,
+                                transport: pref === 'auto' ? editing.transport : pref,
+                              });
+                            }}
+                          />
+                        )}
+                      </Field>
+                      <Field label="模型参数旗标">
+                        {(attrs) => (
+                          <input
+                            {...attrs}
+                            className="rwb-harness-input"
+                            value={editing.model_flag}
+                            placeholder="--model 或 -m"
+                            onChange={(e) => setEditing({ ...editing, model_flag: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    <Field label="ACP 命令（可选）">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-harness-input"
+                          value={editing.acp_command}
+                          placeholder="如 my-agent-acp"
+                          onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
+                        />
+                      )}
+                    </Field>
+                    <Field label="ACP 参数（每行一项）">
+                      {(attrs) => (
+                        <textarea
+                          {...attrs}
+                          className="rwb-harness-textarea rwb-harness-textarea--mono"
+                          rows={2}
+                          value={editing.acpArgsText}
+                          placeholder="acp"
+                          onChange={(e) => setEditing({ ...editing, acpArgsText: e.target.value })}
+                        />
+                      )}
+                    </Field>
+                    <Field label="命令参数模板（每行一项）">
+                      {(attrs) => (
+                        <textarea
+                          {...attrs}
+                          className="rwb-harness-textarea rwb-harness-textarea--mono"
+                          rows={2}
+                          value={editing.argsText}
+                          placeholder={'-p\n{prompt}'}
+                          onChange={(e) => setEditing({ ...editing, argsText: e.target.value })}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                </details>
+              </>
             )}
-
-            <div className="rwb-sp-row">
-              <div className="rwb-sp-row-copy">
-                <div className="rwb-sp-row-title">启用该提供方</div>
-              </div>
-              <div className="rwb-sp-row-control">
-                <ToggleSwitch
-                  label=""
-                  aria-label="启用该提供方"
-                  checked={editing.enabled}
-                  onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
-                />
-              </div>
-            </div>
           </div>
         ) : null}
       </GlassModal>
