@@ -153,6 +153,8 @@ FULL_FORCE_PATHS = frozenset(
         "tests/research_web/event_test_support.py",
         "app/research_web/__init__.py",
         "app/research_web/main.py",
+        "app/research_web/market_store/__init__.py",
+        "app/research_web/market_store/operation.py",
         "app/research_web/service.py",
         "app/research_web/store.py",
         "app/research_web/client.py",
@@ -519,6 +521,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/report_workflows/",
         (
             "test_report_",
+            "test_automation_schedule.py",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
             "test_legacy_weekly_monitoring.py",
@@ -557,6 +560,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "app/research_web/automation/",
         (
             "test_automation_",
+            "test_datahub_warehouse.py",
             "test_research_bots.py",
             "test_api.py",
             "test_capabilities_admission.py",

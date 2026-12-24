@@ -4,6 +4,10 @@
 
 > **2026-12-17 Windows Python 3.12 组合包依赖校验兼容（CPython gh-157671）**：`capabilities/pack_dependencies.py::_read_dependency` 与 `capabilities/pack_native.py::read_regular` 在 Windows（`os.name == "nt"`）上改用 `lstat`/`fstat` 一致的 `st_birthtime_ns`（规避 CPython 3.12+ Windows `lstat().st_ctime_ns` 返回 CreationTime 而 `fstat().st_ctime_ns` 返回 ChangeTime 的已知分歧）并补充 `O_BINARY`；POSIX 行为与全部安全校验保持不变。
 
+## 工作流的模型工具准入
+
+列表、详情与发送共用已发布版本的工具要求。顶层声明工具、绑定技能或任一步骤声明工具时，模型工具能力须已验证。未验证时发送返回 409 和 `model_tool_capability_unverified`，不提交模型请求，也不创建回执或能力快照。编辑草稿不影响当前发布版本，无工具且无绑定的工作流不受此项限制。
+
 ## 自动化组合条件与修订
 
 内部 `admit_when_ready` 接收启用计划及版本、预定和截止时刻、必需条件名和 Host 绑定的同步检查函数。每次调用均用同一 UTC 截面检查同一主体与目标范围。缺少必要项时等待，拒绝优先，只有全部就绪才按版本提交。单项复用原请求键，多项按条件名排序后组合。
@@ -460,8 +464,9 @@ shell、Poppler 或子进程依赖。v1 不裁剪 PDF 原页；可读图片附�
 产品硬改名后的历史目录可能仍保存 `af_run_script` / `af_public_data`。目录启动迁移不会
 覆盖历史版本：内置包从当前受审种子创建新的不可变版本；仅包含旧脚本名的用户包安全替换为
 `research_run_script` 后创建新版本；含歧义旧数据工具的用户包保留并要求人工审查。Skill 版本
-升级后，已启用且仍绑定旧 Skill 版本的 Workflow 也会按依赖顺序创建新版本并重新绑定，防止
-一个过期 Workflow 让整个可发现目录阻断研究提交。迁移幂等，失败会恢复原条目并记录错误。
+升级后，只有仍在受审种子清单中的内置 Workflow 可随迁移自动重新绑定。
+非内置 Workflow 的绑定失效时，重启保留原发布版本和未发布草稿。用户须显式重新发布
+以采用新绑定，或停用该工作流。迁移幂等，失败会恢复原条目并记录错误。
 
 ### 会话与提交
 
@@ -478,6 +483,8 @@ shell、Poppler 或子进程依赖。v1 不裁剪 PDF 原页；可读图片附�
 将启用目录资源复制为本会话只读快照；因为 DSH 也会自主挑选 Skill，所有已启用包均提供快照。
 快照前对整个启用目录调用与显式选择相同的校验：任何包的依赖/工具、关联版本或原生正文失效，
 均明确拒绝本次发送、不会提交模型；不静默跳过仍可被原生发现的失效包。
+目录就绪检查和显式选择均核对当前版本及工作流绑定技能的原生正文。正文缺失、不可读或与发布版本不符时，
+返回 `native_package_unavailable` 并拒绝使用。重复绑定只核对一次，恢复原始正文后重新查询即可。此检查不能代替会话的 `skill.list`。
 已存在快照不覆盖，跨会话不共享可变路径。收据记录用户选择 `capability` 及可用快照
 `capability_catalog`；详情返回 capability/capability_history，不能将可用快照列表说成实际执行列表。
 DSH 得到的是原生 slash invocation 与当前会话相对资源指引，不绕过其原生 Skill loader。

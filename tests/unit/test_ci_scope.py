@@ -58,6 +58,27 @@ def test_css_changes_route_to_scoped_static_delivery() -> None:
         assert decision.fetch_fixtures is False
 
 
+def test_automation_readiness_covers_warehouse_and_market_cancellation() -> None:
+    for name in ("__init__", "operation"):
+        store = ci_scope.classify_scope(
+            [f"app/research_web/market_store/{name}.py"], "pull_request"
+        )
+        assert store.mode == "full"
+        assert store.lanes == ci_scope.FULL_LANES
+    assert (
+        "tests/research_web/test_automation_schedule.py"
+        in select_ci_pytest_shard.load_selectors(Path("."))
+    )
+    models = ci_scope.classify_scope(["app/research_web/market_store/models.py"], "pull_request")
+    assert models.mode == "scoped"
+    for name in ("__init__", "readiness"):
+        automation = ci_scope.classify_scope(
+            [f"app/research_web/automation/{name}.py"], "pull_request"
+        )
+        assert automation.mode == "scoped"
+        assert "tests/research_web/test_datahub_warehouse.py" in automation.targeted_tests
+
+
 def test_domain_and_leaf_changes_route_to_scoped() -> None:
     decision = ci_scope.classify_scope([LEAF, LEAF_TEST, DOC], "pull_request")
     assert decision.mode == "scoped"

@@ -3849,6 +3849,7 @@ Imports:
 - `core.observability`
 - `credential_backend`
 - `datetime`
+- `delivery`
 - `hashlib`
 - `httpx`
 - `ipaddress`
@@ -3866,7 +3867,7 @@ Imports:
 
 Classes:
 - `DeliveryChannelStore`
-  - methods: __init__, _account, _validate_idempotency_key, _record_idempotency, list, get, configuration, put, delete, test
+  - methods: __init__, _account, _validate_idempotency_key, _record_idempotency, list, get, configuration, configuration_for, _retire_account, put, delete, test
 
 Functions:
 - `_channel_digest`
@@ -3940,9 +3941,12 @@ Imports:
 - `hashlib`
 - `hmac`
 - `json`
+- `market_store`
 - `typing`
 
 Classes:
+- `BeforeSendError`
+  - Connection setup failed before any HTTP request was attempted.
 - `DeliveryDispatcher`
   - Retry delivery separately from the immutable research outcome.
   - methods: __init__, deliver
@@ -4135,17 +4139,22 @@ Imports:
 - `collections.abc`
 - `copy`
 - `core.observability`
+- `dataclasses`
+- `datahub.readiness`
 - `datetime`
 - `functools`
 - `hashlib`
 - `inspect`
 - `json`
 - `maintenance`
+- `market_store`
 - `models`
 - `os`
 - `pathlib`
+- `readiness`
 - `research_workbench_entrypoint.resident.admission`
 - `schedule`
+- `store`
 - `threading`
 - `time`
 - `typing`
@@ -4153,9 +4162,11 @@ Imports:
 - `zoneinfo`
 
 Classes:
+- `ScheduledReader`
+  - Authenticated Host inputs for DataHub's single-period reader, never JSON.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _queue_run, _admit_run, retry, _execute, _deliver, wait_for_idle, tick, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _resume, _resume_delivery, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver_completed, _deliver, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _resume, _resume_delivery, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
 
 Functions:
 - `_definition_transaction`
@@ -4204,7 +4215,7 @@ Classes:
   - methods: __init__, _get_socket
 - `DeliveryTransport`
   - Resolve secret channel configuration only at the outbound boundary.
-  - methods: __init__, __call__, _message, _webhook, _feishu_app, _smtp
+  - methods: __init__, __call__, deliver_guarded, _message, _webhook, _feishu_app, _smtp
 
 Functions:
 - `_ensure_http_client_log_filter`
@@ -4360,7 +4371,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, _native_projection_ready, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -7439,8 +7450,37 @@ Classes:
 - `ReadinessReader`
 
 Functions:
+- `_projected_bar`
+- `_matches_daily_receipt`
+  - Check issuer-specific invariants without reading or recording evidence again.
 - `query_readiness`
   - Read one scalar per declared metric. Never fetch, refresh or fall back.
+
+
+## `app/research_web/datahub/reference_version.py`
+
+Module docstring:
+> Bind independent daily receipts to the reference observed at issuance.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `readiness`
+
+Classes:
+- `ReferenceRecord`
+
+Functions:
+- `_check_pair`
+- `reference_record`
+  - Host only. Save the exact validate_daily result with its original arguments.
+- `_verify_reference`
+- `bind_reference`
+  - Wrap a protected BoundReadiness. Host epoch covers both grants and snapshot changes.
 
 
 ## `app/research_web/datahub/reliability.py`
@@ -10592,7 +10632,7 @@ Imports:
 
 Classes:
 - `CurrentResearch`
-  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
+  - methods: _session, _formal_grant, _formal_check, _formal_query, _formal_read, _current_authorized, _receipt, _current_config, _projection, _current_query, _recheck_documents, _receipt_status, _published_status, _current_read, _attribution, _frozen_document, _current_freeze, _freeze_source_status, registered_sources
 
 Functions:
 - `_relation_visible`
@@ -16882,6 +16922,7 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `delivery_submission`
 - `fastapi`
 - `json`
 - `models`
@@ -16914,6 +16955,7 @@ Functions:
 - `_dispatch_single_target`
 - `_summarize_execution`
 - `list_run_deliveries`
+- `_submission`
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
   - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
@@ -16943,6 +16985,26 @@ Functions:
 - `_matches`
 - `check_pdf`
   - Host holds the execution lock. Read exact staged bytes, then recheck live rights.
+
+
+## `app/research_web/report_workflows/delivery_submission.py`
+
+Module docstring:
+> Submission receipts live in the same atomic store as their delivery executions.
+
+Imports:
+- `dataclasses`
+- `hashlib`
+- `json`
+- `models`
+
+Classes:
+- `Submission`
+  - methods: bind, lookup, record
+
+Functions:
+- `digest`
+- `submission_key`
 
 
 ## `app/research_web/report_workflows/delivery_tracking.py`
