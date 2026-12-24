@@ -28,18 +28,36 @@ import {
 import { sanitizeHref } from './workspace-utils';
 import type { MarketHubView, PitCockpitOverviewData } from './workspace-types';
 
+const PIT_REGIME_LABELS_ZH: Record<string, string> = {
+  bull_main_wave: '主升浪',
+  bull: '主升浪',
+  rebound_rotation: '反弹轮动',
+  range_chop: '箱体震荡',
+  sideways_rotation: '箱体震荡',
+  range: '箱体震荡',
+  bubble_overheat: '泡沫过热',
+  bear_defensive: '熊市防御',
+  bear: '熊市防御',
+};
+
+function formatSoilLabel(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return PIT_REGIME_LABELS_ZH[key] || raw.trim();
+}
+
 function resolveSoilTone(label: string): 'up' | 'down' | 'warn' | 'flat' {
-  if (/主升/.test(label)) return 'up';
-  if (/防御|收缩|退潮/.test(label)) return 'down';
-  if (/过热/.test(label)) return 'warn';
+  if (/主升|bull_main_wave|^bull$/i.test(label)) return 'up';
+  if (/防御|收缩|退潮|bear_defensive|^bear$/i.test(label)) return 'down';
+  if (/过热|bubble_overheat/i.test(label)) return 'warn';
   return 'flat';
 }
 
 export function PitSoilBadge({ pitOverview }: { pitOverview?: PitCockpitOverviewData | null }) {
   if (!pitOverview?.available) return null;
   const state = pitOverview.market_state;
-  const regime = String(state?.regime_label || '').trim();
-  if (!regime) return null;
+  const rawRegime = String(state?.regime_label || '').trim();
+  if (!rawRegime) return null;
+  const regime = formatSoilLabel(rawRegime);
   const asOf = String(state?.as_of_date || '').slice(5, 10);
   const headline = String(pitOverview.allocation?.regime_headline || '').trim();
   const equityPct = pitOverview.allocation?.asset_bar?.equity_pct;
@@ -50,7 +68,7 @@ export function PitSoilBadge({ pitOverview }: { pitOverview?: PitCockpitOverview
     typeof equityPct === 'number' ? `建议权益仓位 ${equityPct}%` : '',
     '点击前往策略驾驶舱',
   ].filter(Boolean);
-  const tone = resolveSoilTone(regime);
+  const tone = resolveSoilTone(rawRegime);
   const href = sanitizeHref('#/simulation/cockpit') || '#/simulation/cockpit';
   return (
     <a className={`rwb-mkt-soil-badge tone-${tone}`} href={href} data-mkt-pit-soil={regime} data-tooltip={tipParts.join(' · ')}>
@@ -564,8 +582,16 @@ const CrossAssetTapeSection = memo(function CrossAssetTapeSection({
           </>
         );
         if (item.href) {
+          const isExternal = /^https?:\/\//i.test(item.href);
           return (
-            <a key={item.key} className="rwb-mkt-tape-item" href={item.href} data-tooltip={item.tooltip}>
+            <a
+              key={item.key}
+              className="rwb-mkt-tape-item"
+              href={item.href}
+              target={isExternal ? '_blank' : undefined}
+              rel={isExternal ? 'noopener noreferrer' : undefined}
+              data-tooltip={item.tooltip}
+            >
               {inner}
             </a>
           );

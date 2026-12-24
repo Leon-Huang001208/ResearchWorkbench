@@ -968,7 +968,11 @@ export function createMarketHubController({
 
   async function loadLiveMacroTape(refresh = false, ticket = null) {
     await Promise.allSettled([
-      safeTool('get_index_quote', { index_set: 'macro-tape-v1', refresh }, { scope: 'market', refresh, acceptPartial: true }).then((r) => {
+      (async () => {
+        let r = await safeTool('get_index_quote', { index_set: 'macro-tape-v1', refresh }, { scope: 'market', refresh, acceptPartial: true });
+        if ((!r.ok || !r.rows.length) && !refresh) {
+          r = await safeTool('get_index_quote', { index_set: 'macro-tape-v1', refresh: true }, { scope: 'market', refresh: true, acceptPartial: true });
+        }
         if ((ticket !== null && ticket !== generation) || !r.ok || !r.rows.length) return;
         for (const row of r.rows) {
           if (!row || typeof row !== 'object') continue;
@@ -1000,7 +1004,7 @@ export function createMarketHubController({
         }
         rebuildCrossAssetItems();
         onChange();
-      }),
+      })(),
       ...COMMODITY_TAPE_SPEC.map(async (spec) => {
         const r = await safeTool('get_commodity_spot', { asset: spec.asset, limit: 2 }, { scope: 'market', refresh, acceptPartial: true });
         if ((ticket !== null && ticket !== generation) || !r.ok || !r.rows.length) return;
@@ -1351,8 +1355,21 @@ export function createMarketHubController({
       safeTool('get_index_quote', { index_set: 'global-v1', refresh }, { scope: 'market', refresh, acceptPartial: true }),
       safeTool('get_index_quote', { index_set: 'global-extended-v1', refresh }, { scope: 'market', refresh, acceptPartial: true }),
     ]);
-    if ((!r.ok || !hasLivePrice(r.rows)) && !refresh) {
-      r = await safeTool('get_index_quote', { index_set: 'global-v1', refresh: true }, { scope: 'market', refresh: true, acceptPartial: true });
+    if (!refresh) {
+      const retries = [];
+      if (!r.ok || !hasLivePrice(r.rows)) {
+        retries.push(
+          safeTool('get_index_quote', { index_set: 'global-v1', refresh: true }, { scope: 'market', refresh: true, acceptPartial: true })
+            .then((next) => { r = next; }),
+        );
+      }
+      if (!ext.ok || !hasLivePrice(ext.rows)) {
+        retries.push(
+          safeTool('get_index_quote', { index_set: 'global-extended-v1', refresh: true }, { scope: 'market', refresh: true, acceptPartial: true })
+            .then((next) => { ext = next; }),
+        );
+      }
+      if (retries.length) await Promise.allSettled(retries);
     }
     let rows = r.ok && r.rows.length ? [...r.rows] : [];
     const needsCnFill = !rows.length || rows.some((row) => String(row?.market || '').toUpperCase() === 'CN' && toNum(row?.price) === null);

@@ -6613,9 +6613,9 @@ Functions:
 - `fetch_extended_global_indices`
   - Fetch extended native price indices (STAR_ALL / sh000680, HXC / us.HXC).
 - `parse_sina_macro_quotes`
-  - Parse Sina public macro quotes for FTSE China A50, COMEX Gold, and Offshore USD/CNH.
+  - Parse Sina public macro quotes for FTSE China A50, COMEX Gold, Offshore USD/CNH, and USD Index (DXY).
 - `fetch_sina_macro_quotes`
-  - Bounded async fetch for FTSE A50, COMEX Gold, and Offshore USD/CNH via Sina.
+  - Bounded async fetch for FTSE A50, Offshore USD/CNH, COMEX Gold, and USD Index (DXY) via Sina.
 - `fetch_global_indices`
   - One bounded Tencent native price-index request per fixed identity.
 - `_tencent_number`
@@ -12383,6 +12383,51 @@ Functions:
 - `analyze`
 
 
+## `app/research_web/market_brief.py`
+
+Module docstring:
+> Read-only PIT lake market anchors and post-market brief push helpers.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `math`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+- `zoneinfo`
+
+Functions:
+- `_utc_now_iso`
+- `_beijing_today_iso`
+- `_to_float`
+- `_to_int`
+- `_sanitize_text`
+- `_fmt_signed_pct`
+- `_fmt_signed_bp`
+- `_fmt_money_cn`
+- `_fmt_signed_money_cn`
+- `_empty_lake_anchors`
+- `_table_exists`
+- `_table_columns`
+- `_read_yield_anchor`
+- `_read_prev_a_share_turnover`
+- `read_lake_anchors`
+  - Read local PIT lake anchors (prev A-share turnover + CN/US 10Y yields) in strict read-only mode.
+- `resolve_delivery_channel_store`
+  - Resolve the account-scoped DeliveryChannelStore from app state.
+- `list_delivery_channels_safe`
+  - Return delivery channel metadata (`id`, `name`, `kind`, `enabled`) without secrets.
+- `_iter_dict_list`
+- `build_market_brief_markdown`
+  - Build a sanitized 6-section Markdown post-market brief from a frontend snapshot.
+- `push_market_brief`
+  - Preview (`dry_run=True`) or deliver (`dry_run=False`) a post-market brief.
+
+
 ## `app/research_web/market_financial_calendar.py`
 
 Module docstring:
@@ -12477,9 +12522,16 @@ Imports:
 - `core.observability`
 - `fastapi`
 - `json`
+- `market_brief`
 - `market_portfolio`
 - `market_service`
+- `pydantic`
 - `starlette.responses`
+- `typing`
+
+Classes:
+- `MarketBriefPushRequest`
+  - Request payload for post-market brief preview or delivery push.
 
 Functions:
 - `_failure`
@@ -12488,6 +12540,11 @@ Functions:
 - `portfolio_readiness`
 - `_import_body`
 - `preview_portfolio`
+- `_require_user_action`
+- `lake_anchors`
+  - Read-only local PIT lake anchors (prev A-share turnover and CN/US 10Y yields).
+- `push_brief`
+  - Preview (dry_run=true) or dispatch (dry_run=false) a post-market Markdown brief.
 - `commit_portfolio`
 
 
