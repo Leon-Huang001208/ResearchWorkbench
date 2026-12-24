@@ -1018,7 +1018,7 @@ def test_attribution_distinct_relay_files_share_original(api):
     cited = client.post(url, json=read, headers=headers).json()
     assert cited["distinct_documents"] == 3
     (item,) = cited["items"]
-    assert item["evidence_id"] == frozen.json()["id"]
+    assert item["evidence_id"] == read["evidence_ids"][-1]
     assert item["citation_role"] == "relay" and item["relay_position"] == 2
     read["cited_hit_id"] = "a" * 64
     sync.rows.pop()
