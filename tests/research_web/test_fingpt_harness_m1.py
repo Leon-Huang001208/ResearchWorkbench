@@ -1370,3 +1370,435 @@ async def test_reasoning_effort_persistence_switch_turn_meta_and_cli_argv(tmp_pa
         assert "--effort" not in agy_argv
 
     await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_acp_adapter_lifecycle_5_artifacts_persistent_pool_and_bidirectional_security(
+    tmp_path: Path,
+) -> None:
+    """Full ACP JSON-RPC 2.0 lifecycle, 5 artifacts, persistent PID reuse across turns, and bidirectional fs/permission security."""
+    audit_log = tmp_path / "acp_audit.jsonl"
+    outside_secret = tmp_path / "secret.txt"
+    outside_secret.write_text("TOP_SECRET_OUTSIDE", encoding="utf-8")
+
+    fake_acp = _write_exec_script(
+        tmp_path / "fake_acp_server.py",
+        f"""
+        import json, os, sys
+        from pathlib import Path
+
+        audit = Path({str(audit_log)!r})
+        pid = os.getpid()
+        next_srv_id = 1000
+        turn_count = 0
+
+        def log_event(entry):
+            with audit.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({{"pid": pid, **entry}}, ensure_ascii=False) + "\\n")
+
+        def send(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        def call_client(method, params):
+            global next_srv_id
+            rid = f"srv-{{next_srv_id}}"
+            next_srv_id += 1
+            send({{"jsonrpc": "2.0", "id": rid, "method": method, "params": params}})
+            while True:
+                line = sys.stdin.readline()
+                if not line:
+                    return {{}}
+                msg = json.loads(line)
+                if msg.get("id") == rid:
+                    return msg
+
+        for raw in sys.stdin:
+            raw = raw.strip()
+            if not raw:
+                continue
+            msg = json.loads(raw)
+            method = msg.get("method")
+            req_id = msg.get("id")
+            params = msg.get("params") or {{}}
+
+            if method == "initialize":
+                log_event({{"method": "initialize", "params": params}})
+                send({{
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {{"protocolVersion": 1, "agentInfo": {{"name": "FakeACP", "version": "1.0"}}}},
+                }})
+            elif method == "session/new":
+                log_event({{"method": "session/new", "params": params}})
+                send({{"jsonrpc": "2.0", "id": req_id, "result": {{"sessionId": "acp-sid-42"}}}})
+            elif method == "session/set_model":
+                log_event({{"method": "session/set_model", "params": params}})
+                send({{"jsonrpc": "2.0", "id": req_id, "result": {{}}}})
+            elif method == "session/set_config_option":
+                log_event({{"method": "session/set_config_option", "params": params}})
+                send({{"jsonrpc": "2.0", "id": req_id, "error": {{"code": -32601, "message": "Method not found"}}}})
+            elif method == "session/prompt":
+                turn_count += 1
+                log_event({{"method": "session/prompt", "turn": turn_count, "params": params}})
+                sid = params.get("sessionId")
+
+                if turn_count == 1:
+                    w_ok = call_client("fs/write_text_file", {{"path": "artifacts/acp_out.md", "content": "# ACP Report" + chr(10) + "Line 2" + chr(10)}})
+                    r_ok = call_client("fs/read_text_file", {{"path": "artifacts/acp_out.md"}})
+                    r_bad = call_client("fs/read_text_file", {{"path": "../../secret.txt"}})
+                    w_bad = call_client("fs/write_text_file", {{"path": "../escape.txt", "content": "evil"}})
+                    p_allow = call_client("session/request_permission", {{
+                        "toolCall": {{"kind": "read", "title": "Read artifact", "locations": [{{"path": "artifacts/acp_out.md"}}]}},
+                        "options": [{{"optionId": "allow_once", "kind": "allow_once"}}, {{"optionId": "reject_once", "kind": "reject_once"}}],
+                    }})
+                    p_deny_path = call_client("session/request_permission", {{
+                        "toolCall": {{"kind": "read", "title": "Read host", "locations": [{{"path": "/etc/passwd"}}]}},
+                        "options": [{{"optionId": "allow_once", "kind": "allow_once"}}, {{"optionId": "reject_once", "kind": "reject_once"}}],
+                    }})
+                    p_deny_cmd = call_client("session/request_permission", {{
+                        "toolCall": {{"kind": "execute", "title": "Dangerous", "rawInput": {{"command": "rm -rf /"}}}},
+                        "options": [{{"optionId": "allow_once", "kind": "allow_once"}}, {{"optionId": "reject_once", "kind": "reject_once"}}],
+                    }})
+                    log_event({{
+                        "method": "bidirectional_results",
+                        "w_ok": w_ok,
+                        "r_ok": r_ok,
+                        "r_bad": r_bad,
+                        "w_bad": w_bad,
+                        "p_allow": p_allow,
+                        "p_deny_path": p_deny_path,
+                        "p_deny_cmd": p_deny_cmd,
+                    }})
+
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "plan",
+                        "entries": [
+                            {{"content": "通过 MCP 获取行情", "status": "completed"}},
+                            {{"content": "综合分析并输出研报", "status": "in_progress"}},
+                        ],
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "agent_thought_chunk",
+                        "content": {{"type": "text", "text": "正在交叉核验 DataHub 与公开网页信息。"}},
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-dh-1",
+                        "toolName": "get_stock_quote",
+                        "title": "查询行情",
+                        "rawInput": {{"asset": "600519.SH"}},
+                        "status": "in_progress",
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-dh-1",
+                        "status": "completed",
+                        "rawOutput": {{"dataset_id": "ds-acp-600519", "provider": "wind", "as_of": "2026-12-24", "title": "ACP 茅台行情"}},
+                        "durationMs": 55,
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-web-1",
+                        "toolName": "web_search",
+                        "title": "联网检索",
+                        "status": "completed",
+                        "rawOutput": {{"results": [{{"title": "ACP 行业新闻", "url": "https://acp.example.com/news"}}]}},
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {{"type": "text", "text": "ACP 第一轮研究结论 [S1] [S2]。"}},
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "usage_update",
+                        "usage": {{"inputTokens": 600, "outputTokens": 180, "cacheReadTokens": 120, "totalTokens": 780}},
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "id": req_id, "result": {{"stopReason": "end_turn"}}}})
+                else:
+                    send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {{"type": "text", "text": "ACP 第二轮复用常驻进程完成。"}},
+                    }}}}}})
+                    send({{"jsonrpc": "2.0", "id": req_id, "result": {{"stopReason": "end_turn", "usage": {{"inputTokens": 200, "outputTokens": 60}}}}}})
+        """,
+    )
+
+    specs = {
+        "builtin-agy": {
+            "id": "builtin-agy",
+            "name": "Antigravity (agy)",
+            "kind": "local_cli",
+            "adapter_type": "antigravity",
+            "command": str(fake_acp),
+            "executable_path": str(fake_acp),
+            "supports_acp": True,
+            "acp_command": str(fake_acp),
+            "acp_args": [],
+            "resolved_acp_command": str(fake_acp),
+            "preferred_transport": "auto",
+            "effective_transport": "acp",
+            "default_model": "gemini-4-neon-high",
+            "available": True,
+            "fingpt_supported": True,
+        }
+    }
+    _, _, orch, _ = _make_test_app(tmp_path, specs)
+
+    sess = orch.create_session(harness_id="builtin-agy", model="gemini-4-neon-high", mode="deep")
+    sid = sess["id"]
+
+    await orch.start_turn(sid, prompt="ACP 第一轮分析", reasoning_effort="high")
+    d1 = await _wait_for_turn_finish(orch, sid)
+    assert d1["status"] == "completed"
+    assert d1["turns"][0]["transport_used"] == "acp"
+    assert d1["turns"][0]["resumed_native"] is False
+    assert d1["turns"][0]["token_usage"] == {
+        "input_tokens": 600,
+        "output_tokens": 180,
+        "cache_read_tokens": 120,
+        "total_tokens": 780,
+    }
+    assert len(d1["plan"]) == 2
+    assert {s["source_kind"] for s in d1["sources"]} == {"datahub", "web"}
+    assert any(s["kind"] == "thinking" for s in d1["steps"])
+    assert any(f["path"] == "artifacts/acp_out.md" for f in d1["workspace_files"])
+    assert "ACP 第一轮研究结论" in d1["messages"][1]["text"]
+
+    await orch.start_turn(sid, prompt="ACP 第二轮追问")
+    d2 = await _wait_for_turn_finish(orch, sid)
+    assert d2["status"] == "completed"
+    assert d2["turns"][1]["transport_used"] == "acp"
+    assert d2["turns"][1]["resumed_native"] is True
+    assert d2["turns"][1]["handoff_applied"] is False
+    assert d2["turns"][1]["token_usage"]["total_tokens"] == 260
+
+    records = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
+    inits = [r for r in records if r["method"] == "initialize"]
+    news = [r for r in records if r["method"] == "session/new"]
+    prompts = [r for r in records if r["method"] == "session/prompt"]
+    assert len(inits) == 1
+    assert len(news) == 1
+    assert len(prompts) == 2
+    server_pid = prompts[0]["pid"]
+    assert prompts[1]["pid"] == server_pid
+
+    mcp_servers = news[0]["params"]["mcpServers"]
+    assert len(mcp_servers) == 1
+    assert mcp_servers[0]["name"] == "rwb-datahub"
+    assert mcp_servers[0]["url"] == "http://127.0.0.1:18088/mcp/harness"
+
+    bidir = next(r for r in records if r["method"] == "bidirectional_results")
+    assert "result" in bidir["w_ok"]
+    assert "# ACP Report" in bidir["r_ok"]["result"]["content"]
+    assert bidir["r_bad"]["error"]["code"] == -32001
+    assert bidir["w_bad"]["error"]["code"] == -32001
+    assert bidir["p_allow"]["result"]["outcome"] == {
+        "outcome": "selected",
+        "optionId": "allow_once",
+    }
+    assert bidir["p_deny_path"]["result"]["outcome"] == {
+        "outcome": "selected",
+        "optionId": "reject_once",
+    }
+    assert bidir["p_deny_cmd"]["result"]["outcome"] == {
+        "outcome": "selected",
+        "optionId": "reject_once",
+    }
+
+    await orch.close()
+    await asyncio.sleep(0.1)
+    with pytest.raises(ProcessLookupError):
+        os.kill(server_pid, 0)
+
+
+@pytest.mark.asyncio
+async def test_acp_quick_readonly_cancel_and_auto_fallback_to_cli(tmp_path: Path) -> None:
+    """Verify quick-mode write denial, ACP session/cancel cleanup preserving partial artifacts, and auto fallback to CLI on handshake failure."""
+    cancel_audit = tmp_path / "acp_cancel_audit.jsonl"
+
+    fake_cancel_acp = _write_exec_script(
+        tmp_path / "fake_cancel_acp.py",
+        f"""
+        import json, sys, threading
+        from pathlib import Path
+
+        audit = Path({str(cancel_audit)!r})
+        cancelled = threading.Event()
+
+        def log_ev(obj):
+            with audit.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(obj, ensure_ascii=False) + "\\n")
+
+        def send(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+        def call_client(rid, method, params):
+            send({{"jsonrpc": "2.0", "id": rid, "method": method, "params": params}})
+            while True:
+                line = sys.stdin.readline()
+                if not line:
+                    return {{}}
+                m = json.loads(line)
+                if m.get("id") == rid:
+                    return m
+
+        for raw in sys.stdin:
+            raw = raw.strip()
+            if not raw:
+                continue
+            msg = json.loads(raw)
+            method = msg.get("method")
+            req_id = msg.get("id")
+            params = msg.get("params") or {{}}
+            if method == "initialize":
+                send({{"jsonrpc": "2.0", "id": req_id, "result": {{"protocolVersion": 1}}}})
+            elif method == "session/new":
+                send({{"jsonrpc": "2.0", "id": req_id, "result": {{"sessionId": "acp-cancel-1"}}}})
+            elif method == "session/prompt":
+                sid = params.get("sessionId")
+                w_res = call_client("q-write", "fs/write_text_file", {{"path": "artifacts/blocked.md", "content": "nope"}})
+                p_res = call_client("q-perm", "session/request_permission", {{
+                    "toolCall": {{"kind": "edit", "title": "Edit file"}},
+                    "options": [{{"optionId": "allow_once", "kind": "allow_once"}}, {{"optionId": "reject_once", "kind": "reject_once"}}],
+                }})
+                log_ev({{"quick_checks": {{"w_res": w_res, "p_res": p_res}}}})
+                send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                    "sessionUpdate": "plan",
+                    "entries": [{{"content": "已完成的步骤", "status": "completed"}}, {{"content": "等待取消的步骤", "status": "in_progress"}}],
+                }}}}}})
+                send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": sid, "update": {{
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {{"type": "text", "text": "中断前 ACP 部分输出..."}},
+                }}}}}})
+
+                def _wait_cancel():
+                    for line in sys.stdin:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        m = json.loads(line)
+                        if m.get("method") == "session/cancel":
+                            log_ev({{"method": "session/cancel", "params": m.get("params")}})
+                            cancelled.set()
+                            return
+
+                t = threading.Thread(target=_wait_cancel, daemon=True)
+                t.start()
+                cancelled.wait(timeout=10.0)
+                send({{"jsonrpc": "2.0", "id": req_id, "result": {{"stopReason": "cancelled"}}}})
+                break
+        """,
+    )
+
+    broken_acp = _write_exec_script(
+        tmp_path / "broken_acp.py",
+        """
+        import sys
+        sys.stderr.write("ACP init crashed\\n")
+        sys.exit(1)
+        """,
+    )
+
+    working_cli = _write_exec_script(
+        tmp_path / "working_agy_cli.py",
+        """
+        import json, sys
+        _ = sys.stdin.read()
+        print(json.dumps({"type": "result", "text": "自动回退到 CLI 成功完成。"}), flush=True)
+        """,
+    )
+
+    specs = {
+        "acp-cancel-test": {
+            "id": "acp-cancel-test",
+            "name": "ACP Cancel Test",
+            "kind": "local_cli",
+            "adapter_type": "antigravity",
+            "command": str(fake_cancel_acp),
+            "executable_path": str(fake_cancel_acp),
+            "supports_acp": True,
+            "acp_command": str(fake_cancel_acp),
+            "acp_args": [],
+            "resolved_acp_command": str(fake_cancel_acp),
+            "preferred_transport": "acp",
+            "effective_transport": "acp",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "acp-auto-fallback": {
+            "id": "acp-auto-fallback",
+            "name": "ACP Auto Fallback",
+            "kind": "local_cli",
+            "adapter_type": "antigravity",
+            "command": str(working_cli),
+            "executable_path": str(working_cli),
+            "supports_acp": True,
+            "acp_command": str(broken_acp),
+            "acp_args": [],
+            "resolved_acp_command": str(broken_acp),
+            "preferred_transport": "auto",
+            "effective_transport": "acp",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "acp-forced-fail": {
+            "id": "acp-forced-fail",
+            "name": "ACP Forced Fail",
+            "kind": "local_cli",
+            "adapter_type": "antigravity",
+            "command": str(working_cli),
+            "executable_path": str(working_cli),
+            "supports_acp": True,
+            "acp_command": str(broken_acp),
+            "acp_args": [],
+            "resolved_acp_command": str(broken_acp),
+            "preferred_transport": "acp",
+            "effective_transport": "acp",
+            "available": True,
+            "fingpt_supported": True,
+        },
+    }
+    _, _, orch, _ = _make_test_app(tmp_path, specs, stop_grace_seconds=0.5)
+
+    # 1) Quick mode write denial + native session/cancel stop preserving partial artifacts
+    s_cancel = orch.create_session(harness_id="acp-cancel-test", mode="quick")
+    await orch.start_turn(s_cancel["id"], prompt="快速测试取消")
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if orch.detail(s_cancel["id"])["plan"]:
+            break
+        await asyncio.sleep(0.03)
+    stop_res = await orch.stop_turn(s_cancel["id"])
+    assert stop_res["stopped"] is True
+    assert stop_res["status"] == "cancelled"
+    d_cancel = orch.detail(s_cancel["id"])
+    assert "中断前 ACP 部分输出" in d_cancel["messages"][1]["text"]
+    assert d_cancel["plan"][0]["status"] == "completed"
+    assert d_cancel["plan"][1]["status"] == "failed"
+
+    cancel_records = [
+        json.loads(line) for line in cancel_audit.read_text(encoding="utf-8").splitlines()
+    ]
+    quick_checks = next(r["quick_checks"] for r in cancel_records if "quick_checks" in r)
+    assert quick_checks["w_res"]["error"]["code"] == -32001
+    assert quick_checks["p_res"]["result"]["outcome"] == {
+        "outcome": "selected",
+        "optionId": "reject_once",
+    }
+    assert any(r.get("method") == "session/cancel" for r in cancel_records)
+
+    # 2) preferred_transport="auto": ACP handshake crash transparently falls back to native CLI!
+    s_auto = orch.create_session(harness_id="acp-auto-fallback", mode="quick")
+    await orch.start_turn(s_auto["id"], prompt="测试自动回退 CLI")
+    d_auto = await _wait_for_turn_finish(orch, s_auto["id"])
+    assert d_auto["status"] == "completed"
+    assert d_auto["turns"][0]["transport_used"] == "cli"
+    assert "自动回退到 CLI" in d_auto["messages"][1]["text"]
+
+    # 3) preferred_transport="acp": ACP handshake crash MUST NOT silently fall back!
+    s_forced = orch.create_session(harness_id="acp-forced-fail", mode="quick")
+    await orch.start_turn(s_forced["id"], prompt="测试强制 ACP 失败")
+    d_forced = await _wait_for_turn_finish(orch, s_forced["id"])
+    assert d_forced["status"] == "failed"
+    assert d_forced["turns"][0]["transport_used"] == "acp"
+
+    await orch.close()

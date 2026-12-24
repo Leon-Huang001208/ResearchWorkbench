@@ -247,17 +247,22 @@ def build_turn_meta(
     mode: str,
     status: str,
     reasoning_effort: str = "",
+    transport_used: str = "",
     resumed_native: bool = False,
     handoff_applied: bool = False,
     duration_ms: int | None = None,
     token_usage: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
+    clean_transport = str(transport_used or "").strip().lower()
+    if clean_transport not in {"acp", "cli", "http"}:
+        clean_transport = ""
     return {
         "turn_id": turn_id,
         "harness_id": harness_id,
         "harness_name": harness_name,
         "model": model,
         "reasoning_effort": normalize_reasoning_effort(reasoning_effort),
+        "transport_used": clean_transport,
         "mode": mode,
         "status": status,
         "resumed_native": bool(resumed_native),
