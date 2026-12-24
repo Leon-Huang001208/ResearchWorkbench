@@ -249,7 +249,8 @@
         "tests/e2e/research_web_phase3_pages.mjs",
         "tests/javascript/research_web_pit_cockpit.test.mjs",
         "tests/javascript/research_web_logic_os.test.mjs",
-        "tests/javascript/research_web_logic_os_phase2.test.mjs"
+        "tests/javascript/research_web_logic_os_phase2.test.mjs",
+        "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs"
       ]
     },
     {
@@ -521,6 +522,7 @@
       "sources": [
         "app/research_web/store.py",
         "app/research_web/data_migration.py",
+        "app/research_web/migration_audit.py",
         "app/research_web/delivery.py",
         "app/research_web/delivery_validation.py",
         "app/research_web/resources/",
@@ -1149,7 +1151,8 @@
         "app/research_web/system_business.py",
         "app/research_web/system_recovery.py",
         "app/research_web/system_versions.py",
-        "app/research_web/system_diagnostics.py"
+        "app/research_web/system_diagnostics.py",
+        "app/research_web/system_impact.py"
       ],
       "documents": [
         "docs/research-web-ai-news.md",
@@ -1159,7 +1162,8 @@
         "docs/architecture/research-web/03-data-files.md",
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-etf-weekly-production.md"
+        "docs/research-web-etf-weekly-production.md",
+        "docs/research-web-system-impact.md"
       ],
       "tests": [
         "tests/research_web/test_multiuser_accounts.py",
@@ -8608,6 +8612,27 @@
       "path": "/api/research/logic/claims/{claim_id}/review",
       "source": "app/research_web/logic/routes.py",
       "declaredPath": "/claims/{claim_id}/review",
+      "prefix": "/api/research/logic"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/impact",
+      "source": "app/research_web/multiuser/system_impact_routes.py",
+      "declaredPath": "/impact",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/internal/system-impact",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/internal/system-impact",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/discovery-claims",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/discovery-claims",
       "prefix": "/api/research/logic"
     },
     {
