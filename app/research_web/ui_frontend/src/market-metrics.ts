@@ -147,7 +147,11 @@ export function normalizeSymbol(rowOrSym: AnyRow | string): string {
     .trim()
     .toUpperCase();
   if (!raw) return '';
-  if (raw.includes('.')) return raw;
+  if (raw.includes('.')) {
+    const hk = raw.match(/^0*(\d{1,5})\.HK$/);
+    if (hk) return `${hk[1].padStart(5, '0')}.HK`;
+    return raw;
+  }
   const c6 = extractCode6(raw);
   if (!/^\d{6}$/.test(c6)) return raw;
   const mkt =
@@ -484,8 +488,125 @@ export function normalizeIndexSeries(rows: AnyRow[] = []) {
   return out;
 }
 
-export function computeRankingPanels(quoteRows: AnyRow[], { scope = 'all', excludeSt = false, limit = 10 } = {}) {
+export interface RankingFilterOptions {
+  scope?: string;
+  excludeSt?: boolean;
+  excludeNew?: boolean;
+  minAmount?: number;
+  holdingsBySymbol?: Record<string, AnyRow> | null;
+  watchedSet?: Set<string> | null;
+  focusOnly?: boolean;
+  now?: Date;
+}
+
+function parseListingDateMs(raw: unknown): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  let iso = '';
+  if (/^\d{8}$/.test(s)) {
+    iso = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  } else if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    iso = s.slice(0, 10);
+  } else {
+    return null;
+  }
+  const ms = Date.parse(`${iso}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function isWatchedSymbol(watchedSet: Set<string> | null | undefined, symbol: string): boolean {
+  if (!watchedSet || !(watchedSet instanceof Set) || !watchedSet.size || !symbol) return false;
+  for (const key of symbolLookupCandidates(symbol)) {
+    if (watchedSet.has(key)) return true;
+  }
+  return false;
+}
+
+/**
+ * Filter A-share ranking quotes by scope, ST flag, new-listing (<60d) flag, min CNY amount, and holdings/watchlist focus.
+ */
+export function filterRankingQuotes(
+  quoteRows: AnyRow[],
+  {
+    scope = 'all',
+    excludeSt = false,
+    excludeNew = false,
+    minAmount = 0,
+    holdingsBySymbol = null,
+    watchedSet = null,
+    focusOnly = false,
+    now = new Date(),
+  }: RankingFilterOptions = {},
+): AnyRow[] {
   const scoped = filterQuotesByScope(quoteRows, scope);
+  if (!scoped.length) return [];
+  const floorAmt = toNum(minAmount) ?? 0;
+  const todayIso = (() => {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+    } catch {
+      return now.toISOString().slice(0, 10);
+    }
+  })();
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+  const sixtyDaysMs = 60 * 86400000;
+
+  return scoped.filter((r) => {
+    if (!r || typeof r !== 'object') return false;
+    const status = String(r.trade_status || '').toLowerCase();
+    if (status === 'suspended' || status === 'unlisted' || status === 'delisted') return false;
+    const price = toNum(r.price);
+    if (price === null || price <= 0) return false;
+    const symbol = normalizeSymbol(r);
+    if (!symbol) return false;
+    const name = cleanSecurityName(r.name || symbol);
+    if (excludeSt && isStName(name)) return false;
+    if (excludeNew) {
+      const listMs = parseListingDateMs(r.listing_date ?? r.list_date ?? r.ipo_date);
+      if (listMs !== null && Number.isFinite(todayMs) && todayMs - listMs >= 0 && todayMs - listMs < sixtyDaysMs) {
+        return false;
+      }
+    }
+    if (floorAmt > 0) {
+      const amt = toNum(r.amount);
+      if (amt === null || amt < floorAmt) return false;
+    }
+    if (focusOnly) {
+      const isHolding = Boolean(matchSymbolRecord(holdingsBySymbol, symbol));
+      const isWatched = isWatchedSymbol(watchedSet, symbol);
+      if (!isHolding && !isWatched) return false;
+    }
+    return true;
+  });
+}
+
+export function computeRankingPanels(
+  quoteRows: AnyRow[],
+  {
+    scope = 'all',
+    excludeSt = false,
+    excludeNew = false,
+    minAmount = 0,
+    holdingsBySymbol = null,
+    watchedSet = null,
+    focusOnly = false,
+    limit = 10,
+  }: RankingFilterOptions & { limit?: number } = {},
+) {
+  const scoped = filterRankingQuotes(quoteRows, {
+    scope,
+    excludeSt,
+    excludeNew,
+    minAmount,
+    holdingsBySymbol,
+    watchedSet,
+    focusOnly,
+  });
   const valid: Array<{
     symbol: string;
     code6: string;
@@ -502,15 +623,11 @@ export function computeRankingPanels(quoteRows: AnyRow[], { scope = 'all', exclu
   }> = [];
 
   for (const r of scoped) {
-    if (!r || typeof r !== 'object') continue;
-    const status = String(r.trade_status || '').toLowerCase();
-    if (status === 'suspended' || status === 'unlisted' || status === 'delisted') continue;
     const price = toNum(r.price);
     if (price === null || price <= 0) continue;
     const symbol = normalizeSymbol(r);
     if (!symbol) continue;
     const name = cleanSecurityName(r.name || symbol);
-    if (excludeSt && isStName(name)) continue;
     valid.push({
       symbol,
       code6: extractCode6(symbol),
@@ -723,6 +840,639 @@ export function matchLogicThemesForSymbol(
         if (cleanNameUpper && cleanNameUpper.includes(kw.toUpperCase())) {
           hit = true;
           break;
+        }
+      }
+    }
+
+    if (hit) {
+      const dedupeKey = String(theme.slug || theme.id || theme.name || matched.length);
+      if (!seen.has(dedupeKey)) {
+        seen.add(dedupeKey);
+        matched.push(theme);
+      }
+    }
+  }
+
+  return matched;
+}
+
+// ============================================================================
+// Phase 2: Multi-Pool Sentiment Normalizers, Formulas, Overseas Pools & Sector Theme Matching
+// ============================================================================
+
+export interface BrokenLimitRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  highPct: number | null;
+  brokenCount: number;
+  firstSeal: string;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface LimitDownRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  streak: number;
+  openCount: number;
+  sealFund: number | null;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface PrevLimitUpRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  openPct: number | null;
+  prevStreak: number;
+  isPromoted: boolean;
+  industry: string;
+  amount: number | null;
+  turnoverPct: number | null;
+}
+
+export interface DailyBillboardRow {
+  symbol: string;
+  code: string;
+  name: string;
+  tradeDate: string;
+  close: number | null;
+  changePct: number | null;
+  reason: string;
+  explain?: string;
+  netBuy: number | null;
+  buyAmount: number | null;
+  sellAmount: number | null;
+  turnoverPct: number | null;
+  instNetBuy: number | null;
+}
+
+export interface SentimentPromotionRate {
+  label: string;
+  fromStreak: number;
+  promoted: number;
+  prevTotal: number;
+  ratePct: number | null;
+}
+
+export interface IndustryLimitUpStat {
+  count: number;
+  leader: {
+    symbol: string;
+    name: string;
+    streak: number;
+    changePct: number | null;
+  } | null;
+}
+
+export interface SentimentSummary {
+  limitUpCount: number;
+  brokenCount: number;
+  limitDownCount: number;
+  firstBoardCount: number;
+  multiBoardCount: number;
+  maxStreak: number;
+  maxStreakName: string;
+  totalSealFund: number;
+  oneWordCount: number;
+  turnoverBoardCount: number;
+  brokenEverCount: number;
+  cleanSealPct: number | null;
+  trueSealRatePct: number | null;
+  trueSealRateExact: boolean;
+  prevLimitUpCount: number;
+  prevLimitUpAvgPct: number | null;
+  prevLimitUpWinPct: number | null;
+  promotionRates: SentimentPromotionRate[];
+  industryLimitUpStats: Record<string, IndustryLimitUpStat>;
+}
+
+export interface OverseasFeaturedSpec {
+  symbol: string;
+  name: string;
+  sector: string;
+}
+
+function fmtHmsInt(raw: unknown): string {
+  if (typeof raw === 'string' && raw.includes(':')) return raw.trim().slice(0, 5);
+  const n = toNum(raw);
+  if (n === null || n <= 0) return '—';
+  const padded = String(Math.round(n)).padStart(6, '0');
+  return `${padded.slice(0, 2)}:${padded.slice(2, 4)}`;
+}
+
+function resolveEastMoneySymbol(r: AnyRow): { symbol: string; code: string } | null {
+  const rawSym = String(r.symbol || r.SECUCODE || r.secucode || '').trim().toUpperCase();
+  const rawCode = String(r.c ?? r.SECURITY_CODE ?? r.code ?? '').trim();
+  const code6 = extractCode6(rawCode || rawSym);
+  if (!code6) return null;
+  if (rawSym.includes('.')) {
+    return { symbol: normalizeSymbol(rawSym), code: code6 };
+  }
+  const mkt =
+    r.m === 1 || code6.startsWith('6')
+      ? 'SH'
+      : code6.startsWith('8') || code6.startsWith('4') || code6.startsWith('92')
+        ? 'BJ'
+        : 'SZ';
+  return { symbol: `${code6}.${mkt}`, code: code6 };
+}
+
+function parseScaledPrice(r: AnyRow, scaledKey: string, plainKey: string): number | null {
+  if (r[plainKey] !== undefined && r[plainKey] !== null && r[plainKey] !== '') {
+    return toNum(r[plainKey]);
+  }
+  const raw = toNum(r[scaledKey]);
+  if (raw === null) return null;
+  return raw > 500 ? raw / 1000 : raw;
+}
+
+/** Normalize EastMoney broken limit-up pool rows (`dataset=broken_limit_pool`). */
+export function normalizeBrokenLimitRows(rawRows: AnyRow[] = []): BrokenLimitRow[] {
+  const out: BrokenLimitRow[] = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    const price = parseScaledPrice(r, 'p', 'price');
+    const changePct = toNum(r.zdp ?? r.change_pct ?? r.changePct);
+    let highPct = toNum(r.high_pct ?? r.highPct ?? r.zdzf);
+    if (highPct === null) {
+      const ztp = parseScaledPrice(r, 'ztp', 'limit_up_price');
+      if (ztp !== null && price !== null && changePct !== null && changePct > -99) {
+        const prevClose = price / (1 + changePct / 100);
+        if (prevClose > 0) {
+          highPct = Math.round(((ztp - prevClose) / prevClose) * 10000) / 100;
+        }
+      }
+    }
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price,
+      changePct,
+      highPct,
+      brokenCount: Math.max(0, toNum(r.zbc ?? r.broken_count ?? r.brokenCount) ?? 0),
+      firstSeal: fmtHmsInt(r.fbt ?? r.first_seal ?? r.firstSeal),
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      isSt: isStName(name),
+    });
+  }
+  out.sort((a, b) => (b.brokenCount - a.brokenCount) || ((b.amount || 0) - (a.amount || 0)));
+  return out;
+}
+
+/** Normalize EastMoney limit-down pool rows (`dataset=limit_down_pool`). */
+export function normalizeLimitDownRows(rawRows: AnyRow[] = []): LimitDownRow[] {
+  const out: LimitDownRow[] = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price: parseScaledPrice(r, 'p', 'price'),
+      changePct: toNum(r.zdp ?? r.change_pct ?? r.changePct),
+      streak: Math.max(1, toNum(r.days ?? r.lbc ?? r.streak) ?? 1),
+      openCount: Math.max(0, toNum(r.oc ?? r.open_count ?? r.openCount ?? r.zbc) ?? 0),
+      sealFund: toNum(r.fund ?? r.seal_fund ?? r.sealFund),
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      isSt: isStName(name),
+    });
+  }
+  out.sort((a, b) => (b.streak - a.streak) || ((b.sealFund || 0) - (a.sealFund || 0)) || ((b.amount || 0) - (a.amount || 0)));
+  return out;
+}
+
+/** Normalize EastMoney previous-day limit-up performance rows (`dataset=prev_limit_up_pool`). */
+export function normalizePrevLimitUpRows(rawRows: AnyRow[] = [], todayLimitUpRows: AnyRow[] = []): PrevLimitUpRow[] {
+  const luSymbolSet = new Set<string>();
+  for (const lu of Array.isArray(todayLimitUpRows) ? todayLimitUpRows : []) {
+    const sym = normalizeSymbol(lu);
+    if (sym) luSymbolSet.add(sym);
+  }
+  const out: PrevLimitUpRow[] = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    const price = parseScaledPrice(r, 'p', 'price');
+    const changePct = toNum(r.zdp ?? r.change_pct ?? r.changePct);
+    let openPct = toNum(r.open_pct ?? r.openPct ?? r.kpzf);
+    if (openPct === null) {
+      const openPx = parseScaledPrice(r, 'o', 'open');
+      const prevClose = parseScaledPrice(r, 'yc', 'pre_close');
+      if (openPx !== null && prevClose !== null && prevClose > 0) {
+        openPct = Math.round(((openPx - prevClose) / prevClose) * 10000) / 100;
+      }
+    }
+    const prevStreak = Math.max(1, toNum(r.ylbc ?? r.zslbc ?? r.prev_streak ?? r.prevStreak ?? r.lbc) ?? 1);
+    const curStreak = toNum(r.lbc);
+    const ztp = parseScaledPrice(r, 'ztp', 'limit_up_price');
+    const explicitPromoted = r.is_promoted ?? r.isPromoted;
+    const isPromoted =
+      typeof explicitPromoted === 'boolean'
+        ? explicitPromoted
+        : Boolean(
+            luSymbolSet.has(id.symbol) ||
+              (curStreak !== null && r.ylbc !== undefined && curStreak > prevStreak) ||
+              (ztp !== null && price !== null && ztp > 0 && price >= ztp - 0.005) ||
+              (changePct !== null && changePct >= 9.85),
+          );
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price,
+      changePct,
+      openPct,
+      prevStreak,
+      isPromoted,
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+    });
+  }
+  out.sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999));
+  return out;
+}
+
+/** Normalize EastMoney daily full-market billboard rows (`dataset=daily_billboard`). */
+export function normalizeDailyBillboardRows(rawRows: AnyRow[] = []): DailyBillboardRow[] {
+  const out: DailyBillboardRow[] = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.SECURITY_NAME_ABBR || r.name || r.n || id.symbol);
+    const tradeDate = fmtYmd(r.TRADE_DATE || r.trade_date || r.tradeDate || '');
+    const explain = String(r.EXPLAIN || r.explain || '').trim();
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      tradeDate: tradeDate === '—' ? '' : tradeDate,
+      close: toNum(r.CLOSE_PRICE ?? r.close ?? r.price),
+      changePct: toNum(r.CHANGE_RATE ?? r.change_pct ?? r.changePct),
+      reason: String(r.EXPLANATION || r.EXPLAIN || r.reason || '').trim(),
+      ...(explain ? { explain } : {}),
+      netBuy: toNum(r.BILLBOARD_NET_AMT ?? r.net_buy ?? r.netBuy),
+      buyAmount: toNum(r.BILLBOARD_BUY_AMT ?? r.buy_amount ?? r.buyAmount),
+      sellAmount: toNum(r.BILLBOARD_SELL_AMT ?? r.sell_amount ?? r.sellAmount),
+      turnoverPct: toNum(r.TURNOVERRATE ?? r.turnover_pct ?? r.turnoverPct),
+      instNetBuy: toNum(r.ORG_NET_AMT ?? r.INST_NET_BUY ?? r.inst_net_buy ?? r.instNetBuy),
+    });
+  }
+  out.sort((a, b) => (b.netBuy ?? -Infinity) - (a.netBuy ?? -Infinity));
+  return out;
+}
+
+/**
+ * Compute comprehensive A-share short-term sentiment summary across all 4 sentiment pools:
+ * true seal rate, prev-day limit-up premium & win rate, board promotion rates (1进2, 2进3, 3进4+),
+ * and per-industry limit-up counts & leaders.
+ */
+export function computeSentimentSummary(
+  limitUpRows: AnyRow[] = [],
+  brokenLimitRows: AnyRow[] = [],
+  limitDownRows: AnyRow[] = [],
+  prevLimitUpRows: AnyRow[] = [],
+): SentimentSummary {
+  const lu = Array.isArray(limitUpRows) ? limitUpRows : [];
+  const broken = Array.isArray(brokenLimitRows) ? brokenLimitRows : [];
+  const ld = Array.isArray(limitDownRows) ? limitDownRows : [];
+  const prev = Array.isArray(prevLimitUpRows) ? prevLimitUpRows : [];
+
+  const limitUpCount = lu.length;
+  const brokenCount = broken.length;
+  const limitDownCount = ld.length;
+
+  let firstBoardCount = 0;
+  let multiBoardCount = 0;
+  let maxStreak = 0;
+  let maxStreakName = '';
+  let totalSealFund = 0;
+  let oneWordCount = 0;
+  let brokenEverCount = 0;
+
+  const luSymbolSet = new Set<string>();
+  const industryLimitUpStats: Record<string, IndustryLimitUpStat> = {};
+
+  for (const r of lu) {
+    if (!r || typeof r !== 'object') continue;
+    const sym = normalizeSymbol(r);
+    if (sym) luSymbolSet.add(sym);
+    const streak = Math.max(1, toNum(r.streak ?? r.lbc) ?? 1);
+    const name = cleanSecurityName(r.name || sym);
+    const sealFund = toNum(r.sealFund ?? r.seal_fund ?? r.fund) ?? 0;
+    const changePct = toNum(r.changePct ?? r.change_pct ?? r.zdp);
+
+    if (streak >= 2) multiBoardCount += 1;
+    else firstBoardCount += 1;
+
+    if (streak > maxStreak) {
+      maxStreak = streak;
+      maxStreakName = name;
+    }
+    if (sealFund > 0) totalSealFund += sealFund;
+    if (r.isOneWord) oneWordCount += 1;
+    if ((toNum(r.brokenCount ?? r.zbc) ?? 0) > 0) brokenEverCount += 1;
+
+    const ind = String(r.industry || r.hybk || '其他').trim() || '其他';
+    const existing = industryLimitUpStats[ind];
+    const candidate = { symbol: sym, name, streak, changePct };
+    if (!existing) {
+      industryLimitUpStats[ind] = { count: 1, leader: candidate };
+    } else {
+      existing.count += 1;
+      const cur = existing.leader;
+      if (
+        !cur ||
+        streak > cur.streak ||
+        (streak === cur.streak && (changePct ?? -999) > (cur.changePct ?? -999))
+      ) {
+        existing.leader = candidate;
+      }
+    }
+  }
+
+  const turnoverBoardCount = Math.max(0, limitUpCount - oneWordCount);
+  const cleanSealPct =
+    limitUpCount > 0 ? Math.round(((limitUpCount - brokenEverCount) / limitUpCount) * 100) : null;
+
+  const trueSealRateExact = brokenCount > 0 && limitUpCount + brokenCount > 0;
+  const trueSealRatePct = trueSealRateExact
+    ? Math.round((limitUpCount / (limitUpCount + brokenCount)) * 100)
+    : cleanSealPct;
+
+  let prevSum = 0;
+  let prevValid = 0;
+  let prevWin = 0;
+  const promoBuckets: Record<1 | 2 | 3, { promoted: number; prevTotal: number }> = {
+    1: { promoted: 0, prevTotal: 0 },
+    2: { promoted: 0, prevTotal: 0 },
+    3: { promoted: 0, prevTotal: 0 },
+  };
+
+  for (const r of prev) {
+    if (!r || typeof r !== 'object') continue;
+    const pct = toNum(r.changePct ?? r.change_pct ?? r.zdp);
+    if (pct !== null) {
+      prevSum += pct;
+      prevValid += 1;
+      if (pct > 0) prevWin += 1;
+    }
+    const ps = Math.max(1, toNum(r.prevStreak ?? r.prev_streak ?? r.ylbc) ?? 1);
+    const bucketKey: 1 | 2 | 3 = ps === 1 ? 1 : ps === 2 ? 2 : 3;
+    promoBuckets[bucketKey].prevTotal += 1;
+    const sym = normalizeSymbol(r);
+    const promoted = Boolean(r.isPromoted || (sym && luSymbolSet.has(sym)));
+    if (promoted) {
+      promoBuckets[bucketKey].promoted += 1;
+    }
+  }
+
+  const prevLimitUpAvgPct = prevValid > 0 ? Math.round((prevSum / prevValid) * 100) / 100 : null;
+  const prevLimitUpWinPct = prevValid > 0 ? Math.round((prevWin / prevValid) * 100) : null;
+
+  const promotionRates: SentimentPromotionRate[] = (
+    [
+      { label: '1进2', fromStreak: 1 as const },
+      { label: '2进3', fromStreak: 2 as const },
+      { label: '3进4+', fromStreak: 3 as const },
+    ] as const
+  ).map(({ label, fromStreak }) => {
+    const b = promoBuckets[fromStreak];
+    return {
+      label,
+      fromStreak,
+      promoted: b.promoted,
+      prevTotal: b.prevTotal,
+      ratePct: b.prevTotal > 0 ? Math.round((b.promoted / b.prevTotal) * 100) : null,
+    };
+  });
+
+  return {
+    limitUpCount,
+    brokenCount,
+    limitDownCount,
+    firstBoardCount,
+    multiBoardCount,
+    maxStreak,
+    maxStreakName,
+    totalSealFund,
+    oneWordCount,
+    turnoverBoardCount,
+    brokenEverCount,
+    cleanSealPct,
+    trueSealRatePct,
+    trueSealRateExact,
+    prevLimitUpCount: prev.length,
+    prevLimitUpAvgPct,
+    prevLimitUpWinPct,
+    promotionRates,
+    industryLimitUpStats,
+  };
+}
+
+/** 36 curated liquid Hong Kong leaders across internet/AI, semis/hardware, EV, energy/resources, finance, healthcare & consumer. */
+export const HK_FEATURED_POOL: ReadonlyArray<OverseasFeaturedSpec> = Object.freeze([
+  // 互联网 / 科技 / AI
+  { symbol: '00700.HK', name: '腾讯控股', sector: '互联网' },
+  { symbol: '09988.HK', name: '阿里巴巴-W', sector: '互联网' },
+  { symbol: '03690.HK', name: '美团-W', sector: '互联网' },
+  { symbol: '01810.HK', name: '小米集团-W', sector: '科技硬件' },
+  { symbol: '09618.HK', name: '京东集团-SW', sector: '互联网' },
+  { symbol: '09888.HK', name: '百度集团-SW', sector: '互联网' },
+  { symbol: '09999.HK', name: '网易-S', sector: '互联网' },
+  { symbol: '01024.HK', name: '快手-W', sector: '互联网' },
+  { symbol: '09961.HK', name: '携程集团-S', sector: '互联网' },
+  // 半导体 / 科技硬件
+  { symbol: '00981.HK', name: '中芯国际', sector: '半导体' },
+  { symbol: '01347.HK', name: '华虹半导体', sector: '半导体' },
+  { symbol: '00992.HK', name: '联想集团', sector: '科技硬件' },
+  { symbol: '02382.HK', name: '舜宇光学科技', sector: '科技硬件' },
+  // 新能源 / 汽车
+  { symbol: '01211.HK', name: '比亚迪股份', sector: '新能源车' },
+  { symbol: '02015.HK', name: '理想汽车-W', sector: '新能源车' },
+  { symbol: '09868.HK', name: '小鹏汽车-W', sector: '新能源车' },
+  { symbol: '00175.HK', name: '吉利汽车', sector: '新能源车' },
+  // 运营商 / 能源 / 资源
+  { symbol: '00941.HK', name: '中国移动', sector: '通信红利' },
+  { symbol: '00883.HK', name: '中国海洋石油', sector: '能源红利' },
+  { symbol: '00857.HK', name: '中国石油股份', sector: '能源红利' },
+  { symbol: '01088.HK', name: '中国神华', sector: '能源红利' },
+  { symbol: '02899.HK', name: '紫金矿业', sector: '有色金属' },
+  { symbol: '01378.HK', name: '中国宏桥', sector: '有色金属' },
+  // 金融 / 交易所
+  { symbol: '00005.HK', name: '汇丰控股', sector: '金融' },
+  { symbol: '00388.HK', name: '香港交易所', sector: '金融' },
+  { symbol: '01299.HK', name: '友邦保险', sector: '金融' },
+  { symbol: '02318.HK', name: '中国平安', sector: '金融' },
+  { symbol: '00939.HK', name: '建设银行', sector: '金融' },
+  { symbol: '01398.HK', name: '工商银行', sector: '金融' },
+  { symbol: '03968.HK', name: '招商银行', sector: '金融' },
+  // 医药 / 消费
+  { symbol: '02269.HK', name: '药明生物', sector: '医药' },
+  { symbol: '06160.HK', name: '百济神州', sector: '医药' },
+  { symbol: '01801.HK', name: '信达生物', sector: '医药' },
+  { symbol: '02020.HK', name: '安踏体育', sector: '消费' },
+  { symbol: '09633.HK', name: '农夫山泉', sector: '消费' },
+  { symbol: '09992.HK', name: '泡泡玛特', sector: '消费' },
+]);
+
+/** 36 curated liquid US leaders across Magnificent 7, semiconductors, software/AI, blue-chip finance/consumer/health & China ADRs. */
+export const US_FEATURED_POOL: ReadonlyArray<OverseasFeaturedSpec> = Object.freeze([
+  // 科技巨头 (Mag 7+)
+  { symbol: 'NVDA.US', name: '英伟达', sector: '半导体' },
+  { symbol: 'AAPL.US', name: '苹果', sector: '科技巨头' },
+  { symbol: 'MSFT.US', name: '微软', sector: '科技巨头' },
+  { symbol: 'AMZN.US', name: '亚马逊', sector: '科技巨头' },
+  { symbol: 'GOOGL.US', name: '谷歌', sector: '科技巨头' },
+  { symbol: 'META.US', name: 'Meta', sector: '科技巨头' },
+  { symbol: 'TSLA.US', name: '特斯拉', sector: '科技巨头' },
+  // 半导体 / 算力链
+  { symbol: 'AVGO.US', name: '博通', sector: '半导体' },
+  { symbol: 'TSM.US', name: '台积电', sector: '半导体' },
+  { symbol: 'AMD.US', name: 'AMD', sector: '半导体' },
+  { symbol: 'ASML.US', name: '阿斯麦', sector: '半导体' },
+  { symbol: 'MU.US', name: '美光科技', sector: '半导体' },
+  { symbol: 'QCOM.US', name: '高通', sector: '半导体' },
+  { symbol: 'ARM.US', name: 'Arm', sector: '半导体' },
+  // 软件 / AI / 云
+  { symbol: 'ORCL.US', name: '甲骨文', sector: '软件与云' },
+  { symbol: 'CRM.US', name: 'Salesforce', sector: '软件与云' },
+  { symbol: 'PLTR.US', name: 'Palantir', sector: '软件与云' },
+  { symbol: 'NFLX.US', name: '奈飞', sector: '软件与云' },
+  // 金融 / 支付 / 工业蓝筹
+  { symbol: 'BRK-B.US', name: '伯克希尔-B', sector: '金融蓝筹' },
+  { symbol: 'JPM.US', name: '摩根大通', sector: '金融蓝筹' },
+  { symbol: 'V.US', name: 'Visa', sector: '金融蓝筹' },
+  { symbol: 'GS.US', name: '高盛', sector: '金融蓝筹' },
+  { symbol: 'COIN.US', name: 'Coinbase', sector: '金融蓝筹' },
+  // 医药 / 消费 / 能源蓝筹
+  { symbol: 'LLY.US', name: '礼来', sector: '医药消费' },
+  { symbol: 'UNH.US', name: '联合健康', sector: '医药消费' },
+  { symbol: 'COST.US', name: '开市客', sector: '医药消费' },
+  { symbol: 'WMT.US', name: '沃尔玛', sector: '医药消费' },
+  { symbol: 'XOM.US', name: '埃克森美孚', sector: '能源工业' },
+  { symbol: 'GE.US', name: 'GE Aerospace', sector: '能源工业' },
+  // 核心中概 ADR
+  { symbol: 'BABA.US', name: '阿里巴巴', sector: '中概ADR' },
+  { symbol: 'PDD.US', name: '拼多多', sector: '中概ADR' },
+  { symbol: 'JD.US', name: '京东', sector: '中概ADR' },
+  { symbol: 'BIDU.US', name: '百度', sector: '中概ADR' },
+  { symbol: 'NIO.US', name: '蔚来', sector: '中概ADR' },
+  { symbol: 'LI.US', name: '理想汽车', sector: '中概ADR' },
+  { symbol: 'FUTU.US', name: '富途控股', sector: '中概ADR' },
+]);
+
+/**
+ * Deterministic match returning active Logic OS themes associated with a sector/concept board,
+ * matching by boardName (against theme name, keywords, industry/sector tags) or overlapping memberSymbols.
+ */
+export function matchLogicThemesForSector(
+  themes: AnyRow[] | null | undefined,
+  boardName: string,
+  memberSymbols: string[] = [],
+): AnyRow[] {
+  if (!Array.isArray(themes) || !themes.length) return [];
+  const cleanBoard = cleanSecurityName(boardName).toUpperCase();
+  const memberSet = new Set<string>();
+  const memberCode6Set = new Set<string>();
+  for (const sym of Array.isArray(memberSymbols) ? memberSymbols : []) {
+    for (const cand of symbolLookupCandidates(sym)) {
+      const up = cand.toUpperCase();
+      memberSet.add(up);
+      const c6 = extractCode6(up);
+      if (/^\d{6}$/.test(c6)) memberCode6Set.add(c6);
+    }
+  }
+  if (!cleanBoard && !memberSet.size) return [];
+
+  const seen = new Set<string>();
+  const matched: AnyRow[] = [];
+
+  for (const theme of themes) {
+    if (!theme || typeof theme !== 'object') continue;
+    if (theme.archived === true || theme.archived === 1) continue;
+
+    let hit = false;
+
+    // 1. Direct name / tag / keyword matching against boardName
+    if (cleanBoard.length >= 2) {
+      const themeName = cleanSecurityName(theme.name || '').toUpperCase();
+      if (themeName.length >= 2 && (themeName.includes(cleanBoard) || cleanBoard.includes(themeName))) {
+        hit = true;
+      }
+      if (!hit) {
+        for (const tagField of ['industry', 'sector', 'sw1_name', 'board_name'] as const) {
+          const tag = cleanSecurityName(theme[tagField] || '').toUpperCase();
+          if (tag.length >= 2 && (tag.includes(cleanBoard) || cleanBoard.includes(tag))) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && Array.isArray(theme.keywords)) {
+        for (const rawKw of theme.keywords) {
+          const kw = cleanSecurityName(rawKw).toUpperCase();
+          if (kw.length >= 2 && (cleanBoard.includes(kw) || kw.includes(cleanBoard))) {
+            hit = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Overlapping member symbols
+    if (!hit && memberSet.size > 0) {
+      const checkToken = (rawTok: unknown): boolean => {
+        const s = String(rawTok || '').trim().toUpperCase();
+        if (!s) return false;
+        if (memberSet.has(s)) return true;
+        const norm = normalizeSymbol(s);
+        if (norm && memberSet.has(norm)) return true;
+        const c6 = extractCode6(s);
+        if (/^\d{6}$/.test(c6) && memberCode6Set.has(c6)) return true;
+        return false;
+      };
+
+      if (Array.isArray(theme.entities)) {
+        hit = theme.entities.some((ent: AnyRow | string) =>
+          checkToken(typeof ent === 'string' ? ent : ent?.symbol || ent?.asset || ent?.code),
+        );
+      }
+      if (!hit) {
+        for (const field of ['symbols', 'linked_symbols', 'watchlist_symbols'] as const) {
+          const list = theme[field];
+          if (Array.isArray(list) && list.some(checkToken)) {
+            hit = true;
+            break;
+          }
         }
       }
     }

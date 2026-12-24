@@ -73,6 +73,84 @@ const PERIOD_LABELS = Object.freeze({
   '10d': '10日',
 });
 
+export const HK_FEATURED_POOL = Object.freeze([
+  { symbol: '00700.HK', name: '腾讯控股', sector: '互联网' },
+  { symbol: '09988.HK', name: '阿里巴巴-W', sector: '互联网' },
+  { symbol: '03690.HK', name: '美团-W', sector: '互联网' },
+  { symbol: '01810.HK', name: '小米集团-W', sector: '科技硬件' },
+  { symbol: '09618.HK', name: '京东集团-SW', sector: '互联网' },
+  { symbol: '09888.HK', name: '百度集团-SW', sector: '互联网' },
+  { symbol: '09999.HK', name: '网易-S', sector: '互联网' },
+  { symbol: '01024.HK', name: '快手-W', sector: '互联网' },
+  { symbol: '09961.HK', name: '携程集团-S', sector: '互联网' },
+  { symbol: '00981.HK', name: '中芯国际', sector: '半导体' },
+  { symbol: '01347.HK', name: '华虹半导体', sector: '半导体' },
+  { symbol: '00992.HK', name: '联想集团', sector: '科技硬件' },
+  { symbol: '02382.HK', name: '舜宇光学科技', sector: '科技硬件' },
+  { symbol: '01211.HK', name: '比亚迪股份', sector: '新能源车' },
+  { symbol: '02015.HK', name: '理想汽车-W', sector: '新能源车' },
+  { symbol: '09868.HK', name: '小鹏汽车-W', sector: '新能源车' },
+  { symbol: '00175.HK', name: '吉利汽车', sector: '新能源车' },
+  { symbol: '00941.HK', name: '中国移动', sector: '通信红利' },
+  { symbol: '00883.HK', name: '中国海洋石油', sector: '能源红利' },
+  { symbol: '00857.HK', name: '中国石油股份', sector: '能源红利' },
+  { symbol: '01088.HK', name: '中国神华', sector: '能源红利' },
+  { symbol: '02899.HK', name: '紫金矿业', sector: '有色金属' },
+  { symbol: '01378.HK', name: '中国宏桥', sector: '有色金属' },
+  { symbol: '00005.HK', name: '汇丰控股', sector: '金融' },
+  { symbol: '00388.HK', name: '香港交易所', sector: '金融' },
+  { symbol: '01299.HK', name: '友邦保险', sector: '金融' },
+  { symbol: '02318.HK', name: '中国平安', sector: '金融' },
+  { symbol: '00939.HK', name: '建设银行', sector: '金融' },
+  { symbol: '01398.HK', name: '工商银行', sector: '金融' },
+  { symbol: '03968.HK', name: '招商银行', sector: '金融' },
+  { symbol: '02269.HK', name: '药明生物', sector: '医药' },
+  { symbol: '06160.HK', name: '百济神州', sector: '医药' },
+  { symbol: '01801.HK', name: '信达生物', sector: '医药' },
+  { symbol: '02020.HK', name: '安踏体育', sector: '消费' },
+  { symbol: '09633.HK', name: '农夫山泉', sector: '消费' },
+  { symbol: '09992.HK', name: '泡泡玛特', sector: '消费' },
+]);
+
+export const US_FEATURED_POOL = Object.freeze([
+  { symbol: 'NVDA.US', name: '英伟达', sector: '半导体' },
+  { symbol: 'AAPL.US', name: '苹果', sector: '科技巨头' },
+  { symbol: 'MSFT.US', name: '微软', sector: '科技巨头' },
+  { symbol: 'AMZN.US', name: '亚马逊', sector: '科技巨头' },
+  { symbol: 'GOOGL.US', name: '谷歌', sector: '科技巨头' },
+  { symbol: 'META.US', name: 'Meta', sector: '科技巨头' },
+  { symbol: 'TSLA.US', name: '特斯拉', sector: '科技巨头' },
+  { symbol: 'AVGO.US', name: '博通', sector: '半导体' },
+  { symbol: 'TSM.US', name: '台积电', sector: '半导体' },
+  { symbol: 'AMD.US', name: 'AMD', sector: '半导体' },
+  { symbol: 'ASML.US', name: '阿斯麦', sector: '半导体' },
+  { symbol: 'MU.US', name: '美光科技', sector: '半导体' },
+  { symbol: 'QCOM.US', name: '高通', sector: '半导体' },
+  { symbol: 'ARM.US', name: 'Arm', sector: '半导体' },
+  { symbol: 'ORCL.US', name: '甲骨文', sector: '软件与云' },
+  { symbol: 'CRM.US', name: 'Salesforce', sector: '软件与云' },
+  { symbol: 'PLTR.US', name: 'Palantir', sector: '软件与云' },
+  { symbol: 'NFLX.US', name: '奈飞', sector: '软件与云' },
+  { symbol: 'BRK-B.US', name: '伯克希尔-B', sector: '金融蓝筹' },
+  { symbol: 'JPM.US', name: '摩根大通', sector: '金融蓝筹' },
+  { symbol: 'V.US', name: 'Visa', sector: '金融蓝筹' },
+  { symbol: 'GS.US', name: '高盛', sector: '金融蓝筹' },
+  { symbol: 'COIN.US', name: 'Coinbase', sector: '金融蓝筹' },
+  { symbol: 'LLY.US', name: '礼来', sector: '医药消费' },
+  { symbol: 'UNH.US', name: '联合健康', sector: '医药消费' },
+  { symbol: 'COST.US', name: '开市客', sector: '医药消费' },
+  { symbol: 'WMT.US', name: '沃尔玛', sector: '医药消费' },
+  { symbol: 'XOM.US', name: '埃克森美孚', sector: '能源工业' },
+  { symbol: 'GE.US', name: 'GE Aerospace', sector: '能源工业' },
+  { symbol: 'BABA.US', name: '阿里巴巴', sector: '中概ADR' },
+  { symbol: 'PDD.US', name: '拼多多', sector: '中概ADR' },
+  { symbol: 'JD.US', name: '京东', sector: '中概ADR' },
+  { symbol: 'BIDU.US', name: '百度', sector: '中概ADR' },
+  { symbol: 'NIO.US', name: '蔚来', sector: '中概ADR' },
+  { symbol: 'LI.US', name: '理想汽车', sector: '中概ADR' },
+  { symbol: 'FUTU.US', name: '富途控股', sector: '中概ADR' },
+]);
+
 // Front-loaded A-share intraday cumulative volume profile (240 trading minutes).
 const INTRADAY_VOLUME_KNOTS = Object.freeze([
   [0, 0.0],
@@ -124,10 +202,44 @@ function fmtMoney(v, { signed = false } = {}) {
 }
 
 function fmtHmsInt(raw) {
+  if (typeof raw === 'string' && raw.includes(':')) return raw.trim().slice(0, 5);
   const n = toNum(raw);
   if (n === null || n <= 0) return '—';
   const padded = String(Math.round(n)).padStart(6, '0');
   return `${padded.slice(0, 2)}:${padded.slice(2, 4)}`;
+}
+
+function fmtYmd(raw) {
+  const s = String(raw || '').trim();
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return '';
+}
+
+function resolveEastMoneySymbol(r) {
+  const rawSym = String(r.symbol || r.SECUCODE || r.secucode || '').trim().toUpperCase();
+  const rawCode = String(r.c ?? r.SECURITY_CODE ?? r.code ?? '').trim();
+  const code6 = extractCode6(rawCode || rawSym);
+  if (!code6) return null;
+  if (rawSym.includes('.')) {
+    return { symbol: normalizeSymbol(rawSym), code: code6 };
+  }
+  const mkt =
+    r.m === 1 || code6.startsWith('6')
+      ? 'SH'
+      : code6.startsWith('8') || code6.startsWith('4') || code6.startsWith('92')
+        ? 'BJ'
+        : 'SZ';
+  return { symbol: `${code6}.${mkt}`, code: code6 };
+}
+
+function parseScaledPrice(r, scaledKey, plainKey) {
+  if (r[plainKey] !== undefined && r[plainKey] !== null && r[plainKey] !== '') {
+    return toNum(r[plainKey]);
+  }
+  const raw = toNum(r[scaledKey]);
+  if (raw === null) return null;
+  return raw > 500 ? raw / 1000 : raw;
 }
 
 function isStName(name) {
@@ -387,6 +499,282 @@ export function normalizeLimitUpRows(rawRows = []) {
   return out;
 }
 
+/** Normalize EastMoney broken limit-up pool rows (`get_stock_board dataset=broken_limit_pool`). */
+export function normalizeBrokenLimitRows(rawRows = []) {
+  const out = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    const price = parseScaledPrice(r, 'p', 'price');
+    const changePct = toNum(r.zdp ?? r.change_pct ?? r.changePct);
+    let highPct = toNum(r.high_pct ?? r.highPct ?? r.zdzf);
+    if (highPct === null) {
+      const ztp = parseScaledPrice(r, 'ztp', 'limit_up_price');
+      if (ztp !== null && price !== null && changePct !== null && changePct > -99) {
+        const prevClose = price / (1 + changePct / 100);
+        if (prevClose > 0) {
+          highPct = Math.round(((ztp - prevClose) / prevClose) * 10000) / 100;
+        }
+      }
+    }
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price,
+      changePct,
+      highPct,
+      brokenCount: Math.max(0, toNum(r.zbc ?? r.broken_count ?? r.brokenCount) ?? 0),
+      firstSeal: fmtHmsInt(r.fbt ?? r.first_seal ?? r.firstSeal),
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      isSt: isStName(name),
+    });
+  }
+  out.sort((a, b) => b.brokenCount - a.brokenCount || (b.amount || 0) - (a.amount || 0));
+  return out;
+}
+
+/** Normalize EastMoney limit-down pool rows (`get_stock_board dataset=limit_down_pool`). */
+export function normalizeLimitDownRows(rawRows = []) {
+  const out = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price: parseScaledPrice(r, 'p', 'price'),
+      changePct: toNum(r.zdp ?? r.change_pct ?? r.changePct),
+      streak: Math.max(1, toNum(r.days ?? r.lbc ?? r.streak) ?? 1),
+      openCount: Math.max(0, toNum(r.oc ?? r.open_count ?? r.openCount ?? r.zbc) ?? 0),
+      sealFund: toNum(r.fund ?? r.seal_fund ?? r.sealFund),
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      isSt: isStName(name),
+    });
+  }
+  out.sort((a, b) => b.streak - a.streak || (b.sealFund || 0) - (a.sealFund || 0) || (b.amount || 0) - (a.amount || 0));
+  return out;
+}
+
+/** Normalize EastMoney previous-day limit-up performance rows (`get_stock_board dataset=prev_limit_up_pool`). */
+export function normalizePrevLimitUpRows(rawRows = [], todayLimitUpRows = []) {
+  const luSymbolSet = new Set();
+  for (const lu of Array.isArray(todayLimitUpRows) ? todayLimitUpRows : []) {
+    const sym = normalizeSymbol(lu);
+    if (sym) luSymbolSet.add(sym);
+  }
+  const out = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.n || r.name || id.symbol);
+    const price = parseScaledPrice(r, 'p', 'price');
+    const changePct = toNum(r.zdp ?? r.change_pct ?? r.changePct);
+    let openPct = toNum(r.open_pct ?? r.openPct ?? r.kpzf);
+    if (openPct === null) {
+      const openPx = parseScaledPrice(r, 'o', 'open');
+      const prevClose = parseScaledPrice(r, 'yc', 'pre_close');
+      if (openPx !== null && prevClose !== null && prevClose > 0) {
+        openPct = Math.round(((openPx - prevClose) / prevClose) * 10000) / 100;
+      }
+    }
+    const prevStreak = Math.max(1, toNum(r.ylbc ?? r.zslbc ?? r.prev_streak ?? r.prevStreak ?? r.lbc) ?? 1);
+    const curStreak = toNum(r.lbc);
+    const ztp = parseScaledPrice(r, 'ztp', 'limit_up_price');
+    const explicitPromoted = r.is_promoted ?? r.isPromoted;
+    const isPromoted =
+      typeof explicitPromoted === 'boolean'
+        ? explicitPromoted
+        : Boolean(
+            luSymbolSet.has(id.symbol) ||
+              (curStreak !== null && r.ylbc !== undefined && curStreak > prevStreak) ||
+              (ztp !== null && price !== null && ztp > 0 && price >= ztp - 0.005) ||
+              (changePct !== null && changePct >= 9.85),
+          );
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      price,
+      changePct,
+      openPct,
+      prevStreak,
+      isPromoted,
+      industry: String(r.hybk || r.industry || '其他').trim() || '其他',
+      amount: toNum(r.amount ?? r.cje),
+      turnoverPct: toNum(r.hs ?? r.turnover_pct ?? r.turnoverPct ?? r.turnover_rate_pct),
+    });
+  }
+  out.sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999));
+  return out;
+}
+
+/** Normalize EastMoney daily full-market billboard rows (`get_stock_board dataset=daily_billboard`). */
+export function normalizeDailyBillboardRows(rawRows = []) {
+  const out = [];
+  for (const r of Array.isArray(rawRows) ? rawRows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const id = resolveEastMoneySymbol(r);
+    if (!id) continue;
+    const name = cleanSecurityName(r.SECURITY_NAME_ABBR || r.name || r.n || id.symbol);
+    const explain = String(r.EXPLAIN || r.explain || '').trim();
+    out.push({
+      symbol: id.symbol,
+      code: id.code,
+      name,
+      tradeDate: fmtYmd(r.TRADE_DATE || r.trade_date || r.tradeDate || ''),
+      close: toNum(r.CLOSE_PRICE ?? r.close ?? r.price),
+      changePct: toNum(r.CHANGE_RATE ?? r.change_pct ?? r.changePct),
+      reason: String(r.EXPLANATION || r.EXPLAIN || r.reason || '').trim(),
+      ...(explain ? { explain } : {}),
+      netBuy: toNum(r.BILLBOARD_NET_AMT ?? r.net_buy ?? r.netBuy),
+      buyAmount: toNum(r.BILLBOARD_BUY_AMT ?? r.buy_amount ?? r.buyAmount),
+      sellAmount: toNum(r.BILLBOARD_SELL_AMT ?? r.sell_amount ?? r.sellAmount),
+      turnoverPct: toNum(r.TURNOVERRATE ?? r.turnover_pct ?? r.turnoverPct),
+      instNetBuy: toNum(r.ORG_NET_AMT ?? r.INST_NET_BUY ?? r.inst_net_buy ?? r.instNetBuy),
+    });
+  }
+  out.sort((a, b) => (b.netBuy ?? -Infinity) - (a.netBuy ?? -Infinity));
+  return out;
+}
+
+/** Compute Phase 2 multi-pool A-share sentiment summary (mirrors market-metrics.ts). */
+export function computeSentimentSummary(limitUpRows = [], brokenLimitRows = [], limitDownRows = [], prevLimitUpRows = []) {
+  const lu = Array.isArray(limitUpRows) ? limitUpRows : [];
+  const broken = Array.isArray(brokenLimitRows) ? brokenLimitRows : [];
+  const ld = Array.isArray(limitDownRows) ? limitDownRows : [];
+  const prev = Array.isArray(prevLimitUpRows) ? prevLimitUpRows : [];
+
+  const limitUpCount = lu.length;
+  const brokenCount = broken.length;
+  const limitDownCount = ld.length;
+
+  let firstBoardCount = 0;
+  let multiBoardCount = 0;
+  let maxStreak = 0;
+  let maxStreakName = '';
+  let totalSealFund = 0;
+  let oneWordCount = 0;
+  let brokenEverCount = 0;
+
+  const luSymbolSet = new Set();
+  const industryLimitUpStats = {};
+
+  for (const r of lu) {
+    if (!r || typeof r !== 'object') continue;
+    const sym = normalizeSymbol(r);
+    if (sym) luSymbolSet.add(sym);
+    const streak = Math.max(1, toNum(r.streak ?? r.lbc) ?? 1);
+    const name = cleanSecurityName(r.name || sym);
+    const sealFund = toNum(r.sealFund ?? r.seal_fund ?? r.fund) ?? 0;
+    const changePct = toNum(r.changePct ?? r.change_pct ?? r.zdp);
+
+    if (streak >= 2) multiBoardCount += 1;
+    else firstBoardCount += 1;
+
+    if (streak > maxStreak) {
+      maxStreak = streak;
+      maxStreakName = name;
+    }
+    if (sealFund > 0) totalSealFund += sealFund;
+    if (r.isOneWord) oneWordCount += 1;
+    if ((toNum(r.brokenCount ?? r.zbc) ?? 0) > 0) brokenEverCount += 1;
+
+    const ind = String(r.industry || r.hybk || '其他').trim() || '其他';
+    const existing = industryLimitUpStats[ind];
+    const candidate = { symbol: sym, name, streak, changePct };
+    if (!existing) {
+      industryLimitUpStats[ind] = { count: 1, leader: candidate };
+    } else {
+      existing.count += 1;
+      const cur = existing.leader;
+      if (!cur || streak > cur.streak || (streak === cur.streak && (changePct ?? -999) > (cur.changePct ?? -999))) {
+        existing.leader = candidate;
+      }
+    }
+  }
+
+  const turnoverBoardCount = Math.max(0, limitUpCount - oneWordCount);
+  const cleanSealPct = limitUpCount > 0 ? Math.round(((limitUpCount - brokenEverCount) / limitUpCount) * 100) : null;
+  const trueSealRateExact = brokenCount > 0 && limitUpCount + brokenCount > 0;
+  const trueSealRatePct = trueSealRateExact ? Math.round((limitUpCount / (limitUpCount + brokenCount)) * 100) : cleanSealPct;
+
+  let prevSum = 0;
+  let prevValid = 0;
+  let prevWin = 0;
+  const promoBuckets = {
+    1: { promoted: 0, prevTotal: 0 },
+    2: { promoted: 0, prevTotal: 0 },
+    3: { promoted: 0, prevTotal: 0 },
+  };
+
+  for (const r of prev) {
+    if (!r || typeof r !== 'object') continue;
+    const pct = toNum(r.changePct ?? r.change_pct ?? r.zdp);
+    if (pct !== null) {
+      prevSum += pct;
+      prevValid += 1;
+      if (pct > 0) prevWin += 1;
+    }
+    const ps = Math.max(1, toNum(r.prevStreak ?? r.prev_streak ?? r.ylbc) ?? 1);
+    const bucketKey = ps === 1 ? 1 : ps === 2 ? 2 : 3;
+    promoBuckets[bucketKey].prevTotal += 1;
+    const sym = normalizeSymbol(r);
+    if (r.isPromoted || (sym && luSymbolSet.has(sym))) {
+      promoBuckets[bucketKey].promoted += 1;
+    }
+  }
+
+  const prevLimitUpAvgPct = prevValid > 0 ? Math.round((prevSum / prevValid) * 100) / 100 : null;
+  const prevLimitUpWinPct = prevValid > 0 ? Math.round((prevWin / prevValid) * 100) : null;
+  const promotionRates = [
+    { label: '1进2', fromStreak: 1 },
+    { label: '2进3', fromStreak: 2 },
+    { label: '3进4+', fromStreak: 3 },
+  ].map(({ label, fromStreak }) => {
+    const b = promoBuckets[fromStreak];
+    return {
+      label,
+      fromStreak,
+      promoted: b.promoted,
+      prevTotal: b.prevTotal,
+      ratePct: b.prevTotal > 0 ? Math.round((b.promoted / b.prevTotal) * 100) : null,
+    };
+  });
+
+  return {
+    limitUpCount,
+    brokenCount,
+    limitDownCount,
+    firstBoardCount,
+    multiBoardCount,
+    maxStreak,
+    maxStreakName,
+    totalSealFund,
+    oneWordCount,
+    turnoverBoardCount,
+    brokenEverCount,
+    cleanSealPct,
+    trueSealRatePct,
+    trueSealRateExact,
+    prevLimitUpCount: prev.length,
+    prevLimitUpAvgPct,
+    prevLimitUpWinPct,
+    promotionRates,
+    industryLimitUpStats,
+  };
+}
+
 /** Compute market-wide A-share breadth, median return, total turnover, histogram & gainers/losers. */
 export function computeMarketBreadth(quoteRows = [], limitUpRows = []) {
   let up = 0;
@@ -548,16 +936,54 @@ export function buildMarketRecapPrompt(state = {}, breadth = null, turnoverCompa
       turnoverParts.push(`盘中预估全天 ≈ ${fmtMoney(turnoverComparison.estimatedFullDayAmount)}`);
     }
     lines.push(`- ${turnoverParts.join(' · ')}`);
+    const sbNet = toNum(state.southboundAnchor?.net_buy);
+    const mgBal = toNum(state.marginAnchor?.balance);
+    const mgChg = toNum(state.marginAnchor?.change);
+    const flowAnchorParts = [];
+    if (sbNet !== null) {
+      const sbUnit = state.southboundAnchor?.unit || '亿元';
+      const sbDate = state.southboundAnchor?.date ? ` (${state.southboundAnchor.date})` : '';
+      flowAnchorParts.push(`南向资金净买入 ${fmtSignedNum(sbNet, 2)}${sbUnit}${sbDate}`);
+    }
+    if (mgBal !== null) {
+      const mgUnit = state.marginAnchor?.unit || '亿元';
+      const mgChgStr = mgChg !== null ? ` (${fmtSignedNum(mgChg, 2)}${mgUnit})` : '';
+      const mgDate = state.marginAnchor?.date ? ` (${state.marginAnchor.date})` : '';
+      flowAnchorParts.push(`全市场两融余额 ${fmtPrice(mgBal, 2)}${mgUnit}${mgChgStr}${mgDate}`);
+    }
+    if (flowAnchorParts.length) {
+      lines.push(`- 资金面锚点：${flowAnchorParts.join(' · ')}`);
+    }
     lines.push('');
   }
 
-  // 3. Short-term sentiment (limit-up / limit-down)
+  // 3. Short-term sentiment (limit-up / broken / limit-down / prev limit-up premium / promotion rates)
   const lu = Array.isArray(state.limitUpRows) ? state.limitUpRows : [];
-  if (lu.length || (breadth && (breadth.limitUp || breadth.limitDown))) {
-    const luCount = lu.length || breadth?.limitUp || 0;
-    const ldCount = breadth?.limitDown ?? 0;
-    const maxStreak = lu.reduce((m, r) => Math.max(m, toNum(r?.streak) ?? 1), 0);
-    lines.push(`【3. 短线情绪（涨停 ${luCount} / 跌停 ${ldCount}${maxStreak >= 2 ? ` · 最高 ${maxStreak} 连板` : ''}）】`);
+  const broken = Array.isArray(state.brokenLimitRows) ? state.brokenLimitRows : [];
+  const ldRows = Array.isArray(state.limitDownRows) ? state.limitDownRows : [];
+  const prevLu = Array.isArray(state.prevLimitUpRows) ? state.prevLimitUpRows : [];
+  if (lu.length || broken.length || ldRows.length || prevLu.length || (breadth && (breadth.limitUp || breadth.limitDown))) {
+    const summary = computeSentimentSummary(lu, broken, ldRows, prevLu);
+    const luCount = summary.limitUpCount || breadth?.limitUp || 0;
+    const ldCount = summary.limitDownCount || breadth?.limitDown || 0;
+    const maxStreak = summary.maxStreak;
+    const sealPart =
+      summary.trueSealRatePct !== null
+        ? ` · ${summary.trueSealRateExact ? '真封板率' : '封板率'} ${summary.trueSealRatePct}%`
+        : '';
+    const brokenPart = summary.brokenCount > 0 ? ` · 炸板 ${summary.brokenCount}` : '';
+    lines.push(`【3. 短线情绪（涨停 ${luCount} / 跌停 ${ldCount}${brokenPart}${sealPart}${maxStreak >= 2 ? ` · 最高 ${maxStreak} 连板` : ''}）】`);
+    if (summary.prevLimitUpAvgPct !== null) {
+      const winPart = summary.prevLimitUpWinPct !== null ? ` · 红盘率 ${summary.prevLimitUpWinPct}%` : '';
+      lines.push(`- 昨日涨停今日表现：均涨跌 ${fmtSignedPct(summary.prevLimitUpAvgPct)}${winPart}`);
+    }
+    const promoText = summary.promotionRates
+      .filter((p) => p.prevTotal > 0 && p.ratePct !== null)
+      .map((p) => `${p.label} ${p.promoted}/${p.prevTotal}(${p.ratePct}%)`)
+      .join(' · ');
+    if (promoText) {
+      lines.push(`- 连板晋级率：${promoText}`);
+    }
     for (const r of lu.slice(0, 6)) {
       lines.push(`- ${cleanSecurityName(r.name || r.symbol)} (${r.symbol}): ${r.streak || 1}连板，${r.industry || '其他'}，封单 ${fmtMoney(r.sealFund)}`);
     }
@@ -651,6 +1077,62 @@ export function buildStockAnomalyPrompt(quoteOrItem = {}, extra = {}) {
   return lines.join('\n').trim();
 }
 
+/** Build structured buyer sector/board inquiry prompt for "FinGPT 问板块" handoff (pre-fill ONLY). */
+export function buildBoardAnalysisPrompt(board = {}, members = [], limitUps = []) {
+  const boardName = cleanSecurityName(board?.name || board?.board_name || board?.boardId || '该板块');
+  const rawPeriod = String(board?.period || 'today');
+  const periodLabel = PERIOD_LABELS[rawPeriod] || rawPeriod;
+  const changePct = toNum(board?.change_pct ?? board?.changePct ?? board?.ret_20d_pct);
+  const mainNet = toNum(board?.main_net ?? board?.mainNet);
+  const mainRatio = toNum(board?.main_ratio_pct ?? board?.mainRatioPct);
+
+  const lines = [
+    `请以买方投研视角拆解「${boardName}」板块当前的景气与资金结构（核心催化与产业逻辑、领涨龙头与梯队共振、资金持续性与拥挤度风险、核心证伪点及后续跟踪指标）：`,
+    '',
+    '【板块快照】',
+    `- 板块：${boardName}（统计周期：${periodLabel}）`,
+  ];
+
+  const metricParts = [];
+  if (changePct !== null) metricParts.push(`涨跌幅 ${fmtSignedPct(changePct)}`);
+  if (mainNet !== null) metricParts.push(`主力净流入 ${fmtMoney(mainNet, { signed: true })}`);
+  if (mainRatio !== null) metricParts.push(`净占比 ${fmtSignedPct(mainRatio)}`);
+  if (toNum(board?.crowding_score) !== null) metricParts.push(`拥挤度分位 ${fmtPrice(board.crowding_score, 1)}`);
+  if (toNum(board?.trend_score) !== null) metricParts.push(`趋势分 ${fmtPrice(board.trend_score, 1)}`);
+  if (board?.quadrant) metricParts.push(`周期象限 ${String(board.quadrant)}`);
+  if (metricParts.length) {
+    lines.push(`- 资金与表现：${metricParts.join(' · ')}`);
+  }
+
+  const cleanLu = (Array.isArray(limitUps) ? limitUps : []).filter((r) => r && typeof r === 'object');
+  if (cleanLu.length) {
+    lines.push(`- 板块涨停梯队（${cleanLu.length} 只）：`);
+    for (const r of cleanLu.slice(0, 8)) {
+      const sym = normalizeSymbol(r);
+      const name = cleanSecurityName(r.name || sym);
+      lines.push(`  · ${name} (${sym}): ${r.streak || 1}连板，涨幅 ${fmtSignedPct(r.changePct ?? r.change_pct)}，封单 ${fmtMoney(r.sealFund ?? r.seal_fund)}`);
+    }
+  }
+
+  const sortedMembers = [...(Array.isArray(members) ? members : [])]
+    .filter((m) => m && typeof m === 'object' && normalizeSymbol(m))
+    .sort((a, b) => (toNum(b.changePct ?? b.change_pct) ?? -999) - (toNum(a.changePct ?? a.change_pct) ?? -999))
+    .slice(0, 8);
+  if (sortedMembers.length) {
+    lines.push('- 领涨成分股 Top 8：');
+    for (const m of sortedMembers) {
+      const sym = normalizeSymbol(m);
+      const name = cleanSecurityName(m.name || sym);
+      const pct = toNum(m.changePct ?? m.change_pct);
+      const amt = toNum(m.amount);
+      const tr = toNum(m.turnoverPct ?? m.turnover_rate_pct);
+      lines.push(`  · ${name} (${sym}): ${fmtSignedPct(pct)} · 成交额 ${fmtMoney(amt)}${tr !== null ? ` · 换手 ${tr.toFixed(2)}%` : ''}`);
+    }
+  }
+
+  return lines.join('\n').trim();
+}
+
 export function createMarketHubController({
   api,
   onChange = () => {},
@@ -681,6 +1163,18 @@ export function createMarketHubController({
     sectorFlowsByKey: {},
     limitUpRows: [],
     limitUpDate: '',
+    brokenLimitRows: [],
+    limitDownRows: [],
+    prevLimitUpRows: [],
+    dailyBillboardRows: [],
+    sentimentDate: '',
+    sentimentLoading: false,
+    swIndustries: null,
+    swIndustriesLoading: false,
+    southboundAnchor: null,
+    marginAnchor: null,
+    overseasQuotesByMarket: { hk: [], us: [] },
+    overseasLoadingByMarket: { hk: false, us: false },
     sectorKind: 'industry',
     sectorPeriod: 'today',
     selectedBoardId: '',
@@ -722,6 +1216,8 @@ export function createMarketHubController({
     logicThemes: false,
     lakeAnchors: false,
     etfs: false,
+    swIndustries: false,
+    sentimentPools: false,
   };
 
   // Segregated cross-asset buckets so live 25s polling updates only live sources without wiping static/lake yields or ETFs.
@@ -845,9 +1341,10 @@ export function createMarketHubController({
     }, 25000);
   }
 
-  async function loadLimitUp(refresh = false, ticket = null) {
+  function recentTradingDateCandidates(maxOffsets = 5) {
+    const out = [];
     const base = new Date();
-    for (let offset = 0; offset <= 5; offset += 1) {
+    for (let offset = 0; offset <= maxOffsets; offset += 1) {
       const d = new Date(base.getTime() - offset * 86400000);
       const day = d.getDay();
       if (offset > 0 && (day === 0 || day === 6)) continue;
@@ -857,12 +1354,163 @@ export function createMarketHubController({
       } catch {
         ymd = d.toISOString().slice(0, 10);
       }
-      const res = await safeTool('get_stock_board', { dataset: 'limit_up_pool', date: ymd }, { scope: 'market', refresh });
-      if ((ticket === null || ticket === generation) && res.ok && res.rows.length) {
-        state.limitUpRows = normalizeLimitUpRows(res.rows);
-        state.limitUpDate = ymd;
-        return;
+      out.push(ymd);
+    }
+    return out;
+  }
+
+  async function fetchBoardDatasetWithFallback(dataset, { refresh = false, preferredDate = '', extraArgs = {} } = {}) {
+    const candidates = preferredDate ? [preferredDate] : recentTradingDateCandidates(5);
+    for (const ymd of candidates) {
+      const res = await safeTool('get_stock_board', { dataset, date: ymd, ...extraArgs }, { scope: 'market', refresh });
+      if (res.ok && res.rows.length) {
+        return { ok: true, rows: res.rows, date: ymd };
       }
+    }
+    return { ok: false, rows: [], date: '' };
+  }
+
+  async function loadLimitUp(refresh = false, ticket = null) {
+    const hit = await fetchBoardDatasetWithFallback('limit_up_pool', { refresh });
+    if ((ticket === null || ticket === generation) && hit.ok && hit.rows.length) {
+      state.limitUpRows = normalizeLimitUpRows(hit.rows);
+      state.limitUpDate = hit.date;
+      state.sentimentDate = hit.date;
+    }
+  }
+
+  async function loadAdditionalSentimentPools(resolvedDate = '', refresh = false, ticket = null) {
+    if (!refresh && secondaryHydrated.sentimentPools) return;
+    state.sentimentLoading = true;
+    onChange();
+    const targetDate = resolvedDate || state.limitUpDate || '';
+    const [brokenRes, ldRes, prevRes, bbRes] = await Promise.allSettled([
+      fetchBoardDatasetWithFallback('broken_limit_pool', { refresh, preferredDate: targetDate }),
+      fetchBoardDatasetWithFallback('limit_down_pool', { refresh, preferredDate: targetDate }),
+      fetchBoardDatasetWithFallback('prev_limit_up_pool', { refresh, preferredDate: targetDate }),
+      // Billboard is published post-close (~16:30); allow independent latest-trading-day fallback.
+      fetchBoardDatasetWithFallback('daily_billboard', { refresh, extraArgs: { page: 1, page_size: 100 } }),
+    ]);
+    if (ticket !== null && ticket !== generation) return;
+
+    if (brokenRes.status === 'fulfilled' && brokenRes.value.ok) {
+      state.brokenLimitRows = normalizeBrokenLimitRows(brokenRes.value.rows);
+      if (!state.sentimentDate && brokenRes.value.date) state.sentimentDate = brokenRes.value.date;
+    }
+    if (ldRes.status === 'fulfilled' && ldRes.value.ok) {
+      state.limitDownRows = normalizeLimitDownRows(ldRes.value.rows);
+      if (!state.sentimentDate && ldRes.value.date) state.sentimentDate = ldRes.value.date;
+    }
+    if (prevRes.status === 'fulfilled' && prevRes.value.ok) {
+      state.prevLimitUpRows = normalizePrevLimitUpRows(prevRes.value.rows, state.limitUpRows);
+      if (!state.sentimentDate && prevRes.value.date) state.sentimentDate = prevRes.value.date;
+    }
+    if (bbRes.status === 'fulfilled' && bbRes.value.ok) {
+      state.dailyBillboardRows = normalizeDailyBillboardRows(bbRes.value.rows);
+      if (!state.sentimentDate && bbRes.value.date) state.sentimentDate = bbRes.value.date;
+    }
+    secondaryHydrated.sentimentPools = true;
+    state.sentimentLoading = false;
+    onChange();
+  }
+
+  async function loadSwIndustries(refresh = false, ticket = null) {
+    if (!refresh && secondaryHydrated.swIndustries) return;
+    state.swIndustriesLoading = true;
+    onChange();
+    let res = null;
+    try {
+      if (typeof api?.pitCockpitIndustries === 'function') {
+        res = await api.pitCockpitIndustries({ sort_by: 'ret_20d', limit: 31 });
+      } else {
+        res = await safeGetJson('/pit-cockpit/industries?sort_by=ret_20d&limit=31', null);
+      }
+    } catch (err) {
+      safeLog('market_hub_sw_industries_failed', { status: err?.code || 'failed' });
+      res = null;
+    }
+    if (ticket !== null && ticket !== generation) return;
+    secondaryHydrated.swIndustries = true;
+    state.swIndustriesLoading = false;
+    if (res && typeof res === 'object') {
+      state.swIndustries = res;
+    }
+    onChange();
+  }
+
+  async function loadOverseasFeatured(market, refresh = false) {
+    const key = market === 'hk' || market === 'us' ? market : '';
+    if (!key) return [];
+    const cached = state.overseasQuotesByMarket?.[key];
+    if (!refresh && Array.isArray(cached) && cached.length > 0) return cached;
+
+    const pool = key === 'hk' ? HK_FEATURED_POOL : US_FEATURED_POOL;
+    const specByKey = new Map();
+    for (const item of pool) {
+      const upper = item.symbol.toUpperCase();
+      specByKey.set(upper, item);
+      specByKey.set(upper.replace(/-/g, '.'), item);
+      specByKey.set(upper.replace(/\./g, '-'), item);
+    }
+
+    state.overseasLoadingByMarket = { ...state.overseasLoadingByMarket, [key]: true };
+    onChange();
+    try {
+      const res = await safeTool(
+        'get_stock_quote',
+        { view: 'tencent_overseas', assets: pool.map((p) => p.symbol) },
+        { scope: 'market', refresh, acceptPartial: true },
+      );
+      const rows = [];
+      if (res.ok && res.rows.length) {
+        for (const r of res.rows) {
+          if (!r || typeof r !== 'object') continue;
+          const rawSym = String(r.symbol || r.asset || r.code || '').trim().toUpperCase();
+          if (!rawSym) continue;
+          const normSym = normalizeSymbol(rawSym);
+          const spec =
+            specByKey.get(normSym) ||
+            specByKey.get(rawSym) ||
+            specByKey.get(rawSym.replace(/\./g, '-')) ||
+            specByKey.get(rawSym.replace(/-/g, '.')) ||
+            null;
+          const turnoverPct = toNum(r.turnover_pct ?? r.turnover_rate_pct);
+          rows.push({
+            symbol: spec?.symbol || normSym,
+            code: String(r.code || spec?.symbol || normSym),
+            name: cleanSecurityName(spec?.name || r.name || r.english_name || normSym),
+            english_name: r.english_name ? String(r.english_name) : undefined,
+            market: key,
+            sector: spec?.sector || (key === 'hk' ? '港股龙头' : '美股龙头'),
+            price: toNum(r.price),
+            prev_close: toNum(r.prev_close),
+            open: toNum(r.open),
+            high: toNum(r.high),
+            low: toNum(r.low),
+            change: toNum(r.change),
+            change_pct: toNum(r.change_pct),
+            amplitude_pct: toNum(r.amplitude_pct),
+            volume: toNum(r.volume),
+            amount: toNum(r.amount),
+            turnover_rate_pct: turnoverPct,
+            turnover_pct: turnoverPct,
+            pe_ttm: toNum(r.pe_ttm),
+            total_market_cap: toNum(r.total_market_cap),
+            float_market_cap: toNum(r.float_market_cap),
+            change_5m_pct: null,
+            volume_ratio: null,
+            as_of: String(r.quote_time || r.as_of || res.asOf || ''),
+            quote_time: String(r.quote_time || r.as_of || res.asOf || ''),
+            currency: String(r.currency || (key === 'hk' ? 'HKD' : 'USD')),
+            source: String(r.source || 'tencent'),
+          });
+        }
+      }
+      state.overseasQuotesByMarket = { ...state.overseasQuotesByMarket, [key]: rows };
+      return rows;
+    } finally {
+      state.overseasLoadingByMarket = { ...state.overseasLoadingByMarket, [key]: false };
+      onChange();
     }
   }
 
@@ -1085,6 +1733,28 @@ export function createMarketHubController({
         asset_type: 'rate',
       });
     }
+
+    const sb = res.southbound && typeof res.southbound === 'object' ? res.southbound : null;
+    state.southboundAnchor =
+      sb && toNum(sb.net_buy) !== null
+        ? {
+            net_buy: toNum(sb.net_buy),
+            date: sb.date ? String(sb.date) : null,
+            unit: sb.unit ? String(sb.unit) : '亿元',
+          }
+        : null;
+
+    const mg = res.margin && typeof res.margin === 'object' ? res.margin : null;
+    state.marginAnchor =
+      mg && toNum(mg.balance) !== null
+        ? {
+            balance: toNum(mg.balance),
+            change: toNum(mg.change),
+            date: mg.date ? String(mg.date) : null,
+            unit: mg.unit ? String(mg.unit) : '亿元',
+          }
+        : null;
+
     rebuildCrossAssetItems();
     onChange();
   }
@@ -1494,6 +2164,8 @@ export function createMarketHubController({
     state.lastUpdatedAt = stampNow();
     onChange();
     secondaryPromise = Promise.allSettled([
+      loadAdditionalSentimentPools(state.limitUpDate, refresh, ticket),
+      loadSwIndustries(refresh, ticket),
       loadActiveHoldings(false, ticket),
       loadPitVetoes(false, ticket),
       loadLogicThemes(false, ticket),
@@ -1755,6 +2427,43 @@ export function createMarketHubController({
     onChange();
   }
 
+  function buildBoardPrompt(board = {}, members = null) {
+    const boardId = String(board?.board_id || board?.boardId || board?.code || state.selectedBoardId || '');
+    const boardName = cleanSecurityName(board?.name || board?.board_name || state.selectedBoardName || boardId);
+    let resolvedMembers = Array.isArray(members) ? members : null;
+    if (!resolvedMembers && boardId && Array.isArray(state.boardMembersById[boardId])) {
+      const quoteByCode = new Map();
+      for (const q of Array.isArray(state.allQuotes) ? state.allQuotes : []) {
+        const c6 = extractCode6(q);
+        if (c6) quoteByCode.set(c6, q);
+      }
+      resolvedMembers = state.boardMembersById[boardId].map((m) => {
+        const c6 = extractCode6(m.code || m.symbol || m.asset || '');
+        const q = quoteByCode.get(c6) || null;
+        return {
+          symbol: q ? normalizeSymbol(q) : normalizeSymbol({ code: c6, market: m.market }),
+          name: cleanSecurityName(q?.name || m.name || c6),
+          changePct: toNum(q?.change_pct),
+          amount: toNum(q?.amount),
+          turnoverPct: toNum(q?.turnover_rate_pct),
+        };
+      });
+    }
+    const memberSymSet = new Set((resolvedMembers || []).map((m) => normalizeSymbol(m)).filter(Boolean));
+    const matchingLimitUps = (Array.isArray(state.limitUpRows) ? state.limitUpRows : []).filter((r) => {
+      if (!r) return false;
+      const sym = normalizeSymbol(r);
+      if (sym && memberSymSet.has(sym)) return true;
+      const ind = cleanSecurityName(r.industry || '');
+      return Boolean(boardName && ind && (ind === boardName || ind.includes(boardName) || boardName.includes(ind)));
+    });
+    return buildBoardAnalysisPrompt(
+      { period: state.sectorPeriod, ...board, name: boardName },
+      resolvedMembers || [],
+      matchingLimitUps,
+    );
+  }
+
   return {
     state,
     activate,
@@ -1774,6 +2483,8 @@ export function createMarketHubController({
     selectSectorPeriod,
     selectBoard,
     closeBoard,
+    loadOverseasFeatured,
+    buildBoardPrompt,
   };
 }
 
@@ -1976,6 +2687,11 @@ export function createMarketHubAdapter({
     onSelectSectorPeriod: (period) => { hub.selectSectorPeriod(period); },
     onSelectBoard: (boardId, boardName) => { hub.selectBoard(boardId, boardName); },
     onCloseBoard: () => { hub.closeBoard(); },
+    onLoadOverseasFeatured: (market, refresh = false) => hub.loadOverseasFeatured(market, refresh),
+    onAskBoardFinGPT: (board, members) => {
+      const prompt = hub.buildBoardPrompt(board, members);
+      handoffToFinGPT(prompt, '已带入板块分析上下文至 FinGPT（未自动发送）');
+    },
   });
 
   function buildModel(route = {}) {

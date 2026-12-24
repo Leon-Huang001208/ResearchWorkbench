@@ -5,19 +5,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  HK_FEATURED_POOL,
   LOGIC_INTAKE_HANDOFF_KEY,
   MARKET_FINGPT_HANDOFF_EVENT,
   MARKET_HUB_VIEWS,
+  US_FEATURED_POOL,
+  buildBoardAnalysisPrompt,
   buildMarketRecapPrompt,
   buildStockAnomalyPrompt,
   computeMarketBreadth,
+  computeSentimentSummary,
   computeTurnoverComparison,
   createMarketHubAdapter,
   createMarketHubController,
   isMarketTradingSession,
   isPreOpenFlows,
   isPreOpenQuotes,
+  normalizeBrokenLimitRows,
+  normalizeDailyBillboardRows,
+  normalizeLimitDownRows,
   normalizeLimitUpRows,
+  normalizePrevLimitUpRows,
   resolveHubView,
 } from '../../app/research_web/ui/market-hub.mjs';
 
@@ -726,4 +734,308 @@ test('market stars reject failed reads, changed selections and stale account res
   adapter.cancel();
   await adapter.buildModel().onToggleWatchlist('00700.HK');
   assert.deepEqual(writes, []);
+});
+
+test('Phase 2 normalizers parse live-verified EastMoney broken/limit-down/prev-limit-up/daily-billboard shapes', () => {
+  const broken = normalizeBrokenLimitRows([
+    { c: '002156', m: 0, n: '通富微电', p: 32500, ztp: 34100, zdp: 4.84, amount: 4.2e9, hs: 11.2, fbt: 101235, zbc: 2, hybk: '半导体' },
+    { c: '600111', m: 1, n: '*ST测试', p: 8100, ztp: 8400, zdp: 1.25, amount: 3e8, hs: 3.5, fbt: 93500, zbc: 1, hybk: '稀土永磁' },
+  ]);
+  assert.equal(broken.length, 2);
+  assert.equal(broken[0].symbol, '002156.SZ');
+  assert.equal(broken[0].price, 32.5);
+  assert.equal(broken[0].brokenCount, 2);
+  assert.equal(broken[0].firstSeal, '10:12');
+  assert.ok(broken[0].highPct > 9.9 && broken[0].highPct < 10.1);
+  assert.equal(broken[1].isSt, true);
+
+  const ld = normalizeLimitDownRows([
+    { c: '000002', m: 0, n: '万科A', p: 6300, zdp: -10.0, amount: 1.5e9, hs: 4.2, fund: 1.8e8, days: 2, oc: 1, hybk: '房地产开发' },
+  ]);
+  assert.equal(ld.length, 1);
+  assert.equal(ld[0].symbol, '000002.SZ');
+  assert.equal(ld[0].streak, 2);
+  assert.equal(ld[0].openCount, 1);
+  assert.equal(ld[0].sealFund, 1.8e8);
+
+  const todayLu = normalizeLimitUpRows([
+    { c: '000521', m: 0, n: '长虹美菱', p: 6680, zdp: 10.05, amount: 2e9, hs: 20, lbc: 3, fbt: 93000, fund: 5e7, zbc: 0, hybk: '白色家电' },
+  ]);
+  const prev = normalizePrevLimitUpRows(
+    [
+      { c: '000521', m: 0, n: '长虹美菱', p: 6680, ztp: 6680, zdp: 10.05, amount: 2e9, hs: 20, ylbc: 2, hybk: '白色家电' },
+      { c: '600519', m: 1, n: '贵州茅台', p: 1500000, ztp: 1650000, zdp: -2.15, amount: 5e9, hs: 1.2, ylbc: 1, hybk: '酿酒行业' },
+    ],
+    todayLu,
+  );
+  assert.equal(prev.length, 2);
+  assert.equal(prev[0].symbol, '000521.SZ');
+  assert.equal(prev[0].prevStreak, 2);
+  assert.equal(prev[0].isPromoted, true);
+  assert.equal(prev[0].openPct, null);
+  assert.equal(prev[1].symbol, '600519.SH');
+  assert.equal(prev[1].isPromoted, false);
+
+  const bb = normalizeDailyBillboardRows([
+    {
+      SECURITY_CODE: '300750',
+      SECUCODE: '300750.SZ',
+      SECURITY_NAME_ABBR: '宁德时代',
+      TRADE_DATE: '2026-12-23 00:00:00',
+      CLOSE_PRICE: 268.5,
+      CHANGE_RATE: 8.21,
+      TURNOVERRATE: 3.45,
+      BILLBOARD_NET_AMT: 3.5e8,
+      BILLBOARD_BUY_AMT: 8.2e8,
+      BILLBOARD_SELL_AMT: 4.7e8,
+      EXPLANATION: '日涨幅偏离值达7%的证券',
+      EXPLAIN: '2家机构买入，成功率54.10%',
+    },
+  ]);
+  assert.equal(bb.length, 1);
+  assert.equal(bb[0].symbol, '300750.SZ');
+  assert.equal(bb[0].tradeDate, '2026-12-23');
+  assert.equal(bb[0].netBuy, 3.5e8);
+  assert.equal(bb[0].instNetBuy, null);
+  assert.equal(bb[0].explain, '2家机构买入，成功率54.10%');
+});
+
+test('computeSentimentSummary computes exact true seal rate, fallback, prev premium, promotion rates, and industry stats', () => {
+  const lu = normalizeLimitUpRows([
+    { c: '000521', m: 0, n: '长虹美菱', p: 6680, zdp: 10.05, amount: 2e9, hs: 20, lbc: 4, fbt: 92500, fund: 5e7, zbc: 0, hybk: '半导体' },
+    { c: '002156', m: 0, n: '通富微电', p: 34100, zdp: 10.01, amount: 3e9, hs: 12, lbc: 2, fbt: 94500, fund: 8e7, zbc: 1, hybk: '半导体' },
+    { c: '600519', m: 1, n: '贵州茅台', p: 1650000, zdp: 10.0, amount: 6e9, hs: 1.5, lbc: 1, fbt: 101500, fund: 1.2e8, zbc: 0, hybk: '酿酒行业' },
+  ]);
+  const broken = normalizeBrokenLimitRows([
+    { c: '300001', m: 0, n: '特锐德', p: 25000, ztp: 27000, zdp: 3.2, amount: 1e9, hs: 8, fbt: 95000, zbc: 2, hybk: '电网设备' },
+  ]);
+  const ld = normalizeLimitDownRows([
+    { c: '000002', m: 0, n: '万科A', p: 6300, zdp: -10.0, amount: 1.5e9, hs: 4.2, fund: 1.8e8, days: 2, oc: 0, hybk: '房地产' },
+  ]);
+  const prev = normalizePrevLimitUpRows(
+    [
+      { c: '000521', m: 0, n: '长虹美菱', p: 6680, ztp: 6680, zdp: 10.05, ylbc: 3, hybk: '半导体' },
+      { c: '002156', m: 0, n: '通富微电', p: 34100, ztp: 34100, zdp: 10.01, ylbc: 1, hybk: '半导体' },
+      { c: '000001', m: 0, n: '平安银行', p: 10200, ztp: 11200, zdp: -2.06, ylbc: 1, hybk: '银行' },
+      { c: '000858', m: 0, n: '五粮液', p: 78000, ztp: 86000, zdp: 2.0, ylbc: 2, hybk: '酿酒行业' },
+    ],
+    lu,
+  );
+
+  const summary = computeSentimentSummary(lu, broken, ld, prev);
+  assert.equal(summary.limitUpCount, 3);
+  assert.equal(summary.brokenCount, 1);
+  assert.equal(summary.limitDownCount, 1);
+  assert.equal(summary.firstBoardCount, 1);
+  assert.equal(summary.multiBoardCount, 2);
+  assert.equal(summary.maxStreak, 4);
+  assert.equal(summary.maxStreakName, '长虹美菱');
+  assert.equal(summary.oneWordCount, 1);
+  assert.equal(summary.trueSealRateExact, true);
+  assert.equal(summary.trueSealRatePct, 75); // 3 / (3 + 1)
+  assert.equal(summary.prevLimitUpAvgPct, 5); // (10.05 + 10.01 - 2.06 + 2.00) / 4 = 5.0
+  assert.equal(summary.prevLimitUpWinPct, 75); // 3 / 4
+
+  assert.deepEqual(
+    summary.promotionRates.map((p) => [p.label, p.promoted, p.prevTotal, p.ratePct]),
+    [
+      ['1进2', 1, 2, 50],
+      ['2进3', 0, 1, 0],
+      ['3进4+', 1, 1, 100],
+    ],
+  );
+  assert.equal(summary.industryLimitUpStats['半导体'].count, 2);
+  assert.equal(summary.industryLimitUpStats['半导体'].leader.name, '长虹美菱');
+  assert.equal(summary.industryLimitUpStats['半导体'].leader.streak, 4);
+
+  // Fallback when broken pool is empty
+  const fallback = computeSentimentSummary(lu, [], [], []);
+  assert.equal(fallback.trueSealRateExact, false);
+  assert.equal(fallback.trueSealRatePct, 67); // 2/3 clean seal
+});
+
+test('HK_FEATURED_POOL and US_FEATURED_POOL each contain 36 unique curated leaders', () => {
+  assert.equal(HK_FEATURED_POOL.length, 36);
+  assert.equal(US_FEATURED_POOL.length, 36);
+  assert.equal(new Set(HK_FEATURED_POOL.map((i) => i.symbol)).size, 36);
+  assert.equal(new Set(US_FEATURED_POOL.map((i) => i.symbol)).size, 36);
+  assert.ok(HK_FEATURED_POOL.every((i) => /^\d{5}\.HK$/.test(i.symbol) && i.name && i.sector));
+  assert.ok(US_FEATURED_POOL.every((i) => /\.US$/.test(i.symbol) && i.name && i.sector));
+});
+
+test('Phase 2 loadSectors, lake-anchors southbound/margin, on-demand overseas featured, and FinGPT board handoff work end-to-end', async () => {
+  const calls = [];
+  const api = {
+    async request(reqPath, { body } = {}) {
+      calls.push({ path: reqPath, args: body?.arguments || null });
+      if (reqPath === '/market/lake-anchors') {
+        return {
+          available: true,
+          as_of: '2026-12-17',
+          prev_a_share_turnover: { trade_date: '2026-12-17', total_amount: 1.75e12 },
+          yields: { cn_10y: { value: 1.71, change_bp: -0.5, date: '2026-12-17' } },
+          southbound: { net_buy: 88.19, date: '2026-12-11', unit: '亿元' },
+          margin: { balance: 22255.02, change: 28.48, date: '2026-12-17', unit: '亿元' },
+        };
+      }
+      if (reqPath.startsWith('/pit-cockpit/industries')) {
+        return {
+          available: true,
+          as_of_date: '2026-12-17',
+          industries: [
+            { symbol: '801080.SI', name: '电子', trade_date: '2026-12-17', ret_20d_pct: 8.4, crowding_score: 62.5, trend_score: 78.1, quadrant: '主升' },
+          ],
+          total: 1,
+        };
+      }
+      if (reqPath.startsWith('/pit-cockpit/')) return { available: true, entries: [], items: [] };
+      if (reqPath.startsWith('/logic/')) return { items: [] };
+
+      const m = String(reqPath).match(/\/data\/tools\/([^/]+)\/execute/);
+      const tool = m ? decodeURIComponent(m[1]) : '';
+      const args = body?.arguments || {};
+      if (tool === 'get_stock_board') {
+        if (args.dataset === 'limit_up_pool') {
+          return { data_success: true, rows: [{ c: '002156', m: 0, n: '通富微电', p: 34100, zdp: 10.01, lbc: 2, fbt: 94500, fund: 8e7, zbc: 0, hybk: '半导体' }] };
+        }
+        if (args.dataset === 'broken_limit_pool') {
+          return { data_success: true, rows: [{ c: '300001', m: 0, n: '特锐德', p: 25000, ztp: 27000, zdp: 3.1, amount: 1e9, hs: 7.5, fbt: 95200, zbc: 1, hybk: '电网设备' }] };
+        }
+        if (args.dataset === 'limit_down_pool') {
+          throw new Error('upstream_timeout_fail_silent');
+        }
+        if (args.dataset === 'prev_limit_up_pool') {
+          return { data_success: true, rows: [{ c: '002156', m: 0, n: '通富微电', p: 34100, ztp: 34100, zdp: 10.01, ylbc: 1, hybk: '半导体' }] };
+        }
+        if (args.dataset === 'daily_billboard') {
+          return {
+            data_success: true,
+            rows: [
+              { SECURITY_CODE: '002156', SECUCODE: '002156.SZ', SECURITY_NAME_ABBR: '通富微电', TRADE_DATE: '2026-12-23', CLOSE_PRICE: 34.1, CHANGE_RATE: 10.01, BILLBOARD_NET_AMT: 2.1e8, EXPLANATION: '日涨幅偏离值达7%' },
+            ],
+          };
+        }
+      }
+      if (tool === 'get_stock_quote') {
+        if (args.view === 'tencent_overseas') {
+          if (args.assets?.[0]?.endsWith('.HK')) {
+            return {
+              data_success: true,
+              rows: [
+                { symbol: '00700.HK', code: '00700', market: 'HK', name: '腾讯控股', price: 420.2, change: 6.8, change_pct: 1.64, amount: 8.5e9, volume: 2e7, turnover_pct: 0.22, total_market_cap: 3.9e12, currency: 'HKD', quote_time: '2026-12-24 16:00:00', source: 'tencent' },
+              ],
+            };
+          }
+          return {
+            data_success: true,
+            rows: [
+              { symbol: 'NVDA.US', code: 'NVDA', market: 'US', name: 'NVIDIA', price: 140.5, change: 3.2, change_pct: 2.33, amount: 3.1e10, volume: 2.2e8, turnover_pct: 0.9, total_market_cap: 3.4e12, currency: 'USD', quote_time: '2026-12-23 16:00:00', source: 'tencent' },
+              { symbol: 'BRK.B.US', code: 'BRK.B', market: 'US', name: 'Berkshire Hathaway', price: 460.0, change: 1.0, change_pct: 0.22, amount: 1.2e9, volume: 2.6e6, turnover_pct: 0.1, total_market_cap: 9.8e11, currency: 'USD', quote_time: '2026-12-23 16:00:00', source: 'tencent' },
+            ],
+          };
+        }
+        return { data_success: true, rows: [{ asset: '002156.SZ', name: '通富微电', price: 34.1, change_pct: 10.01, amount: 3e9, turnover_rate_pct: 12.1 }] };
+      }
+      if (tool === 'get_index_profile') {
+        return { data_success: true, rows: [{ board_id: 'BK0420', name: '半导体', change_pct: 3.2, main_net: 24.5e8, main_ratio_pct: 4.1 }] };
+      }
+      return { data_success: true, rows: [] };
+    },
+  };
+
+  const fingptHandoffs = [];
+  const adapter = createMarketHubAdapter({
+    api,
+    getState: () => ({ route: { page: 'market', marketView: 'dashboard' }, watchlists: [], account: { id: 'acct-p2' } }),
+    render: () => {},
+    getToastController: () => ({ show: () => {} }),
+    onOpenDetail: () => {},
+    onOpenFinGPT: (payload) => fingptHandoffs.push(payload),
+  });
+
+  // 1. Dashboard loads southbound & margin anchors, NEVER overseas quotes
+  await adapter.activate({ marketView: 'dashboard' });
+  await adapter.waitForSecondary();
+  assert.deepEqual(adapter.state.southboundAnchor, { net_buy: 88.19, date: '2026-12-11', unit: '亿元' });
+  assert.deepEqual(adapter.state.marginAnchor, { balance: 22255.02, change: 28.48, date: '2026-12-17', unit: '亿元' });
+  assert.equal(calls.some((c) => c.args?.view === 'tencent_overseas'), false);
+
+  // 2. Live poll tick NEVER calls overseas quotes
+  calls.length = 0;
+  await adapter.runLivePollTick();
+  assert.equal(calls.some((c) => c.args?.view === 'tencent_overseas'), false);
+
+  // 3. Sectors loads all 5 sentiment pools (limit_down fails silently without blocking others) + SW 31 industries
+  calls.length = 0;
+  await adapter.activate({ marketView: 'sectors' });
+  await adapter.waitForSecondary();
+  assert.equal(adapter.state.limitUpRows.length, 1);
+  assert.equal(adapter.state.brokenLimitRows.length, 1);
+  assert.equal(adapter.state.limitDownRows.length, 0);
+  assert.equal(adapter.state.prevLimitUpRows.length, 1);
+  assert.equal(adapter.state.prevLimitUpRows[0].isPromoted, true);
+  assert.equal(adapter.state.dailyBillboardRows.length, 1);
+  assert.equal(adapter.state.swIndustries?.available, true);
+  assert.equal(adapter.state.swIndustries?.industries[0]?.name, '电子');
+
+  // 4. On-demand overseas featured fetch caches cleanly
+  const model = adapter.buildModel({ marketView: 'ranking' });
+  for (const field of [
+    'brokenLimitRows',
+    'limitDownRows',
+    'prevLimitUpRows',
+    'dailyBillboardRows',
+    'sentimentDate',
+    'sentimentLoading',
+    'swIndustries',
+    'swIndustriesLoading',
+    'southboundAnchor',
+    'marginAnchor',
+    'overseasQuotesByMarket',
+    'overseasLoadingByMarket',
+  ]) {
+    assert.ok(field in model, `missing Phase 2 field ${field}`);
+  }
+  assert.equal(typeof model.onLoadOverseasFeatured, 'function');
+  assert.equal(typeof model.onAskBoardFinGPT, 'function');
+
+  await model.onLoadOverseasFeatured('hk');
+  await model.onLoadOverseasFeatured('hk'); // cached hit
+  await model.onLoadOverseasFeatured('us');
+  const overseasCalls = calls.filter((c) => c.args?.view === 'tencent_overseas');
+  assert.equal(overseasCalls.length, 2);
+  assert.equal(adapter.state.overseasQuotesByMarket.hk[0].symbol, '00700.HK');
+  assert.equal(adapter.state.overseasQuotesByMarket.hk[0].sector, '互联网');
+  assert.equal(adapter.state.overseasQuotesByMarket.hk[0].turnover_rate_pct, 0.22);
+  assert.equal(adapter.state.overseasQuotesByMarket.us[1].symbol, 'BRK-B.US');
+  assert.equal(adapter.state.overseasQuotesByMarket.us[1].sector, '金融蓝筹');
+
+  // 5. FinGPT 问板块 & upgraded Market Recap Prompt
+  model.onAskBoardFinGPT(
+    { board_id: 'BK0420', name: '半导体', change_pct: 3.2, main_net: 24.5e8, period: 'today' },
+    [{ symbol: '002156.SZ', name: '通富微电', changePct: 10.01, amount: 3e9, turnoverPct: 12.1 }],
+  );
+  assert.equal(fingptHandoffs.length, 1);
+  assert.match(fingptHandoffs[0].prompt, /半导体/);
+  assert.match(fingptHandoffs[0].prompt, /通富微电/);
+  assert.match(fingptHandoffs[0].prompt, /板块涨停梯队/);
+
+  const recapPrompt = buildMarketRecapPrompt(
+    adapter.state,
+    { totalValid: 5000, up: 3000, down: 1800, flat: 200, limitUp: 1, limitDown: 0, totalAmount: 1.8e12, medianPct: 0.45 },
+  );
+  assert.match(recapPrompt, /真封板率 50%/);
+  assert.match(recapPrompt, /昨日涨停今日表现/);
+  assert.match(recapPrompt, /南向资金净买入 \+88\.19亿元/);
+  assert.match(recapPrompt, /全市场两融余额 22,255\.02亿元 \(\+28\.48亿元\)/);
+
+  const directBoardPrompt = buildBoardAnalysisPrompt(
+    { name: '电子', ret_20d_pct: 8.4, crowding_score: 62.5, quadrant: '主升' },
+    [],
+    [],
+  );
+  assert.match(directBoardPrompt, /电子/);
+  assert.match(directBoardPrompt, /拥挤度分位 62\.5/);
+
+  adapter.cancel();
 });

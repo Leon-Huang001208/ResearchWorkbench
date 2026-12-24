@@ -3,8 +3,10 @@ import {
   type AnyRow,
   type TurnoverComparison,
   CROSS_ASSET_ETFS,
+  PERIOD_LABELS,
   beijingTodayYmd,
   cleanSecurityName,
+  computeSentimentSummary,
   fmtMoney,
   fmtPrice,
   fmtSignedNum,
@@ -138,16 +140,56 @@ export function buildMarketRecapPrompt(
       turnoverParts.push(`盘中预估全天 ≈ ${fmtMoney(turnoverComparison.estimatedFullDayAmount)}`);
     }
     lines.push(`- ${turnoverParts.join(' · ')}`);
+    const sbNet = toNum(state.southboundAnchor?.net_buy);
+    const mgBal = toNum(state.marginAnchor?.balance);
+    const mgChg = toNum(state.marginAnchor?.change);
+    const flowAnchorParts: string[] = [];
+    if (sbNet !== null) {
+      const sbUnit = state.southboundAnchor?.unit || '亿元';
+      const sbDate = state.southboundAnchor?.date ? ` (${state.southboundAnchor.date})` : '';
+      flowAnchorParts.push(`南向资金净买入 ${fmtSignedNum(sbNet, 2)}${sbUnit}${sbDate}`);
+    }
+    if (mgBal !== null) {
+      const mgUnit = state.marginAnchor?.unit || '亿元';
+      const mgChgStr = mgChg !== null ? ` (${fmtSignedNum(mgChg, 2)}${mgUnit})` : '';
+      const mgDate = state.marginAnchor?.date ? ` (${state.marginAnchor.date})` : '';
+      flowAnchorParts.push(`全市场两融余额 ${fmtPrice(mgBal, 2)}${mgUnit}${mgChgStr}${mgDate}`);
+    }
+    if (flowAnchorParts.length) {
+      lines.push(`- 资金面锚点：${flowAnchorParts.join(' · ')}`);
+    }
     lines.push('');
   }
 
-  // 3. Short-term sentiment (limit-up / limit-down)
+  // 3. Short-term sentiment (limit-up / broken / limit-down / prev limit-up premium / promotion rates)
   const lu = Array.isArray(state.limitUpRows) ? state.limitUpRows : [];
-  if (lu.length || (breadth && (breadth.limitUp || breadth.limitDown))) {
-    const luCount = lu.length || breadth?.limitUp || 0;
-    const ldCount = breadth?.limitDown ?? 0;
-    const maxStreak = lu.reduce((m: number, r: AnyRow) => Math.max(m, toNum(r?.streak) ?? 1), 0);
-    lines.push(`【3. 短线情绪（涨停 ${luCount} / 跌停 ${ldCount}${maxStreak >= 2 ? ` · 最高 ${maxStreak} 连板` : ''}）】`);
+  const broken = Array.isArray(state.brokenLimitRows) ? state.brokenLimitRows : [];
+  const ldRows = Array.isArray(state.limitDownRows) ? state.limitDownRows : [];
+  const prevLu = Array.isArray(state.prevLimitUpRows) ? state.prevLimitUpRows : [];
+  if (lu.length || broken.length || ldRows.length || prevLu.length || (breadth && (breadth.limitUp || breadth.limitDown))) {
+    const summary = computeSentimentSummary(lu, broken, ldRows, prevLu);
+    const luCount = summary.limitUpCount || breadth?.limitUp || 0;
+    const ldCount = summary.limitDownCount || breadth?.limitDown || 0;
+    const maxStreak = summary.maxStreak;
+    const sealPart =
+      summary.trueSealRatePct !== null
+        ? ` · ${summary.trueSealRateExact ? '真封板率' : '封板率'} ${summary.trueSealRatePct}%`
+        : '';
+    const brokenPart = summary.brokenCount > 0 ? ` · 炸板 ${summary.brokenCount}` : '';
+    lines.push(
+      `【3. 短线情绪（涨停 ${luCount} / 跌停 ${ldCount}${brokenPart}${sealPart}${maxStreak >= 2 ? ` · 最高 ${maxStreak} 连板` : ''}）】`,
+    );
+    if (summary.prevLimitUpAvgPct !== null) {
+      const winPart = summary.prevLimitUpWinPct !== null ? ` · 红盘率 ${summary.prevLimitUpWinPct}%` : '';
+      lines.push(`- 昨日涨停今日表现：均涨跌 ${fmtSignedPct(summary.prevLimitUpAvgPct)}${winPart}`);
+    }
+    const promoText = summary.promotionRates
+      .filter((p) => p.prevTotal > 0 && p.ratePct !== null)
+      .map((p) => `${p.label} ${p.promoted}/${p.prevTotal}(${p.ratePct}%)`)
+      .join(' · ');
+    if (promoText) {
+      lines.push(`- 连板晋级率：${promoText}`);
+    }
     for (const r of lu.slice(0, 6)) {
       lines.push(
         `- ${cleanSecurityName(r.name || r.symbol)} (${r.symbol}): ${r.streak || 1}连板，${r.industry || '其他'}，封单 ${fmtMoney(r.sealFund)}`,
@@ -246,6 +288,75 @@ export function buildStockAnomalyPrompt(quoteOrItem: AnyRow, extra: StockAnomaly
       .slice(0, 5);
     if (themeLabels.length) {
       lines.push(`- 关联 Logic OS 活跃主线：${themeLabels.join('、')}`);
+    }
+  }
+
+  return lines.join('\n').trim();
+}
+
+/**
+ * Build structured buyer sector/board inquiry prompt for 1-click "FinGPT 问板块" handoff.
+ * Pre-fill ONLY — never auto-sends.
+ */
+export function buildBoardAnalysisPrompt(
+  board: AnyRow = {},
+  members: AnyRow[] = [],
+  limitUps: AnyRow[] = [],
+): string {
+  const boardName = cleanSecurityName(board?.name || board?.board_name || board?.boardId || '该板块');
+  const rawPeriod = String(board?.period || 'today');
+  const periodLabel = PERIOD_LABELS[rawPeriod] || rawPeriod;
+  const changePct = toNum(board?.change_pct ?? board?.changePct ?? board?.ret_20d_pct);
+  const mainNet = toNum(board?.main_net ?? board?.mainNet);
+  const mainRatio = toNum(board?.main_ratio_pct ?? board?.mainRatioPct);
+
+  const lines: string[] = [
+    `请以买方投研视角拆解「${boardName}」板块当前的景气与资金结构（核心催化与产业逻辑、领涨龙头与梯队共振、资金持续性与拥挤度风险、核心证伪点及后续跟踪指标）：`,
+    '',
+    '【板块快照】',
+    `- 板块：${boardName}（统计周期：${periodLabel}）`,
+  ];
+
+  const metricParts: string[] = [];
+  if (changePct !== null) metricParts.push(`涨跌幅 ${fmtSignedPct(changePct)}`);
+  if (mainNet !== null) metricParts.push(`主力净流入 ${fmtMoney(mainNet, { signed: true })}`);
+  if (mainRatio !== null) metricParts.push(`净占比 ${fmtSignedPct(mainRatio)}`);
+  if (toNum(board?.crowding_score) !== null) metricParts.push(`拥挤度分位 ${fmtPrice(board.crowding_score, 1)}`);
+  if (toNum(board?.trend_score) !== null) metricParts.push(`趋势分 ${fmtPrice(board.trend_score, 1)}`);
+  if (board?.quadrant) metricParts.push(`周期象限 ${String(board.quadrant)}`);
+  if (metricParts.length) {
+    lines.push(`- 资金与表现：${metricParts.join(' · ')}`);
+  }
+
+  // Sector limit-up stocks
+  const cleanLu = (Array.isArray(limitUps) ? limitUps : []).filter((r) => r && typeof r === 'object');
+  if (cleanLu.length) {
+    lines.push(`- 板块涨停梯队（${cleanLu.length} 只）：`);
+    for (const r of cleanLu.slice(0, 8)) {
+      const sym = normalizeSymbol(r);
+      const name = cleanSecurityName(r.name || sym);
+      lines.push(
+        `  · ${name} (${sym}): ${r.streak || 1}连板，涨幅 ${fmtSignedPct(r.changePct ?? r.change_pct)}，封单 ${fmtMoney(r.sealFund ?? r.seal_fund)}`,
+      );
+    }
+  }
+
+  // Top 8 leading member stocks
+  const sortedMembers = [...(Array.isArray(members) ? members : [])]
+    .filter((m) => m && typeof m === 'object' && normalizeSymbol(m))
+    .sort((a, b) => (toNum(b.changePct ?? b.change_pct) ?? -999) - (toNum(a.changePct ?? a.change_pct) ?? -999))
+    .slice(0, 8);
+  if (sortedMembers.length) {
+    lines.push('- 领涨成分股 Top 8：');
+    for (const m of sortedMembers) {
+      const sym = normalizeSymbol(m);
+      const name = cleanSecurityName(m.name || sym);
+      const pct = toNum(m.changePct ?? m.change_pct);
+      const amt = toNum(m.amount);
+      const tr = toNum(m.turnoverPct ?? m.turnover_rate_pct);
+      lines.push(
+        `  · ${name} (${sym}): ${fmtSignedPct(pct)} · 成交额 ${fmtMoney(amt)}${tr !== null ? ` · 换手 ${tr.toFixed(2)}%` : ''}`,
+      );
     }
   }
 

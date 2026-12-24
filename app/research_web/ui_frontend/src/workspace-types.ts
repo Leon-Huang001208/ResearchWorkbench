@@ -408,6 +408,12 @@ export interface PitCockpitIndustryItem {
   ret_20d_pct?: number | null;
   ret_60d_pct?: number | null;
   max_dd_60d_pct?: number | null;
+  odds_score?: number | null;
+  trend_score?: number | null;
+  crowding_score?: number | null;
+  composite_score?: number | null;
+  rotation_trade_date?: string | null;
+  quadrant?: string | null;
 }
 
 export interface PitCockpitIndustriesData {
@@ -607,6 +613,110 @@ export interface MarketBriefPushPreview {
   message?: string;
 }
 
+export interface MarketBrokenLimitRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  highPct: number | null;
+  brokenCount: number;
+  firstSeal: string;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface MarketLimitDownRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  streak: number;
+  openCount: number;
+  sealFund: number | null;
+  amount: number | null;
+  turnoverPct: number | null;
+  industry: string;
+  isSt: boolean;
+}
+
+export interface MarketPrevLimitUpRow {
+  symbol: string;
+  code: string;
+  name: string;
+  price: number | null;
+  changePct: number | null;
+  openPct: number | null;
+  prevStreak: number;
+  isPromoted: boolean;
+  industry: string;
+  amount: number | null;
+  turnoverPct: number | null;
+}
+
+export interface MarketDailyBillboardRow {
+  symbol: string;
+  code: string;
+  name: string;
+  tradeDate: string;
+  close: number | null;
+  changePct: number | null;
+  reason: string;
+  explain?: string;
+  netBuy: number | null;
+  buyAmount: number | null;
+  sellAmount: number | null;
+  turnoverPct: number | null;
+  instNetBuy: number | null;
+}
+
+export interface MarketSouthboundAnchor {
+  net_buy: number | null;
+  date: string | null;
+  unit: string | null;
+}
+
+export interface MarketMarginAnchor {
+  balance: number | null;
+  change: number | null;
+  date: string | null;
+  unit: string | null;
+}
+
+export interface MarketOverseasQuoteRow {
+  symbol: string;
+  code?: string;
+  name: string;
+  english_name?: string;
+  market: 'hk' | 'us';
+  sector: string;
+  price: number | null;
+  prev_close?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  change: number | null;
+  change_pct: number | null;
+  amount: number | null;
+  volume: number | null;
+  turnover_rate_pct: number | null;
+  turnover_pct?: number | null;
+  pe_ttm?: number | null;
+  total_market_cap: number | null;
+  float_market_cap?: number | null;
+  change_5m_pct?: number | null;
+  volume_ratio?: number | null;
+  amplitude_pct?: number | null;
+  as_of?: string;
+  quote_time?: string;
+  currency?: string;
+  source?: string;
+  trade_status?: string;
+}
+
 export interface MarketHubProps {
   activeView: MarketHubView;
   legacyQuotesBanner?: boolean;
@@ -632,6 +742,24 @@ export interface MarketHubProps {
   sectorFlowsByKey?: Record<string, Array<Record<string, any>>>;
   limitUpRows?: Array<Record<string, any>>;
   limitUpDate?: string;
+  brokenLimitRows?: MarketBrokenLimitRow[];
+  limitDownRows?: MarketLimitDownRow[];
+  prevLimitUpRows?: MarketPrevLimitUpRow[];
+  dailyBillboardRows?: MarketDailyBillboardRow[];
+  sentimentDate?: string;
+  sentimentLoading?: boolean;
+  swIndustries?: PitCockpitIndustriesData | null;
+  swIndustriesLoading?: boolean;
+  southboundAnchor?: MarketSouthboundAnchor | null;
+  marginAnchor?: MarketMarginAnchor | null;
+  overseasQuotesByMarket?: {
+    hk?: MarketOverseasQuoteRow[];
+    us?: MarketOverseasQuoteRow[];
+  };
+  overseasLoadingByMarket?: {
+    hk?: boolean;
+    us?: boolean;
+  };
   sectorKind?: 'industry' | 'concept';
   sectorPeriod?: 'today' | '5d' | '10d';
   selectedBoardId?: string;
@@ -723,6 +851,8 @@ export interface MarketHubProps {
   onSelectSectorPeriod?: (period: 'today' | '5d' | '10d') => void;
   onSelectBoard?: (boardId: string, boardName: string) => void;
   onCloseBoard?: () => void;
+  onLoadOverseasFeatured?: (market: 'hk' | 'us', refresh?: boolean) => Promise<void> | void;
+  onAskBoardFinGPT?: (board: Record<string, any>, members?: Array<Record<string, any>>) => void;
 }
 
 export interface MarketWorkspaceProps extends Partial<MarketHubProps> {
