@@ -10,6 +10,12 @@
 
 `/api/research/discovery/candidates` 支持 GET 列表及 POST 采集，POST `/{event_id}/actions` 处理指定版本的分组。逻辑主张在 `/api/research/logic/claims/{claim_id}` 下用 POST `/condition` 检查条件，用 POST `/review` 提交人工决定。写操作要求明确用户动作。
 
+
+## 个人影响和情报待办
+
+- [网关](../../research-web-system-impact.md)的 `GET /api/server/system/impact` 要求登录会话和唯一匹配的 `X-RWB-Page-User`，响应禁止缓存。仅网关向已运行的个人租户调用 `POST /api/research/internal/system-impact`，校验网关密钥及绑定账号。内部调用不列入公开 OpenAPI。
+- [情报待办转主张](../../../app/research_web/logic/discovery-claims.md)使用 `POST /api/research/logic/discovery-claims`，要求 `X-Research-User-Action: ?1`。关联写入失败返回 `503 discovery_claim_link_pending`，用原请求重试。授权失效或归档已变化时须重新核对。
+
 `POST /api/research/analytics/scores/preview` 在当前请求内按指定方法版本计算分项贡献、覆盖率、跨期变化和权重敏感性。需要明确用户动作，最多 64 KiB，不写入正式评分。详见[评分试算](../../research-web-market-scoring.md#analytics-多版本评分试算)。
 
 ETF 回测以窗口首点为基准，`max_drawdown_pct` 返回非正百分数。事件回放使用独立初始资金，`max_drawdown` 返回非负损失比率。两者共用 [Analytics 回撤口径](../../research-web-event-studies.md#analytics-最大回撤-v100)，不增加路由。

@@ -13,6 +13,9 @@ import pytest
 from app.research_web.automation.service import AutomationService
 from app.research_web.discovery.tracking import DiscoveryTracking
 from app.research_web.store import Store, StoreError
+from tests.research_web import test_multiuser_gateway
+
+impact_server = test_multiuser_gateway.server
 
 
 class Discovery:
@@ -1075,3 +1078,170 @@ async def test_real_host_quality_projection_accepts_exact_bound_report_without_p
     run = tracking.list()["items"][0]["runs"][0]
     assert run["quality_status"] == "passed"
     assert run["accepted"] is (check_proof == "bound")
+
+
+def test_management_impact_live_tenant_and_revocation(impact_server, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from app.research_web import tenant_policy
+    from app.research_web.automation.models import AutomationError
+    from app.research_web.automation.routes import router
+    from app.research_web.automation.service import AutomationService
+    from app.research_web.discovery.tracking import TRACK_SCHEMA, DiscoveryTracking, _sha
+    from app.research_web.multiuser.gateway import create_gateway
+    from app.research_web.multiuser.runtime import Backend
+    from app.research_web.store import Store
+    from tests.research_web.test_multiuser_gateway import login
+
+    _, accounts, pool, (_, alice, bob), forwarded = impact_server
+    tenant = FastAPI()
+    tenant.include_router(router)
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_USER", alice.id)
+    monkeypatch.setenv("RWB_TENANT_SERVICE_ONLY", "0")
+    monkeypatch.setenv("RESEARCH_AUTOMATIONS_ENABLED", "0")
+    monkeypatch.setenv("RWB_DISCOVERY_TRACKING_ENABLED", "1")
+    monkeypatch.setattr(tenant_policy, "_gateway_key", lambda: "test-gateway")
+    automation = AutomationService(Store(tmp_path / "tenant"), scheduler=False)
+    research = SimpleNamespace(automations=automation, store=automation.store)
+    from app.research_web.service import ResearchService
+
+    research.discovery_tracking_allowed = ResearchService.discovery_tracking_allowed
+    research.discovery_tracking = DiscoveryTracking(research, None)
+    automation.eligibility = research.discovery_tracking.eligible
+    tenant.state.research = research
+    data = automation.store.data
+    definition = {
+        "workspace_id": "research",
+        "id": "d",
+        "name": "private-title",
+        "target": {"kind": "research_task"},
+        "mcp_tools": [],
+        "delivery": {"channel_ids": [], "include_attachments": False},
+    }
+    data["automations"]["d"] = definition
+    snapshot = automation._definition_snapshot(definition)
+    data.setdefault("discovery_tracks", {})["d"] = {
+        "schema": TRACK_SCHEMA,
+        "automation_id": "d",
+        "definition_sha256": _sha(snapshot),
+    }
+    assert automation.eligibility(definition)
+    run = {
+        "id": "r",
+        "automation_id": "d",
+        "created_at": 1,
+        "definition_snapshot": snapshot,
+        "research_status": "failed",
+        "failure_code": "service_stopped",
+    }
+    runs = data["automation_runs"]
+    runs["r"] = run
+    runs["old"] = dict(run, id="old", definition_snapshot=dict(snapshot, name="other"))
+    data["automations"]["general"] = dict(
+        definition, id="general", target={"kind": "report_workflow", "id": "w", "version": 1}
+    )
+    runs["hidden"] = dict(
+        run,
+        id="hidden",
+        automation_id="general",
+        definition_snapshot=data["automations"]["general"],
+        report_run_id="p",
+    )
+    revoke = None
+
+    @tenant.exception_handler(AutomationError)
+    async def disabled(request, exc):
+        return JSONResponse({"code": exc.code}, status_code=exc.status)
+
+    @tenant.middleware("http")
+    async def check(request, call_next):
+        denied = await tenant_policy.check_request(request)
+        if denied is not None:
+            return denied
+        response = await call_next(request)
+        if revoke:
+            revoke()
+        return response
+
+    backend = Backend("http://tenant", "test-gateway")
+    pool.backend_for_readonly = AsyncMock(return_value=backend)
+    pool.request_started = AsyncMock(return_value="ticket")
+    pool.request_finished = AsyncMock()
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=tenant))
+    gateway = create_gateway(accounts, pool, origin="http://localhost", upstream=upstream)
+    url = "/api/server/system/impact"
+    with TestClient(gateway, base_url="http://localhost") as browser:
+        assert login(browser).status_code == 200
+        assert browser.get(url, headers={"X-RWB-Page-User": bob.id}).status_code == 401
+        pool.backend_for_readonly.assert_not_awaited()
+        result = browser.get(url)
+        assert result.status_code == 200, result.text
+        (row,) = result.json()["tasks"]
+        assert row["run_id"] == "r" and row["reason"] == "service_stopped" and row["actions"] == []
+        assert "private-title" not in result.text and "technical" not in row
+        for status, code in (
+            ("blocked", "discovery_daily_model_limit"),
+            ("incomplete", "session_incomplete"),
+            ("invalid", "session_invalid"),
+            ("disconnected", "session_disconnected"),
+            ("interrupted", "discovery_execution_unknown"),
+        ):
+            run.update(research_status=status, failure_code=code)
+            (row,) = browser.get(url).json()["tasks"]
+            assert (row["status"], row["reason"]) == (status, code)
+        run.update(
+            research_status="completed",
+            failure_code=None,
+            discovery_accepted=False,
+            discovery_notification="action_required",
+        )
+        (row,) = browser.get(url).json()["tasks"]
+        assert row["status"] == "action_required" and row["reason"] == "discovery_not_accepted"
+        run.update(discovery_accepted=True, discovery_notification="meaningful_change")
+        assert browser.get(url).json() == {"tasks": []}
+        run.update(research_status="failed", failure_code="private_failure_detail")
+        assert browser.get(url).json()["tasks"][0]["reason"] == "unknown"
+        pool.backend_for_readonly.return_value = Backend("http://tenant", "")
+        assert browser.get(url).status_code == 503
+        pool.backend_for_readonly.return_value = backend
+        data["discovery_tracks"].pop("d")
+        assert browser.get(url).json() == {"tasks": []}
+        monkeypatch.setenv("RWB_TENANT_USER", bob.id)
+        assert browser.get(url).status_code == 403
+        monkeypatch.setenv("RWB_TENANT_USER", alice.id)
+        for key in ("RWB_TENANT_SERVICE_ONLY", "RWB_DISCOVERY_TRACKING_ENABLED"):
+            with monkeypatch.context() as context:
+                context.setenv(key, "1" if key.endswith("ONLY") else "0")
+                assert browser.get(url).status_code == 403
+        pool.backend_for_readonly.return_value = Backend("http://tenant", "invalid")
+        assert browser.get(url).status_code == 403
+        pool.backend_for_readonly.return_value = backend
+        pool.backend_for_readonly.side_effect = RuntimeError("cold")
+        assert browser.get(url).status_code == 503
+        pool.backend_for_readonly.side_effect = None
+
+        def require_change():
+            accounts.update_user_governance(alice.id, must_change_password=True)
+
+        revoke = require_change
+        assert browser.get(url).status_code == 403
+        count = pool.request_started.await_count
+        assert browser.get(url).status_code == 403
+        assert pool.request_started.await_count == count
+        accounts.update_user_governance(alice.id, must_change_password=False)
+
+        def disable():
+            accounts.set_enabled(alice.id, False)
+
+        revoke = disable
+        result = browser.get(url)
+        assert result.status_code in (401, 403) and "tasks" not in result.text
+        assert pool.request_finished.await_count == pool.request_started.await_count
+        assert not pool.users and not forwarded

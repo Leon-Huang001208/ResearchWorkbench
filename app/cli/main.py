@@ -143,7 +143,11 @@ def cli(ctx: click.Context, log_level: str, log_file: str | None) -> None:
         numeric_level = getattr(logging, log_level.upper(), None)
         if not isinstance(numeric_level, int):
             raise click.BadParameter("无效日志级别", param_hint="--log-level")
-        logging.basicConfig(level=numeric_level, filename=log_path)
+        if ctx.invoked_subcommand == "migrate-research-data":
+            # Click parses subcommand arguments only after this callback.
+            ctx.meta["migration_logging"] = (numeric_level, log_path)
+        else:
+            logging.basicConfig(level=numeric_level, filename=log_path)
         return
     from core.observability import configure_logging
 
@@ -331,9 +335,37 @@ def web_restart(force: bool, no_open: bool, web_port: int | None, runtime_port: 
 )
 @click.option("--dry-run", is_flag=True, help="只计算迁移范围和哈希，不写文件")
 @click.option("--archive-source", is_flag=True, help="校验完成后将旧目录移为只读备份")
-def migrate_research_data(source: Path, target: Path, dry_run: bool, archive_source: bool) -> None:
+@click.option(
+    "--audit-manifest",
+    type=click.Path(path_type=Path),
+    help="只读核对旧资料用途和链接，须显式指定 --source 和 --dry-run",
+)
+def migrate_research_data(
+    source: Path,
+    target: Path,
+    dry_run: bool,
+    archive_source: bool,
+    audit_manifest: Path | None = None,
+) -> None:
     """迁移研究会话、附件、能力版本、数据集和产物，不复制凭据。"""
     try:
+        if audit_manifest is not None:
+            from app.research_web.migration_audit import audit_migration
+
+            if not dry_run or archive_source:
+                raise click.UsageError("--audit-manifest 要求 --dry-run 且禁止 --archive-source")
+            if (
+                click.get_current_context().get_parameter_source("source")
+                != click.core.ParameterSource.COMMANDLINE
+            ):
+                raise click.UsageError("预检须显式指定 --source")
+            with _machine_output_logging(True):
+                audit = audit_migration(source, audit_manifest)
+            click.echo(json.dumps(audit, ensure_ascii=False, indent=2))
+            return
+        settings = click.get_current_context().meta.get("migration_logging")
+        if settings is not None:
+            logging.basicConfig(level=settings[0], filename=settings[1])
         result = migrate_data(source, target, dry_run=dry_run)
         if archive_source and not dry_run:
             result["source_archive"] = str(archive_legacy_source(source))
