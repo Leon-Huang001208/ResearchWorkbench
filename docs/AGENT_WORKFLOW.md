@@ -343,6 +343,14 @@ master
 
 见[耗时与复现记录](delivery-preflight.md#2026-12-23-mac-mini-对照)。
 
+## 存量任务迁移
+
+按[单工作树 PR](../AGENTS.md#单工作树-pr)核对原登记、依赖和目录身份。未绑定的独立冻结成员在主仓执行，随后用 `--queue` 核对 `singleIds` 和 `pending`。
+
+```bash
+node scripts/git_safety.mjs delivery --project "$PWD" --backup-root /Volumes/WorkDisk/Data/RWB/git-safety --task-id "$TASK" --single --candidate "$FROZEN_SHA"
+```
+
 ## 多窗口批量集成
 
 仅明确共用一个 PR 的模块从最新主线分别 `--start`，指定集成窗口。以下冻结和计时只适用于显式 `--ready` 成员。独立窗口直接提 PR，无须排队。
