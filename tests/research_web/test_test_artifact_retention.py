@@ -627,7 +627,7 @@ def research_interruption(tmp_path, monkeypatch):
         "error": "retention_io_error",
         "pytestExitCode": None,
         "resultMissing": True,
-        "observedLogicalFileBytes": retention._usage_bytes(root),
+        "observedLogicalFileBytes": retention._scan(root, root.lstat().st_dev)["logicalBytes"],
         "junit": {"tests": "18", "failures": "0", "errors": "0", "skipped": "0"},
     }
     (proof / "interrupted.json").write_text(json.dumps(summary))
