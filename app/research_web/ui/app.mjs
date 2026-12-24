@@ -3,6 +3,7 @@ import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './c
 import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
 import { terminalModel } from './fingpt-terminal.mjs';
+import { createOptimisticModelSwitcher } from './fingpt-harness-client.mjs';
 import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
@@ -232,7 +233,7 @@ function updateGlobalSearchResults() {
 const defaultCatalogNames = ['runtime', 'models', 'workspaces', 'sessions', 'capabilities', 'tools', 'reportWorkflows'];
 const reportWorkflowsAllowed = canUseReportWorkflows(globalThis.__RWB_USER_ID__, globalThis.__RWB_ACCOUNT__);
 if (!reportWorkflowsAllowed) defaultCatalogNames.splice(defaultCatalogNames.indexOf('reportWorkflows'), 1);
-const catalog = { runtime: null, tabbit: null, integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
+const catalog = { runtime: null, tabbit: null, harnesses: { allowed: false, access_allowed: false, items: [], preference: null }, harnessSessions: [], integrations: { summary: {}, items: [], latest_batch: null }, localIntegrations: { categories: [], items: [], summary: {}, service: {} }, connections: { groups: [], sources: [], platform: {}, migration: {} }, models: [], sessions: [], deletedSessions: [], workspaces: [], capabilities: [], tools: [], reportWorkflows: [], automations: [], automationRuns: [], deliveryChannels: [], artifacts: [], dataCatalog: { summary: {}, capabilities: [], sources: [], bindings: [] }, errors: {}, errorDetails: {}, modelFailures: [], pending: new Set(defaultCatalogNames) };
 const catalogPendingCounts = new Map();
 const catalogRequestGenerations = new Map();
 
@@ -2360,9 +2361,28 @@ async function loadCatalog(names = defaultCatalogNames) {
   render();
   await Promise.all(requests.map(async ({ name, generation }) => {
     try {
-      const data = name === 'deletedSessions' ? await api.sessions('deleted') : name === 'tabbit' ? await api.tabbitStatus() : name === 'integrations' ? await api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all') : await api[name]();
+      const data = name === 'deletedSessions' ? await api.sessions('deleted') : name === 'harnesses' ? await api.harnesses(true) : name === 'harnessSessions' ? await api.fingptHarnessSessions() : name === 'tabbit' ? await api.tabbitStatus() : name === 'integrations' ? await api.integrations(state.route.page === 'settings' && currentSettingsSection() === 'data' ? 'data' : 'all') : await api[name]();
       if (!isLatestCatalogRequest(name, generation)) return;
       if (name === 'runtime') catalog.runtime = data;
+      else if (name === 'harnesses') {
+        const allowed = data?.allowed !== false && data?.access_allowed !== false;
+        catalog.harnesses = allowed
+          ? { ...data, allowed: true, access_allowed: true, items: Array.isArray(data?.items) ? data.items : [], preference: data?.preference || null }
+          : { allowed: false, access_allowed: false, items: [], preference: null };
+        if (allowed && !state.route.sessionId && state.selectedHarnessId === undefined) {
+          const pref = data?.preference || {};
+          const preferredId = pref.effective_harness_id || pref.harness_id || '';
+          const preferredModel = pref.effective_model || pref.model || '';
+          if (preferredId) {
+            state.selectedHarnessId = preferredId;
+            state.selectedHarnessModel = preferredModel;
+          }
+        }
+        if (allowed) void loadCatalog(['harnessSessions']);
+      }
+      else if (name === 'harnessSessions') {
+        catalog.harnessSessions = Array.isArray(data?.items) ? data.items : [];
+      }
       else if (name === 'tabbit') catalog.tabbit = data;
       else if (name === 'models') { catalog.models = data.groups || []; catalog.modelFailures = data.failures || []; }
       else if (name === 'dataCatalog') catalog.dataCatalog = {
@@ -2412,6 +2432,21 @@ async function loadCatalog(names = defaultCatalogNames) {
       catalog.errors[name] = error.message;
       catalog.errorDetails[name] = { message: error.message || '', code: error.code || '', status: error.status ?? null };
       if (name === 'runtime' || name === 'tabbit') catalog[name] = null;
+      if (name === 'harnesses') {
+        catalog.harnesses = { allowed: false, access_allowed: false, items: [], preference: null };
+        if (error?.status === 403 || error?.code === 'external_harness_forbidden') {
+          delete catalog.errors[name];
+          delete catalog.errorDetails[name];
+        }
+        safeLog('harnesses_unavailable', { status: error?.status });
+      }
+      if (name === 'harnessSessions') {
+        catalog.harnessSessions = [];
+        if (error?.status === 403 || error?.code === 'external_harness_forbidden') {
+          delete catalog.errors[name];
+          delete catalog.errorDetails[name];
+        }
+      }
       if (name === 'modelProfiles') { catalog.modelProfiles = []; safeLog('composer_profiles_unavailable'); }
       if (name === 'localIntegrations') { catalog.localIntegrations = invalidateLocalIntegrationSnapshot(catalog.localIntegrations); scheduleLocalStatusRefresh(); }
     }
@@ -2942,7 +2977,9 @@ async function showRoute() {
   await controller.open(requestedRoute);
   if (ticket !== pageGeneration) return;
   settingsOverlay.markInitialized();
-  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) void loadCatalog(['modelProfiles']);
+  if (['fingpt', 'qa', 'specialist'].includes(state.route.page)) {
+    void loadCatalog(state.route.page === 'fingpt' ? ['modelProfiles', 'harnesses'] : ['modelProfiles']);
+  }
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
     history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
@@ -3397,21 +3434,28 @@ root.addEventListener('keydown', (event) => {
   }
 });
 
-async function configureComposerModel(value) {
-  if (state.busy || state.stopping) return;
-  try {
-    const selection = JSON.parse(value);
-    if (selection.provider === 'openai-compatible') {
-      const connection = catalog.runtime?.connection;
-      if (!connection) { safeLog('compatible_connection_missing'); return; }
-      for (const name of ['base_url', 'protocol', 'credential_mode']) selection[name] = connection[name];
+const switchComposerModel = createOptimisticModelSwitcher({
+  state,
+  catalog,
+  api,
+  render,
+  notify: (message, options) => globalThis.__RWB_TOAST__?.show?.(message, options),
+  safeLog,
+  onBuiltinEngineChange: (engine) => {
+    if (!state.route.sessionId) {
+      try { controller.setTerminalOptions(engine); } catch { /* ignore if not on terminal */ }
     }
-    const result = await controller.action(() => selection.profileId
-      ? api.activateModelProfile(selection.profileId)
-      : api.configure(selection), { refreshAfter: false });
-    if (result?.configured) { success = state.detail ? '默认模型已更新，下次新研究生效；当前会话仍使用原模型。' : '默认模型已更新，新研究将使用此模型。'; await loadCatalog(['runtime', 'models', 'modelProfiles']); }
-    return Boolean(result?.configured);
-  } catch { safeLog('composer_model_selection_failed'); state.error = '模型选择失败，请刷新模型目录后重试。'; render(); }
+  },
+});
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('rwb:harnesses-updated', () => {
+    void loadCatalog(['harnesses']);
+  });
+}
+
+async function configureComposerModel(value) {
+  return switchComposerModel(value);
 }
 
 root.addEventListener('change', async (event) => {

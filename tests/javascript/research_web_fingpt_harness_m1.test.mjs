@@ -1,0 +1,1045 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  BUILTIN_LEGACY_GROUP_LABEL,
+  BUILTIN_TO_EXTERNAL_TOOLTIP,
+  EXTERNAL_HARNESS_GROUP_LABEL,
+  EXTERNAL_TO_BUILTIN_TOOLTIP,
+  applyHarnessEvent,
+  buildGroupedComposerModelOptions,
+  createOptimisticModelSwitcher,
+  encodeBuiltinModelValue,
+  encodeExternalHarnessValue,
+  formatTurnDuration,
+  formatTurnTokens,
+  projectHarnessSession,
+} from '../../app/research_web/ui/fingpt-harness-client.mjs';
+import { createController, parseRoute, sessionHash } from '../../app/research_web/ui/core.mjs';
+import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
+import { fingptWorkspaceModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
+import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
+
+const rootDir = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
+const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
+const readText = (relPath) => fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+
+const sampleHarnesses = () => ({
+  allowed: true,
+  access_allowed: true,
+  preference: {
+    harness_id: 'builtin-codex',
+    model: 'gpt-5.4',
+    effective_harness_id: 'builtin-codex',
+    effective_model: 'gpt-5.4',
+  },
+  items: [
+    {
+      id: 'builtin-codex',
+      name: 'Codex',
+      kind: 'local_cli',
+      adapter_type: 'codex',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: true,
+      status: 'ready',
+      executable_path: '/opt/homebrew/bin/codex',
+      default_model: 'gpt-5.4',
+      models: ['gpt-5.4', 'o3-pro'],
+    },
+    {
+      id: 'builtin-claude',
+      name: 'Claude Code',
+      kind: 'local_cli',
+      adapter_type: 'claude_code',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: true,
+      status: 'ready',
+      executable_path: '/Users/leon/.local/bin/claude',
+      default_model: 'claude-sonnet-4-6',
+      models: ['claude-sonnet-4-6', 'claude-opus-4-6'],
+    },
+    {
+      id: 'builtin-agy',
+      name: 'Antigravity',
+      kind: 'local_cli',
+      adapter_type: 'antigravity',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: false,
+      status: 'not_installed',
+      default_model: 'gemini-3-pro',
+      models: ['gemini-3-pro'],
+    },
+    {
+      id: 'builtin-external-dsh',
+      name: '外部 DSH',
+      kind: 'external_dsh',
+      adapter_type: 'external_dsh',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: true,
+      available: false,
+      status: 'unconfigured',
+      endpoint_url: '',
+      default_model: 'dsh-default',
+      models: ['dsh-default'],
+    },
+    {
+      id: 'custom-my-cli',
+      name: 'My Custom CLI',
+      kind: 'local_cli',
+      adapter_type: 'generic_cli',
+      builtin: false,
+      enabled: true,
+      fingpt_supported: true,
+      available: true,
+      status: 'ready',
+      command: 'my-cli',
+      default_model: 'local-1',
+      models: ['local-1'],
+    },
+    {
+      id: 'builtin-workbuddy',
+      name: 'WorkBuddy',
+      kind: 'desktop_app',
+      builtin: true,
+      enabled: true,
+      fingpt_supported: false,
+      available: true,
+      status: 'ready',
+    },
+  ],
+});
+
+const sampleCatalog = (overrides = {}) => ({
+  runtime: { connected: true, model: 'deepseek-r1', provider: 'deepseek', credential_configured: true },
+  modelProfiles: [
+    { id: 'prof-1', name: 'DeepSeek', provider: 'deepseek', model: 'deepseek-r1', active: true, credential_configured: true },
+    { id: 'prof-2', name: 'OpenAI', provider: 'openai', model: 'gpt-4.1', active: false, credential_configured: true },
+  ],
+  models: [],
+  sessions: [],
+  harnessSessions: [],
+  capabilities: [],
+  tools: [],
+  harnesses: sampleHarnesses(),
+  ...overrides,
+});
+
+const sampleExternalDetail = (overrides = {}) => ({
+  id: 'fgh-sess-1',
+  title: '茅台估值与现金流分析',
+  session_family: 'external_harness',
+  harness_id: 'builtin-codex',
+  harness_name: 'Codex',
+  model: 'gpt-5.4',
+  mode: 'agent',
+  status: 'completed',
+  active_turn_id: null,
+  created_at: 1766540000,
+  updated_at: 1766540050,
+  messages: [
+    { id: 'u-1', turn_id: 't-1', role: 'user', text: '分析 600519.SH 的现金流质量与海外对标' },
+    {
+      id: 'a-1',
+      turn_id: 't-1',
+      role: 'assistant',
+      text: '贵州茅台自由现金流充沛 [S1]，国际烈酒可比估值位于历史中枢 [S2]，参考本地研报摘要 [S3]。',
+      turn_meta: {
+        turn_id: 't-1',
+        harness_id: 'builtin-codex',
+        harness_name: 'Codex',
+        model: 'gpt-5.4',
+        mode: 'agent',
+        status: 'completed',
+        resumed_native: false,
+        handoff_applied: false,
+        duration_ms: 12400,
+        token_usage: { input_tokens: 1200, output_tokens: 480, cache_read_tokens: 300, total_tokens: 1680 },
+      },
+    },
+    { id: 'u-2', turn_id: 't-2', role: 'user', text: '切换 Claude Code 复核敏感性假设' },
+    {
+      id: 'a-2',
+      turn_id: 't-2',
+      role: 'assistant',
+      text: '已基于上下文账本完成敏感性复核。',
+      turn_meta: {
+        turn_id: 't-2',
+        harness_id: 'builtin-claude',
+        harness_name: 'Claude Code',
+        model: 'claude-sonnet-4-6',
+        mode: 'agent',
+        status: 'completed',
+        resumed_native: false,
+        handoff_applied: true,
+        duration_ms: 8300,
+        token_usage: { input_tokens: null, output_tokens: null, cache_read_tokens: null, total_tokens: null },
+      },
+    },
+  ],
+  plan: [
+    { id: 'p-1', turn_id: 't-1', title: '拉取 600519.SH 财报与现金流', status: 'completed' },
+    { id: 'p-2', turn_id: 't-1', title: '检索海外烈酒估值参考', status: 'in_progress' },
+    { id: 'p-3', turn_id: 't-1', title: '输出敏感性校验脚本', status: 'failed' },
+  ],
+  sources: [
+    {
+      id: 'S1',
+      turn_id: 't-1',
+      source_kind: 'datahub',
+      title: '贵州茅台财务摘要',
+      provider: 'Wind PIT',
+      dataset_id: 'ds-600519',
+      as_of: '2026-12-24',
+      excerpt: '经营现金流净额同比 +14.2%',
+    },
+    {
+      id: 'S2',
+      turn_id: 't-1',
+      source_kind: 'web',
+      title: 'Diageo FY26 Valuation Overview',
+      provider: 'Reuters',
+      url: 'https://example.com/diageo-valuation',
+      accessed_at: '2026-12-24 12:30:00',
+      excerpt: 'Peer forward P/E at 18.5x.',
+    },
+    {
+      id: 'S3',
+      turn_id: 't-1',
+      source_kind: 'document',
+      title: '白酒行业深度跟踪.pdf',
+      provider: '会话上传',
+      excerpt: '批价与渠道库存边际企稳',
+    },
+  ],
+  steps: [
+    {
+      id: 'st-think-1',
+      turn_id: 't-1',
+      kind: 'thinking',
+      title: '拆解现金流与估值框架',
+      status: 'completed',
+      summary: '先核验经营现金流/净利润比值，再对比海外可比公司。',
+    },
+    {
+      id: 'st-tool-1',
+      turn_id: 't-1',
+      kind: 'tool_call',
+      title: '获取股票财务数据',
+      tool_name: 'get_stock_financials',
+      status: 'completed',
+      arguments: { asset: '600519.SH' },
+      result_summary: '返回 12 期财报摘要',
+      source_ids: ['S1'],
+      duration_ms: 420,
+    },
+  ],
+  workspace_files: [
+    {
+      path: 'artifacts/dcf_check.py',
+      name: 'dcf_check.py',
+      category: 'artifacts',
+      size_bytes: 2048,
+      mime_type: 'text/x-python',
+      preview_url: '/api/research/fingpt-harness/sessions/fgh-sess-1/files/artifacts/dcf_check.py',
+      download_url: '/api/research/fingpt-harness/sessions/fgh-sess-1/files/artifacts/dcf_check.py?download=1',
+    },
+    {
+      path: 'artifacts/valuation_chart.png',
+      name: 'valuation_chart.png',
+      category: 'artifacts',
+      size_bytes: 153600,
+      mime_type: 'image/png',
+      preview_url: '/api/research/fingpt-harness/sessions/fgh-sess-1/files/artifacts/valuation_chart.png',
+      download_url: '/api/research/fingpt-harness/sessions/fgh-sess-1/files/artifacts/valuation_chart.png?download=1',
+    },
+  ],
+  turns: [],
+  ...overrides,
+});
+
+test('grouped selector builds External Harness and Transitional Built-in groups with text-only status and hides WorkBuddy/unauthorized tenants', () => {
+  const catalog = sampleCatalog();
+  const home = buildGroupedComposerModelOptions({ catalog, state: {}, detail: null, page: 'fingpt' });
+  assert.equal(home.harnessesAllowed, true);
+  assert.equal(home.sessionFamily, null);
+
+  const extOptions = home.modelOptions.filter((o) => o.group === EXTERNAL_HARNESS_GROUP_LABEL);
+  const builtinOptions = home.modelOptions.filter((o) => o.group === BUILTIN_LEGACY_GROUP_LABEL);
+  assert.ok(extOptions.length >= 6);
+  assert.ok(extOptions.some((o) => o.label === 'Codex · gpt-5.4（就绪）'));
+  assert.ok(extOptions.some((o) => o.label === 'Claude Code · claude-sonnet-4-6（就绪）'));
+  assert.ok(extOptions.some((o) => o.label === 'Antigravity · gemini-3-pro（未安装）'));
+  assert.ok(extOptions.some((o) => o.label === '外部 DSH · dsh-default（待配置）'));
+  assert.ok(extOptions.some((o) => o.label === 'My Custom CLI · local-1（就绪）'));
+  // WorkBuddy is excluded from FinGPT
+  assert.equal(extOptions.some((o) => /WorkBuddy/i.test(o.label)), false);
+  // Zero colored status dot characters
+  for (const opt of home.modelOptions) {
+    assert.doesNotMatch(opt.label, /[●•🟢🟡🔴⚪]/);
+  }
+  assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 AlphaDesk')));
+  assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 DSH')));
+  // On home screen, both groups are selectable
+  assert.equal(extOptions.every((o) => !o.disabled), true);
+  assert.equal(builtinOptions.slice(0, 2).every((o) => !o.disabled), true);
+
+  // Non-primary / unauthorized account hides external harnesses completely
+  const restricted = buildGroupedComposerModelOptions({
+    catalog: sampleCatalog({ harnesses: { allowed: false, access_allowed: false, items: [], preference: null } }),
+    state: {},
+    detail: null,
+    page: 'fingpt',
+  });
+  assert.equal(restricted.harnessesAllowed, false);
+  assert.equal(restricted.modelOptions.some((o) => o.group === EXTERNAL_HARNESS_GROUP_LABEL), false);
+  assert.equal(restricted.modelOptions.some((o) => o.family === 'external_harness'), false);
+});
+
+test('external-only switching boundary disables built-in options in external sessions and disables external options in built-in sessions with exact tooltips', () => {
+  const catalog = sampleCatalog();
+
+  // 1. Inside an external-harness session: external <-> external enabled, built-in disabled with tooltip
+  const inExternal = buildGroupedComposerModelOptions({
+    catalog,
+    state: { selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4' },
+    detail: sampleExternalDetail(),
+    page: 'fingpt',
+  });
+  assert.equal(inExternal.sessionFamily, 'external_harness');
+  const extInExt = inExternal.modelOptions.filter((o) => o.family === 'external_harness');
+  const builtinInExt = inExternal.modelOptions.filter((o) => o.family === 'builtin');
+  assert.equal(extInExt.every((o) => !o.disabled), true);
+  assert.equal(builtinInExt.every((o) => o.disabled && o.disabledReason === EXTERNAL_TO_BUILTIN_TOOLTIP), true);
+
+  // 2. Inside a legacy built-in session: external disabled with tooltip, built-in enabled
+  const inBuiltin = buildGroupedComposerModelOptions({
+    catalog,
+    state: { terminalEngine: 'alphadesk' },
+    detail: { id: 'legacy-1', mode: 'fingpt', fingpt_terminal: true, execution_engine: 'alphadesk', messages: [] },
+    page: 'fingpt',
+  });
+  assert.equal(inBuiltin.sessionFamily, 'builtin');
+  const extInBuiltin = inBuiltin.modelOptions.filter((o) => o.family === 'external_harness');
+  const builtinInBuiltin = inBuiltin.modelOptions.filter((o) => o.family === 'builtin');
+  assert.equal(extInBuiltin.every((o) => o.disabled && o.disabledReason === BUILTIN_TO_EXTERNAL_TOOLTIP), true);
+  assert.equal(builtinInBuiltin.some((o) => !o.disabled), true);
+});
+
+test('optimistic instant switch updates UI synchronously (<100ms) with zero state.busy lock, zero loadCatalog, background session isolation, and rollback on failure', async () => {
+  const catalog = sampleCatalog({
+    sessions: [{ id: 'bg-running', fingpt_terminal: true, status: 'running' }],
+  });
+  const state = {
+    busy: false,
+    stopping: false,
+    researchMode: 'agent',
+    selectedHarnessId: 'builtin-codex',
+    selectedHarnessModel: 'gpt-5.4',
+    terminalEngine: 'external_harness',
+    detail: sampleExternalDetail(),
+  };
+  let renderCount = 0;
+  let loadCatalogCalled = 0;
+  const toasts = [];
+  const apiCalls = [];
+  let resolveSwitch;
+  let rejectSwitch;
+  let failNext = false;
+
+  const api = {
+    switchFingptHarness: (sid, body) => {
+      apiCalls.push({ op: 'switchSession', sid, body });
+      return new Promise((resolve, reject) => {
+        if (failNext) rejectSwitch = () => reject(Object.assign(new Error('harness_family_mismatch'), { status: 409 }));
+        else resolveSwitch = () => resolve({ ...state.detail, harness_id: body.harness_id, model: body.model });
+      });
+    },
+    setHarnessPreference: async (body) => {
+      apiCalls.push({ op: 'setPreference', body });
+      return { ...body, effective_harness_id: body.harness_id, effective_model: body.model };
+    },
+    activateModelProfile: async (id) => {
+      apiCalls.push({ op: 'activateProfile', id });
+      return { configured: true };
+    },
+  };
+
+  const switcher = createOptimisticModelSwitcher({
+    state,
+    catalog,
+    api,
+    render: () => {
+      renderCount += 1;
+    },
+    notify: (message, opts) => toasts.push({ message, ...opts }),
+    safeLog: () => {},
+  });
+
+  // 1. Instant optimistic switch from Codex -> Claude Code while another session runs in background
+  const startedAt = performance.now();
+  const pendingPromise = switcher(encodeExternalHarnessValue('builtin-claude', 'claude-sonnet-4-6'));
+  const syncDurationMs = performance.now() - startedAt;
+
+  assert.ok(syncDurationMs < 100, `expected <100ms sync optimistic update, got ${syncDurationMs}ms`);
+  assert.equal(state.busy, false, 'must NEVER lock state.busy during switch');
+  assert.equal(loadCatalogCalled, 0, 'must NEVER trigger blocking loadCatalog');
+  assert.equal(state.selectedHarnessId, 'builtin-claude');
+  assert.equal(state.selectedHarnessModel, 'claude-sonnet-4-6');
+  assert.equal(state.detail.harness_id, 'builtin-claude');
+  assert.equal(state.detail.model, 'claude-sonnet-4-6');
+  assert.equal(renderCount, 1, 'UI must re-render synchronously before network settles');
+
+  resolveSwitch();
+  const ok = await pendingPromise;
+  assert.equal(ok, true);
+  assert.equal(apiCalls.filter((c) => c.op === 'switchSession').length, 1);
+  assert.equal(apiCalls.filter((c) => c.op === 'setPreference').length, 1);
+
+  // 2. Boundary guard rejects switching external session to built-in without calling API
+  const beforeCalls = apiCalls.length;
+  const blocked = await switcher(encodeBuiltinModelValue({ engine: 'alphadesk', profileId: 'prof-1' }));
+  assert.equal(blocked, false);
+  assert.equal(apiCalls.length, beforeCalls);
+  assert.equal(toasts.at(-1).message, EXTERNAL_TO_BUILTIN_TOOLTIP);
+
+  // 3. Error rollback restores previous selection and notifies with error toast
+  failNext = true;
+  const failPromise = switcher(encodeExternalHarnessValue('builtin-codex', 'o3-pro'));
+  assert.equal(state.selectedHarnessId, 'builtin-codex');
+  assert.equal(state.selectedHarnessModel, 'o3-pro');
+  rejectSwitch();
+  const failedOk = await failPromise;
+  assert.equal(failedOk, false);
+  assert.equal(state.selectedHarnessId, 'builtin-claude');
+  assert.equal(state.selectedHarnessModel, 'claude-sonnet-4-6');
+  assert.equal(state.detail.harness_id, 'builtin-claude');
+  assert.equal(toasts.at(-1).tone, 'error');
+
+  // 4. Non-blocking legacy built-in switch (never sets state.busy)
+  state.detail = { id: 'legacy-1', mode: 'fingpt', fingpt_terminal: true, execution_engine: 'alphadesk', messages: [] };
+  const builtinBlockedExternal = await switcher(encodeExternalHarnessValue('builtin-codex', 'gpt-5.4'));
+  assert.equal(builtinBlockedExternal, false);
+  assert.equal(toasts.at(-1).message, BUILTIN_TO_EXTERNAL_TOOLTIP);
+
+  const builtinOk = await switcher(encodeBuiltinModelValue({ engine: 'alphadesk', profileId: 'prof-2', model: 'gpt-4.1' }));
+  assert.equal(builtinOk, true);
+  assert.equal(state.busy, false);
+  assert.equal(catalog.runtime.model, 'gpt-4.1');
+});
+
+test('5-artifact projection, SSE reducer, token/duration formatters, and stop partial preservation', async () => {
+  assert.equal(formatTurnDuration(12400), '12.4s');
+  assert.equal(formatTurnDuration(450), '450ms');
+  assert.equal(formatTurnDuration(null), '--');
+  assert.equal(formatTurnTokens({ input_tokens: 1200, output_tokens: 480, cache_read_tokens: 300 }), '1,200 / 480 · 缓存 300');
+  assert.equal(formatTurnTokens({ input_tokens: null, output_tokens: null, total_tokens: null }), '--');
+  assert.equal(formatTurnTokens(null), '--');
+
+  const detail = sampleExternalDetail();
+  const proj = projectHarnessSession(detail);
+  assert.equal(proj.plan.length, 3);
+  assert.deepEqual(proj.plan.map((p) => p.status), ['completed', 'in_progress', 'failed']);
+  assert.equal(proj.steps.some((s) => s.kind === 'thinking'), true);
+  assert.equal(proj.steps.some((s) => s.kind === 'tool' && s.name === 'get_stock_financials'), true);
+  assert.deepEqual(proj.sources.map((s) => [s.id, s.sourceKind, s.channel]), [
+    ['S1', 'datahub', 'DataHub'],
+    ['S2', 'web', '外部网页'],
+    ['S3', 'document', '文档'],
+  ]);
+  assert.equal(proj.sources[1].accessedAt, '2026-12-24 12:30:00');
+  assert.equal(proj.workspaceFiles.length, 2);
+  assert.equal(proj.workspaceFiles[0].name, 'dcf_check.py');
+  assert.equal(proj.messages[1].turnMeta.harnessName, 'Codex');
+  assert.equal(proj.messages[1].turnMeta.durationMs, 12400);
+  assert.equal(proj.messages[3].turnMeta.handoffApplied, true);
+  assert.equal(proj.messages[3].turnMeta.tokenUsage.inputTokens, null);
+
+  // Granular SSE event reducer
+  let live = sampleExternalDetail({ status: 'running', active_turn_id: 't-3', messages: [], plan: [], sources: [], steps: [], workspace_files: [] });
+  live = applyHarnessEvent(live, 'plan', { turn_id: 't-3', items: [{ id: 'p1', title: '查财报', status: 'in_progress' }] });
+  live = applyHarnessEvent(live, 'thinking', { id: 'th-1', turn_id: 't-3', title: '思考中', summary: '核对口径' });
+  live = applyHarnessEvent(live, 'tool_call', { id: 'tc-1', turn_id: 't-3', tool_name: 'get_stock_quote', status: 'completed', duration_ms: 150 });
+  live = applyHarnessEvent(live, 'source', { id: 'S1', turn_id: 't-3', source_kind: 'web', title: '公告原文', url: 'https://example.com/a', accessed_at: '2026-12-24 13:00' });
+  live = applyHarnessEvent(live, 'workspace_file', { path: 'artifacts/summary.md', name: 'summary.md', category: 'artifacts', size_bytes: 512 });
+  live = applyHarnessEvent(live, 'delta', { turn_id: 't-3', delta: '第一段' });
+  live = applyHarnessEvent(live, 'delta', { turn_id: 't-3', delta: '第二段' });
+  live = applyHarnessEvent(live, 'turn_end', { turn_id: 't-3', status: 'completed', turn_meta: { turn_id: 't-3', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', duration_ms: 5600, token_usage: { input_tokens: 400, output_tokens: 120 } } });
+  assert.equal(live.messages[0].text, '第一段第二段');
+  assert.equal(live.messages[0].streaming, false);
+  assert.equal(live.messages[0].turn_meta.duration_ms, 5600);
+  assert.equal(live.workspace_files[0].name, 'summary.md');
+
+  // Stop / cancel on external harness session via controller preserves partial artifacts
+  let stopCalled = 0;
+  const partialCancelled = sampleExternalDetail({ status: 'cancelled', active_turn_id: null });
+  const ctl = createController({
+    draftStorage: null,
+    logger: () => {},
+    api: {
+      fingptHarnessSession: async () => sampleExternalDetail({ status: 'running', active_turn_id: 't-1' }),
+      stopFingptHarness: async (sid) => {
+        stopCalled += 1;
+        assert.equal(sid, 'fgh-sess-1');
+        return { session_id: sid, stopped: true, status: 'cancelled', session: partialCancelled };
+      },
+    },
+  });
+  const route = parseRoute(sessionHash(sampleExternalDetail()));
+  assert.equal(route.sessionFamily, 'external_harness');
+  await ctl.open(route);
+  await ctl.cancel();
+  assert.equal(stopCalled, 1);
+  assert.equal(ctl.state.detail.status, 'cancelled');
+  assert.equal(ctl.state.detail.steps.length, 2);
+  assert.equal(ctl.state.detail.sources.length, 3);
+  assert.equal(ctl.state.detail.workspace_files.length, 2);
+});
+
+test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Scheme A controls + 5-artifact projection + Settings harness UI', async (t) => {
+  // Static guards against regressions
+  const terminalSrc = readText('app/research_web/ui_frontend/src/FinGPTTerminal.tsx');
+  assert.doesNotMatch(terminalSrc, /label="执行方式"/, 'Legacy manual AlphaDesk/DSH segmented control must be removed');
+  const settingsSrc = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  assert.match(settingsSrc, /ExternalHarnessesSettings/);
+
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    t.skip('unbuilt checkout');
+    return;
+  }
+
+  // Reuse minimal DOM harness pattern from research_web_shell_components.test.mjs
+  const { createWorkbench, ExternalHarnessesSettings, mountResearchShell } = await import(pathToFileURL(shellDistEntry).href);
+  const { default: React } = await import('../../app/research_web/ui_frontend/node_modules/react/index.js').catch(() => ({ default: null }));
+  const env = installMinimalDom();
+  try {
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = createWorkbench(container);
+    const detail = sampleExternalDetail();
+    const route = parseRoute(sessionHash(detail));
+    const catalog = sampleCatalog({ harnessSessions: [detail] });
+    const state = {
+      route,
+      detail,
+      draft: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      terminalEngine: 'external_harness',
+      researchMode: 'agent',
+      sourceScope: ['datahub', 'uploads'],
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+    };
+    const sent = [];
+    const terminal = terminalModel({
+      api: {},
+      controller: { state, cancel: async () => {} },
+      catalog,
+      safeLog: () => {},
+      answerFeedback: new Map(),
+    });
+    terminal.send = async (q) => sent.push(q);
+    terminal.skills = async () => [];
+
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal }),
+    });
+    await flush();
+
+    // 1. Grouped Harness / Model selector with switching boundary
+    const select = container.querySelector('.fg-model');
+    assert.ok(select, 'Grouped Harness/Model select must render');
+    const groups = Array.from(select.querySelectorAll('optgroup'), (g) => g.getAttribute('label'));
+    assert.deepEqual(groups, [EXTERNAL_HARNESS_GROUP_LABEL, BUILTIN_LEGACY_GROUP_LABEL]);
+    const builtinOptgroup = select.querySelectorAll('optgroup')[1];
+    const builtinOpts = Array.from(builtinOptgroup.querySelectorAll('option'));
+    assert.ok(builtinOpts.length >= 2);
+    assert.equal(builtinOpts.every((o) => o.hasAttribute('disabled') && o.getAttribute('title') === EXTERNAL_TO_BUILTIN_TOOLTIP), true);
+
+    // 2. Plan / Todo with status icons, collapsible thinking & tool steps
+    const taskRows = container.querySelectorAll('.fg-task-q');
+    assert.equal(taskRows.length, 3);
+    assert.match(taskRows[0].textContent, /拉取 600519\.SH/);
+    assert.equal(taskRows[0].querySelectorAll('svg').length, 1);
+    assert.equal(container.querySelectorAll('.fg-step[data-kind="thinking"]').length, 1);
+    assert.equal(container.querySelectorAll('.fg-step[data-kind="tool"]').length, 1);
+
+    // 3. Distinguished source badges: DataHub vs 外部网页 (with URL + accessed_at) vs 文档
+    const desk = container.querySelector('.fg-desk');
+    assert.ok(desk, 'Desk panel should be open when sources & workspace files exist');
+    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="datahub"]').textContent, 'DataHub');
+    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="web"]').textContent, '外部网页');
+    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="document"]').textContent, '文档');
+    assert.match(desk.textContent, /访问时间 2026-12-24 12:30:00/);
+    const webLink = desk.querySelector('a[href="https://example.com/diageo-valuation"]');
+    assert.ok(webLink, 'Web source must have clickable external URL');
+
+    // 4. Workspace intermediate files with preview & download links
+    const wsSection = desk.querySelector('.fg-workspace-files');
+    assert.ok(wsSection, 'Workspace files section must render');
+    assert.match(wsSection.textContent, /dcf_check\.py/);
+    assert.match(wsSection.textContent, /valuation_chart\.png/);
+    assert.ok(wsSection.querySelector('a[download="dcf_check.py"]'));
+    assert.ok(wsSection.querySelector('a[download="valuation_chart.png"]'));
+
+    // 5. Per-turn metadata bars (real tokens + '--' fallback when unavailable)
+    const metas = container.querySelectorAll('[data-turn-meta]');
+    assert.equal(metas.length, 2);
+    assert.match(metas[0].textContent, /Codex.*gpt-5\.4.*耗时 12\.4s.*Token 1,200 \/ 480/);
+    assert.match(metas[1].textContent, /Claude Code.*claude-sonnet-4-6.*耗时 8\.3s.*Token --.*跨底座接续/);
+
+    // 6. Cancelled turn preserves partial artifacts and renders retry button
+    const cancelledDetail = sampleExternalDetail({ status: 'cancelled' });
+    const cancelledTerminal = terminalModel({
+      api: {},
+      controller: { state: { ...state, detail: cancelledDetail }, cancel: async () => {} },
+      catalog,
+      safeLog: () => {},
+      answerFeedback: new Map(),
+    });
+    cancelledTerminal.send = async (q) => sent.push(q);
+    cancelledTerminal.skills = async () => [];
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: { ...state, detail: cancelledDetail }, route, detail: cancelledDetail, catalog, terminal: cancelledTerminal }),
+    });
+    await flush();
+    const cancelBar = container.querySelector('.fg-cancel-bar');
+    assert.ok(cancelBar, 'Cancelled external harness turn must show cancel preservation bar');
+    assert.match(cancelBar.textContent, /重试本轮/);
+    assert.ok(container.querySelector('.fg-workspace-files'), 'Workspace files remain preserved after cancel');
+
+    wb.unmount?.();
+
+    // 7. Settings ExternalHarnessesSettings: list, probe, delete, and hide on 403 non-primary tenant
+    const settingsHost = env.doc.createElement('div');
+    env.doc.body.appendChild(settingsHost);
+    const requests = [];
+    let currentItems = sampleHarnesses().items.filter((i) => i.fingpt_supported);
+    const mockFetcher = async (url, init = {}) => {
+      requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (url.includes('/probe')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            item: { ...currentItems[0], available: true, status: 'ready' },
+            probe: { status: 'ready', available: true, version: '0.24.0', message: 'Codex 就绪' },
+          }),
+        };
+      }
+      if ((init.method || 'GET') === 'PUT' && url.includes('/harnesses/')) {
+        const id = url.split('/').pop();
+        const body = init.body ? JSON.parse(init.body) : {};
+        currentItems = currentItems.map((i) => (i.id === id ? { ...i, ...body } : i));
+        const updated = currentItems.find((i) => i.id === id);
+        return { ok: true, status: 200, json: async () => ({ item: updated, items: currentItems }) };
+      }
+      if ((init.method || 'GET') === 'POST' && url.endsWith('/harnesses')) {
+        const body = init.body ? JSON.parse(init.body) : {};
+        const created = { id: 'custom-new-cli', builtin: false, available: true, status: 'ready', fingpt_supported: true, ...body };
+        currentItems = [...currentItems, created];
+        return { ok: true, status: 201, json: async () => ({ item: created, items: currentItems }) };
+      }
+      if ((init.method || 'GET') === 'DELETE') {
+        const id = url.split('/').pop();
+        currentItems = currentItems.filter((i) => i.id !== id);
+        return { ok: true, status: 200, json: async () => ({ deleted: id, items: currentItems }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ allowed: true, items: currentItems, preference: sampleHarnesses().preference }),
+      };
+    };
+
+    const el = (type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, key: null, props: props || {} });
+    const shell = mountResearchShell(settingsHost, {
+      children: el(ExternalHarnessesSettings, { api: '/api/research', fetcher: mockFetcher }),
+    });
+    await flush();
+    assert.ok(settingsHost.querySelector('[data-external-harnesses-settings]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-codex"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-claude"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-agy"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="builtin-external-dsh"]'));
+    assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'));
+    assert.equal(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'), null);
+
+    // Probe Codex
+    const findBtn = (host, label) => host.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === label);
+    const probeBtn = findBtn(settingsHost, '探测 Codex');
+    assert.ok(probeBtn);
+    probeBtn.click();
+    await flush();
+    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-codex/probe') && r.method === 'POST'), true);
+    assert.match(settingsHost.textContent, /v0\.24\.0/);
+
+    // Open External DSH config editor & save
+    const editDshBtn = findBtn(settingsHost, '配置 外部 DSH');
+    assert.ok(editDshBtn);
+    editDshBtn.click();
+    await flush();
+    assert.ok(settingsHost.querySelector('[data-harness-editor]'));
+    assert.match(settingsHost.textContent, /外部 DSH 端点 URL/);
+    const saveDshBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
+    assert.ok(saveDshBtn);
+    saveDshBtn.click();
+    await flush();
+    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT'), true);
+
+    // Delete custom CLI
+    const delBtn = findBtn(settingsHost, '删除 My Custom CLI');
+    assert.ok(delBtn);
+    delBtn.click();
+    await flush();
+    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/custom-my-cli') && r.method === 'DELETE'), true);
+    assert.equal(settingsHost.querySelector('[data-harness-row="custom-my-cli"]'), null);
+    shell.dispose();
+
+    // Non-primary tenant (HTTP 403 external_harness_forbidden) hides section cleanly
+    const hiddenHost = env.doc.createElement('div');
+    env.doc.body.appendChild(hiddenHost);
+    const forbiddenShell = mountResearchShell(hiddenHost, {
+      children: el(ExternalHarnessesSettings, {
+        api: '/api/research',
+        fetcher: async () => ({
+          ok: false,
+          status: 403,
+          json: async () => ({ error: { code: 'external_harness_forbidden', message: 'forbidden' } }),
+        }),
+      }),
+    });
+    await flush();
+    assert.equal(hiddenHost.querySelector('[data-external-harnesses-settings]'), null);
+    forbiddenShell.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+async function flush() {
+  await new Promise((r) => setTimeout(r, 80));
+}
+
+function installMinimalDom() {
+  const listenersSymbol = Symbol('listeners');
+
+  function matchSimpleSelector(el, selector) {
+    if (!el || el.nodeType !== 1) return false;
+    const sel = selector.trim();
+    if (!sel || sel === '*') return true;
+    const parts = sel.match(/(\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|:[a-zA-Z0-9_-]+(?:\([^)]*\))?|[a-zA-Z0-9_-]+)/g);
+    if (!parts) return false;
+    for (const part of parts) {
+      if (part.startsWith('#')) {
+        if (el.getAttribute('id') !== part.slice(1)) return false;
+      } else if (part.startsWith('.')) {
+        if (!(el.getAttribute('class') || '').split(/\s+/).includes(part.slice(1))) return false;
+      } else if (part.startsWith('[')) {
+        const inner = part.slice(1, -1);
+        const eq = inner.indexOf('=');
+        if (eq === -1) {
+          if (!el.hasAttribute(inner)) return false;
+        } else {
+          const attrName = inner.slice(0, eq).trim();
+          const expected = inner.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+          if (el.getAttribute(attrName) !== expected) return false;
+        }
+      } else if (el.tagName.toLowerCase() !== part.toLowerCase()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function matchSelector(el, selectorGroup) {
+    return selectorGroup.split(',').map((s) => s.trim()).some((sel) => {
+      const tokens = sel.split(/\s+/).filter(Boolean);
+      if (tokens.length === 1) return matchSimpleSelector(el, tokens[0]);
+      if (!matchSimpleSelector(el, tokens.at(-1))) return false;
+      let cur = el;
+      for (let i = tokens.length - 2; i >= 0; i -= 1) {
+        let p = cur.parentNode;
+        while (p && !matchSimpleSelector(p, tokens[i])) p = p.parentNode;
+        if (!p) return false;
+        cur = p;
+      }
+      return true;
+    });
+  }
+
+  class DomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+    }
+    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this._stopped = true; }
+  }
+
+  class Node {
+    constructor(nodeType, doc) {
+      this.nodeType = nodeType;
+      this.ownerDocument = doc;
+      this.parentNode = null;
+      this.childNodes = [];
+      this[listenersSymbol] = new Map();
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    get lastChild() { return this.childNodes.at(-1) || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const i = this.parentNode.childNodes.indexOf(this);
+      return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(ref);
+      child.parentNode = this;
+      this.childNodes.splice(idx < 0 ? this.childNodes.length : idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+      return false;
+    }
+    addEventListener(type, fn) {
+      if (!this[listenersSymbol].has(type)) this[listenersSymbol].set(type, new Set());
+      this[listenersSymbol].get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this[listenersSymbol].get(type)?.delete(fn); }
+    dispatchEvent(event) {
+      event.target = event.target || this;
+      let cur = this;
+      while (cur) {
+        event.currentTarget = cur;
+        for (const fn of [...(cur[listenersSymbol].get(event.type) || [])]) fn.call(cur, event);
+        if (!event.bubbles || event._stopped) break;
+        cur = cur.parentNode;
+      }
+      return !event.defaultPrevented;
+    }
+  }
+
+  class TextNode extends Node {
+    constructor(text, doc) { super(3, doc); this.nodeValue = String(text); }
+    get textContent() { return this.nodeValue; }
+    set textContent(v) { this.nodeValue = String(v); }
+  }
+
+  class CommentNode extends Node {
+    constructor(text, doc) { super(8, doc); this.nodeValue = String(text); }
+  }
+
+  class Element extends Node {
+    constructor(tagName, doc, ns = 'http://www.w3.org/1999/xhtml') {
+      super(1, doc);
+      this.tagName = ns === 'http://www.w3.org/1999/xhtml' ? tagName.toUpperCase() : tagName;
+      this.nodeName = this.tagName;
+      this.namespaceURI = ns;
+      this._attrs = new Map();
+      this.style = {
+        setProperty: (k, v) => { this.style[k] = v; },
+        removeProperty: (k) => { delete this.style[k]; },
+      };
+      this.dataset = {};
+      this._value = '';
+      this.checked = false;
+      this.disabled = false;
+    }
+    get id() { return this.getAttribute('id') || ''; }
+    set id(v) { this.setAttribute('id', v); }
+    get className() { return this.getAttribute('class') || ''; }
+    set className(v) { this.setAttribute('class', v); }
+    get value() { return this._value; }
+    set value(v) { this._value = v == null ? '' : String(v); }
+    get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+    get options() { return this.querySelectorAll('option'); }
+    setAttribute(name, val) {
+      const k = String(name);
+      const s = String(val);
+      this._attrs.set(k, s);
+      if (k === 'disabled') this.disabled = true;
+      if (k === 'value') this._value = s;
+      if (k.startsWith('data-')) {
+        const prop = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[prop] = s;
+      }
+    }
+    getAttribute(name) { return this._attrs.has(name) ? this._attrs.get(name) : null; }
+    hasAttribute(name) { return this._attrs.has(name); }
+    removeAttribute(name) {
+      this._attrs.delete(name);
+      if (name === 'disabled') this.disabled = false;
+    }
+    get textContent() {
+      return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.nodeType === 1 ? c.textContent : '')).join('');
+    }
+    set textContent(v) {
+      this.childNodes = [];
+      if (v !== '' && v != null) this.appendChild(new TextNode(v, this.ownerDocument));
+    }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = v; }
+    getBoundingClientRect() { return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; }
+    focus() { this.ownerDocument.activeElement = this; }
+    blur() {}
+    scrollIntoView() {}
+    click() { this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true })); }
+    closest(sel) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) { if (matchSelector(cur, sel)) return cur; cur = cur.parentNode; }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1) { if (matchSelector(c, sel)) out.push(c); walk(c); }
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+
+  class Document extends Node {
+    constructor() {
+      super(9, null);
+      this.ownerDocument = this;
+      this.documentElement = new Element('html', this);
+      this.head = new Element('head', this);
+      this.body = new Element('body', this);
+      this.documentElement.appendChild(this.head);
+      this.documentElement.appendChild(this.body);
+      this.activeElement = this.body;
+      this.defaultView = null;
+    }
+    createElement(tag) { return new Element(tag, this); }
+    createElementNS(ns, tag) { return new Element(tag, this, ns); }
+    createTextNode(t) { return new TextNode(t, this); }
+    createComment(t) { return new CommentNode(t, this); }
+    getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+    querySelector(sel) { return this.documentElement.querySelector(sel); }
+    querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
+  }
+
+  const doc = new Document();
+  class HTMLIFrameElement extends Element {}
+  class HTMLInputElement extends Element {}
+  class HTMLTextAreaElement extends Element {}
+  class HTMLSelectElement extends Element {}
+  class HTMLDialogElement extends Element {}
+  class SVGElement extends Element {}
+  const win = {
+    document: doc,
+    location: { hash: '#/fingpt?view=ask', search: '', origin: 'http://127.0.0.1:18088' },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+    setTimeout,
+    clearTimeout,
+    HTMLElement: Element,
+    Element,
+    Node,
+    HTMLIFrameElement,
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLDialogElement,
+    SVGElement,
+    Event: DomEvent,
+    CustomEvent: DomEvent,
+    navigator: { clipboard: { writeText: async () => {} } },
+  };
+  doc.defaultView = win;
+
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+    HTMLIFrameElement: globalThis.HTMLIFrameElement,
+    HTMLInputElement: globalThis.HTMLInputElement,
+    HTMLTextAreaElement: globalThis.HTMLTextAreaElement,
+    HTMLSelectElement: globalThis.HTMLSelectElement,
+    HTMLDialogElement: globalThis.HTMLDialogElement,
+    SVGElement: globalThis.SVGElement,
+    matchMedia: globalThis.matchMedia,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    CustomEvent: globalThis.CustomEvent,
+  };
+  Object.assign(globalThis, {
+    window: win,
+    document: doc,
+    HTMLElement: Element,
+    Element,
+    Node,
+    HTMLIFrameElement,
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLDialogElement,
+    SVGElement,
+    matchMedia: win.matchMedia,
+    requestAnimationFrame: win.requestAnimationFrame,
+    cancelAnimationFrame: win.cancelAnimationFrame,
+    CustomEvent: DomEvent,
+  });
+
+  return {
+    doc,
+    win,
+    Event: DomEvent,
+    cleanup() {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete globalThis[k];
+        else globalThis[k] = v;
+      }
+    },
+  };
+}

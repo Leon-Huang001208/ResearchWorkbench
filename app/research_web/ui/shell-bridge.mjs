@@ -6,6 +6,7 @@ import {
   recentNavigationSessions,
 } from './conversation-navigation.mjs';
 import { isRunning, sessionHash } from './core.mjs';
+import { buildGroupedComposerModelOptions } from './fingpt-harness-client.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { moduleKey, moduleTitle, secondaryEntries } from './module-navigation.mjs';
 import { researchSessionPage } from './qa-navigation.mjs';
@@ -622,55 +623,10 @@ export function fingptWorkspaceModel({
     };
   });
 
-  const rawModelInput = asArray(catalog?.models).length ? asArray(catalog.models) : asArray(state.models);
-  const modelOptions = [];
   const activeRuntimeModel = safeText(catalog?.runtime?.model || state.model || '');
-  const provider = catalog?.runtime?.provider;
-  const profiles = asArray(page === 'claw' ? [] : catalog.modelProfiles).filter(item => item?.id && item.model && !item.archived);
-  let matchedModelOption;
-  for (const item of profiles) {
-    const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
-    const reason = item.uncertain ? '提交结果未知'
-      : !needsKey || item.credential_configured === true ? ''
-      : item.credential_configured === false ? '未配置凭据' : '凭据状态未知';
-    const group = asArray(catalog.models).find(entry => entry?.provider === item.provider);
-    const display = asArray(group?.models).find(model => model?.id === item.model)?.name || item.model;
-    const duplicate = profiles.some(other => other.id !== item.id && other.model === item.model);
-    const name = duplicate ? `${display} · ${item.name || item.provider}` : display;
-    const option = {
-      value: JSON.stringify({ profileId: item.id }),
-      group: item.name || item.provider,
-      label: reason ? `${name}（${reason}）` : name,
-      disabled: Boolean(reason),
-    };
-    modelOptions.push(option);
-    if (item.active && (!provider || provider === item.provider) &&
-        (!activeRuntimeModel || item.model === activeRuntimeModel)) matchedModelOption = option;
-  }
-  const awaitingProfiles = page !== 'claw' && (catalog.pending?.has?.('modelProfiles') || catalog.errors?.modelProfiles);
-  for (const entry of profiles.length || awaitingProfiles ? [] : rawModelInput) {
-    const grouped = Array.isArray(entry?.models);
-    for (const m of grouped ? entry.models : [entry]) {
-      const modelId = safeText(typeof m === 'string' ? m : m?.id || m?.value || m?.name);
-      if (!modelId) continue;
-      const option = {
-        value: grouped ? JSON.stringify({ provider: entry.provider || 'default', model: modelId }) : modelId,
-        label: safeText(typeof m === 'string' ? m : m?.name || m?.label || modelId),
-        disabled: Boolean(m?.disabled),
-      };
-      modelOptions.push(option);
-      if (!matchedModelOption && modelId === activeRuntimeModel && (!provider || !grouped || provider === entry.provider)) {
-        matchedModelOption = option;
-      }
-    }
-  }
-  if (!matchedModelOption && (profiles.length || activeRuntimeModel || !modelOptions.length)) {
-    const runtime = catalog?.runtime;
-    const canRestore = page === 'fingpt' && catalog.errors?.modelProfiles && runtime?.connected === true &&
-      runtime.model && provider && runtime.credential_configured === true;
-    matchedModelOption = { value: 'runtime-current', label: activeRuntimeModel || '默认模型', disabled: !canRestore };
-    modelOptions.unshift(matchedModelOption);
-  }
+  const groupedModels = buildGroupedComposerModelOptions({ catalog, state, detail, page });
+  const modelOptions = groupedModels.modelOptions;
+  const resolvedModelValue = groupedModels.model;
 
   const resolvedQuickSkills = asArray(quickSkills).length
     ? asArray(quickSkills)
@@ -835,8 +791,10 @@ export function fingptWorkspaceModel({
         : null,
     draft: safeText(state.draft || ''),
     composerKey: safeText(accountNamespace || 'single-user'),
-    model: safeText(matchedModelOption?.value || modelOptions[0]?.value || 'default'),
+    model: safeText(resolvedModelValue || modelOptions[0]?.value || 'default'),
     modelOptions,
+    sessionFamily: groupedModels.sessionFamily,
+    harnessesAllowed: groupedModels.harnessesAllowed,
     researchDepth: resolvedResearchMode,
     researchDepthOptions,
     researchAsOf: safeText(state.researchAsOf || ''),

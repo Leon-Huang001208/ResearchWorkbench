@@ -28,6 +28,7 @@ import { UsersManagementTab } from './UsersManagementTab';
 import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
+import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -9439,8 +9440,14 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'agents' ? (
-                <div className="rwb-sp-group" data-settings-agents-group="">
-                  <ExternalAgentsManager api="/api/research" />
+                <div className="rwb-settings-stack" data-settings-agents-group="">
+                  <ExternalHarnessesSettings api="/api/research" />
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">报告工作流外部 Agent</h2>
+                    </div>
+                    <ExternalAgentsManager api="/api/research" />
+                  </div>
                 </div>
               ) : null}
 
