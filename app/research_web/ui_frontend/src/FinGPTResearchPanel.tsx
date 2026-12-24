@@ -437,29 +437,118 @@ function PanelSourceItem({
   );
 }
 
+export function classifyStepVisual(
+  step: Pick<ResearchStep, 'kind' | 'name' | 'title' | 'status' | 'reason'>,
+  { legacyAlphaDesk = false }: { legacyAlphaDesk?: boolean } = {},
+): { icon: string; verb: string; cleanTitle: string } {
+  const kind = (step.kind || '').toLowerCase();
+  const name = (step.name || '').trim();
+  const title = (step.title || '').trim();
+  const combined = `${name} ${title}`.toLowerCase();
+  const isRunning = step.status === 'running' || step.status === 'in_progress';
+  const isFailed = step.status === 'failed';
+
+  if (kind === 'thinking') {
+    return { icon: 'brain', verb: '', cleanTitle: title || '思考过程' };
+  }
+  if (kind === 'review') {
+    return { icon: 'shield', verb: '', cleanTitle: title || '证据核验' };
+  }
+  if (/steered|纠偏/.test(combined)) {
+    return { icon: 'refresh', verb: '', cleanTitle: title || '研究方向已纠偏' };
+  }
+  if (/^(exec|bash|shell|run_command|execute_command)$/i.test(name) || /执行命令|\bbash\b|\bexec\b/.test(combined)) {
+    const stripped = title.replace(/^执行命令\s*[·:：-]?\s*/, '').trim();
+    return {
+      icon: 'terminal',
+      verb: isRunning ? '正在执行' : '执行命令',
+      cleanTitle: stripped && !/^exec$/i.test(stripped) ? stripped : name || 'exec',
+    };
+  }
+  if (/^(read|read_file|view_file|cat|head|grep|glob|ls|list_dir)$/i.test(name) || /\bread\b|读取文件/.test(combined)) {
+    const stripped = title.replace(/^(?:已读取|正在读取|读取)\s*[·:：-]?\s*/, '').trim();
+    return {
+      icon: 'eye',
+      verb: isRunning ? '正在读取' : '已读取',
+      cleanTitle: stripped || name,
+    };
+  }
+  if (
+    kind === 'file' ||
+    /^(write|edit|multiedit|write_file|edit_file|create_file|update_file|apply_patch)$/i.test(name) ||
+    /写入文件|编辑文件|创建文件|修改文件/.test(combined)
+  ) {
+    const isEdit = /edit|update|patch|修改|编辑/i.test(combined);
+    const stripped = title.replace(/^(?:新建|更新|写入文件|编辑文件|创建文件|修改文件)\s*[·:：-]?\s*/, '').trim();
+    return {
+      icon: 'fileEdit',
+      verb: isEdit ? '编辑文件' : '写入文件',
+      cleanTitle: stripped || title || name,
+    };
+  }
+  if (/web_?search|web_?fetch|联网搜索|tavily|perplexity|search_web/i.test(combined)) {
+    const stripped = title.replace(/^联网搜索\s*[·:：-]?\s*/, '').trim();
+    return {
+      icon: 'globe',
+      verb: isRunning ? '正在搜索' : '联网搜索',
+      cleanTitle: stripped || name,
+    };
+  }
+  if (
+    /mcp__rwb-datahub__|rwb_|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|query_external_dataset|datahub|pit_/i.test(
+      combined,
+    )
+  ) {
+    const verb = legacyAlphaDesk
+      ? step.reason === '未确认完成'
+        ? '结果未确认'
+        : isFailed
+          ? '检索失败'
+          : isRunning
+            ? '正在检索'
+            : '完成检索'
+      : isRunning
+        ? '正在查询'
+        : isFailed
+          ? '查询失败'
+          : '查询数据';
+    return { icon: 'database', verb, cleanTitle: title || name };
+  }
+  if (kind === 'step') {
+    return { icon: 'terminal', verb: '', cleanTitle: title || name || '执行步骤' };
+  }
+  const fallbackVerb = legacyAlphaDesk
+    ? step.reason === '未确认完成'
+      ? '结果未确认'
+      : isFailed
+        ? '检索失败'
+        : isRunning
+          ? '正在检索'
+          : '完成检索'
+    : isRunning
+      ? '正在执行'
+      : isFailed
+        ? '执行失败'
+        : '调用工具';
+  return { icon: 'hammer', verb: fallbackVerb, cleanTitle: title || name || '执行步骤' };
+}
+
 function PanelStepRow({ step }: { step: ResearchStep }) {
   const [expanded, setExpanded] = useState(false);
-  const icon =
-    step.kind === 'thinking'
-      ? 'spark'
-      : step.kind === 'step'
-        ? 'terminal'
-        : step.kind === 'file'
-          ? 'document'
-          : step.kind === 'review'
-            ? 'shield'
-            : 'search';
+  const visual = classifyStepVisual(step);
+  const isRunning = step.status === 'running' || step.status === 'in_progress';
 
   return (
-    <div className="fg-panel-step" data-status={step.status} data-kind={step.kind || 'tool'}>
+    <div className="fg-panel-step" data-status={step.status} data-kind={step.kind || 'tool'} data-step-icon={isRunning ? 'loaderDashed' : visual.icon}>
       <button
         type="button"
         className="fg-panel-step-trigger"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
       >
-        <ShellIcon name={icon} />
-        <span className="fg-panel-step-title">{step.title || step.name || '执行步骤'}</span>
+        <ShellIcon name={isRunning ? 'loaderDashed' : visual.icon} />
+        {visual.verb && <span className="fg-panel-step-verb">{visual.verb}</span>}
+        <span className="fg-panel-step-title">{visual.cleanTitle}</span>
         {step.ms !== undefined && <span className="fg-panel-step-ms is-num">{formatDuration(step.ms)}</span>}
         <ShellIcon name={expanded ? 'chevronUp' : 'chevronDown'} />
       </button>

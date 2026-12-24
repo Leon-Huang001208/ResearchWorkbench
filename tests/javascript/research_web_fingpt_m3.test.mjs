@@ -617,6 +617,10 @@ test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ti
       model: 'gpt-5.4',
       mode: 'deep',
       status: 'completed',
+      steps: [
+        { id: 'th-1', kind: 'thinking', title: '梳理茅台现金流逻辑', status: 'completed', turn_id: 't1' },
+        { id: 'db-1', kind: 'tool_call', tool_name: 'mcp__rwb-datahub__get_stock_quote', title: '查询茅台实时行情', status: 'completed', turn_id: 't1' },
+      ],
       sources: [{ id: 'S1', title: '茅台年报', source_kind: 'datahub', provider: 'wind', turn_id: 't1' }],
       user_notes: { content: '重点追踪茅台批价与 ROE', inject_to_context: true, updated_at: 1700000000 },
       ai_notes: [],
@@ -940,6 +944,10 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
       status: 'running',
       active_turn_id: 't1',
       can_cancel: true,
+      steps: [
+        { id: 'th-1', kind: 'thinking', title: '梳理茅台现金流逻辑', status: 'completed', turn_id: 't1' },
+        { id: 'db-1', kind: 'tool_call', tool_name: 'mcp__rwb-datahub__get_stock_quote', title: '查询茅台实时行情', status: 'completed', turn_id: 't1' },
+      ],
       sources: [
         { id: 'S1', title: '茅台估值数据', source_kind: 'datahub', provider: 'wind', dataset_id: 'ds-1', turn_id: 't1' },
       ],
@@ -1034,8 +1042,13 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
     });
     await flush(100);
 
-    // 5a. Auto-resume SSE triggered for running external-harness session
+    // 5a. Auto-resume SSE triggered for running external-harness session & running Agent trail starts expanded with brain/database Lucide icons
     assert.equal(resumeCalled, true, 'Opening a running external-harness session must trigger SSE auto-resume');
+    const runningTrailBtn = container.querySelector('.fg-trail .fg-think');
+    assert.ok(runningTrailBtn);
+    assert.equal(runningTrailBtn.getAttribute('aria-expanded'), 'true', 'Running Agent-mode ResearchTrail must start expanded');
+    assert.ok(container.querySelector('.fg-think-body [data-step-icon="brain"]'), 'Thinking step must use Lucide brain icon');
+    assert.ok(container.querySelector('.fg-think-body [data-step-icon="database"]'), 'DataHub MCP step must use Lucide database icon');
 
     // 5b. Composer stays editable with steer placeholder & compact 纠偏 button beside Stop button
     const textarea = container.querySelector('#fingpt-question');

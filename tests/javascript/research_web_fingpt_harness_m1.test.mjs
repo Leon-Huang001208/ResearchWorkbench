@@ -821,7 +821,12 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.deepEqual(modelSelections, [{ kind: 'external_harness', harnessId: 'builtin-codex', model: 'gpt-5.4', reasoningEffort: 'xhigh' }]);
     assert.equal(container.querySelector('.fg-picker-popover'), null, 'Popover closes after selecting level');
 
-    // 2. Plan / Todo with status icons, collapsible thinking & tool steps
+    // 2. Plan / Todo with status icons, collapsible Agent-mode execution trail, thinking & tool steps
+    const trailToggle = container.querySelector('.fg-trail .fg-think');
+    assert.ok(trailToggle, 'Completed Agent-mode ResearchTrail must expose collapsible toggle');
+    assert.equal(trailToggle.getAttribute('aria-expanded'), 'false', 'Completed Agent-mode trail auto-collapses by default');
+    trailToggle.click();
+    await flush();
     const taskRows = container.querySelectorAll('.fg-task-q');
     assert.equal(taskRows.length, 3);
     assert.match(taskRows[0].textContent, /拉取 600519\.SH/);

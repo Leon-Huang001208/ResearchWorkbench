@@ -547,7 +547,7 @@ export function fingptWorkspaceModel({
   onRemoveAttachment = undefined,
   onConfirmSpecialist = undefined,
 } = {}) {
-  const sessionId = safeText(detail?.id || state.activeSessionId || '');
+  const sessionId = safeText(detail?.id || route?.sessionId || state.route?.sessionId || state.activeSessionId || '');
   const sessionTitle = safeText(detail?.title || state.activeSessionTitle || '');
   const rawSessions = asArray(catalog?.sessions).length ? asArray(catalog.sessions) : asArray(state.sessions);
   const sessions = rawSessions.map((s) => ({
@@ -784,7 +784,7 @@ export function fingptWorkspaceModel({
     messages,
     streaming,
     busy: Boolean(state.busy || state.stopping),
-    loading: Boolean(state.loading || state.loadingSession),
+    loading: Boolean(state.loading || state.loadingSession || (sessionId && detail?.id !== sessionId && !state.sessionError)),
     error: state.sessionError
       ? safeText(state.sessionError)
       : route?.sessionId && !detail && !state.loading

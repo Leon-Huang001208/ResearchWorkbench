@@ -3,7 +3,7 @@ import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
-import { FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
+import { classifyStepVisual, FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
@@ -77,7 +77,7 @@ export interface TerminalModel {
   options:(engine:string,skill?:SkillChoice)=>void;
   skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
   methods:(signal:AbortSignal)=>Promise<DeskSkill[]>;
-  ready:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
+  ready:boolean; loading?:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
   messages:Turn[]; runError:string; errorReading:boolean; reopen:()=>Promise<void>;
   queryRows:(id:string,historyId?:string,offset?:number)=>Promise<Record<string,unknown>[]>;
   refreshHistory:()=>Promise<void>;
@@ -319,22 +319,27 @@ function durationLabel(ms?:number) {
   if(ms===undefined || !Number.isFinite(ms) || ms<0)return '';
   return ms<1000?`${ms} 毫秒`:`${(ms/1000).toFixed(1)} 秒`;
 }
-function StepLine({step:s}:{step:Step}) {
+function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
   const [expanded,setExpanded]=useState(false);
-  const failed=s.status==='failed';
   const query=toolQuery(s);
-  const icon=s.kind==='thinking'?'spark':s.kind==='step'?'terminal':s.kind==='file'?'document':s.kind==='review'?'shield':'search';
-  const verb=s.reason==='未确认完成'?'结果未确认':failed?'检索失败':s.status==='running'?'正在检索':'完成检索';
+  const visual=classifyStepVisual(s,{legacyAlphaDesk:!m2Mode});
+  const isRunning=s.status==='running' || s.status==='in_progress';
+  const iconName=isRunning?'loaderDashed':visual.icon;
   if(s.kind==='summary'||s.kind==='note')return <div className="fg-intro">{s.detail || s.title}</div>;
   const special=s.name && /^(research_|skill|subagent|ask_user|rwb_record)/.test(s.name);
-  return <div className="fg-step" data-status={s.status} data-kind={s.kind || 'tool'}>
+  const displayQuery=s.kind==='file' && !m2Mode
+    ? '完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 ')
+    : (visual.cleanTitle && visual.cleanTitle !== s.title ? visual.cleanTitle : query);
+  return <div className="fg-step" data-status={s.status} data-kind={s.kind || 'tool'} data-step-icon={iconName}>
     <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
-      data-tooltip={[s.kind==='thinking'?'思考摘要':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
-      <ShellIcon name={icon}/>
-      {s.kind==='thinking' ? <span className="fg-step-query">{s.title || '思考摘要'}</span>
+      data-tooltip={[s.kind==='thinking'?'思考过程':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
+      <ShellIcon name={iconName}/>
+      {s.kind==='thinking' ? <span className="fg-step-query">{s.title || '思考过程'}</span>
         : s.kind==='tool' && !special ? <>
-        <span>{verb}</span><span className="fg-step-query">{query}</span>
-      </> : <span className="fg-step-query">{s.kind==='file'?'完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 '):s.title}</span>}
+        {visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
+      </> : <>
+        {m2Mode && visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
+      </>}
       {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
       {(s.kind==='tool' || s.kind==='step') && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
     </Button>
@@ -345,14 +350,14 @@ function StepLine({step:s}:{step:Step}) {
     </div>}
   </div>;
 }
-function Activity({steps}:{steps:Step[]}) {
-  return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s}/>)}</div>;
+function Activity({steps,m2Mode=false}:{steps:Step[];m2Mode?:boolean}) {
+  return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s} m2Mode={m2Mode}/>)}</div>;
 }
-function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTask=false}:{
-  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void;backgroundTask?:boolean
+function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTask=false,m2Mode=false,durationMs}:{
+  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void;backgroundTask?:boolean;m2Mode?:boolean;durationMs?:number
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
-  const expanded=expand??(agent||running);
+  const expanded=expand??(m2Mode?running:(agent||running));
   const completed=plan.filter(p=>p.status==='completed').length;
   const progress=percent ?? (plan.length?Math.floor(100*completed/plan.length):undefined);
   const body=useRef<HTMLDivElement>(null);
@@ -369,33 +374,44 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
   const loose=items.filter(s=>!s.subId||!grouped.has(s.subId));
   const intro=loose.filter(s=>s.kind==='summary' && s.title!=='研究小结');
   const other=loose.filter(s=>!intro.includes(s));
+  const opCount=items.length || plan.length;
+  const durText=typeof durationMs==='number' && Number.isFinite(durationMs) && durationMs>0 ? formatMetaDuration(durationMs) : '';
   return <section className="fg-trail" aria-label="研究过程" data-agent={agent} data-active={running}>
-    {!agent && <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-      <ShellIcon name={running?'spinner':hasIssue?'search':'checkCircle'}/>
-      {running?'分析中':tools.length?'检索记录':'分析过程'}
-      {succeeded>0 && <span>{succeeded} 次成功</span>}
-      {failed>0 && <span className={failed===tools.length?'fg-reason':'fg-partial'}>{failed} 次失败</span>}
-      {unresolved>0 && <span>{unresolved} 次{running?'进行中':'未确认'}</span>}
+    <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
+      <ShellIcon name={running?'loaderDashed':(m2Mode||agent)?'hammer':hasIssue?'search':'checkCircle'}/>
+      {(m2Mode || agent) ? (
+        <>
+          {running?'正在执行研究':opCount>0?`已执行 ${opCount} 项操作`:'执行过程'}
+          {durText && <span className="is-num">· {durText}</span>}
+        </>
+      ) : (
+        <>
+          {running?'分析中':tools.length?'检索记录':'分析过程'}
+          {succeeded>0 && <span>{succeeded} 次成功</span>}
+          {failed>0 && <span className={failed===tools.length?'fg-reason':'fg-partial'}>{failed} 次失败</span>}
+          {unresolved>0 && <span>{unresolved} 次{running?'进行中':'未确认'}</span>}
+        </>
+      )}
       <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
-    </Button>}
+    </Button>
     {expanded && <div className="fg-think-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
       {agent && !steps.length && !plan.length && running && <div className="fg-intro">正在理解您的需求并规划任务…</div>}
       {!agent && !steps.length && running && <div className="fg-intro">{stage || '资料搜集中…'}</div>}
-      {agent && <Activity steps={intro}/>}
+      {agent && <Activity steps={intro} m2Mode={m2Mode}/>}
       {plan.map((p,i)=>{
         const matched=items.filter(s=>s.subId===(p.subId||String(i+1)));
         const note=matched.find(s=>s.kind==='note');
         return <section className="fg-task" key={i}>
           <div className="fg-task-q" data-status={p.status}>
-            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="spinner"/>:<ShellIcon name="clock"/>}</span>
+            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
             <strong>{!agent && (i+1)+'. '}{p.title}</strong>
           </div>
-          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')}/>
+          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')} m2Mode={m2Mode}/>
             {note?.detail && <p>{note.detail.replace(/\[S\d+\]|[*#|>]/g,'').replace(/\s+/g,' ').slice(0,90)}…</p>}
           </div>
         </section>;
       })}
-      <Activity steps={agent?other:loose}/>
+      <Activity steps={agent?other:loose} m2Mode={m2Mode}/>
     </div>}
     {agent && running && <div className="fg-runbar" role="status">
       <ShellIcon name="spinner"/><div><strong>任务运行中 {progress===undefined?'':progress+'%'}</strong>
@@ -726,8 +742,9 @@ export function FinGPTTerminal(p:FormProps) {
   const feed=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   const mode=researchModes.find(x=>x.value===p.researchDepth) || researchModes[0];
+  const sessionLoading = Boolean((p.sessionId || t.loading) && (p.loading || t.loading));
   const home=!record && !pending && !t.messages.length && !t.running && !t.steps.length
-    && !t.runError && !t.errorReading && t.status!=='cancelled' && !(p.sessionId && p.loading);
+    && !t.runError && !t.errorReading && t.status!=='cancelled' && !sessionLoading;
   const currentRound=t.messages.find(m=>m.turn && m.turn.id===pinned)?.turn || t.desk;
   const refs=record?.sources || (pinned ? currentRound?.sources : (m2Enabled && t.sources.length ? t.sources : (currentRound?.sources?.length ? currentRound.sources : t.sources))) || t.sources;
   const agent=(record?.mode || currentRound?.mode || t.lastMode || mode.value)==='agent';
@@ -1562,6 +1579,12 @@ export function FinGPTTerminal(p:FormProps) {
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
   const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
   const realFeed=<>
+    {sessionLoading && !t.messages.length && !t.errorReading && !t.runError && (
+      <div className="fg-session-loading" role="status" data-session-loading="true">
+        <ShellIcon name="loaderDashed" />
+        <span>正在读取研究会话…</span>
+      </div>
+    )}
     {t.messages.map((m,i)=>{
       if(m.intermediate || !m.text)return null;
       if(m.role==='user'){
@@ -1569,7 +1592,7 @@ export function FinGPTTerminal(p:FormProps) {
         const thisTurn=latest===m && (!pending || pending===m.text);
         const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
         return <React.Fragment key={m.id}><article className="fg-msg fg-user">{m.text}</article>
-          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} stage={m.turn?.stage} percent={m.turn?.pct} backgroundTask={t.running && t.engine==='alphadesk'} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
+          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} m2Mode={m2Enabled} durationMs={m.turn?.turnMeta?.durationMs ?? m.turn?.duration} stage={m.turn?.stage} percent={m.turn?.pct} backgroundTask={t.running && t.engine==='alphadesk'} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
         </React.Fragment>;
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
@@ -1593,9 +1616,9 @@ export function FinGPTTerminal(p:FormProps) {
     })}
     {pendingQuestion && <>
       <article className="fg-msg fg-user">{currentQuestion}</article>
-      <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} running stage={pending?'正在提交研究':'正在收集资料'}/>
+      <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} m2Mode={m2Enabled} running stage={pending?'正在提交研究':'正在收集资料'}/>
     </>}
-    {!latest && !running && !!t.steps.length && <Activity steps={t.steps}/>}
+    {!latest && !running && !!t.steps.length && <Activity steps={t.steps} m2Mode={m2Enabled}/>}
     {t.runError && <div role="alert" className="fg-error fg-run-error">
       {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
         <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></> : t.runError}

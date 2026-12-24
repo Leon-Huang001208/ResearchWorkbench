@@ -528,6 +528,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status) || (isExternalSession && d.active_turn_id)),
     history: mergedHistory,
     refreshHistory:()=>loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']),
+    loading: Boolean(s.loading || (s.route.sessionId && s.detail?.id !== s.route.sessionId && !s.error)),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),
     messages: harnessProj?.messages || desk?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
       id:m.id,seq:m.seq,role:m.role,text:m.text,streaming:m.streaming,

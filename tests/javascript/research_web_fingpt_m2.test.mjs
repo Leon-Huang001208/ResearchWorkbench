@@ -837,28 +837,44 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
 
-    // 7. Enhanced Left History Sidebar: Minimalist header (0 status pills, 0 mode select, compact archive icon toggle), Folders (including pinned count), Backend Search
+    // 7. Slim T3-Style Left History Sidebar: 2-icon top bar (filter popover + new study), floating folder/archive popover, zero permanent folder bloat, zero bold 外置 tag
     const historyAside = container.querySelector('.fg-m2-history');
     assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
     assert.equal(historyAside.querySelector('.fg-status-pills'), null, 'Sidebar must have 0 status segmented filter buttons');
     assert.equal(historyAside.querySelector('.fg-mode-filter'), null, 'Sidebar must have 0 mode dropdown select');
-    const archiveToggle = historyAside.querySelector('[data-archive-toggle="true"]');
-    assert.ok(archiveToggle, 'Compact archive icon toggle must exist');
-    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
-    archiveToggle.click();
-    await flush(240);
-    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'true');
-    assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.status === 'archived'));
-    archiveToggle.click();
-    await flush(100);
-    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
-    const folderRow = historyAside.querySelector('[data-folder-id="fld-1"]');
-    assert.ok(folderRow, 'Topic folder row renders');
+    const topBarBtns = historyAside.querySelectorAll('.fg-create > button');
+    assert.equal(topBarBtns.length, 2, 'T3-style sidebar top bar must have ONLY 2 icon buttons (filter popover + new study)');
+    assert.equal(historyAside.querySelector('[data-group="folders"]'), null, 'Main list must NOT show permanent empty folder bloat');
+    assert.equal(historyAside.querySelector('.fg-family-tag[data-family="external"]'), null, 'External session rows must NOT show redundant bold 外置 tag');
+    assert.ok(historyAside.querySelector('.fg-history-provider-icon'), 'External session rows must render ProviderIcon');
+
+    // Open T3-style floating filter & folder popover
+    const filterTrigger = historyAside.querySelector('[data-folder-filter-trigger="true"]');
+    assert.ok(filterTrigger, 'Filter & topic folder popover trigger must exist');
+    filterTrigger.click();
+    await flush(60);
+    const folderPopover = historyAside.querySelector('[data-folder-popover="true"]');
+    assert.ok(folderPopover, 'Floating filter & folder popover must open');
+    const folderRow = folderPopover.querySelector('[data-folder-id="fld-1"]');
+    assert.ok(folderRow, 'Topic folder row renders inside popover');
     assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
     assert.ok(folderRow.querySelector('button[aria-label="重命名文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed rename icon button');
     assert.ok(folderRow.querySelector('button[aria-label="删除文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed delete icon button');
-    assert.match(historyAside.textContent, /外置/);
+
+    // Toggle Archived inside popover -> closes popover, triggers backend searchSessions(status='archived'), shows compact removable active filter bar
+    const archiveToggle = folderPopover.querySelector('[data-archive-toggle="true"]');
+    assert.ok(archiveToggle, 'Archive toggle must live inside filter popover');
+    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
+    archiveToggle.click();
+    await flush(240);
+    assert.ok(historyAside.querySelector('[data-active-filter-bar="true"]'), 'Compact removable filter bar renders when archive filter is active');
+    assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.status === 'archived'));
+    historyAside.querySelector('[data-active-filter-bar="true"] button[aria-label="清除筛选"]').click();
+    await flush(100);
+    assert.equal(historyAside.querySelector('[data-active-filter-bar="true"]'), null, 'Clicking clear button removes archive filter bar');
+
     const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
+    assert.equal(searchInput.getAttribute('placeholder'), '搜索');
     searchInput._value = '600519';
     searchInput.dispatchEvent(new env.Event('input', { bubbles: true }));
     searchInput.dispatchEvent(new env.Event('change', { bubbles: true }));
@@ -1153,9 +1169,55 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     assert.match(visitBadge.textContent, /引用 11 次/);
 
     // C. Activity tab badge shows TOTAL session activity (1 plan + 4 steps = 5), not just Turn 2 (1)
+    // Also verify #196 Fix 3 (Lucide semantic icons) and Fix 4 (Agent-mode ResearchTrail auto-collapsed when completed, expands on click)
+    const agentTrailBtn = container.querySelector('.fg-trail .fg-think');
+    assert.ok(agentTrailBtn, 'Agent-mode ResearchTrail must render collapsible toggle button');
+    assert.equal(agentTrailBtn.getAttribute('aria-expanded'), 'false', 'Completed Agent-mode ResearchTrail must default to auto-collapsed');
+    assert.ok(agentTrailBtn.querySelector('[data-icon="hammer"]'), 'Collapsed Agent-mode summary must use Lucide hammer icon');
+    agentTrailBtn.click();
+    await flush();
+    assert.equal(agentTrailBtn.getAttribute('aria-expanded'), 'true', 'Clicking Agent-mode toggle expands execution steps');
+    assert.ok(container.querySelector('.fg-think-body [data-step-icon="globe"]'), 'web_search step must use Lucide globe icon');
+    assert.ok(container.querySelector('.fg-think-body [data-step-icon="terminal"]'), 'exec step must use Lucide terminal icon');
+
     const activityTabBtn = desk.querySelector('[data-panel-tab="activity"]');
     assert.equal(activityTabBtn.querySelector('.fg-m2-tab-count')?.textContent, '5');
     activityTabBtn.click();
+    await flush();
+    assert.ok(desk.querySelector('[data-panel-view="activity"] [data-step-icon="eye"]'), 'Read step in Activity tab must use Lucide eye icon');
+
+    // Verify #196 Fix 1: switching to another session while detail is null/loading NEVER flashes .fg-home welcome screen
+    const switchingRoute = { page: 'fingpt', terminal: true, sessionId: 'sess-next-loading', sessionFamily: 'external_harness' };
+    const switchingState = { ...state, route: switchingRoute, detail: null, loading: true };
+    const switchingTerminal = terminalModel({
+      api: {},
+      controller: { state: switchingState, setDraft() {}, cancel: async () => {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    switchingTerminal.skills = async () => [];
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: switchingRoute }),
+      rail: primaryRailModel({ route: switchingRoute }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: switchingState, route: switchingRoute, detail: null, catalog, terminal: switchingTerminal }),
+    });
+    await flush(60);
+    assert.equal(container.querySelector('.fg-home'), null, 'Switching to a loading session must NEVER flash blank .fg-home welcome screen');
+    assert.ok(container.querySelector('[data-session-loading="true"]'), 'Switching to a loading session must display calm loading state');
+
+    // Restore 2-turn view for remaining assertions
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog, terminal }),
+    });
+    await flush(60);
+    desk.querySelector('[data-panel-tab="activity"]').click();
     await flush();
 
     const actView = desk.querySelector('[data-panel-view="activity"]');
