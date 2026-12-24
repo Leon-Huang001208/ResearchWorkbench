@@ -19,8 +19,10 @@ from .report_workflows import (
     knowledge_views,
     office_companion,
     orchestration,
+    periodic_refresh,
     production_control,
     quality_gates,
+    quality_rules_check,
     smart_templates,
     smart_update,
 )
@@ -372,6 +374,11 @@ async def save_report_workflow_schedule(workflow_id: str, body: WorkflowSchedule
     return request.app.state.research.report_workflows.runtime.put_schedule(
         workflow_id, body.model_dump()
     )
+
+
+@router.get("/report-runs/delivery-channels")
+def report_delivery_channels_list(request: Request):
+    return delivery_plans.list_available_channels_route(request)
 
 
 @router.get("/report-runs/{run_id}")
@@ -1255,6 +1262,15 @@ def report_run_deliveries_list(
     return delivery_plans.list_run_deliveries(run_id, request)
 
 
+@router.post("/report-runs/{run_id}/deliveries/preview")
+def report_run_deliveries_preview(
+    run_id: RunPathId,
+    body: delivery_plans.ExecuteDeliveryRequest,
+    request: Request,
+):
+    return delivery_plans.preview_run_delivery(run_id, body, request)
+
+
 @router.post("/report-runs/{run_id}/deliveries/execute", status_code=201)
 def report_run_deliveries_execute(
     run_id: RunPathId,
@@ -1512,3 +1528,44 @@ def report_run_corrections_apply(
     request: Request,
 ):
     return correction_impact.apply_run_correction_route(run_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/refresh-status")
+def report_run_refresh_status(run_id: RunPathId, request: Request):
+    return periodic_refresh.get_refresh_status_route(run_id, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/refresh-data",
+    description="触发三路定期报告数据刷新（Mac 原生 DataHub/PIT 快照 / Excel 上传引导 / Wind 平台诚实探针）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_refresh_data(
+    run_id: RunPathId,
+    body: periodic_refresh.TriggerPeriodicRefreshRequest,
+    request: Request,
+):
+    return periodic_refresh.trigger_periodic_refresh_route(run_id, body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/rules-check",
+    description="执行零 LLM 确定性规则核验（数字、单位、期间、引用与来源多样性）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_rules_check(
+    run_id: RunPathId,
+    request: Request,
+    body: quality_rules_check.RulesCheckRequest | None = None,
+):
+    return quality_rules_check.run_rules_check_route(run_id, request, body)
+
+
+@router.post(
+    "/report-runs/{run_id}/viewpoints/sync-logic",
+    description="将已定稿报告的核心观点同步至 Logic OS。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_viewpoints_sync_logic(
+    run_id: RunPathId,
+    request: Request,
+    body: knowledge_views.SyncViewpointsToLogicRequest | None = None,
+):
+    return knowledge_views.sync_viewpoints_to_logic_route(run_id, request, body)

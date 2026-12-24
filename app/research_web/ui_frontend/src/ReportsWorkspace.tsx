@@ -46,6 +46,7 @@ import {
   ReportSeriesSettingsDrawer,
 } from './reports/ReportSeriesSettingsDrawer';
 import { ReportHandoffInboxModal } from './reports/ReportHandoffInboxModal';
+import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
 
 export interface ReportsWorkspaceComponentProps extends ReportsWorkspaceProps {
   onReportAction?: (action: string, payload?: Record<string, unknown>) => void;
@@ -127,6 +128,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [governanceTab, setGovernanceTab] = useState<GovernanceDrawerTab>('production');
+  const [correctionScanOpen, setCorrectionScanOpen] = useState(false);
 
   // Auto-open Governance Drawer on `流程规范` when deep-linked to `#/reports/:id?tab=configuration`,
   // and always close the drawer when navigating back out of a project route.
@@ -504,7 +506,30 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           onTriggerPeriod={detail ? handleTriggerFromStudio : undefined}
           onQuickCreateSeries={handleQuickCreateSeries}
         />
-        {sharedModals}
+        {props.allowed && (
+        <ReportCorrectionCenterModal
+          open={correctionScanOpen}
+          api={`${base}/api/research`}
+          onClose={() => setCorrectionScanOpen(false)}
+          onApplied={() => {
+            setDeskRefreshTick((t) => t + 1);
+            props.onRefresh?.();
+          }}
+          onDerivedRevision={(newRunId, workflowId) => {
+            setCorrectionScanOpen(false);
+            props.onRefresh?.();
+            const params = new URLSearchParams({ run: newRunId, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(workflowId)}?${params.toString()}`;
+          }}
+          onJumpToDelivery={(runId, workflowId) => {
+            setCorrectionScanOpen(false);
+            const params = new URLSearchParams({ run: runId, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(workflowId)}?${params.toString()}`;
+          }}
+        />
+      )}
+
+      {sharedModals}
       </section>
     );
   }
@@ -837,6 +862,20 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         </div>
 
         <div className="rwb-rep-top-right">
+          {topSection === 'reports' &&
+          reportSource === 'mine' &&
+          props.allowed &&
+          (statusFilter === 'todo' || deskCounts.todo > 0) ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-open-correction-scan=""
+              onClick={() => setCorrectionScanOpen(true)}
+            >
+              更正影响扫描
+            </Button>
+          ) : null}
+
           {topSection === 'reports' && reportSource === 'mine' && props.allowed ? (
             <input
               type="search"
@@ -969,6 +1008,29 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
             props.onRefresh?.();
             const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
             window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
+          }}
+        />
+      )}
+
+      {props.allowed && (
+        <ReportCorrectionCenterModal
+          open={correctionScanOpen}
+          api={`${base}/api/research`}
+          onClose={() => setCorrectionScanOpen(false)}
+          onApplied={() => {
+            setDeskRefreshTick((t) => t + 1);
+            props.onRefresh?.();
+          }}
+          onDerivedRevision={(newRunId, workflowId) => {
+            setCorrectionScanOpen(false);
+            props.onRefresh?.();
+            const params = new URLSearchParams({ run: newRunId, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(workflowId)}?${params.toString()}`;
+          }}
+          onJumpToDelivery={(runId, workflowId) => {
+            setCorrectionScanOpen(false);
+            const params = new URLSearchParams({ run: runId, tab: 'production', view: 'edit' });
+            window.location.hash = `#/reports/${encodeURIComponent(workflowId)}?${params.toString()}`;
           }}
         />
       )}

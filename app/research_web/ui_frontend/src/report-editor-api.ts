@@ -1049,6 +1049,8 @@ export type DeliveryChannelType =
   | 'knowledge_base'
   | 'feishu'
   | 'wecom'
+  | 'dingtalk'
+  | 'webhook'
   | 'email';
 
 export type DeliveryContentProfileType =
@@ -1062,6 +1064,7 @@ export interface DeliveryTargetRecord {
   label: string;
   recipient: string;
   channel: DeliveryChannelType;
+  channel_id?: string;
   content_profile: DeliveryContentProfileType;
   formats: string[];
   destination: string;
@@ -2224,4 +2227,517 @@ export function openRunInOffice(
 export function getOfficeManifestUrl(api: string, origin?: string): string {
   const qs = origin ? `?origin=${encodeURIComponent(origin)}` : '';
   return `${api}/office-addin/manifest.xml${qs}`;
+}
+
+// ============================================================================
+// Phase 3: R29/R34 Citations & Corrections, 3-Route Refresh, Zero-LLM Rules
+// Check, Delivery Dry-Run/Channels & Logic OS Viewpoint Sync
+// ============================================================================
+
+export type CitationTargetKind = 'paragraph' | 'chart' | 'table' | 'judgment' | 'report_level';
+
+export interface RunCitationRecord {
+  citation_id: string;
+  filename: string;
+  object_id: string;
+  target_kind: CitationTargetKind;
+  section_label: string;
+  source_kind: string;
+  source_id: string;
+  source_version: string;
+  source_label: string;
+  metric_key: string;
+  captured_value: string;
+  captured_unit: string;
+  captured_at: string;
+  status?: string;
+  updated_at?: number;
+}
+
+export interface RunCitationInput {
+  citation_id?: string;
+  filename?: string;
+  object_id?: string;
+  target_kind?: CitationTargetKind;
+  section_label?: string;
+  source_kind: string;
+  source_id: string;
+  source_version?: string;
+  source_label?: string;
+  metric_key?: string;
+  captured_value?: string;
+  captured_unit?: string;
+  captured_at?: string;
+}
+
+export interface RunCitationsResponse {
+  run_id: string;
+  workflow_id?: string;
+  count: number;
+  citations: RunCitationRecord[];
+}
+
+export interface CorrectionEventInput {
+  correction_id?: string;
+  source_kind: string;
+  source_id: string;
+  source_label?: string;
+  old_version?: string;
+  new_version?: string;
+  old_value?: string;
+  new_value?: string;
+  diff_summary?: string;
+  affected_keys?: string[];
+  unlocalizable?: boolean;
+  occurred_at?: string;
+  run_ids?: string[];
+}
+
+export interface CorrectionImpactTarget {
+  target_id: string;
+  citation_id: string;
+  filename: string;
+  object_id: string;
+  target_kind: CitationTargetKind;
+  section_label: string;
+  locator: string;
+  metric_key: string;
+  current_text: string;
+  old_value: string;
+  new_value: string;
+  old_version: string;
+  new_version: string;
+  diff_source: string;
+  diff_summary: string;
+  suggested_text: string;
+  sign_flipped: boolean;
+  direction_flips: string[];
+  revision: string;
+}
+
+export interface CorrectionImpactAnalysis {
+  analysis_id: string;
+  correction_id: string;
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  title: string;
+  status: string;
+  finalization_status: string;
+  is_finalized: boolean;
+  requires_new_version: boolean;
+  original_finalized_preserved: boolean;
+  source_kind: string;
+  source_id: string;
+  old_version: string;
+  new_version: string;
+  old_value: string;
+  new_value: string;
+  diff_source: string;
+  diff_summary: string;
+  impact_scope: 'localized' | 'whole_report_review_required';
+  whole_report_review_required: boolean;
+  unaffected_sections_confirmed: boolean;
+  unlocalizable_reasons: string[];
+  review_warning: string;
+  affected_count: number;
+  targets: CorrectionImpactTarget[];
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+  analyzed_at: number;
+}
+
+export interface CorrectionAnalyzeResponse {
+  correction_id: string;
+  source_kind: string;
+  source_id: string;
+  old_version: string;
+  new_version: string;
+  affected_run_count: number;
+  impacts: CorrectionImpactAnalysis[];
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+}
+
+export interface ApplyCorrectionPayload {
+  analysis_id: string;
+  selected_target_ids: string[];
+  overrides?: Record<string, string>;
+  expected_revision?: string | null;
+  expected_revisions?: Record<string, string>;
+  new_period?: string;
+  acknowledge_whole_report_review?: boolean;
+  revision_notes?: string;
+}
+
+export interface CorrectionNoticeHandoff {
+  notice_candidate_id: string;
+  status: string;
+  auto_sent: boolean;
+  requires_separate_delivery_auth: boolean;
+  correction_id: string;
+  analysis_id: string;
+  original_run_id: string;
+  target_run_id: string;
+  created_new_version: boolean;
+  diff_source: string;
+  updated_target_ids: string[];
+  skipped_target_ids: string[];
+  whole_report_review_required: boolean;
+  created_at: number;
+}
+
+export interface ApplyCorrectionResponse {
+  original_run_id: string;
+  target_run_id: string;
+  workflow_id: string;
+  created_new_version: boolean;
+  original_finalized_preserved: boolean;
+  status: string;
+  finalization_status: string;
+  delivery_status: string;
+  requires_recheck: boolean;
+  requires_reapproval: boolean;
+  applied_target_ids: string[];
+  skipped_target_ids: string[];
+  applied_details: Array<Record<string, unknown>>;
+  preserved_annotations_count: number;
+  whole_report_review_required: boolean;
+  unaffected_sections_confirmed: boolean;
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+  correction_notice_handoff: CorrectionNoticeHandoff;
+}
+
+export type PeriodicRefreshRouteId = 'datahub_pit' | 'excel_upload' | 'wind_excel';
+
+export interface PeriodicRefreshRouteInfo {
+  id: PeriodicRefreshRouteId;
+  label: string;
+  available: boolean;
+  status: 'ready' | 'degraded' | 'platform_unavailable' | string;
+  reason: string;
+  mac_native: boolean;
+  pit_available?: boolean;
+  market_cache_available?: boolean;
+  attached_workbooks?: string[];
+  last_snapshot_sha256?: string;
+  last_refreshed_at?: number;
+}
+
+export interface PeriodicRefreshAutomationSummary {
+  combine_mode: string;
+  trigger_conditions_count: number;
+  trigger_labels: string[];
+  correction_window_active: boolean;
+  correction_window_reason: string;
+  pending_signals_count: number;
+  dependency_status: 'ready' | 'waiting' | 'blocked_correction_window' | string;
+}
+
+export interface PeriodicRefreshStatusResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  host_platform: string;
+  routes: PeriodicRefreshRouteInfo[];
+  automation_summary: PeriodicRefreshAutomationSummary;
+  last_refresh: {
+    route: string;
+    snapshot_sha256: string;
+    refreshed_at: number;
+    metrics_count: number;
+  } | null;
+}
+
+export interface TriggerPeriodicRefreshRequest {
+  route: PeriodicRefreshRouteId;
+  workbook?: string;
+}
+
+export interface PeriodicRefreshMetricItem {
+  key: string;
+  label: string;
+  value: unknown;
+  unit: string;
+  as_of: string;
+  source: string;
+}
+
+export interface TriggerPeriodicRefreshResponse {
+  ok: boolean;
+  run_id: string;
+  route: PeriodicRefreshRouteId;
+  snapshot_file?: string;
+  snapshot_sha256?: string;
+  refreshed_at?: number;
+  metrics_count?: number;
+  metrics?: PeriodicRefreshMetricItem[];
+  sources?: string[];
+  degraded?: boolean;
+  degraded_reason?: string;
+  attached_workbooks?: string[];
+  smart_update_ready?: boolean;
+  smart_update_hint?: string;
+}
+
+export interface DeterministicRulesIssue {
+  issue_id: string;
+  category:
+    | 'fabricated_number'
+    | 'unit_mismatch'
+    | 'period_mismatch'
+    | 'orphan_or_low_precision_citation'
+    | 'source_diversity_warning'
+    | string;
+  severity: 'blocker' | 'warning' | 'info' | string;
+  object_id: string;
+  location: string;
+  description: string;
+  snippet: string;
+  suggested_fix: string;
+}
+
+export interface DeterministicRulesCheckResponse {
+  run_id: string;
+  filename?: string;
+  checked_at: number;
+  citation_coverage: number;
+  numeric_consistency_rate: number;
+  total_numbers_checked?: number;
+  matched_numbers_count?: number;
+  bound_citations_count?: number;
+  issue_count: number;
+  blocker_count: number;
+  warning_count: number;
+  issues: DeterministicRulesIssue[];
+  summary: string;
+}
+
+export interface ConfiguredDeliveryChannel {
+  id: string;
+  name: string;
+  kind: string;
+  delivery_channel: 'feishu' | 'wecom' | 'dingtalk' | 'webhook' | 'email';
+  enabled: boolean;
+  configured: boolean;
+}
+
+export interface ConfiguredDeliveryChannelsResponse {
+  items: ConfiguredDeliveryChannel[];
+  total: number;
+}
+
+export interface DeliveryPreviewTargetItem {
+  target_id: string;
+  label: string;
+  recipient: string;
+  channel: string;
+  channel_id?: string;
+  channel_name?: string;
+  content_profile: string;
+  content_profile_label?: string;
+  formats: string[];
+  status: 'ready' | 'blocked_acl' | 'blocked_unfinalized' | 'channel_unconfigured' | string;
+  reason: string;
+  files: Array<{ name: string; sha256: string }>;
+  message_preview: string;
+}
+
+export interface DeliveryPreviewRequest {
+  plan_id?: string;
+  targets?: Array<Partial<DeliveryTargetRecord> & { channel: DeliveryChannelType }>;
+  principal_id?: string;
+  principal_groups?: string[];
+  is_admin?: boolean;
+  note?: string;
+  dry_run?: true;
+}
+
+export interface DeliveryPreviewResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  dry_run: true;
+  plan_id: string;
+  plan_name: string;
+  finalization_status: string;
+  can_execute: boolean;
+  counts: {
+    total: number;
+    ready: number;
+    blocked_acl: number;
+    blocked_unfinalized: number;
+    channel_unconfigured: number;
+  };
+  targets: DeliveryPreviewTargetItem[];
+}
+
+export interface SyncedViewpointItem {
+  viewpoint_id: string;
+  claim_id: string;
+  target_kind: string;
+  target_id: string;
+  title: string;
+  stance: string;
+  classification: string;
+  already_synced: boolean;
+}
+
+export interface SyncViewpointsToLogicResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  logic_available: boolean;
+  synced_count: number;
+  skipped_count: number;
+  synced_at: number;
+  items: SyncedViewpointItem[];
+  message: string;
+}
+
+export function fetchRunCitations(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<RunCitationsResponse> {
+  return reportRequest<RunCitationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/citations`,
+    { signal },
+  );
+}
+
+export function saveRunCitations(
+  api: string,
+  runId: string,
+  citations: RunCitationInput[],
+  replaceAll = true,
+): Promise<RunCitationsResponse> {
+  return reportRequest<RunCitationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/citations`,
+    {
+      method: 'PUT',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({ citations, replace_all: replaceAll }),
+    },
+  );
+}
+
+export function analyzeGlobalCorrections(
+  api: string,
+  event: CorrectionEventInput,
+): Promise<CorrectionAnalyzeResponse> {
+  return reportRequest<CorrectionAnalyzeResponse>(`${api}/report-runs/corrections/analyze`, {
+    method: 'POST',
+    body: JSON.stringify(event),
+  });
+}
+
+export function analyzeRunCorrection(
+  api: string,
+  runId: string,
+  event: CorrectionEventInput,
+): Promise<CorrectionAnalyzeResponse> {
+  return reportRequest<CorrectionAnalyzeResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/corrections/analyze`,
+    {
+      method: 'POST',
+      body: JSON.stringify(event),
+    },
+  );
+}
+
+export function applyRunCorrection(
+  api: string,
+  runId: string,
+  payload: ApplyCorrectionPayload,
+): Promise<ApplyCorrectionResponse> {
+  return reportRequest<ApplyCorrectionResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/corrections/apply`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function fetchRefreshStatus(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<PeriodicRefreshStatusResponse> {
+  return reportRequest<PeriodicRefreshStatusResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/refresh-status`,
+    { signal },
+  );
+}
+
+export function triggerPeriodicRefresh(
+  api: string,
+  runId: string,
+  payload: TriggerPeriodicRefreshRequest,
+): Promise<TriggerPeriodicRefreshResponse> {
+  return reportRequest<TriggerPeriodicRefreshResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/refresh-data`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function runDeterministicRulesCheck(
+  api: string,
+  runId: string,
+  options?: { filename?: string; workbook?: string },
+): Promise<DeterministicRulesCheckResponse> {
+  return reportRequest<DeterministicRulesCheckResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/rules-check`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(options || {}),
+    },
+  );
+}
+
+export function fetchDeliveryChannels(
+  api: string,
+  signal?: AbortSignal,
+): Promise<ConfiguredDeliveryChannelsResponse> {
+  return reportRequest<ConfiguredDeliveryChannelsResponse>(
+    `${api}/report-runs/delivery-channels`,
+    { signal },
+  );
+}
+
+export function previewDeliveryExecution(
+  api: string,
+  runId: string,
+  payload: DeliveryPreviewRequest,
+): Promise<DeliveryPreviewResponse> {
+  return reportRequest<DeliveryPreviewResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/deliveries/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, dry_run: true }),
+    },
+  );
+}
+
+export function syncRunViewpointsToLogic(
+  api: string,
+  runId: string,
+  options?: { theme_slug?: string },
+): Promise<SyncViewpointsToLogicResponse> {
+  return reportRequest<SyncViewpointsToLogicResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/viewpoints/sync-logic`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(options || {}),
+    },
+  );
 }

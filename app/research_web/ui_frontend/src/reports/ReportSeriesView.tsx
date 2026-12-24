@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -8,8 +8,15 @@ import {
   StateView,
   StatusBanner,
   ToggleSwitch,
+  notifyToast,
 } from '../components';
 import { ShellIcon } from '../icons';
+import {
+  fetchRefreshStatus,
+  triggerPeriodicRefresh,
+  type PeriodicRefreshStatusResponse,
+  type TriggerPeriodicRefreshResponse,
+} from '../report-editor-api';
 import { sanitizeHref } from '../workspace-utils';
 import type {
   ReportProjectDetailModel,
@@ -46,10 +53,194 @@ import {
   copyText,
   formatShortRunId,
   gateTone,
+  readReportsBasePath,
   reportHref,
   runStatusTone,
   stepStatusDotTone,
 } from './report-workspace-helpers';
+
+const DEPENDENCY_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' }> = {
+  ready: { label: '触发就绪', tone: 'success' },
+  waiting: { label: '等待信号', tone: 'neutral' },
+  blocked_correction_window: { label: '更正窗口暂停', tone: 'warning' },
+};
+
+function PeriodicRefreshCard({
+  runId,
+  canUpload,
+  isFinalized,
+  onTriggerUpload,
+  onRefreshComplete,
+}: {
+  runId: string;
+  canUpload: boolean;
+  isFinalized: boolean;
+  onTriggerUpload: () => void;
+  onRefreshComplete?: () => void;
+}) {
+  const api = `${readReportsBasePath()}/api/research`;
+  const [status, setStatus] = useState<PeriodicRefreshStatusResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshingRoute, setRefreshingRoute] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<TriggerPeriodicRefreshResponse | null>(null);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    if (!runId) return;
+    setLoading(true);
+    setError('');
+    try {
+      const resp = await fetchRefreshStatus(api, runId);
+      setStatus(resp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载数据刷新状态失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [api, runId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function handleTriggerRoute(routeId: 'datahub_pit' | 'excel_upload' | 'wind_excel') {
+    if (routeId === 'excel_upload' && canUpload) {
+      onTriggerUpload();
+      return;
+    }
+    setRefreshingRoute(routeId);
+    setError('');
+    try {
+      const resp = await triggerPeriodicRefresh(api, runId, { route: routeId });
+      setLastResult(resp);
+      notifyToast(
+        resp.route === 'datahub_pit'
+          ? `已拉取 ${resp.metrics_count} 项 DataHub/PIT 指标快照`
+          : resp.smart_update_hint || '已完成数据刷新检查',
+        { tone: resp.degraded ? 'info' : 'success' },
+      );
+      await load();
+      onRefreshComplete?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '执行数据刷新失败');
+    } finally {
+      setRefreshingRoute(null);
+    }
+  }
+
+  const auto = status?.automation_summary;
+  const depMeta =
+    (auto && DEPENDENCY_STATUS_LABELS[auto.dependency_status]) || DEPENDENCY_STATUS_LABELS.ready;
+  const latestSnap = lastResult
+    ? {
+        sha: lastResult.snapshot_sha256,
+        count: lastResult.metrics_count,
+        at: lastResult.refreshed_at,
+      }
+    : status?.last_refresh
+      ? {
+          sha: status.last_refresh.snapshot_sha256,
+          count: status.last_refresh.metrics_count,
+          at: status.last_refresh.refreshed_at,
+        }
+      : null;
+
+  return (
+    <section className="rwb-refresh-card" data-report-refresh-panel="" aria-label="数据与底稿刷新">
+      <header className="rwb-rep-pane-head">
+        <h3>数据与底稿刷新</h3>
+        {latestSnap ? (
+          <span className="rwb-muted-sm rwb-mono-num">
+            快照 {String(latestSnap.sha || '').slice(0, 12)} · {latestSnap.count} 项指标
+            {latestSnap.at ? ` · ${new Date(latestSnap.at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+          </span>
+        ) : loading ? (
+          <span className="rwb-muted-sm">检测中…</span>
+        ) : null}
+      </header>
+
+      {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
+
+      {status?.routes?.length ? (
+        <div className="rwb-refresh-routes">
+          {status.routes.map((route) => {
+            const isWindUnavailable = route.id === 'wind_excel' && !route.available;
+            const isDatahub = route.id === 'datahub_pit';
+            const isExcel = route.id === 'excel_upload';
+            return (
+              <div
+                key={route.id}
+                className="rwb-refresh-row"
+                data-refresh-route={route.id}
+              >
+                <div className="rwb-refresh-row-main">
+                  <div className="rwb-refresh-row-head">
+                    <strong>{route.label}</strong>
+                    {isWindUnavailable ? (
+                      <Badge size="sm" tone="neutral">
+                        需 Windows 真机
+                      </Badge>
+                    ) : route.status === 'degraded' ? (
+                      <Badge size="sm" tone="warning">
+                        缓存模式
+                      </Badge>
+                    ) : (
+                      <Badge size="sm" tone="success">
+                        {isDatahub ? 'Mac 原生就绪' : '可用'}
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="rwb-refresh-row-meta">
+                    {route.reason}
+                    {isExcel && route.attached_workbooks?.length
+                      ? ` · 已挂接 ${route.attached_workbooks.length} 份底稿`
+                      : ''}
+                    {isDatahub && route.last_snapshot_sha256
+                      ? ` · SHA ${route.last_snapshot_sha256.slice(0, 10)}`
+                      : ''}
+                  </span>
+                </div>
+
+                {isWindUnavailable ? (
+                  <Button size="sm" variant="ghost" disabled>
+                    宿主不支持
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant={isDatahub ? 'primary' : 'secondary'}
+                    disabled={isFinalized || Boolean(refreshingRoute)}
+                    pending={refreshingRoute === route.id}
+                    data-trigger-refresh-route={route.id}
+                    onClick={() => void handleTriggerRoute(route.id)}
+                  >
+                    {isDatahub ? '立即刷新' : isExcel ? '上传 / 智能更新' : '执行回放'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : !loading ? (
+        <p className="rwb-muted-sm">暂未获取到刷新路线状态。</p>
+      ) : null}
+
+      {auto ? (
+        <div className="rwb-refresh-auto-bar" data-refresh-automation-summary="">
+          <span>
+            触发条件：{auto.trigger_labels?.length ? auto.trigger_labels.join(' · ') : '手动触发'}
+            {auto.pending_signals_count ? ` · 待处理信号 ${auto.pending_signals_count}` : ''}
+          </span>
+          <Badge size="sm" tone={depMeta.tone}>
+            {auto.correction_window_active && auto.correction_window_reason
+              ? `${depMeta.label} · ${auto.correction_window_reason}`
+              : depMeta.label}
+          </Badge>
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 interface RunCorrectionMarker {
   kind: 'invalidated' | 'correction_review';
@@ -898,12 +1089,19 @@ export function ReportSeriesView({
         </div>
       ) : null}
 
-      {/* View 1 (DEFAULT): Calm deliverables + concise gap/warning only */}
+      {/* View 1 (DEFAULT): Calm deliverables + 3-route refresh + concise gap/warning only */}
       {bodyView === 'overview' && (
         <div className="rwb-stack-md" data-report-series-overview="">
           {run.summary ? (
             <p className="rwb-rep-overview-summary">{run.summary}</p>
           ) : null}
+
+          <PeriodicRefreshCard
+            runId={run.id}
+            canUpload={Boolean(canUpload)}
+            isFinalized={isFinalized}
+            onTriggerUpload={() => fileInputRef.current?.click()}
+          />
 
           <section className="rwb-rep-pane">
             <header className="rwb-rep-pane-head">

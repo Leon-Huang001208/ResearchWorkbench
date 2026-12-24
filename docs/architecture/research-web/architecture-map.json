@@ -8720,6 +8720,48 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-runs/delivery-channels",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/delivery-channels",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/preview",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/preview",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/refresh-status",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/refresh-status",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/refresh-data",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/refresh-data",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/rules-check",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/rules-check",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/viewpoints/sync-logic",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/viewpoints/sync-logic",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/server/system/recovery",
       "source": "app/research_web/multiuser/system_recovery_routes.py",
       "declaredPath": "/recovery",

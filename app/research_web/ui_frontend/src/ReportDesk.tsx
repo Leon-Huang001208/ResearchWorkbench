@@ -13,6 +13,7 @@ import { openRunInEditor, reportRequest, type Period } from './report-editor-api
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportEditor } from './ReportEditor';
 import { ReportLibraryInsightsSection } from './ReportKnowledgeInsightsPanel';
+import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
 import './styles/report-editor.css';
 
 export type ReportDeskStatusFilter = 'all' | 'todo' | 'series' | 'finalized';
@@ -238,6 +239,7 @@ export function ReportDesk({
   const [localQuery, setLocalQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [createPreset, setCreatePreset] = useState<ReportCreatePreset | undefined>(undefined);
+  const [correctionScanOpen, setCorrectionScanOpen] = useState(false);
   const [attachingId, setAttachingId] = useState('');
   const [attachError, setAttachError] = useState('');
   const attachAttemptedRef = useRef<Set<string>>(new Set());
@@ -720,6 +722,16 @@ export function ReportDesk({
               value={effectiveQuery}
               onChange={(e) => setLocalQuery(e.target.value)}
             />
+            {(todoOnly || effectiveFilter === 'todo' || counts.todo > 0) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-open-correction-scan=""
+                onClick={() => setCorrectionScanOpen(true)}
+              >
+                更正影响扫描
+              </Button>
+            )}
             <Button
               size="sm"
               variant="primary"
@@ -832,6 +844,25 @@ export function ReportDesk({
         onClose={() => setCreating(false)}
         onCreated={handleCreated}
         onQuickCreateSeries={onQuickCreateSeries}
+      />
+
+      <ReportCorrectionCenterModal
+        open={correctionScanOpen}
+        api={api}
+        onClose={() => setCorrectionScanOpen(false)}
+        onApplied={() => {
+          reload((g) => g + 1);
+          refresh?.();
+        }}
+        onDerivedRevision={(newRunId, workflowId) => {
+          setCorrectionScanOpen(false);
+          refresh?.();
+          window.location.hash = studioHref(workflowId, newRunId);
+        }}
+        onJumpToDelivery={(runId, workflowId) => {
+          setCorrectionScanOpen(false);
+          window.location.hash = studioHref(workflowId, runId);
+        }}
       />
     </div>
   );

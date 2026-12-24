@@ -16531,6 +16531,7 @@ Functions:
 - `report_workflow_runs`
 - `report_workflow_schedule`
 - `save_report_workflow_schedule`
+- `report_delivery_channels_list`
 - `report_run`
 - `cancel_report_run`
 - `retry_report_run`
@@ -16611,6 +16612,7 @@ Functions:
 - `report_workflow_delivery_plans_save`
 - `report_workflow_delivery_plans_delete`
 - `report_run_deliveries_list`
+- `report_run_deliveries_preview`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
 - `report_agents_list`
@@ -16639,6 +16641,10 @@ Functions:
 - `report_corrections_analyze_all`
 - `report_run_corrections_analyze`
 - `report_run_corrections_apply`
+- `report_run_refresh_status`
+- `report_run_refresh_data`
+- `report_run_rules_check`
+- `report_run_viewpoints_sync_logic`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -17023,16 +17029,24 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asyncio`
+- `automation.delivery`
+- `automation.models`
+- `automation.transport`
+- `concurrent.futures`
 - `contextlib`
 - `copy`
 - `core.observability`
 - `delivery_submission`
 - `fastapi`
+- `httpx`
 - `json`
 - `models`
 - `os`
 - `pathlib`
 - `pydantic`
+- `smtplib`
+- `ssl`
 - `tempfile`
 - `threading`
 - `time`
@@ -17051,6 +17065,15 @@ Functions:
 - `_load_store`
 - `_save_store`
 - `_normalize_target`
+- `list_available_channels`
+  - Read-only list of configured DeliveryChannelStore entries (never exposes secrets/endpoints).
+- `list_available_channels_route`
+- `_resolve_store_channel`
+  - Resolve an outbound channel row from DeliveryChannelStore without reading secrets.
+- `_build_outbound_message_preview`
+- `_run_transport_send`
+  - Execute async DeliveryTransport safely from sync route handler without nesting event loops.
+- `_preview_single_target`
 - `_catalog_payload`
 - `list_workflow_delivery_plans`
 - `save_workflow_delivery_plan`
@@ -17060,6 +17083,8 @@ Functions:
 - `_summarize_execution`
 - `list_run_deliveries`
 - `_submission`
+- `preview_run_delivery`
+  - Read-only dry_run preview checking finalization, ACL, SHA-256 & DeliveryChannelStore without sending.
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
   - Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones.
@@ -17382,6 +17407,7 @@ Classes:
 - `IngestRunRequest`
 - `UpdateViewpointRequest`
 - `VerifyViewpointRequest`
+- `SyncViewpointsToLogicRequest`
 
 Functions:
 - `_manager`
@@ -17405,6 +17431,13 @@ Functions:
   - Item 27 acceptance query: find earliest verifiable quote, evidence, verification & corrections.
 - `update_viewpoint`
 - `verify_viewpoint`
+- `_infer_viewpoint_stance`
+- `_extract_run_viewpoints_for_sync`
+  - Collect stored viewpoints for a run, or extract on the fly from its primary document.
+- `_resolve_logic_store`
+- `sync_viewpoints_to_logic`
+  - Feedback finalized report viewpoints into Logic OS claims (graceful when Logic OS unmounted).
+- `sync_viewpoints_to_logic_route`
 
 
 ## `app/research_web/report_workflows/legacy_monitoring.py`
@@ -17767,6 +17800,61 @@ Functions:
   - Never initialize a database, accept a browser role, or reuse cached roles.
 
 
+## `app/research_web/report_workflows/periodic_refresh.py`
+
+Module docstring:
+> Phase 3: 3-route periodic data refresh engine (Mac-native DataHub/PIT, Excel upload, honest Wind probe).
+
+Imports:
+- `__future__`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `importlib.util`
+- `json`
+- `math`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `sqlite3`
+- `sys`
+- `tempfile`
+- `time`
+- `typing`
+
+Classes:
+- `TriggerPeriodicRefreshRequest`
+
+Functions:
+- `_manager_and_service`
+- `_scrub`
+- `_to_float`
+- `_table_exists`
+- `_table_columns`
+- `_probe_pit_lake`
+  - Read-only probe of WorkDisk PIT lake without importing research_engine.
+- `_probe_market_cache`
+  - Read-only probe of cached market overview (zero external network fetches).
+- `_probe_wind_excel`
+  - Honest platform capability check for Wind Excel refresh — never fakes PASS.
+- `_attached_workbooks`
+- `_build_automation_summary`
+  - Read-only summary of production_control triggers & correction window (zero new daemons).
+- `_collect_pit_metrics`
+  - Read-only PIT soil, allocation %, and SW 31 industry snapshot (zero amounts/secrets).
+- `_collect_market_metrics`
+  - Extract read-only market index/breadth metrics from cached overview.
+- `_atomic_write_bytes`
+- `_check_run_access`
+- `get_refresh_status`
+- `trigger_periodic_refresh`
+- `get_refresh_status_route`
+- `trigger_periodic_refresh_route`
+
+
 ## `app/research_web/report_workflows/production_control.py`
 
 Module docstring:
@@ -17889,6 +17977,53 @@ Functions:
 - `get_run_review_pack`
 - `create_annotation`
 - `update_annotation`
+
+
+## `app/research_web/report_workflows/quality_rules_check.py`
+
+Module docstring:
+> Phase 3: Zero-LLM deterministic rules check (numeric, unit, period, citation & source diversity).
+
+Imports:
+- `__future__`
+- `collections`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `json`
+- `math`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `RulesCheckRequest`
+- `_EvidenceFact`
+
+Functions:
+- `_parse_numeric_str`
+- `_units_match`
+- `_extract_year`
+- `_extract_quarter`
+- `_extract_span`
+- `_periods_match`
+- `_extract_unit_near`
+- `_extract_period_near`
+- `_extract_numbers_from_text`
+- `_text_overlap`
+- `_find_sentence`
+- `_locate_doc`
+- `_collect_evidence_facts`
+- `_find_closest_fact`
+- `run_deterministic_rules_check`
+  - Run all 5 zero-LLM deterministic quality checks and record summary into run quality snapshot.
+- `run_rules_check_route`
 
 
 ## `app/research_web/report_workflows/research_sources.py`

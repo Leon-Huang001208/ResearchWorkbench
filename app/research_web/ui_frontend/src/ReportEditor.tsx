@@ -5,8 +5,10 @@ import {
   getOfficeManifestUrl,
   openRunInOffice,
   reportRequest,
+  type CorrectionEventInput,
   type Period,
 } from './report-editor-api';
+import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
 import {
   OfficeAddinSetupModal,
   ReaderConflictBanner,
@@ -43,6 +45,8 @@ export function ReportEditor({
   const [busy, setBusy] = useState(false);
   const [openingOffice, setOpeningOffice] = useState(false);
   const [addinSetupOpen, setAddinSetupOpen] = useState(false);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [correctionPrefill, setCorrectionPrefill] = useState<Partial<CorrectionEventInput> | undefined>(undefined);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -308,6 +312,10 @@ export function ReportEditor({
             }}
             onAcceptOps={(ops, turnId) => void companion.acceptOps(ops, turnId)}
             onRejectOps={companion.rejectOps}
+            onOpenCorrection={(prefill) => {
+              setCorrectionPrefill(prefill);
+              setCorrectionOpen(true);
+            }}
             onMutated={async () => {
               await office.readOffice();
             }}
@@ -319,6 +327,29 @@ export function ReportEditor({
         open={addinSetupOpen}
         manifestUrl={getOfficeManifestUrl(api, typeof window !== 'undefined' ? window.location.origin : undefined)}
         onClose={() => setAddinSetupOpen(false)}
+      />
+
+      <ReportCorrectionCenterModal
+        open={correctionOpen}
+        api={api}
+        runId={run.id}
+        runTitle={displayTitle}
+        isFinalized={run.final === 'finalized'}
+        initialEvent={correctionPrefill}
+        onClose={() => setCorrectionOpen(false)}
+        onApplied={() => {
+          void office.readOffice();
+        }}
+        onDerivedRevision={(newRunId, workflowId) => {
+          setCorrectionOpen(false);
+          const params = new URLSearchParams({ run: newRunId, tab: 'production', view: 'edit' });
+          window.location.hash = `#/reports/${encodeURIComponent(workflowId || run.workflow)}?${params.toString()}`;
+        }}
+        onJumpToDelivery={() => {
+          setCorrectionOpen(false);
+          setRightTab('delivery');
+          if (layoutPrefs.rightCollapsed) updateLayoutPrefs({ rightCollapsed: false });
+        }}
       />
     </div>
   );

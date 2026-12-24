@@ -22,6 +22,8 @@ import {
   fetchOfficeThread,
   streamOfficeCompanion,
   type CompanionNumericCheck,
+  type CorrectionEventInput,
+  type DeterministicRulesIssue,
   type DraftFile,
   type OfficeBootstrapHarness,
   type OfficeCompanionStepEvent,
@@ -31,6 +33,7 @@ import {
   type Revision,
 } from '../../report-editor-api';
 import { isProseObject, type ReaderTrackChangeOp } from './ReportReaderCanvas';
+import { ReportCitationRulesPanel } from './ReportCitationRulesPanel';
 
 export function useClaudeCompanionState({
   api,
@@ -299,6 +302,7 @@ export function ReportClaudeSidebar({
   onLocateObject,
   onAcceptOps,
   onRejectOps,
+  onOpenCorrection,
   onMutated,
 }: {
   api: string;
@@ -343,9 +347,32 @@ export function ReportClaudeSidebar({
   onLocateObject: (objectId: string) => void;
   onAcceptOps: (ops: ReaderTrackChangeOp[], turnId?: string) => void;
   onRejectOps: (opIds: string[]) => void;
+  onOpenCorrection?: (prefill?: Partial<CorrectionEventInput>) => void;
   onMutated: () => Promise<void>;
 }) {
   const [prompt, setPrompt] = useState('');
+
+  const availableObjects = useMemo(
+    () =>
+      (file?.items || []).slice(0, 120).map((it) => ({
+        id: it.id,
+        label: it.label || it.value.slice(0, 28),
+        group: it.group,
+      })),
+    [file],
+  );
+
+  function handleAskAiFixIssue(issue: DeterministicRulesIssue) {
+    if (issue.object_id) onLocateObject(issue.object_id);
+    const fixInstruction = [
+      `请以修订模式修正核验问题（${issue.location || issue.category}）：${issue.description}`,
+      issue.suggested_fix ? `建议修正：${issue.suggested_fix}` : '',
+    ]
+      .filter(Boolean)
+      .join('。');
+    setPrompt(fixInstruction);
+    onTabChange('ai');
+  }
   const [streaming, setStreaming] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
@@ -780,6 +807,17 @@ export function ReportClaudeSidebar({
       {tab === 'review' && (
         <div className="rwb-claude-body">
           <div className="rwb-claude-scroll-pane rwb-stack-md">
+            <ReportCitationRulesPanel
+              api={api}
+              runId={run.id}
+              filename={filename}
+              isFinalized={run.final === 'finalized'}
+              availableObjects={availableObjects}
+              onFocusObject={onLocateObject}
+              onAskAiFix={handleAskAiFixIssue}
+              onOpenCorrection={onOpenCorrection}
+            />
+
             <section className="rwb-stack-sm">
               <h3>审阅与定稿</h3>
               {run.status === 'awaiting_review' && (

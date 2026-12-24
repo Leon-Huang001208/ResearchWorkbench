@@ -3072,3 +3072,221 @@ label.rwb-report-source-item input[type='checkbox'] {
   transition: none !important;
   animation: none !important;
 }
+
+/* ==========================================================================
+   Phase 3: Correction Impact Center, 3-Route Refresh & Delivery Dry-Run Preview
+   (100% Design Tokens: 0 barePx > 3, 0 #hex)
+   ========================================================================== */
+
+/* R29/R34 Citation & Correction Impact Center Modal */
+dialog.rwb-dialog:has(.rwb-corr-modal),
+dialog.rwb-dialog:has([data-delivery-preview-modal]),
+dialog.rwb-dialog:has(.rwb-addin-setup-body) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  max-height: calc(100dvh - var(--space-8));
+  overflow-y: auto;
+}
+
+dialog.rwb-dialog:has(.rwb-corr-modal) > .rwb-dialog-surface,
+dialog.rwb-dialog:has([data-delivery-preview-modal]) > .rwb-dialog-surface,
+dialog.rwb-dialog:has(.rwb-addin-setup-body) > .rwb-dialog-surface {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--space-8));
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.rwb-corr-modal {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-corr-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.rwb-corr-target {
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.rwb-corr-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-corr-old {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  text-decoration: line-through;
+}
+
+.rwb-corr-new {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-corr-flip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-corr-handoff-card {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-warning-line);
+  background: var(--color-well);
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* 3-Route Periodic Refresh Panel (Governance Drawer) */
+.rwb-refresh-card {
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.rwb-refresh-routes {
+  display: grid;
+  gap: 0;
+}
+
+.rwb-refresh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-refresh-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.rwb-refresh-row-main {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rwb-refresh-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.rwb-refresh-row-head strong {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-refresh-row-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-refresh-auto-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Delivery Dry-Run Preview & Logic OS Viewpoint Sync */
+.rwb-deliv-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-deliv-preview-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.rwb-deliv-preview-row {
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.rwb-deliv-preview-msg {
+  margin: 0;
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.rwb-deliv-logic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 48rem) {
+  .rwb-corr-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rwb-refresh-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

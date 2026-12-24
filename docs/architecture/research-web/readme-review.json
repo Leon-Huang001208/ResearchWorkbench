@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "报告模块 Phase 2（方案一）落地原生 Microsoft Office Add-in（Word/Excel/PowerPoint Office.js 侧栏、统一 XML 清单与 macOS 一键 sideload CLI）并将 Web 端 ReportEditor 收敛为极简 A4 印刷阅读器 + 纸面内联修订/批注 + 纯净 Claude 风格 AI 侧栏与一键唤起本机 Office，前后端均零新增第三方依赖。",
-  "reason": "未新增任何 Python 或 npm 依赖（package.json / package-lock.json / shell-dist 产物集合保持不变），安装脚本 ./setup-web.sh 与 scripts/setup_web.py 及主启动方式未改变，根 README.md 无需变更。"
+  "summary": "报告模块 Phase 3 落地三路定期报告数据刷新（Mac 原生 DataHub/PIT 只读快照、Excel 智能更新引导、Wind Excel 诚实平台探测）、零 LLM 确定性规则核验（数字/单位/期间/引用/来源多样性）、DeliveryChannelStore/DeliveryTransport 真渠道与 dry_run 预览推送、已定稿观点同步至 Logic OS 以及 R29/R34 引用与更正影响中心 UI，前后端均零新增第三方依赖。",
+  "reason": "未新增任何 Python 或 npm 依赖（package.json / package-lock.json / shell-dist 产物集合保持不变），安装脚本与启动方式未改变，根 README.md 无需变更。"
 }

@@ -1298,3 +1298,8 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 - **Microsoft Office 原生插件（`/office-addin/`，零新增 npm 依赖）**：在 `src/entry.tsx` 导出 `mountOfficeAddin` 并通过静态页 `app/research_web/ui/office-addin.html` + `office-addin-boot.mjs`（保持 `shell-dist` 产物集合与 CSP 校验不变）提供 Word / Excel / PowerPoint 统一 Office.js 侧栏（`src/office-addin/{office-host-bridge.ts,OfficeAddinApp.tsx}`，支持 Word 自动开启原生修订/批注、Excel 选区写回与 PPT 文本框替换，浏览器预览自动降级为 `?host=word|excel|powerpoint` Mock 宿主），配套 `scripts/office_addin_sideload.py` 一键安装/卸载 macOS `wef` 清单。
 - **Web 端极简 A4 阅读器与内联修订（`ReportEditor.tsx` 2,244 → 284 行）**：抽离 `reports/editor/{ReportReaderCanvas,ReportClaudeSidebar}`，纸面零裸输入框与冗余按钮，支持红删绿增内联 Track Changes（`✓ 接受 / ✕ 拒绝` + 顶栏 `全部接受 | 全部拒绝`）、锚定页边批注、一键「在 Word/Excel/PPT 中打开」及「配置插件」引导弹窗；右侧 `ReportClaudeSidebar` 收敛为纯净对话流 + 定位卡 + 底部内嵌 Harness 选择器。
 
+### 报告模块 Phase 3 三路定期刷新、R29/R34 更正中心与真渠道 `dry_run` 推送（2026-12-24）
+
+- **R29/R34 引用管理、来源更正中心与零 LLM 规则核验**：新增 `reports/ReportCorrectionCenterModal.tsx`（支持从 `待处理` 发起全局更正扫描或从工作室发起单期分析，清晰区分 `localized` 差异/方向翻转勾选覆盖与 `whole_report_review_required` 整篇警示，定稿期次自动派生 `revision_of` 新修订期次并呈现 `correction_notice_handoff` 提示且绝不自动外发）及 `reports/editor/ReportCitationRulesPanel.tsx`（嵌入工作室 `审阅` 抽屉顶部，提供 1 键零 LLM 规则核验、问题定位/交给 AI 修正与来源引用绑定管理；`AI 助手` 保持纯粹）。
+- **三路定期刷新与 `dry_run` 真渠道交付闭环**：在 `ReportSeriesView.tsx` 治理抽屉「当期与派发」新增紧凑三路刷新卡（Mac 原生 DataHub/PIT 快照 SHA-256、Excel 智能更新引导、Wind Excel 诚实平台状态与单行触发/更正窗口摘要）；在 `ReportDeliveryPlanPanel.tsx` 接入工作台已配置飞书/企微/钉钉/Webhook/邮件渠道、升级为 `预览推送（dry_run）→ 确认真实推送 → 仅重试失败目标` 两段式流程，并新增已定稿「同步观点至 Logic OS」入口。全部样式严守 `UI_STANDARDS.md` Design Tokens（0 新增 `#hex`、`0` 新增 `barePx > 3`、`0` 内联 `style={{}}`）。
+
