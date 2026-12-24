@@ -850,3 +850,159 @@ def test_legacy_report_agents_migration_and_shared_storage(
         secrets_file = state_root / "harness-registry" / ".secrets.json"
         assert secrets_file.is_file()
         assert stat.S_IMODE(os.stat(secrets_file).st_mode) == 0o600
+
+
+def test_per_model_visibility_ordering_favorites_custom_labels_and_provider_toggle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "md-home"
+    fake_bin = tmp_path / "md-bin"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    _make_executable(fake_bin / "codex", "codex-cli 0.180.0")
+    codex_dir = fake_home / ".codex"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+    catalog_file = codex_dir / "models.json"
+    catalog_file.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {"slug": "model-a", "display_name": "Model A", "visibility": "list"},
+                    {"slug": "model-b", "display_name": "Model B", "visibility": "list"},
+                    {"slug": "model-c", "display_name": "Model C", "visibility": "list"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (codex_dir / "config.toml").write_text(
+        f'model = "model-a"\nmodel_catalog_json = "{catalog_file}"\n',
+        encoding="utf-8",
+    )
+
+    client, svc = _make_harness_app(tmp_path)
+
+    # Probe populates concise version string (`0.180.0`)
+    probe_res = client.post("/api/research/harnesses/builtin-codex/probe")
+    assert probe_res.status_code == 200
+    probed = probe_res.json()["item"]
+    assert probed["version"] == "0.180.0"
+    assert probed["models"] == ["model-a", "model-b", "model-c"]
+    assert probed["enabled_model_count"] == 3
+    assert probed["hidden_model_count"] == 0
+    assert probed["total_model_count"] == 3
+
+    # 1) Add custom_model_entries with display label + star model-c + rename model-b
+    upd1 = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={
+            "custom_model_entries": [
+                {"id": "custom/fin-pro", "label": "Fin Pro (Custom)"},
+                {"id": "custom/fin-fast", "label": ""},
+            ],
+            "favorite_models": ["model-c"],
+            "model_labels_override": {"model-b": "Model B Renamed"},
+        },
+    )
+    assert upd1.status_code == 200, upd1.text
+    item1 = upd1.json()["item"]
+    # Without explicit model_order, starred favorite (`model-c`) promotes to the front of enabled items
+    assert item1["models"] == [
+        "model-c",
+        "model-a",
+        "model-b",
+        "custom/fin-pro",
+        "custom/fin-fast",
+    ]
+    assert item1["custom_models"] == ["custom/fin-pro", "custom/fin-fast"]
+    assert item1["model_labels"]["custom/fin-pro"] == "Fin Pro (Custom)"
+    assert item1["model_labels"]["model-b"] == "Model B Renamed"
+    by_mid = {e["id"]: e for e in item1["model_entries"]}
+    assert by_mid["model-c"]["favorite"] is True
+    assert by_mid["custom/fin-pro"]["custom"] is True
+    assert by_mid["custom/fin-pro"]["label"] == "Fin Pro (Custom)"
+    assert by_mid["custom/fin-fast"]["label"] == "custom/fin-fast"
+
+    # 2) Hide discovered default (`model-a`) and `custom/fin-fast`, plus set explicit model_order
+    upd2 = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={
+            "hidden_models": ["model-a", "custom/fin-fast"],
+            "model_order": ["custom/fin-pro", "model-b", "model-c"],
+        },
+    )
+    assert upd2.status_code == 200, upd2.text
+    item2 = upd2.json()["item"]
+    # `models` & `available_models` contain ONLY enabled models in exact user-defined order
+    assert item2["models"] == ["custom/fin-pro", "model-b", "model-c"]
+    assert item2["available_models"] == ["custom/fin-pro", "model-b", "model-c"]
+    assert item2["default_model"] == "custom/fin-pro"  # Hidden default is NOT leaked back
+    assert item2["enabled_model_count"] == 3
+    assert item2["hidden_model_count"] == 2
+    assert item2["total_model_count"] == 5
+    # `model_entries` has enabled items first (in order), followed by hidden items
+    assert [e["id"] for e in item2["model_entries"]] == [
+        "custom/fin-pro",
+        "model-b",
+        "model-c",
+        "model-a",
+        "custom/fin-fast",
+    ]
+    assert [e["enabled"] for e in item2["model_entries"]] == [True, True, True, False, False]
+    assert [e["order"] for e in item2["model_entries"]] == [0, 1, 2, 3, 4]
+    assert item2["all_models"] == [
+        "custom/fin-pro",
+        "model-b",
+        "model-c",
+        "model-a",
+        "custom/fin-fast",
+    ]
+
+    # 3) Edit & delete custom_model_entries (remove custom/fin-fast, rename custom/fin-pro)
+    upd3 = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={"custom_model_entries": [{"id": "custom/fin-pro", "label": "Fin Pro V2"}]},
+    )
+    assert upd3.status_code == 200
+    item3 = upd3.json()["item"]
+    assert item3["custom_models"] == ["custom/fin-pro"]
+    assert item3["model_labels"]["custom/fin-pro"] == "Fin Pro V2"
+    assert "custom/fin-fast" not in item3["all_models"]
+    assert item3["hidden_model_count"] == 1
+
+    # 4) Toggle provider OFF (`enabled=False`) -> disabled, rejected by resolve_for_fingpt,
+    # omitted when include_disabled=false, yet model_entries remain visible for re-enabling
+    dis = client.put("/api/research/harnesses/builtin-codex", json={"enabled": False})
+    assert dis.status_code == 200
+    dis_item = dis.json()["item"]
+    assert dis_item["enabled"] is False
+    assert dis_item["available"] is False
+    assert dis_item["status"] == "disabled"
+    assert dis_item["total_model_count"] == 4
+
+    active_ids = {
+        it["id"]
+        for it in client.get(
+            "/api/research/harnesses?fingpt_only=true&include_disabled=false"
+        ).json()["items"]
+    }
+    assert "builtin-codex" not in active_ids
+
+    with pytest.raises(HarnessRegistryError) as exc:
+        svc.resolve_for_fingpt("builtin-codex")
+    assert exc.value.status == 409
+    assert exc.value.code == "harness_disabled"
+
+    # 5) Re-enable provider + verify persistence across fresh HarnessRegistryService instance
+    reen = client.put("/api/research/harnesses/builtin-codex", json={"enabled": True})
+    assert reen.status_code == 200
+    assert reen.json()["item"]["status"] == "ready"
+
+    discovery.clear_model_discovery_cache()
+    reloaded = HarnessRegistryService(tmp_path / "state").get_harness("builtin-codex")
+    assert reloaded["version"] == "0.180.0"
+    assert reloaded["models"] == ["custom/fin-pro", "model-b", "model-c"]
+    assert reloaded["hidden_model_count"] == 1
+    assert reloaded["enabled_model_count"] == 3

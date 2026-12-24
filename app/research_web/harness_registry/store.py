@@ -24,17 +24,21 @@ from .access import (
 )
 from .discovery import (
     discover_harness_models,
+    extract_short_version,
+    get_cached_cli_version,
     infer_external_dsh_transport,
     probe_profile,
     resolve_executable,
     resolve_secret_token,
     search_path,
+    set_cached_cli_version,
     validate_external_dsh_endpoint,
     validate_http_url,
 )
 from .models import (
     BUILTIN_HARNESS_IDS,
     BUILTIN_HARNESSES,
+    CustomModelEntry,
     HarnessMode,
     HarnessRegistryError,
     HarnessScope,
@@ -72,6 +76,11 @@ _OVERRIDE_KEYS: tuple[str, ...] = (
     "default_model",
     "available_models",
     "custom_models",
+    "custom_model_entries",
+    "hidden_models",
+    "model_order",
+    "favorite_models",
+    "model_labels_override",
     "model_flag",
     "working_dir",
     "timeout_seconds",
@@ -165,13 +174,28 @@ class HarnessRegistryStore:
             raw = _read_json(self.discovered_cache_path, {})
             if not isinstance(raw, dict):
                 raw = {}
+            existing = raw.get(harness_id) if isinstance(raw.get(harness_id), dict) else {}
             raw[harness_id] = {
                 "default_model": str(result.get("default_model") or ""),
                 "models": dedupe_models(result.get("models")),
                 "model_labels": dict(result.get("model_labels") or {}),
                 "source": str(result.get("source") or ""),
+                "version": str(result.get("version") or existing.get("version") or ""),
                 "discovered_at": time.time(),
             }
+            _atomic_write_json(self.discovered_cache_path, raw)
+
+    def save_discovered_version(self, harness_id: str, version: str) -> None:
+        short = extract_short_version(version)
+        if not short:
+            return
+        with _STORE_LOCK:
+            raw = _read_json(self.discovered_cache_path, {})
+            if not isinstance(raw, dict):
+                raw = {}
+            existing = raw.get(harness_id) if isinstance(raw.get(harness_id), dict) else {}
+            existing["version"] = short
+            raw[harness_id] = existing
             _atomic_write_json(self.discovered_cache_path, raw)
 
     def _migrate_legacy_if_needed(self) -> None:
@@ -280,12 +304,56 @@ def _effective_fingpt_supported(entry: dict[str, Any]) -> bool:
     return False
 
 
+def _normalize_custom_model_entries(
+    raw_entries: Any,
+    legacy_custom_models: Any = None,
+) -> list[dict[str, str]]:
+    """Return deduplicated [{id, label}] entries synced with legacy custom_models."""
+    seen: set[str] = set()
+    entries: list[dict[str, str]] = []
+    if isinstance(raw_entries, list):
+        for raw in raw_entries:
+            if isinstance(raw, CustomModelEntry):
+                mid = raw.id.strip()
+                label = raw.label.strip()
+            elif isinstance(raw, dict):
+                mid = str(raw.get("id") or "").strip()
+                label = str(raw.get("label") or "").strip()
+            elif isinstance(raw, str):
+                mid = raw.strip()
+                label = ""
+            else:
+                continue
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            entries.append({"id": mid, "label": label})
+    for raw_id in dedupe_models(legacy_custom_models):
+        if raw_id not in seen:
+            seen.add(raw_id)
+            entries.append({"id": raw_id, "label": ""})
+    return entries
+
+
+def _normalize_labels_override(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    for key, val in raw.items():
+        k = str(key or "").strip()
+        v = str(val or "").strip()
+        if k and v:
+            cleaned[k] = v
+    return cleaned
+
+
 def _public_profile(
     profile: dict[str, Any],
     secrets: dict[str, str],
     last_probe: dict[str, Any] | None = None,
     *,
     discovered: dict[str, Any] | None = None,
+    version: str = "",
 ) -> dict[str, Any]:
     item = copy.deepcopy(profile)
     kind = str(item["kind"])
@@ -313,21 +381,99 @@ def _public_profile(
 
     explicit_default = str(item.get("default_model") or item.get("model") or "").strip()
     default_model = explicit_default or disc_default
-    item["default_model"] = default_model
-    item["model"] = default_model
 
     user_models = dedupe_models(item.get("available_models"))
-    custom_models = dedupe_models(item.get("custom_models"))
+    custom_entries = _normalize_custom_model_entries(
+        item.get("custom_model_entries"), item.get("custom_models")
+    )
+    custom_models = [entry["id"] for entry in custom_entries]
+    custom_id_set = set(custom_models)
+    custom_label_map = {entry["id"]: entry["label"] for entry in custom_entries if entry["label"]}
+
+    hidden_models = dedupe_models(item.get("hidden_models"))
+    hidden_set = set(hidden_models)
+    favorite_models = dedupe_models(item.get("favorite_models"))
+    favorite_set = set(favorite_models)
+    model_order = dedupe_models(item.get("model_order"))
+    order_rank = {mid: idx for idx, mid in enumerate(model_order)}
+    labels_override = _normalize_labels_override(item.get("model_labels_override"))
+
     base_models = user_models if user_models else disc_models
-    combined_models = dedupe_models(
+    all_candidates = dedupe_models(
         [*base_models, *custom_models, *([default_model] if default_model else [])]
     )
-    item["available_models"] = combined_models
-    item["models"] = list(combined_models)
+
+    # Order: enabled items first (explicit model_order, then favorites, then discovery order),
+    # followed by hidden items (explicit model_order, then discovery order).
+    indexed = list(enumerate(all_candidates))
+    enabled_pairs = [(idx, mid) for idx, mid in indexed if mid not in hidden_set]
+    hidden_pairs = [(idx, mid) for idx, mid in indexed if mid in hidden_set]
+
+    enabled_pairs.sort(
+        key=lambda pair: (
+            0 if pair[1] in order_rank else 1,
+            (
+                order_rank.get(pair[1], 0)
+                if pair[1] in order_rank
+                else (0 if pair[1] in favorite_set else 1)
+            ),
+            pair[0],
+        )
+    )
+    hidden_pairs.sort(
+        key=lambda pair: (
+            0 if pair[1] in order_rank else 1,
+            order_rank.get(pair[1], 0),
+            pair[0],
+        )
+    )
+
+    model_entries: list[dict[str, Any]] = []
+    effective_labels: dict[str, str] = {}
+    for pos, (_orig_idx, mid) in enumerate([*enabled_pairs, *hidden_pairs]):
+        custom_or_disc_label = (
+            labels_override.get(mid) or custom_label_map.get(mid) or disc_labels.get(mid) or ""
+        )
+        if custom_or_disc_label:
+            effective_labels[mid] = custom_or_disc_label
+        model_entries.append(
+            {
+                "id": mid,
+                "label": custom_or_disc_label or mid,
+                "custom": mid in custom_id_set,
+                "enabled": mid not in hidden_set,
+                "favorite": mid in favorite_set,
+                "order": pos,
+            }
+        )
+
+    enabled_model_ids = [entry["id"] for entry in model_entries if entry["enabled"]]
+    all_model_ids = [entry["id"] for entry in model_entries]
+
+    # If the discovered default_model was explicitly hidden by the user, do not surface it as active default.
+    if default_model and default_model in hidden_set:
+        default_model = enabled_model_ids[0] if enabled_model_ids else ""
+
+    item["default_model"] = default_model
+    item["model"] = default_model
+    item["available_models"] = list(enabled_model_ids)
+    item["models"] = list(enabled_model_ids)
+    item["all_models"] = list(all_model_ids)
     item["custom_models"] = custom_models
+    item["custom_model_entries"] = custom_entries
+    item["hidden_models"] = hidden_models
+    item["favorite_models"] = favorite_models
+    item["model_order"] = model_order
+    item["model_labels_override"] = labels_override
+    item["model_entries"] = model_entries
     item["discovered_models"] = disc_models
-    item["model_labels"] = disc_labels
+    item["model_labels"] = effective_labels
     item["model_discovery_source"] = disc_source
+    item["enabled_model_count"] = len(enabled_model_ids)
+    item["hidden_model_count"] = len(hidden_pairs)
+    item["total_model_count"] = len(model_entries)
+    probe_ver = extract_short_version(str((last_probe or {}).get("version") or ""))
+    item["version"] = probe_ver or extract_short_version(version)
     item.setdefault("command", "")
     item.setdefault("args", [])
     item.setdefault("input_mode", "arg")
@@ -478,24 +624,32 @@ class HarnessRegistryService:
         *,
         force_cli: bool = False,
         bypass_cache: bool = False,
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, str]:
         kind = str(entry.get("kind") or "")
-        if kind not in {"local_cli", "external_dsh"} or not entry.get("enabled", True):
-            return None
+        if kind not in {"local_cli", "external_dsh"}:
+            return None, ""
         if kind == "external_dsh" and infer_external_dsh_transport(entry) in {"http", "ws"}:
-            return None
+            return None, ""
         resolved = resolve_executable(str(entry.get("command") or ""))
         if not resolved:
-            return None
+            return None, ""
         hid = str(entry.get("id") or "")
-        return discover_harness_models(
+        disk_cache = self.store.load_discovered_cache(hid)
+        discovered = discover_harness_models(
             entry,
             resolved_command=resolved,
             force_cli=force_cli,
             bypass_cache=bypass_cache,
-            disk_cache=self.store.load_discovered_cache(hid),
+            disk_cache=disk_cache,
             on_async_result=lambda res, _hid=hid: self.store.save_discovered_cache(_hid, res),
         )
+        disk_ver = str((disk_cache or {}).get("version") or "")
+        version = get_cached_cli_version(
+            resolved,
+            disk_version=disk_ver,
+            on_async_version=lambda ver, _hid=hid: self.store.save_discovered_version(_hid, ver),
+        )
+        return discovered, version
 
     def _all_profiles(self) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str]]:
         reg = self.store.load_registry()
@@ -514,13 +668,14 @@ class HarnessRegistryService:
                 elif "model" in override and "default_model" not in override:
                     entry["default_model"] = override["model"]
             entry.setdefault("enabled", True)
-            discovered = self._discover_for_entry(entry)
+            discovered, version = self._discover_for_entry(entry)
             merged.append(
                 _public_profile(
                     entry,
                     secrets,
                     self.store.get_last_probe(entry["id"]),
                     discovered=discovered,
+                    version=version,
                 )
             )
         for custom in reg.get("custom_agents") or []:
@@ -529,13 +684,14 @@ class HarnessRegistryService:
             entry = copy.deepcopy(custom)
             entry["builtin"] = False
             entry.setdefault("enabled", True)
-            discovered = self._discover_for_entry(entry)
+            discovered, version = self._discover_for_entry(entry)
             merged.append(
                 _public_profile(
                     entry,
                     secrets,
                     self.store.get_last_probe(str(entry["id"])),
                     discovered=discovered,
+                    version=version,
                 )
             )
         return merged, reg, secrets
@@ -795,7 +951,16 @@ class HarnessRegistryService:
         transport = parsed.transport or inferred_transport
 
         models_input = parsed.models if parsed.models is not None else parsed.available_models
-        custom_models_input = parsed.custom_models
+        custom_entries_input = (
+            _normalize_custom_model_entries(parsed.custom_model_entries)
+            if parsed.custom_model_entries is not None
+            else None
+        )
+        custom_models_input = (
+            [e["id"] for e in custom_entries_input]
+            if custom_entries_input is not None
+            else (dedupe_models(parsed.custom_models) if parsed.custom_models is not None else None)
+        )
 
         with _STORE_LOCK:
             reg = self.store.load_registry()
@@ -832,8 +997,25 @@ class HarnessRegistryService:
                 }
                 if models_input is not None:
                     override["available_models"] = dedupe_models(models_input)
-                if custom_models_input is not None:
-                    override["custom_models"] = dedupe_models(custom_models_input)
+                if custom_entries_input is not None:
+                    override["custom_model_entries"] = custom_entries_input
+                    override["custom_models"] = [e["id"] for e in custom_entries_input]
+                elif custom_models_input is not None:
+                    override["custom_models"] = custom_models_input
+                    override["custom_model_entries"] = _normalize_custom_model_entries(
+                        existing_override.get("custom_model_entries"),
+                        custom_models_input,
+                    )
+                if parsed.hidden_models is not None:
+                    override["hidden_models"] = dedupe_models(parsed.hidden_models)
+                if parsed.model_order is not None:
+                    override["model_order"] = dedupe_models(parsed.model_order)
+                if parsed.favorite_models is not None:
+                    override["favorite_models"] = dedupe_models(parsed.favorite_models)
+                if parsed.model_labels_override is not None:
+                    override["model_labels_override"] = _normalize_labels_override(
+                        parsed.model_labels_override
+                    )
                 if parsed.fingpt_supported is not None:
                     override["fingpt_supported"] = (
                         False
@@ -899,7 +1081,18 @@ class HarnessRegistryService:
                     "model": effective_model,
                     "default_model": effective_model,
                     "available_models": dedupe_models(models_input),
-                    "custom_models": dedupe_models(custom_models_input),
+                    "custom_models": custom_models_input or [],
+                    "custom_model_entries": (
+                        custom_entries_input
+                        if custom_entries_input is not None
+                        else _normalize_custom_model_entries([], custom_models_input)
+                    ),
+                    "hidden_models": dedupe_models(parsed.hidden_models),
+                    "model_order": dedupe_models(parsed.model_order),
+                    "favorite_models": dedupe_models(parsed.favorite_models),
+                    "model_labels_override": _normalize_labels_override(
+                        parsed.model_labels_override
+                    ),
                     "model_flag": parsed.model_flag,
                     "working_dir": parsed.working_dir,
                     "url": parsed.url,
@@ -992,11 +1185,42 @@ class HarnessRegistryService:
             else:
                 updates.pop("models", None)
 
+            synced_keys: set[str] = set()
             for key, val in updates.items():
                 if key in {"api_key", "auth_token", "set_default"}:
                     continue
-                if key in {"available_models", "custom_models"} and val is not None:
+                if (
+                    key
+                    in {
+                        "available_models",
+                        "hidden_models",
+                        "model_order",
+                        "favorite_models",
+                    }
+                    and val is not None
+                ):
                     merged[key] = dedupe_models(val)
+                elif key == "custom_model_entries" and val is not None:
+                    norm_entries = _normalize_custom_model_entries(val)
+                    merged["custom_model_entries"] = norm_entries
+                    merged["custom_models"] = [entry["id"] for entry in norm_entries]
+                    synced_keys.update({"custom_model_entries", "custom_models"})
+                elif key == "custom_models" and val is not None:
+                    if "custom_model_entries" not in updates:
+                        existing_label_map = {
+                            e["id"]: e.get("label", "")
+                            for e in (existing.get("custom_model_entries") or [])
+                            if isinstance(e, dict) and e.get("id")
+                        }
+                        norm_ids = dedupe_models(val)
+                        merged["custom_models"] = norm_ids
+                        merged["custom_model_entries"] = [
+                            {"id": mid, "label": existing_label_map.get(mid, "")}
+                            for mid in norm_ids
+                        ]
+                        synced_keys.update({"custom_model_entries", "custom_models"})
+                elif key == "model_labels_override" and val is not None:
+                    merged[key] = _normalize_labels_override(val)
                 elif key == "headers" and isinstance(val, dict):
                     merged[key] = {
                         str(k).strip(): str(v).strip() for k, v in val.items() if str(k).strip()
@@ -1027,18 +1251,15 @@ class HarnessRegistryService:
             ):
                 merged["fingpt_supported"] = False
 
+            keys_to_persist = (
+                set(updates.keys())
+                | synced_keys
+                | {"endpoint_url", "transport", "fingpt_supported"}
+            )
             if is_builtin:
                 existing_override = dict((reg.get("overrides") or {}).get(harness_id) or {})
                 for key in _OVERRIDE_KEYS:
-                    if (
-                        key in updates
-                        or key
-                        in {
-                            "endpoint_url",
-                            "transport",
-                            "fingpt_supported",
-                        }
-                    ) and key in merged:
+                    if key in keys_to_persist and key in merged:
                         existing_override[key] = merged[key]
                 reg["overrides"][harness_id] = existing_override
             else:
@@ -1047,7 +1268,7 @@ class HarnessRegistryService:
                     if entry.get("id") == harness_id:
                         updated_entry = copy.deepcopy(entry)
                         for key in _OVERRIDE_KEYS:
-                            if key in merged:
+                            if key in keys_to_persist and key in merged:
                                 updated_entry[key] = merged[key]
                         updated_entry["updated_at"] = time.time()
                         customs[idx] = updated_entry
@@ -1132,9 +1353,13 @@ class HarnessRegistryService:
             and probe.get("available")
             and probe.get("executable_path")
         ):
+            exec_path = str(probe.get("executable_path") or "")
+            short_ver = set_cached_cli_version(exec_path, str(probe.get("version") or ""))
+            if short_ver:
+                self.store.save_discovered_version(harness_id, short_ver)
             discover_harness_models(
                 profile,
-                resolved_command=str(probe.get("executable_path") or ""),
+                resolved_command=exec_path,
                 force_cli=True,
                 bypass_cache=True,
                 disk_cache=self.store.load_discovered_cache(harness_id),
