@@ -34870,6 +34870,7 @@ Imports:
 - `pathlib`
 - `posixpath`
 - `re`
+- `shlex`
 - `shutil`
 - `signal`
 - `stat`
@@ -34901,12 +34902,28 @@ Functions:
 - `_has_open_files`
 - `_scan`
 - `_assert_contents`
+- `_require_absent_result`
+- `_require_stopped`
+- `_web_controller`
+- `_controller_lines`
+- `_research_controller`
+  - Only accept the original exact WeKnora runner and its independently pinned log.
+- `_backrefs_controller`
+  - An exact0 controller return code never supplies a missing worker wait.
+- `_cancel_events`
+- `_cancel_proof`
+- `_legacy_proof`
+- `_verify_legacy_checkpoint`
+  - Recheck the frozen legacy inventory and independent evidence before destructive steps.
+- `retire_interrupted`
+  - Retire only legacy batches with an independently logged controller failure.
 - `_make_writable`
 - `create_root`
 - `admit_batch`
 - `_usage_bytes`
 - `_bounded_hash`
 - `_capacity_reason`
+- `_checkout_git`
 - `_checkout_identity`
 - `_terminate_owned`
 - `pytest_collection_finish`
