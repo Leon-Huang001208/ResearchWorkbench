@@ -32,6 +32,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-22 专题（`#/topics`）与策略方法论（`#/simulation/methods`）**：在左侧图标 Dock 的「报告」与「能力」之间新增一级入口「专题（`#/topics`）」，在「策略」二级菜单末项新增「方法论（`#/simulation/methods`）」；新增 `TopicsWorkspace.tsx` 与 `styles/topics-workspace.css`（全部使用 `appearance.css` 真实 Token，0 新增裸 `px`/色值债、零双左栏），分别承载 13 套独立白底卡片研究看板（Goldar / AInvest 内嵌时自动把内部左侧栏收至顶部横向条）与 60 套结构化投研方法论（支持自定义框架并一键带入 FinGPT 预填研究）。
 
+> **2026-12-24 FinGPT 外置 Harness 壳层、4 Tab 研究空间、统一导出与长程交互（M1–M3 + 100/100）**：在 `FinGPTTerminal.tsx`、`FinGPTModelPicker.tsx`、`FinGPTResearchPanel.tsx`、`FinGPTHistorySidebar.tsx`、`FinGPTMaterialModal.tsx`、`FinGPTExportModal.tsx`、`ExternalHarnessesSettings.tsx`、`ContextPanel.tsx`、`ReportsWorkspace.tsx`、`SkillsWorkspace.tsx` 与 `fingpt-harness-client.mjs` 中完成收口：输入区统一为模式选择器 + 3 栏磨砂底座/模型与思考深度秒切选择器（乐观切换、外置与过渡内置隔离）；右侧研究空间无损收口为「来源 / 活动 / 文件 / 笔记」4 Tab（支持多轮活动切换、内嵌图表审计条与全屏预览、CSV/图片内联预览、双层笔记与上下文开关、3 Tab 材料选材弹窗与剪贴板粘贴）；左侧历史支持全文/标的搜索、归档切换与专题文件夹；统一导出与沉淀弹窗打通后端 `.docx`/A4 `.pdf`/`.zip` 下载及知识库、交付渠道、报告草稿（`rwb.reports.logic_draft_handoff.v1`）与只读 Automation 预填（`rwb.automation.fingpt_prefill.v1`，绝不自动提交）；支持 SSE `after_seq` 断线续传、运行中「纠偏」与正文标的自动链接（`#/assets?asset=...&view=overview`），`app.mjs <= 256 KiB` 且零新增 Token 违规。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 快速问答汇总成功、失败和未确认的调用次数。展开检索记录可查看每次耗时和失败原因，包括数据源繁忙、超时、调用达到上限和请求被拒。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

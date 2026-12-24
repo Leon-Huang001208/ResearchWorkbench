@@ -4,25 +4,7 @@
 
 ## FinGPT 新版问答
 
-页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
-
-### FinGPT M1 外置 Harness 底座与共享注册表（2026-12-24）
-
-- 共享注册表：`app/research_web/harness_registry/{models,access,discovery,store,routes}.py` 上提原报告工作流外部 Agent 注册能力（`/api/research/harnesses*`），首批支持 `builtin-codex`、`builtin-claude`、`builtin-agy`、`builtin-external-dsh`（及可扩展 CLI），排除 WorkBuddy / T3 Code，并按非主租户 fail-closed 403 隔离；`report_workflows/agent_executors.py` 委托至共享注册表。
-- 外置运行与统一事件投影：`app/research_web/fingpt_harness/{events,workspace,mcp_bridge,orchestrator,routes}.py` 与 `adapters/{base,codex,claude_code,antigravity,external_dsh,generic_cli}.py`（`/api/research/fingpt-harness/*`）落地 5 类中间产物与真实 `turn_meta` 投影、会话隔离工作区、`/mcp/harness` 注入与 DataHub/网页来源分标、同 Harness 原生续接与跨 Harness Host 账本交接、外置/过渡内置 409 隔离及进程组停止清理。
-- 前端与设置：`ui/fingpt-harness-client.mjs`、`ui/{core,fingpt-terminal,shell-bridge,app}.mjs`、`ui_frontend/src/{FinGPTTerminal,ExternalHarnessesSettings,SettingsWorkbench}.tsx` 落地模式 + 分组秒切选择器、5 类产物与耗时/Token 展示、设置页外置 Harness 管理；回归登记为 `tests/research_web/test_harness_registry.py`、`tests/research_web/test_fingpt_harness_m1.py` 与 `tests/javascript/research_web_fingpt_harness_m1.test.mjs`。
-
-### FinGPT M2 右侧 4 Tab、材料选材/预览、双层笔记与历史专题搜索（2026-12-24）
-
-- 后端域包扩展：`app/research_web/fingpt_harness/{history_store,library_picker,notes,file_preview}.py` 与 `workspace.py`/`events.py`/`orchestrator.py`/`routes.py` 落地专题文件夹 CRUD、置顶/归档与全文/标的/来源/附件检索、知识库与研报库只读选材及版本/sha256 冻结到 `workspace/references/`、多文件上传与轮次带入勾选、图片/CSV/Excel/文本/PDF 结构化预览、双层工作笔记（我的可编辑 Markdown + 上下文反哺开关 + `.md`/`.docx` 独立导出 + 一键摘录 + 只读 AI 过程笔记）。
-- 前端工作台重构：右侧研究面板收口为「来源与证据 / 活动 / 文件 / 笔记」4 Tab（拖拽调宽、全屏 `<GlassModal size="xl">` 预览、智能显隐），新增 3 Tab 材料选材弹窗与拖拽/`Cmd+V` 粘贴上传、全文检索与专题文件夹/归档侧边栏及一键摘录；回归登记为 `tests/research_web/test_fingpt_m2_history_and_library.py`、`tests/research_web/test_fingpt_m2_workspace_and_notes.py` 与 `tests/javascript/research_web_fingpt_m2.test.mjs`。
-
-### FinGPT M3 专业后端导出与全站跨模块联动（2026-12-24）
-
-- 后端专业导出：`app/research_web/fingpt_harness/{exporters,export_routes}.py`（`POST /api/research/fingpt-harness/sessions/{sid}/export`，零新增依赖）基于既有 `python-docx` + `Pillow` 生成含研报封面、结论/风险高亮块、三线斑马表、上标编号引用、参考文献及真实嵌入工作区图表的 `.docx`，基于既有 `reportlab`（含 `STSong-Light` 兜底）直出标准 A4 `.pdf`，并支持一键 `.zip` 成果包（终稿多格式 + 图表 + DataHub CSV + `sources-manifest.json`）及个人研究笔记导出；严格落实工作区路径/符号链接拒绝与防 SSRF/zip-slip 校验。
-- 后端跨模块沉淀：`app/research_web/fingpt_harness/{linkages,linkage_routes}.py`（`GET /linkages/targets` 及 `save-knowledge`、`send-delivery`、`handoff-report-project`、`automation-prefill`）打通知识库（报告与个人笔记入库）、Delivery 交付渠道发送、报告项目资源附挂/草稿交接（`rwb.reports.logic_draft_handoff.v1`）与严格只读的 Automation 预填（`rwb.automation.fingpt_prefill.v1`，绝不静默建计划），并保持主租户 403 隔离与 `X-Research-User-Action: ?1` 门禁。
-- 前端统一导出与双向跳转：`ui/fingpt-harness-client.mjs`、`ui_frontend/src/{FinGPTExportModal,fingpt-ticker-links,FinGPTTerminal,FinGPTResearchPanel,ReportsWorkspace,SkillsWorkspace}.tsx` 落地统一导出与沉淀弹窗、笔记入库入口、正文标的自动链接（`#/assets?asset=...&view=overview`）及资产/策略入站预填；回归登记为 `tests/research_web/test_fingpt_m3_exports.py`、`tests/research_web/test_fingpt_m3_linkages.py` 与 `tests/javascript/research_web_fingpt_m3.test.mjs`。
-- 长程韧性与审计收尾：`fingpt_harness/{mcp_bridge,events,workspace,orchestrator,routes}.py`、`adapters/{codex,external_dsh,acp}.py` 与 `harness_registry/{models,routes}.py` 落地单用户短时效 per-turn Bearer Token 受控本地 `/mcp/harness`（fail-closed 401/403）、SSE `seq` 环形缓冲与 `GET /sessions/{sid}/stream?after_seq=` 断线续传、`POST /sessions/{sid}/steer` 运行中纠偏、URL 规范化来源去重与 `[S<n>]` 自动对齐、图表-脚本/CSV 血缘（`lineage`）及 `RWB_FINGPT_LEGACY_ENGINES_ENABLED` 过渡引擎退场开关；前端同步补齐断线续传、运行中「纠偏」按钮、正文内嵌图表审计条（放大原图/查看数据/查看脚本）与多轮活动切换器，回归登记为 `tests/research_web/test_fingpt_100_resilience_and_audit.py`。
+入口 `FinGPTTerminal.tsx` / `fingpt-terminal.mjs`，含 AlphaDesk（`qa_worker/`）与外置 Harness（`harness_registry/`、`fingpt_harness/`，含 M1–M3 注册表、4 Tab、导出、沉淀、SSE 续传/纠偏与本地 `/mcp/harness`），见[问答说明](research-web-ai-qa.md)与[复核](../.ai/reports/2026-12-24-fingpt-harness-m1-m2-m3.md)。
 
 ## 本地验收选路与 Node 合批
 

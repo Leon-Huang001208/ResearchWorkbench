@@ -141,7 +141,7 @@ def _default_orchestrator_resolver(request: Request) -> FinGPTHarnessOrchestrato
 def create_router(
     orchestrator_resolver: Callable[[Request], FinGPTHarnessOrchestrator] | None = None,
 ) -> APIRouter:
-    api = APIRouter(prefix="/api/research/fingpt-harness", tags=["fingpt-harness"])
+    api = APIRouter(tags=["fingpt-harness"])
     resolve_orch = orchestrator_resolver or _default_orchestrator_resolver
 
     def _guard_and_orchestrator(request: Request) -> FinGPTHarnessOrchestrator:
@@ -151,7 +151,7 @@ def create_router(
 
     # ---- Folders & History Search (MUST precede `/sessions/{sid}`) ----
 
-    @api.get("/folders")
+    @api.get("/api/research/fingpt-harness/folders")
     async def list_folders(request: Request):
         try:
             orch = _guard_and_orchestrator(request)
@@ -159,7 +159,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/folders", status_code=201)
+    @api.post("/api/research/fingpt-harness/folders", status_code=201)
     async def create_folder(body: FolderNameRequest, request: Request):
         try:
             orch = _guard_and_orchestrator(request)
@@ -169,7 +169,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.patch("/folders/{fid}")
+    @api.patch("/api/research/fingpt-harness/folders/{fid}")
     async def rename_folder(
         fid: Annotated[str, Path(description="专题文件夹 ID")],
         body: FolderNameRequest,
@@ -183,7 +183,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.delete("/folders/{fid}")
+    @api.delete("/api/research/fingpt-harness/folders/{fid}")
     async def delete_folder(
         fid: Annotated[str, Path(description="要删除的专题文件夹 ID（仅解绑会话，不删除会话）")],
         request: Request,
@@ -200,7 +200,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/library/knowledge")
+    @api.get("/api/research/fingpt-harness/library/knowledge")
     async def search_knowledge_library(
         request: Request,
         q: str = Query(default="", max_length=200, description="知识库检索关键词"),
@@ -214,7 +214,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/library/reports")
+    @api.get("/api/research/fingpt-harness/library/reports")
     async def search_report_library_route(
         request: Request,
         q: str = Query(default="", max_length=200, description="研报与报告库检索关键词"),
@@ -228,7 +228,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/sessions")
+    @api.get("/api/research/fingpt-harness/sessions")
     async def list_sessions(request: Request):
         try:
             orch = _guard_and_orchestrator(request)
@@ -236,7 +236,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions", status_code=201)
+    @api.post("/api/research/fingpt-harness/sessions", status_code=201)
     async def create_session(body: CreateHarnessSessionRequest, request: Request):
         try:
             orch = _guard_and_orchestrator(request)
@@ -252,7 +252,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/sessions/search")
+    @api.get("/api/research/fingpt-harness/sessions/search")
     async def search_sessions(
         request: Request,
         q: str = Query(
@@ -289,7 +289,7 @@ def create_router(
 
     # ---- Per-Session Endpoints ----
 
-    @api.get("/sessions/{sid}")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}")
     async def get_session(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -300,7 +300,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.patch("/sessions/{sid}/organization")
+    @api.patch("/api/research/fingpt-harness/sessions/{sid}/organization")
     async def update_session_organization(
         sid: Annotated[str, Path(description="研究会话 ID")],
         body: UpdateOrganizationRequest,
@@ -324,7 +324,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.put("/sessions/{sid}/harness")
+    @api.put("/api/research/fingpt-harness/sessions/{sid}/harness")
     async def switch_session_harness(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: SwitchSessionHarnessRequest,
@@ -342,7 +342,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/turns", status_code=202)
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/turns", status_code=202)
     async def start_turn(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: StartTurnRequest,
@@ -365,7 +365,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/stop")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/stop")
     async def stop_turn(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -376,7 +376,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/steer")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/steer")
     async def steer_turn(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: SteerTurnRequest,
@@ -429,7 +429,7 @@ def create_router(
             },
         )
 
-    @api.get("/sessions/{sid}/stream")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/stream")
     async def stream_session_resumable(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -486,7 +486,7 @@ def create_router(
             },
         )
 
-    @api.get("/sessions/{sid}/events")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/events")
     async def stream_events(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -529,7 +529,7 @@ def create_router(
 
     # ---- Attachments, Library References & Structured File Preview ----
 
-    @api.post("/sessions/{sid}/uploads", status_code=201)
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/uploads", status_code=201)
     async def upload_session_files(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         files: list[UploadFile],
@@ -563,7 +563,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.patch("/sessions/{sid}/inputs/{rel_path:path}")
+    @api.patch("/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}")
     async def toggle_input_inclusion(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[
@@ -578,7 +578,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.delete("/sessions/{sid}/inputs/{rel_path:path}")
+    @api.delete("/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}")
     async def delete_input_file(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[str, Path(description="要移除的会话输入材料相对路径")],
@@ -590,7 +590,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/references", status_code=201)
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/references", status_code=201)
     async def add_library_reference(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: AddLibraryReferenceRequest,
@@ -612,7 +612,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/sessions/{sid}/files")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files")
     async def list_files(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -624,7 +624,7 @@ def create_router(
             return _error_response(exc)
 
     # IMPORTANT: `/preview` route MUST precede the catch-all `/files/{rel_path:path}` route!
-    @api.get("/sessions/{sid}/files/{rel_path:path}/preview")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview")
     async def preview_file_structured(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
@@ -647,7 +647,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/sessions/{sid}/files/{rel_path:path}")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}")
     async def get_file(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
@@ -682,7 +682,7 @@ def create_router(
 
     # ---- Dual Work Notes Endpoints ----
 
-    @api.get("/sessions/{sid}/notes")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/notes")
     async def get_session_notes(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,
@@ -693,7 +693,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.put("/sessions/{sid}/notes")
+    @api.put("/api/research/fingpt-harness/sessions/{sid}/notes")
     async def put_session_notes(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: UpdateNotesRequest,
@@ -709,7 +709,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/notes/excerpt")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/notes/excerpt")
     async def post_note_excerpt(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: AppendNoteExcerptRequest,
@@ -726,7 +726,7 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.get("/sessions/{sid}/notes/export")
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/notes/export")
     async def export_session_notes(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         request: Request,

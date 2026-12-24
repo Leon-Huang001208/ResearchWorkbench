@@ -111,7 +111,7 @@ def create_fingpt_linkage_router(
     linkage_service: FinGPTLinkageService | None = None,
 ) -> APIRouter:
     """Create the FinGPT M3 cross-module linkage APIRouter (`/api/research/fingpt-harness/*`)."""
-    api = APIRouter(prefix="/api/research/fingpt-harness", tags=["fingpt-harness-linkages"])
+    api = APIRouter(tags=["fingpt-harness-linkages"])
     resolve_orch = orchestrator_resolver or _default_orchestrator_resolver
     service = linkage_service or FinGPTLinkageService()
 
@@ -123,7 +123,7 @@ def create_fingpt_linkage_router(
             research = getattr(orch, "_research_service", None)
         return orch, research
 
-    @api.get("/linkages/targets")
+    @api.get("/api/research/fingpt-harness/linkages/targets")
     async def list_linkage_targets(request: Request):
         try:
             _orch, research = _guard(request)
@@ -131,7 +131,7 @@ def create_fingpt_linkage_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/linkages/save-knowledge")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/linkages/save-knowledge")
     async def save_session_to_knowledge(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: SaveKnowledgeRequest,
@@ -153,7 +153,7 @@ def create_fingpt_linkage_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/linkages/send-delivery")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/linkages/send-delivery")
     async def send_session_to_delivery(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: SendDeliveryRequest,
@@ -175,7 +175,7 @@ def create_fingpt_linkage_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/linkages/handoff-report-project")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/linkages/handoff-report-project")
     async def handoff_session_to_report_project(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: HandoffReportProjectRequest,
@@ -197,7 +197,7 @@ def create_fingpt_linkage_router(
         except StoreError as exc:
             return _error_response(exc)
 
-    @api.post("/sessions/{sid}/linkages/automation-prefill")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/linkages/automation-prefill")
     async def build_session_automation_prefill(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: AutomationPrefillRequest,

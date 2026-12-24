@@ -51,16 +51,14 @@ from .dossiers.routes import router as dossiers_router
 from .event_datahub_bridge import router as event_sources_router
 from .event_studies.routes import router as event_studies_router
 from .event_timeline.routes import router as events_router
-from .fingpt_harness import export_router as fingpt_harness_export_router
-from .fingpt_harness import linkage_router as fingpt_harness_linkage_router
-from .fingpt_harness import router as fingpt_harness_router
-from .fingpt_harness.mcp_bridge import (
-    create_local_mcp_harness_router,
-    set_observed_local_origin,
-)
+from .fingpt_harness.export_routes import router as fingpt_harness_export_router
+from .fingpt_harness.linkage_routes import router as fingpt_harness_linkage_router
+from .fingpt_harness.mcp_bridge import router as local_mcp_harness_router
+from .fingpt_harness.mcp_bridge import set_observed_local_origin
+from .fingpt_harness.routes import router as fingpt_harness_router
 from .frameworks.base import FrameworkError
 from .frameworks.routes import router as frameworks_router
-from .harness_registry import router as harness_registry_router
+from .harness_registry.routes import router as harness_registry_router
 from .hot_routes import private_router as hot_private_router
 from .hot_routes import router as hot_router
 from .hot_service import HotWebError, HotWebService
@@ -612,7 +610,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(fingpt_harness_export_router)
     app.include_router(fingpt_harness_linkage_router)
     if not service_only:
-        app.include_router(create_local_mcp_harness_router())
+        app.include_router(local_mcp_harness_router)
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.

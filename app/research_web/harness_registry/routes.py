@@ -51,14 +51,14 @@ def create_router(
     Every endpoint enforces the fail-closed primary/trusted-account access guard
     (HTTP 403 `external_harness_forbidden` for non-primary multi-user tenants).
     """
-    router = APIRouter(prefix=prefix, tags=["harness-registry"])
+    router = APIRouter(tags=["harness-registry"])
 
     def _svc(request: Request) -> HarnessRegistryService:
         return (
             service_override if service_override is not None else _resolve_registry_service(request)
         )
 
-    @router.get("")
+    @router.get("/api/research/harnesses")
     def list_harnesses(
         request: Request,
         scope: Annotated[
@@ -82,19 +82,19 @@ def create_router(
         )
         return {**payload, "legacy_engines_enabled": is_legacy_engines_enabled()}
 
-    @router.get("/preference")
+    @router.get("/api/research/harnesses/preference")
     def get_harness_preference(request: Request):
         return _svc(request).get_preference(enforce_access=True)
 
-    @router.put("/preference")
+    @router.put("/api/research/harnesses/preference")
     def update_harness_preference(body: UpdatePreferenceRequest, request: Request):
         return _svc(request).update_preference(body, enforce_access=True)
 
-    @router.get("/{harness_id}")
+    @router.get("/api/research/harnesses/{harness_id}")
     def get_harness(harness_id: HarnessPathId, request: Request):
         return _svc(request).get_harness(harness_id, enforce_access=True)
 
-    @router.post("", status_code=201)
+    @router.post("/api/research/harnesses", status_code=201)
     def save_harness(
         body: SaveHarnessRequest,
         request: Request,
@@ -114,7 +114,7 @@ def create_router(
             include_disabled=include_disabled,
         )
 
-    @router.put("/{harness_id}")
+    @router.put("/api/research/harnesses/{harness_id}")
     def update_harness(
         harness_id: HarnessPathId,
         body: UpdateHarnessRequest,
@@ -136,7 +136,7 @@ def create_router(
             include_disabled=include_disabled,
         )
 
-    @router.delete("/{harness_id}")
+    @router.delete("/api/research/harnesses/{harness_id}")
     def delete_harness(
         harness_id: HarnessPathId,
         request: Request,
@@ -156,7 +156,7 @@ def create_router(
             include_disabled=include_disabled,
         )
 
-    @router.post("/{harness_id}/probe")
+    @router.post("/api/research/harnesses/{harness_id}/probe")
     def probe_harness(harness_id: HarnessPathId, request: Request):
         return _svc(request).probe_harness(harness_id, enforce_access=True)
 

@@ -9514,6 +9514,854 @@ Classes:
   - methods: __init__, adapter, load_stock_bars, load_macro_series, load_market_regime, load_lhb
 
 
+## `app/research_web/fingpt_harness/__init__.py`
+
+Module docstring:
+> FinGPT M1 External Harness Runtime & Unified Event Projection package.
+
+Imports:
+- `adapters`
+- `events`
+- `export_routes`
+- `file_preview`
+- `linkage_routes`
+- `linkages`
+- `mcp_bridge`
+- `notes`
+- `orchestrator`
+- `routes`
+- `workspace`
+
+
+## `app/research_web/fingpt_harness/adapters/__init__.py`
+
+Module docstring:
+> Adapter registry and factory for FinGPT external harnesses.
+
+Imports:
+- `__future__`
+- `acp`
+- `antigravity`
+- `base`
+- `claude_code`
+- `codex`
+- `external_dsh`
+- `generic_cli`
+- `typing`
+
+Functions:
+- `get_adapter`
+
+
+## `app/research_web/fingpt_harness/adapters/acp.py`
+
+Module docstring:
+> Pure-stdlib JSON-RPC 2.0 over stdio ACP (Agent Client Protocol) streaming adapter.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `time`
+- `typing`
+- `workspace`
+
+Classes:
+- `AcpHandshakeError`
+  - Raised when ACP startup/initialize/session/new fails before emitting any turn output.
+  - methods: __init__
+- `_PooledAcpSession`
+  - methods: next_id
+- `AcpProcessPool`
+  - Pools persistent ACP stdio servers per `(rwb_session_id, harness_id)` with idle TTL & PGID cleanup.
+  - methods: __init__, has_alive, evict_idle, acquire, register, release, evict, close_all
+- `AcpAdapter`
+  - Standard JSON-RPC 2.0 over stdio ACP adapter with persistent process pooling.
+  - methods: __init__, build_command, _send_json, _handle_client_request, _parse_session_update, _rpc_call, _build_mcp_servers, stop, stream_turn
+
+Functions:
+- `_normalize_acp_workspace_rel_path`
+  - Convert an ACP path (workspace-relative or absolute inside workspace) into a safe relative path.
+- `_extract_content_text`
+- `_evaluate_permission`
+  - Enforce RWB workspace isolation & mode-tiered permissions for ACP `session/request_permission`.
+- `_select_permission_outcome`
+
+
+## `app/research_web/fingpt_harness/adapters/antigravity.py`
+
+Module docstring:
+> Antigravity (`agy`) CLI streaming adapter (`agy -p --output-format stream-json`).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `events`
+- `typing`
+
+Classes:
+- `AntigravityAdapter`
+  - Streaming adapter for Antigravity CLI (`agy -p --output-format stream-json`).
+  - methods: build_command, _compose_stdin_prompt, parse_event, stream_turn
+
+
+## `app/research_web/fingpt_harness/adapters/base.py`
+
+Module docstring:
+> Base HarnessAdapter abstraction with POSIX process-group isolation and real usage parsing.
+
+Imports:
+- `__future__`
+- `abc`
+- `asyncio`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `json`
+- `mcp_bridge`
+- `os`
+- `pathlib`
+- `shutil`
+- `signal`
+- `sys`
+- `typing`
+- `workspace`
+
+Classes:
+- `AdapterContext`
+  - Self-contained execution request passed to a HarnessAdapter for a single turn.
+- `HarnessAdapter`
+  - Unified streaming protocol interface implemented by every external harness adapter.
+  - methods: __init__, stop, stream_turn
+
+Functions:
+- `build_search_path`
+- `resolve_binary`
+- `build_child_env`
+- `spawn_isolated_process`
+  - Spawn external CLI in its own process group (start_new_session=True) for orphan-free stop.
+- `terminate_process_group`
+  - Send SIGTERM -> grace wait -> SIGKILL to the entire POSIX process group (zero orphans).
+- `read_stderr_tail`
+- `parse_json_line`
+- `usage_event_if_present`
+
+
+## `app/research_web/fingpt_harness/adapters/claude_code.py`
+
+Module docstring:
+> Claude Code CLI streaming adapter (`claude -p --output-format stream-json --verbose`).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `events`
+- `typing`
+
+Classes:
+- `ClaudeCodeAdapter`
+  - Streaming adapter for Anthropic Claude Code CLI (`claude -p --output-format stream-json`).
+  - methods: build_command, parse_event, stream_turn
+
+
+## `app/research_web/fingpt_harness/adapters/codex.py`
+
+Module docstring:
+> Codex CLI streaming adapter (`codex exec --json` and `codex exec resume --json`).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `events`
+- `typing`
+
+Classes:
+- `CodexAdapter`
+  - Streaming adapter for OpenAI Codex CLI (`codex exec --json`).
+  - methods: build_command, _compose_stdin_prompt, parse_event, stream_turn
+
+
+## `app/research_web/fingpt_harness/adapters/external_dsh.py`
+
+Module docstring:
+> External DSH adapter supporting standalone DeepSeek Harness (`dsh`) CLI or HTTP/SSE endpoint.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `events`
+- `httpx`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `tempfile`
+- `typing`
+
+Classes:
+- `ExternalDSHAdapter`
+  - Streaming adapter for DeepSeek Harness (`dsh` CLI NDJSON or custom HTTP/SSE), distinct from built-in DSH.
+  - methods: _use_http, build_command, parse_event, _stream_http, _stream_cli, stream_turn
+
+Functions:
+- `_dsh_permission_preset`
+- `_is_dsh_headless_invocation`
+- `_write_model_patch_file`
+  - Create a private 0600 Cordis --patch YAML overriding agent-default-model for `dsh headless`.
+
+
+## `app/research_web/fingpt_harness/adapters/generic_cli.py`
+
+Module docstring:
+> Generic extensible CLI streaming adapter (OpenCode, OpenClaw, Hermes, custom local_cli).
+
+Imports:
+- `__future__`
+- `asyncio`
+- `base`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `events`
+- `typing`
+
+Classes:
+- `GenericCLIAdapter`
+  - Fallback adapter for extensible/custom local CLIs supporting JSONL or plain-text streaming.
+  - methods: build_command, _parse_json_event, stream_turn
+
+Functions:
+- `ctx_name`
+
+
+## `app/research_web/fingpt_harness/events.py`
+
+Module docstring:
+> Unified FinGPT external harness event, ledger, and 5-artifact projection schema.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `os`
+- `pathlib`
+- `projection`
+- `re`
+- `store`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `HarnessRuntimeError`
+  - Typed FinGPT external harness runtime error compatible with Research Web HTTP handlers.
+  - methods: __init__
+- `AdapterEvent`
+  - Normalized internal event yielded by any external HarnessAdapter.
+  - methods: __post_init__
+- `SessionLedgerStore`
+  - Atomic, RLock-protected per-session ledger storage under <session_root>/.control/.
+  - methods: __init__, _path, load, save, invalidate
+
+Functions:
+- `utc_now_iso`
+- `_safe_int`
+- `empty_token_usage`
+  - Empty real-only token usage object; UI renders null fields as '--'.
+- `normalize_token_usage`
+  - Extract strictly real numeric token counts reported by an adapter; never fabricate.
+- `merge_token_usage`
+  - Merge a newer real usage report onto an existing one without fabricating values.
+- `normalize_plan_status`
+- `normalize_plan_items`
+- `normalize_source_kind`
+- `sanitize_url`
+- `_registrable_domain`
+- `normalize_web_url`
+  - Canonicalize an HTTP(S) URL for web-source deduplication (drop fragment, tracking params, trailing slash).
+- `_web_title_domain_key`
+- `_merge_web_source`
+- `_source_citation_index`
+- `deduplicate_sources`
+  - Deduplicate web sources by normalized URL or identical (title, registrable_domain), preserving order & visit_count.
+- `align_report_citations`
+  - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
+- `normalize_reasoning_effort`
+- `build_turn_meta`
+- `workspace_file_payload`
+- `empty_ledger`
+- `append_source`
+  - Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation.
+- `upsert_step`
+  - Create or update a collapsible step/thinking/tool_call entry in the ledger.
+- `project_session_summary`
+- `compute_quality_summary`
+  - Compute source caliber breakdown and detected gaps for the 4-Tab Sources & Evidence header.
+- `project_session_detail`
+  - Project the unified SessionDetail JSON contract across M1 5-artifact + M2 4-tab structures.
+
+
+## `app/research_web/fingpt_harness/export_routes.py`
+
+Module docstring:
+> FastAPI export routes for FinGPT M3 (`/api/research/fingpt-harness/sessions/{sid}/export`).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `events`
+- `exporters`
+- `fastapi`
+- `fastapi.responses`
+- `orchestrator`
+- `pydantic`
+- `store`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `ExportSessionRequest`
+
+Functions:
+- `_error_response`
+- `_default_orchestrator_resolver`
+- `create_fingpt_export_router`
+  - Create the FinGPT M3 server-side export router (DOCX, A4 PDF, ZIP bundle, MD).
+
+
+## `app/research_web/fingpt_harness/exporters.py`
+
+Module docstring:
+> Professional server-side FinGPT M3 exporters (report-grade DOCX, A4 PDF, MD, ZIP bundle).
+
+Imports:
+- `PIL`
+- `__future__`
+- `core.observability`
+- `csv`
+- `dataclasses`
+- `datetime`
+- `events`
+- `html`
+- `io`
+- `json`
+- `orchestrator`
+- `pathlib`
+- `re`
+- `stat`
+- `threading`
+- `typing`
+- `urllib.parse`
+- `workspace`
+- `zipfile`
+
+Classes:
+- `ExportChart`
+- `ExportCsvFile`
+- `ExportContext`
+- `ExportArtifact`
+
+Functions:
+- `_safe_slug`
+- `_ascii_filename`
+- `_format_duration`
+- `_format_tokens`
+- `format_cover_question`
+  - Strip Markdown syntax and truncate only at natural sentence/clause/word boundaries for cover pages.
+- `_extract_first_h1`
+- `_normalize_chart_ref`
+  - Normalize a Markdown image target into a workspace-relative path, or None for external URLs.
+- `_load_chart_file`
+  - Resolve and validate a chart inside the session workspace (reject traversal/symlinks).
+- `_collect_charts`
+- `_serialize_rows_to_csv`
+- `_extract_tabular_from_source`
+- `_collect_datahub_csvs`
+- `build_export_context`
+  - Assemble authoritative export context for a FinGPT external harness session.
+- `_split_table_row`
+- `_parse_table_alignments`
+- `_infer_numeric_alignments`
+- `_classify_callout`
+- `_parse_markdown_blocks`
+- `_tokenize_inline`
+  - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
+- `_format_source_entry`
+- `render_report_markdown`
+  - Render standalone Markdown report or personal notes with metadata and bibliography.
+- `_docx_set_font`
+- `_docx_set_cell_shading`
+- `_docx_set_cell_margins`
+- `_docx_set_cell_borders`
+- `_docx_add_field`
+- `_docx_add_inline_runs`
+- `_docx_add_callout`
+- `_docx_add_three_line_table`
+- `_docx_add_chart`
+- `_build_cover_meta_rows`
+- `render_report_docx`
+  - Render institutional research-grade Word (.docx) with cover, tables, callouts & charts.
+- `_ensure_pdf_cjk_font`
+- `_sanitize_pdf_text`
+- `_pdf_inline_markup`
+- `render_report_pdf`
+  - Render standard A4 PDF with cover, running headers/footers/page numbers, tables & charts.
+- `_validate_zip_member`
+  - Guarantee every ZIP member is strictly normalized & safe against zip-slip.
+- `render_report_zip`
+  - Package report (MD/DOCX/PDF) + workspace charts + DataHub CSVs + sources-manifest.json.
+- `export_session_deliverable`
+  - Build export context and render the requested deliverable format.
+
+
+## `app/research_web/fingpt_harness/file_preview.py`
+
+Module docstring:
+> Structured safe file preview for session workspace files (image, CSV/XLSX table, text/code, PDF).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `csv`
+- `events`
+- `io`
+- `pathlib`
+- `typing`
+- `urllib.parse`
+- `workspace`
+- `xml.etree`
+- `zipfile`
+
+Functions:
+- `_cell_str`
+- `_decode_csv_bytes`
+- `_preview_csv`
+- `_preview_xlsx_stdlib`
+  - Minimal stdlib XML fallback for .xlsx preview if openpyxl is unavailable.
+- `_preview_xlsx`
+- `structured_file_preview`
+  - Return structured JSON preview for a workspace file (image, CSV/XLSX table, text/code, PDF, binary).
+
+
+## `app/research_web/fingpt_harness/history_store.py`
+
+Module docstring:
+> FinGPT M2 session history organization: topic folders, pin/archive, and full-text search.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `events`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `store`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Classes:
+- `FinGPTHistoryStore`
+  - Atomic, thread-safe organization and full-text search store for FinGPT sessions.
+  - methods: __init__, _load, _save, _validate_folder_name, _session_org_from_state, _count_folder_sessions, _project_folder, list_folders, create_folder, rename_folder, delete_folder, get_organization, update_organization, _collect_session_search_buckets, _match_buckets, search_sessions
+
+Functions:
+- `_empty_state`
+- `_is_fingpt_session_row`
+- `_effective_session_mode`
+- `_effective_session_family`
+- `_collapse_ws`
+- `_build_snippet`
+- `_read_json_safe`
+- `_collect_workspace_filenames`
+
+
+## `app/research_web/fingpt_harness/library_picker.py`
+
+Module docstring:
+> FinGPT M2 read-only library picker & safe reference freezer for Knowledge and Report libraries.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `events`
+- `hashlib`
+- `mimetypes`
+- `os`
+- `pathlib`
+- `re`
+- `report_workflows`
+- `report_workflows.models`
+- `store`
+- `tempfile`
+- `time`
+- `types`
+- `typing`
+- `workspace`
+
+Classes:
+- `FinGPTLibraryPicker`
+  - Read-only picker & reference freezer across user-authorized Knowledge and Report libraries.
+  - methods: __init__, _knowledge_service, _request_for_reports, _report_manager, search_knowledge, search_reports, _read_knowledge_source, _read_sync_snapshot, _read_report_source, freeze_reference_to_workspace
+
+Functions:
+- `_clamp_limit`
+- `_sanitize_filename`
+- `_guess_mime`
+- `_extract_principal`
+  - Extract optional principal context from a FastAPI Request without failing on mock requests.
+- `_synthesize_report_markdown`
+- `_select_report_artifact`
+- `_write_reference_atomic`
+  - Write bytes read-only into workspace/references/ using SessionWorkspace safety checks.
+
+
+## `app/research_web/fingpt_harness/linkage_routes.py`
+
+Module docstring:
+> FastAPI routes for FinGPT M3 cross-module linkages (`/api/research/fingpt-harness/*`).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `events`
+- `fastapi`
+- `fastapi.responses`
+- `linkages`
+- `orchestrator`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `SaveKnowledgeRequest`
+- `SendDeliveryRequest`
+- `HandoffReportProjectRequest`
+- `AutomationPrefillRequest`
+
+Functions:
+- `_error_response`
+- `_require_user_action`
+- `_default_orchestrator_resolver`
+- `create_fingpt_linkage_router`
+  - Create the FinGPT M3 cross-module linkage APIRouter (`/api/research/fingpt-harness/*`).
+
+
+## `app/research_web/fingpt_harness/linkages.py`
+
+Module docstring:
+> FinGPT M3 cross-module linkages: Knowledge Base save, Delivery send, Report Project handoff, and Automation prefill.
+
+Imports:
+- `__future__`
+- `automation.models`
+- `automation.transport`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `events`
+- `hashlib`
+- `pathlib`
+- `re`
+- `report_workflows.models`
+- `store`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Classes:
+- `FinGPTLinkageService`
+  - Service layer for M3 FinGPT cross-module linkages (Knowledge, Delivery, Reports, Automation).
+  - methods: __init__, list_targets, save_to_knowledge, send_to_delivery, handoff_report_project, build_automation_prefill
+
+Functions:
+- `_utc_iso`
+- `_safe_slug`
+- `_extract_symbols`
+- `_extract_headings`
+- `_build_summary`
+- `_format_knowledge_markdown`
+- `_resolve_session_snapshot`
+
+
+## `app/research_web/fingpt_harness/mcp_bridge.py`
+
+Module docstring:
+> Per-turn scoped /mcp/harness config generator, local token-gated MCP endpoint, and Host-side DataHub recorder.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datahub.task_contracts`
+- `events`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `hmac`
+- `json`
+- `mcp_facade.harness`
+- `mcp_facade.pit_routes`
+- `mcp_facade.tools`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `secrets`
+- `store`
+- `tempfile`
+- `tenant_policy`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `TurnTokenRecord`
+  - Short-lived, per-turn in-memory authorization record for local /mcp/harness.
+- `LocalMCPTokenRegistry`
+  - Thread-safe in-memory store for short-lived per-turn bearer tokens (hashed at rest).
+  - methods: __init__, _hash, _prune_expired_locked, issue, verify, revoke, revoke_turn, active_count
+- `TurnMCPConfig`
+  - Scoped per-turn /mcp/harness connection config for an external harness process.
+  - methods: cleanup
+- `HarnessMCPBridge`
+  - Generates scoped /mcp/harness configs and intercepts/records DataHub vs Web sources.
+  - methods: __init__, resolve_endpoint_url, resolve_scoped_token, prepare_turn_config
+
+Functions:
+- `set_observed_local_origin`
+  - Record the active loopback origin (e.g. http://127.0.0.1:18088) observed by single-user main.py.
+- `get_observed_local_origin`
+- `is_datahub_tool`
+- `is_web_search_tool`
+- `canonical_tool_name`
+- `default_token_registry`
+- `_try_parse_json`
+- `_unwrap_mcp_payload`
+  - Unwrap MCP CallToolResult envelopes (`structuredContent`/`structured_content`/`content[].text`).
+- `_build_datahub_excerpt`
+- `extract_sources_from_tool_result`
+  - Extract and record DataHub vs Web vs Document sources from a tool result.
+- `_rpc_result`
+- `_rpc_error`
+- `_negotiate_protocol`
+- `_extract_bearer`
+- `_local_mcp_access_allowed`
+- `_summarize_tool_title`
+- `_execute_local_datahub_tool`
+- `_list_local_skills`
+- `_get_local_skill_guide`
+- `_dispatch_local_tool_call`
+- `create_local_mcp_harness_router`
+  - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
+
+
+## `app/research_web/fingpt_harness/notes.py`
+
+Module docstring:
+> Dual work notes storage, excerpt appending, AI process notes projection, and MD/DOCX export.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `datetime`
+- `events`
+- `io`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `xml.sax.saxutils`
+- `zipfile`
+
+Classes:
+- `SessionNotesStore`
+  - Atomic, RLock-protected per-session personal research notes under <session_root>/.control/.
+  - methods: __init__, _path, load, save, append_excerpt
+
+Functions:
+- `empty_user_notes`
+- `project_ai_notes`
+  - Project read-only AI process notes from workspace markdown drafts and turn thinking/research steps.
+- `_safe_export_stem`
+- `_build_minimal_docx_stdlib`
+  - Pure-stdlib valid OOXML .docx fallback when python-docx is unavailable.
+- `_build_docx_bytes`
+- `export_user_notes`
+  - Export personal research notes as Markdown (.md) or Word (.docx).
+
+
+## `app/research_web/fingpt_harness/orchestrator.py`
+
+Module docstring:
+> FinGPT M1 External Harness Orchestrator: lifecycle, switching, handoff, and live SSE.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `file_preview`
+- `mcp_bridge`
+- `notes`
+- `os`
+- `pathlib`
+- `store`
+- `tenant_policy`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Classes:
+- `_SessionEventStream`
+- `_ActiveTurn`
+- `FinGPTHarnessOrchestrator`
+  - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
+  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, stop_turn, steer_turn, stream_session_events, subscribe_events, close
+
+Functions:
+- `is_external_harness_allowed`
+  - Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses.
+- `require_external_harness_access`
+- `is_builtin_engine_id`
+- `build_mode_instructions`
+  - Build mode-specific FinGPT research instructions (DataHub-first + web search explicitly allowed).
+- `build_included_inputs_manifest`
+  - Format included workspace uploads & frozen library references for prompt injection.
+- `build_handoff_prompt`
+  - Assemble Host authoritative cross-harness handoff context from the session ledger.
+
+
+## `app/research_web/fingpt_harness/routes.py`
+
+Module docstring:
+> FastAPI routes for FinGPT M1+M2 external harness runtime (`/api/research/fingpt-harness/*`).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `events`
+- `fastapi`
+- `fastapi.responses`
+- `json`
+- `orchestrator`
+- `pydantic`
+- `store`
+- `typing`
+- `urllib.parse`
+- `workspace`
+
+Classes:
+- `CreateHarnessSessionRequest`
+- `SwitchSessionHarnessRequest`
+- `StartTurnRequest`
+- `SteerTurnRequest`
+- `ToggleInputRequest`
+- `AddLibraryReferenceRequest`
+- `UpdateNotesRequest`
+- `AppendNoteExcerptRequest`
+- `FolderNameRequest`
+- `UpdateOrganizationRequest`
+
+Functions:
+- `_error_response`
+- `_default_orchestrator_resolver`
+- `create_router`
+
+
+## `app/research_web/fingpt_harness/workspace.py`
+
+Module docstring:
+> Per-session isolated workspace manager with strict path traversal protection.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `hashlib`
+- `json`
+- `mimetypes`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `ModePermissionPolicy`
+- `SessionWorkspace`
+  - Isolated <session_root>/workspace/{uploads,references,artifacts} manager.
+  - methods: __init__, ensure_layout, resolve_safe_path, _iter_workspace_files, snapshot, compute_artifact_lineage, list_files, diff_since, read_preview, file_sha256, _manifest_path, _load_input_manifest, _save_input_manifest, _input_file_entry, list_partitioned_files, list_input_files, list_artifact_files, included_input_files, save_upload, register_reference_metadata, set_input_included, remove_input
+
+Functions:
+- `mode_permission_policy`
+- `_is_reparse_or_symlink`
+- `_guess_mime`
+- `_categorize_rel_path`
+
+
 ## `app/research_web/fingpt_live.py`
 
 Module docstring:
@@ -10203,6 +11051,224 @@ Functions:
 - `compute_revision`
 - `reject_symlink_components`
   - Reject any existing symlink before resolving or opening a framework path.
+
+
+## `app/research_web/harness_registry/__init__.py`
+
+Module docstring:
+> Workbench-shared External Harness Registry for FinGPT, Settings, and Reports.
+
+Imports:
+- `__future__`
+- `access`
+- `discovery`
+- `models`
+- `pathlib`
+- `routes`
+- `store`
+- `typing`
+
+Functions:
+- `get_registry_service`
+  - Resolve or lazily construct a shared HarnessRegistryService from a service, Request, or Path.
+- `resolve_harness_for_fingpt`
+  - Resolve an authorized, FinGPT-eligible external harness spec for execution.
+
+
+## `app/research_web/harness_registry/access.py`
+
+Module docstring:
+> Fail-closed primary/trusted account access guard for External Harnesses.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `models`
+- `os`
+- `typing`
+
+Functions:
+- `external_harness_access_status`
+  - Evaluate whether the current backend process is authorized to expose external harnesses.
+- `is_external_harness_allowed`
+  - Return True only for primary/trusted single-user or admin accounts.
+- `require_external_harness_access`
+  - Raise HarnessAccessDenied (HTTP 403) when external harness access is not permitted.
+
+
+## `app/research_web/harness_registry/discovery.py`
+
+Module docstring:
+> Executable auto-discovery, local dynamic model discovery, URL validation, and live probing.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `httpx`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `re`
+- `shutil`
+- `socket`
+- `subprocess`
+- `threading`
+- `time`
+- `tomllib`
+- `typing`
+- `urllib.parse`
+- `yaml`
+
+Functions:
+- `clear_model_discovery_cache`
+  - Clear the in-memory TTL cache for local model discovery & CLI versions (used on refresh/tests).
+- `extract_short_version`
+  - Extract a concise version string like '0.180.0' or '0.3.0-rc.4' from CLI version output.
+- `get_cached_cli_version`
+  - Return cached short CLI version non-blockingly, warming in background if cold.
+- `set_cached_cli_version`
+  - Update the in-memory CLI version cache from a synchronous probe.
+- `search_path`
+  - Return PATH augmented with standard user/Homebrew CLI installation directories.
+- `resolve_executable`
+  - Resolve an executable name or explicit path using the augmented search PATH.
+- `validate_http_url`
+- `validate_external_dsh_endpoint`
+- `infer_external_dsh_transport`
+- `resolve_secret_token`
+- `_read_bounded_text`
+- `_read_bounded_json`
+- `_empty_discovery`
+- `_reasoning_label`
+- `_fold_agy_variants`
+  - Fold Antigravity `-low/-medium/-high/-xhigh` variants under their base model.
+- `_extract_codex_catalog_entries`
+- `_discover_codex_models`
+- `_discover_claude_models`
+- `_discover_agy_models_cli`
+- `_discover_opencode_models`
+- `_discover_openclaw_models`
+- `_discover_hermes_models`
+- `_extract_dsh_cordis_models`
+  - Extract default_model and model catalog from non-secret DSH Cordis YAML plugin entries.
+- `_discover_dsh_models`
+  - Discover real non-secret models configured for DeepSeek Harness (dsh).
+- `_identify_discovery_kind`
+- `discover_harness_models`
+  - Dynamically discover real locally configured/available models for a harness.
+- `_probe_cli`
+- `_probe_http`
+- `_probe_ws`
+- `probe_profile`
+  - Run a live executable or endpoint health probe for any registered harness/agent.
+
+
+## `app/research_web/harness_registry/models.py`
+
+Module docstring:
+> Data models, builtin catalog, and validation helpers for External Harness Registry.
+
+Imports:
+- `__future__`
+- `os`
+- `pydantic`
+- `re`
+- `store`
+- `typing`
+
+Classes:
+- `HarnessRegistryError`
+  - Domain error for the shared External Harness Registry.
+  - methods: __init__
+- `HarnessAccessDenied`
+  - Fail-closed 403 when a non-primary tenant or disabled policy accesses external harnesses.
+  - methods: __init__
+- `CustomModelEntry`
+- `SaveHarnessRequest`
+- `UpdateHarnessRequest`
+- `ReasoningLevelSpec`
+- `UpdatePreferenceRequest`
+- `HarnessProbeResult`
+- `HarnessPreference`
+- `ResolvedHarnessSpec`
+  - Runtime execution specification returned by `resolve_for_fingpt`.
+
+Functions:
+- `is_legacy_engines_enabled`
+  - Return False when RWB_FINGPT_LEGACY_ENGINES_ENABLED explicitly disables legacy built-in engines.
+- `is_fingpt_excluded`
+  - Return True if a harness profile must NEVER be exposed as a FinGPT harness.
+- `dedupe_models`
+  - Return cleaned, order-preserving unique model identifiers.
+
+
+## `app/research_web/harness_registry/routes.py`
+
+Module docstring:
+> FastAPI router for the workbench-shared External Harness Registry (`/api/research/harnesses`).
+
+Imports:
+- `__future__`
+- `fastapi`
+- `models`
+- `pathlib`
+- `store`
+- `typing`
+
+Functions:
+- `_resolve_registry_service`
+- `create_router`
+  - Build a FastAPI router for `/api/research/harnesses*`.
+
+
+## `app/research_web/harness_registry/store.py`
+
+Module docstring:
+> Shared persistent store and service facade for External Harnesses and Reports Agents.
+
+Imports:
+- `__future__`
+- `access`
+- `contextlib`
+- `copy`
+- `core.observability`
+- `discovery`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `re`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `HarnessRegistryStore`
+  - Thread-safe atomic JSON registry shared by FinGPT and Report Workflows.
+  - methods: __init__, registry_path, secrets_path, discovered_cache_path, load_discovered_cache, save_discovered_cache, save_discovered_version, _migrate_legacy_if_needed, load_registry, save_registry, load_secrets, save_secret, cache_key, get_last_probe, set_last_probe
+- `HarnessRegistryService`
+  - Workbench-shared External Harness Registry used by FinGPT, Settings, and Reports.
+  - methods: __init__, access_status, is_allowed, require_access, _discover_for_entry, _all_profiles, _effective_preference, list_harnesses, get_harness, get_preference, set_preference, update_preference, _validate_profile_fields, save_harness, update_harness, delete_harness, probe_harness, resolve_for_fingpt, list_report_agents, set_report_default_agent, probe_report_agent, get_report_agent_with_secrets
+
+Functions:
+- `_atomic_write_json`
+- `_read_json`
+- `_default_registry_doc`
+- `_normalize_adapter_type`
+- `_effective_fingpt_supported`
+- `_normalize_custom_model_entries`
+  - Return deduplicated [{id, label}] entries synced with legacy custom_models.
+- `_normalize_labels_override`
+- `_public_profile`
+- `_resolve_model_and_effort`
+  - Resolve `(concrete_model_id, base_model_id, reasoning_effort)` for a profile.
+- `_to_report_profile`
+  - Project a shared harness profile to the legacy Reports agent schema.
 
 
 ## `app/research_web/hot_documents.py`
@@ -12312,7 +13378,7 @@ Imports:
 - `fastapi`
 - `fastapi.exceptions`
 - `fastapi.responses`
-- ... 56 more
+- ... 61 more
 
 Classes:
 - `NewSession`
@@ -16657,6 +17723,7 @@ Imports:
 - `core.observability`
 - `difflib`
 - `fastapi`
+- `harness_registry`
 - `httpx`
 - `json`
 - `models`
@@ -16671,7 +17738,6 @@ Imports:
 - `threading`
 - `time`
 - `typing`
-- `urllib.parse`
 - `uuid`
 
 Classes:
@@ -16682,22 +17748,17 @@ Classes:
 
 Functions:
 - `_search_path`
-- `resolve_executable`
+- `_store_root`
 - `_root_dir`
-- `_registry_path`
-- `_secrets_path`
+- `_registry_service`
+- `_as_workflow_error`
 - `_jobs_path`
 - `_atomic_write_json`
 - `_read_json`
-- `_load_registry`
-- `_load_secrets`
-- `_save_secret`
 - `_load_jobs`
 - `_save_job`
 - `_get_job`
 - `_validate_url`
-- `_public_profile`
-- `_all_profiles`
 - `list_agents`
 - `save_agent`
 - `delete_agent`
@@ -20096,17 +21157,17 @@ Imports:
 - `delivery`
 - `discovery.service`
 - `discovery.tracking`
+- `fingpt_harness`
 - `frameworks`
-- `hashlib`
-- `integrations`
-- ... 39 more
+- `harness_registry`
+- ... 41 more
 
 Classes:
 - `_SessionOwnedMCPRuntime`
   - Enforce Research Store ownership before any session-scoped MCP operation.
   - methods: __init__, __getattr__, start, close, _owned, authorize_session, register_automation_session, read_resource, get_prompt, call_tool, approvals, decide_approval
 - `ResearchService`
-  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
+  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, _is_external_harness_row, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
 
 Functions:
 - `_mcp_internal_url`

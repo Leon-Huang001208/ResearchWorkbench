@@ -1031,8 +1031,7 @@ def create_local_mcp_harness_router(
 
         return _rpc_error(req_id, -32601, "method_not_found")
 
-    @router.api_route(HARNESS_PATH, methods=["GET", "POST"])
-    async def local_mcp_harness(request: Request) -> Response:
+    async def _handle_local_mcp_harness(request: Request) -> Response:
         research, orchestrator, registry = _resolve_registry(request)
         service_only = bool(getattr(research, "service_only", False))
         if not _local_mcp_access_allowed(service_only=service_only):
@@ -1113,4 +1112,15 @@ def create_local_mcp_harness_router(
             headers={"Cache-Control": "no-store"},
         )
 
+    @router.get("/mcp/harness")
+    async def local_mcp_harness_get(request: Request) -> Response:
+        return await _handle_local_mcp_harness(request)
+
+    @router.post("/mcp/harness")
+    async def local_mcp_harness_post(request: Request) -> Response:
+        return await _handle_local_mcp_harness(request)
+
     return router
+
+
+router = create_local_mcp_harness_router()

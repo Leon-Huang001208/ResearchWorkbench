@@ -65,7 +65,6 @@ def create_fingpt_export_router(
 ) -> APIRouter:
     """Create the FinGPT M3 server-side export router (DOCX, A4 PDF, ZIP bundle, MD)."""
     api = APIRouter(
-        prefix="/api/research/fingpt-harness",
         tags=["research-fingpt-harness-export"],
     )
     resolve = orchestrator_resolver or _default_orchestrator_resolver
@@ -78,7 +77,7 @@ def create_fingpt_export_router(
         require_external_harness_access(service_only=service_only)
         return resolve(request)
 
-    @api.post("/sessions/{sid}/export")
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/export")
     async def export_session(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         body: ExportSessionRequest,
