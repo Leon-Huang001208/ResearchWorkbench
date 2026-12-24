@@ -188,14 +188,18 @@ AlphaDesk 的逐端点证据另在本机私有补充 `~/.research-workbench/sour
 | 股票 | 东财 `push2delay/api/qt/clist/get` → `eastmoney_market` | 已通过 `providers_market.py` 接入 `market_snapshot` 等能力，按市场页分页快照取数，不保证盘中历史任意截面。`get_stock_board` 只提供涨停池和龙虎榜，不能替代该市场页；原生 `f20/f21` 都是元。 |
 | 股票、指数与板块 | 东财 `push2delay/api/qt/stock/get` → 已有 `ext_eastmoney/legacy-6`（`secid`） | 九阳原扫描样本：`f43` 价格为元 ×100。当前调用失败。 |
 | 股票 | 东财 `push2his/api/qt/stock/kline/get` | 原扫描用 `klt=101,fqt=1` 前复权。当前连接中断，仍作为参考。 |
-| 股票 | 东财 `push2ex/getTopicZTPool` → `ext_eastmoney/stock-limit-up-pool`（`date`，`YYYYMMDD`） | 2026-11-30 观测 226 条、源总数 226。保留 `p`（元 ×1000）、连板数、封板时间和开板次数。单页上限 400；历史实际覆盖以响应为准。 |
+| 股票 | 东财 `push2ex/getTopicZTPool` → `ext_eastmoney/stock-limit-up-pool`（`date`，`YYYYMMDD`） | 2026-11-30 观测 226 条、源总数 226；2026-12-24 复测 62 条。保留 `p`（元 ×1000）、连板数、封板时间和开板次数。单页上限 400；历史实际覆盖以响应为准。 |
+| 股票 | 东财 `push2ex/getTopicZBPool` → `ext_eastmoney/stock-broken-limit-pool`（`date`，`YYYYMMDD`），经 `get_stock_board(dataset=broken_limit_pool)` | 2026-12-24 macOS 实测 HTTP 200，`rc=0`，`tc=23`。保留 `p`/`ztp`（元 ×1000）、`zdp`（涨跌幅 %）、`zbc`（炸板次数）、`fbt`（首封时间）与 `hybk`（行业）；单页上限 400。 |
+| 股票 | 东财 `push2ex/getTopicDTPool` → `ext_eastmoney/stock-limit-down-pool`（`date`，`YYYYMMDD`），经 `get_stock_board(dataset=limit_down_pool)` | 2026-12-24 macOS 实测 HTTP 200，`rc=0`，`tc=14`。保留 `p`（元 ×1000）、`zdp`、`days`（连跌天数）、`oc`（撬板次数）、`fund`（封单资金元）与 `hybk`；单页上限 400。 |
+| 股票 | 东财 `push2ex/getYesterdayZTPool` → `ext_eastmoney/stock-prev-limit-up-pool`（`date`，`YYYYMMDD`），经 `get_stock_board(dataset=prev_limit_up_pool)` | 2026-12-24 macOS 实测 HTTP 200，`rc=0`，`tc=32`。保留 `p`/`ztp`（元 ×1000）、`zdp`（今日涨跌幅 %）、`ylbc`（昨日连板数）、`yfbt`（昨日首封时间）与 `hybk`；上游不含开盘涨跌幅。 |
 | 股票 | 东财 `RPT_HOLDERNUM_DET` → `ext_eastmoney/stock-holder-count-history`（`code,page`），或 `get_stock_holders_events(dataset=count_history)` | 九阳第 1 页 20／65。报告期 `END_DATE` 与披露日 `HOLD_NOTICE_DATE` 分列。2025 年底、2026 年 6 月末及 9 月末为 46,043／41,195／48,107 户。 |
 | 股票 | 东财 `RPT_LICO_FN_CPD` → `ext_eastmoney/stock-financial-highlights`（`code,page`） | 九阳第 1 页 20／81。报告期字段为 `REPORTDATE`，含营业收入、归母净利和加权 ROE，保留此报表口径。 |
-| 股票 | 东财 `RPT_DAILYBILLBOARD_DETAILSNEW` → `ext_eastmoney/stock-billboard`（`code,page`） | 九阳第 1 页 20／66。含交易日、上榜原因和净买入（元）。按交易日查全榜仍需独立工具合同。 |
+| 股票 | 东财 `RPT_DAILYBILLBOARD_DETAILSNEW` → `ext_eastmoney/stock-billboard`（`code,page`）与 `ext_eastmoney/stock-daily-billboard`（`trade_date,page,page_size`） | 单股样例九阳第 1 页 20／66。2026-12-24 macOS 实测按日全市场 `get_stock_board(dataset=daily_billboard)` HTTP 200，`count=74`（按 `BILLBOARD_NET_AMT` 降序，`page_size` 默认 100/上限 200）；非交易日或盘后未发布时东财返回 `code=9201` 且映射为空列表，无独立机构净买入数值列（`EXPLAIN` 为文本摘要）。 |
 | 股票 | 东财 `RPT_F10_EH_FREEHOLDERS` → `ext_eastmoney/stock-free-float-holders`（`code,page`） | 保龄宝第 1 页 20／697，可能跨多个报告期。保留排名和流通股持股比例；用前先按报告期分组。 |
 | 股票 | 东财 `PC_HSF10/CompanySurvey/PageAjax` → `ext_eastmoney/stock-company-profile`（`symbol`） | `SZ002242` 1 条，含简介、经营范围与行业。2026-12-18 通过 `get_stock_profile` 查询 `920185.BJ`，取得 1 条贝特瑞资料，代码与简称一致，含公司简介。取数日仅记录本次访问，资料更新日未核实。见[北交所样例](../.ai/reports/2026-12-18-beijing-stock-identity.md)。原扫描少量证券出现未声明压缩，不能据单样例推定全覆盖。 |
 | 股票 | 东财 `PC_HSF10/OperationsRequired/PageAjax` → `get_stock_profile(dataset=operations)` | 2026-11-30 取得九阳 6 条、奥飞 7 条经营要点，保留 `hxtc` 原生字段。实际 IP 权利与归属据公司原始披露核验。 |
 | 股票 | 腾讯 `fqkline/get` → `ext_tencent/cn-stock-qfq-daily`（`symbol`） | `sz002242` 返回一份前复权原生信封。原生列序为日期、开、收、高、低、量，成交量为手。保持与标准不复权工具隔离。 |
+| 股票 | 腾讯 `qt.gtimg.cn/q={codes}` → `ext_tencent/overseas-stock-quote-batch`（`codes`），经 `get_stock_quote(view=tencent_overseas, assets=[...])` | 2026-12-24 macOS 实测 HTTP 200：36 只港股批量 780ms 全量返回、36 只美股（含 `BRK.B.US`）批量 162ms 全量返回。单次最多 50 只同市场 `.HK` 或 `.US` 标的；GB18030 原生解析为标准行情行，`amount`/`total_market_cap`/`float_market_cap` 均换算为原币种元（HKD/USD，总/流通市值由源字段亿单位 ×1e8 核对一致），缺项按 `null` 保留，仅供盘面观察参考、未认证历史 PIT。 |
 
 历史接口只说明目前能查到历史记录。正式回测仍须建立当时可得证据。股东户数与流通股东明细
 只能描述已披露的持有人变化。涨停池区分交易日、上游承载范围与当次快照，空响应保留未知。

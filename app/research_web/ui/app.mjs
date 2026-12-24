@@ -512,7 +512,6 @@ const marketHub = createMarketHubAdapter({
     assetBridge.requestOpenF9(sym, 'overview');
     location.hash = assetHref(sym, 'stock', 'overview');
   },
-  dispatchHarnessOpen,
 });
 const strategyHub = createStrategyHubAdapter({
   api,
@@ -1938,7 +1937,7 @@ function render() {
               },
             })
           : null,
-        market: isReactMarketPage ? marketHub.buildModel(state.route) : null,
+        market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
         assets: isReactAssetPage
           ? assetWorkspaceModel({
               section: state.route.section || 'assets',

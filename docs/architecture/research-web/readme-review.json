@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "情报模块完成四席位归位（实时资讯 / 研究洞察 / 产业图谱 / 财经日历，旧版热点洞察退居设置历史归档）、27 路实测多源聚类与全站买方闭环，同时保留主线管理员只读诊断 403/503 错误分流与 Knowledge 复核；交互与数据源口径见 Research Web UI、Discovery、Event Research 与 DataHub 手册。",
+  "summary": "情报模块完成四席位归位（实时资讯 / 研究洞察 / 产业图谱 / 财经日历，旧版热点洞察退居设置历史归档）、27 路实测多源聚类与全站买方闭环，同时保留主线市场模块 Phase 1+2 迭代、管理员只读诊断 403/503 错误分流与 Knowledge 复核；交互与数据源口径见 Research Web UI、Discovery、Event Research 与 DataHub 手册。",
   "reason": "沿用既有单侧栏壳层、情报路由与站内服务入口，安装、启动、常驻部署和服务依赖保持不变，未新增第三方依赖、凭据体系、外发通道或后台调度进程。"
 }

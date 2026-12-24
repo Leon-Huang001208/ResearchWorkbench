@@ -1,5 +1,7 @@
 # Research Web 前端
 
+> **2026-12-24 市场模块 Phase 1 & Phase 2 重构（`#/market`）**：将 `MarketWorkspace.tsx` 拆分为 `MarketDashboardView`、`MarketRankingView`、`MarketSectorsView`、`MarketPreviewDrawer` 与 `MarketBriefPushModal`；总览页采用 3-3-3 全球指数、单行 8 锚点跨资产条、PIT 五态土壤徽章、宽基/广度内嵌切换、持仓与自选动态及南向/两融静默底注；热点页新增 5-KPI 情绪打板台、5 池下划线页签（涨停/炸板/跌停/昨涨停/龙虎榜）、申万一级 31 行业、Logic OS 主线徽章及板块钻取动作（`FinGPT 问板块`/`送入逻辑拆解`）；综合排名页新增港美精选与单行精简顶栏（`A股 · 港股精选 · 美股精选` + 无框 `全A ⌄` 下拉 + 外置 `持仓/自选` + 玻璃浮层 `筛选`）。
+
 情报 → 产业图谱（`#/intel/chain`）读取随包的 `ui/industry-chain.json` 示例。快照按整理日期展示公司业务归属，不表示供货关系。可按公司名称或代码跨链搜索，选中后链接保存 `chain`、`stage`、`company`，刷新可回到同一环节。链编号全局唯一，环节编号在链内唯一。快照无效时页面提示重试。资产概览复用 F9，港美股须先在证券目录精确匹配。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"产业图谱通过现有情报路由和 React 工作区呈现，沿用同源静态资源、证券目录查询和资产导航，无新增服务、持久化或进程边界。","diagrams":[]} -->

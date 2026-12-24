@@ -245,6 +245,8 @@
     "tests/research_web/test_market_dashboard_http_contract.py": 0.147,
     "tests/research_web/test_market_financial_calendar.py": 16.787,
     "tests/research_web/test_market_indices.py": 0.024,
+    "tests/research_web/test_market_phase1_backend.py": 0.5,
+    "tests/research_web/test_market_phase2_backend.py": 0.5,
     "tests/research_web/test_market_provider.py": 0.4,
     "tests/research_web/test_market_reader.py": 13.486,
     "tests/research_web/test_market_reader_live_postgres.py": 0.0,

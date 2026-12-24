@@ -1155,23 +1155,23 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
     const wb = createWorkbench(container);
     const flush = () => new Promise((r) => setTimeout(r, 25));
 
-    // MarketWorkspace: MacroEventsCard external links block unsafe schemes and enforce noopener noreferrer
+    // MarketWorkspace: CrossAssetTape external links block unsafe schemes and enforce noopener noreferrer
     wb.paint({
       ...makeBaseShell('market', '#/market'),
       page: '',
       market: {
         activeView: 'dashboard',
-        upcomingEvents: [
-          { occurrence_start: '2099-01-01', title: 'EVIL1', href: '//evil.example/payload', markets: ['CN'] },
-          { occurrence_start: '2099-01-02', title: 'EVIL2', href: 'javascript:alert(1)', markets: ['CN'] },
-          { occurrence_start: '2099-01-03', title: 'EVIL3', href: 'data:text/html,xss', markets: ['CN'] },
-          { occurrence_start: '2099-01-04', title: 'EVIL4', href: 'vbscript:msgbox(1)', markets: ['CN'] },
-          { occurrence_start: '2099-01-05', title: 'SAFE', source_url: 'https://example.com/macro/cpi', markets: ['US'] },
+        crossAssetItems: [
+          { id: 'EVIL1', code: 'EVIL1', label: 'EVIL1', price: 100, change_pct: 0.1, href: '//evil.example/payload' },
+          { id: 'EVIL2', code: 'EVIL2', label: 'EVIL2', price: 101, change_pct: 0.2, href: 'javascript:alert(1)' },
+          { id: 'EVIL3', code: 'EVIL3', label: 'EVIL3', price: 102, change_pct: 0.3, href: 'data:text/html,xss' },
+          { id: 'EVIL4', code: 'EVIL4', label: 'EVIL4', price: 103, change_pct: 0.4, href: 'vbscript:msgbox(1)' },
+          { id: 'SAFE', code: 'SAFE', label: 'SAFE', price: 104, change_pct: 0.5, href: 'https://example.com/macro/cpi' },
         ],
       },
     });
     await flush();
-    const mktLinks = container.querySelectorAll('.rwb-mkt-ev-link');
+    const mktLinks = container.querySelectorAll('a.rwb-mkt-tape-item');
     assert.equal(mktLinks.length, 1);
     assert.equal(mktLinks[0].getAttribute('href'), 'https://example.com/macro/cpi');
     assert.equal(mktLinks[0].getAttribute('target'), '_blank');
