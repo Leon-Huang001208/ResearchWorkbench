@@ -402,6 +402,13 @@ function IndexSparklineSvg({
   );
 }
 
+const TOP_REGION_INDEX_EXCLUDE = new Set(['CSI300', '000300.SH', 'HXC', 'HSCCI']);
+const TOP_REGION_INDEX_ORDER: Record<string, string[]> = {
+  CN: ['SSE', '000001.SH', 'CHINEXT', '399006.SZ', 'STAR_ALL', '000680.SH'],
+  HK: ['HSI', 'HSCEI', 'HSTECH'],
+  US: ['SP500', 'NASDAQ', 'DJI'],
+};
+
 const GlobalIndicesSection = memo(function GlobalIndicesSection({
   globalIndices,
   loading,
@@ -413,10 +420,28 @@ const GlobalIndicesSection = memo(function GlobalIndicesSection({
 }) {
   const groups = useMemo(
     () =>
-      MARKET_GROUP_META.map((grp) => ({
-        ...grp,
-        items: globalIndices.filter((item) => String(item?.market || '').toUpperCase() === grp.id),
-      })).filter((g) => g.items.length > 0),
+      MARKET_GROUP_META.map((grp) => {
+        const order = TOP_REGION_INDEX_ORDER[grp.id] || [];
+        const marketItems = globalIndices.filter((item) => String(item?.market || '').toUpperCase() === grp.id);
+        const filtered = marketItems.filter((item) => {
+          const id = String(item?.index_id || '').trim().toUpperCase();
+          const code = String(item?.code || '').trim().toUpperCase();
+          return !TOP_REGION_INDEX_EXCLUDE.has(id) && !TOP_REGION_INDEX_EXCLUDE.has(code);
+        });
+        const chosen = (filtered.length ? filtered : marketItems)
+          .slice()
+          .sort((a, b) => {
+            const rank = (row: AnyRow) => {
+              const id = String(row?.index_id || '').trim().toUpperCase();
+              const code = String(row?.code || '').trim().toUpperCase();
+              const idx = order.findIndex((k) => k === id || k === code);
+              return idx >= 0 ? idx : 99;
+            };
+            return rank(a) - rank(b);
+          })
+          .slice(0, 3);
+        return { ...grp, items: chosen };
+      }).filter((g) => g.items.length > 0),
     [globalIndices],
   );
 
