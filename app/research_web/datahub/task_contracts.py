@@ -79,7 +79,7 @@ _GLOBAL_INDEX_IDS = frozenset(
     {"SSE", "CSI300", "CHINEXT", "SP500", "NASDAQ", "DJI", "HSI", "HSCEI", "HSTECH"}
 )
 _EXTENDED_GLOBAL_INDEX_IDS = frozenset({"STAR_ALL", "HXC"})
-_SINA_MACRO_QUOTE_IDS = frozenset({"FTSE_A50", "USDCNH"})
+_SINA_MACRO_QUOTE_IDS = frozenset({"FTSE_A50", "USDCNH", "COMEXGC", "DXY"})
 _ALL_GLOBAL_QUOTE_IDS = _GLOBAL_INDEX_IDS | _EXTENDED_GLOBAL_INDEX_IDS | _SINA_MACRO_QUOTE_IDS
 _CN_INDEX_PATTERN = re.compile(
     r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ)$"
@@ -546,13 +546,15 @@ class FundDetail(TaskArguments):
 class IndexQuote(TaskArguments):
     index: str | None = Field(
         default=None,
-        description="沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH/STAR_ALL/HXC/FTSE_A50/USDCNH）或目录中的 .HI/.GI 指数。",
+        description="沪深指数（000/93.SH、399.SZ）、全球指数代码（SSE/SP500/HSI/HSTECH/STAR_ALL/HXC/FTSE_A50/USDCNH/COMEXGC/DXY）或目录中的 .HI/.GI 指数。",
     )
     windcode: str | None = None
     assets: list[str] | None = Field(default=None, min_length=1, max_length=20)
-    index_set: Literal["core-v1", "terminal-v2", "global-v1", "global-extended-v1"] | None = Field(
+    index_set: (
+        Literal["core-v1", "terminal-v2", "global-v1", "global-extended-v1", "macro-tape-v1"] | None
+    ) = Field(
         default=None,
-        description="批量指数看板集合（core-v1/terminal-v2/global-v1/global-extended-v1）。",
+        description="批量指数看板集合（core-v1/terminal-v2/global-v1/global-extended-v1/macro-tape-v1）。",
     )
     begin: str | None = Field(default=None, description="传 begin/end 时取沪深指数分时。")
     end: str | None = None
@@ -1744,7 +1746,14 @@ _FUND_TOOL_DATASETS: dict[str, frozenset[str]] = {
 
 _INDEX_TOOL_DATASETS: dict[str, frozenset[str]] = {
     "get_index_quote": frozenset(
-        {"quotes", "daily_quotes", "price_indicators", "global-v1", "global-extended-v1"}
+        {
+            "quotes",
+            "daily_quotes",
+            "price_indicators",
+            "global-v1",
+            "global-extended-v1",
+            "macro-tape-v1",
+        }
     ),
     "get_index_profile": frozenset({"boards", "members", "flows", "basicinfo", "technicals"}),
 }
@@ -2607,6 +2616,13 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
 
     if name == "get_index_quote":
         index_set = values.get("index_set")
+        if index_set == "macro-tape-v1":
+            return request_id, BusinessQuery(
+                capability="index_data",
+                source="global_indices",
+                refresh=values["refresh"],
+                parameters={"dataset": "macro_tape", "index_set": "global-extended-v1"},
+            )
         if index_set in {"global-v1", "global-extended-v1"}:
             return request_id, BusinessQuery(
                 capability="index_data",
@@ -2689,12 +2705,13 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                 },
             )
         if target in _SINA_MACRO_QUOTE_IDS:
+            dataset = "sina_macro_quotes" if target in {"FTSE_A50", "USDCNH"} else "macro_tape"
             return request_id, BusinessQuery(
                 capability="index_data",
                 source="global_indices",
                 refresh=values["refresh"],
                 parameters={
-                    "dataset": "sina_macro_quotes",
+                    "dataset": dataset,
                     "index": target,
                     "index_set": "global-extended-v1",
                 },
