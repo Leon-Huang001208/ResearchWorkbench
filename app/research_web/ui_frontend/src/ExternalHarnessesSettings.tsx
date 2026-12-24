@@ -4,6 +4,7 @@ import {
   Button,
   Field,
   RefreshButton,
+  StateView,
   StatusBanner,
   TightSelect,
   ToggleSwitch,
@@ -375,7 +376,7 @@ export function ExternalHarnessesSettings({
       const models = parseModelsInput(editing.modelsText, editing.default_model);
       const payload: Record<string, unknown> = {
         name: editing.name.trim(),
-        kind: editing.kind,
+        ...(editing.isNew ? { kind: editing.kind } : {}),
         command: editing.command.trim(),
         args,
         transport: editing.transport,
@@ -634,11 +635,7 @@ export function ExternalHarnessesSettings({
       ) : (
         <div className="rwb-sp-card" data-harness-list="">
           {loading && !visibleItems.length ? (
-            <div className="rwb-sp-row">
-              <div className="rwb-sp-row-copy">
-                <span className="rwb-sp-row-desc">正在扫描本机外置 Harness…</span>
-              </div>
-            </div>
+            <StateView variant="loading" layout="detail" title="正在扫描外置 Harness…" />
           ) : !visibleItems.length ? (
             <div className="rwb-sp-row">
               <div className="rwb-sp-row-copy">

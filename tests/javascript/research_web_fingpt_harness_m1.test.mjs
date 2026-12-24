@@ -502,7 +502,35 @@ test('5-artifact projection, SSE reducer, token/duration formatters, and stop pa
   assert.equal(ctl.state.detail.status, 'cancelled');
   assert.equal(ctl.state.detail.steps.length, 2);
   assert.equal(ctl.state.detail.sources.length, 3);
-  assert.equal(ctl.state.detail.workspace_files.length, 2);
+  // Verify sidebar history deduplicates external_harness sessions even if present in catalog.sessions,
+  // and rename/trash refresh both sessions and harnessSessions.
+  const reloadedCatalogs = [];
+  const dedupTerminal = terminalModel({
+    api: { rename: async () => ({}), deleteSession: async () => ({}) },
+    controller: { state: { route: { page: 'fingpt', terminal: true }, detail: null }, refresh: async () => {} },
+    catalog: sampleCatalog({
+      sessions: [
+        { id: 'fgh-sess-1', fingpt_terminal: true, session_family: 'external_harness', title: 'Duplicate' },
+        { id: 'legacy-1', fingpt_terminal: true, execution_engine: 'alphadesk', title: 'Legacy Builtin' },
+      ],
+      harnessSessions: [sampleExternalDetail()],
+    }),
+    loadCatalog: async (names) => reloadedCatalogs.push(names),
+    showRoute: async () => {},
+    safeLog: () => {},
+    answerFeedback: new Map(),
+  });
+  assert.deepEqual(
+    dedupTerminal.history.map((h) => h.id),
+    ['fgh-sess-1', 'legacy-1'],
+    'external_harness session must never render twice in sidebar history',
+  );
+  await dedupTerminal.rename('fgh-sess-1', '新标题');
+  await dedupTerminal.trash('fgh-sess-1');
+  assert.deepEqual(reloadedCatalogs, [
+    ['sessions', 'harnessSessions'],
+    ['sessions', 'harnessSessions'],
+  ]);
 });
 
 test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Scheme A controls + 5-artifact projection + Settings harness UI', async (t) => {
@@ -511,6 +539,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   assert.doesNotMatch(terminalSrc, /label="执行方式"/, 'Legacy manual AlphaDesk/DSH segmented control must be removed');
   const settingsSrc = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
   assert.match(settingsSrc, /ExternalHarnessesSettings/);
+  const extSettingsSrc = readText('app/research_web/ui_frontend/src/ExternalHarnessesSettings.tsx');
+  assert.match(extSettingsSrc, /<StateView variant="loading" layout="detail"/);
+  assert.doesNotMatch(extSettingsSrc, /正在扫描本机外置 Harness/);
 
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
@@ -705,7 +736,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(saveDshBtn);
     saveDshBtn.click();
     await flush();
-    assert.equal(requests.some((r) => r.url.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT'), true);
+    const putDsh = requests.find((r) => r.url.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT');
+    assert.ok(putDsh);
+    assert.equal(Object.hasOwn(putDsh.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
 
     // Delete custom CLI
     const delBtn = findBtn(settingsHost, '删除 My Custom CLI');

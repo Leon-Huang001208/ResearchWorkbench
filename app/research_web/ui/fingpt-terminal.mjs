@@ -341,7 +341,10 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       href: sessionHash({ ...t, session_family: 'external_harness' }),
     };
   });
-  const builtinHistory = list(catalog.sessions).filter(t => t.fingpt_terminal && !t.deleted_at).map(t => {
+  const externalIds = new Set(externalHistory.map((item) => item.id));
+  const builtinHistory = list(catalog.sessions).filter(
+    t => t.fingpt_terminal && !t.deleted_at && t.session_family !== 'external_harness' && t.execution_engine !== 'external_harness' && !externalIds.has(t.id),
+  ).map(t => {
     const active=t.id===sid;
     const status=active?d.status:t.status;
     const running=isRunning(status) || Boolean(active && d.can_cancel);
@@ -503,12 +506,12 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     async rename(id,title) {
       await api.rename(id,title);
       if (id === s.detail?.id) await controller.refresh();
-      await loadCatalog(['sessions']);
+      await loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']);
     },
     async trash(id) {
       await api.deleteSession(id);
       if (id === s.detail?.id) {history.pushState(null,'','#/fingpt?view=ask'); await showRoute();}
-      await loadCatalog(['sessions']);
+      await loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']);
     },
     choose(kind,id) {
       if (kind === 'tool') {
